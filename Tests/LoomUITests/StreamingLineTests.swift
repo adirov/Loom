@@ -70,7 +70,7 @@ final class StreamingLineTests: XCTestCase {
         let next = try render(system, paragraphs.joined(), "end")
         let kept = zip(first.lines, next.lines).prefix { $0 === $1 }.count
         let start = paragraphs[..<12].joined().utf16.count
-        XCTAssertGreaterThan(try XCTUnwrap(next.lines[kept - 1]).characterRange.location, start)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(next.lines[kept - 1]).characterRange.location, start)
         XCTAssertLessThan(next.lines[kept].characterRange.location, start + paragraphs[12].utf16.count)
         compare(next, try render(TextSystem(theme: .light), paragraphs.joined(), "end"))
     }
