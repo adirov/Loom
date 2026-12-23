@@ -173,7 +173,8 @@ public struct LoomKeptLines: Equatable {
     public let context: Int
 
     public init?(starts: [Int], text: [UInt16], shared: Int) {
-        guard let last = starts.lastIndex(where: { $0 <= shared }), last > 0, !text[..<starts[last]].contains(where: Self.isolatesDirection) else { return nil }
+        let stable = text[..<shared].firstIndex(where: Self.isolatesDirection) ?? shared
+        guard let last = starts.lastIndex(where: { $0 <= stable }), last > 0 else { return nil }
         let first = (1...last).last { text[starts[$0] - 1] == 0x0A } ?? 0
         if last > first + 1, let context = Self.context(text, paragraph: starts[first], next: starts[last - 1], end: starts[last]) {
             (self.starts, self.context) = (Array(starts[..<last]), context)
