@@ -262,10 +262,14 @@ final class GPUITextTests: XCTestCase {
     }
 
     func testAppendedSpansReusePlacedLinesAndMatchFreshGlyphs() throws {
+        for ending in [" ", "\n"] { try checkAppendedSpans(ending: ending) }
+    }
+
+    private func checkAppendedSpans(ending: String) throws {
         let incremental = TextSystem(theme: .light)
         incremental.sharedBoxes = nil
         let initialSpans: [Value] = (0..<32).map { index in
-            .record(["text": .string("Part \(index) keeps AVATAR, office, café and vivid words in order. "), "bold": .bool(index.isMultiple(of: 3))])
+            .record(["text": .string("Part \(index) keeps AVATAR, office, café and vivid words in order." + ending), "bold": .bool(index.isMultiple(of: 3))])
         }
         var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
         var spans = initialSpans + [.record(["text": .string("tail")])]

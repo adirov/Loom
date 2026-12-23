@@ -25,7 +25,7 @@ extension TextSystem {
     static let quoteHeaderBar = TextQuoteMetrics.headerBar
     static let quoteHeaderInset = TextQuoteMetrics.headerInset
 
-    static func quotedLines(_ breaker: LoomTypesetter.Breaker, text: NSAttributedString, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
+    static func quotedLines<Breaker: LoomFlowBreaking>(_ breaker: Breaker, text: NSAttributedString, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) where Breaker.Line == LoomShapedLine {
         let headers = quoteHeaderLines(quotes, font: font, theme: theme)
         let lift = attrs.font.map { LoomTextBaseline.lift($0, lineHeight: lineHeight, spacing: spacing) } ?? 0
         let mode: LoomLineTruncation = truncation == 1 ? .middle : (truncation == 2 ? .start : .end)

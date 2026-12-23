@@ -71,6 +71,93 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(empty.size, CGSize(width: 0, height: 16))
     }
 
+    private func wrapped<Breaker: LoomFlowBreaking>(_ breaker: Breaker, width: CGFloat) -> [LoomClusterLine] where Breaker.Line == LoomClusterLine {
+        var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: width)
+        flow.wrap(breaker, breakWidth: width) { _, _, _ in (breaker.rest(at: 0), breaker.rest(at: 0)) }
+        return flow.lines
+    }
+
+    private func kept(_ text: String, of previous: String, width: CGFloat) -> LoomKeptLines? {
+        let units = Array(text.utf16), starts = wrapped(breaker(previous), width: width).map(\.characterRange.location)
+        return LoomKeptLines(starts: starts, text: units, shared: LoomKeptLines.shared(units, Array(previous.utf16)))
+    }
+
+    func testFinishedParagraphsKeepTheirLines() {
+        let text = "one two\nthree four\nfive"
+        XCTAssertEqual(wrapped(breaker(text), width: 75).map(\.characterRange.location), [0, 8, 14, 19])
+        for next in [text + " six", text + "\nsix", "one two\nthree four\n12", "one two\nthree four\n(\u{0645}"] {
+            let kept = kept(next, of: text, width: 75)
+            XCTAssertEqual(kept?.starts, [0, 8, 14, 19], next)
+            XCTAssertEqual(kept?.context, 19, next)
+        }
+        let edited = kept("one two\nthree five\nfive", of: text, width: 75)
+        XCTAssertEqual(edited?.starts, [0, 8])
+        XCTAssertEqual(edited?.context, 8)
+        for (next, previous) in [("one too\nthree four\nfive", text), ("", text), (text, "")] { XCTAssertNil(kept(next, of: previous, width: 75)) }
+    }
+
+    func testALongParagraphIsShapedFromAWordNearItsEnd() throws {
+        for word in ["words ", "слова "] {
+            let body = "first\n1. " + String(repeating: word, count: 80)
+            for (text, previous) in [(body + "more", body), (body, body + "more"), (body + "a", body + "b"), (body + "\nmore", body + "\n")] {
+                let kept = try XCTUnwrap(kept(text, of: previous, width: 200)), start = try XCTUnwrap(kept.starts.last)
+                XCTAssertGreaterThan(start, body.utf16.count - 60)
+                XCTAssertTrue((64...64 + word.utf16.count).contains(start - kept.context))
+                XCTAssertTrue(String(decoding: Array(text.utf16)[kept.context...], as: UTF16.self).hasPrefix(word))
+            }
+        }
+    }
+
+    func testAParagraphThatLaterTextCanTurnIsLaidOutAsAWhole() {
+        let long = String(repeating: "word ", count: 60), numbers = String(repeating: "12 ", count: 60)
+        for paragraph in [numbers, "\u{2067}" + long, long + "\u{200F}" + long, long + "\r" + long, long + "(\u{0645} " + long, long + numbers] {
+            XCTAssertNil(kept(paragraph + "more", of: paragraph, width: 200), paragraph)
+            let kept = kept("first\n" + paragraph + "more", of: "first\n" + paragraph, width: 200)
+            XCTAssertEqual(kept?.starts, [0, 6], paragraph)
+            XCTAssertEqual(kept?.context, 6, paragraph)
+        }
+        for paragraph in ["\u{0645} " + long, "\u{061F} " + long, "日 " + long] {
+            let kept = kept(paragraph + "more", of: paragraph, width: 200)
+            XCTAssertGreaterThan(kept?.starts.count ?? 0, 10, paragraph)
+            XCTAssertEqual(kept?.context, 0, paragraph)
+        }
+    }
+
+    func testAResumedBreakerMatchesAFullLayoutAfterRandomEdits() {
+        let words = ["the", "Привет", "extraordinarily", "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}", "\u{05E9}\u{05DC}", "日本語", "🎉", "12", "3.5", "-", "(", ")", "[x]", "—", "e\u{301}"]
+        let ends = ["\n", "\n\n", "\r\n", "\u{2028}", "\n- ", "", "  "]
+        var random = RowLocalsRNG(seed: 499), reused = 0, whole = 0
+        for document in 0..<40 {
+            let width = CGFloat(Int.random(in: 60...320, using: &random)), simple = document % 2 == 0, breaks = document % 4 < 2 ? 60 : 8
+            func part() -> String {
+                let word = (simple ? words[..<3] : words[...]).randomElement(using: &random)!
+                return word + (Int.random(in: 0..<breaks, using: &random) == 0 ? ends.randomElement(using: &random)! : " ")
+            }
+            var parts = (0..<Int.random(in: 20...90, using: &random)).map { _ in part() }
+            var text = parts.joined(), lines = wrapped(breaker(text), width: width)
+            for _ in 0..<8 {
+                switch Int.random(in: 0..<8, using: &random) {
+                case 0...3: parts += (0..<Int.random(in: 1...9, using: &random)).map { _ in part() }
+                case 4, 5: parts[parts.count - 1] = part()
+                case 6: parts.removeLast(min(parts.count - 1, Int.random(in: 1...9, using: &random)))
+                default: parts[Int.random(in: parts.indices, using: &random)] = part()
+                }
+                let next = parts.joined(), full = wrapped(breaker(next), width: width)
+                if let kept = kept(next, of: text, width: width) {
+                    let blank = kept.context > 0 ? String(repeating: " ", count: kept.context - 1) + "\n" : ""
+                    let tail = breaker(blank + String(decoding: Array(next.utf16)[kept.context...], as: UTF16.self))
+                    let resumed = wrapped(LoomResumedBreaker(tail, lines: lines, kept: kept), width: width)
+                    XCTAssertEqual(resumed.map(\.characterRange), full.map(\.characterRange), next)
+                    XCTAssertEqual(resumed.map { $0.glyphs.map(\.x) }, full.map { $0.glyphs.map(\.x) }, next)
+                    reused += zip(resumed, lines).prefix { $0 === $1 }.count
+                }
+                whole += full.count
+                (text, lines) = (next, full)
+            }
+        }
+        XCTAssertGreaterThan(reused, whole / 2)
+    }
+
     func testBalancedTextIsFoundInABoxOfAnyWidth() {
         let text = "one two three four five six", breaker = breaker(text)
         func lines(_ width: CGFloat) -> Int {
@@ -127,15 +214,16 @@ final class TextFlowTests: XCTestCase {
     }
 
     func testReusedLineKeepsItsDirectionWhenWrappingResumes() {
-        let text = breaker("אבhello")
+        let text = "אב\nhello", breaker = breaker(text)
         var flow = LoomTextFlow<LoomClusterLine>(grid: LoomLineGrid(height: 15, spacing: 1), width: 75)
-        flow.reuse([text.line(at: 0, count: 2)], next: 2)
-        flow.wrap(text, breakWidth: 75) { start, _, _ in
-            let line = text.rest(at: start)
+        let known = breaker.line(at: 0, count: 3), kept = LoomKeptLines(starts: [0, 3], text: Array(text.utf16), shared: 3)
+        flow.wrap(LoomResumedBreaker(breaker, lines: [known], kept: kept), breakWidth: 75) { start, _, _ in
+            let line = breaker.rest(at: start)
             return (line, line)
         }
         flow.align(.start, natural: true)
-        XCTAssertEqual(flow.lines.map(\.characterRange), [NSRange(location: 0, length: 2), NSRange(location: 2, length: 5)])
+        XCTAssertTrue(flow.lines.first === known)
+        XCTAssertEqual(flow.lines.map(\.characterRange), [NSRange(location: 0, length: 3), NSRange(location: 3, length: 5)])
         XCTAssertEqual(flow.origins, [CGPoint(x: 30, y: 13), CGPoint(x: 0, y: 29)])
     }
 

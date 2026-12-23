@@ -698,12 +698,8 @@ final class PreparedTextSharingTests: XCTestCase {
         }
     }
 
-    func testLabelFastASCIIAndNewlinePredicates() {
+    func testLabelNewlinePredicate() {
         let font = NSFont.systemFont(ofSize: 13)
-        XCTAssertTrue(LoomCoreTextBackend.Label("Hello", font: font).startsWithLetter)
-        XCTAssertTrue(LoomCoreTextBackend.Label("Привет", font: font).startsWithLetter)
-        XCTAssertFalse(LoomCoreTextBackend.Label("123", font: font).startsWithLetter)
-        XCTAssertFalse(LoomCoreTextBackend.Label("", font: font).startsWithLetter)
         XCTAssertFalse(LoomCoreTextBackend.Label("Single line", font: font).containsNewline)
         XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\nLine 2", font: font).containsNewline)
         XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\rLine 2", font: font).containsNewline)

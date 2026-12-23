@@ -576,17 +576,7 @@ extension LoomCoreTextBackend {
         public var typesetter: CTTypesetter { CTTypesetterCreateWithAttributedString(storage) }
 
         private static let newlines = CFCharacterSetCreateWithBitmapRepresentation(nil, CFCharacterSetCreateBitmapRepresentation(nil, CFCharacterSetGetPredefined(.newline)))!
-        private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
-
         private static let blankAttributes: [NSAttributedString.Key: Any] = LoomFont.named("Menlo", size: 1).map { [.font: $0] } ?? [:]
-
-        var startsWithLetter: Bool {
-            guard length > 0 else { return false }
-            let text = CFAttributedStringGetString(storage)!
-            let first = CFStringGetCharacterAtIndex(text, 0)
-            if first < 0x80 { return (65...90).contains(first) || (97...122).contains(first) }
-            return string.first?.isLetter == true
-        }
 
         var containsNewline: Bool {
             guard length > 0 else { return false }
@@ -594,47 +584,34 @@ extension LoomCoreTextBackend {
             return CFStringFindCharacterFromSet(text, Self.newlines, CFRange(location: 0, length: length), [], nil)
         }
 
-        var isSingleParagraph: Bool {
-            let text = CFAttributedStringGetString(storage)!
-            return !CFStringFindCharacterFromSet(text, Self.directionChanges as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
-        }
-
         var breaker: LoomTypesetter.Breaker { LoomTypesetter.Breaker(typesetter, length: length) }
 
-        func tailBreaker(at start: Int) -> LoomTypesetter.Breaker? {
-            let text = CFAttributedStringGetString(storage)!
-            func latin(_ i: Int) -> Bool {
-                let code = CFStringGetCharacterAtIndex(text, i)
-                return (65...90).contains(code) || (97...122).contains(code)
-            }
-            guard start > 128, latin(0) else { return nil }
-            var boundary = start - 64
-            while boundary > 0 && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
-                boundary -= 1
-            }
-            guard boundary > 0 else { return nil }
-            let blank = NSMutableString(capacity: length)
-            CFStringPad(blank, " " as CFString, boundary - 1, 0)
+        private var units: [UInt16] {
+            var units = [UInt16](repeating: 0, count: length)
+            CFStringGetCharacters(CFAttributedStringGetString(storage), CFRange(location: 0, length: length), &units)
+            return units
+        }
+
+        func breaker(from start: Int) -> LoomTypesetter.Breaker {
+            let blank = NSMutableString(capacity: start)
+            CFStringPad(blank, " " as CFString, start - 1, 0)
             blank.append("\n")
             let tail = NSMutableAttributedString(string: blank as String, attributes: Self.blankAttributes)
-            tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
+            tail.append(storage.attributedSubstring(from: NSRange(location: start, length: length - start)))
             return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
         }
 
-        func matchesPrefix(of previous: Self, through end: Int) -> Bool {
-            guard end > 0, end < length, end < previous.length else { return false }
-            let prefix = CFRange(location: 0, length: end)
-            let before = CFStringCreateWithSubstring(nil, CFAttributedStringGetString(previous.storage), prefix)
-            guard CFStringCompareWithOptions(CFAttributedStringGetString(storage), before, prefix, []) == .compareEqualTo else { return false }
-            var index = 0
-            while index < end {
+        func kept(_ starts: [Int], of previous: Self, limit: Int) -> LoomKeptLines? {
+            let text = units, end = min(limit, LoomKeptLines.shared(text, previous.units))
+            var shared = 0
+            while shared < end {
                 var a = CFRange(), b = CFRange()
-                let lhs = CFAttributedStringGetAttributes(storage, index, &a)
-                let rhs = CFAttributedStringGetAttributes(previous.storage, index, &b)
-                guard CFEqual(lhs, rhs) else { return false }
-                index = min(a.location + a.length, b.location + b.length)
+                let lhs = CFAttributedStringGetAttributes(storage, shared, &a)
+                let rhs = CFAttributedStringGetAttributes(previous.storage, shared, &b)
+                guard CFEqual(lhs, rhs) else { break }
+                shared = min(a.location + a.length, b.location + b.length, end)
             }
-            return true
+            return LoomKeptLines(starts: starts, text: text, shared: shared)
         }
 
         public func layout(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: CTLineTruncationType = .end) -> LoomHostTextLayout? {

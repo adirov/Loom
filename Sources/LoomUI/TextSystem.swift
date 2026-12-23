@@ -139,6 +139,13 @@ public final class TextSystem: TextMeasurer {
         let width: CGFloat
         let palette: Int
         let lines: [LoomShapedLine]
+        let quotes: [(range: NSRange, quote: LoomQuote)]
+
+        func kept(for next: PreparedLabel) -> LoomKeptLines? {
+            func space(_ quotes: [(range: NSRange, quote: LoomQuote)], _ start: Int) -> Double? { quotes.first { NSLocationInRange(start, $0.range) }?.quote.space }
+            let starts = lines.map(\.characterRange.location)
+            return next.string.kept(starts, of: label, limit: starts.first { space(quotes, $0) != space(next.quoteRanges, $0) } ?? .max)
+        }
     }
 
     private var previousWrap: WrappedText?
@@ -1207,14 +1214,9 @@ public final class TextSystem: TextMeasurer {
                 publish(truncated, for: w)
                 continue
             }
-            let previous: WrappedText?
-            if k.spans.isNull {
-                previous = nil
-            } else {
-                lock.lock()
-                previous = previousWrap?.width == w ? previousWrap : alternateWrap
-                lock.unlock()
-            }
+            lock.lock()
+            let previous = previousWrap?.width == w ? previousWrap : alternateWrap
+            lock.unlock()
             let box = shapePrepared(prepared, width: w, natural: ideal, preferTypesetter: false, borrowed: &borrowed, previous: previous, revision: revision)
             shapedCount += 1
             publish(box, for: w)
@@ -1491,19 +1493,13 @@ public final class TextSystem: TextMeasurer {
             }
         }
         let length = string.length
-        let reusable = length > 1_024 && length <= 32_768 && !k.spans.isNull && !k.secret && k.host == nil
+        let reusable = length > 1_024 && length <= 32_768 && !k.secret && k.host == nil
             && prepared.limit == Int.max && k.truncation != TextKey.balance && firstLineIndent == 0
-            && prepared.quoteRanges.isEmpty && prepared.parsedImages.isEmpty && prepared.parsedEmojis.isEmpty
-            && string.startsWithLetter
-            && string.isSingleParagraph
+        let previous = reusable && previous?.width == width && previous?.palette == theme.identity ? previous : nil
+        let kept = previous?.kept(for: prepared)
+        let typesetter = kept.flatMap { $0.context > 0 ? string.breaker(from: $0.context) : nil } ?? sharedBreaker()
+        let breaker = LoomResumedBreaker(typesetter, lines: previous?.lines ?? [], kept: kept)
         var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width)
-        if reusable, let previous, previous.width == width, previous.palette == theme.identity, previous.lines.count >= 5 {
-            let count = previous.lines.count - 3
-            if string.matchesPrefix(of: previous.label, through: previous.lines[count + 1].characterRange.location) {
-                flow.reuse(previous.lines[..<count], next: previous.lines[count].characterRange.location)
-            }
-        }
-        let breaker = (flow.start > 0 ? string.tailBreaker(at: flow.start) : nil) ?? sharedBreaker()
         let mode = LoomCoreTextBackend.truncation(k.truncation)
         let lines: [LoomShapedLine], origins: [CGPoint], size: CGSize, truncated: Bool, truncationSource: LoomShapedLine?
         var quoteBoxes: [TextQuote] = []
@@ -1531,7 +1527,7 @@ public final class TextSystem: TextMeasurer {
                         if let nativeTruncationInk = prepared.nativeTruncationInk {
                             ink = TextSystem.ink(nativeTruncationInk, "text", &inks)
                         } else {
-                            let index = min(length - 1, breaker.clusterEnd(at: start, width: lineWidth))
+                            let index = min(length - 1, typesetter.clusterEnd(at: start, width: lineWidth))
                             ink = string.truncationInk(near: index)
                         }
                         tokenAttributes.setInk(ink, color: theme.color(inks[ink].ref, default: inks[ink].fallback))
@@ -1577,7 +1573,7 @@ public final class TextSystem: TextMeasurer {
             lock.lock()
             if revision == generation {
                 if previousWrap?.width != width { alternateWrap = previousWrap }
-                previousWrap = WrappedText(label: string, width: width, palette: theme.identity, lines: lines)
+                previousWrap = WrappedText(label: string, width: width, palette: theme.identity, lines: lines, quotes: prepared.quoteRanges)
             }
             lock.unlock()
         }
@@ -1593,7 +1589,7 @@ public final class TextSystem: TextMeasurer {
         layoutCount += 1
         let theme = current
         let known = fonts[k.font]
-        let previous = k.spans.isNull ? nil : (previousWrap?.width == width ? previousWrap : alternateWrap)
+        let previous = previousWrap?.width == width ? previousWrap : alternateWrap
         let revision = generation
         lock.unlock()
         let usesNativeFont = theme.nativeFont(k.font) != nil

@@ -28,6 +28,23 @@ public protocol LoomHostLayer: AnyObject {
     func removeFromSuperlayer()
 }
 
+public protocol LoomHostHolder: AnyObject {
+    var nativeHost: LoomHost { get }
+}
+
+public protocol LoomFocusTargetHolder: AnyObject {
+    var focusTarget: LoomFocusTarget? { get }
+}
+
+public protocol LoomHostLayerHolder: AnyObject {
+    var nativeContent: LoomHostLayer { get }
+    func attached(to host: LoomHost?)
+}
+
+public extension LoomHostLayerHolder {
+    func attached(to host: LoomHost?) {}
+}
+
 package protocol LoomFocusHost: LoomHost, LoomFocusTarget {
     var frameWindow: LoomHostWindow? { get }
     var isHiddenOrHasHiddenAncestor: Bool { get }

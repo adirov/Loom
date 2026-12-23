@@ -79,7 +79,6 @@ public struct LoomTextFlow<Line: LoomFlowLine> {
     public private(set) var origins: [CGPoint] = []
     public private(set) var truncated = false
     public private(set) var truncationSource: Line?
-    public private(set) var start = 0
     private let grid: LoomLineGrid
     private let width: CGFloat
     private var widest: CGFloat = 0
@@ -94,13 +93,9 @@ public struct LoomTextFlow<Line: LoomFlowLine> {
         CGSize(width: ceil(widest), height: lines.isEmpty ? grid.advance : height)
     }
 
-    public mutating func reuse(_ known: ArraySlice<Line>, next: Int) {
-        for line in known { append(line, indent: 0) }
-        start = next
-    }
-
     public mutating func wrap<Breaker: LoomFlowBreaking>(_ breaker: Breaker, breakWidth: CGFloat, indent firstIndent: CGFloat = 0, limit: Int = .max, clips: Bool = false,
                                                          fit: (_ start: Int, _ count: Int, _ width: CGFloat) -> (line: Line, source: Line)) where Breaker.Line == Line {
+        var start = 0
         while start < breaker.length {
             let indent = lines.isEmpty ? firstIndent : 0
             let lineWidth = breakWidth - indent
@@ -137,6 +132,95 @@ public struct LoomTextFlow<Line: LoomFlowLine> {
         origins.append(CGPoint(x: indent, y: grid.baseline(lines.count)))
         lines.append(line)
         height += grid.advance
+    }
+}
+
+public struct LoomResumedBreaker<Breaker: LoomFlowBreaking>: LoomFlowBreaking {
+    private let breaker: Breaker
+    private let lines: [Breaker.Line]
+    private let starts: [Int]
+
+    public init(_ breaker: Breaker, lines: [Breaker.Line], kept: LoomKeptLines?) {
+        self.breaker = breaker
+        self.lines = lines
+        starts = kept?.starts ?? []
+    }
+
+    public var length: Int { breaker.length }
+
+    public func suggestedCount(at start: Int, width: CGFloat) -> Int {
+        index(at: start).map { starts[$0 + 1] - start } ?? breaker.suggestedCount(at: start, width: width)
+    }
+
+    public func count(at start: Int, width: CGFloat) -> Int {
+        index(at: start).map { starts[$0 + 1] - start } ?? breaker.count(at: start, width: width)
+    }
+
+    public func line(at start: Int, count: Int) -> Breaker.Line {
+        index(at: start).map { lines[$0] } ?? breaker.line(at: start, count: count)
+    }
+
+    public func rest(at start: Int) -> Breaker.Line { breaker.rest(at: start) }
+
+    private func index(at start: Int) -> Int? {
+        let index = starts.orderedFirstIndex { $0 >= start }
+        return index + 1 < starts.count && starts[index] == start ? index : nil
+    }
+}
+
+public struct LoomKeptLines: Equatable {
+    public let starts: [Int]
+    public let context: Int
+
+    public init?(starts: [Int], text: [UInt16], shared: Int) {
+        guard let last = starts.lastIndex(where: { $0 <= shared }), last > 0 else { return nil }
+        let first = (1...last).last { text[starts[$0] - 1] == 0x0A } ?? 0
+        if last > first + 1, let context = Self.context(text, paragraph: starts[first], next: starts[last - 1], end: starts[last]) {
+            (self.starts, self.context) = (Array(starts[..<last]), context)
+        } else if first > 0 {
+            (self.starts, context) = (Array(starts[...first]), starts[first])
+        } else {
+            return nil
+        }
+    }
+
+    public static func shared(_ text: [UInt16], _ previous: [UInt16]) -> Int {
+        let limit = min(text.count, previous.count)
+        var end = 0
+        while end < limit, text[end] == previous[end] { end += 1 }
+        return end
+    }
+
+    private static func context(_ text: [UInt16], paragraph: Int, next: Int, end: Int) -> Int? {
+        guard text[paragraph..<next].contains(where: isLetter), text[next..<end].contains(where: isLetter) else { return nil }
+        var hasBracket = false, hasRightToLeft = false
+        for unit in text[paragraph...] {
+            if unit == 0x0A { break }
+            switch unit {
+            case 0x0B...0x0D, 0x1C...0x1E, 0x85, 0x061C, 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: return nil
+            case 0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D, 0x2329, 0x232A, 0x3008...0x3011, 0x3014...0x301B, 0xFF08, 0xFF09, 0xFF3B, 0xFF3D, 0xFF5B, 0xFF5D: hasBracket = true
+            case 0x0590...0x08FF, 0xD802, 0xD803, 0xD83A, 0xD83B, 0xFB1D...0xFDFF, 0xFE70...0xFEFF: hasRightToLeft = true
+            default: break
+            }
+            if hasBracket && hasRightToLeft { return nil }
+        }
+        let margin = 64
+        guard next - paragraph > 2 * margin, text[paragraph..<next].first(where: { $0 >= 0x80 || startsWord($0) }).map(startsWord) == true else { return paragraph }
+        return (paragraph + 1...next - margin).last { text[$0 - 1] == 0x20 && startsWord(text[$0]) } ?? paragraph
+    }
+
+    private static func startsWord(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 0x41...0x5A, 0x61...0x7A, 0x0400...0x0481: return true
+        default: return false
+        }
+    }
+
+    private static func isLetter(_ unit: UInt16) -> Bool {
+        switch Unicode.Scalar(unit)?.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .otherLetter: return true
+        default: return false
+        }
     }
 }
 

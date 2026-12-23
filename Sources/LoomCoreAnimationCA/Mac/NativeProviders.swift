@@ -5,9 +5,7 @@ public protocol LoomViewProvider: AnyObject {
     var view: NSView { get }
 }
 
-public protocol LoomNativeHostProvider: LoomViewProvider {
-    var nativeHost: LoomHost { get }
-}
+public protocol LoomNativeHostProvider: LoomViewProvider, LoomHostHolder {}
 
 public extension LoomNativeHostProvider {
     var view: NSView { nativeHost as! NSView }
@@ -28,9 +26,7 @@ public protocol LoomResponderProvider: AnyObject {
     var responder: NSResponder? { get }
 }
 
-public protocol LoomFocusTargetProvider: LoomResponderProvider {
-    var focusTarget: LoomFocusTarget? { get }
-}
+public protocol LoomFocusTargetProvider: LoomResponderProvider, LoomFocusTargetHolder {}
 
 public extension LoomFocusTargetProvider {
     var responder: NSResponder? { focusTarget as? NSResponder }
@@ -45,15 +41,11 @@ public extension LoomHostedContent {
     func hosted(in view: NSView?) {}
 }
 
-public protocol LoomNativeContentProvider: LoomHostedContent {
-    var nativeContent: LoomHostLayer { get }
-    func attached(to host: LoomHost?)
-}
+public protocol LoomNativeContentProvider: LoomHostedContent, LoomHostLayerHolder {}
 
 public extension LoomNativeContentProvider {
     var layer: CALayer { nativeContent as! CALayer }
     func hosted(in view: NSView?) { attached(to: view) }
-    func attached(to host: LoomHost?) {}
 }
 
 public protocol LoomAttachedContent: AnyObject {

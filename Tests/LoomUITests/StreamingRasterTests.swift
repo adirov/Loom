@@ -51,18 +51,18 @@ final class StreamingRasterTests: XCTestCase {
     func testGrowingAnswerMatchesFullDrawing() throws {
         let styles: [[String: Value]] = [
             [:], ["weight": .string("bold")], ["code": .bool(true), "background": .string("#8040c080")], ["strike": .bool(true)],
-            ["background": .string("#20a0ff60"), "block": .bool(true)], ["color": .string("#d02040")], ["background": .string("#30d06080"), "pill": .bool(true)]
+            ["background": .string("#20a0ff60"), "block": .bool(true)], ["color": .string("#d02040")], ["background": .string("#30d06080"), "pill": .bool(true)], ["emoji": .string("1")]
         ]
-        for (scale, align) in [(CGFloat(1), Align.start), (2, .start), (2, .center), (2, .end)] {
+        for (scale, align, ending) in [(CGFloat(1), Align.start, ""), (2, .start, "\n"), (2, .center, ""), (2, .end, "\n")] {
             let system = TextSystem(theme: .light)
-            let body = [Span](repeating: word, count: 24) + styles.map { ("inline words that can wrap ", $0) } + [Span](repeating: word, count: 8)
-            var spans = body
+            let word: Span = (word.text + ending, [:])
+            var spans = [Span](repeating: word, count: 24) + styles.map { ("inline words that can wrap ", $0) } + [Span](repeating: word, count: 8)
             var last = try box(system, spans)
             let streamed = StreamedText()
             try check(streamed, last, plan(last, scale: scale, align: align))
             var kept = 0
             for step in 0..<40 {
-                spans.append((step % 5 == 4 ? "👍🏽 e\u{301}\u{302}\u{303} " : "next words ", styles[step % styles.count]))
+                spans.append((step % 5 == 4 ? "👍🏽 e\u{301}\u{302}\u{303} " + ending : "next words ", styles[step % styles.count]))
                 let next = try box(system, spans)
                 if next.size.height == last.size.height, next.unchangedHeight(since: last) != nil { kept += 1 }
                 try check(streamed, next, plan(next, scale: scale, align: align))
