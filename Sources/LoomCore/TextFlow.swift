@@ -173,7 +173,7 @@ public struct LoomKeptLines: Equatable {
     public let context: Int
 
     public init?(starts: [Int], text: [UInt16], shared: Int) {
-        guard let last = starts.lastIndex(where: { $0 <= shared }), last > 0 else { return nil }
+        guard let last = starts.lastIndex(where: { $0 <= shared }), last > 0, !text[..<starts[last]].contains(where: Self.isolatesDirection) else { return nil }
         let first = (1...last).last { text[starts[$0] - 1] == 0x0A } ?? 0
         if last > first + 1, let context = Self.context(text, paragraph: starts[first], next: starts[last - 1], end: starts[last]) {
             (self.starts, self.context) = (Array(starts[..<last]), context)
@@ -207,6 +207,10 @@ public struct LoomKeptLines: Equatable {
         let margin = 64
         guard next - paragraph > 2 * margin, text[paragraph..<next].first(where: { $0 >= 0x80 || startsWord($0) }).map(startsWord) == true else { return paragraph }
         return (paragraph + 1...next - margin).last { text[$0 - 1] == 0x20 && startsWord(text[$0]) } ?? paragraph
+    }
+
+    private static func isolatesDirection(_ unit: UInt16) -> Bool {
+        (0x202A...0x202E).contains(unit) || (0x2066...0x2069).contains(unit)
     }
 
     private static func startsWord(_ unit: UInt16) -> Bool {

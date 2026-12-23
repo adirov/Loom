@@ -96,6 +96,17 @@ final class TextFlowTests: XCTestCase {
         for (next, previous) in [("one too\nthree four\nfive", text), ("", text), (text, "")] { XCTAssertNil(kept(next, of: previous, width: 75)) }
     }
 
+    func testAnOpenedDirectionReachesTheParagraphsAfterIt() {
+        for mark in ["\u{202A}", "\u{202E}", "\u{2066}", "\u{2067}", "\u{2068}"] {
+            let text = "one \(mark)two\nthree four\nfive"
+            XCTAssertNil(kept(text + " six", of: text, width: 75), mark.debugDescription)
+        }
+        for mark in ["\u{200E}", "\u{200F}", "\u{061C}"] {
+            let text = "one \(mark)two\nthree four\nfive"
+            XCTAssertNotNil(kept(text + " six", of: text, width: 75), mark.debugDescription)
+        }
+    }
+
     func testALongParagraphIsShapedFromAWordNearItsEnd() throws {
         for word in ["words ", "слова "] {
             let body = "first\n1. " + String(repeating: word, count: 80)
