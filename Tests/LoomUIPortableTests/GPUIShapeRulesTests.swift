@@ -5,20 +5,6 @@ import XCTest
 final class GPUIShapeRulesTests: XCTestCase {
     private let box = CGRect(x: 10, y: 20, width: 40, height: 30)
 
-    func testRadiusOfARoundedOutline() {
-        let end = CGPoint(x: 50, y: 35)
-        XCTAssertEqual(GPUIRoundedOutline.radius(in: box, end: end, corner: CGPoint(x: 42, y: 50)), 8)
-        XCTAssertNil(GPUIRoundedOutline.radius(in: box, end: end, corner: CGPoint(x: 50, y: 50)))
-        XCTAssertNil(GPUIRoundedOutline.radius(in: box, end: end, corner: nil))
-        var asked = false
-        func corner() -> CGPoint? {
-            asked = true
-            return CGPoint(x: 42, y: 50)
-        }
-        XCTAssertNil(GPUIRoundedOutline.radius(in: box, end: CGPoint(x: 50, y: 20), corner: corner()))
-        XCTAssertFalse(asked)
-    }
-
     private func clip(_ change: (inout GPUIShapeClip) -> Void = { _ in }) -> GPUIShapeClip {
         var clip = GPUIShapeClip(hasContents: false, opacity: 1, shadowOpacity: 0, borderWidth: 0, background: 0, lineWidth: 0,
                                  masksToBounds: false, cornerRadius: 0, bounds: box)

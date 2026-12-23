@@ -262,6 +262,32 @@ final class GPUIMirrorPixelTests: GPUIPixelTestCase {
         try compare(root, "shadow-path", tolerance: 8, allowed: 0.005)
     }
 
+    func testBubbleShadows() throws {
+        var corners = LoomCornerRadii()
+        (corners.topLeading, corners.topTrailing, corners.bottomTrailing, corners.bottomLeading) = (18, 12, 4, 18)
+        for (theme, fill, back) in [("day", color(1, 1, 1), color(0.66, 0.78, 0.63)), ("night", color(0.2, 0.56, 0.93, 0.6), color(0.06, 0.09, 0.14))] {
+            for (radius, x) in [(3, 30), (6, 30.25), (12, 30)] as [(CGFloat, CGFloat)] {
+                for density in [1, 2] as [CGFloat] {
+                    scale = density
+                    let root = makeRoot()
+                    root.backgroundColor = back
+                    let bubble = box(CGRect(x: x, y: 30, width: 100, height: 50), nil, in: root)
+                    bubble.shadowOpacity = 0.5
+                    bubble.shadowRadius = radius
+                    bubble.shadowOffset = CGSize(width: 1, height: 3)
+                    bubble.shadowPath = corners.path(bubble.bounds)
+                    let shape = CAShapeLayer()
+                    shape.delegate = LoomActionlessDelegate.shared
+                    shape.frame = bubble.bounds
+                    shape.path = bubble.shadowPath
+                    shape.fillColor = fill
+                    bubble.addSublayer(shape)
+                    try compare(root, "bubble-\(theme)-\(Int(radius))@\(Int(density))", tolerance: 4, allowed: 0)
+                }
+            }
+        }
+    }
+
     func testAStillShadowIsNotBuiltAgainWhenItMoves() throws {
         let root = makeRoot()
         let group = box(CGRect(x: 30, y: 20, width: 60, height: 50), nil, in: root)

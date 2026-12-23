@@ -110,7 +110,7 @@ protocol GPUILookValues {
     func matrix(_ value: Any?) -> LoomTransform3D?
     func background(_ value: Any?) -> SIMD4<Double>?
     func shadowOpacity(_ value: Any?) -> Double?
-    func shadowBox(_ value: Any?) -> (rect: CGRect, corner: CGFloat)?
+    func shadow(_ value: Any?) -> GPUIOutline?
     func picture(_ value: Any?) -> AnyObject?
     func outline(_ value: Any?) -> GPUIOutline?
 }
@@ -183,10 +183,8 @@ private struct GPUITrackReader {
         case .shadowOpacity:
             return add(target, timing, curve(values.compactMap { looks.shadowOpacity($0).map { Value(repeating: $0) } }))
         case .shadowBox:
-            let boxes = values.compactMap(looks.shadowBox)
-            guard boxes.allSatisfy({ ($0.corner == 0) == (boxes[0].corner == 0) }) else { return false }
-            return add(target, timing, curve(boxes.map { Value(Double($0.rect.minX), Double($0.rect.minY), Double($0.rect.width), Double($0.rect.height)) }))
-                && add(.shadowCorner, timing, curve(boxes.map { Value(repeating: Double($0.corner)) }))
+            guard let boxes = GPUIRoundedBox.morph(values.compactMap(looks.shadow)) else { return false }
+            return add(target, timing, curve(boxes.map(\.sides))) && add(.shadowCorner, timing, curve(boxes.map(\.radii)))
         case .picture:
             let first = pictures.count
             pictures += values.map(looks.picture)

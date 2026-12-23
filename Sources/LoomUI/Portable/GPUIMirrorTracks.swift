@@ -66,7 +66,7 @@ struct GPUIAnimatedLook: Equatable {
     var background: SIMD4<Double>?
     var shadowOpacity: Double?
     var shadowBox: SIMD4<Double>?
-    var shadowCorner: Double?
+    var shadowCorner: SIMD4<Double>?
     var picture: Int?
     var outline: Double?
 }
@@ -187,7 +187,7 @@ struct GPUILayerTracks {
             case .background: look.background = value
             case .shadowOpacity: look.shadowOpacity = value.x
             case .shadowBox: look.shadowBox = value
-            case .shadowCorner: look.shadowCorner = value.x
+            case .shadowCorner: look.shadowCorner = value
             case .picture: look.picture = Int((value.x + 0.5).rounded(.down))
             case .outline: look.outline = value.x
             default: break

@@ -163,7 +163,7 @@ final class GPUIAnimationTrackTests: XCTestCase {
         let first = NSObject(), second = NSObject()
         let tracks = try XCTUnwrap(Tracks([
             look(.background, SIMD4(0, 0, 0, 1), SIMD4(1, 0.5, 0, 1)), look(.shadowOpacity, .zero, .init(repeating: 0.8)),
-            look(.shadowBox, SIMD4(0, 0, 10, 10), SIMD4(-4, 0, 30, 20)), look(.shadowCorner, .init(repeating: 2), .init(repeating: 6)),
+            look(.shadowBox, SIMD4(0, 0, 10, 10), SIMD4(-4, 0, 30, 20)), look(.shadowCorner, .init(repeating: 2), SIMD4(6, 6, 8, 2)),
             look(.picture, .init(repeating: 0), .init(repeating: 1)), look(.opacity, .zero, .init(repeating: 1)),
         ], pictures: [first, second]))
         XCTAssertTrue(tracks.changesLook)
@@ -172,7 +172,7 @@ final class GPUIAnimationTrackTests: XCTestCase {
         XCTAssertEqual(shown, GPUIAnimatedLook())
         XCTAssertNil(tracks.picture(shown))
         XCTAssertTrue(tracks.apply(at: 1.25, to: &shown))
-        XCTAssertEqual(shown, GPUIAnimatedLook(background: SIMD4(0.25, 0.125, 0, 1), shadowOpacity: 0.2, shadowBox: SIMD4(-1, 0, 15, 12.5), shadowCorner: 3, picture: 0))
+        XCTAssertEqual(shown, GPUIAnimatedLook(background: SIMD4(0.25, 0.125, 0, 1), shadowOpacity: 0.2, shadowBox: SIMD4(-1, 0, 15, 12.5), shadowCorner: SIMD4(3, 3, 3.5, 2), picture: 0))
         XCTAssertTrue(tracks.picture(shown) === first)
         XCTAssertTrue(tracks.apply(at: 1.5, to: &shown))
         XCTAssertTrue(tracks.picture(shown) === second)

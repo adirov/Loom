@@ -264,6 +264,75 @@ final class GPUIMirrorShapesTests: XCTestCase {
         XCTAssertEqual(mirror.resources.pathCount, 0)
     }
 
+    private func bubble(_ box: CGRect) -> CGPath {
+        var corners = LoomCornerRadii()
+        (corners.topLeading, corners.topTrailing, corners.bottomTrailing, corners.bottomLeading) = (18, 12, 4, 6)
+        return corners.path(box)
+    }
+
+    func testRoundedShapesAreQuadsAndClips() throws {
+        CATransaction.setDisableActions(true)
+        let root = CALayer()
+        root.frame = rect
+        root.isGeometryFlipped = true
+        let box = CGRect(x: 5.3, y: 6, width: 80.1, height: 50), radii = GPUIRadii(topLeft: 18, topRight: 12, bottomRight: 4, bottomLeft: 6)
+        let layer = shape(bubble(box))
+        root.addSublayer(layer)
+        let mirror = GPUIMirror()
+        func items() -> [GPUIItem] {
+            _ = mirror.frame(root: root, size: rect.size, scale: 2, time: 1)
+            return mirror.items
+        }
+        func assertQuad(line: UInt = #line) {
+            guard case let .quad(quad)? = items().first, mirror.items.count == 1 else { return XCTFail("no quad", line: line) }
+            XCTAssertTrue(quad.rect.isNear(box), line: line)
+            XCTAssertEqual(quad.radii, radii, line: line)
+            XCTAssertEqual(quad.fill, mirror.color(blue), line: line)
+        }
+        func assertPath(line: UInt = #line) {
+            XCTAssertFalse(items().contains { if case .quad = $0 { return true } else { return false } }, line: line)
+            XCTAssertTrue(mirror.items.contains { if case .path = $0 { return true } else { return false } }, line: line)
+        }
+        assertQuad()
+        layer.strokeColor = red
+        assertPath()
+        layer.lineWidth = 0
+        assertQuad()
+        layer.transform = CATransform3DMakeRotation(0.1, 0, 0, 1)
+        assertPath()
+        layer.transform = CATransform3DMakeScale(1, 0.5, 1)
+        assertPath()
+        layer.transform = CATransform3DIdentity
+        layer.path = CGPath(rect: box, transform: nil)
+        assertPath()
+        layer.path = CGPath(ellipseIn: box, transform: nil)
+        assertPath()
+        let mask = shape(bubble(box))
+        layer.mask = mask
+        let clips = items().compactMap { item -> (CGRect, GPUIRadii)? in if case let .pushClip(rect, radii) = item { return (rect, radii) } else { return nil } }
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertTrue(try XCTUnwrap(clips.first).0.isNear(box))
+        XCTAssertEqual(clips.first?.1, radii)
+        XCTAssertFalse(mirror.items.contains(.beginMask))
+        mask.path = CGPath(ellipseIn: box, transform: nil)
+        XCTAssertTrue(items().contains(.beginMask))
+    }
+
+    func testRoundedShapesMatchCoreAnimation() throws {
+        for (index, x) in [5, 5.25, 5.4].enumerated() {
+            try compare("rounded-fill-\(index)", shape(bubble(CGRect(x: x, y: 6, width: 80, height: 50))), meanLimit: 0.2, outlierLimit: 0)
+            let layer = CALayer()
+            layer.frame = rect
+            layer.backgroundColor = red
+            let child = CALayer()
+            child.frame = CGRect(x: 36, y: 4, width: 60, height: 55)
+            child.backgroundColor = blue
+            layer.addSublayer(child)
+            layer.mask = shape(bubble(CGRect(x: x, y: 6, width: 80, height: 50)))
+            try compare("rounded-mask-\(index)", layer, meanLimit: 0.2, outlierLimit: 0)
+        }
+    }
+
     func testNativeMaterialsAreReadFromTheirViews() throws {
         let view = NSVisualEffectView(frame: rect)
         view.wantsLayer = true

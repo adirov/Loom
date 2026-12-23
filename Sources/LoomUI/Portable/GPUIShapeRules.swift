@@ -2,14 +2,6 @@ import Foundation
 import LoomCore
 import LoomCoreAnimation
 
-enum GPUIRoundedOutline {
-    static func radius(in box: CGRect, end: CGPoint, corner: @autoclosure () -> CGPoint?) -> CGFloat? {
-        guard end == CGPoint(x: box.maxX, y: box.midY), let corner = corner() else { return nil }
-        let radius = box.maxX - corner.x
-        return radius > 0 ? radius : nil
-    }
-}
-
 struct GPUIShapeClip {
     var hasContents: Bool
     var opacity: Float

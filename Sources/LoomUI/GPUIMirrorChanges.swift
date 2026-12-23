@@ -635,9 +635,9 @@ private struct GPUILayerLooks: GPUILookValues {
         return (value as? NSNumber)?.doubleValue
     }
 
-    func shadowBox(_ value: Any?) -> (rect: CGRect, corner: CGFloat)? {
+    func shadow(_ value: Any?) -> GPUIOutline? {
         guard let own = layer.shadowPath else { return nil }
-        return path(value ?? own).flatMap(gpuiRoundedPath)
+        return path(value ?? own).map { GPUIOutline(GPUIMirrorResources.commands($0)) }
     }
 
     func picture(_ value: Any?) -> AnyObject? {

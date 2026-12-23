@@ -448,6 +448,41 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.quads.map(\.shadow), [.init()])
     }
 
+    func testARoundedShadowPathNeedsNoGroup() throws {
+        let layer = box(10, 10, 61.3, 40.7, red)
+        layer.cornerRadius = 18
+        layer.shadowOpacity = 1
+        layer.shadowRadius = 3
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowColor = color(blue)
+        var corners = LoomCornerRadii()
+        (corners.topLeading, corners.topTrailing, corners.bottomTrailing, corners.bottomLeading) = (18, 18, 18, 18)
+        layer.shadowPath = corners.path(layer.bounds)
+        record()
+        let shadow = GPUIShadow(x: 0, y: 1, blur: 3, color: blue)
+        XCTAssertEqual(sink.items.count, 1)
+        XCTAssertEqual(sink.quads.map(\.shadow), [shadow])
+        XCTAssertEqual(sink.quads.map(\.fill), [red])
+        XCTAssertEqual(sink.quads.map(\.radii), [GPUIRadii(all: 18)])
+        corners.bottomTrailing = 4
+        layer.shadowPath = corners.path(layer.bounds)
+        record()
+        XCTAssertEqual(sink.items.count, 2)
+        XCTAssertEqual(sink.quads.map(\.shadow), [shadow, GPUIShadow()])
+        XCTAssertEqual(sink.quads.map(\.fill), [0, red])
+        XCTAssertEqual(sink.quads.map(\.radii), [GPUIRadii(topLeft: 18, topRight: 18, bottomRight: 4, bottomLeft: 18), GPUIRadii(all: 18)])
+        XCTAssertTrue(try XCTUnwrap(sink.quads.first).rect.isNear(rect(10, 10, 61.3, 40.7)))
+        root.isGeometryFlipped = false
+        record()
+        XCTAssertEqual(sink.quads.first?.radii, GPUIRadii(topLeft: 18, topRight: 4, bottomRight: 18, bottomLeft: 18))
+        let tailed = CGMutablePath()
+        tailed.addPath(corners.path(layer.bounds))
+        tailed.addEllipse(in: rect(55, 30, 10, 10))
+        layer.shadowPath = tailed
+        record()
+        XCTAssertTrue(sink.items.contains(.endShadow))
+    }
+
     func testContentsGravity() throws {
         let layer = box(0, 0, 40, 40)
         layer.contents = try image(20, 10)

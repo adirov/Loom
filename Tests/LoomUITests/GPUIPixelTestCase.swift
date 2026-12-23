@@ -11,7 +11,7 @@ class GPUIPixelTestCase: XCTestCase {
     }()
 
     var size: CGSize { CGSize(width: 160, height: 120) }
-    let scale: CGFloat = 2
+    var scale: CGFloat = 2
     private var width: Int { Int(size.width * scale) }
     private var height: Int { Int(size.height * scale) }
 

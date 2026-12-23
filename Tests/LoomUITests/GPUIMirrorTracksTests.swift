@@ -78,16 +78,19 @@ final class GPUIMirrorTracksTests: XCTestCase {
         XCTAssertTrue((tracks.picture(look) ?? layer.contents as AnyObject?) === shown.contents as AnyObject?, name, line: line)
         let color = look.background ?? layer.backgroundColor.flatMap(GPUIColor.channels) ?? .zero, expected = shown.backgroundColor.flatMap(GPUIColor.channels) ?? .zero
         for index in 0 ..< 4 { XCTAssertEqual(color[index], expected[index], accuracy: 0.002, "\(name) channel \(index)", line: line) }
-        var paths: [([CGPoint], CGPath?)] = []
-        if let box = look.shadowBox, let corner = look.shadowCorner { paths.append((points(rounded(CGRect(x: box.x, y: box.y, width: box.z, height: box.w), CGFloat(corner))), shown.shadowPath)) }
-        if let outline = tracks.outline(look) { paths.append((points(outline.commands), (shown as? CAShapeLayer)?.path)) }
-        for (found, path) in paths {
-            let expected = path.map(points) ?? []
-            XCTAssertGreaterThanOrEqual(expected.count, found.count, name, line: line)
-            for (point, other) in zip(found, expected) {
-                XCTAssertEqual(point.x, other.x, accuracy: 0.01, name, line: line)
-                XCTAssertEqual(point.y, other.y, accuracy: 0.01, name, line: line)
+        if let sides = look.shadowBox, let radii = look.shadowCorner {
+            guard let box = shown.shadowPath.flatMap({ GPUIRoundedBox($0) }) else { return XCTFail("\(name) is not a box at \(time)", line: line) }
+            for index in 0 ..< 4 {
+                XCTAssertEqual(sides[index], box.sides[index], accuracy: 0.01, "\(name) side \(index)", line: line)
+                XCTAssertEqual(radii[index], box.radii[index], accuracy: 0.01, "\(name) corner \(index)", line: line)
             }
+        }
+        guard let outline = tracks.outline(look) else { return }
+        let found = points(outline.commands), places = (shown as? CAShapeLayer)?.path.map(points) ?? []
+        XCTAssertGreaterThanOrEqual(places.count, found.count, name, line: line)
+        for (point, other) in zip(found, places) {
+            XCTAssertEqual(point.x, other.x, accuracy: 0.01, name, line: line)
+            XCTAssertEqual(point.y, other.y, accuracy: 0.01, name, line: line)
         }
     }
 
@@ -210,6 +213,12 @@ final class GPUIMirrorTracksTests: XCTestCase {
         return layer
     }
 
+    private func bubble(_ rect: CGRect, _ topLeading: CGFloat, _ topTrailing: CGFloat, _ bottomTrailing: CGFloat, _ bottomLeading: CGFloat) -> CGPath {
+        var corners = LoomCornerRadii()
+        (corners.topLeading, corners.topTrailing, corners.bottomTrailing, corners.bottomLeading) = (topLeading, topTrailing, bottomTrailing, bottomLeading)
+        return corners.path(rect)
+    }
+
     private func blob(_ size: CGFloat) -> CGPath {
         let path = CGMutablePath()
         path.move(to: CGPoint(x: size, y: 0))
@@ -233,6 +242,12 @@ final class GPUIMirrorTracksTests: XCTestCase {
         let plain = card()
         plain.shadowPath = square
         try check("square shadow", on: plain, [basic("shadowPath", rounded(CGRect(x: 5, y: 5, width: 40, height: 10), 0), nil, .easeOut)])
+        let small = bubble(CGRect(x: 0, y: 0, width: 60, height: 40), 18, 18, 4, 18), tall = bubble(CGRect(x: -20, y: 4, width: 200, height: 90), 18, 6, 18, 30)
+        for timing in [nil, CAMediaTimingFunctionName.easeInEaseOut] { try check("bubble shadow", on: card(), [basic("shadowPath", small, tall, timing)]) }
+        let bubbled = card()
+        bubbled.shadowPath = small
+        try check("bubble shadow to the model", on: bubbled, [spring("shadowPath", tall, nil, damping: 26)])
+        try check("bubble shadow keys", on: card(), [frames("shadowPath", [small, tall, bubble(CGRect(x: 0, y: 0, width: 40, height: 40), 20, 20, 20, 20)])])
         let first = try picture(), second = try picture(), third = try picture()
         for (from, to) in [(first, second), (first, nil), (nil, second)] as [(CGImage?, CGImage?)] {
             let layer = card()
@@ -298,6 +313,8 @@ final class GPUIMirrorTracksTests: XCTestCase {
         try check("shadow without a path", isSupported: false, [basic("shadowPath", CGPath(rect: .zero, transform: nil), CGPath(rect: CGRect(x: 0, y: 0, width: 9, height: 9), transform: nil))])
         try check("shadow of another shape", isSupported: false, on: card(), [basic("shadowPath", rounded(CGRect(x: 0, y: 0, width: 9, height: 9), 0), nil)])
         try check("free shadow", isSupported: false, on: card(), [basic("shadowPath", blob(9), nil)])
+        let sharp = bubble(CGRect(x: 0, y: 0, width: 60, height: 40), 18, 18, 0, 18), round = bubble(CGRect(x: 0, y: 0, width: 60, height: 40), 18, 18, 4, 18)
+        try check("shadow that loses a corner", isSupported: false, on: card(), [basic("shadowPath", sharp, round)])
         let shape = CAShapeLayer()
         shape.path = blob(20)
         try check("another outline", isSupported: false, on: shape, [basic("path", rounded(CGRect(x: 0, y: 0, width: 9, height: 9), 2), nil)])

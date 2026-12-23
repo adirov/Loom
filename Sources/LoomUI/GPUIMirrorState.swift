@@ -28,7 +28,7 @@ struct GPUILayerShadow {
     var offset: CGSize
     var radius: CGFloat
     var path: CGPath?
-    var outline: (rect: CGRect, radius: CGFloat)?
+    var outline: GPUIRoundedBox?
 }
 
 final class GPUIColors {
@@ -54,9 +54,11 @@ final class GPUILayerStyle {
     var borderWidth: CGFloat = 0
     var border: UInt32 = 0
     var shadow: GPUILayerShadow?
+    private let shown: CALayer
+    private(set) lazy var roundedBox = (shown as? CAShapeLayer)?.path.flatMap { GPUIRoundedBox($0) }
 
     init(_ layers: GPUIMirrorLayers, casts: Bool, colors: GPUIColors) {
-        let shown = layers.shown
+        shown = layers.shown
         corners = GPUILayerCorners(shown, radius: shown.cornerRadius)
         background = colors.color(shown.backgroundColor)
         borderWidth = shown.borderWidth
@@ -64,7 +66,7 @@ final class GPUILayerStyle {
         if casts {
             let path = shown.shadowPath
             shadow = GPUILayerShadow(color: colors.color(shown.shadowColor), offset: shown.shadowOffset, radius: shown.shadowRadius,
-                                     path: path, outline: path.flatMap(gpuiRoundedPath))
+                                     path: path, outline: path.flatMap { GPUIRoundedBox($0) })
         }
     }
 }
@@ -133,6 +135,7 @@ final class GPUILayerState {
     var border: UInt32 { style.border }
     var isStale: Bool { !stale.isEmpty }
     var shadow: GPUILayerShadow? { shadowOpacity > 0 ? style.shadow : nil }
+    var roundedBox: GPUIRoundedBox? { outline.map { GPUIRoundedBox($0) } ?? style.roundedBox }
 
     var filter: String? {
         if readFilter { return knownFilter }
@@ -333,9 +336,7 @@ final class GPUILayerState {
         if shadowOpacity > 0, readStyle?.shadow == nil { readStyle = nil }
         let style = style
         if let shown = next.background { style.background = GPUIColor.pack([shown.x, shown.y, shown.z, shown.w]) }
-        if let box = next.shadowBox, let corner = next.shadowCorner {
-            style.shadow?.outline = (CGRect(x: box.x, y: box.y, width: box.z, height: box.w), CGFloat(corner))
-        }
+        if let box = next.shadowBox, let corner = next.shadowCorner { style.shadow?.outline = GPUIRoundedBox(sides: box, radii: corner) }
         if next.picture != last.picture { show(tracks.picture(next)) }
         if next.outline != last.outline { outline = tracks.outline(next) }
         return true

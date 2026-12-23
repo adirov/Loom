@@ -29,13 +29,8 @@ extension GPUIMirrorSpace {
     }
 }
 
-func gpuiRoundedPath(_ path: CGPath) -> (CGRect, CGFloat)? {
-    let rect = path.boundingBoxOfPath
-    guard !rect.isEmpty else { return nil }
-    if path == CGPath(rect: rect, transform: nil) { return (rect, 0) }
-    let radius = GPUIRoundedOutline.radius(in: rect, end: path.currentPoint, corner: GPUIMirrorResources.commands(path).first { $0.verb == .cubic }?.third)
-    guard let radius, path == CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil) else { return nil }
-    return (rect, radius)
+extension GPUIRoundedBox {
+    init?(_ path: CGPath) { self.init(GPUIOutline(GPUIMirrorResources.commands(path))) }
 }
 
 private func material(_ layer: CALayer) -> (base: CGColor, tint: CGColor?, flat: CGColor) {
@@ -224,16 +219,14 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
     }
 
     func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? {
-        guard mask.kind == .shape, mask.outline == nil, mirror.isLeaf(mask), let shown = mask.shown as? CAShapeLayer, let path = shown.path,
+        guard mask.kind == .shape, mirror.isLeaf(mask), let shown = mask.shown as? CAShapeLayer,
               case let rule = GPUIShapeClip(hasContents: mask.contents != nil, opacity: mask.opacity, shadowOpacity: mask.shadowOpacity, borderWidth: mask.borderWidth,
                                             background: mask.background, lineWidth: shown.lineWidth, masksToBounds: mask.masksToBounds,
                                             cornerRadius: mask.cornerRadius, bounds: mask.geometry.bounds),
               rule.paintsOnlyFill(fill: mirror.color(shown.fillColor), stroke: mirror.color(shown.strokeColor)),
-              let (rect, radius) = gpuiRoundedPath(path), rule.keepsWhole(rect) else { return nil }
+              let box = mask.roundedBox, rule.keepsWhole(box.rect) else { return nil }
         let space = owner.space.child(mask.geometry, of: owner.state.geometry).space
-        guard GPUIMirrorSpace.isAligned(space.upright), GPUIShapeClip.keepsRound(horizontal: space.upright.a, vertical: space.upright.d) else { return nil }
-        let r = Float(radius * space.scale)
-        return (space.rect(rect), GPUIRadii(topLeft: r, topRight: r, bottomRight: r, bottomLeft: r))
+        return GPUIMirrorSpace.keepsRound(space.upright) ? space.placed(box) : nil
     }
 
     func paint(_ node: GPUIMirrorNode, in mirror: GPUIMirror) -> GPUIMirrorPainted {
@@ -293,6 +286,10 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
         let drawn = node.space.rect(box.insetBy(dx: -line.reach, dy: -line.reach))
         mirror.include(drawn)
         guard drawn.intersects(node.space.clip) else { return }
+        if !line.isShown, let rounded = node.state.roundedBox, rounded.radii != .zero, GPUIMirrorSpace.keepsRound(node.space.upright), GPUIMirrorSpace.keepsRound(node.space.surface) {
+            let (rect, radii) = node.space.placed(rounded)
+            return mirror.emit(.quad(GPUIQuad(rect: rect, radii: radii, fill: fill)))
+        }
         guard let key = outline.map(mirror.resources.path) ?? path.map(mirror.resources.path) else { return }
         func emit() {
             if fill != 0 {

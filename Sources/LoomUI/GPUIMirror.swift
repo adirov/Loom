@@ -1056,7 +1056,7 @@ final class GPUIMirror {
         let reach = GPUIReach.shadow(of: box, x: drawn.x, y: drawn.y, reach: 3 * CGFloat(drawn.blur))
         include(reach)
         guard reach.intersects(node.space.clip) else { return }
-        if box == quad.rect, radii == quad.radii {
+        if box.isNear(quad.rect), radii == quad.radii {
             quad.shadow = drawn
         } else {
             items.append(.quad(GPUIQuad(rect: box, radii: radii, shadow: drawn)))
@@ -1072,12 +1072,9 @@ final class GPUIMirror {
                           blur: Float(shadow.radius * scale), color: tint)
     }
 
-    private func shadowBox(of node: GPUIMirrorNode) -> (CGRect, GPUIRadii)? {
+    private func shadowBox(of node: GPUIMirrorNode) -> (rect: CGRect, radii: GPUIRadii)? {
         let state = node.state
-        if let shadow = state.shadow, shadow.path != nil {
-            guard let (rect, radius) = shadow.outline else { return nil }
-            return (node.space.rect(rect), node.space.radii(radius, corners: CACornerMask(rawValue: 15), size: rect.size))
-        }
+        if let shadow = state.shadow, shadow.path != nil { return shadow.outline.map(node.space.placed) }
         guard state.kind == .plain, !overflows(state), state.background & 0xFF == 0xFF || isOpaque(state) else { return nil }
         return (node.rect, node.radii)
     }
