@@ -754,8 +754,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public func hostTooltips(at point: CGPoint) -> LoomHostTooltips? { tooltips.lazy.compactMap(\.tips).first { $0.rects.contains { $0.contains(point) } } }
 
     private func followScroll() {
-        scrollFollower.map(removeScrollObserver)
+        let previous = scrollFollower
         scrollFollower = onScroll == nil ? nil : addScrollObserver { [weak self] in self?.onScroll?($0) }
+        previous.map(removeScrollObserver)
     }
 
     public var lazyMargin: CGFloat {
