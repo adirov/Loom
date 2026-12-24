@@ -1,8 +1,7 @@
 use super::{stage, text};
 use gpui::{
-    BackdropEffect, Bounds, EffectStep, EffectTarget, Font, FontWeight, Hsla, Pixels,
-    RenderGlyphParams, SUBPIXEL_VARIANTS_X, SharedString, TextRun, WindowTextSystem, black, font,
-    point, px, white,
+    BackdropEffect, Bounds, EffectStep, EffectTarget, Font, Hsla, Pixels, RenderGlyphParams,
+    SUBPIXEL_VARIANTS_X, SharedString, TextRun, WindowTextSystem, black, point, px, white,
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -520,6 +519,7 @@ pub fn loom_label_mask(
     family: char_p::Ref<'_>,
     size: f32,
     weight: f32,
+    flags: u32,
     scale: f32,
     x: f32,
     y: f32,
@@ -530,8 +530,7 @@ pub fn loom_label_mask(
     SCRATCH.with_borrow_mut(|scratch| match system {
         Some(system) if text.len() <= MAX_LABEL && !text.is_empty() => {
             scratch.bind_system(&system);
-            let mut face = font(scratch.shared_family(family.to_str()));
-            face.weight = FontWeight(text::finite(weight).clamp(100., 900.));
+            let face = text::text_font(scratch.shared_family(family.to_str()), weight, flags, 0.);
             let label = Label {
                 text,
                 face,
@@ -886,6 +885,7 @@ mod tests {
             c"IBM Plex Sans".into(),
             14.,
             500.,
+            0,
             2.,
             4.,
             24.,
@@ -900,6 +900,7 @@ mod tests {
             c"IBM Plex Sans".into(),
             14.,
             500.,
+            0,
             2.,
             4.,
             24.,
@@ -919,6 +920,7 @@ mod tests {
                 c"IBM Plex Sans".into(),
                 px_size as f32,
                 500.,
+                0,
                 2.,
                 1.,
                 24.,
@@ -959,6 +961,7 @@ mod capture_tests {
             c"IBM Plex Sans".into(),
             13.,
             500.,
+            0,
             scale,
             10.,
             40.,

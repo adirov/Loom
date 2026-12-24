@@ -209,7 +209,7 @@ static inline bool loom_glass_content_copy(uint8_t *_Nonnull data, size_t length
 static inline bool loom_glass_content_paint(const uint8_t *_Nonnull data, size_t length) {
     return length >= 32 && loom_glass_content_apply((LoomGlassProgram){data, length});
 }
-LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, float scale, float x, float y, bool light);
+LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float scale, float x, float y, bool light);
 bool loom_label_mask_read(LoomMaskBuffer pixels);
 static inline bool loom_glass_paint(const uint8_t *_Nonnull data, size_t length) {
     return length >= 32 && loom_glass((LoomGlassProgram){data, length});

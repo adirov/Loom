@@ -33,7 +33,7 @@ final class FontWeightTests: XCTestCase {
     func testMonospacedWeightsGetHeavierInOrder() {
         prepareDesktopText()
         let ink = ["light", "regular", "medium", "semibold", "bold", "heavy"].map { name -> Int in
-            let mask = loom_label_mask("Weights", Palette.monospaced, Float(Self.size), Float(Palette.weight(name)), 1, 0, 60, true)
+            let mask = loom_label_mask("Weights", Palette.monospaced, Float(Self.size), Float(Palette.weight(name)), 0, 1, 0, 60, true)
             var pixels = [UInt8](repeating: 0, count: Int(mask.width) * Int(mask.height))
             return loom_label_mask_copy(&pixels, pixels.count) ? pixels.reduce(0) { $0 + Int($1) } : 0
         }

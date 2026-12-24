@@ -31,7 +31,7 @@ struct GlassLabel {
 
 final class GlassLabels {
     var rasterize: (String, Double, CGPoint, Bool) -> GlassLabel = { text, scale, at, light in
-        let made = loom_label_mask(text, Palette.system, Float(MetalGlassSegmentedLayout.fontSize), 400, Float(scale), Float(at.x), Float(at.y), light)
+        let made = loom_label_mask(text, Palette.system, Float(MetalGlassSegmentedLayout.fontSize), 400, 0, Float(scale), Float(at.x), Float(at.y), light)
         var label = GlassLabel(x: Int(made.x), y: Int(made.y), width: Int(made.width), height: Int(made.height), advance: Double(made.advance))
         let count = label.width * label.height
         if count > 0 {

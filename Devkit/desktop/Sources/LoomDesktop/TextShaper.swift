@@ -142,6 +142,14 @@ final class HostTextShaper: LoomTextShaper {
         return result
     }
 
+    func mask(of text: String, _ face: Face, italic: Bool, scale: Float, x: Float) -> LoomTextMask? {
+        let cut = cuts[index(Cut(face: face, italic: italic))]
+        let made = loom_label_mask(Self.plain(text), face.family, Float(face.size), Float(face.weight), Self.flags(cut), scale, x, 0, true)
+        var bytes = [UInt8](repeating: 0, count: Int(made.width) * Int(made.height))
+        guard !bytes.isEmpty, loom_label_mask_copy(&bytes, bytes.count) else { return nil }
+        return LoomTextMask(x: Int(made.x), y: Int(made.y), width: Int(made.width), height: Int(made.height), bytes: bytes)
+    }
+
     func width(of text: String, style: LoomClusterStyle) -> Double {
         clusters(of: text, style: style).reduce(0) { $0 + Double($1.advance) }
     }

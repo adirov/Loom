@@ -41,7 +41,7 @@ enum SceneGlyphs {
     }
 
     private static func paint(_ text: String, _ width: Int, _ height: Int, _ size: Float, _ weight: Float, _ baseline: Float) -> [UInt8]? {
-        let made = loom_label_mask(text, Palette.monospaced, size, weight, 1, 0, baseline, true)
+        let made = loom_label_mask(text, Palette.monospaced, size, weight, 0, 1, 0, baseline, true)
         let w = Int(made.width), h = Int(made.height)
         guard (1...512).contains(w), (1...512).contains(h), (0...512).contains(made.advance) else { return nil }
         let x = Int(made.x) + Int(((Float(width) - made.advance) / 2).rounded()), y = Int(made.y)

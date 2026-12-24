@@ -116,7 +116,6 @@ public enum LoomTextMeasure {
                         width: ceil(ink.width * scale + 1) / scale, height: ceil(ink.height * scale + 1) / scale)
     }
 
-    #if canImport(AppKit) && canImport(CoreText)
     public struct FontKey: Hashable {
         public var size: CGFloat
         public var weight: String
@@ -231,6 +230,7 @@ public enum LoomTextMeasure {
         return key
     }
 
+    public static func fontWeight(_ name: String) -> LoomFontWeight { LoomFontWeight(named: name) }
     public static func font(_ value: Value) -> LoomFont { font(fontKey(value)) }
 
     public static func font(_ key: FontKey, fonts: LoomTextFontProvider?) -> LoomFont {
@@ -283,6 +283,7 @@ public enum LoomTextMeasure {
         return made
     }
 
+    #if canImport(AppKit) && canImport(CoreText)
     public static func outline(_ text: String, font: LoomFont, scale: CGFloat) -> (path: CGPath, rect: CGRect)? {
         guard scale > 0 else { return nil }
         let string = LoomTypesetter.Text(text, font: font)
@@ -416,8 +417,6 @@ public enum LoomTextMeasure {
             "capHeight": .double(Double(font.capHeight)), "xHeight": .double(Double(font.xHeight)),
         ])
     }
-
-    public static func fontWeight(_ name: String) -> LoomFontWeight { LoomFontWeight(named: name) }
 
     public static func glyphCount(_ text: String) -> Int? {
         guard text.utf16.count <= glyphCountLimit else { return nil }

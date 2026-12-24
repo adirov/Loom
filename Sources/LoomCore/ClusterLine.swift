@@ -18,10 +18,24 @@ public struct LoomGlyphCluster: Equatable {
 public protocol LoomTextShaper: AnyObject {
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster]
     func lineBreaks(in text: String) -> [Int]?
+    func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask?
+}
+
+public struct LoomTextMask {
+    public let x: Int
+    public let y: Int
+    public let width: Int
+    public let height: Int
+    public let bytes: [UInt8]
+
+    public init(x: Int, y: Int, width: Int, height: Int, bytes: [UInt8]) {
+        (self.x, self.y, self.width, self.height, self.bytes) = (x, y, width, height, bytes)
+    }
 }
 
 extension LoomTextShaper {
     public func lineBreaks(in text: String) -> [Int]? { nil }
+    public func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? { nil }
 }
 
 public struct LoomClusterStyle {

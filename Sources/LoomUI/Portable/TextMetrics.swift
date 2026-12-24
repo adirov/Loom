@@ -18,9 +18,7 @@ public enum LoomTextMetrics {
         revision += 1
         fonts.removeAll(keepingCapacity: true)
         lock.unlock()
-        #if canImport(AppKit) && canImport(CoreText)
         LoomTextMeasure.setHostFont(provider, digits: digits)
-        #endif
     }
 
     static func hostFont(size: CGFloat, weight: LoomFontWeight) -> LoomFont? {

@@ -1873,20 +1873,9 @@ fn push(text: &str, style: Style) {
 }
 
 fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
-    let mut face: Font = font(SharedString::from(family.to_str()));
-    face.weight = FontWeight(finite(weight).clamp(100., 900.));
-    if flags & 1 != 0 {
-        face.style = FontStyle::Italic;
-    }
     let kern = finite(kern);
-    face.features = STATE.with_borrow(|s| {
-        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
-        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
-        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
-        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
-    });
     Style {
-        font: face,
+        font: text_font(SharedString::from(family.to_str()), weight, flags, kern),
         size: finite(size).clamp(1., 400.),
         color: rgba(color).into(),
         gap: finite(gap).max(0.),
@@ -1895,6 +1884,21 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
         kern,
         attachment: None,
     }
+}
+
+pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    let mut face: Font = font(family);
+    face.weight = FontWeight(finite(weight).clamp(100., 900.));
+    if flags & 1 != 0 {
+        face.style = FontStyle::Italic;
+    }
+    face.features = STATE.with_borrow(|s| {
+        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
+        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
+        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
+        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
+    });
+    face
 }
 
 #[ffi_export]
