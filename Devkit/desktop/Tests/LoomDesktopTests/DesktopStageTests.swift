@@ -128,6 +128,37 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual([pixel(whole, Int(first.midX), 20), pixel(whole, 1, 20)], [[255, 0, 0, 255], [0, 0, 0, 0]])
     }
 
+    func testAnEditorHasAPictureOfItsTextWithoutCaretAndSelection() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100))
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#00ff00\").fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 20, y: 10, width: 160, height: 60), trust: .app)
+        window.root.addSubview(view)
+        let stage = try DesktopStage(window, title: "Editor picture"), editor = LoomTypesetEditor(attributes: [.font: LoomFont.systemFont(ofSize: 20), .foregroundColor: LoomColor(red: 1, green: 0, blue: 0, alpha: 1)])
+        editor.textInset = CGSize(width: 40, height: 10)
+        editor.attach(to: view)
+        stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+        XCTAssertNil(editor.picture(in: view.bounds, scale: 2))
+        editor.insert("Hill", replacing: NSRange(location: NSNotFound, length: 0))
+        window.makeFirstResponder(view)
+        let picture = try XCTUnwrap(editor.picture(in: view.bounds, scale: 2))
+        XCTAssertEqual([picture.width, picture.height], [320, 120])
+        func inked(_ image: LoomPixelImage) -> [CGPoint] {
+            var points: [CGPoint] = []
+            for y in 0 ..< image.height {
+                for x in 0 ..< image.width where image.pixels[y * image.bytesPerRow + x * 4 + 3] > 0 { points.append(CGPoint(x: x, y: y)) }
+            }
+            return points
+        }
+        let ink = inked(picture), text = CGRect(x: 80, y: 20, width: editor.contentSize.width * 2 - 160, height: editor.contentSize.height * 2 - 40)
+        XCTAssertGreaterThan(ink.count, 60)
+        XCTAssertTrue(ink.allSatisfy { text.insetBy(dx: -4, dy: -6).contains($0) })
+        XCTAssertTrue(ink.allSatisfy { picture.pixels[Int($0.y) * picture.bytesPerRow + Int($0.x) * 4 + 1] == 0 })
+        editor.select(NSRange(location: 0, length: 4))
+        XCTAssertEqual(try XCTUnwrap(editor.picture(in: view.bounds, scale: 2)).pixels, picture.pixels)
+        let part = inked(try XCTUnwrap(editor.picture(in: CGRect(x: 30, y: 5, width: 100, height: 40), scale: 2)))
+        XCTAssertEqual(part, ink.map { CGPoint(x: $0.x - 60, y: $0.y - 10) })
+        XCTAssertNil(editor.picture(in: .zero, scale: 2))
+    }
+
     func testAStageInsideADocumentFillsItsPlaceAndTakesItsClicks() throws {
         let window = LoomViewWindow(size: CGSize(width: 10, height: 10))
         let view = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight().onTap { emit(\"tapped\") }"), context: context(.standard), frame: window.root.bounds, trust: .app)

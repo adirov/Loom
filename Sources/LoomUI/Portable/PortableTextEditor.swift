@@ -75,6 +75,13 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         _ = edit(.other, replacing: selection, with: NSAttributedString(string: text, attributes: typingAttributes), checks: true)
     }
 
+    public func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        guard view != nil, length > 0, !area.isEmpty, let text = page.snapshotImage(scale: scale) else { return nil }
+        var drawing = LoomPictureDrawing(size: area.size, scale: scale)
+        drawing.draw(text, in: CGRect(x: page.frame.minX - area.minX, y: area.maxY - page.frame.maxY, width: page.frame.width, height: page.frame.height))
+        return drawing.image()
+    }
+
     private func routePointer(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         guard isPressed || event.eventKind == .primaryDown else { return false }
         isPressed = event.eventKind != .primaryUp
