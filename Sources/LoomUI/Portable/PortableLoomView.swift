@@ -34,6 +34,7 @@ public protocol LoomViewSurface: AnyObject {
     func stopGlide(of element: Element)
     func skipNextAppearances()
     func textLink(at point: CGPoint) -> (element: Element, target: String)?
+    func segmentFrames(of element: Element) -> [CGRect]
 }
 
 public extension LoomViewSurface {
@@ -60,6 +61,7 @@ public extension LoomViewSurface {
     func wantShake(_ id: String, silent: Bool) {}
     func pointerMoved(_ event: LoomInputEvent?) {}
     func secretField(_ name: String) -> LoomSecretField { LoomSecretField() }
+    func segmentFrames(of element: Element) -> [CGRect] { [] }
     func report(to view: LoomRuntimeDelegate) { session.runtime.delegate = view }
     var holdsSwipedRow: Bool { false }
     var isReordering: Bool { false }
@@ -175,7 +177,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onUpdate: ((LoomMetrics) -> Void)?
     public private(set) var metrics = LoomMetrics()
     public var onGlidePath: ((Element) -> Void)?
-    public var needsLayout = false { didSet { if needsLayout { enqueue() } } }
+    public override var needsLayout: Bool { didSet { if needsLayout { enqueue() } } }
     public private(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
@@ -613,6 +615,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
+    public override func layoutSubtreeIfNeeded() {
+        updateIfPending()
+        for view in subviews { view.layoutSubtreeIfNeeded() }
+    }
+
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
         if committed, !keepsLayoutOnResize { updateNow() }
@@ -658,6 +665,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         followsKeyWindow()
         plugins.forEach { $0.windowChanged(self) }
         onWindowChange?(.attachment(window))
+    }
+
+    public override func rightMouseDown(with event: LoomInputEvent) {
+        if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {

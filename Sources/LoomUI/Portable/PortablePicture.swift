@@ -10,6 +10,8 @@ public func displayIconImage(_ image: LoomPixelImage) -> LoomPixelImage { image 
 public func makeDisplayImage(_ image: LoomPixelImage) -> LoomPixelImage { image }
 
 public extension LoomRasterSpace {
+    static func context(width: Int, height: Int, space: LoomColorSpace = sRGB) -> LoomDrawingContext? { LoomBitmapContext(width: width, height: height) }
+
     static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
 }
 

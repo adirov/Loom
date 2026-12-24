@@ -17,6 +17,11 @@ public protocol LoomDrawingContext: AnyObject {
     func clip(using rule: LoomPathFillRule)
     func addRect(_ rect: CGRect)
     func addRects(_ rects: [CGRect])
+    func setAllowsAntialiasing(_ allows: Bool)
+    func setShouldAntialias(_ antialiases: Bool)
+    func setAllowsFontSmoothing(_ allows: Bool)
+    func setShouldSmoothFonts(_ smooths: Bool)
+    func makeImage() -> LoomPixelImage?
     func setFillColor(_ color: LoomColor)
     func fill(_ rect: CGRect)
 }
