@@ -17,7 +17,10 @@ public final class LoomViewInput: LoomFocusObserver {
 }
 
 extension LoomView: LoomFocusObserver {
-    public func focusChanged(_ focused: Bool) { onKeyboardFocus?(focused) }
+    public func focusChanged(_ focused: Bool) {
+        if !focused { documentTextInput?.unmark() }
+        onKeyboardFocus?(focused)
+    }
 }
 
 public extension LoomHostView {

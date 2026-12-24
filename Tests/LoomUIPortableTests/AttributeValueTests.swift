@@ -138,6 +138,16 @@ final class AttributeValueTests: XCTestCase {
         }
     }
 
+    func testLetterSpacingTypedAsCGFloatIsKeptAsANumber() {
+        let editor = LoomTypesetEditor()
+        for (letter, kern) in [("a", 1), ("b", 2), ("c", 2)] as [(String, CGFloat)] {
+            editor.typingAttributes[.kern] = kern
+            editor.insert(letter, replacing: NSRange(location: NSNotFound, length: 0))
+        }
+        let kerns = (0..<3).map { editor.attributedText.attribute(.kern, at: $0, effectiveRange: nil) }
+        XCTAssertEqual(kerns.map { $0 as? Double }, [1, 2, 2])
+    }
+
     func testTouchingRunsWithEqualValuesJoin() {
         let text = NSMutableAttributedString(string: "aabb")
         for start in [0, 2] {
