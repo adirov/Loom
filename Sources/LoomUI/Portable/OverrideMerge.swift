@@ -18,7 +18,7 @@ public enum LoomTextMerge {
     }
 
     public static func lines(_ text: String) -> [String] {
-        text.components(separatedBy: "\n")
+        Array(text.utf8).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
     }
 
     final class Table {
