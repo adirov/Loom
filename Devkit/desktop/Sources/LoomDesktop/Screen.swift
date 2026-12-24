@@ -1810,6 +1810,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             press(at: p)
             return loom_host_redraw()
         }
+        if clicks > 1, document.meta["tableRowPointerActivation"]?.isTruthy == true, pressTarget(p, Self.outranksText) == nil { return press(at: p) }
         pressedSpoiler = control == nil ? spoiler(at: p) : nil
         if pressedSpoiler != nil {
             painter.selection = nil

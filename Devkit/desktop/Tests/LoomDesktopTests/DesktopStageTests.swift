@@ -1566,6 +1566,23 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(clicked, ["open:row", "press:selector", "side:tabs"])
     }
 
+    func testLaterClicksOfASequenceDoNotActivateATableRow() throws {
+        for (meta, modifier, count) in [("true", "", 1), ("true", ".tapOnPress()", 1), ("false", "", 2)] {
+            let source = "meta tableRowPointerActivation = \(meta)\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).onTap { emit(\"open\") }.onDoubleTap { emit(\"double\") }\(modifier) }"
+            let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+            var events: [String] = []
+            view.onEmit = { name, _ in events.append(name) }
+            try show(view)
+            let row = CGPoint(x: 100, y: 20)
+            press(row)
+            press(row, clicks: 2)
+            XCTAssertEqual(events.filter { $0 == "open" }.count, count, meta + modifier)
+            XCTAssertEqual(events.filter { $0 == "double" }.count, 1, meta + modifier)
+            press(row)
+            XCTAssertEqual(events.filter { $0 == "open" }.count, count + 1, meta + modifier)
+        }
+    }
+
     func testAHostRevealsARowOnceItIsThereAndShakesAField() throws {
         let source = "state shown = false\nScrollView { VStack(spacing: 0) { Rect().frame(width: 40, height: 400) if shown { Rect().frame(width: 40, height: 40).id(\"late\") } Rect().frame(width: 40, height: 10).id(\"field\") } }.frame(width: 40, height: 100)"
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 100), trust: .app)
