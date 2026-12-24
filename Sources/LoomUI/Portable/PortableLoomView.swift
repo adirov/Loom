@@ -676,7 +676,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return LoomInputLookup.input(at: element).map(focusTarget)
     }
 
-    func regain(_ element: Element) { released[ObjectIdentifier(element)] = nil }
+    func regain(_ element: Element) {}
 
     private func mountSlots() {
         guard let slots else { return }
@@ -743,7 +743,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         super.viewDidMoveToWindow()
         syncThemeSources()
         if window != nil { updateIfPending() }
-        if window == nil { closeWindowOverlays() }
         syncHostedLayers()
         followsKeyWindow()
         plugins.forEach { $0.windowChanged(self) }

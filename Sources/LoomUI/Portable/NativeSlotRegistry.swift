@@ -13,7 +13,6 @@ public final class LoomNativeSlotRegistry {
 
         func adopt(_ control: LoomNativeControl) {
             self.control = control
-            playing = nil
         }
 
         func takePlayback(from previous: Slot) {

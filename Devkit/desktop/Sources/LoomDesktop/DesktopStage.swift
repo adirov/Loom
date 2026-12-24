@@ -203,8 +203,7 @@ extension Screen: LoomViewSurface {
         host = view
         overlayEffects.host = { name, arguments, call in
             guard (call.origin as? LoomView)?.overlayEffects != nil, let run = LoomStandardLibrary.pluginActions[name] else { return false }
-            run(arguments, call)
-            return true
+            return false
         }
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         type.hostedText = { [weak self] in self?.hostedText($0) }

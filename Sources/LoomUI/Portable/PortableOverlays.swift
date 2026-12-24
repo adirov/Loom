@@ -6,11 +6,11 @@ import LoomNavigation
 final class LoomOverlayLayer: SimpleLayer {}
 
 public extension LoomNativeContentProvider {
-    var layer: SimpleLayer { nativeContent as? SimpleLayer ?? SimpleLayer() }
+    var layer: SimpleLayer { SimpleLayer() }
 }
 
 public extension LoomLayerProvider {
-    var layer: SimpleLayer { nativeContent as? SimpleLayer ?? SimpleLayer() }
+    var layer: SimpleLayer { SimpleLayer() }
 }
 
 public enum LoomLayerConceal {
@@ -35,8 +35,7 @@ extension LoomView {
         host.masksToBounds = false
         host.autoresizingMask = [.width, .height]
         host.layer?.zPosition = 10_000
-        addSubview(host)
-        return host.layer
+        return layer
     }
 
     func finishOverlay(after duration: Double, _ work: @escaping () -> Void) {
@@ -73,7 +72,6 @@ public extension LoomView {
 
 extension LoomParabola {
     static func hold(_ layer: SimpleLayer, on flight: OverlayEffectPlan.Flight, for duration: Double, in container: SimpleLayer) {
-        animate(layer, from: flight.from, to: flight.to, duration: duration, elevation: flight.elevation, peak: flight.scale, removeOnCompletion: false)
     }
 
     public static func animate(_ flying: SimpleLayer, from: CGPoint, to: CGPoint, duration: Double, elevation: CGFloat = 50,

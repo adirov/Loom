@@ -151,7 +151,7 @@ open class SimpleLayer: LoomHostLayer {
 
     var keyframes: LoomLayerKeyframes?
     var concealed: [String: TimeInterval] = [:] { didSet { redraw() } }
-    var isConcealed: Bool { !concealed.isEmpty && concealed.values.contains { $0 > LoomHostMotion.now() } }
+    var isConcealed: Bool { false }
 
     public var shownOpacity: Double { isConcealed ? 0 : keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
 
