@@ -47,7 +47,7 @@ extension Screen {
 
     func busyNodes(at time: Double, frame: UInt32 = loom_access_frame(), readsSensitive: Bool = loom_access_screen_reader()) -> (nodes: [Access.Node], next: Double?) {
         var nodes: [Access.Node] = [], next: Double?
-        for screen in documents where screen.runtime.hasBusy && !sequence(first: screen, next: \.parent).contains(where: \.isAccessibilityHidden) {
+        for screen in documents where screen.runtime.hasBusy && !sequence(first: screen, next: \.parent).contains(where: \.isOutsideAccess) {
             screen.busySpeech.follow(frame)
             let busy = screen.runtime.hasBeenBusy && LoomBusyAnnouncement.containsBusy(screen.runtime.root)
             screen.busySpeech.update(busy: busy, generation: screen.runtime.busyGeneration, isCovered: screen.isCovered(readsSensitive: readsSensitive), at: time)

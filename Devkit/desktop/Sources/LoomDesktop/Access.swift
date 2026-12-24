@@ -137,6 +137,18 @@ struct Access {
         return found
     }
 
+    static func joinHosts(_ nodes: inout [Node]) {
+        func belongs(_ node: Node, to screen: Screen) -> Bool { node.screen.map { sequence(first: $0, next: \.parent).contains { $0 === screen } } == true }
+        var screens: [Screen] = []
+        for case let screen? in nodes.lazy.map(\.screen) where screens.last !== screen { screens.append(screen) }
+        for child in screens.reversed() {
+            guard let host = child.accessHost().screen, host !== child, nodes.contains(where: { belongs($0, to: host) }) else { continue }
+            let own = nodes.filter { belongs($0, to: child) }
+            nodes.removeAll { belongs($0, to: child) }
+            nodes.insert(contentsOf: own, at: (nodes.lastIndex { belongs($0, to: host) } ?? nodes.count - 1) + 1)
+        }
+    }
+
     private static func clips(_ e: Element) -> Bool { e.kind.isScroll || e.style.clip }
 
     private func isWithheld(_ e: Element) -> Bool { e.style.accessibilityRole == "sensitive" && !readsSensitive }

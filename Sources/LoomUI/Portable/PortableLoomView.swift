@@ -351,6 +351,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private struct Released { weak var element: Element? }
     private var released: [ObjectIdentifier: Released] = [:]
     public var hostAccessibilityIsElement: (() -> Bool)?
+    public var hostAccessibilityParent: ((() -> Any?) -> Any?)?
+    public var hostAccessibilityHitTest: ((CGPoint, () -> Any?) -> Any?)?
     public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?
     public var hostedAccessibilityList: LoomHostedAccessibilityList?
     public var scrollerInsets = NSEdgeInsets() { didSet { if !NSEdgeInsetsEqual(scrollerInsets, oldValue) { insetScrollers() } } }
@@ -970,6 +972,26 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             self?.measureChildDocument(element, maxWidth: maxWidth) ?? self?.mediaMeasure?(element, maxWidth)
         }
         if let explicitLayoutDirection { _ = turnLayout(rightToLeft: explicitLayoutDirection == .rightToLeft) }
+    }
+
+    public override func accessibilityParent() -> Any? {
+        if let hostAccessibilityParent { return hostAccessibilityParent(defaultAccessibilityParent) }
+        return defaultAccessibilityParent()
+    }
+
+    private func defaultAccessibilityParent() -> Any? {
+        if trust == .app, let hostedAccessibilityList, !hostedAccessibilityList.isEnabled() { return nil }
+        return accessibility.parent ?? superview
+    }
+
+    public override func accessibilityHitTest(_ point: CGPoint) -> Any? {
+        if let hostAccessibilityHitTest { return hostAccessibilityHitTest(point) { defaultAccessibilityHitTest(point) } }
+        return defaultAccessibilityHitTest(point)
+    }
+
+    private func defaultAccessibilityHitTest(_ point: CGPoint) -> Any? {
+        let hit = super.accessibilityHitTest(point)
+        return hit as? LoomHostView === self ? accessibilityHitFallback?(point) ?? self : hit
     }
 
     public func setInteractionHidden(_ hidden: Bool, id: String) {

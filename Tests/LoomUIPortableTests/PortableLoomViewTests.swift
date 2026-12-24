@@ -263,6 +263,40 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(LoomNativeSlots.slot("test.slot", "text"))
     }
 
+    func testAHostChoosesTheAccessibilityParentOfADocument() {
+        let other = LoomHostView(frame: .zero)
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, window.root)
+        view.setAccessibilityParent(other)
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.hostAccessibilityParent = { fallback in fallback() }
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.hostAccessibilityParent = { [window] _ in window.root }
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, window.root)
+        view.hostAccessibilityParent = { _ in nil }
+        XCTAssertNil(view.accessibilityParent())
+        view.hostAccessibilityParent = nil
+        view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { false }, rows: { [] })
+        XCTAssertNil(view.accessibilityParent())
+    }
+
+    func testAHostAnswersAnAccessibilityHitInsteadOfItsDocument() {
+        window.origin = CGPoint(x: 1000, y: 500)
+        let point = CGPoint(x: 1015, y: 515), body = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), other = LoomHostView(frame: .zero)
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, view)
+        view.accessibilityHitFallback = { _ in other }
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, other)
+        view.addSubview(body)
+        XCTAssertIdentical(window.root.accessibilityHitTest(point) as? LoomHostView, body)
+        XCTAssertIdentical(view.accessibilityHitTest(CGPoint(x: 1050, y: 550)) as? LoomHostView, other)
+        var asked: [CGPoint] = []
+        view.hostAccessibilityHitTest = { asked.append($0); return $1() }
+        XCTAssertIdentical(view.accessibilityHitTest(point) as? LoomHostView, body)
+        XCTAssertEqual(asked, [point])
+        view.hostAccessibilityHitTest = { _, _ in nil }
+        XCTAssertNil(view.accessibilityHitTest(point))
+        XCTAssertIdentical(window.root.accessibilityHitTest(point) as? LoomHostView, window.root)
+    }
+
     func testAnInteractionViewStaysOverItsElement() throws {
         let view = try XCTUnwrap(view.interactionView(id: "field"))
         XCTAssertEqual(view.frame, CGRect(x: 0, y: 20, width: 100, height: 20))

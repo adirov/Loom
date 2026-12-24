@@ -375,6 +375,16 @@ extension Screen: LoomViewSurface {
         hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
+        accessHost = { [weak self] in
+            guard let view = self?.hostingView, let detached = sequence(first: view as LoomHostView, next: \.superview).first(where: { ($0 as? LoomView)?.hostAccessibilityParent != nil }) else { return (false, nil) }
+            let host = detached.accessibilityParent()
+            return (host == nil, detached === view ? (host as? LoomView)?.surface as? Screen : nil)
+        }
+        takesAccess = { [weak self] point in
+            guard let view = self?.hostingView, let window = view.window else { return true }
+            let place = window.convertPoint(toScreen: point)
+            return sequence(first: view as LoomHostView, next: \.superview).allSatisfy { ($0 as? LoomView)?.hostAccessibilityHitTest == nil || $0.accessibilityHitTest(place) != nil }
+        }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
         hostWheel = { [weak self] point, wheel in
             guard let self, let view = self.hostingView, view.onUnconsumedScrollWheel != nil else { return false }

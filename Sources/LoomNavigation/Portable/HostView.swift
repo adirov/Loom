@@ -237,6 +237,14 @@ open class LoomHostView: NSObject, LoomFocusHost {
         return inside && !isEventLess ? self : nil
     }
 
+    open func accessibilityParent() -> Any? { superview }
+
+    open func accessibilityHitTest(_ point: CGPoint) -> Any? {
+        guard let window else { return self }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        return subviews.reversed().lazy.filter { !$0.isHidden && !$0.isEventLess && $0.frame.contains(local) }.compactMap { $0.accessibilityHitTest(point) }.first ?? self
+    }
+
     public func addSubview(_ view: LoomHostView) { addSubview(view, positioned: .above, relativeTo: nil) }
 
     public func addSubview(_ view: LoomHostView, positioned order: Order, relativeTo other: LoomHostView?) {

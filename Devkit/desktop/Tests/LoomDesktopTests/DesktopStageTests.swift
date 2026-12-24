@@ -822,6 +822,45 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, ["started", "glides", "ended true"])
     }
 
+    private func startSpokenViews(_ names: [String]) throws -> [LoomView] {
+        let views = try names.enumerated().map { index, name in
+            LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }.accessibilityLabel(\"\(name)\").accessibility(role: \"button\")"),
+                     context: context(.standard), frame: CGRect(x: 0, y: index * 40, width: 100, height: 30), trust: .app)
+        }
+        let root = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        views.forEach(root.addSubview)
+        try show(root)
+        return views
+    }
+
+    private func spoken() -> [String] { stage.screen.accessNodes().filter { !$0.label.isEmpty }.map(\.label) }
+
+    func testADocumentIsReadWithTheAccessibilityParentOfItsHost() throws {
+        let views = try startSpokenViews(["page", "footer", "block", "rows"])
+        XCTAssertEqual(spoken(), ["page", "footer", "block", "rows"])
+        views[2].hostAccessibilityParent = { _ in views[0] }
+        views[3].hostAccessibilityParent = { [weak page = views[0]] fallback in page ?? fallback() }
+        XCTAssertEqual(spoken(), ["page", "block", "rows", "footer"])
+        views[2].hostAccessibilityParent = { fallback in fallback() }
+        XCTAssertEqual(spoken(), ["page", "rows", "footer", "block"])
+        views[2].hostAccessibilityParent = { _ in nil }
+        XCTAssertEqual(spoken(), ["page", "rows", "footer"])
+    }
+
+    func testADocumentWithoutAnAccessibilityHitHasNoPlaceUnderThePointer() throws {
+        let views = try startSpokenViews(["page", "cover"])
+        func frames() -> [CGRect] { stage.screen.accessNodes().filter { !$0.label.isEmpty }.map(\.frame) }
+        let placed = [CGRect(x: 0, y: 0, width: 100, height: 30), CGRect(x: 0, y: 40, width: 100, height: 30)]
+        XCTAssertEqual(frames(), placed)
+        var asked: [CGPoint] = []
+        views[1].hostAccessibilityHitTest = { point, fallback in asked.append(point); return fallback() }
+        XCTAssertEqual(frames(), placed)
+        XCTAssertEqual(asked, [window.convertPoint(toScreen: CGPoint(x: 50, y: 55))])
+        views[1].hostAccessibilityHitTest = { _, _ in nil }
+        XCTAssertEqual(frames(), [placed[0], .zero])
+        XCTAssertEqual(spoken(), ["page", "cover"])
+    }
+
     func testALayerDrawsItsPictureInsideItsClip() throws {
         let parent = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), child = SimpleLayer(frame: CGRect(x: 30, y: 10, width: 20, height: 20))
         parent.masksToBounds = true
