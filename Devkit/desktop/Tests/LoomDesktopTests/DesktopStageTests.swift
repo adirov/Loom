@@ -1218,6 +1218,73 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(view.surface as? Screen).painter.shakes.isEmpty)
     }
 
+    func testAShakenViewSwingsOnTheStageAndBeepsOnce() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent)"), context: context(.standard), frame: CGRect(x: 50, y: 50, width: 100, height: 40)), beep = Screen.beep
+        defer { Screen.beep = beep }
+        var beeps = 0
+        Screen.beep = { beeps += 1 }
+        try show(view)
+        view.shake()
+        view.shake(beep: false)
+        XCTAssertEqual(beeps, 1)
+        draw(after: 0.05)
+        let x = try XCTUnwrap(shown("hosts").first { $0["hosts"] == .bool(true) }?["x"]?.asDouble)
+        XCTAssertNotEqual(x, 50)
+        XCTAssertEqual(x, 50, accuracy: 3.01)
+        settle()
+        XCTAssertEqual(shown("hosts").first { $0["hosts"] == .bool(true) }?["x"]?.asDouble, 50)
+    }
+
+    func testAViewThatLeavesShrinksWithAllItHolds() throws {
+        let box = LoomHostView(frame: CGRect(x: 100, y: 100, width: 100, height: 100))
+        let inner = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent)"), context: context(.standard), frame: CGRect(x: 20, y: 20, width: 40, height: 40))
+        box.addSubview(inner)
+        try show(box)
+        var ends: [Bool] = []
+        performSubviewRemoval(box, animated: true, duration: 0.4, scale: true) { ends.append($0) }
+        draw(after: 0.2)
+        let record = try XCTUnwrap(shown("hosts").first { $0["hosts"] == .bool(true) }), scale = try XCTUnwrap(record["scaleX"]?.asDouble)
+        XCTAssertLessThan(scale, 0.6)
+        XCTAssertGreaterThan(scale, 0.02)
+        XCTAssertEqual(try XCTUnwrap(record["width"]?.asDouble), 40 * scale, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(record["x"]?.asDouble), 150 - 30 * scale, accuracy: 1e-6)
+        XCTAssertLessThan(try XCTUnwrap(record["opacity"]?.asDouble), 0.7)
+        XCTAssertEqual(inner.frame.size, CGSize(width: 40, height: 40))
+        XCTAssertEqual((inner.surface as? Screen)?.size, CGSize(width: 40, height: 40))
+        settle()
+        XCTAssertEqual(ends, [true])
+        XCTAssertNil(box.superview)
+        XCTAssertTrue(shown("hosts").allSatisfy { $0["hosts"] == .bool(false) })
+    }
+
+    func testAHostLaysOutItsSubviewsBeforeTheyAreDrawn() throws {
+        final class Box: LoomHostView {
+            var inset: CGFloat = 10
+            override func layout() { subviews.first?.frame = bounds.insetBy(dx: inset, dy: inset) }
+        }
+        let box = Box(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        box.addSubview(LoomView(document: try LoomCompiler.compile("Rect().fill(.accent)"), context: context(.standard), frame: .zero))
+        try show(box)
+        XCTAssertEqual(shown("hosts").first { $0["hosts"] == .bool(true) }?["width"]?.asDouble, 80)
+        box.inset = 20
+        draw()
+        XCTAssertEqual(shown("hosts").first { $0["hosts"] == .bool(true) }?["width"]?.asDouble, 80)
+        box.needsLayout = true
+        draw()
+        XCTAssertEqual(shown("hosts").first { $0["hosts"] == .bool(true) }?["width"]?.asDouble, 60)
+    }
+
+    func testAViewThatLeavesSpeakingToItsSubviewsIsSilentAndTheyAreNot() throws {
+        let outer = LoomView(document: try LoomCompiler.compile("Text(\"Outer\")"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let inner = LoomView(document: try LoomCompiler.compile("Text(\"Inner\")"), context: context(.standard), frame: CGRect(x: 0, y: 50, width: 200, height: 40))
+        outer.addSubview(inner)
+        try show(outer)
+        XCTAssertEqual(stage.screen.accessNodes().map(\.label), ["Outer", "Inner"])
+        outer.usesAppKitAccessibility = true
+        draw()
+        XCTAssertEqual(stage.screen.accessNodes().map(\.label), ["Inner"])
+    }
+
     func testAHostedDocumentKeepsTheLimitsOfItsHost() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
         XCTAssertNil((view.surface as? Screen)?.effectBudget)

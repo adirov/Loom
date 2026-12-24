@@ -136,7 +136,16 @@ extension LoomCoreTextBackend {
     static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }
 
     static func wordRange(_ text: String, at index: Int) -> NSRange {
-        TextUnits.word(in: text as NSString, at: index) ?? NSRange(location: index, length: 0)
+        let unit = (text as NSString).rangeOfComposedCharacterSequence(at: index)
+        guard var word = Range(unit, in: text) else { return unit }
+        func kind(_ at: String.Index) -> Int {
+            LoomTextEdit.isWord(text, at) ? 1 : text[at].isWhitespace && !text[at].isNewline ? 2 : 0
+        }
+        let found = kind(word.lowerBound)
+        guard found > 0 else { return unit }
+        while word.lowerBound > text.startIndex, case let before = text.index(before: word.lowerBound), kind(before) == found { word = before ..< word.upperBound }
+        while word.upperBound < text.endIndex, kind(word.upperBound) == found { word = word.lowerBound ..< text.index(after: word.upperBound) }
+        return NSRange(word, in: text)
     }
 
     static func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine { line("…", font: font, ink: color) }

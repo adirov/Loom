@@ -3,12 +3,12 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-public func performSubviewRemoval(_ view: LoomHost, animated: Bool, duration: Double = 0.2, completed: ((Bool) -> Void)? = nil) {
+public func performSubviewRemoval(_ view: LoomHost, animated: Bool, duration: Double = 0.2, scale: Bool = false, completed: ((Bool) -> Void)? = nil) {
     guard animated, let host = view.hostView else {
         if animated { completed?(true) }
         return view.removeFromSuperview()
     }
-    host.fade(from: host.shownOpacity, to: 0, .named("easeOut", duration)) { [weak host] finished in
+    host.vanish(.named("easeOut", duration), shrinkingTo: scale ? 0.01 : 1) { [weak host] finished in
         completed?(finished)
         host?.removeFromSuperview()
     }

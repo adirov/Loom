@@ -2,10 +2,6 @@ import Foundation
 import LoomCore
 
 extension LoomView: @MainActor LoomMenuPointHost {
-    func menuPointArguments(_ e: Element, _ event: LoomInputEvent) -> [Value] {
-        menuPointArguments(e, at: convert(event.locationInWindow, from: nil))
-    }
-
     func menuSegments(_ e: Element, at point: CGPoint) -> (x: CGFloat, slots: [CGRect])? {
         guard let layer = e.renderObject as? SegmentsLayer else { return nil }
         return (layer.convert(point, from: content).x, layer.slotFrames)

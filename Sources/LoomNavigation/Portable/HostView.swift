@@ -67,6 +67,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     private let motion = LoomHostMotion.timeline.makeLayer()
     private var slide = 0
     private var fade = 0
+    private var shrink: (from: Double, to: CGFloat)?
     public private(set) var isSliding = false
     public private(set) var isFading = false
 
@@ -127,11 +128,19 @@ open class LoomHostView: NSObject, LoomFocusHost {
     package var windowChanged: (() -> Void)?
     package var pose: (() -> (opacity: Double?, offset: CGPoint, scale: CGSize)?)?
 
+    public var shownScale: CGSize {
+        let played = pose?()?.scale ?? CGSize(width: 1, height: 1)
+        guard isFading, let shrink else { return played }
+        let scale = shrink.to + (1 - shrink.to) * CGFloat(motion.presentation.opacity / shrink.from)
+        return CGSize(width: played.width * scale, height: played.height * scale)
+    }
+
     public var shownFrame: CGRect {
         let resting = frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY))
-        guard let pose = pose?() else { return resting }
-        let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
-        return CGRect(x: resting.midX - size.width / 2 + pose.offset.x, y: resting.midY - size.height / 2 + pose.offset.y, width: size.width, height: size.height)
+        let offset = pose?()?.offset ?? .zero, scale = shownScale
+        guard offset != .zero || scale != CGSize(width: 1, height: 1) else { return resting }
+        let size = CGSize(width: resting.width * scale.width, height: resting.height * scale.height)
+        return CGRect(x: resting.midX - size.width / 2 + offset.x, y: resting.midY - size.height / 2 + offset.y, width: size.width, height: size.height)
     }
 
     public var shownOpacity: Double { pose?()?.opacity ?? (isFading ? motion.presentation.opacity : Double(alphaValue)) }
@@ -161,6 +170,23 @@ open class LoomHostView: NSObject, LoomFocusHost {
         (event as? LoomTrackedEvent)?.reached(next)
         next.magnify(with: event)
     }
+
+    open var needsLayout = false { didSet { if needsLayout, !oldValue { LoomHostMotion.requestFrame() } } }
+    private var laidOutSize: CGSize?
+
+    public func layoutIfNeeded() {
+        guard needsLayout || laidOutSize != frame.size else { return }
+        laidOutSize = frame.size
+        layout()
+        needsLayout = false
+    }
+
+    open func layoutSubtreeIfNeeded() {
+        layoutIfNeeded()
+        for view in subviews { view.layoutSubtreeIfNeeded() }
+    }
+
+    open func rightMouseDown(with event: LoomInputEvent) { nextResponder?.rightMouseDown(with: event) }
 
     open var isFlipped: Bool { true }
     public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
@@ -271,6 +297,17 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     public func fade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
         alphaValue = CGFloat(target)
+        runFade(from: start, to: target, timing, completion: completion)
+    }
+
+    package func vanish(_ timing: LoomAnimationTiming, shrinkingTo scale: CGFloat, completion: @escaping (Bool) -> Void) {
+        let start = shownOpacity
+        stopFading()
+        shrink = scale < 1 && start > 0 ? (start, scale) : nil
+        runFade(from: start, to: 0, timing, completion: completion)
+    }
+
+    private func runFade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
         fade += 1
         let turn = fade, now = LoomHostMotion.now()
         LoomHostMotion.timeline.commit(at: now) { $0.set(motion, .opacity, to: start) }
@@ -285,6 +322,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     func stopFading() {
+        shrink = nil
         guard isFading else { return }
         fade += 1
         isFading = false

@@ -12,7 +12,7 @@ final class PortableTextInputTests: XCTestCase {
     private let host = LoomHostView(frame: CGRect(x: 10, y: 20, width: 100, height: 40))
 
     override func setUp() {
-        Self.clock = max(Self.clock, LoomHostMotion.latest)
+        Self.clock = max(Self.clock, LoomHostMotion.latest, LoomHostClock.now)
         LoomHostMotion.now = { Self.clock }
         window.root.addSubview(host)
     }

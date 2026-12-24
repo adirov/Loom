@@ -128,11 +128,6 @@ public extension LoomView {
 
     func startSources() { runtime.activateSources() }
 
-    func layoutSubtreeIfNeeded() {
-        updateIfPending()
-        for case let view as LoomView in subviews { view.layoutSubtreeIfNeeded() }
-    }
-
     func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
 
     func renderedFrame(_ element: Element) -> CGRect { RenderedInspection.frame(element) { _ in nil } }
@@ -159,6 +154,7 @@ public extension LoomView {
     }
 
     func hideFromAccessibility() { isAccessibilityHidden = true }
+    var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {

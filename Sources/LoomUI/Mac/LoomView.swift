@@ -3702,27 +3702,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var toggleEscape: Any?
     private var toggleResign: [NSObjectProtocol] = []
 
-    func opensMenu(_ e: Element) -> Bool { e.style.onMenu != nil && !e.style.disabled }
-
-    func menuTarget(_ e: Element) -> Element? {
-        var p: Element? = e
-        while let x = p {
-            if opensMenu(x) { return x }
-            p = x.parent
-        }
-        return nil
-    }
-
     func frameInRoot(_ e: Element) -> CGRect { e.layoutFrameInRoot }
-
-    @discardableResult
-    func openMenu(_ e: Element, event: NSEvent) -> Bool {
-        guard let a = e.style.onMenu, !isBusy(e) else { return false }
-        menuEvent = event
-        defer { menuEvent = nil }
-        runtime.perform(action: a, on: e, arguments: e.style.menuPoint ? menuPointArguments(e, event) : [])
-        return true
-    }
 
     func openMenuForAccessibility(_ e: Element) -> Bool {
         guard let initialTarget = menuTarget(e), window != nil else { return false }
@@ -3744,11 +3724,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func rightMouseDown(with event: NSEvent) {
-        releasePointerLock()
-        if let onHostSecondaryPointer, onHostSecondaryPointer(event, convert(event.locationInWindow, from: nil)) { return }
-        if !openContextMenu(event, at: convert(event.locationInWindow, from: nil)) {
-            super.rightMouseDown(with: event)
-        }
+        if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
     }
 
     private var pressedLink: (Element, String)?
