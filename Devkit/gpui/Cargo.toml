@@ -5,10 +5,10 @@ edition = "2024"
 publish = false
 
 [features]
-desktop = ["dep:alsa", "dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_properties", "dep:icu_segmenter", "dep:image", "dep:jiff", "dep:linuxvideo", "dep:log", "dep:loom_media", "dep:lyon_path", "dep:png", "dep:pulseaudio", "dep:raw-window-handle", "dep:resvg", "dep:rustix", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
+desktop = ["dep:alsa", "dep:ashpd", "dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_properties", "dep:icu_segmenter", "dep:image", "dep:jiff", "dep:linuxvideo", "dep:log", "dep:loom_media", "dep:lyon_path", "dep:png", "dep:pulseaudio", "dep:raw-window-handle", "dep:resvg", "dep:rustix", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:windows", "dep:windows-collections", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus", "gpui_platform/text-system"]
 pipewire-camera = ["desktop", "dep:pipewire"]
 demo = []
-capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support", "gpui_platform/text-system"]
+capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support"]
 
 [dependencies]
 futures = { version = "0.3", optional = true }
