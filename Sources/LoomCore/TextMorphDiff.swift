@@ -365,7 +365,7 @@ package enum TextMorphDiff {
         let ta = tokens(ga), tb = tokens(gb)
         var head = 0
         while head < ta.count, head < tb.count, ta[head].text == tb[head].text {
-            for k in 0..<(ta[head].end - ta[head].first) {
+            for k in 0..<min(ta[head].end - ta[head].first, tb[head].end - tb[head].first) {
                 result[ga[ta[head].first + k].location] = gb[tb[head].first + k].location
             }
             head += 1
@@ -392,7 +392,7 @@ package enum TextMorphDiff {
                 for (mi, mj) in lcs(sa, sb, cells: tokenCells) {
                     let i = head + mi, j = head + mj
                     gap(pa..<i, pb..<j)
-                    for k in 0..<(ta[i].end - ta[i].first) {
+                    for k in 0..<min(ta[i].end - ta[i].first, tb[j].end - tb[j].first) {
                         result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
                     }
                     pa = i + 1
@@ -403,7 +403,7 @@ package enum TextMorphDiff {
         }
         for t in 0..<tail {
             let i = midEndA + t, j = midEndB + t
-            for k in 0..<(ta[i].end - ta[i].first) {
+            for k in 0..<min(ta[i].end - ta[i].first, tb[j].end - tb[j].first) {
                 result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
             }
         }
