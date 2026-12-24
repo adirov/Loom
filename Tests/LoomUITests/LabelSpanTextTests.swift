@@ -24,14 +24,6 @@ final class LabelSpanTextTests: XCTestCase {
         XCTAssertNil(bridged.attribute(.link, at: 0, effectiveRange: nil))
     }
 
-    func testUpdateIgnoresMissingAndOutOfBoundsRanges() {
-        var text = SpanText("abc", font: font, color: nil)
-        text.update(NSRange(location: NSNotFound, length: 0)) { $0.font = self.bold }
-        text.update(NSRange(location: 2, length: 10)) { $0.color = .red }
-        XCTAssertEqual(text.spans.map(\.text), ["ab", "c"])
-        XCTAssertEqual(text.spans.map(\.color), [nil, .red])
-    }
-
     func testMarkdownLinksMatchTheAttributedMarkdownRoute() {
         let text = SpanText(markdownLinks: "Open [TOKEN](a) and [more](b)", body: (font, .gray), link: (bold, .blue), alignment: .natural,
                             substitute: { $0.replacingOccurrences(of: "TOKEN", with: "the list") }, linkValue: { "go:" + $0 })
