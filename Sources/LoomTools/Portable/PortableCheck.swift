@@ -305,6 +305,7 @@ public enum LoomPortableCheck {
         var checked = 0
         var skipped = 0
         var previousScreen: (url: URL, document: Document)?
+        lazy var paths = Set(files.map { $0.standardizedFileURL.path })
         for file in files {
             do {
                 if file.lastPathComponent.hasSuffix(".test.loom") {
@@ -327,7 +328,7 @@ public enum LoomPortableCheck {
                             doc = try compileScreen(screen, registry: registry)
                         }
                     } catch let error as CompileError {
-                        if files.contains(where: { $0.standardizedFileURL.path == screen.standardizedFileURL.path }) {
+                        if paths.contains(screen.standardizedFileURL.path) {
                             skipped += 1
                             issues.append(LoomCheckIssue(file: file.path, severity: "skipped", message: "skipped: \(screen.lastPathComponent) does not compile"))
                         } else {

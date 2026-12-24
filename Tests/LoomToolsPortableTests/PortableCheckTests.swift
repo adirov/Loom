@@ -66,6 +66,50 @@ final class PortableCheckTests: XCTestCase {
         XCTAssertEqual(issues[1]["message"] as? String, "skipped: broken.loom does not compile")
     }
 
+    func testCheckSkipsMocksOfBrokenScreensOnAnyPathToTheFolder() throws {
+        let root = try makeDirectory()
+        let folder = root.appendingPathComponent("screens")
+        for name in ["first", "second", "sub/third"] {
+            _ = try write("\(name).loom", "VStack { Text( }\n", in: folder)
+            _ = try write("\(name).mock.json", #"{"state":{"x":1}}"#, in: folder)
+        }
+        _ = try write("valid.loom", "Text(\"Hi\")\n", in: folder)
+        _ = try write("valid.mock.json", "{}", in: folder)
+        var paths = [folder.path, folder.path + "/", folder.path + "/sub/..", folder.path + "/./sub/../"]
+        #if !os(Windows)
+        let link = try makeDirectory().appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+        paths += [link.path + "/screens", link.path + "/screens/sub/../"]
+        #endif
+
+        for path in paths {
+            let report = try LoomPortableCheck.check(path: URL(fileURLWithPath: path), root: nil, currentDirectory: folder)
+            XCTAssertEqual([report.files, report.checked, report.errors, report.skipped], [8, 2, 3, 3], path)
+            XCTAssertEqual(report.issues.filter { $0.severity == "skipped" }.map(\.message), ["first", "second", "third"].map { "skipped: \($0).loom does not compile" }, path)
+        }
+
+        let screen = URL(fileURLWithPath: folder.path + "/sub/../first.loom")
+        let single = try LoomPortableCheck.check(path: screen, root: nil, currentDirectory: folder)
+        XCTAssertEqual([single.files, single.checked, single.errors, single.skipped], [2, 0, 1, 1])
+    }
+
+    func testCheckReportsTheScreenOfAMockCheckedAlone() throws {
+        let folder = try makeDirectory()
+        let screen = try write("broken.loom", "VStack { Text( }\n", in: folder)
+        let mock = try write("broken.mock.json", #"{"state":{"x":1}}"#, in: folder)
+        let orphan = try write("missing.mock.json", "{}", in: folder)
+
+        let report = try LoomPortableCheck.check(path: mock, root: nil, currentDirectory: folder)
+        XCTAssertEqual([report.files, report.checked, report.errors, report.skipped], [1, 0, 1, 0])
+        XCTAssertEqual(report.issues.first.map { URL(fileURLWithPath: $0.file).standardizedFileURL.path }, screen.standardizedFileURL.path)
+        XCTAssertEqual(report.issues.first?.severity, "error")
+        XCTAssertNotNil(report.issues.first?.line)
+
+        let missing = try LoomPortableCheck.check(path: orphan, root: nil, currentDirectory: folder)
+        XCTAssertEqual([missing.files, missing.checked, missing.errors, missing.skipped], [1, 0, 1, 0])
+        XCTAssertEqual(missing.issues.map(\.file), [orphan.path])
+    }
+
     func testCheckValidatesTestCommandsAndMockScenarios() throws {
         let folder = try makeDirectory()
         _ = try write("card.loom", "state title = \"Hi\"\nVStack { Text(title).id(\"t\") }\n", in: folder)
