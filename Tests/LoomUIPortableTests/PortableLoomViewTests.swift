@@ -151,6 +151,23 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertLessThanOrEqual(runtime.liveElements, 64)
     }
 
+    func testTrustSetAfterCreationReachesTheRunningDocument() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "pages", summary: "Pages", functions: [LoomFunction("pages.open", ["name"], kind: .action, access: .app, summary: "Opens a page")]))
+        var opened: [String] = []
+        libraries.implementAction("pages.open") { args, _ in opened.append(args.first?.asString ?? "") }
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.libraries = libraries
+        let document = try LoomCompiler.compile("import pages\non go(name) { pages.open(name) }\nRect()", libraries: libraries, trust: .app)
+        let view = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .untrusted)
+        for (trust, name, expected) in [(.untrusted, "a", []), (.app, "b", ["b"]), (.untrusted, "c", ["b"]), (.app, "d", ["b", "d"])] as [(LoomTrust, String, [String])] {
+            view.trust = trust
+            XCTAssertEqual(view.runtime.trust, trust)
+            _ = view.handle("go", [.string(name)])
+            XCTAssertEqual(opened, expected)
+        }
+    }
+
     func testPresentationChangesUpdateOnce() {
         var updates = 0
         view.onUpdate = { XCTAssertGreaterThanOrEqual($0.lastLayout, 0); updates += 1 }

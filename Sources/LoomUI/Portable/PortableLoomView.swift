@@ -272,7 +272,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private var contextEnvironment: ContextEnvironment
     public private(set) var surface: LoomViewSurface
-    public var trust: LoomTrust
+    public var trust: LoomTrust {
+        didSet {
+            runtime.trust = trust
+            if trust != oldValue { needsLayout = true }
+        }
+    }
     public private(set) var context: LoomUIContext
     public var runtime: LoomRuntime { surface.session.runtime }
     public var layoutEngine: LayoutEngine { surface.session.engine }

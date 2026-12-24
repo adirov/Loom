@@ -46,7 +46,7 @@ final class KeptTimer {
 }
 
 extension Screen {
-    var keepsTimers: Bool { trust == .app && document.meta["keepsTimers"]?.isTruthy == true }
+    var keepsTimers: Bool { (openedSession?.runtime.trust ?? trust) == .app && document.meta["keepsTimers"]?.isTruthy == true }
 
     var isAttached: Bool {
         if Desktop.windows.values.contains(where: { $0.screen === self }) { return true }

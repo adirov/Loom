@@ -25,7 +25,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private var fixture: Fixture?
-    private var openedSession: LoomLayoutSession?
+    private(set) var openedSession: LoomLayoutSession?
     var session: LoomLayoutSession { openedSession ?? open() }
     let scrollActions = ScrollActions()
     let overlayEffects = OverlayEffects()

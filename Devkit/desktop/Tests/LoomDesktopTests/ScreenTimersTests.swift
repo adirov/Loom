@@ -265,6 +265,10 @@ final class ScreenTimersTests: XCTestCase {
         for trust in [LoomTrust.untrusted, .user, .app] {
             let screen = try Screen(document: document, title: "", size: CGSize(width: 100, height: 100), state: [:], trust: trust)
             XCTAssertEqual(screen.keepsTimers, trust == .app)
+            for later in [LoomTrust.app, .user] {
+                screen.runtime.trust = later
+                XCTAssertEqual(screen.keepsTimers, later == .app)
+            }
         }
         XCTAssertFalse(try timed(keeps: false).keepsTimers)
     }
