@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 public struct LoomPointerState: Equatable, Sendable {
     public var x: Double
@@ -17,8 +18,28 @@ public struct LoomPointerState: Equatable, Sendable {
         self.yaw = yaw
     }
 
+    public init(_ state: LoomPointerTransformState, spec: LoomPointerTransformSpec) {
+        let pose = state.pose
+        self = .weighted(x: pose.x, y: pose.y, hover: pose.z, roll: state.roll, pitch: state.pitchAngle(spec: spec), yaw: state.yawAngle(spec: spec))
+    }
+
     static func weighted(x: Double, y: Double, hover: Double, roll: Double, pitch: Double, yaw: Double) -> LoomPointerState {
         LoomPointerState(x: x * hover, y: y * hover, hover: hover, roll: roll, pitch: pitch, yaw: yaw)
+    }
+}
+
+extension LoomView {
+    public func observePointer(_ handler: @escaping () -> Void) -> () -> Void {
+        let key = nextPointerObserver
+        nextPointerObserver += 1
+        pointerObservers[key] = handler
+        return { [weak self] in
+            self?.pointerObservers[key] = nil
+        }
+    }
+
+    func callPointerObservers() {
+        for handler in Array(pointerObservers.values) { handler() }
     }
 }
 

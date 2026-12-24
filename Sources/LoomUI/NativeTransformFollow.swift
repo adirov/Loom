@@ -15,21 +15,12 @@ extension LoomView {
         return renderer.pointerTransforms?.state(of: layer)
     }
 
-    public func observePointer(_ handler: @escaping () -> Void) -> () -> Void {
-        let key = nextPointerObserver
-        nextPointerObserver += 1
-        pointerObservers[key] = handler
-        return { [weak self] in
-            self?.pointerObservers[key] = nil
-        }
-    }
-
     func pointerPosesChanged() {
         for (id, control) in natives where control.followsAncestorTransforms {
             guard let e = renderer.controls[id], e.kind == .media, control.view.superview === self else { continue }
             followAncestorTransforms(control, e)
         }
-        for handler in Array(pointerObservers.values) { handler() }
+        callPointerObservers()
     }
 
     func ancestorTransform(of e: Element) -> LoomTransform3D {

@@ -68,7 +68,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var shownCursor: UInt32?
     private var drawnPointer: PointerLook?
     private var drawnDue: Double?
-    private(set) var awaitsFrame = false
+    var awaitsFrame = false
     private weak var pressedSpoiler: Element?
     private var pressedLink: (Element, String)?
     private var pressedTextAction: TextAction?
@@ -806,6 +806,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #if os(Linux) || os(Windows)
         sound?.didRender()
+        tiltsMoved()
         #endif
         if painter.flights == nil || rootScreen === self { finishPictures() }
         for screen in painter.flights != nil && rootScreen === self ? documents : [self] { screen.sendTimerEvents() }

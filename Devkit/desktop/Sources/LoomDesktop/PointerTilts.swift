@@ -24,6 +24,7 @@ final class PointerTilts {
         var generation = -1
         var paint = 0
         var ran = false
+        var seen = SIMD4<Double>.zero
 
         init(_ e: Element) {
             element = e
@@ -34,6 +35,8 @@ final class PointerTilts {
     private let nodes: Set<Int32>
     private var bindings: [ObjectIdentifier: Binding] = [:]
     private var targets: [ObjectIdentifier: SIMD3<Double>] = [:]
+    private var rolls: [String: Double] = [:]
+    private var moved = false
     private var paint = 0
     private var time = 0.0
     private var elapsed = 0.0
@@ -76,12 +79,38 @@ final class PointerTilts {
         }
         _ = binding.state.apply(binding.controls)
         advance(binding, toward: reference)
+        note(binding)
         let state = binding.state, spec = binding.spec, anchor = e.style.transformAnchor, size = e.layerFrame.size
         let pose = state.compose(spec: spec, size: size, backingScale: CGFloat(scale))
         return Tilt(matrix: pose.transform.map { Self.flat($0, size: size, anchor: anchor, turns: spec.rotate != 0) },
                     whole: pose.transform.flatMap { Homography(tilted: $0)?.around(Double(size.width * anchor.x), Double(size.height * anchor.y)) },
                     color: state.colorIndex(spec: spec, count: binding.colors.count).map { binding.colors[$0] },
                     visible: pose.shiftVisible || !spec.hidesWithoutShift, moving: state.moving)
+    }
+
+    func pose(of e: Element) -> (state: LoomPointerTransformState, spec: LoomPointerTransformSpec)? {
+        bindings[ObjectIdentifier(e)].flatMap { $0.element === e && $0.link === e.link ? ($0.state, $0.spec) : nil }
+    }
+
+    @discardableResult
+    func setRoll(_ roll: Double, reference: String) -> Bool {
+        guard !nodes.isEmpty else { return false }
+        rolls[reference] = roll == 0 ? nil : roll
+        let turned = bindings.values.filter { $0.reference?.style.id == reference && $0.state.setRoll(roll) }
+        for binding in turned where !binding.state.moving { note(binding) }
+        return !turned.isEmpty
+    }
+
+    func takeMoved() -> Bool {
+        defer { moved = false }
+        return moved
+    }
+
+    private func note(_ binding: Binding) {
+        let now = SIMD4(binding.state.pose, binding.state.roll)
+        guard now != binding.seen else { return }
+        binding.seen = now
+        moved = true
     }
 
     private static func reference(_ e: Element, _ id: String?) -> Element? {
@@ -106,6 +135,7 @@ final class PointerTilts {
             made.ran = peer.ran && peer.paint != paint
         }
         made.reference = reference
+        if let roll = rolls[reference.style.id] { made.state.setRoll(roll) }
         bindings[id] = made
         return made
     }

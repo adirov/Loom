@@ -1820,6 +1820,78 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(held)
     }
 
+    func testAHostFollowsTheCardUnderThePointer() throws {
+        let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6, yaw: 6, perspective: 800).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
+        XCTAssertNil(view.pointerState(of: "face"))
+        try show(view)
+        var states: [LoomPointerState] = []
+        let stop = view.observePointer { view.pointerState(of: "face").map { states.append($0) } }
+        XCTAssertEqual(view.pointerState(of: "face"), LoomPointerState())
+        XCTAssertNil(view.pointerState(of: "card"))
+        mouse(0, 250, 125, 0, 0, 0)
+        for _ in 0..<300 { draw(after: 1.0 / 60) }
+        XCTAssertGreaterThan(states.count, 10)
+        XCTAssertEqual(states.map(\.x), states.map(\.x).sorted())
+        let state = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertEqual(state, states.last)
+        XCTAssertEqual([state.x, state.y, state.hover, state.roll], [0.5, -0.5, 1, 0])
+        XCTAssertEqual(state.pitch, 3 * .pi / 180, accuracy: 1e-12)
+        XCTAssertEqual(state.yaw, 3 * .pi / 180, accuracy: 1e-12)
+        let heard = states.count
+        draw(after: 1.0 / 60)
+        XCTAssertEqual(states.count, heard)
+        view.setPointerRoll(0.2, reference: "card")
+        XCTAssertEqual(states.count, heard + 1)
+        XCTAssertEqual(states.last?.roll, 0.2)
+        XCTAssertEqual(try XCTUnwrap(states.last).yaw, 3 * .pi / 180 + 0.2, accuracy: 1e-12)
+        stop()
+        view.setPointerRoll(0, reference: "card")
+        XCTAssertEqual(states.count, heard + 1)
+    }
+
+    func testAnObservedCardAtRestAsksForNoFrames() throws {
+        let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6, yaw: 6, perspective: 800).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
+        try show(view)
+        let card = try XCTUnwrap(view.surface as? Screen), screens = [stage.screen, card]
+        var heard = 0
+        let stop = view.observePointer { heard += 1 }
+        defer { stop() }
+        func rests(line: UInt = #line) {
+            for screen in screens {
+                XCTAssertNil(screen.painter.wake, line: line)
+                XCTAssertNil(screen.painter.paced, line: line)
+                XCTAssertNil(screen.clock.next, line: line)
+                XCTAssertFalse(screen.awaitsFrame, line: line)
+            }
+            XCTAssertFalse(LoomHostMotion.isRunning, line: line)
+        }
+        draw(after: 1)
+        rests()
+        mouse(0, 250, 125, 0, 0, 0)
+        draw(after: 1.0 / 60)
+        XCTAssertNotNil(card.painter.wake)
+        for _ in 0..<300 { draw(after: 1.0 / 60) }
+        rests()
+        let last = heard
+        XCTAssertGreaterThan(last, 10)
+        mouse(0, 250, 125, 0, 0, 0)
+        rests()
+        for _ in 0..<5 { draw(after: 1) }
+        rests()
+        view.setPointerRoll(0, reference: "card")
+        rests()
+        XCTAssertEqual(heard, last)
+        view.setPointerRoll(0.2, reference: "card")
+        XCTAssertTrue(card.awaitsFrame)
+        draw(after: 1.0 / 60)
+        rests()
+        view.setPointerRoll(0.2, reference: "card")
+        rests()
+        XCTAssertEqual(heard, last + 1)
+    }
+
     func testAHostedDocumentLeavesThePointerToItsHost() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 100, y: 100, width: 40, height: 40), trust: .app)
         var points: [CGPoint] = [], wheels = 0

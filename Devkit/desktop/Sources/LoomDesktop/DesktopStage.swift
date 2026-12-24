@@ -252,7 +252,15 @@ extension Screen: LoomViewSurface {
         guard measuresText, let root = runtime.root else { return nil }
         return picture(of: root, in: area, over: hostingView.flatMap { Ink($0.shownColor) }, scale: scale)
     }
+    func pointerState(of element: Element) -> LoomPointerState? { painter.tilts.pose(of: element).map { LoomPointerState($0.state, spec: $0.spec) } }
+    func setPointerRoll(_ roll: Double, reference: String) {
+        guard painter.tilts.setRoll(roll, reference: reference) else { return }
+        tiltsMoved()
+        awaitsFrame = true
+        loom_host_redraw()
+    }
 
+    func tiltsMoved() { if painter.tilts.takeMoved() { hostingView?.pointerPosesChanged() } }
     func isLifted(_ element: Element) -> Bool { painter.flights?.holdsBack(element) == true }
 
     private func view(_ rect: CGRect, of element: Element) -> CGRect {

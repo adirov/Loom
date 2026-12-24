@@ -10,7 +10,7 @@ final class PointerTiltTests: XCTestCase {
         let size = CGSize(width: 200, height: 100)
         var time = 0.0
 
-        init(_ modifiers: String, state: String = "") throws {
+        init(_ modifiers: String, state: String = "", draws: Bool = true) throws {
             let document = try LoomCompiler.compile("""
             \(state)
             ZStack(alignment: .topLeading) { Rect().frame(width: 100, height: 100).pointerTransform(reference: "card", \(modifiers)).id("layer") }
@@ -19,7 +19,7 @@ final class PointerTiltTests: XCTestCase {
             let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
             painter = Painter(type: type, images: images, document: document)
             session = LoomLayoutSession(document: document, measurer: type)
-            draw(after: 0)
+            if draws { draw(after: 0) }
         }
 
         @discardableResult
@@ -39,10 +39,13 @@ final class PointerTiltTests: XCTestCase {
             for _ in 0..<frames { draw() }
         }
 
-        func tilt() throws -> PointerTilts.Tilt {
+        func layer() throws -> Element {
             func find(_ e: Element) -> Element? { e.style.id == "layer" ? e : e.children.lazy.compactMap(find).first }
-            return try XCTUnwrap(painter.tilts.tilt(try XCTUnwrap(find(session.runtime.root)), painter.palette, painter.type.generation))
+            return try XCTUnwrap(find(session.runtime.root))
         }
+
+        func tilt() throws -> PointerTilts.Tilt { try XCTUnwrap(painter.tilts.tilt(layer(), painter.palette, painter.type.generation)) }
+        func pose() throws -> (state: LoomPointerTransformState, spec: LoomPointerTransformSpec) { try XCTUnwrap(painter.tilts.pose(of: layer())) }
 
         func shift() throws -> Double { try tilt().matrix?.tx ?? 0 }
     }
@@ -102,6 +105,48 @@ final class PointerTiltTests: XCTestCase {
         stage.painter.reducesMotion = true
         XCTAssertNil(stage.draw())
         XCTAssertNil(try stage.tilt().matrix)
+    }
+
+    func testTheRollOfAHostAddsToTheRollOfTheDocument() throws {
+        let stage = try Stage("yaw: 6, perspective: 800, roll: sway", state: "state sway = 0.1")
+        XCTAssertEqual(try stage.pose().state.roll, 0.1)
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        let before = try stage.tilt().matrix
+        XCTAssertFalse(stage.painter.tilts.setRoll(0.2, reference: "other"))
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        XCTAssertTrue(stage.painter.tilts.setRoll(0.2, reference: "card"))
+        XCTAssertFalse(stage.painter.tilts.setRoll(0.2, reference: "card"))
+        XCTAssertEqual(try stage.pose().state.roll, 0.3, accuracy: 1e-12)
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        XCTAssertNotEqual(try stage.tilt().matrix?.a, before?.a)
+        stage.draw()
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        XCTAssertEqual(try stage.pose().state.roll, 0.3, accuracy: 1e-12)
+    }
+
+    func testARollIsKeptForACardThatIsDrawnLater() throws {
+        let stage = try Stage("yaw: 6, perspective: 800, roll: sway", state: "state sway = 0.0", draws: false)
+        stage.painter.tilts.setRoll(0.2, reference: "card")
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        stage.draw()
+        XCTAssertEqual(try stage.pose().state.roll, 0.2)
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+    }
+
+    func testEveryPointerFrameMovesThePoseUntilItRests() throws {
+        let stage = try Stage("pitch: 6, yaw: 6")
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        stage.aim(150, 25)
+        stage.draw()
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        stage.draw()
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        stage.settle()
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        stage.draw()
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        XCTAssertEqual(try stage.pose().state.pose, SIMD3(0.5, -0.5, 1))
     }
 
     func testColorsAndTheEdgeFollowThePointer() throws {

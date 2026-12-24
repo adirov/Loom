@@ -67,10 +67,7 @@ extension LoomPointerTransformDriver where Host == LoomViewPointerHost {
     }
 
     func state(of layer: LoomLayer) -> LoomPointerState? {
-        guard let binding = binding(of: layer) else { return nil }
-        let state = binding.state, pose = state.pose
-        return LoomPointerState.weighted(x: pose.x, y: pose.y, hover: pose.z, roll: state.roll,
-                                         pitch: state.pitchAngle(spec: binding.spec), yaw: state.yawAngle(spec: binding.spec))
+        binding(of: layer).map { LoomPointerState($0.state, spec: $0.spec) }
     }
 }
 

@@ -67,6 +67,8 @@ public protocol LoomViewSurface: AnyObject {
     func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText?
     func revealsText(of element: Element) -> Bool
     func highlight(_ highlights: [LoomTextHighlight])
+    func pointerState(of element: Element) -> LoomPointerState?
+    func setPointerRoll(_ roll: Double, reference: String)
 }
 
 public struct LoomSurfaceSwipe {
@@ -195,6 +197,8 @@ public extension LoomViewSurface {
     func textStyles(of element: Element) -> [LoomSurfaceTextStyle] { [] }
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? { nil }
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
+    func pointerState(of element: Element) -> LoomPointerState? { nil }
+    func setPointerRoll(_ roll: Double, reference: String) {}
     var keepsFocus: ((CGPoint) -> Bool)? {
         get { nil }
         set {}
@@ -378,6 +382,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public internal(set) var windowOverlays: [LoomWindowOverlay] = []
     var overlayState: LoomOverlayEffects?
     var plugins: [LoomViewPlugin] = []
+    var pointerObservers: [Int: () -> Void] = [:]
+    var nextPointerObserver = 0
     public static var buttonPointer = false
     public static var buttonFeedback = false
     public static var buttonHoverFallback = true
