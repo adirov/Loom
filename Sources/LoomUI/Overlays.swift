@@ -1,73 +1,6 @@
 import Foundation
 import LoomCore
 
-public final class LoomWindowOverlay {
-    public let view: LoomView
-    public private(set) weak var presenter: LoomView?
-    public private(set) var isClosed = false
-
-    init(view: LoomView, presenter: LoomView) {
-        self.view = view
-        self.presenter = presenter
-        view.hostHitTest = { _, _ in nil }
-        view.backgroundToken = "clear"
-        view.acceptsFocus = false
-    }
-
-    func attach() -> Bool {
-        guard let presenter, let content = presenter.window?.contentView else { return false }
-        view.theme = presenter.theme
-        view.frame = content.bounds
-        view.autoresizingMask = [.width, .height]
-        content.addSubview(view, positioned: .above, relativeTo: nil)
-        view.updateNow()
-        return true
-    }
-
-    public func rect(ofElement id: String, in source: LoomView) -> CGRect? {
-        guard let element = source.element(id: id) else { return nil }
-        return view.convert(source.rect(of: element), from: source)
-    }
-
-    @discardableResult
-    public func handOff(elementId: String, to presenter: LoomView, elementId target: String) -> Bool {
-        guard let control = view.releaseNativeControl(id: elementId) else { return false }
-        return presenter.adoptNative(control, forElementId: target)
-    }
-
-    public func syncTheme() {
-        if let presenter { view.theme = presenter.theme }
-    }
-
-    public func close() {
-        guard !isClosed else { return }
-        isClosed = true
-        view.removeFromSuperview()
-        presenter?.windowOverlays.removeAll { $0 === self }
-    }
-}
-
-extension LoomView {
-    @discardableResult
-    public func presentWindowOverlay(_ document: Document, initialState: [String: Value] = [:], images: LoomImageSource? = nil,
-                                     media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil,
-                                     trust overlayTrust: LoomTrust? = nil) -> LoomWindowOverlay? {
-        guard window != nil else { return nil }
-        let view = LoomView(document: document, theme: theme, initialState: initialState, images: images, media: media, layers: layers,
-                            trust: min(overlayTrust ?? trust, trust))
-        let overlay = LoomWindowOverlay(view: view, presenter: self)
-        guard overlay.attach() else { return nil }
-        windowOverlays.append(overlay)
-        return overlay
-    }
-
-    func closeWindowOverlays() {
-        let overlays = windowOverlays
-        windowOverlays.removeAll()
-        for overlay in overlays { overlay.close() }
-    }
-}
-
 public final class LoomOverlayWindow: LoomOverlayPanel {
     public let view: LoomView
 
@@ -156,58 +89,41 @@ extension LoomSnapshotImages {
     }
 }
 
-public protocol LoomOverlayEffect: AnyObject {
-    var layer: CALayer { get }
-    func play(finished: @escaping () -> Void)
-}
-
-public typealias LoomOverlayEffectFactory = (_ name: String, _ size: CGSize) -> LoomOverlayEffect?
-
 final class LoomOverlayLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomOverlayEffects {
-    private let container = LoomOverlayLayer()
-    private var running: [ObjectIdentifier: (effect: LoomOverlayEffect, layer: CALayer, finish: () -> Void)] = [:]
+extension LoomView {
+    var effectsHost: CALayer? { layer }
 
-    init(over host: CALayer) {
-        container.anchorPoint = .zero
-        container.zPosition = 10_000
-        container.masksToBounds = false
-        host.addSublayer(container)
-    }
-
-    var count: Int { running.count }
-
-    func add(_ effect: LoomOverlayEffect, _ plan: OverlayEffectPlan, in bounds: CGRect, finish: @escaping () -> Void) -> ObjectIdentifier {
-        container.frame = bounds
-        let layer = effect.layer, key = ObjectIdentifier(layer)
-        running[key] = (effect, layer, finish)
-        guard let flight = plan.flight else {
-            layer.frame = plan.frame
-            container.addSublayer(layer)
-            return key
+    func finishOverlay(after duration: Double, _ work: @escaping () -> Void) {
+        #if DEBUG || LOOM_TEST_CLOCK
+        if frameClock?.manual == true {
+            var elapsed = 0.0
+            var cancel: (() -> Void)?
+            var done = false
+            cancel = loomFrames(maxFps: 0) { dt in
+                guard !done else { return }
+                elapsed += dt
+                if elapsed >= duration - 1e-6 {
+                    done = true
+                    cancel?()
+                    work()
+                }
+            }
+            return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.frame = plan.frame
-        container.addSublayer(layer)
-        LoomParabola.animate(layer, from: flight.from, to: flight.to, duration: plan.duration, elevation: flight.elevation, peak: flight.scale,
-                             begin: container.convertTime(CACurrentMediaTime(), from: nil), removeOnCompletion: false)
-        CATransaction.commit()
-        return key
-    }
-
-    func remove(_ key: ObjectIdentifier) {
-        guard let entry = running.removeValue(forKey: key) else { return }
-        entry.layer.removeAllAnimations()
-        entry.layer.removeFromSuperlayer()
-        entry.finish()
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 }
 
 extension LoomParabola {
+    static func hold(_ layer: CALayer, on flight: OverlayEffectPlan.Flight, for duration: Double, in container: CALayer) {
+        animate(layer, from: flight.from, to: flight.to, duration: duration, elevation: flight.elevation, peak: flight.scale,
+                begin: container.convertTime(CACurrentMediaTime(), from: nil), removeOnCompletion: false)
+    }
+
     @discardableResult
     public static func animate(_ layer: CALayer, fromPoint: CGPoint, toPoint: CGPoint, in window: LoomHostWindow, completion: ((Bool) -> Void)? = nil, duration: Double = 0.2) -> LoomPresentationHost {
         let overlay = LoomPresentationHost(frame: CGRect(origin: .zero, size: window.frame.size))

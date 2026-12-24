@@ -971,6 +971,37 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === host.view.surface })
     }
 
+    private final class Sticker: LoomOverlayEffect, LoomNativeContentProvider {
+        let nativeContent: LoomHostLayer = SimpleLayer()
+        init() { layer.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16)) }
+        func play(finished: @escaping () -> Void) {}
+    }
+
+    func testAnEffectOfTheHostIsDrawnOverItsDocument() throws {
+        let source = """
+        import effects
+        on go() { effects.play("burst", "row", ["size": 20]) }
+        ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: 10, y: 30).onTap { effects.play("burst", "row", ["size": 20]) }.id("row") }.frame(width: 100, height: 100, alignment: .topLeading)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 100, y: 200, width: 100, height: 100), trust: .app)
+        try show(view)
+        view.overlayEffects = { _, _ in Sticker() }
+        try click("row", in: view)
+        let drawn = shown("picture")
+        XCTAssertEqual(drawn.count, 1)
+        XCTAssertEqual(drawn.first?["x"], .double(120))
+        XCTAssertEqual(drawn.first?["y"], .double(240))
+        XCTAssertEqual((view.surface as? Screen)?.overlayEffects.count, 0)
+        view.contentLayer.zPosition = 1
+        draw()
+        XCTAssertEqual(shown("id").last?["picture"], drawn.first?["picture"])
+        view.overlayEffects = nil
+        (view.surface as? Screen)?.painter.art = { _, _, _ in true }
+        XCTAssertTrue(view.handle("go"))
+        draw()
+        XCTAssertEqual((view.surface as? Screen)?.overlayEffects.count, 1)
+    }
+
     private final class Pictures: LoomImageSource {
         var asked: [String] = []
         var deliver: ((LoomPixelImage?, Bool) -> Void)?

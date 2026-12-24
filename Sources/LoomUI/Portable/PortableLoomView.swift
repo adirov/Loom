@@ -281,7 +281,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var playsHostedLayers = true { didSet { if playsHostedLayers != oldValue { syncHostedPlayback() } } }
     var mountedLayers: [LoomMountedLayer] = []
     weak var documentLayer: SimpleLayer?
-    private var slots: LoomNativeSlotRegistry?
+    private(set) var slots: LoomNativeSlotRegistry?
     private var mounted: [Element] = []
     private var rounded: [ObjectIdentifier: Rounded] = [:]
 
@@ -358,6 +358,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     let paging = LoomViewPaging()
     let hostedPace = LoomHostedPace()
     var keyframeMirrors: [LoomKeyframeMirror] = []
+    public var overlayEffects: LoomOverlayEffectFactory?
+    public internal(set) var windowOverlays: [LoomWindowOverlay] = []
+    var overlayState: LoomOverlayEffects?
     var plugins: [LoomViewPlugin] = []
     public static var buttonPointer = false
     public static var buttonFeedback = false
@@ -428,6 +431,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface = Self.surface(environment: environment ?? contextEnvironment, for: document, context: context, state: initialState, trust: trust)
         super.init(frame: frame)
         autoresizesSubviews = true
+        _ = Self.installEffectsLibrary
         attachPlugins()
         rebuildSlots()
         surface.report(to: self)
@@ -844,6 +848,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return LoomInputLookup.input(at: element).map(focusTarget)
     }
 
+    func regain(_ element: Element) { released[ObjectIdentifier(element)] = nil }
+
     private func mountMedia() {
         guard committed, slots != nil || hostedLayers != nil else { return }
         let hasLayers = hostedLayers != nil, filter = hostedLayerFilter, hasSlots = slots != nil
@@ -969,7 +975,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncThemeSources()
-        if window != nil { updateIfPending() } else { endPaging() }
+        if window != nil { updateIfPending() } else {
+            endPaging()
+            closeWindowOverlays()
+        }
         syncHostedLayers()
         followsKeyWindow()
         observeVisibleRect()
