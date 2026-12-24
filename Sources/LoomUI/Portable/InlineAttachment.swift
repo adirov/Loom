@@ -24,7 +24,7 @@ struct InlineAttachmentRun {
 
     static func plain(_ text: String, in range: NSRange, _ runs: [InlineAttachmentRun]) -> String {
         let result = NSMutableString(string: (text as NSString).substring(with: range))
-        replacing(runs, from: range.location) { result.replaceCharacters(in: $0, with: $1) }
+        replacing(runs, from: range.location) { result.replaceExactly(in: $0, with: $1) }
         return result as String
     }
 }

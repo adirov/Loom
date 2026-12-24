@@ -228,7 +228,7 @@ extension LoomCoreTextBackend.Label {
             fields[.strikethroughStyle] = strikethrough ? 1 : strikeStyle
             fields[.backgroundColor] = background
             fields[.baselineOffset] = baseline
-            fields[.link] = linkValue ?? link
+            fields[.link] = (linkValue ?? link).map(LoomAttributeValue.stored)
             fields[LoomTypesetter.spacerKey] = spacer.flatMap(LoomTypesetter.field)
             fields[.kern] = kern.map(Double.init)
             return fields
