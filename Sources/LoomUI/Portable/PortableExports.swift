@@ -16,7 +16,6 @@
 @_exported import struct LoomCore.LoomEventPhase
 @_exported import protocol LoomCore.LoomInputEvent
 @_exported import struct LoomCore.LoomModifierFlags
-@_exported import enum LoomCore.LoomParabola
 @_exported import struct LoomCore.LoomTimeValue
 @_exported import struct LoomCore.LoomHSV
 @_exported import enum LoomCore.LoomWallpaperGradient

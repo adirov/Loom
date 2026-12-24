@@ -7,6 +7,15 @@ public struct OverlayEffectPlan: Equatable {
         public let to: CGPoint
         public let elevation: CGFloat
         public let scale: Double
+
+        public init(from: CGPoint, to: CGPoint, elevation: CGFloat, scale: Double) { (self.from, self.to, self.elevation, self.scale) = (from, to, elevation, scale) }
+
+        public func pose(at progress: Double) -> (center: CGPoint, scale: CGFloat) {
+            let path = LoomParabola.points(from: from, to: to, elevation: elevation)
+            let place = progress * Double(path.count - 1), leg = min(path.count - 2, Int(place)), along = CGFloat(place - Double(leg))
+            return (CGPoint(x: path[leg].x + (path[leg + 1].x - path[leg].x) * along, y: path[leg].y + (path[leg + 1].y - path[leg].y) * along),
+                    CGFloat(1 + (scale - 1) * (1 - abs(progress * 2 - 1))))
+        }
     }
 
     public let frame: CGRect
@@ -35,10 +44,7 @@ public struct OverlayEffectPlan: Equatable {
 
     public func frame(at elapsed: Double) -> CGRect {
         guard let flight, duration > 0 else { return frame }
-        let progress = min(1, max(0, elapsed / duration)), path = LoomParabola.points(from: flight.from, to: flight.to, elevation: flight.elevation)
-        let place = progress * Double(path.count - 1), leg = min(path.count - 2, Int(place)), along = CGFloat(place - Double(leg))
-        let center = CGPoint(x: path[leg].x + (path[leg + 1].x - path[leg].x) * along, y: path[leg].y + (path[leg + 1].y - path[leg].y) * along)
-        let scale = CGFloat(1 + (flight.scale - 1) * (1 - abs(progress * 2 - 1)))
+        let (center, scale) = flight.pose(at: min(1, max(0, elapsed / duration)))
         let size = CGSize(width: frame.width * scale, height: frame.height * scale)
         return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
     }

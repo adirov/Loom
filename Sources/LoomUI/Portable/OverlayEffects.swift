@@ -2,6 +2,53 @@ import Foundation
 import LoomCore
 @_exported import enum LoomCore.LoomParabola
 
+public protocol LoomOverlayEffect: AnyObject {
+    var layer: LoomPlatformLayer { get }
+    func play(finished: @escaping () -> Void)
+}
+
+public typealias LoomOverlayEffectFactory = (_ name: String, _ size: CGSize) -> LoomOverlayEffect?
+
+final class LoomOverlayEffects {
+    private let container = LoomOverlayLayer()
+    private var running: [ObjectIdentifier: (effect: LoomOverlayEffect, layer: LoomPlatformLayer, finish: () -> Void)] = [:]
+
+    init(over host: LoomPlatformLayer) {
+        container.anchorPoint = .zero
+        container.zPosition = 10_000
+        container.masksToBounds = false
+        host.addSublayer(container)
+    }
+
+    var count: Int { running.count }
+
+    func add(_ effect: LoomOverlayEffect, _ plan: OverlayEffectPlan, in bounds: CGRect, finish: @escaping () -> Void) -> ObjectIdentifier {
+        container.frame = bounds
+        let layer = effect.layer, key = ObjectIdentifier(layer)
+        running[key] = (effect, layer, finish)
+        let place = {
+            layer.frame = plan.frame
+            self.container.addSublayer(layer)
+        }
+        guard let flight = plan.flight else {
+            place()
+            return key
+        }
+        LoomLayerTransaction.still {
+            place()
+            LoomParabola.hold(layer, on: flight, for: plan.duration, in: container)
+        }
+        return key
+    }
+
+    func remove(_ key: ObjectIdentifier) {
+        guard let entry = running.removeValue(forKey: key) else { return }
+        entry.layer.removeAllAnimations()
+        entry.layer.removeFromSuperlayer()
+        entry.finish()
+    }
+}
+
 extension LoomView {
     static let installEffectsLibrary: Void = {
         LoomStandardLibrary.pluginActions["effects.play"] = { args, call in
@@ -16,7 +63,7 @@ extension LoomView {
 
     private var overlayLayer: LoomOverlayEffects? {
         if let overlayState { return overlayState }
-        guard let host = layer else { return nil }
+        guard let host = effectsHost else { return nil }
         let made = LoomOverlayEffects(over: host)
         overlayState = made
         return made
@@ -36,27 +83,6 @@ extension LoomView {
         return rect(of: e)
     }
 
-    private func finishOverlay(after duration: Double, _ work: @escaping () -> Void) {
-        #if DEBUG || LOOM_TEST_CLOCK
-        if frameClock?.manual == true {
-            var elapsed = 0.0
-            var cancel: (() -> Void)?
-            var done = false
-            cancel = loomFrames(maxFps: 0) { dt in
-                guard !done else { return }
-                elapsed += dt
-                if elapsed >= duration - 1e-6 {
-                    done = true
-                    cancel?()
-                    work()
-                }
-            }
-            return
-        }
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
-    }
-
     private func runOverlayEffect(_ name: String, _ plan: OverlayEffectPlan, then: @escaping () -> Void) -> Bool {
         guard let host = layer, let overlay = overlayLayer, overlay.count < OverlayEffectPlan.limit(for: trust), let effect = overlayEffects?(name, plan.frame.size) else { return false }
         let key = overlay.add(effect, plan, in: host.bounds, finish: then)
@@ -71,7 +97,7 @@ extension LoomView {
         let options = LoomOverlayOptions(options)
         let then = LoomView.handler(options, call: call)
         updateNow()
-        guard let target = overlayRect(.string(id)), let plan = OverlayEffectPlan.play(at: target, options, rightToLeft: userInterfaceLayoutDirection == .rightToLeft),
+        guard let target = overlayRect(.string(id)), let plan = OverlayEffectPlan.play(at: target, options, rightToLeft: isRightToLeftLayout),
               runOverlayEffect(name, plan, then: then) else { then(); return }
     }
 

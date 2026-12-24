@@ -232,7 +232,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var playsHostedLayers = true { didSet { if playsHostedLayers != oldValue { syncHostedPlayback() } } }
     var mountedLayers: [LoomMountedLayer] = []
     weak var documentLayer: SimpleLayer?
-    private var slots: LoomNativeSlotRegistry?
+    private(set) var slots: LoomNativeSlotRegistry?
     private var mounted: [Element] = []
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
     var controlTimelineStop: (() -> Void)?
@@ -283,6 +283,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var concealed: Set<String> = []
     let scrolling = LoomViewScrolling()
     var keyframeMirrors: [LoomKeyframeMirror] = []
+    public var overlayEffects: LoomOverlayEffectFactory?
+    public internal(set) var windowOverlays: [LoomWindowOverlay] = []
+    var overlayState: LoomOverlayEffects?
     var plugins: [LoomViewPlugin] = []
     public static var buttonPointer = false
     public static var buttonFeedback = false
@@ -342,6 +345,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface = Self.surface(for: document, context: context, state: initialState, trust: trust)
         super.init(frame: frame)
         autoresizesSubviews = true
+        _ = Self.installEffectsLibrary
         attachPlugins()
         rebuildSlots()
         surface.report(to: self)
@@ -672,6 +676,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return LoomInputLookup.input(at: element).map(focusTarget)
     }
 
+    func regain(_ element: Element) { released[ObjectIdentifier(element)] = nil }
+
     private func mountSlots() {
         guard let slots else { return }
         var live: [Element] = []
@@ -737,6 +743,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         super.viewDidMoveToWindow()
         syncThemeSources()
         if window != nil { updateIfPending() }
+        if window == nil { closeWindowOverlays() }
         syncHostedLayers()
         followsKeyWindow()
         plugins.forEach { $0.windowChanged(self) }

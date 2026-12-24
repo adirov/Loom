@@ -7,9 +7,14 @@ public final class LoomNativeSlotRegistry {
         var control: LoomNativeControl?
         var host: LoomHost?
         var frame = CGRect.zero
-        private var playing = false
+        private var playing: Bool? = false
 
         init(_ element: Element) { self.element = element }
+
+        func adopt(_ control: LoomNativeControl) {
+            self.control = control
+            playing = nil
+        }
 
         func takePlayback(from previous: Slot) {
             if previous.control === control {
@@ -34,6 +39,7 @@ public final class LoomNativeSlotRegistry {
     var onPlaybackEvent: ((Element, Value) -> Void)?
     private var slots: [ObjectIdentifier: Slot] = [:]
     private var owners: [ObjectIdentifier: Slot] = [:]
+    private var adopted: [String: LoomNativeControl] = [:]
 
     public init(host: LoomHost, factory: @escaping LoomNativeControlFactory,
                 attach: @escaping (_ parent: LoomHost, _ child: LoomHost) -> Void,
@@ -57,9 +63,13 @@ public final class LoomNativeSlotRegistry {
         slot.frame = frame
         if existing == nil {
             slots[id] = slot
-            slot.control = factory(element) { [weak self, weak slot] value in
-                guard let self, let slot, self.slots[id] === slot else { return }
-                self.onChange(slot.element, value)
+            if let control = adopted.removeValue(forKey: element.style.id) {
+                slot.adopt(control)
+            } else {
+                slot.control = factory(element) { [weak self, weak slot] value in
+                    guard let self, let slot, self.slots[id] === slot else { return }
+                    self.onChange(slot.element, value)
+                }
             }
             if slot.control == nil, slots[id] === slot { slots.removeValue(forKey: id) }
         }
@@ -120,6 +130,15 @@ public final class LoomNativeSlotRegistry {
         guard let slot = slots[ObjectIdentifier(element)], let host = slot.host,
               let input = slot.control as? LoomFocusProvider, input.mountHost === host else { return nil }
         return input.focusTarget
+    }
+
+    public func control(of element: Element) -> LoomNativeControl? { slots[ObjectIdentifier(element)]?.control }
+
+    public func adopt(_ control: LoomNativeControl, forElementId id: String, _ element: Element?) {
+        adopted[id] = control
+        guard let element, let slot = slots[ObjectIdentifier(element)] else { return }
+        guard slot.control !== control else { return adopted[id] = nil }
+        unmount(element)
     }
 
     public func unmount(_ element: Element) {

@@ -150,8 +150,10 @@ open class SimpleLayer: LoomHostLayer {
     public var paintedFill: LoomColor? { stencil == nil ? backgroundColor : nil }
 
     var keyframes: LoomLayerKeyframes?
+    var concealed: [String: TimeInterval] = [:] { didSet { redraw() } }
+    var isConcealed: Bool { !concealed.isEmpty && concealed.values.contains { $0 > LoomHostMotion.now() } }
 
-    public var shownOpacity: Double { keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
+    public var shownOpacity: Double { isConcealed ? 0 : keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
 
     var placedTransform: LoomTransform { affineTransform }
     private var transformScale: CGSize { CGSize(width: hypot(placedTransform.a, placedTransform.b), height: hypot(placedTransform.c, placedTransform.d)) }

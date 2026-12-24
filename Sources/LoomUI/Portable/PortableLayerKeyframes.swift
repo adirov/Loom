@@ -14,11 +14,10 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
     }
 
     private(set) var pose = Pose()
-    private let clock: LoomKeyframeClock
-    private let tracks: [String: LoomKeyframeTrack]
+    private let sample: () -> (pose: Pose, ended: Bool)
     private let holdsLastFrame: Bool
     private let completesWhenCut: Bool
-    private var completion: (() -> Void)?
+    private var completion: ((Bool) -> Void)?
     private let changed: () -> Void
     private let ended: () -> Void
 
@@ -26,26 +25,40 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         var frames = frames
         frames.duration = min(frames.duration, options.maximumDuration)
         frames.repeatCount = min(frames.repeatCount, options.maximumRepeats)
-        clock = LoomKeyframeClock(frames, start: (frames.since ?? LoomHostMotion.now()) + min(frames.delay, options.maximumDuration))
-        tracks = Dictionary(uniqueKeysWithValues: frames.values.map { ($0.key, LoomKeyframeTrack($0.value, in: frames, named: $0.key)) })
+        let clock = LoomKeyframeClock(frames, start: (frames.since ?? LoomHostMotion.now()) + min(frames.delay, options.maximumDuration))
+        let tracks = Dictionary(uniqueKeysWithValues: frames.values.map { ($0.key, LoomKeyframeTrack($0.value, in: frames, named: $0.key)) })
+        sample = {
+            let progress = clock.progress(at: LoomHostMotion.now())
+            return (Self.pose(tracks, at: progress ?? 1), progress == nil)
+        }
         holdsLastFrame = options.holdsLastFrame
         completesWhenCut = options.completesWhenCut
+        (self.completion, self.changed, self.ended) = (completion.map { done in { _ in done() } }, changed, ended)
+        pose = sample().pose
+    }
+
+    init(for duration: Double, holds: Bool, _ look: @escaping (_ elapsed: Double) -> Pose, completion: ((Bool) -> Void)?, changed: @escaping () -> Void, ended: @escaping () -> Void) {
+        let start = LoomHostMotion.now()
+        sample = {
+            let elapsed = LoomHostMotion.now() - start
+            return (look(min(duration, max(0, elapsed))), elapsed >= duration)
+        }
+        (holdsLastFrame, completesWhenCut) = (holds, true)
         (self.completion, self.changed, self.ended) = (completion, changed, ended)
-        pose = pose(at: clock.progress(at: LoomHostMotion.now()) ?? 1)
+        pose = sample().pose
     }
 
     func advance(to time: TimeInterval) -> Bool {
-        let progress = clock.progress(at: LoomHostMotion.now())
-        let next = pose(at: progress ?? 1)
-        if next != pose {
-            pose = next
+        let next = sample()
+        if next.pose != pose {
+            pose = next.pose
             changed()
         }
-        guard progress == nil else { return true }
+        guard next.ended else { return true }
         let done = completion
         completion = nil
         if !holdsLastFrame { ended() }
-        done?()
+        done?(true)
         return false
     }
 
@@ -53,10 +66,10 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         LoomHostMotion.stop(self)
         let done = completion
         completion = nil
-        if completesWhenCut { done?() }
+        if completesWhenCut { done?(false) }
     }
 
-    private func pose(at progress: Double) -> Pose {
+    private static func pose(_ tracks: [String: LoomKeyframeTrack], at progress: Double) -> Pose {
         func value(_ name: String) -> Double? { tracks[name]?.value(at: progress) }
         let scale = value("scale") ?? 1
         return Pose(opacity: value("opacity").map { min(1, max(0, $0)) }, offset: CGPoint(x: value("x") ?? 0, y: value("y") ?? 0),
@@ -66,8 +79,16 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
 
 extension SimpleLayer: LoomKeyframeTarget {
     public func applyKeyframes(_ frames: LoomKeyframes, _ options: LoomKeyframeMirrorOptions, completion: (() -> Void)?) {
+        play { LoomLayerKeyframes(frames, options, completion: completion, changed: $0, ended: $1) }
+    }
+
+    func play(for duration: Double, holds: Bool, _ look: @escaping (_ elapsed: Double) -> LoomLayerKeyframes.Pose, completion: ((Bool) -> Void)? = nil) {
+        play { LoomLayerKeyframes(for: duration, holds: holds, look, completion: completion, changed: $0, ended: $1) }
+    }
+
+    private func play(_ make: (_ changed: @escaping () -> Void, _ ended: @escaping () -> Void) -> LoomLayerKeyframes) {
         removeKeyframes()
-        let player = LoomLayerKeyframes(frames, options, completion: completion, changed: { [weak self] in self?.setNeedsDisplay() }, ended: { [weak self] in
+        let player = make({ [weak self] in self?.setNeedsDisplay() }, { [weak self] in
             self?.keyframes = nil
             self?.setNeedsDisplay()
         })

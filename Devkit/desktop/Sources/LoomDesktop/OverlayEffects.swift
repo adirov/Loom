@@ -29,6 +29,7 @@ final class OverlayEffects {
     private var running: [Running] = []
     private var finished: [() -> Void] = []
 
+    var host: ((_ name: String, _ arguments: [Value], _ call: LoomCall) -> Bool)?
     var count: Int { running.count }
 
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
@@ -39,7 +40,7 @@ final class OverlayEffects {
         for name in names {
             let flies = name == "effects.fly"
             result.implementAction(name) { [weak self] args, call in
-                guard let self, args.count >= (flies ? 3 : 2), let target = args[flies ? 2 : 1].asString else { return }
+                guard let self, host?(name, args, call) != true, args.count >= (flies ? 3 : 2), let target = args[flies ? 2 : 1].asString else { return }
                 let options = LoomOverlayOptions(args.count > (flies ? 3 : 2) ? args[flies ? 3 : 2] : .null), send = call.send
                 requests.append(Request(name: args[0].asString ?? "", from: flies ? args[1] : nil, target: target, options: options,
                                         then: options.then.map { name in { send(name, []) } } ?? {}))

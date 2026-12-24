@@ -10,9 +10,9 @@ public final class LoomViewLayer: SimpleLayer {
         self.view = view
         super.init()
         view.pose = { [weak self] in
-            guard let self, self.keyframes != nil || !self.placedTransform.isIdentity else { return nil }
+            guard let self, self.keyframes != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
             let own = self.frame, moved = self.transformedFrame(around: .zero), played = self.keyframes?.pose
-            return (played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), CGSize(width: 1, height: 1))
+            return (self.isConcealed ? 0 : played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), CGSize(width: 1, height: 1))
         }
         view.windowChanged = { [weak self] in self?.syncHost() }
         syncHost()
