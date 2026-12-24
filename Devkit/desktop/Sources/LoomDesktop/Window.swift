@@ -102,6 +102,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
 
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     if kind == 4 {
+        Desktop.stage?.settlePress()
         Desktop.screen?.settlePress()
         return
     }
@@ -114,6 +115,8 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     if kind == 1 { Desktop.leavePopovers(at: p) }
     if Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true { return }
     guard let screen = Desktop.screen else { return }
+    let selected = Desktop.stage?.isTyping == true ? screen.selectedText : nil
+    defer { if kind == 0 || button == 0 { Desktop.stage?.yieldTyping(to: screen, selected: selected) } }
     switch kind {
     case 0: screen.move(p, held: button == 1, modifiers: modifiers)
     case 1:
@@ -141,8 +144,9 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
             if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
             return
         }
-        if Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
-        if modifiers & 14 != 0 || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        let isTyping = Desktop.stage?.takesTyping == true
+        if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
+        if modifiers & 14 != 0 || isTyping || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
         if Int(code) >= Screen.editKeys.count { return }
         if name == "escape", Desktop.card?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
@@ -166,13 +170,15 @@ private func cancelHostScroll() {
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
-        if Desktop.stage?.takesText(kind, session: session, text: String(cString: text)) == true { return }
-        Desktop.screen?.edit(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
+        let range = span(start, end), text = String(cString: text), selected = span(from, to)
+        if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
+        Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
     }, { session, start, end in
-        let rect = Desktop.stage?.caret(session) ?? span(start, end).flatMap { Desktop.screen?.caret(session, $0) }
+        let range = span(start, end), rect = Desktop.stage?.caret(session, range) ?? range.flatMap { Desktop.screen?.caret(session, $0) }
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)
     }, { session, x, y in
-        Desktop.screen?.index(session, CGPoint(x: Double(x), y: Double(y))).map(UInt32.init) ?? .max
+        let point = CGPoint(x: Double(x), y: Double(y))
+        return (Desktop.stage?.index(session, point) ?? Desktop.screen?.index(session, point)).map(UInt32.init) ?? .max
     })
     loom_host_on_drop({ Desktop.screen?.files.append(String(cString: $0)) }, { kind, x, y in
         let p = CGPoint(x: Double(x), y: Double(y))

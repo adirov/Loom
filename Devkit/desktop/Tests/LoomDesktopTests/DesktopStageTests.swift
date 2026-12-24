@@ -680,6 +680,106 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(pictures.asked.count, 2)
     }
 
+    func testAnEditorOfAViewTakesKeysTextCompositionsAndPresses() throws {
+        prepareDesktopText()
+        let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
+        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
+        try show(view)
+        window.root.addSubview(plain)
+        let editor = LoomTypesetEditor(), copy = Screen.copy
+        var copied = ""
+        Screen.copy = { copied = $0; return true }
+        defer { Screen.copy = copy }
+        editor.attach(to: plain)
+        settle()
+        XCTAssertFalse(stage.isTyping)
+        XCTAssertTrue(view.focusField(id: "field"))
+        settle()
+        XCTAssertTrue(stage.screen.editing)
+        for kind: UInt32 in 1...2 { mouse(kind, 60, 220, 0, 1, 0) }
+        settle()
+        XCTAssertFalse(stage.screen.editing)
+        XCTAssertTrue(stage.isTyping)
+        let session = Screen.nextSession() - 1
+        XCTAssertFalse(stage.takesText(0, session: session + 1, range: nil, text: "x", selected: nil))
+        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: "one two", selected: nil))
+        XCTAssertTrue(stage.takesText(1, session: session, range: nil, text: "ni", selected: 2..<2))
+        draw()
+        XCTAssertEqual(editor.markedRange, NSRange(location: 7, length: 2))
+        XCTAssertEqual(stage.caret(session, 9..<9), plain.convert(editor.caretRect(at: 9), to: nil))
+        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: "", selected: nil))
+        XCTAssertEqual(editor.string, "one two")
+        func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers) }
+        try press("backspace")
+        try press("enter")
+        XCTAssertEqual(editor.string, "one tw\n")
+        try press("a", 2 | 16)
+        try press("c", 2 | 16)
+        XCTAssertEqual(copied, "one tw\n")
+        XCTAssertTrue(stage.takesText(4, session: session, range: nil, text: "one two", selected: nil))
+        func point(_ index: Int) -> CGPoint {
+            let caret = plain.convert(editor.caretRect(at: index), to: nil)
+            return CGPoint(x: caret.minX, y: caret.midY)
+        }
+        mouse(1, Float(point(4).x), Float(point(4).y), 0, 1, 0)
+        mouse(0, Float(point(7).x), Float(point(7).y), 1, 1, 0)
+        mouse(4, 0, 0, 0, 0, 0)
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
+        XCTAssertFalse(window.isPressingText)
+        XCTAssertEqual(stage.index(session, point(3)), 3)
+        XCTAssertTrue(stage.publishText(on: stage.screen))
+        window.makeFirstResponder(nil)
+        settle()
+        XCTAssertFalse(stage.isTyping)
+        XCTAssertFalse(stage.publishText(on: stage.screen))
+        XCTAssertNil(stage.caret(session))
+    }
+
+    func testAnEditorAndSelectedTextShareThePressesAndTheKeys() throws {
+        prepareDesktopText()
+        let words = LoomView(document: try LoomCompiler.compile("VStack(spacing: 0) { Text(\"plain words\").id(\"words\").selectable() }"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
+        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
+        try show(words)
+        window.root.addSubview(plain)
+        let editor = LoomTypesetEditor(), copy = Screen.copy
+        var copied: [String] = []
+        Screen.copy = { copied.append($0); return true }
+        defer { Screen.copy = copy }
+        editor.attach(to: plain)
+        editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
+        settle()
+        func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers) }
+        for kind: UInt32 in 1...2 { mouse(kind, 60, 220, 0, 1, 0) }
+        settle()
+        XCTAssertTrue(stage.isTyping)
+        editor.select(NSRange(location: 0, length: 3))
+        let place = words.convert(words.rect(of: try XCTUnwrap(words.element(id: "words"))), to: nil)
+        mouse(1, Float(place.minX + 1), Float(place.midY), 0, 1, 0)
+        XCTAssertTrue(stage.isTyping)
+        mouse(0, Float(place.maxX - 1), 220, 1, 1, 0)
+        XCTAssertEqual(words.selectedText, "plain words")
+        XCTAssertFalse(stage.isTyping)
+        mouse(2, Float(place.maxX - 1), 220, 0, 1, 0)
+        mouse(0, Float(place.minX + 1), 220, 0, 1, 0)
+        XCTAssertEqual(words.selectedText, "plain words")
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 3))
+        try press("c", 2 | 16)
+        XCTAssertEqual(copied, ["plain words"])
+
+        window.makeFirstResponder(plain)
+        settle()
+        try press("c", 2 | 16)
+        XCTAssertEqual(copied, ["plain words", "one"])
+        mouse(1, Float(place.midX), Float(place.midY), 1, 1, 0)
+        XCTAssertTrue(stage.screen.showsMenu)
+        try press("right")
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 3))
+        try press("escape")
+        XCTAssertFalse(stage.screen.showsMenu)
+        try press("right")
+        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0))
+    }
+
     func testAHostedTextKeepsTheLayoutOfItsHost() throws {
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 10)
         let shaper = LoomTextShapers.current
