@@ -10,6 +10,8 @@ final class P3Deformable {
     var body: ParticleBody
     var sensors = ParticleSensorTracker()
     let mesh = MeshEntry(MeshData())
+    private var indices: [UInt32] = []
+    private var intactEdges = -1
 
     init(node: Node3D, body: ParticleBody, drag: Bool) {
         self.node = node
@@ -21,50 +23,83 @@ final class P3Deformable {
     }
 
     func draw(alpha: Float) {
-        let positions = body.positions.indices.map { body.sample($0, alpha: alpha) }
+        let now = body.positions, before = body.previous
+        let positions = now.indices.map { before[$0] + (now[$0] - before[$0]) * alpha }
         node.bodyPos = positions.reduce(.zero, +) / Float(positions.count)
         var data = MeshData()
-        if body.kind == .rope || body.kind == .chain {
-            for edge in body.edges where edge.intact && edge.b == edge.a + 1 {
-                let a = positions[edge.a], b = positions[edge.b]
-                let ab = b - a
-                guard simd_length_squared(ab) > 0.00000001 else { continue }
-                let unit = simd_normalize(ab)
-                let axis = abs(unit.y) < 0.9 ? F3(0, 1, 0) : F3(1, 0, 0)
-                let first = simd_normalize(simd_cross(unit, axis))
-                let second = simd_cross(unit, first)
-                let ring = [first, second, -first, -second]
-                for i in ring.indices {
-                    let u = ring[i] * body.radius, v = ring[(i + 1) % ring.count] * body.radius
-                    data.quad(a + u, a + v, b + v, b + u, simd_normalize(u + v),
-                              (Primitives.white, Primitives.white, Primitives.white, Primitives.white))
-                }
-            }
-        } else {
-            let faces = body.activeTriangles
-            var normals = [F3](repeating: .zero, count: positions.count)
-            for face in faces {
-                let normal = simd_cross(positions[face.y] - positions[face.x], positions[face.z] - positions[face.x])
-                normals[face.x] += normal
-                normals[face.y] += normal
-                normals[face.z] += normal
-                data.indices.append(contentsOf: [UInt32(face.x), UInt32(face.y), UInt32(face.z)])
-            }
-            data.vertices = positions.indices.map {
-                let n = normals[$0]
-                return Vertex3D(positions[$0], simd_length_squared(n) > 1e-12 ? simd_normalize(n) : F3(0, 0, 1), Primitives.white)
-            }
-            if body.kind == .cloth {
-                let count = UInt32(data.vertices.count)
-                for i in positions.indices {
-                    let n = normals[i]
-                    data.vertices.append(Vertex3D(positions[i], simd_length_squared(n) > 1e-12 ? -simd_normalize(n) : F3(0, 0, -1), Primitives.white))
-                }
-                for face in faces { data.indices.append(contentsOf: [UInt32(face.z) + count, UInt32(face.y) + count, UInt32(face.x) + count]) }
-            }
-        }
+        data.vertices = body.kind == .rope || body.kind == .chain ? tube(positions) : surface(positions)
+        data.indices = indices
         data.computeBounds()
         mesh.update(data)
+    }
+
+    private func tube(_ positions: [F3]) -> [Vertex3D] {
+        let radius = body.radius
+        var vertices: [Vertex3D] = []
+        vertices.reserveCapacity(positions.count * 16)
+        for edge in body.edges where edge.intact && edge.b == edge.a + 1 {
+            let a = positions[edge.a], b = positions[edge.b]
+            let ab = b - a
+            guard simd_length_squared(ab) > 0.00000001 else { continue }
+            let unit = simd_normalize(ab)
+            let first = simd_normalize(simd_cross(unit, abs(unit.y) < 0.9 ? F3(0, 1, 0) : F3(1, 0, 0)))
+            let u = first * radius, v = simd_cross(unit, first) * radius
+            func side(_ u: F3, _ v: F3, _ normal: F3) {
+                let corner = Vertex3D(a + u, normal, Primitives.white)
+                vertices.append(corner)
+                vertices.append(corner.moved(to: a + v))
+                vertices.append(corner.moved(to: b + v))
+                vertices.append(corner.moved(to: b + u))
+            }
+            let near = simd_normalize(u + v), far = simd_normalize(v - u)
+            side(u, v, near)
+            side(v, -u, far)
+            side(-u, -v, -near)
+            side(-v, u, -far)
+        }
+        let quads = vertices.count / 4
+        if indices.count != quads * 6 {
+            indices = (0..<UInt32(quads)).flatMap { [$0 * 4, $0 * 4 + 1, $0 * 4 + 2, $0 * 4, $0 * 4 + 2, $0 * 4 + 3] }
+        }
+        return vertices
+    }
+
+    private func surface(_ positions: [F3]) -> [Vertex3D] {
+        let isCloth = body.kind == .cloth
+        let intact = isCloth ? body.edges.reduce(0) { $1.intact ? $0 + 1 : $0 } : 0
+        if intact != intactEdges {
+            intactEdges = intact
+            let faces = body.activeTriangles, count = positions.count
+            indices = faces.flatMap { [UInt32($0.x), UInt32($0.y), UInt32($0.z)] }
+            if isCloth { indices += faces.flatMap { [UInt32($0.z + count), UInt32($0.y + count), UInt32($0.x + count)] } }
+        }
+        var normals = [F3](repeating: .zero, count: positions.count)
+        for i in stride(from: 0, to: isCloth ? indices.count / 2 : indices.count, by: 3) {
+            let x = Int(indices[i]), y = Int(indices[i + 1]), z = Int(indices[i + 2])
+            let normal = simd_cross(positions[y] - positions[x], positions[z] - positions[x])
+            normals[x] += normal
+            normals[y] += normal
+            normals[z] += normal
+        }
+        var vertices: [Vertex3D] = []
+        vertices.reserveCapacity(positions.count * (isCloth ? 2 : 1))
+        for i in positions.indices {
+            let n = normals[i]
+            normals[i] = simd_length_squared(n) > 1e-12 ? simd_normalize(n) : F3(0, 0, 1)
+            vertices.append(Vertex3D(positions[i], normals[i], Primitives.white))
+        }
+        if isCloth { for i in positions.indices { vertices.append(Vertex3D(positions[i], -normals[i], Primitives.white)) } }
+        return vertices
+    }
+}
+
+private extension Vertex3D {
+    func moved(to p: F3) -> Vertex3D {
+        var vertex = self
+        vertex.x = p.x
+        vertex.y = p.y
+        vertex.z = p.z
+        return vertex
     }
 }
 
