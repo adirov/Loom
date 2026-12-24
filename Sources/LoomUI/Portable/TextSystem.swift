@@ -477,44 +477,8 @@ public final class TextSystem: TextMeasurer {
             return cache.box(for: identity) {
                 var key = k
                 key.host = identity
-                let box = TextBox(key: key, width: layout.size.width, lines: layout.lines, origins: layout.origins, size: layout.size)
-                box.paletteIdentity = layout.paletteIdentity
-                box.links = layout.links.filter { link in
-                    let range = link.range
-                    return range.location >= 0 && range.location <= layout.string.length && range.length > 0 && range.length <= layout.string.length - range.location
-                }
-                box.actions = layout.actions.filter { action in
-                    guard case let .range(range) = action.area else { return true }
-                    return range.location >= 0 && range.location <= layout.string.length && range.length > 0 && range.length <= layout.string.length - range.location
-                }
-                box.quotes = layout.quotes
-                box.imageScale = layout.quoteScale
-                box.hostSpans = layout.sourceSpans
-                box.backgroundFills = layout.backgroundFills
-                box.fills = layout.fills
-                box.hostLineFills = layout.lineFills
-                if !layout.spoilers.isEmpty {
-                    box.spoilers = layout.spoilers.map { $0.range }
-                    box.hostSpoilerRects = layout.spoilers.map { $0.rect }
-                    box.hostSpoilerColor = layout.spoilerColor
-                    box.hostSpoilerMaskBounds = layout.spoilerMaskBounds
-                    box.hostSpoilerReveal = layout.onSpoilerReveal
-                }
-                if !layout.emojis.isEmpty {
-                    box.emojis = layout.emojis.map { (range: $0.range, id: $0.id) }
-                    box.hostEmojiRects = layout.emojis.map { $0.rect }
-                    box.hostInlineMediaTint = layout.inlineMediaTint
-                }
-                #if !LOOM_PORTABLE
-                box.nativeParagraph = layout.nativeParagraph
-                #endif
-                box.hostDecoration = layout.decoration
-                box.hostSelectionGeometry = layout.selectionGeometry
-                box.hostGlyphInk = layout.glyphInk?.bounds
-                box.usesRectangularSelection = layout.usesRectangularSelection
+                let box = TextBox(key: key, layout: layout)
                 box.hostContentFilter = filter
-                box.string = layout.string
-                box.lineHeight = layout.lineHeight
                 return box
             }
         }

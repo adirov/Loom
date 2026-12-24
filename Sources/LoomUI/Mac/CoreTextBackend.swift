@@ -1072,36 +1072,6 @@ extension TextBox {
     }
 }
 
-extension TextBox {
-    func attributed(_ range: NSRange) -> NSAttributedString? {
-        guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= string.length else { return nil }
-        let out = NSMutableAttributedString(string: string.substring(with: range))
-        let fontKey = kCTFontAttributeName as NSString
-        let strikeKey = NSAttributedString.Key.strikethroughStyle.rawValue as NSString
-        for line in lines {
-            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-                let r = run.characterRange
-                let lo = max(r.location, range.location), hi = min(NSMaxRange(r), NSMaxRange(range))
-                guard lo < hi else { continue }
-                let target = NSRange(location: lo - range.location, length: hi - lo)
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                if let font = attributes[fontKey], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() {
-                    out.addAttribute(.font, value: font as! NSFont, range: target)
-                }
-                if let strike = attributes[strikeKey] { out.addAttribute(.strikethroughStyle, value: strike, range: target) }
-                if attributes[LoomCoreTextBackend.legacyStrikeKey.rawValue as NSString] != nil { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: target) }
-                if attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil { out.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: target) }
-            }
-        }
-        for link in links {
-            let lo = max(link.range.location, range.location), hi = min(NSMaxRange(link.range), NSMaxRange(range))
-            guard lo < hi else { continue }
-            out.addAttribute(.link, value: link.target, range: NSRange(location: lo - range.location, length: hi - lo))
-        }
-        return out
-    }
-}
-
 extension LoomShapedLine {
     var inkBounds: CGRect { CTLineGetBoundsWithOptions(self, .useGlyphPathBounds) }
 

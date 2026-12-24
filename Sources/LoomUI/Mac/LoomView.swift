@@ -330,8 +330,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     public var shouldScroll: ((NSEvent) -> Bool)?
     public var onGlidePath: ((Element) -> Void)?
-    public var nativeParagraphText: LoomCoreTextBackend.Label?
-    var usesNativeParagraphTextInteraction: Bool { nativeParagraphText != nil }
     public var pointerCursor: ((CGPoint) -> NSCursor?)?
     private var stripWheel = LoomStripWheel<NSEvent>()
     var bufferedStripEvents: [NSEvent] { stripWheel.buffered }
@@ -527,7 +525,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var presentationUpdate: LoomPresentationUpdate<LoomTheme>?
     private var scrollOffsetsToPreserve: Set<ObjectIdentifier> = []
 
-    public var preservesTextSelectionOnThemeChange = false
 
     public var theme: LoomTheme {
         get { presentationUpdate?.request?.theme ?? themeSchedule.waiting?.theme ?? tokenBase ?? appliedTheme }
@@ -1189,9 +1186,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         focus(nil)
         if let document, document != runtime.document { pendingReveal = nil }
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
@@ -1262,9 +1257,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         makeNative = context.makeNativeControl
         previewNative = context.makeNativeControl != nil ? context.previewNativeControl : nil
         textSystem.measureNativeControl = context.makeNativeControl != nil ? context.measureNativeControl : nil
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         let environment = ContextEnvironment(context)
         environment.textSystem = textSystem
         runtime.environment = environment
@@ -1359,9 +1352,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.raisedHost = { [weak self] in self?.raisedLayerHost().content }
         renderer.loweredHost = { [weak self] in self?.raisedLayerHost(below: true).content }
         renderer.scrollRaisedHost = { [weak self] in self?.scrollRaisedLayerHost($0) }
-        textMenu = native?.textMenu
-        copyText = native?.copyText
-        copyAttributedText = native?.copyAttributedText
+        adoptTextActions(native)
         if let native = native, native.makeNativeControl != nil {
             renderer.nativeKinds = native.nativeControls.union([.searchField, .tokenField])
             makeNative = native.makeNativeControl
@@ -3684,19 +3675,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public internal(set) var menuEvent: NSEvent?
-    public var textMenu: LoomTextMenuPresenter?
-    public var selectionOnlyTextMenu: ((Element) -> Bool)?
-    public var textSelectionColor: ((Element) -> CGColor?)?
-    public var permitsTextSelection: (() -> Bool)? {
-        didSet {
-            if !textSelectionPermitted { clearTextSelection() }
-        }
-    }
-    var textSelectionPermitted: Bool { permitsTextSelection?() != false }
-    public var copyText: LoomTextCopier?
-    public var copyAttributedText: LoomAttributedTextCopier?
-    public var originalTextForCopy: ((Element) -> NSAttributedString?)?
-    public var preservesTextSelectionOnPress: ((Element, Element) -> Bool)?
     private weak var liftedToggle: ToggleLayer?
     private var toggleDrag: ToggleDrag?
     private var toggleEscape: Any?
@@ -3764,20 +3742,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func link(at p: CGPoint) -> (Element, String)? {
         textLink(at: p).map { ($0.element, $0.target) }
-    }
-
-    public func textLink(at point: CGPoint) -> (element: Element, target: String, frame: CGRect)? {
-        guard usesNativeParagraphTextInteraction || pointerCensus.contains(.markupText),
-              let (element, _) = hitTextInteraction(at: point, matching: { $0.kind == .text && !$0.style.disabled && TextSystem.hasMarkup($0) }),
-              let box = textBox(element), !box.links.isEmpty || !box.quotes.isEmpty else { return nil }
-        let local = textPoint(element, box, root: point)
-        guard let link = box.linkHit(at: local) else { return nil }
-        return (element, link.target, link.frame.offsetBy(dx: point.x - local.x, dy: point.y - local.y))
-    }
-
-    public func nativeParagraphLink(at point: CGPoint) -> (target: String, frame: CGRect)? {
-        guard usesNativeParagraphTextInteraction, let hit = textLink(at: point) else { return nil }
-        return (hit.target, hit.frame)
     }
 
     func openLink(_ e: Element, _ target: String) {
@@ -3881,12 +3845,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             pressedSpoiler = s
             return
         }
-        let keepsSelection = preservesTextSelectionOnPress != nil && textSelection.hasSelection
-            && hit(runtime.root, p, isInteractive).map { preservesSelection(on: $0.0) } == true
-        let onText = !keepsSelection && selectionMouseDown(event, p)
-        if usesNativeParagraphTextInteraction, !onText, !event.modifierFlags.contains(.shift) {
-            window?.makeFirstResponder(nil)
-        }
+        let onText = pressText(LoomTextPress(event, at: p)) { hit(runtime.root, p, isInteractive)?.0 }
         if let hit = textActionHit(at: p) {
             if !usesNativeParagraphTextInteraction { takeFocus(at: p) }
             pressedTextAction = hit
@@ -4029,7 +3988,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if LoomOpeningPress.consume(event, from: self) { return }
         windowPointerPress?.trackDrag(to: event.locationInWindow, threshold: pressSlop * renderer.interfaceScale)
         if gestures.press != nil { gestures.pressedPoint = convert(event.locationInWindow, from: nil) }
-        if selectionMouseDragged(event) {
+        if dragText(LoomTextPress(event, at: convert(event.locationInWindow, from: nil))) {
             if textSelection.hasSelection {
                 pressedLink = nil
                 pressedTextAction = nil
@@ -4200,7 +4159,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         let draggedText = textSelection.anchorElement != nil && textSelection.downLocation == nil
-        let selecting = pressed.map { preservesSelection(on: $0) } != true && selectionMouseUp(event)
+        let selecting = pressed.map { preservesSelection(on: $0) } != true && releaseText(LoomTextPress(event, at: convert(event.locationInWindow, from: nil)))
         if let pressedAction = pressedTextAction {
             pressedTextAction = nil
             if event.clickCount == 1, !textSelection.hasSelection, let now = textActionHit(at: convert(event.locationInWindow, from: nil)), now.same(as: pressedAction) {
@@ -6106,7 +6065,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public var onKeyboardFocus: ((Bool) -> Void)?
-    public var hostedTextSelection: LoomHostedTextSelection?
 
     public override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -6408,30 +6366,6 @@ extension LoomView: LoomControlTimelineHost {
     }
 }
 
-public struct LoomTextMenu {
-    public let event: NSEvent
-    public let text: String
-    public let link: String?
-    public let attributedText: NSAttributedString?
-    public let linkValue: Any?
-    public let linkText: String?
-    public let selectionRange: NSRange?
-    public let selectionOnly: Bool
-    public let spans: LoomRichText?
-
-    public init(event: NSEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
-        self.event = event
-        self.text = text
-        self.link = link
-        self.attributedText = attributedText
-        self.linkValue = linkValue ?? link
-        self.linkText = linkText ?? link
-        self.selectionRange = selectionRange
-        self.selectionOnly = selectionOnly
-        self.spans = spans
-    }
-}
-
 extension LoomView {
     @discardableResult
     func openContextMenu(_ event: NSEvent, at p: CGPoint) -> Bool {
@@ -6448,15 +6382,5 @@ extension LoomView {
         if openTextMenu(e, event: event, at: p) { return true }
         guard let target = menuTarget(e) else { return false }
         return openMenu(target, event: event)
-    }
-
-    func openTextMenu(_ e: Element, event: NSEvent, at p: CGPoint) -> Bool {
-        guard let present = textMenu, let content = textMenuContent(e, at: p) else { return false }
-        let selection = content.selection
-        menuEvent = event
-        defer { menuEvent = nil }
-        present(self, LoomTextMenu(event: event, text: selection.text, link: content.link, attributedText: content.attributed, linkValue: content.linkValue, linkText: selection.linkText,
-                                   selectionRange: selection.range, selectionOnly: content.selectionOnly, spans: content.spans))
-        return true
     }
 }

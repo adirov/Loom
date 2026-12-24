@@ -2,79 +2,12 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
-extension TextBox {
-    func selectedSpans(_ range: NSRange) -> LoomRichText? {
-        if let hostSpans { return hostSpans.rich.slice(range) }
-        guard key.host == nil, !key.spans.isNull else { return nil }
-        let rich = TextSystem.spanText(key.spans, markdown: key.markdown, boldInk: key.boldInk, linkWeight: key.linkWeight)
-        guard rich.string.utf16.elementsEqual((string as String).utf16) else { return nil }
-        return rich.slice(range)
-    }
-}
-
-final class LoomTextSelection {
-    weak var element: Element?
-    var range = LoomTextSelectionRules.none
-    var string: NSString = ""
-    weak var anchorElement: Element?
-    var anchor: CGPoint?
-    var downLocation: CGPoint?
-    weak var observedWindow: LoomHostWindow?
-
-    var hasSelection: Bool { element != nil && range.location != NSNotFound }
-}
-
 extension LoomView {
-    func textBox(_ e: Element) -> TextBox? {
-        guard e.kind == .text, !e.style.hidden else { return nil }
-        return e.textLayout as? TextBox
-    }
+    static var systemSelectionColors: (active: LoomColor, inactive: LoomColor) { (LoomSelectionColors.system, LoomSelectionColors.inactive) }
 
-    func textPoint(_ e: Element, _ box: TextBox, root p: CGPoint) -> CGPoint {
-        let local = drawnPoint(p, in: e) ?? CGPoint(x: -CGFloat.greatestFiniteMagnitude, y: -CGFloat.greatestFiniteMagnitude)
-        let inset = e.style.padding
-        let content = CGRect(x: inset.leading, y: inset.top, width: e.frame.width - inset.horizontal, height: e.frame.height - inset.vertical)
-        let origin = LoomTextSelectionRules.origin(of: box.size, in: content, align: e.style.textAlign)
-        return CGPoint(x: local.x - origin.x, y: local.y - origin.y)
-    }
+    func laidOutText(_ e: Element) -> TextBox? { e.textLayout as? TextBox }
 
-    func selectableText(at p: CGPoint) -> (Element, TextBox, CGPoint)? {
-        guard let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return nil }
-        let local = textPoint(e, box, root: p)
-        guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return nil }
-        return (e, box, local)
-    }
-
-    public var selectedTextRange: NSRange? {
-        guard textSelectionPermitted, textSelection.hasSelection, textSelection.range.length > 0 else { return nil }
-        return textSelection.range
-    }
-
-    public var selectedText: String? {
-        guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element),
-              range.upperBound <= box.string.length else { return nil }
-        return box.string.substring(with: range)
-    }
-
-    public var selectedSpans: LoomRichText? {
-        guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element) else { return nil }
-        return box.selectedSpans(range)
-    }
-
-    func selectionColor(for element: Element) -> CGColor {
-        if window?.isKeyWindow == false { return LoomSelectionColors.inactive }
-        return textSelectionColor?(element) ?? theme.colorOrNil(.token("selection")) ?? theme.color(.token("accent"), default: "accent").copy(alpha: 0.3) ?? LoomSelectionColors.system
-    }
-
-    public func setTextSelection(_ e: Element?, _ range: NSRange) {
-        guard e == nil || textSelectionPermitted else { return }
-        if let e, range.location != NSNotFound {
-            guard let box = textBox(e), LoomTextSelectionRules.holds(range, length: box.string.length) else { return }
-        }
-        let previous = textSelection.element
-        textSelection.element = range.location == NSNotFound ? nil : e
-        textSelection.range = textSelection.element == nil ? LoomTextSelectionRules.none : range
-        textSelection.string = textSelection.element.flatMap { textBox($0)?.string } ?? ""
+    func showTextSelection(insteadOf previous: Element?) {
         renderer.selectionHolder = textSelection.element
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
@@ -84,33 +17,6 @@ extension LoomView {
         if let e = textSelection.element {
             (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
         }
-    }
-
-    func dropStaleTextSelection() {
-        guard let box = textSelection.element?.textLayout as? TextBox, !box.string.isEqual(textSelection.string) else { return }
-        setTextSelection(nil, LoomTextSelectionRules.none)
-    }
-
-    func preservesSelection(on target: Element) -> Bool {
-        guard let preserve = preservesTextSelectionOnPress, let element = textSelection.element,
-              hasTextSelection(in: element) else { return false }
-        return preserve(element, target)
-    }
-
-    public func hasTextSelection(in element: Element) -> Bool {
-        textSelectionPermitted && textSelection.element === element && textSelection.hasSelection && textSelection.range.length > 0
-    }
-
-    public func clearTextSelection(in element: Element) {
-        guard textSelection.element === element || textSelection.anchorElement === element else { return }
-        clearTextSelection()
-    }
-
-    public func clearTextSelection() {
-        textSelection.anchor = nil
-        textSelection.anchorElement = nil
-        guard textSelection.element != nil else { return }
-        setTextSelection(nil, LoomTextSelectionRules.none)
     }
 
     func refreshSelectionColor() {
@@ -133,79 +39,6 @@ extension LoomView {
         refreshSpoilerPlayback()
         syncInactivePause()
         syncWindowMaterials()
-    }
-
-    func selectionMouseDown(_ event: LoomInputEvent, _ p: CGPoint) -> Bool {
-        guard textSelectionPermitted else {
-            clearTextSelection()
-            return false
-        }
-        let shift = event.eventModifiers.contains(.shift)
-        if !shift { clearTextSelection() }
-        guard let (e, box, local) = selectableText(at: p),
-              !usesNativeParagraphTextInteraction || !e.style.disabled else { return false }
-        let line = box.findIndex(local)
-        guard line != -1, !box.isOutsideText(local, line: line, nativeParagraph: usesNativeParagraphTextInteraction) else { return false }
-        if !usesNativeParagraphTextInteraction || !shift { window?.makeFirstResponder(self) }
-        if shift { return true }
-        textSelection.anchorElement = e
-        textSelection.anchor = local
-        textSelection.downLocation = event.locationInWindow
-        return true
-    }
-
-    func selectionMouseDragged(_ event: LoomInputEvent) -> Bool {
-        guard textSelectionPermitted else {
-            clearTextSelection()
-            return false
-        }
-        guard let e = textSelection.anchorElement, let anchor = textSelection.anchor, let box = textBox(e) else { return false }
-        if let down = textSelection.downLocation {
-            if LoomTextSelectionRules.isStillPressed(from: down, to: event.locationInWindow) { return true }
-            textSelection.downLocation = nil
-        }
-        let current = textPoint(e, box, root: convert(event.locationInWindow, from: nil))
-        if event.clickCount == 2, e.style.selectWhole {
-            setTextSelection(e, NSRange(location: 0, length: box.string.length))
-            return true
-        }
-        setTextSelection(e, box.selectedRange(start: anchor, current: current, byWord: event.clickCount == 2))
-        return true
-    }
-
-    func selectionMouseUp(_ event: LoomInputEvent) -> Bool {
-        guard textSelectionPermitted else {
-            clearTextSelection()
-            return false
-        }
-        let p = convert(event.locationInWindow, from: nil)
-        let anchored = textSelection.anchorElement
-        let pressed = textSelection.anchor
-        textSelection.anchor = nil
-        textSelection.anchorElement = nil
-        textSelection.downLocation = nil
-        if event.clickCount >= 2,
-           let e = anchored ?? (usesNativeParagraphTextInteraction ? selectableText(at: p)?.0 : nil),
-           let box = textBox(e) {
-            let local = textPoint(e, box, root: p)
-            if event.clickCount == 2, let pressed, textSelection.element === e, textSelection.range.length > 0,
-               box.wordRange(at: pressed, nativeParagraph: usesNativeParagraphTextInteraction) != box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) {
-                return true
-            }
-            let range = event.clickCount == 3 ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) :
-                (e.style.selectWhole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction))
-            if let range = range { setTextSelection(e, range) }
-            return true
-        }
-        if event.clickCount == 1, event.eventModifiers.contains(.shift), textSelection.hasSelection, let e = textSelection.element, let box = textBox(e) {
-            if anchored == nil, isTextInteractionOccluded(at: p, matching: { $0 === e }) {
-                return false
-            }
-            let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction, allowsEnd: true)
-            setTextSelection(e, LoomTextSelectionRules.extended(textSelection.range, to: index))
-            return true
-        }
-        return textSelection.hasSelection || anchored != nil
     }
 
     var freezesWindowParticles: Bool {
@@ -390,9 +223,7 @@ extension LoomView {
         if let cursor = textActionCursorName(at: p) { return cursor }
         if link(at: p) != nil { return "pointingHand" }
         if lazyField(at: p) != nil { return "iBeam" }
-        guard pointerCensus.contains(.selectableText), let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return nil }
-        let local = textPoint(e, box, root: p)
-        guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return nil }
+        guard pointerCensus.contains(.selectableText), selectableText(at: p) != nil else { return nil }
         return "iBeam"
     }
 
@@ -411,23 +242,9 @@ extension LoomView {
         return (e.renderObject as? StepSliderLayer)?.stepRects.contains { $0.contains(local) } == true ? "pointingHand" : nil
     }
 
-    public var selectedAttributedText: NSAttributedString? {
-        guard textSelectionPermitted, textSelection.hasSelection, let e = textSelection.element, let box = textBox(e) else { return nil }
-        let r = textSelection.range
-        guard r.location + r.length <= box.string.length, r.length > 0 else { return nil }
-        return attributedText(in: r, element: e, box: box)
-    }
-
     @objc func copy(_ sender: Any?) {
         if documentTextInput?.performCommand(#selector(copy(_:)), sender: sender) == true { return }
-        guard textSelectionPermitted else { return }
-        if let hostedTextSelection {
-            hostedTextSelection.copy()
-            return
-        }
-        guard let text = selectedText else { return }
-        if let copier = copyAttributedText, let attributed = selectedAttributedText, copier(attributed) { return }
-        if copyText?(text) == true { return }
+        guard !copySelectedText(), let text = selectedText else { return }
         LoomHostPasteboard.copy(text)
     }
 }

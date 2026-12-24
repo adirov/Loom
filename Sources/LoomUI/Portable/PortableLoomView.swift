@@ -3,8 +3,7 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-public protocol LoomViewSurface: AnyObject {
-    var session: LoomLayoutSession { get }
+public protocol LoomViewSurface: LoomTextSurface {
     var measuresText: Bool { get }
     var inputCaptureHint: String? { get set }
     var textFieldInset: CGFloat { get set }
@@ -33,7 +32,6 @@ public protocol LoomViewSurface: AnyObject {
     func isGliding(_ element: Element) -> Bool
     func stopGlide(of element: Element)
     func skipNextAppearances()
-    func textLink(at point: CGPoint) -> (element: Element, target: String)?
 }
 
 public extension LoomViewSurface {
@@ -72,7 +70,6 @@ public extension LoomViewSurface {
     func isGliding(_ element: Element) -> Bool { false }
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
-    func textLink(at point: CGPoint) -> (element: Element, target: String)? { nil }
 }
 
 public struct LoomViewSurfaceRequest {
@@ -223,7 +220,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var aboveNativesInScrolls = false
     public var mediaFollowsScroll = false
     public var liftsContentOverMedia = false
-    public var copyAttributedText: LoomAttributedTextCopier?
+    let textSelection = LoomTextSelection()
     public private(set) var activationEvent: LoomInputEvent?
     public internal(set) var menuEvent: LoomInputEvent?
     private var tooltips: [LoomHostTooltips.Held] = []
@@ -267,6 +264,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface = Self.surface(for: document, context: context, state: initialState, trust: trust)
         super.init(frame: frame)
         autoresizesSubviews = true
+        adoptTextActions(context)
         attachPlugins()
         rebuildSlots()
         surface.report(to: self)
@@ -375,6 +373,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         metrics.lastLayout = (LoomHostClock.now - started) * 1000
         metrics.measures = layoutEngine.measureCount - measured
         committed = true
+        dropLostTextSelection()
         mountSlots()
         mountHostedLayers()
         for id in concealed { element(id: id).map { surface.conceal($0, true) } }
@@ -440,6 +439,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let next = document ?? runtime.document
         let previous = theme
         self.context = context
+        adoptTextActions(context)
         guard next != runtime.document else {
             (runtime.environment as? ContextEnvironment)?.theme = context.theme
             applyTheme(previous: previous)
@@ -468,7 +468,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public func element(id: String) -> Element? { element(id: id, within: runtime.root) }
-    public func textLink(at point: CGPoint) -> (element: Element, target: String)? { surface.textLink(at: point) }
 
     public func element(id: String, within root: Element) -> Element? {
         func visit(_ element: Element) -> Element? {
@@ -653,7 +652,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncThemeSources()
-        if window != nil { updateIfPending() }
+        if window != nil { updateIfPending() } else { clearTextSelection() }
         syncHostedLayers()
         followsKeyWindow()
         plugins.forEach { $0.windowChanged(self) }

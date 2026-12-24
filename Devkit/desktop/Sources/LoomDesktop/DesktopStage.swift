@@ -124,7 +124,6 @@ extension Screen: LoomViewSurface {
     func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started) }
     func isGliding(_ element: Element) -> Bool { glideOwner.map { $0.element === element && $0.time != nil } ?? false }
     func skipNextAppearances() { painter.transitions.quiet = true }
-    func textLink(at point: CGPoint) -> (element: Element, target: String)? { link(at: point).map { ($0.0, $0.1) } }
 
     func stopGlide(of element: Element) {
         guard glideOwner?.element === element else { return }
@@ -156,6 +155,7 @@ extension Screen: LoomViewSurface {
     func report(to view: LoomRuntimeDelegate) {
         host = view
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
+        hostText = (view as? LoomView).map(HostTextSelection.init)
         type.hostedText = { [weak self] in self?.hostedText($0) }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
         images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }

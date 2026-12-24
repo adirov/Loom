@@ -17,6 +17,12 @@ enum LoomTextSelectionRules {
         abs(ceil(down.x) - ceil(point.x)) <= 1 && abs(ceil(down.y) - point.y.rounded()) <= 1
     }
 
+    static func origin(of text: CGSize, in e: Element) -> CGPoint {
+        let inset = e.style.padding
+        let content = CGRect(x: inset.leading, y: inset.top, width: e.frame.width - inset.horizontal, height: e.frame.height - inset.vertical)
+        return origin(of: text, in: content, align: e.style.textAlign)
+    }
+
     static func origin(of text: CGSize, in content: CGRect, align: Align) -> CGPoint {
         let free = content.width - text.width
         let x = align == .center ? (free / 2).rounded() : align == .end ? free : 0

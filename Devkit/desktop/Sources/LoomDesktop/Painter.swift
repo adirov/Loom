@@ -89,7 +89,14 @@ final class Painter {
     var ripples = Ripples()
     var shakes = Shakes()
     var field: Field?
-    var selection: TextSelection?
+    var hostSelection: (() -> HostTextSelection.Shown?)?
+    private var ownSelection: TextSelection?
+    var selection: TextSelection? {
+        get { hostSelection.map { $0()?.selection } ?? ownSelection }
+        set { ownSelection = newValue }
+    }
+    private var drawnHostSelection: HostTextSelection.Shown?
+    private var drawnSelection: TextSelection?
     var reorder: Reorder?
     private var liftedCanvas: Canvas?
     private var hidesDividers = false
@@ -240,6 +247,8 @@ final class Painter {
             again(1.0 / 60)
         }
         replays = reusesRows && isCalm && swells.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil && !animations.lending
+        drawnHostSelection = hostSelection?()
+        drawnSelection = drawnHostSelection?.selection ?? ownSelection
         startRows()
         fireTimerEvents.removeAll(keepingCapacity: true)
         turnedSparks = TurnedSparks()
@@ -1416,17 +1425,24 @@ final class Painter {
         return turned.turned(turned.t.area(bounds), scale: detail) { canvas, _ in _ = canvas.image(id, bounds, picture: bounds, Radii(), time: time, tint: tint) }
     }
 
+    private func fill(_ rects: [CGRect], _ ink: Ink, _ c: Canvas, rectangular: Bool = false) {
+        let ink = glass.keyWindow() ? ink : Ink(rgb: 0xaaaaaa)
+        if rectangular { return rects.forEach { c.fill($0.standardized, ink) } }
+        guard let height = rects.map(\.height).min() else { return }
+        c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink)
+    }
+
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
-        if let hosted = type.hosted(e) { return draw(hosted, e, c, inner) }
+        if let hosted = type.hosted(e) {
+            let origin = HostedText.origin(of: hosted.size, e, in: inner)
+            if let shown = drawnHostSelection, shown.selection.element === e { fill(shown.rects.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, shown.ink, c, rectangular: shown.isRectangular) }
+            return draw(hosted, e, c, inner)
+        }
         let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
-        if let selection, selection.element === e {
-            let ink = glass.keyWindow() ? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
-            let rects = type.placed(e).selectionRects(selection.range)
-            if let height = rects.map(\.height).min() {
-                c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink)
-            }
+        if let selection = drawnSelection, selection.element === e {
+            fill(type.placed(e).selectionRects(selection.range), drawnHostSelection?.ink ?? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3), c)
         }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
         if let path = look.path {
@@ -1441,7 +1457,7 @@ final class Painter {
         if s.roll != .null || look.roll != nil, rolls(placed, e, look, c) { return }
         if physicsLetters?(e, placed, c, visible) == true { return }
         guard let shown = look.changes else { return draw(placed, e, c) }
-        if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
+        if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && drawnSelection?.element !== e, at: time) { contentSteps += 1 }
         if let roll = shown.roll, s.glyphRange.isNull {
             c.backgrounds(of: placed)
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }

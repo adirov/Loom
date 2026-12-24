@@ -5,7 +5,7 @@ import LoomAudio
 import LoomCompiler
 import LoomCore
 import LoomNavigation
-import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class DesktopStageTests: XCTestCase {
@@ -778,6 +778,117 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil((view.surface as? Screen)?.effectBudget)
         view.effectBudget = .plugin
         XCTAssertEqual((view.surface as? Screen)?.effectBudget, .plugin)
+    }
+
+    private func word(_ word: String, of element: Element, in view: LoomView) throws -> CGPoint {
+        let screen = try XCTUnwrap(view.surface as? Screen), placed = screen.type.placed(element), text = placed.text, found = try XCTUnwrap(text.range(of: word))
+        let start = text.utf8.distance(from: text.startIndex, to: found.lowerBound), rect = try XCTUnwrap(placed.rects(start..<start + word.utf8.count).first)
+        let origin = view.rect(of: element).origin
+        return view.convert(CGPoint(x: origin.x + rect.midX, y: origin.y + rect.midY), to: nil)
+    }
+
+    private func press(_ p: CGPoint, clicks: UInt32 = 1, button: UInt32 = 0) {
+        for kind: UInt32 in 1...2 { mouse(kind, Float(p.x), Float(p.y), button, clicks, 0) }
+        draw()
+    }
+
+    private func copyKey() throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "c"))), 16) }
+
+    private func sampleOfSelectableText() throws -> LoomView {
+        LoomView(document: try LoomCompiler.compile("""
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Read **the** [guide](https://example.com/guide) тоже 👨‍👩‍👧 today", markdown: true).selectable().font(size: 14).id("body")
+            Text("Another line of words that needs more than one row to fit in here").selectable().font(size: 14).frame(width: 150).id("long")
+            Rect().frame(width: 100, height: 20).onTap { emit("tapped") }.id("button")
+        }
+        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 20, y: 30, width: 360, height: 200), trust: .app)
+    }
+
+    func testThePointerSelectsTextOfAViewAndControlCCopiesIt() throws {
+        let view = try sampleOfSelectableText(), copy = Screen.copy
+        var copies: [String] = []
+        Screen.copy = { copies.append($0); return true }
+        defer { Screen.copy = copy }
+        try show(view)
+        let body = try XCTUnwrap(view.element(id: "body")), long = try XCTUnwrap(view.element(id: "long")), screen = try XCTUnwrap(view.surface as? Screen)
+        XCTAssertEqual(view.textBox(body)?.string, "Read the guide тоже 👨‍👩‍👧 today")
+        XCTAssertGreaterThan(try XCTUnwrap(view.textBox(long)).lines.count, 1)
+        press(try word("тоже", of: body, in: view), clicks: 2)
+        XCTAssertEqual(view.selectedText, "тоже")
+        XCTAssertTrue(view.hasTextSelection(in: body))
+        XCTAssertEqual(screen.painter.selection?.element === body, true)
+        XCTAssertEqual(screen.selectedText, "тоже")
+        let drawn = try XCTUnwrap(view.shownTextSelection?.rects.first), placed = screen.type.placed(body), selection = try XCTUnwrap(screen.painter.selection)
+        let wanted = try XCTUnwrap(placed.selectionRects(selection.range).first), origin = LoomSurfaceText.origin(of: CGSize(width: ceil(placed.block.size.width), height: ceil(placed.block.size.height)), in: body)
+        XCTAssertEqual(drawn.minX + origin.x, wanted.minX, accuracy: 1)
+        XCTAssertEqual(drawn.width, wanted.width, accuracy: 1)
+        try copyKey()
+        XCTAssertEqual(copies, ["тоже"])
+        var attributed: [String] = []
+        view.copyAttributedText = { attributed.append($0.string); return true }
+        try copyKey()
+        XCTAssertEqual(attributed, ["тоже"])
+        XCTAssertEqual(copies.count, 1)
+        let from = try word("Another", of: long, in: view), to = try word("needs", of: long, in: view)
+        mouse(1, Float(from.x), Float(from.y), 0, 1, 0)
+        mouse(0, Float(to.x), Float(to.y), 1, 0, 0)
+        mouse(2, Float(to.x), Float(to.y), 0, 1, 0)
+        draw()
+        XCTAssertTrue(view.hasTextSelection(in: long))
+        XCTAssertEqual(view.selectedText?.contains("line of words that"), true)
+        press(CGPoint(x: 390, y: 5))
+        XCTAssertNil(view.selectedText)
+        XCTAssertNil(screen.selectedText)
+    }
+
+    func testAViewKeepsItsSelectionOnlyWhereTheAppAllowsIt() throws {
+        let view = try sampleOfSelectableText()
+        try show(view)
+        let body = try XCTUnwrap(view.element(id: "body")), button = try XCTUnwrap(view.element(id: "button")), point = try word("today", of: body, in: view)
+        var events: [String] = []
+        view.onEmit = { name, _ in events.append(name) }
+        view.permitsTextSelection = { false }
+        press(point, clicks: 2)
+        XCTAssertNil(view.selectedText)
+        view.permitsTextSelection = nil
+        press(point, clicks: 2)
+        XCTAssertEqual(view.selectedText, "today")
+        view.preservesTextSelectionOnPress = { _, target in target === button }
+        try click("button", in: view)
+        XCTAssertEqual(view.selectedText, "today")
+        XCTAssertEqual(events, ["tapped"])
+        view.preservesTextSelectionOnPress = nil
+        try click("button", in: view)
+        XCTAssertNil(view.selectedText)
+        XCTAssertEqual(events, ["tapped", "tapped"])
+    }
+
+    func testASecondaryPressGivesTheLinkOrTheSelectionToTheMenuOfTheApp() throws {
+        let view = try sampleOfSelectableText()
+        var menus: [LoomTextMenu] = []
+        view.textMenu = { _, menu in menus.append(menu) }
+        try show(view)
+        let body = try XCTUnwrap(view.element(id: "body")), screen = try XCTUnwrap(view.surface as? Screen)
+        press(try word("guide", of: body, in: view), button: 1)
+        XCTAssertEqual(menus.map(\.text), ["guide"])
+        XCTAssertEqual(menus.first?.link, "https://example.com/guide")
+        let today = try word("today", of: body, in: view)
+        press(today, button: 1)
+        XCTAssertEqual(menus.map(\.text), ["guide", "guide"])
+        XCTAssertNil(menus.last?.link)
+        press(CGPoint(x: 390, y: 5))
+        XCTAssertNil(view.selectedText)
+        press(today, button: 1)
+        XCTAssertEqual(menus.count, 2)
+        press(today, clicks: 2)
+        press(today, button: 1)
+        XCTAssertEqual(menus.last?.text, "today")
+        XCTAssertEqual(view.selectedText, "today")
+        XCTAssertNil(screen.openMenu)
+        view.textMenu = nil
+        press(today, button: 1)
+        XCTAssertEqual(screen.openMenu?.rows.count, 1)
+        XCTAssertEqual(menus.count, 3)
     }
 
     func testAHostedDocumentLeavesThePointerToItsHost() throws {

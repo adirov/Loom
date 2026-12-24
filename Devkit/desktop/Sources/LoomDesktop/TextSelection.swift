@@ -86,7 +86,7 @@ extension Typesetter {
             return nearest == block.end(line) || block.covers(line, before..<nearest, x) ? before : nearest
         }
 
-        private var lineHeight: CGFloat { CGFloat(content.lineHeight ?? (block.ascent + block.descent).rounded(.down)) }
+        var lineHeight: CGFloat { CGFloat(content.lineHeight ?? (block.ascent + block.descent).rounded(.down)) }
 
         var backgrounds: [(figure: LoomBackgroundFigure, color: Ink)] {
             guard !content.backgrounds.isEmpty else { return [] }

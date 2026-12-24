@@ -89,3 +89,45 @@ extension TextBox {
         geometry.selectionRects(selection, maxY: maxY, overTiles: overTiles, stopsAfterSelection: key.host == nil, paintX: selectionGeometry?.paintX)
     }
 }
+
+extension TextBox {
+    convenience init(key: TextKey, layout: LoomHostTextLayout) {
+        self.init(key: key, width: layout.size.width, lines: layout.lines, origins: layout.origins, size: layout.size)
+        paletteIdentity = layout.paletteIdentity
+        links = layout.links.filter { link in
+            let range = link.range
+            return range.location >= 0 && range.location <= layout.string.length && range.length > 0 && range.length <= layout.string.length - range.location
+        }
+        actions = layout.actions.filter { action in
+            guard case let .range(range) = action.area else { return true }
+            return range.location >= 0 && range.location <= layout.string.length && range.length > 0 && range.length <= layout.string.length - range.location
+        }
+        quotes = layout.quotes
+        imageScale = layout.quoteScale
+        hostSpans = layout.sourceSpans
+        backgroundFills = layout.backgroundFills
+        fills = layout.fills
+        hostLineFills = layout.lineFills
+        if !layout.spoilers.isEmpty {
+            spoilers = layout.spoilers.map { $0.range }
+            hostSpoilerRects = layout.spoilers.map { $0.rect }
+            hostSpoilerColor = layout.spoilerColor
+            hostSpoilerMaskBounds = layout.spoilerMaskBounds
+            hostSpoilerReveal = layout.onSpoilerReveal
+        }
+        if !layout.emojis.isEmpty {
+            emojis = layout.emojis.map { (range: $0.range, id: $0.id) }
+            hostEmojiRects = layout.emojis.map { $0.rect }
+            hostInlineMediaTint = layout.inlineMediaTint
+        }
+        #if !LOOM_PORTABLE
+        nativeParagraph = layout.nativeParagraph
+        #endif
+        hostDecoration = layout.decoration
+        hostSelectionGeometry = layout.selectionGeometry
+        hostGlyphInk = layout.glyphInk?.bounds
+        usesRectangularSelection = layout.usesRectangularSelection
+        string = layout.string
+        lineHeight = layout.lineHeight
+    }
+}

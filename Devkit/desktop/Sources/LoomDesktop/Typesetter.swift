@@ -49,6 +49,8 @@ final class TextLayout {
     let fillsWidth: Bool
     let runsRightToLeft: Bool
     let ellipsisAt: Int?
+    let ranges: [NSRange]
+    let lastRoom: CGFloat
     private let servedWidths: Range<CGFloat>?
     fileprivate var stamp = 0
 
@@ -145,6 +147,8 @@ final class TextLayout {
         }
         self.bounds = bounds
         self.cuts = cuts
+        ranges = flowed.map(\.characterRange)
+        self.lastRoom = lastRoom
         rightToLeft = key.editing ? LoomTextDirection.lines(string, starts: bounds.map(\.lowerBound)) : key.natural ? flowed.map(\.flowsRightToLeft) : []
         fillsWidth = key.editing
         runsRightToLeft = flowed.contains(where: \.flowsRightToLeft)
@@ -451,7 +455,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, growing earlier: Split?) {
             self.spans = spans
             text = LoomClusterText(spans.map { span in
-                .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap))
+                var style = shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap)
+                (style.underline, style.strikethrough) = (span.flags & 2 != 0, span.flags & 4 != 0)
+                return .init(span.text, style: style)
             }, shaper: shaper)
             breaker = text.breaker(growing: earlier?.breaker)
         }
@@ -571,6 +577,17 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         splits[mark, default: []].append(made)
         if let start { starts[start] = made }
         return made
+    }
+
+    func shapedLines(_ key: Key, of layout: TextLayout) -> [LoomClusterLine] {
+        let breaker = split(key.spans, keeps: !key.secret).breaker
+        return zip(layout.ranges, layout.cuts).map { range, cut in
+            guard cut != nil else { return breaker.line(at: range.location, count: range.length) }
+            let count = breaker.count(at: range.location, width: layout.lastRoom)
+            return breaker.lastLine(at: range.location, count: count, width: layout.lastRoom, truncation: key.truncation.cut) {
+                split([Span(text: "\u{2026}", face: layout.face)]).breaker.rest(at: 0)
+            }.line
+        }
     }
 
     func keep(_ block: TextBlock) {
