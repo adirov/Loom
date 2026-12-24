@@ -516,10 +516,6 @@ final class DesktopStage {
         guard !inner.isNull else { return }
         if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in view.paintedSubviews {
-            if let raised = raisedDocument, let document = raised.document, (child.layer?.zPosition ?? 0) > document.contentLayer.zPosition {
-                placed.append(raised)
-                raisedDocument = nil
-            }
             collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed)
         }
         for layer in view.paintedOverlays { collect(layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
