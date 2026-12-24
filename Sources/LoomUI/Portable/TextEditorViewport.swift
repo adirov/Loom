@@ -1,7 +1,8 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
-extension LoomTextKitEditor {
+extension LoomTextEditor {
     enum WheelGesture {
         case owned
         case passed
@@ -12,8 +13,8 @@ extension LoomTextKitEditor {
     }
 
     public var maximumScrollOffset: CGFloat {
-        guard scrollsWithinBounds, let view else { return 0 }
-        return max(0, contentSize.height - view.bounds.height)
+        guard scrollsWithinBounds, let viewport else { return 0 }
+        return max(0, contentSize.height - viewport.height)
     }
 
     public func scroll(to offset: CGFloat) {
@@ -35,28 +36,28 @@ extension LoomTextKitEditor {
     }
 
     public func revealCaret() {
-        guard let view else { return }
+        guard viewport != nil else { return }
         let rect = caretRect(at: head)
         if let revealHandler, revealHandler(rect) { return }
         if scrollsWithinBounds { return revealWithinBounds(rect) }
-        if view.enclosingScrollView != nil { view.scrollToVisible(rect) }
+        revealInEnclosingView(rect)
     }
 
     func revealWithinBounds(_ rect: CGRect) {
-        guard let view else { return }
+        guard let viewport else { return }
         if rect.minY < 0 {
             scroll(to: scrollOffset + rect.minY)
-        } else if rect.maxY > view.bounds.height {
-            scroll(to: scrollOffset + min(rect.maxY - view.bounds.height, rect.minY))
+        } else if rect.maxY > viewport.height {
+            scroll(to: scrollOffset + min(rect.maxY - viewport.height, rect.minY))
         }
     }
 
     func autoscrollWithinBounds(toward point: CGPoint) {
-        guard scrollsWithinBounds, let view else { return }
+        guard scrollsWithinBounds, let viewport else { return }
         if point.y < 0 {
             scroll(to: scrollOffset - min(24, -point.y))
-        } else if point.y > view.bounds.height {
-            scroll(to: scrollOffset + min(24, point.y - view.bounds.height))
+        } else if point.y > viewport.height {
+            scroll(to: scrollOffset + min(24, point.y - viewport.height))
         }
     }
 
@@ -66,7 +67,7 @@ extension LoomTextKitEditor {
         let begins = event.eventPhase.contains(.began) || event.eventPhase.contains(.mayBegin)
         let maximum = maximumScrollOffset
         if legacy {
-            let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : lineHeight(for: typingAttributes))
+            let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : lines.lineHeight(typingAttributes))
             let target = min(max(0, scrollOffset - delta), maximum)
             guard target != scrollOffset else { return false }
             scroll(to: target)

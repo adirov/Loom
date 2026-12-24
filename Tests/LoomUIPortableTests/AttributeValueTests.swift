@@ -125,6 +125,19 @@ final class AttributeValueTests: XCTestCase {
         XCTAssertEqual(LoomTypesetter.line(text).glyphs.first?.style.attachment, 16)
     }
 
+    func testTouchingAttachmentsStayApart() {
+        for step in 0 ..< 3000 {
+            let text = NSMutableAttributedString(string: "aabb")
+            for start in [0, 2] {
+                let attachment = LoomTextInlineAttachment(identifier: "\(step)", size: CGSize(width: step, height: start), text: "face")
+                text.addAttribute(.attachment, value: attachment, range: NSRange(location: start, length: 2))
+            }
+            var heights: [CGFloat] = []
+            text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: 4)) { value, _, _ in (value as? LoomTextInlineAttachment).map { heights.append($0.size.height) } }
+            XCTAssertEqual(heights, [0, 2])
+        }
+    }
+
     func testTouchingRunsWithEqualValuesJoin() {
         let text = NSMutableAttributedString(string: "aabb")
         for start in [0, 2] {
