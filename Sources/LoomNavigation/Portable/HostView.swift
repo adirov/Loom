@@ -189,6 +189,17 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open func rightMouseDown(with event: LoomInputEvent) { nextResponder?.rightMouseDown(with: event) }
 
+    private var subrole: LoomAccessibilitySubrole?
+    open func accessibilitySubrole() -> LoomAccessibilitySubrole? { subrole }
+
+    open func setAccessibilitySubrole(_ subrole: LoomAccessibilitySubrole?) {
+        guard self.subrole != subrole else { return }
+        self.subrole = subrole
+        LoomHostMotion.requestFrame()
+    }
+
+    public var isInSecureTextField: Bool { sequence(first: self, next: \.superview).contains { $0.accessibilitySubrole() == .secureTextField } }
+
     open func deliver(_ event: LoomInputEvent) {
         switch event.eventKind {
         case .secondaryDown: rightMouseDown(with: event)
@@ -344,6 +355,8 @@ open class LoomHostView: NSObject, LoomFocusHost {
         return CGRect(x: finite(frame.origin.x), y: finite(frame.origin.y), width: max(0, finite(frame.size.width)), height: max(0, finite(frame.size.height)))
     }
 }
+
+public enum LoomAccessibilitySubrole { case secureTextField }
 
 public protocol LoomWindowSystem: AnyObject {
     func isOccluded(_ window: LoomViewWindow) -> Bool?

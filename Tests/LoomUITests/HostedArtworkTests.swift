@@ -126,6 +126,17 @@ final class HostedArtworkTests: XCTestCase {
         XCTAssertNil(NSGraphicsContext.current)
     }
 
+    func testALabelPictureIsPlacedFromTheBottomLeft() throws {
+        let label = LoomCoreTextBackend.Label("Hi", font: LoomFont.systemFont(ofSize: 20), color: .black), side = 60
+        let picture = try XCTUnwrap(label.picture(size: CGSize(width: side, height: side), at: CGPoint(x: 6, y: 4), scale: 1)), pixels = NSBitmapImageRep(cgImage: picture)
+        let inked = (0 ..< side * side).filter { (pixels.colorAt(x: $0 % side, y: $0 / side)?.alphaComponent ?? 0) > 0.5 }
+        let rows = inked.map { $0 / side }, columns = inked.map { $0 % side }
+        XCTAssertGreaterThanOrEqual(CGFloat(try XCTUnwrap(rows.min())), 56 - ceil(label.size.height))
+        XCTAssertLessThan(try XCTUnwrap(rows.max()), 56)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(columns.min()), 6)
+        XCTAssertLessThan(CGFloat(try XCTUnwrap(columns.max())), 6 + ceil(label.size.width))
+    }
+
     func testModalSourceKeepsTheCurrentOneForAForeignHost() {
         let view = NSView()
         LoomModalMorphContext.withSource(host: view) {

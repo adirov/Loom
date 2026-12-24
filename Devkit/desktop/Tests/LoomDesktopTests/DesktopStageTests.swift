@@ -120,6 +120,18 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(red.allSatisfy { picture.pixels[$0 + 2] > 200 && picture.pixels[$0] < 40 })
     }
 
+    func testALabelPictureIsPlacedFromTheBottomLeft() throws {
+        prepareDesktopText()
+        let label = LoomCoreTextBackend.Label("Hi", font: LoomFont.systemFont(ofSize: 20), color: .black), side = 60
+        let picture = try XCTUnwrap(label.picture(size: CGSize(width: side, height: side), at: CGPoint(x: 6, y: 4), scale: 1))
+        let inked = (0 ..< side * side).filter { picture.pixels[$0 * 4 + 3] > 128 }
+        let rows = inked.map { $0 / side }, columns = inked.map { $0 % side }
+        XCTAssertGreaterThanOrEqual(CGFloat(try XCTUnwrap(rows.min())), 56 - ceil(label.size.height))
+        XCTAssertLessThan(try XCTUnwrap(rows.max()), 56)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(columns.min()), 6)
+        XCTAssertLessThan(CGFloat(try XCTUnwrap(columns.max())), 6 + ceil(label.size.width))
+    }
+
     func testAnElementHasItsOwnPicture() throws {
         let window = LoomViewWindow(size: CGSize(width: 60, height: 40)), source = "HStack(spacing: 0) { Rect().fill(\"#0000ff\").frame(width: 20, height: 40) VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 10, height: 5) Rect().fill(\"#00ff00\").frame(width: 10, height: 5) }.id(\"part\") }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
@@ -1146,6 +1158,65 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, ["enter time 90", "tap time 90", "menu time 90", "exit time 90"])
         XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 0, y: 0, width: 20, height: 10))?.width, 20)
         XCTAssertEqual(view.renderedImage(ofElement: "text", scale: 2)?.frame, place)
+    }
+
+    func testAnImageOfATextHasThePixelsOfTheScreen() throws {
+        prepareDesktopText()
+        let scale: CGFloat = 2, size = CGSize(width: 240, height: 60), registry = LoomHostText(limit: 1, keepsTextForRegistration: true)
+        let font = LoomFont.systemFont(ofSize: 17), slanted = font.italicized(), source = "state text = nil\nVStack(alignment: .leading) { Text(spans: text).id(\"label\") Spacer() }.frame(width: 240, height: 60)"
+        for (string, font) in [("Slanted fjord", slanted), ("Joy \u{1F600}\u{1F44D}\u{1F3FD}", font), ("\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} abc", font)] {
+            let label = LoomCoreTextBackend.Label(string, font: font, color: .black), layout = try XCTUnwrap(label.layout(width: 1000))
+            let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }),
+                                initialState: ["text": LoomHostText.spans(id: "label", generation: registry.register("label", layout.withFixedColors()), text: string)],
+                                frame: CGRect(origin: .zero, size: size), trust: .app, hostTextRegistry: registry)
+            try show(view)
+            let origin = view.rect(of: try XCTUnwrap(view.element(id: "label"))).origin
+            let shown = try XCTUnwrap(view.snapshotImage(scale: scale)?.pixels)
+            let made = try XCTUnwrap(LoomRaster.text(size: size, scale: scale) { label.draw(at: origin) }?.pixels)
+            let raised = try XCTUnwrap(LoomRaster.text(size: size, scale: scale, flipped: false) {
+                label.draw(at: CGPoint(x: origin.x, y: size.height - origin.y - label.size.height))
+            }?.pixels)
+            XCTAssertTrue(stride(from: 3, to: shown.count, by: 4).contains { shown[$0] > 128 }, string)
+            XCTAssertTrue(made == shown, string)
+            XCTAssertTrue(raised == shown, string)
+            let isColored = stride(from: 0, to: shown.count, by: 4).contains { shown[$0] != shown[$0 + 2] }
+            XCTAssertTrue(!isColored || string.hasPrefix("Joy"), string)
+            XCTAssertEqual(LoomCoreTextBackend.line(string, font: font).runs.contains { LoomFont.attribute($0.attributes[.font])?.hasColorGlyphs == true }, isColored, string)
+        }
+    }
+
+    func testNothingOfASecretDocumentIsReadOut() throws {
+        let source = """
+        state word = "maple"
+        VStack(spacing: 0) {
+            Text("quiet harbor")
+            Text(spans: [["text": "silver path", "link": "loom:open"]])
+            Slider(7, min: 0, max: 9).accessibilityLabel("Volume")
+            Segments(titles: ["oak", "elm"], selected: 0).frame(width: 200, height: 30)
+            TextField(text: $word, placeholder: "Password").frame(width: 100, height: 20)
+        }
+        """
+        let context = LoomUIContext(theme: .light, localize: { $0 })
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context, frame: CGRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        let inner = LoomView(document: try LoomCompiler.compile("VStack { Text(\"river stone\") Button { Text(\"amber leaf\") }.onTap { emit(\"copy\") } }"), context: context,
+                             frame: CGRect(x: 0, y: 200, width: 200, height: 80), trust: .app)
+        view.addSubview(inner)
+        let field = LoomHostView(frame: view.frame)
+        field.addSubview(view)
+        try show(field)
+        func read() -> [String] {
+            let text = stage.screen.accessNodes(readsSensitive: true).map { "\($0.label) \($0.value) \($0.help) \($0.link ?? "") \(String(describing: $0.text)) \($0.range?.value ?? 0)" }.joined(separator: "\n")
+            return ["quiet", "silver", "loom:open", "7.0", "oak", "elm", "maple", "river", "amber"].filter(text.contains)
+        }
+        let open = read()
+        XCTAssertTrue(Set(open).isSuperset(of: ["quiet", "silver", "loom:open", "7.0", "oak", "maple", "river", "amber"]), "\(open)")
+        field.setAccessibilitySubrole(.secureTextField)
+        settle()
+        XCTAssertEqual(read(), [])
+        XCTAssertTrue(stage.screen.accessNodes(readsSensitive: true).contains { $0.role == .secret && $0.label == "Password" })
+        field.setAccessibilitySubrole(nil)
+        settle()
+        XCTAssertEqual(read(), open)
     }
 
     func testAHostScrollsItsDocumentAndHearsAboutIt() throws {

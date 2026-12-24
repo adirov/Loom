@@ -122,7 +122,7 @@ final class HostTextShaper: LoomTextShaper {
             } else {
                 for cluster in shaped {
                     result.append(LoomGlyphCluster(range: NSRange(location: location + cluster.range.location, length: cluster.range.length),
-                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft))
+                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft, hasColor: cluster.hasColor))
                 }
             }
             location += string.utf16.count
@@ -164,7 +164,7 @@ final class HostTextShaper: LoomTextShaper {
         let count = loom_text_shape(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
         return (0..<count).map { index in
             let cluster = loom_text_cluster(index)
-            return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl)
+            return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl, hasColor: cluster.color)
         }
     }
 }

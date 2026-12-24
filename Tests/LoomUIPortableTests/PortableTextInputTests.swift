@@ -61,7 +61,7 @@ final class PortableTextInputTests: XCTestCase {
         XCTAssertTrue(host.masksToBounds)
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: host.bounds, trust: .app)
         view.setAccessibilitySubrole(.secureTextField)
-        XCTAssertEqual(view.accessibility.subrole, .secureTextField)
+        XCTAssertEqual(view.accessibilitySubrole(), .secureTextField)
     }
 
     #if !(canImport(AppKit) && canImport(CoreText))

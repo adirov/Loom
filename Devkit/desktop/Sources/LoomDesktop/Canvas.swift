@@ -578,6 +578,13 @@ struct Canvas {
         }
     }
 
+    func struckText(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink?, lines: Range<Int>? = nil) {
+        text(block, x: x, y: y, width: width, align: align, tint: tint, lines: lines)
+        for strike in block.strikes {
+            fill(strike.rect.offsetBy(dx: x + block.lead(strike.line, width: width, align: align), dy: y), tint ?? strike.ink)
+        }
+    }
+
     func textPiece(_ piece: LoomTextPiece, of placed: Typesetter.Placed) {
         let block = placed.block, tint = placed.content.tint
         let ink = (tint ?? .clear).packed

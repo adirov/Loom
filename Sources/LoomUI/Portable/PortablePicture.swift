@@ -13,6 +13,7 @@ public extension LoomRasterSpace {
     static func context(width: Int, height: Int, space: LoomColorSpace = sRGB) -> LoomDrawingContext? { LoomBitmapContext(width: width, height: height) }
 
     static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
+    static var device: LoomColorSpace { sRGB }
 }
 
 public final class LoomPicture {

@@ -75,14 +75,8 @@ public final class LoomTextGhost {
 
 public extension LoomRaster {
     static func text(size: CGSize, scale: CGFloat, space: CGColorSpace? = nil, flipped: Bool = true, draw: () -> Void) -> CGImage? {
-        image(in: CGRect(origin: .zero, size: size), scale: scale, flipped: flipped, space: space ?? CGColorSpaceCreateDeviceRGB()) { context in
+        image(in: CGRect(origin: .zero, size: size), scale: scale, flipped: flipped, space: space ?? LoomRasterSpace.device) { context in
             _ = LoomContextInk.drawing(in: context, flipped: flipped, draw)
         }
-    }
-}
-
-public extension LoomCoreTextBackend.Label {
-    func picture(size: CGSize, at origin: CGPoint, scale: CGFloat) -> CGImage? {
-        LoomRaster.text(size: size, scale: scale, flipped: false) { draw(at: origin) }
     }
 }

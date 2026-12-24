@@ -96,7 +96,7 @@ struct Access {
             if range != nil { flags |= 1 << 8 }
             if focused { flags |= 1 << 10 }
             if speaks { flags |= 1 << 14 }
-            if Field.secret(element) { flags |= 1 << 15 }
+            if role == .secret || Field.secret(element) { flags |= 1 << 15 }
             return flags
         }
 
@@ -120,6 +120,7 @@ struct Access {
     let texts: FieldTexts
     let strings: [String: String]
     var readsSensitive = false
+    var hidesText = false
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
     private let parsed = Parsed()
@@ -171,6 +172,7 @@ struct Access {
             }
         }
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(e)))) }
+        if hidesText, Field.takes(e) || [.text, .segments, .timePicker, .codeField, .tokenField].contains(e.kind) { return add(secret(e)) }
         if e.kind == .segments { return add(segments(e)) }
         if e.kind == .timePicker { return add(timeFields(e)) }
         if e.kind == .codeField { return add(codeCells(e)) }
@@ -185,6 +187,7 @@ struct Access {
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
             node.names = screen.rowMoves(e).map(\.name) + Self.names(e).map(\.name) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
+            if hidesText { (node.value, node.range) = ("", nil) }
             node.link = e.singleLink(in: text)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             add([node])
@@ -204,6 +207,13 @@ struct Access {
             return
         }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, in: inside, &found) }
+    }
+
+    private func secret(_ e: Element) -> [Node] {
+        guard e.kind != .text || role(of: e) != nil else { return [] }
+        let s = e.style
+        return [Node(element: e, screen: screen, role: .secret, frame: bounds(e), label: s.accessibilityLabel.isEmpty ? s.placeholder : s.accessibilityLabel, help: s.accessibilityHelp, enabled: !s.disabled,
+                     focused: field?.element === e, allowed: allowed(e).subtracting(.edit))]
     }
 
     private static func exposesChildren(_ e: Element) -> Bool {

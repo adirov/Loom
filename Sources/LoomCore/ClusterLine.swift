@@ -5,11 +5,13 @@ public struct LoomGlyphCluster: Equatable {
     public let range: NSRange
     public let advance: CGFloat
     public let rightToLeft: Bool
+    public let hasColor: Bool
 
-    public init(range: NSRange, advance: CGFloat, rightToLeft: Bool = false) {
+    public init(range: NSRange, advance: CGFloat, rightToLeft: Bool = false, hasColor: Bool = false) {
         self.range = range
         self.advance = advance
         self.rightToLeft = rightToLeft
+        self.hasColor = hasColor
     }
 }
 
@@ -70,9 +72,10 @@ public final class LoomClusterLine: LoomLineGeometry {
         var isTab = false
         var style: Int
         var isToken = false
+        var hasColor = false
 
         func resolved(_ space: CGFloat) -> Self {
-            Self(range: range, advance: space + advance, direction: direction, isWhitespace: isWhitespace, style: style, isToken: isToken)
+            Self(range: range, advance: space + advance, direction: direction, isWhitespace: isWhitespace, style: style, isToken: isToken, hasColor: hasColor)
         }
     }
 
@@ -82,6 +85,7 @@ public final class LoomClusterLine: LoomLineGeometry {
         public let advance: CGFloat
         public let isRightToLeft: Bool
         public let isToken: Bool
+        public let hasColor: Bool
         public let style: LoomClusterStyle
 
         var leadingEdge: CGFloat { isRightToLeft ? x + advance : x }
@@ -168,7 +172,7 @@ public final class LoomClusterLine: LoomLineGeometry {
             let index = !order.isEmpty ? order[position] : isRightToLeft ? clusters.count - 1 - position : position
             let cluster = clusters[index]
             placed.append(Glyphs(range: cluster.range, x: x, advance: cluster.advance, isRightToLeft: levels.isEmpty ? isRightToLeft : levels[index] % 2 == 1,
-                                 isToken: cluster.isToken, style: styles[cluster.style]))
+                                 isToken: cluster.isToken, hasColor: cluster.hasColor, style: styles[cluster.style]))
             if cluster.isToken {
                 hasToken = true
             } else {
@@ -743,11 +747,11 @@ public struct LoomClusterText {
         let units = supplied ?? Array(selected.utf16)
         var clusters: [LoomClusterLine.Cluster] = []
         clusters.reserveCapacity(selection.length)
-        func append(_ range: NSRange, advance: CGFloat, isRightToLeft: Bool, style: Int) {
+        func append(_ range: NSRange, advance: CGFloat, isRightToLeft: Bool, hasColor: Bool = false, style: Int) {
             let start = range.location - selection.location
             let kind = Self.kind(units, start..<(start + range.length), isRightToLeft: isRightToLeft)
             clusters.append(.init(range: range, advance: advance, direction: kind.direction, isWhitespace: kind.isWhitespace,
-                                  isTab: kind.direction == .tab, style: style))
+                                  isTab: kind.direction == .tab, style: style, hasColor: hasColor))
         }
         var first = selection.location == 0 ? 0 : runs.orderedFirstIndex { NSMaxRange($0.range) > selection.location }
         while first < runs.count, runs[first].range.location < NSMaxRange(selection) {
@@ -769,7 +773,7 @@ public struct LoomClusterText {
                 }
                 let advance = units[location - selection.location] == 0x09 ? 0 : cluster.advance
                 append(NSRange(location: location, length: cluster.range.length), advance: advance + (location + cluster.range.length >= end ? gap : 0),
-                       isRightToLeft: cluster.rightToLeft, style: first)
+                       isRightToLeft: cluster.rightToLeft, hasColor: cluster.hasColor, style: first)
             }
             first = last + 1
         }

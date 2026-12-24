@@ -77,16 +77,22 @@ struct HostedText {
     }
 }
 
+extension HostedText {
+    func draw(on c: Canvas, at origin: CGPoint, type: Typesetter, current: Ink) {
+        for fill in fills { c.fill(fill.rect.offsetBy(dx: origin.x, dy: origin.y), fill.ink) }
+        for piece in pieces {
+            var span = piece.span
+            span.ink = piece.ink ?? current
+            let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1))
+            c.struckText(block, x: Double(origin.x) + piece.x, y: Double(origin.y) + piece.baseline - (block.baselines.first ?? 0), width: Double(block.size.width), align: .start, tint: nil)
+        }
+    }
+}
+
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ c: Canvas, _ inner: CGRect) {
         let origin = HostedText.origin(of: text.size, e, in: inner), base = palette.ink(e.effectiveForeground, "text")
-        for fill in text.fills { c.fill(fill.rect.offsetBy(dx: origin.x, dy: origin.y), fill.ink) }
-        for piece in text.pieces {
-            var span = piece.span
-            span.ink = piece.ink ?? base
-            let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1))
-            drawText(block, c, x: Double(origin.x) + piece.x, y: Double(origin.y) + piece.baseline - (block.baselines.first ?? 0), width: Double(block.size.width), align: .start, tint: nil)
-        }
+        text.draw(on: c, at: origin, type: type, current: base)
         cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base)
     }
 }

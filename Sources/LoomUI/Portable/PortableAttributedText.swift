@@ -51,21 +51,8 @@ public final class LoomAttributedText: LoomHostView {
 
     public func resize(_ width: CGFloat) { source.map { update($0.text, width: width, lineLimit: $0.lineLimit) } }
 
-    func picture(scale: CGFloat) -> LoomPixelImage? { loom.snapshotImage(scale: scale) }
-
     private func showRole() {
         loom.runtime.set(LoomAttributedTextDocument.Slot.role, LoomAttributedTextDocument.role(hasLinks: LoomAttributedTextDocument.hasLinks(isHandled: onLink != nil, count: linkValues.count)))
-    }
-}
-
-public extension LoomCoreTextBackend.Label {
-    func picture(size: CGSize, at origin: CGPoint, scale: CGFloat) -> LoomPixelImage? {
-        let text = LoomAttributedText(frame: .zero)
-        text.update(self, width: ceil(self.size.width) + 1, lineLimit: 1)
-        guard let drawn = text.picture(scale: scale) else { return nil }
-        var drawing = LoomPictureDrawing(size: size, scale: scale, space: LoomRasterSpace.sRGB)
-        drawing.draw(drawn, in: CGRect(origin: origin, size: CGSize(width: CGFloat(drawn.width) / scale, height: CGFloat(drawn.height) / scale)))
-        return drawing.image()
     }
 }
 #endif

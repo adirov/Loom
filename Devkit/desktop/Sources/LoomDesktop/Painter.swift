@@ -1592,11 +1592,7 @@ final class Painter {
     }
 
     func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?, lines: Range<Int>? = nil) {
-        c.text(block, x: x, y: y, width: width, align: align, tint: tint, lines: lines)
-        for strike in block.strikes {
-            let left = x + block.lead(strike.line, width: width, align: align)
-            c.fill(strike.rect.offsetBy(dx: left, dy: y), tint ?? strike.ink)
-        }
+        c.struckText(block, x: x, y: y, width: width, align: align, tint: tint, lines: lines)
     }
 
     private static let capHeight = 0.7
