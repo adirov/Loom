@@ -53,6 +53,14 @@ struct TextSelection {
     }
 }
 
+protocol ScreenTextHost: AnyObject {
+    var holdsHostedTextSelection: Bool { get }
+    func takesCopy(_ text: String, ofSelection: Bool) -> Bool
+    func keepsTextSelection(in selected: Element, pressing element: Element) -> Bool
+    func pressed(onText: Bool, extending: Bool)
+    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool?
+}
+
 protocol SelectableText {
     var text: String { get }
     var area: CGRect { get }

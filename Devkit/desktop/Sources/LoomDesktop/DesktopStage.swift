@@ -36,6 +36,19 @@ extension Images {
     }
 }
 
+private extension Face {
+    func font(italic: Bool) -> LoomFont {
+        let weights = ["thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"], isMonospaced = family == Palette.monospaced
+        var face = LoomFontFace(name: isMonospaced || family == Palette.system ? LoomFontFace.systemName : family, weight: LoomFontWeight(named: weights.last { Palette.weight($0) <= weight } ?? "ultraLight"))
+        (face.isItalic, face.isMonospaced, face.hasFixedDigits, face.design) = (italic, isMonospaced, tabular, isMonospaced ? "monospaced" : "")
+        return LoomFont(face: face, size: CGFloat(size))
+    }
+}
+
+extension LoomView: ScreenTextHost {
+    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
+}
+
 extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
@@ -140,7 +153,7 @@ extension Screen: LoomViewSurface {
         get { selectionRules }
         set {
             selectionRules = newValue
-            (maySelect, takesCopy) = (newValue.permits, newValue.copies)
+            (maySelect, offersSelected) = (newValue.permits, newValue.copies == nil)
             painter.selectionInk = newValue.color.map { color in { color($0).flatMap(Ink.init) } }
         }
     }
@@ -161,11 +174,28 @@ extension Screen: LoomViewSurface {
 
     func text(of element: Element) -> String? { element.kind == .text ? type.selectable(element).text : nil }
     func text(at point: CGPoint) -> LoomSurfaceText? {
-        guard let (element, local) = hit(point, { $0.kind == .text }) else { return nil }
+        hit(point) { $0.kind == .text }.map { text($0.element, at: $0.local) }
+    }
+
+    func text(_ element: Element, at local: CGPoint) -> LoomSurfaceText {
         let placed = type.selectable(element), marks = type.marks(element, at: local, slop: 1), link = marks.first { $0.link != nil && $0.shown > 0 }
-        let frame = link.flatMap { link in type.links(element).first { $0.target == link.link && $0.frame.insetBy(dx: 0, dy: -1).contains(local) }?.frame }
+        let found = link.flatMap { link in type.links(element).first { $0.target == link.link && $0.frame.insetBy(dx: 0, dy: -1).contains(local) } }
+        let range = link.flatMap { $0.start < $0.end ? placed.text.units(placed.span(of: $0)) : nil }
         return LoomSurfaceText(element, word: placed.text.units(TextSelection.span(placed.text, placed.offset(local, under: true), .word)),
-                               link: link?.link.map { ($0, view(frame ?? placed.area, of: element)) }, isConcealed: marks.contains { $0.spoiler && $0.shown == 0 })
+                               link: link?.link.map { ($0, view(found?.frame ?? placed.area, of: element)) }, linkRange: range,
+                               linkHeader: link != nil && range == nil ? found?.text : nil, isConcealed: marks.contains { $0.spoiler && $0.shown == 0 })
+    }
+
+    func textStyles(of element: Element) -> [LoomSurfaceTextStyle] {
+        guard element.kind == .text else { return [] }
+        if let hosted = hostingView?.hostText(element.style.spans) { return hosted.layout.textStyles }
+        let placed = type.placed(element), content = placed.content, text = placed.text
+        var end = 0
+        return content.spans.map { span in
+            defer { end += span.text.utf16.count }
+            return LoomSurfaceTextStyle(NSRange(location: end, length: span.text.utf16.count), font: span.face.font(italic: span.flags & 1 != 0),
+                                        underline: span.flags & 2 != 0, strikethrough: span.flags & 4 != 0 || span.legacyStrike)
+        } + content.marks.compactMap { mark in mark.link.map { LoomSurfaceTextStyle(text.units(mark.start..<mark.end), link: $0) } }
     }
 
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? {
@@ -201,6 +231,7 @@ extension Screen: LoomViewSurface {
 
     func report(to view: LoomRuntimeDelegate) {
         host = view
+        textHost = view as? LoomView
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }

@@ -1189,9 +1189,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         focus(nil)
         if let document, document != runtime.document { pendingReveal = nil }
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
@@ -1262,9 +1260,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         makeNative = context.makeNativeControl
         previewNative = context.makeNativeControl != nil ? context.previewNativeControl : nil
         textSystem.measureNativeControl = context.makeNativeControl != nil ? context.measureNativeControl : nil
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         let environment = ContextEnvironment(context)
         environment.textSystem = textSystem
         runtime.environment = environment
@@ -1359,9 +1355,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.raisedHost = { [weak self] in self?.raisedLayerHost().content }
         renderer.loweredHost = { [weak self] in self?.raisedLayerHost(below: true).content }
         renderer.scrollRaisedHost = { [weak self] in self?.scrollRaisedLayerHost($0) }
-        textMenu = native?.textMenu
-        copyText = native?.copyText
-        copyAttributedText = native?.copyAttributedText
+        adoptTextActions(native)
         if let native = native, native.makeNativeControl != nil {
             renderer.nativeKinds = native.nativeControls.union([.searchField, .tokenField])
             makeNative = native.makeNativeControl
@@ -6408,30 +6402,6 @@ extension LoomView: LoomControlTimelineHost {
     }
 }
 
-public struct LoomTextMenu {
-    public let event: NSEvent
-    public let text: String
-    public let link: String?
-    public let attributedText: NSAttributedString?
-    public let linkValue: Any?
-    public let linkText: String?
-    public let selectionRange: NSRange?
-    public let selectionOnly: Bool
-    public let spans: LoomRichText?
-
-    public init(event: NSEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
-        self.event = event
-        self.text = text
-        self.link = link
-        self.attributedText = attributedText
-        self.linkValue = linkValue ?? link
-        self.linkText = linkText ?? link
-        self.selectionRange = selectionRange
-        self.selectionOnly = selectionOnly
-        self.spans = spans
-    }
-}
-
 extension LoomView {
     @discardableResult
     func openContextMenu(_ event: NSEvent, at p: CGPoint) -> Bool {
@@ -6448,15 +6418,5 @@ extension LoomView {
         if openTextMenu(e, event: event, at: p) { return true }
         guard let target = menuTarget(e) else { return false }
         return openMenu(target, event: event)
-    }
-
-    func openTextMenu(_ e: Element, event: NSEvent, at p: CGPoint) -> Bool {
-        guard let present = textMenu, let content = textMenuContent(e, at: p) else { return false }
-        let selection = content.selection
-        menuEvent = event
-        defer { menuEvent = nil }
-        present(self, LoomTextMenu(event: event, text: selection.text, link: content.link, attributedText: content.attributed, linkValue: content.linkValue, linkText: selection.linkText,
-                                   selectionRange: selection.range, selectionOnly: content.selectionOnly, spans: content.spans))
-        return true
     }
 }

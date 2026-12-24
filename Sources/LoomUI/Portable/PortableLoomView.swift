@@ -46,6 +46,7 @@ public protocol LoomViewSurface: AnyObject {
     var textRules: LoomSurfaceTextRules { get set }
     func text(of element: Element) -> String?
     func text(at point: CGPoint) -> LoomSurfaceText?
+    func textStyles(of element: Element) -> [LoomSurfaceTextStyle]
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)?
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage?
     var keepsFocus: ((CGPoint) -> Bool)? { get set }
@@ -63,10 +64,24 @@ public struct LoomSurfaceText {
     public let element: Element
     public let word: NSRange
     public let link: (target: String, frame: CGRect)?
+    public let linkRange: NSRange?
+    public let linkHeader: String?
     public let isConcealed: Bool
-    public init(_ element: Element, word: NSRange, link: (target: String, frame: CGRect)?, isConcealed: Bool) {
-        (self.element, self.word, self.link, self.isConcealed) = (element, word, link, isConcealed)
+    public init(_ element: Element, word: NSRange, link: (target: String, frame: CGRect)?, linkRange: NSRange? = nil, linkHeader: String? = nil, isConcealed: Bool) {
+        (self.element, self.word, self.link, self.linkRange, self.linkHeader, self.isConcealed) = (element, word, link, linkRange, linkHeader, isConcealed)
     }
+}
+
+public struct LoomSurfaceTextStyle {
+    let range: NSRange
+    let attributes: [NSAttributedString.Key: Any]
+
+    public init(_ range: NSRange, font: LoomFont, underline: Bool, strikethrough: Bool) {
+        self.range = range
+        attributes = [.font: font].merging(underline ? [.underlineStyle: 1] : [:]) { $1 }.merging(strikethrough ? [.strikethroughStyle: 1] : [:]) { $1 }
+    }
+
+    public init(_ range: NSRange, link: String) { (self.range, attributes) = (range, [.link: link]) }
 }
 
 public struct LoomSurfaceTextRules {
@@ -131,6 +146,7 @@ public extension LoomViewSurface {
     }
     func text(of element: Element) -> String? { nil }
     func text(at point: CGPoint) -> LoomSurfaceText? { nil }
+    func textStyles(of element: Element) -> [LoomSurfaceTextStyle] { [] }
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? { nil }
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
     var keepsFocus: ((CGPoint) -> Bool)? {
@@ -297,7 +313,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var aboveNativesInScrolls = false
     public var mediaFollowsScroll = false
     public var liftsContentOverMedia = false
+    public var copyText: LoomTextCopier? { didSet { surface.textRules.copies = copyText } }
     public var copyAttributedText: LoomAttributedTextCopier?
+    public var textMenu: LoomTextMenuPresenter?
+    public var selectionOnlyTextMenu: ((Element) -> Bool)?
+    public var originalTextForCopy: ((Element) -> NSAttributedString?)?
+    public var hostedTextSelection: LoomHostedTextSelection?
+    public var preservesTextSelectionOnPress: ((_ selected: Element, _ pressed: Element) -> Bool)?
     public private(set) var activationEvent: LoomInputEvent?
     public internal(set) var menuEvent: LoomInputEvent?
     private var tooltips: [LoomHostTooltips.Held] = []
@@ -342,6 +364,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface = Self.surface(for: document, context: context, state: initialState, trust: trust)
         super.init(frame: frame)
         autoresizesSubviews = true
+        adoptContextTextActions()
         attachPlugins()
         rebuildSlots()
         surface.report(to: self)
@@ -516,6 +539,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let next = document ?? runtime.document
         let previous = theme
         self.context = context
+        adoptContextTextActions()
         guard next != runtime.document else {
             (runtime.environment as? ContextEnvironment)?.theme = context.theme
             applyTheme(previous: previous)
@@ -524,7 +548,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let retired = runtime, secrets = retired.secretSlotNames
         var state: [String: Value] = [:]
         for slot in retired.document.state where !secrets.contains(slot.name) { state[slot.name] = retired.value(of: slot.name) }
-        let swipe = surface.allowsSwipe
+        let swipe = surface.allowsSwipe, textRules = surface.textRules
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
@@ -539,6 +563,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.inputCaptureHint = inputCaptureHint
         surface.textFieldInset = textFieldInset
         surface.allowsSwipe = swipe
+        surface.textRules = textRules
         attachPlugins()
         rebuildSlots()
         rebuildHostedLayers()

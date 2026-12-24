@@ -34,11 +34,6 @@ public extension LoomUIContext {
         set { platform.makeGlassGroup = newValue }
     }
 
-    var textMenu: LoomTextMenuPresenter? {
-        get { platform.textMenu }
-        set { platform.textMenu = newValue }
-    }
-
     init(theme: LoomTheme, localize: @escaping (String) -> String, nativeControls: Set<NodeKind> = [], makeNativeControl: LoomNativeControlFactory?, measureNativeControl: LoomNativeControlMeasure? = nil) {
         self.init(theme: theme, localize: localize, nativeControls: nativeControls, measureNativeControl: measureNativeControl)
         self.makeNativeControl = makeNativeControl
