@@ -112,6 +112,7 @@ public extension LoomView {
     func scroll(_ element: Element, by dy: CGFloat) { scrollByUser(element, by: dy) }
 
     func scrollByUser(_ element: Element, by dy: CGFloat) {
+        cancelPendingMinimalReveal()
         surface.stopGlide(of: element)
         let stopped = scrolling.index(of: element).map { scrolling.moves.remove(at: $0) }
         release(element)
@@ -133,6 +134,8 @@ public extension LoomView {
     }
 
     func removeLiveScrollObserver(_ id: Int) { scrolling.liveObservers.removeAll { $0.id == id } }
+
+    func userScrolled() { pendingReveal = nil }
 
     var observesLiveScroll: Bool { !scrolling.liveObservers.isEmpty }
 
@@ -217,7 +220,7 @@ public extension LoomView {
         for (move, finished) in ended { move.finish(finished) }
     }
 
-    private func reportScrolling() {
+    internal func reportScrolling() {
         guard !scrolling.observers.isEmpty else { return }
         if scrolling.generation != runtime.scrollTargetGeneration {
             scrolling.generation = runtime.scrollTargetGeneration

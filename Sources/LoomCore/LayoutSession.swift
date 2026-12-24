@@ -1,5 +1,19 @@
 import Foundation
 
+public struct LoomListStamps {
+    private let lists: [(list: Element, stamp: UInt32)]
+    private let generation: Int
+
+    public init(_ runtime: LoomRuntime) {
+        lists = runtime.lazyForEaches.map { ($0, $0.styleStamp) }
+        generation = runtime.lazyListGeneration
+    }
+
+    public func differ(in runtime: LoomRuntime) -> Bool {
+        runtime.lazyListGeneration != generation || lists.contains { $0.list.styleStamp != $0.stamp }
+    }
+}
+
 public final class LoomLayoutSession {
     public let runtime: LoomRuntime
     public let engine: LayoutEngine
@@ -16,6 +30,8 @@ public final class LoomLayoutSession {
     public var willMoveRows: (([Element]) -> Void)?
     private var listMoves = LoomNotedListMoves()
     public weak var freeScroll: Element?
+    public var followsLists = false
+    public var listsChanged = false
     private let visibleRowsOnly: Bool
     private var margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
@@ -84,7 +100,7 @@ public final class LoomLayoutSession {
         prepareLayout()
         (asked, nextCurve) = (nextCurve, nil)
         listMoves = LoomNotedListMoves()
-        let result = update()
+        let result = update(followsLists: followsLists)
         lastUpdate = LoomHostClock.now
         let kept: Set<ObjectIdentifier> = freeScroll.map { [ObjectIdentifier($0)] } ?? []
         freeScroll = nil
@@ -180,8 +196,10 @@ public final class LoomLayoutSession {
     }
 
     @discardableResult
-    private func update() -> UpdateResult {
+    private func update(followsLists: Bool = false) -> UpdateResult {
+        let lists = followsLists ? LoomListStamps(runtime) : nil
         let result = flush()
+        if lists?.differ(in: runtime) == true { listsChanged = true }
         if visibleRowsOnly, realizeRevealedRows() { flush() }
         return result
     }

@@ -11,6 +11,7 @@ extension Screen: DocumentEventHost {
     }
 
     func scrollLive(_ step: ScrollStep, on e: Element, precise: Bool) {
+        userScrolled()
         guard step.axis == .vertical, e.kind == .scroll, followsLiveScroll else { return apply(step, to: e) }
         var step = step
         if documentLiveScroll !== e {

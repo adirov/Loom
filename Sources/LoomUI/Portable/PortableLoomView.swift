@@ -434,7 +434,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var textVisibilityGeneration: UInt64 = 0
     public var onRenderedTextInvalidated: (() -> Void)?
     var eventPassed = false
-    var pendingReveal: LoomPendingReveal? { didSet { oldValue?.leave(for: pendingReveal) } }
+    var pendingReveal: LoomPendingReveal? {
+        didSet {
+            if pendingReveal !== oldValue { (surface.session.followsLists, surface.session.listsChanged) = (pendingReveal?.isMinimal == true, false) }
+            oldValue?.leave(for: pendingReveal)
+        }
+    }
     var pendingRevealScheduled = false
     public internal(set) var isPlacingMinimalReveal = false
     public var keepsLayoutOnResize = false
@@ -615,7 +620,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         onHostLayout?()
         plugins.forEach { $0.didRender(self) }
         onUpdate?(metrics)
-        recheckPendingMinimalReveal()
+        if surface.session.listsChanged {
+            surface.session.listsChanged = false
+            recheckPendingMinimalReveal()
+        }
         schedulePendingReveal()
         if runtime.hasPendingChanges { enqueue() }
     }
@@ -685,6 +693,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             applyTheme(previous: previous)
             return
         }
+        pendingReveal = nil
         let margin = surface.session.lazyMargin
         let retired = runtime, secrets = retired.secretSlotNames
         var state: [String: Value] = [:]

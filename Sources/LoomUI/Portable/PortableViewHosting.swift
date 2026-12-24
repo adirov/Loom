@@ -91,6 +91,7 @@ public extension LoomView {
 
     @discardableResult
     func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {
+        cancelPendingMinimalReveal()
         if element(id: id) == nil, runtime.realizeRow(withId: id) != nil { updateNow() }
         return element(id: id).map { surface.reveal($0, animated: animated) } ?? false
     }
@@ -105,7 +106,25 @@ public extension LoomView {
 
 extension LoomView: LoomPendingRevealHost {
     func updateForMinimalReveal() { updateIfPending() }
-    func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) { reveal(id: id) }
+    func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
+        let session = surface.session, kept = session.keptElements
+        defer { session.keptElements = kept }
+        func row(_ id: String) -> Element? {
+            guard let row = element(id: id) ?? runtime.realizeRow(withId: id) else { return nil }
+            session.keptElements.append(row)
+            updateIfPending()
+            return element(id: id)
+        }
+        guard let shown = row(id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: shown) else { return }
+        let alignment = LoomMinimalRevealAlignment(row: shown, scroll: scroll, edge: edge, previous: previous.flatMap(row), presentedOffset: nil)
+        surface.stopGlide(of: scroll)
+        for _ in 0..<32 {
+            guard let target = alignment.nextOffset else { break }
+            self.scroll(scroll, toOffset: target, animated: false)
+            updateNow(preservingScrollOffsetOf: scroll)
+        }
+        reportScrolling()
+    }
 }
 
 enum LoomBusyTexts {

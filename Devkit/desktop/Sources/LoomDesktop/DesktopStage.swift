@@ -385,6 +385,7 @@ extension Screen: LoomViewSurface {
             let place = window.convertPoint(toScreen: point)
             return sequence(first: view as LoomHostView, next: \.superview).allSatisfy { ($0 as? LoomView)?.hostAccessibilityHitTest == nil || $0.accessibilityHitTest(place) != nil }
         }
+        userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
         hostWheel = { [weak self] point, wheel in
             guard let self, let view = self.hostingView, view.onUnconsumedScrollWheel != nil else { return false }

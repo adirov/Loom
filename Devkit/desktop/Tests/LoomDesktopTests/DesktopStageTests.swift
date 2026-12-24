@@ -1686,6 +1686,50 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(stage.screen.accessNodes().map(\.label), ["Inner"])
     }
 
+    func testAMinimalRevealMeetsItsEdgeInAWindowAndTheWheelEndsTheWait() throws {
+        let source = "state count = 400\nScrollView { List(spacing: 0) { for i in range(count) key i { Rect().fill(\"#3366cc\").frame(height: 50).fillWidth().id(\"r\" + str(i)) } } }.fillWidth().fillHeight()"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
+        try show(view)
+        let list = try XCTUnwrap(view.firstScroll())
+        var ended = 0
+        func reveal(_ id: String, _ edge: String, _ previous: String? = nil) {
+            view.revealMinimalWhenReady(id: id, edge: edge, previous: previous) { ended += 1 }
+            rest()
+        }
+        func rest() {
+            for _ in 0..<3 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                draw(after: 0.5)
+            }
+        }
+        func wheel() {
+            scroll(200, 300, 0, -30, true)
+            draw(after: 0.01)
+            _ = stage.endScroll(.ended)
+        }
+        wheel()
+        rest()
+        XCTAssertGreaterThan(list.scrollOffset.y, 0)
+        for (index, (id, edge, previous, offset)) in ([("r250", "top", nil, 12500), ("r100", "bottom", nil, 4450), ("r200", "top", "r199", 9950), ("r205", "bottom", nil, 9950), ("r0", "bottom", nil, 0)] as [(String, String, String?, CGFloat)]).enumerated() {
+            reveal(id, edge, previous)
+            XCTAssertEqual(ended, index + 1, id)
+            XCTAssertEqual(list.scrollOffset.y, offset, id)
+            XCTAssertNotNil(view.element(id: id))
+        }
+        reveal("r500", "bottom")
+        view.updateNow()
+        rest()
+        XCTAssertEqual(ended, 5)
+        view.runtime.set("count", .int(600))
+        rest()
+        XCTAssertEqual(ended, 6)
+        XCTAssertEqual(list.scrollOffset.y, 24450)
+        reveal("r900", "bottom")
+        XCTAssertEqual(ended, 6)
+        wheel()
+        XCTAssertEqual(ended, 7)
+    }
+
     func testAHostedDocumentKeepsTheLimitsOfItsHost() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
         XCTAssertNil((view.surface as? Screen)?.effectBudget)
