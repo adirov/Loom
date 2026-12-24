@@ -25,7 +25,13 @@ public extension LoomView {
         public init(key: Value, offset: CGFloat) { (self.key, self.offset) = (key, offset) }
     }
 
-    var userInterfaceLayoutDirection: LoomInterfaceDirection { runtime.root.rightToLeft ? .rightToLeft : .leftToRight }
+    var userInterfaceLayoutDirection: LoomInterfaceDirection {
+        get { layoutEngine.rightToLeft ? .rightToLeft : .leftToRight }
+        set {
+            explicitLayoutDirection = newValue
+            if turnLayout(rightToLeft: newValue == .rightToLeft) { updateNow() }
+        }
+    }
     var isRevealActive: Bool { surface.holdsSwipedRow }
     var isReordering: Bool { surface.isReordering }
     var allowsRevealDirection: ((CGFloat) -> Bool)? {

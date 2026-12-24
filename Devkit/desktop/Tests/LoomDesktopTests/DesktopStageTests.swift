@@ -1185,6 +1185,23 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    func testATurnedViewIsDrawnMirrored() throws {
+        prepareDesktopText()
+        let view = LoomView(document: try LoomCompiler.compile("HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 20, height: 40) Spacer() }.fillWidth()"),
+                            context: context(.standard), frame: CGRect(x: 0, y: 0, width: 100, height: 40), trust: .app)
+        try show(view)
+        func isRed(_ x: Int) throws -> Bool {
+            let image = try XCTUnwrap(view.snapshotImage(scale: 1)), at = 20 * image.bytesPerRow + x * 4
+            return image.pixels[at + 2] > 200 && image.pixels[at + 1] < 60 && image.pixels[at + 3] > 200
+        }
+        XCTAssertEqual([try isRed(5), try isRed(95)], [true, false])
+        view.userInterfaceLayoutDirection = .rightToLeft
+        XCTAssertEqual([try isRed(5), try isRed(95)], [false, true])
+        XCTAssertEqual((view.surface as? Screen)?.rightToLeft, true)
+        view.userInterfaceLayoutDirection = .leftToRight
+        XCTAssertEqual([try isRed(5), try isRed(95)], [true, false])
+    }
+
     func testNothingOfASecretDocumentIsReadOut() throws {
         let source = """
         state word = "maple"

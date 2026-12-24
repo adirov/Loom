@@ -24,19 +24,8 @@ extension LoomView {
         syncEnvironmentDirection()
     }
 
-    func syncEnvironmentDirection() {
-        guard layoutEngine.rightToLeft || runtime.value(of: LoomView.environmentDirectionSlot) == .bool(true) else { return }
-        runtime.set(LoomView.environmentDirectionSlot, .bool(layoutEngine.rightToLeft))
-    }
-
-    static let environmentDirectionSlot = "env.rtl"
-
     func applyLayoutDirection() {
-        let rtl = isRightToLeftLayout
-        guard layoutEngine.rightToLeft != rtl else { return }
-        layoutEngine.rightToLeft = rtl
-        syncEnvironmentDirection()
-        runtime.root.invalidateSubtreeLayout()
+        guard turnLayout(rightToLeft: isRightToLeftLayout) else { return }
         renderer.detach(runtime.root)
         update(force: true)
     }

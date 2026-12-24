@@ -254,6 +254,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var viewportFollowers = LoomWeakSet<LoomHostView>()
     var viewportSlide: (end: Double, timing: LoomTiming)?
     public override var needsLayout: Bool { didSet { if needsLayout { enqueue() } } }
+    var explicitLayoutDirection: LoomInterfaceDirection?
     public private(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
@@ -718,6 +719,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func adoptHostSettings() {
         if structuralAnimation > 0 { surface.session.structuralAnimation = structuralAnimation }
         surface.measuresMedia = mediaMeasure
+        if let explicitLayoutDirection { _ = turnLayout(rightToLeft: explicitLayoutDirection == .rightToLeft) }
     }
 
     public func setInteractionHidden(_ hidden: Bool, id: String) {

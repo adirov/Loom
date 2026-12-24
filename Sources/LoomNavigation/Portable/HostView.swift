@@ -316,6 +316,13 @@ open class LoomHostView: NSObject, LoomFocusHost {
         }
     }
 
+    package var slid: CGPoint? { isSliding ? CGPoint(x: motion.presentation.positionX, y: motion.presentation.positionY) : nil }
+
+    package func showFade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+        stopFading()
+        runFade(from: start, to: target, timing, completion: completion)
+    }
+
     public func fade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
         alphaValue = CGFloat(target)
         runFade(from: start, to: target, timing, completion: completion)
@@ -342,7 +349,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         LoomHostMotion.requestFrame()
     }
 
-    func stopFading() {
+    package func stopFading() {
         shrink = nil
         guard isFading else { return }
         fade += 1

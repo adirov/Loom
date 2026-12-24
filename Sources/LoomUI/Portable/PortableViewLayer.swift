@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomNavigation
 
 public final class LoomViewLayer: SimpleLayer {
@@ -30,6 +31,24 @@ public final class LoomViewLayer: SimpleLayer {
     public override var position: CGPoint {
         get { CGPoint(x: view.frame.minX + anchorPoint.x * view.frame.width, y: view.frame.minY + anchorPoint.y * view.frame.height) }
         set { view.setFrameOrigin(CGPoint(x: newValue.x - anchorPoint.x * view.frame.width, y: newValue.y - anchorPoint.y * view.frame.height)) }
+    }
+
+    override var slid: CGPoint? { view.slid }
+    override var faded: Double? { view.isFading ? view.shownOpacity : nil }
+
+    public override func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: LoomStageCurve = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        view.showFade(from: Double(from), to: Double(to), LoomAnimationTiming(kind: timingFunction.kind, duration: duration, delay: 0)) { [weak self] finished in
+            if finished, !removeOnCompletion { self?.opacity = Float(to) }
+            completion?(finished)
+        }
+    }
+
+    public override func animatePosition(from: CGPoint, to: CGPoint, duration: Double, timingFunction: LoomStageCurve = .easeOut, completion: ((Bool) -> Void)? = nil) {
+        view.slide(from: CGPoint(x: from.x - to.x, y: from.y - to.y), LoomAnimationTiming(kind: timingFunction.kind, duration: duration, delay: 0), completion: completion)
+    }
+
+    public override func removeAnimation(forKey key: String) {
+        if key == "position" { view.stopSliding() } else if key == "opacity" { view.stopFading() }
     }
 
     override func redraw() { if view.window != nil { LoomHostMotion.requestFrame() } }

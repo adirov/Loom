@@ -388,6 +388,30 @@ final class PortableRowMembersTests: XCTestCase {
         XCTAssertTrue(window.root.subviews.isEmpty)
     }
 
+    func testAViewIsMirroredWhenTheHostTurnsIt() throws {
+        let source = """
+        HStack(spacing: 0) { Rect().frame(width: 30, height: 10).id("first") if env.rtl { Rect().frame(width: 10, height: 10).id("turned") } Spacer() }.fillWidth()
+        """
+        let view = try view(source)
+        func left() throws -> CGFloat { view.rect(of: try XCTUnwrap(view.element(id: "first"))).minX }
+        XCTAssertEqual(view.userInterfaceLayoutDirection, .leftToRight)
+        XCTAssertEqual(try left(), 0)
+        var updates = 0
+        view.onUpdate = { _ in updates += 1 }
+        view.userInterfaceLayoutDirection = .leftToRight
+        XCTAssertEqual(updates, 0)
+        view.userInterfaceLayoutDirection = .rightToLeft
+        XCTAssertEqual(updates, 1)
+        XCTAssertEqual(view.userInterfaceLayoutDirection, .rightToLeft)
+        XCTAssertEqual(try left(), 70)
+        XCTAssertNotNil(view.element(id: "turned"))
+        view.update(context: view.context, document: try LoomCompiler.compile("VStack { " + source + " }"))
+        XCTAssertEqual(try left(), 70)
+        view.userInterfaceLayoutDirection = .leftToRight
+        XCTAssertEqual(try left(), 0)
+        XCTAssertNil(view.element(id: "turned"))
+    }
+
     func testAShakenViewComesBack() {
         let view = LoomHostView(frame: CGRect(x: 10, y: 10, width: 20, height: 20)), window = LoomViewWindow(size: CGSize(width: 100, height: 100))
         window.root.addSubview(view)

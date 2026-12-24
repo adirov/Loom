@@ -151,8 +151,10 @@ open class SimpleLayer: LoomHostLayer {
 
     var keyframes: LoomLayerKeyframes?
 
-    public var isMoving: Bool { slides > 0 || keyframes?.moves == true }
-    public var shownOpacity: Double { keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
+    var slid: CGPoint? { slides > 0 ? CGPoint(x: motion.presentation.positionX, y: motion.presentation.positionY) : nil }
+    var faded: Double? { fades > 0 ? motion.presentation.opacity : nil }
+    public var isMoving: Bool { slid != nil || keyframes?.moves == true }
+    public var shownOpacity: Double { keyframes?.pose.opacity ?? faded ?? Double(opacity) }
 
     var placedTransform: LoomTransform { affineTransform }
     private var transformScale: CGSize { CGSize(width: hypot(placedTransform.a, placedTransform.b), height: hypot(placedTransform.c, placedTransform.d)) }
@@ -172,7 +174,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     public var shownFrame: CGRect {
-        let placed = transformedFrame(around: anchorPoint), resting = slides > 0 ? placed.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY)) : placed
+        let placed = transformedFrame(around: anchorPoint), resting = slid.map { placed.offsetBy(dx: $0.x, dy: $0.y) } ?? placed
         guard let pose = keyframes?.pose else { return resting }
         let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
         return CGRect(x: resting.minX + pose.offset.x + anchorPoint.x * (resting.width - size.width), y: resting.minY + pose.offset.y + anchorPoint.y * (resting.height - size.height),

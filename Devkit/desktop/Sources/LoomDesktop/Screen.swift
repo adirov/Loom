@@ -34,7 +34,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let scenario: Scenario?
     private var state: [String: Value]
     private let libraries: LoomLibraries
-    let rightToLeft: Bool
+    private let opensRightToLeft: Bool
+    var rightToLeft: Bool { openedSession?.engine.rightToLeft ?? opensRightToLeft }
     let trust: LoomTrust
     var maximumElements = LoomRuntimeLimits.elements
     let clock: Clock
@@ -342,7 +343,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         state = scenario.state.merging(extra) { $1 }
         registry = clock.install(in: registry, for: document)
         libraries = fixture == nil ? (host ?? mock).libraries(registry, for: document) : registry
-        rightToLeft = scenario.rightToLeft
+        opensRightToLeft = scenario.rightToLeft
         updates = options.isFixture ? [:] : scenario.update
         shade = options.background ?? document.meta["background"]?.asString
         title = options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title)
@@ -373,7 +374,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter = Painter(type: type, images: images, clock: clock, document: document)
         environment.type = type
         shade = document.meta["background"]?.asString
-        (self.document, self.title, self.state, self.libraries, self.rightToLeft, updates) = (document, title, state, clock.install(in: libraries, for: document), rightToLeft, [:])
+        (self.document, self.title, self.state, self.libraries, opensRightToLeft, updates) = (document, title, state, clock.install(in: libraries, for: document), rightToLeft, [:])
         (self.size, initialSize) = (size, size)
         painter.changingNodes = document.contentTransitionNodes
         painter.swappingNodes = document.containerTransitionNodes

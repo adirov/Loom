@@ -142,15 +142,15 @@ open class LoomPictureLayer: LoomLayerProvider {
 }
 
 public extension LoomHostView {
-    func _change(pos position: CGPoint, animated: Bool, duration: Double = 0.2, completion: ((Bool) -> Void)? = nil) {
+    func _change(pos position: CGPoint, animated: Bool, removeOnCompletion: Bool = true, duration: Double = 0.2, timingFunction: LoomStageCurve = .easeOut, completion: ((Bool) -> Void)? = nil) {
         guard let layer else { return completion?(true) ?? () }
-        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: .easeOut) : .immediate
+        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: timingFunction) : .immediate
         transition.updateFrame(layer: layer, frame: CGRect(origin: position, size: frame.size), completion: completion)
     }
 
-    func _change(opacity: CGFloat, animated: Bool, duration: Double = 0.2, completion: ((Bool) -> Void)? = nil) {
+    func _change(opacity: CGFloat, animated: Bool = true, removeOnCompletion: Bool = true, duration: Double = 0.2, timingFunction: LoomStageCurve = .easeOut, completion: ((Bool) -> Void)? = nil) {
         guard let layer else { return completion?(true) ?? () }
-        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: .easeOut) : .immediate
+        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: duration, curve: timingFunction) : .immediate
         transition.updateAlpha(layer: layer, alpha: opacity, completion: completion)
     }
 
