@@ -52,13 +52,16 @@ extension LoomViewWindow: LoomRoutedWindow {
     private static let longestChain = 8
 
     private func route(_ event: LoomInputEvent) -> Bool {
-        guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked }
+        guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true }
         guard event.eventKind != .keyUp else { return false }
         mouseLocationOutsideOfEventStream = event.locationInWindow
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
         if router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping) { return true }
-        return sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).contains { ($0 as? LoomView)?.takesPointer(event) == true }
+        if let taken = takesTextPress(event) { return taken }
+        let hit = sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).first { ($0 as? LoomView)?.takesPointer(event) == true }
+        if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (hit as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
+        return hit != nil
     }
 }
 #endif

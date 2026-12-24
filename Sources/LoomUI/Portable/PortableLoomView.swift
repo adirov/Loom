@@ -279,6 +279,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
     public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
+    public weak var documentTextInput: LoomDocumentTextInput?
     var interactionViews: [String: LoomHostView] = [:]
     var concealed: Set<String> = []
     let scrolling = LoomViewScrolling()

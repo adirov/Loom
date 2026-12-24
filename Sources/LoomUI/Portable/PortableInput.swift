@@ -32,6 +32,7 @@ public final class LoomPortableInput: LoomInputHost {
     public private(set) var pointer = CGPoint.zero
     public private(set) weak var currentEvent: LoomInputEvent?
     public private(set) var eventTime = LoomHostClock.now
+    weak var pressedText: LoomView?
     public var isActive = true { didSet { if oldValue, !isActive { NotificationCenter.default.post(name: Self.didDeactivate, object: nil) } } }
     public var reducesMotion = false { didSet { if reducesMotion != oldValue { accessibilityChanged() } } }
     public var reducesTransparency = false { didSet { if reducesTransparency != oldValue { accessibilityChanged() } } }
