@@ -396,8 +396,8 @@ struct LoomSoftwarePicture {
         }
     }
 
-    mutating func fill(_ rect: CGRect, _ color: LoomColor, transform: CGAffineTransform, clip: Clip) {
-        draw(.init(content: .fill(color, rect), blend: .normal, opacity: 1, transform: transform, mask: nil), transform: transform, cut: nil, clip: clip, grid: { _ in nil })
+    mutating func paint(_ content: LoomPictureDrawing.Content, transform: CGAffineTransform, clip: Clip, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+        draw(.init(content: content, blend: .normal, opacity: 1, transform: transform, mask: nil), transform: transform, cut: nil, clip: clip, grid: grid)
     }
 
     var grid: LoomPixelGrid {

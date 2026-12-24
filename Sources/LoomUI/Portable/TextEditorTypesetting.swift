@@ -128,6 +128,7 @@ private struct Source {
         let start = location + offset, least = text.rangeOfComposedCharacterSequence(at: start).length
         func suggested(_ width: CGFloat) -> Int { min(max(breaker.suggestedCount(at: start, width: width), least), text.length - start) }
         var count = suggested(width)
+        if count == least { while start + count < text.length, TextEditorTypesetLine.isSpace(text.character(at: start + count)) { count += 1 } }
         guard hasTabs, text.range(of: "\t", options: .literal, range: NSRange(location: start, length: count)).length > 0 else { return count }
         func ink(_ offset: CGFloat) -> CGFloat {
             let end = TextEditorTypesetLine.inkEnd(of: NSRange(location: start, length: count), in: text)

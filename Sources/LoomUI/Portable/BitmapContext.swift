@@ -17,6 +17,7 @@ final class LoomBitmapContext: LoomDrawingContext {
     private var saved: [State] = []
     private var path: [(rect: CGRect, transform: CGAffineTransform)] = []
     private var allowsAntialiasing = true
+    private var isWhole = true
 
     init?(width: Int, height: Int) {
         guard width > 0, height > 0, let picture = LoomSoftwarePicture(LoomPictureDrawing(size: CGSize(width: width, height: height)), packedRows: LoomPixelImage.packsBGRARows, grid: { _ in nil }) else { return nil }
@@ -51,12 +52,25 @@ final class LoomBitmapContext: LoomDrawingContext {
 
     func fill(_ rect: CGRect) {
         path = []
-        guard state.area.width > 0, state.area.height > 0 else { return }
-        let box = state.area.integral
-        picture.fill(rect, state.color, transform: device, clip: .init(columns: Int(box.minX) ..< Int(box.maxX), rows: Int(box.minY) ..< Int(box.maxY), mask: state.mask, isCrisp: isCrisp))
+        paint(.fill(state.color, rect), device)
     }
 
-    func makeImage() -> LoomPixelImage? { picture.grid.image }
+    func draw(_ text: LoomHostTextLayout?, at origin: CGPoint) {
+        let device = device, scale = device.a, point = origin.applying(device)
+        guard let text, scale > 0, device.d == scale, device.b == 0, device.c == 0,
+              let image = (LoomPictureBackends.current as? LoomTextPictureBackend)?.image(
+                  of: [LoomPlacedText(layout: text, origin: CGPoint(x: point.x / scale, y: point.y / scale))], width: picture.width, height: picture.height, scale: scale)
+        else { return isWhole = false }
+        paint(.image(image, CGRect(x: 0, y: 0, width: picture.width, height: picture.height), .none), flip)
+    }
+
+    private func paint(_ content: LoomPictureDrawing.Content, _ transform: CGAffineTransform) {
+        guard state.area.width > 0, state.area.height > 0 else { return }
+        let box = state.area.integral
+        picture.paint(content, transform: transform, clip: .init(columns: Int(box.minX) ..< Int(box.maxX), rows: Int(box.minY) ..< Int(box.maxY), mask: state.mask, isCrisp: isCrisp)) { LoomPixelGrid($0) }
+    }
+
+    func makeImage() -> LoomPixelImage? { isWhole ? picture.grid.image : nil }
 
     private func clip(_ shapes: [(rect: CGRect, transform: CGAffineTransform)], evenOdd: Bool = false, snaps: Bool = false) {
         path = []

@@ -2,7 +2,9 @@ import Foundation
 import LoomCore
 
 extension TextEditorTypesetterLayout {
-    func drawing(in area: CGRect, scale: CGFloat) -> LoomHostTextLayout? {
+    var containerSize: CGSize { CGSize(width: width > 0 ? min(used.width, width) : used.width, height: used.height) }
+
+    func drawing(in area: CGRect, scale: CGFloat, size: CGSize? = nil) -> LoomHostTextLayout? {
         var lines: [LoomShapedLine] = [], origins: [CGPoint] = [], fills: [(rect: CGRect, color: LoomColor)] = []
         var height: CGFloat = 0
         drawn(in: area) { line, start, top in
@@ -26,7 +28,7 @@ extension TextEditorTypesetterLayout {
             }
         }
         guard !lines.isEmpty else { return nil }
-        return LoomHostTextLayout(lines: lines, origins: origins, size: CGSize(width: used.maxX, height: used.maxY), lineHeight: height, string: text.string,
+        return LoomHostTextLayout(lines: lines, origins: origins, size: size ?? CGSize(width: used.maxX, height: used.maxY), lineHeight: height, string: text.string,
                                   paletteIdentity: 0, supported: true, fills: fills)?.withFixedColors()
     }
 }

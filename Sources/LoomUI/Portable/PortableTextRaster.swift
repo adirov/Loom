@@ -36,7 +36,7 @@ final class LoomTextCanvas {
 extension LoomCoreTextBackend.Label {
     private static let unpainted: [NSAttributedString.Key] = [LoomTypesetter.spacerKey, .baselineOffset, .backgroundColor]
 
-    private var paints: Bool {
+    var paints: Bool {
         var paints = true
         storage.enumerateAttributes(in: NSRange(location: 0, length: length)) { fields, _, _ in
             if Self.unpainted.contains(where: { fields[$0] != nil }) || [.underlineStyle, .strikethroughStyle].contains(where: { fields[$0] as? Int ?? 0 > 1 }) { paints = false }

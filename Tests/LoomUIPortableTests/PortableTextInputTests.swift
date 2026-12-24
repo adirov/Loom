@@ -71,8 +71,10 @@ final class PortableTextInputTests: XCTestCase {
         XCTAssertGreaterThan(wide.width, 10)
         XCTAssertLessThanOrEqual(narrow.width, 60)
         XCTAssertGreaterThan(narrow.height, wide.height * 2)
-        XCTAssertEqual(LoomTypesetter.Text("").containerSize(width: 60), CGSize(width: 10, height: 0))
-        XCTAssertEqual(text.containerSize(width: 4), CGSize(width: 10, height: 0))
+        let empty = LoomTypesetter.Text("").containerSize(width: 60)
+        XCTAssertEqual(empty.width, 10)
+        XCTAssertGreaterThan(empty.height, 0)
+        XCTAssertEqual(text.containerSize(width: 4), CGSize(width: 4, height: wide.height * 22))
     }
 
     func testADoubleClickPicksAWord() {

@@ -120,4 +120,18 @@ final class TextEditorTypesetterComparisonTests: XCTestCase {
     func testIdeographsSitWhereTheLayoutManagerPutsThem() { compare(Self.wide, seed: 200) }
     func testArabicAndHebrewSitWhereTheLayoutManagerPutsThem() { compare(Self.bidi, seed: 300, accuracy: 1) }
     func testAHostMovesLinesAsItDoesWithTheLayoutManager() { compare(Self.latin, seed: 400, ruled: true) }
+
+    func testABoxNarrowerThanALetterHoldsALetterAndItsSpacesPerLine() {
+        for string in ["one two three four five six", "a  b\nc d "] {
+            let text = NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 13)])
+            for padding in [0, 5] as [CGFloat] {
+                let laid = TextEditorTypesetterLayout(width: 4, padding: padding), kit = Reference(text, width: 4, padding: padding, ruled: false)
+                laid.setText(text)
+                for character in 0..<text.length { XCTAssertEqual(laid.line(at: character).range, kit.line(at: character).range, "\(string) \(padding) \(character)") }
+                XCTAssertEqual(laid.containerSize, kit.manager.usedRect(for: kit.container).size)
+            }
+        }
+        let text = LoomTypesetter.Text("one two three four five six", font: .systemFont(ofSize: 13)), line = text.containerSize(width: 1000).height
+        XCTAssertEqual(text.containerSize(width: 4), CGSize(width: 4, height: line * 22))
+    }
 }

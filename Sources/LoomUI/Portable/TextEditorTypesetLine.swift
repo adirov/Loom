@@ -184,7 +184,7 @@ final class TextEditorTypesetLine {
         return Edges(left: left, right: right)
     }
 
-    private static func isSpace(_ unit: unichar) -> Bool { unit == 0x20 || unit == 0x3000 || (0x2000...0x200A).contains(unit) && unit != 0x2007 }
+    static func isSpace(_ unit: unichar) -> Bool { unit == 0x20 || unit == 0x3000 || (0x2000...0x200A).contains(unit) && unit != 0x2007 }
 
     static func inkEnd(of range: NSRange, in text: NSString) -> Int {
         var end = NSMaxRange(range)
