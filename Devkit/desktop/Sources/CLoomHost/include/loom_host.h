@@ -388,6 +388,7 @@ void loom_access_character(uint8_t bytes, bool starts_word, float x, float width
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
 bool loom_host_active(void);
+bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
 void loom_host_hide(void);

@@ -151,6 +151,7 @@ open class SimpleLayer: LoomHostLayer {
 
     var keyframes: LoomLayerKeyframes?
 
+    public var isMoving: Bool { slides > 0 || keyframes?.moves == true }
     public var shownOpacity: Double { keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
 
     var placedTransform: LoomTransform { affineTransform }
@@ -496,14 +497,17 @@ open class LoomLayerSlot {
     public var onResize: ((CGSize) -> Void)?
     public var onMove: ((Bool) -> Void)?
     private weak var lastWindow: LoomViewWindow?
+    private var size: CGSize
     private let observations = LoomHostObservations()
 
     public init(content: LoomHostView? = nil, flipped: Bool = true, interactive: Bool = false) {
         view = content ?? LoomHostView(frame: .zero)
+        size = view.frame.size
         view.isEventLess = !interactive
         observations.watch(LoomHostView.frameDidChangeNotification, of: view) { [weak self] in
-            guard let self else { return }
-            self.onResize?(self.view.frame.size)
+            guard let self, self.size != self.view.frame.size else { return }
+            self.size = self.view.frame.size
+            self.onResize?(self.size)
         }
         observations.watch(LoomHostView.didMoveToWindowNotification, of: view) { [weak self] in
             guard let self else { return }

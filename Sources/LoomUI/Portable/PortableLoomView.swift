@@ -23,7 +23,7 @@ public protocol LoomViewSurface: AnyObject {
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage?
     func reveal(_ element: Element, animated: Bool) -> Bool
     func wantShake(_ id: String, silent: Bool)
-    func pointerMoved(_ event: LoomInputEvent?)
+    func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func secretField(_ name: String) -> LoomSecretField
     var holdsSwipedRow: Bool { get }
     var isReordering: Bool { get }
@@ -99,7 +99,7 @@ public extension LoomViewSurface {
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { nil }
     func reveal(_ element: Element, animated: Bool) -> Bool { false }
     func wantShake(_ id: String, silent: Bool) {}
-    func pointerMoved(_ event: LoomInputEvent?) {}
+    func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func secretField(_ name: String) -> LoomSecretField { LoomSecretField() }
     func segmentFrames(of element: Element) -> [CGRect] { [] }
     func report(to view: LoomRuntimeDelegate) { session.runtime.delegate = view }
@@ -410,7 +410,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func scrollWheel(with event: LoomInputEvent) {
-        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)) { super.scrollWheel(with: event) }
+        if !takesHostEvent(event) { super.scrollWheel(with: event) }
     }
 
     public func performPresentationUpdate(_ changes: () -> Void) {
@@ -753,6 +753,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func rightMouseDown(with event: LoomInputEvent) {
         if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
     }
+
+    public override func deliver(_ event: LoomInputEvent) {
+        if event.eventKind == .secondaryDown || event.eventKind == .scroll || !takesHostEvent(event) { super.deliver(event) }
+    }
+
+    private func takesHostEvent(_ event: LoomInputEvent) -> Bool { takesPointer(event) || surfaceTakes(event) }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {
         guard let hostHitTest else { return routedHit(point) }

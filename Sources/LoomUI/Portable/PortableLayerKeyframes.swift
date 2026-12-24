@@ -14,6 +14,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
     }
 
     private(set) var pose = Pose()
+    private(set) var moves: Bool
     private let clock: LoomKeyframeClock
     private let tracks: [String: LoomKeyframeTrack]
     private let holdsLastFrame: Bool
@@ -28,6 +29,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         frames.repeatCount = min(frames.repeatCount, options.maximumRepeats)
         clock = LoomKeyframeClock(frames, start: (frames.since ?? LoomHostMotion.now()) + min(frames.delay, options.maximumDuration))
         tracks = Dictionary(uniqueKeysWithValues: frames.values.map { ($0.key, LoomKeyframeTrack($0.value, in: frames, named: $0.key)) })
+        moves = tracks.keys.contains { $0 != "opacity" }
         holdsLastFrame = options.holdsLastFrame
         completesWhenCut = options.completesWhenCut
         (self.completion, self.changed, self.ended) = (completion, changed, ended)
@@ -42,6 +44,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
             changed()
         }
         guard progress == nil else { return true }
+        moves = false
         let done = completion
         completion = nil
         if !holdsLastFrame { ended() }
