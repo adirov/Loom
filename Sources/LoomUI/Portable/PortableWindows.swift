@@ -15,10 +15,9 @@ open class LoomPresentedWindow: LoomViewWindow {
     public static weak var presenter: LoomWindowPresenter?
 
     public var name = "Window"
-    public var title = "" { didSet { Self.presenter?.setTitle(self, title) } }
+    open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
     public var minSize = CGSize.zero
     public var ignoresMouseEvents = false
-    public var isMovable = true
     public var closeInterceptor: (() -> Bool)?
     public var onToggleFullScreen: ((Bool) -> Void)?
     public var _canBecomeKey = true
@@ -36,9 +35,12 @@ open class LoomPresentedWindow: LoomViewWindow {
 
     open override func makeKeyAndOrderFront(_ sender: Any?) {
         show(true)
-        if _canBecomeKey { super.makeKeyAndOrderFront(sender) }
+        if canBecomeKey { super.makeKeyAndOrderFront(sender) }
     }
 
+    open override var isFullScreen: Bool? { super.isFullScreen ?? isShownFullScreen }
+    open override var canBecomeKey: Bool { _canBecomeKey }
+    open override func orderFrontRegardless() { show(true) }
     public func orderFront(_ sender: Any?) { show(true) }
     public func orderOut(_ sender: Any?) { show(false) }
 

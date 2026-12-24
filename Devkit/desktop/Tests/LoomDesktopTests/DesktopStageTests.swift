@@ -41,6 +41,21 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    private final class Click: LoomInputEvent {
+        let eventKind: LoomEventKind, locationInWindow: CGPoint
+        let eventWindow: LoomHostWindow? = nil
+        let eventPhase: LoomEventPhase = [], eventMomentum: LoomEventPhase = [], eventModifiers: LoomModifierFlags = []
+        let rawScrollDelta = (x: 0.0, y: 0.0, count: 0)
+        let timestamp = LoomHostMotion.now()
+        let eventNumber = 0, clickCount = 1
+        let deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0, magnification: CGFloat = 0
+        let hasPreciseScrollingDeltas = false, isDirectionInvertedFromDevice = false, isARepeat = false
+        let rotation: Float = 0, keyCode: UInt16 = 0
+        let characters: String? = nil, charactersIgnoringModifiers: String? = nil
+
+        init(_ kind: LoomEventKind, at point: CGPoint) { (eventKind, locationInWindow) = (kind, point) }
+    }
+
     func testAPaneGetsTheKeysAndAPressBesideItEndsThat() throws {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), pane = Pane(frame: CGRect(x: 10, y: 10, width: 50, height: 50))
         let stage = try DesktopStage(window, title: "Panes")
@@ -788,6 +803,36 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(x, 50, accuracy: 3.01)
         settle()
         XCTAssertEqual(shown("hosts").first { $0["hosts"] == .bool(true) }?["x"]?.asDouble, 50)
+    }
+
+    func testADeliveredClickReachesTheButtonUnderIt() throws {
+        let view = LoomView(document: try LoomCompiler.compile("VStack(spacing: 0) { Rect().frame(width: 100, height: 20) Button(\"Go\") { emit(\"go\") }.frame(width: 100, height: 20) }"), context: context(.standard), frame: CGRect(x: 50, y: 50, width: 100, height: 40))
+        var emitted: [String] = []
+        view.onEmit = { name, _ in emitted.append(name) }
+        try show(view)
+        func click(_ y: CGFloat) {
+            for kind in [LoomEventKind.primaryDown, .primaryUp] { view.deliver(Click(kind, at: CGPoint(x: 100, y: y))) }
+        }
+        click(60)
+        XCTAssertEqual(emitted, [])
+        click(80)
+        XCTAssertEqual(emitted, ["go"])
+    }
+
+    func testTheWindowOnlySaysWhatTheSystemKnows() throws {
+        try show(LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10)))
+        XCTAssertNil(window.isOccluded)
+        XCTAssertNil(window.visibleScreenFrame)
+        XCTAssertFalse(window.setCaptureExclusion(CGRect(x: 0, y: 0, width: 10, height: 10)))
+        XCTAssertTrue(window.setCaptureExclusion(nil))
+        let retitle = Desktop.retitle
+        defer { Desktop.retitle = retitle }
+        var titles: [String] = []
+        Desktop.retitle = { titles.append($0) }
+        XCTAssertEqual(window.title, "Loom")
+        window.title = "Chat"
+        XCTAssertEqual(titles, ["Chat"])
+        XCTAssertEqual(stage.screen.title, "Chat")
     }
 
     func testAViewThatLeavesShrinksWithAllItHolds() throws {

@@ -153,7 +153,6 @@ public extension LoomView {
     func hideFromAccessibility() { isAccessibilityHidden = true }
     var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
-
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
         guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
@@ -194,6 +193,11 @@ public extension LoomView {
         case .scroll: return shouldScroll?(event) == false || onHostScrollWheel?(event) == true
         default: return false
         }
+    }
+
+    internal func surfaceTakes(_ event: LoomInputEvent) -> Bool {
+        updateIfPending()
+        return surface.deliver(event, at: convert(event.locationInWindow, from: nil))
     }
 
     func showInputCaptureHint() { surface.showInputCaptureHint() }

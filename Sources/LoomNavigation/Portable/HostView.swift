@@ -86,6 +86,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
             guard frame != oldValue else { return }
             LoomHostMotion.requestFrame()
             if frame.size != oldValue.size { frameSizeDidChange(from: oldValue.size) }
+            else { NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self) }
         }
     }
 
@@ -175,6 +176,15 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     open func rightMouseDown(with event: LoomInputEvent) { nextResponder?.rightMouseDown(with: event) }
+
+    open func deliver(_ event: LoomInputEvent) {
+        switch event.eventKind {
+        case .secondaryDown: rightMouseDown(with: event)
+        case .scroll: scrollWheel(with: event)
+        default: nextResponder?.deliver(event)
+        }
+    }
+
     open var isFlipped: Bool { true }
     public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
     public func setFrameSize(_ size: CGSize) { frame.size = size }
@@ -318,6 +328,14 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 }
 
+public protocol LoomWindowSystem: AnyObject {
+    func isOccluded(_ window: LoomViewWindow) -> Bool?
+    func visibleScreenFrame(of window: LoomViewWindow) -> CGRect?
+    func setCaptureExclusion(_ rect: CGRect?, of window: LoomViewWindow) -> Bool
+    func isFullScreen(_ window: LoomViewWindow) -> Bool?
+    func titleChanged(of window: LoomViewWindow)
+}
+
 open class LoomViewWindow: NSObject, LoomHostWindow {
     private static var numbers = 0
     public static let didBecomeKeyNotification = Notification.Name("LoomViewWindowDidBecomeKey")
@@ -326,6 +344,9 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public let root: LoomHostView
     public let router = LoomWindowRouter(endsSwipeWithOwner: true)
     public var blocksSwipe: ((LoomViewWindow) -> Bool)?
+    public weak var system: LoomWindowSystem?
+    open var title = "" { didSet { if title != oldValue { system?.titleChanged(of: self) } } }
+    public var isMovable = true
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
     public var mouseLocationOutsideOfEventStream = CGPoint(x: -1, y: -1)
@@ -365,6 +386,14 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public func convertPoint(toScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x + origin.x, y: point.y + origin.y) }
     public func convertPoint(fromScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
     open func makeKeyAndOrderFront(_ sender: Any?) { (isVisible, isKeyWindow) = (true, true) }
+    open func orderFrontRegardless() { isVisible = true }
+    open var canBecomeKey: Bool { true }
+    public var isOccluded: Bool? { isVisible ? system?.isOccluded(self) : true }
+    open var isFullScreen: Bool? { system?.isFullScreen(self) }
+    public var visibleScreenFrame: CGRect? { system?.visibleScreenFrame(of: self) }
+
+    @discardableResult
+    public func setCaptureExclusion(_ rect: CGRect?) -> Bool { system?.setCaptureExclusion(rect, of: self) ?? (rect == nil) }
 
     @discardableResult
     open func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool {

@@ -217,7 +217,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #endif
     var resized: ((CGSize) -> Void)?
     var arranged: ((CGSize, Double, Double) -> Void)?
-    let title: String
+    var title: String
     let initialSize: CGSize
     private(set) var fixtureSteps: [Options.Step] = []
 
@@ -2667,6 +2667,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else if pinched != nil {
             pinch(pinchPoint, by: 0, .cancelled)
         }
+    }
+
+    func magnify(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
+        let phase: Pinch = event.eventPhase.contains(.began) ? .began : event.eventPhase.contains(.ended) ? .ended : event.eventPhase.contains(.cancelled) ? .cancelled : .changed
+        let held = pinched != nil || pinchedChild != nil
+        pinch(p, by: Double(event.magnification), phase)
+        return held || pinched != nil || pinchedChild != nil
     }
 
     func pinch(_ p: CGPoint, by magnification: Double, _ phase: Pinch) {
