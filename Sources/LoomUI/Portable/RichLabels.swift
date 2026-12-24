@@ -127,7 +127,7 @@ extension LoomCoreTextBackend.Label {
         storage.enumerateAttribute(.link, in: range) { value, linkRange, _ in
             guard let value else { return }
             links.append((linkRange, String(values.count)))
-            values.append(value)
+            values.append(LoomAttributeValue.restored(value))
         }
         guard !values.isEmpty else { return (self, [], []) }
         let stripped = NSMutableAttributedString(attributedString: storage)
