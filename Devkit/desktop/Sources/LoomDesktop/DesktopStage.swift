@@ -236,6 +236,29 @@ extension Screen: LoomViewSurface {
         path.first { view in !connected.contains { $0 === view } }?.magnify(with: event)
     }
 
+    func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        let modifiers = Self.mask(event.eventModifiers), clicks = max(1, event.clickCount)
+        switch event.eventKind {
+        case .moved, .entered: move(point, held: false, modifiers: modifiers)
+        case .exited: exit(at: point)
+        case .primaryDown: down(point, button: 0, clicks: clicks, modifiers: modifiers)
+        case .primaryDragged: move(point, held: true, modifiers: modifiers)
+        case .primaryUp: up(point, button: 0, clicks: clicks, modifiers: modifiers)
+        case .scroll: return scroll(event, at: point)
+        case .keyDown: return press(event.keyCode, modifiers: modifiers | (event.isARepeat ? 32 : 0))
+        default: return false
+        }
+        return true
+    }
+
+    private func press(_ code: UInt16, modifiers: UInt32) -> Bool {
+        guard let name = Self.keys.first(where: { LoomKeyNames.code(of: $0) == code }) else { return false }
+        if takesShortcut(name, modifiers: modifiers) || takes(name, modifiers: modifiers) { return true }
+        guard Self.editKeys.contains(name), editing || focused != nil else { return false }
+        key(name, modifiers: modifiers)
+        return true
+    }
+
     func report(to view: LoomRuntimeDelegate) {
         host = view
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
@@ -275,7 +298,7 @@ private final class FlightDeck: LoomFlightHost {
     func isLanding(_ id: String) -> Bool { screen.isFlightLanding(id) }
 }
 
-final class DesktopStage {
+final class DesktopStage: LoomWindowSystem {
     private final class Input: LoomTrackedEvent {
         var eventKind: LoomEventKind
         weak var eventWindow: LoomHostWindow?
@@ -388,10 +411,12 @@ final class DesktopStage {
 
     init(_ window: LoomViewWindow, title: String) throws {
         self.window = window
+        window.title = title
         screen = try Screen(document: Self.chrome.get(), title: title, size: window.root.frame.size, state: [:])
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
+        window.system = self
     }
 
     deinit { panes.values.forEach { $0.unplace() } }
@@ -506,6 +531,7 @@ final class DesktopStage {
     func arrange(in size: CGSize, scale: Double, time: Double) {
         defer { arranged = true }
         window.backingScaleFactor = CGFloat(scale)
+        host = Desktop.window
         SimpleLayer.screenScale = CGFloat(scale)
         follow(size)
         let input = LoomPortableInput.shared
@@ -516,7 +542,7 @@ final class DesktopStage {
         LoomView.updateWaiting()
         follow(active: Screen.isWindowActive())
         var placed: [Placed] = []
-        screen.isShielded = false
+        screen.isShielded = isExcluded
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
         place(placed.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
         hosted = [:]
@@ -625,6 +651,8 @@ final class DesktopStage {
     private static let keptTurns = 120
     private static let resizePause = 0.25
     private var arranged = false
+    private weak var host: HostWindow?
+    private var isExcluded = false
     private var resizeEnd: DispatchWorkItem?
 
     func picture(_ name: String, _ size: CGSize, of view: LoomView) -> HostPicture? {
@@ -674,6 +702,27 @@ final class DesktopStage {
     var embeddedScreens: [Screen] { order.compactMap { $0.surface as? Screen } }
 
     func holder(of id: String) -> Screen? { embeddedScreens.last { $0.hasElement(id) } }
+
+    func isOccluded(_: LoomViewWindow) -> Bool? { host.flatMap { loom_window_hidden($0.id) ? true : nil } }
+    func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
+    func isFullScreen(_: LoomViewWindow) -> Bool? { host?.place.map { $0.state == .fullScreen } }
+
+    func titleChanged(of window: LoomViewWindow) {
+        screen.title = window.title
+        if let host, host.screen === screen { host.perform { Desktop.retitle(window.title) } }
+    }
+
+    func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool {
+        if isExcluded != (rect != nil) {
+            isExcluded.toggle()
+            LoomHostMotion.requestFrame()
+        }
+        #if os(Windows)
+        return true
+        #else
+        return !isExcluded
+        #endif
+    }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         if name == "tab", modifiers & 14 == 0, !isTyping, entersPane(back: modifiers & 1 != 0) { return true }

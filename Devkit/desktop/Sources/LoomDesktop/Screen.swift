@@ -227,7 +227,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #endif
     var resized: ((CGSize) -> Void)?
     var arranged: ((CGSize, Double, Double) -> Void)?
-    let title: String
+    var title: String
     let initialSize: CGSize
     private(set) var fixtureSteps: [Options.Step] = []
 
@@ -1001,6 +1001,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if mask & 16 != 0 { flags.insert(.command) }
         if mask & 2 != 0, mask & 24 != 16 { flags.insert(.control) }
         return flags
+    }
+
+    static func mask(_ flags: LoomModifierFlags) -> UInt32 {
+        #if os(macOS)
+        let command: UInt32 = 24
+        #else
+        let command: UInt32 = flags.contains(.control) ? 24 : 18
+        #endif
+        return ([(.shift, 1), (.control, 2), (.option, 4), (.command, command)] as [(LoomModifierFlags, UInt32)]).reduce(0) { flags.contains($1.0) ? $0 | $1.1 : $0 }
     }
 
     private static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }

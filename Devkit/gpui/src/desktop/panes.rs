@@ -193,6 +193,11 @@ pub fn report(window: &Window) -> (bool, bool) {
     })
 }
 
+#[ffi_export]
+pub fn loom_window_hidden(id: u32) -> bool {
+    OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id && !pane.visible))
+}
+
 pub fn shield(wanted: bool) -> bool {
     OPEN.with_borrow_mut(|open| {
         if let Some(pane) = open.iter_mut().find(|pane| pane.id == CURRENT.get()) {
@@ -373,6 +378,17 @@ mod tests {
             draw(cx, second);
             assert_eq!(GOT.take(), [Got::Shown(1), Got::Frame(1, 300.)]);
             assert_eq!(surface::snapshot().width, 300.);
+        });
+    }
+
+    #[test]
+    fn only_an_open_window_out_of_sight_is_hidden() {
+        two(|cx, first, _| {
+            assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false; 3]);
+            OPEN.with_borrow_mut(|open| open[1].visible = false);
+            assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
+            cx.update_window(first, |_, window, _| report(window)).unwrap();
+            assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
         });
     }
 
