@@ -1541,6 +1541,31 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.focusedFieldId, "name")
     }
 
+    func testAnActionKnowsTheElementThatWasClicked() throws {
+        prepareDesktopText()
+        let source = """
+        state side = 0
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 40).onTap { emit("open") }.id("row")
+            Rect().frame(width: 200, height: 40).onTap { emit("press") }.tapOnPress().id("selector")
+            Segments(titles: ["One", "Two"], binding: $side).frame(width: 200, height: 30).onTap { emit("side") }.id("tabs")
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
+        var clicked: [String] = []
+        view.onEmit = { [weak view] name, _ in clicked.append(name + ":" + (view?.activeElement?.style.id ?? "")) }
+        try show(view)
+        XCTAssertNil(view.activeElement)
+        try click("row", in: view)
+        XCTAssertEqual(clicked, ["open:row"])
+        XCTAssertTrue(view.activeElement === view.element(id: "row"))
+        try click("selector", in: view)
+        XCTAssertEqual(clicked, ["open:row", "press:selector"])
+        let tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs"))), other = view.convert(CGPoint(x: tabs.minX + tabs.width * 0.75, y: tabs.midY), to: nil)
+        press(other)
+        XCTAssertEqual(clicked, ["open:row", "press:selector", "side:tabs"])
+    }
+
     func testAHostRevealsARowOnceItIsThereAndShakesAField() throws {
         let source = "state shown = false\nScrollView { VStack(spacing: 0) { Rect().frame(width: 40, height: 400) if shown { Rect().frame(width: 40, height: 40).id(\"late\") } Rect().frame(width: 40, height: 10).id(\"field\") } }.frame(width: 40, height: 100)"
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 100), trust: .app)

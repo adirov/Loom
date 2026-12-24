@@ -372,6 +372,7 @@ extension Screen: LoomViewSurface {
         }
         textHost = view as? LoomView
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
+        hostActivation = { [weak self] in self?.hostingView?.elementActivated($0) }
         hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }

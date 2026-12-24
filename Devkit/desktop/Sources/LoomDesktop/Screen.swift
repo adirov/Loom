@@ -146,6 +146,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var hostedTexts: [String: HostedText] = [:]
     static let hostedTextLimit = 512
     var hostFocus: ((Element?) -> Void)?
+    var hostActivation: ((Element) -> Void)?
     var maySelect: (() -> Bool)?
     weak var textHost: ScreenTextHost?
     var offersSelected = true
@@ -2214,6 +2215,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func pick(_ e: Element, _ index: Int) {
+        hostActivation?(e)
         if Double(index) != currentValue(e.style).rounded(.towardZero) { change(e, .int(index)) }
         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
     }
@@ -2234,6 +2236,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let id = PieChart.of(e).click(at: local), let action = s.onChange { runtime.perform(action: action, on: e, arguments: [.string(id)], directInput: true) }
             return loom_host_redraw()
         }
+        hostActivation?(e)
         if e.kind == .toggle, !s.disabled, !setToggle(e, side ?? (currentValue(s) == 0)) { return }
         guard let action = s.onTap else { return }
         let arguments: [Value] = s.tapPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), Self.modifiers(modifiers)] : []

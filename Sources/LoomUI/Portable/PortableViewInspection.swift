@@ -71,6 +71,8 @@ public extension LoomView {
         RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, where: match)
     }
 
+    func elementActivated(_ element: Element) { activeElement = element }
+
     func fieldFocused(_ element: Element?) {
         guard let window else { return }
         if let element {
