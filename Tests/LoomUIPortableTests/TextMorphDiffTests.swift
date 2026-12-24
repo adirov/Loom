@@ -19,6 +19,11 @@ final class TextMorphDiffTests: XCTestCase {
         TextMorphDiff.pairs(a as NSString, b as NSString)
     }
 
+    private func letters(_ s: NSString, _ range: NSRange) -> (ranges: [NSRange], texts: [String]) {
+        let letters = TextMorphDiff.Letters(s, in: range)
+        return (letters.graphemes.map { NSRange(location: $0.location, length: $0.length) }, letters.graphemes.indices.map { letters.text(letters.graphemes[$0...$0]) })
+    }
+
     private func whole(_ s: NSString) -> [NSRange] {
         var out: [NSRange] = []
         s.enumerateSubstrings(in: NSRange(location: 0, length: s.length), options: .byComposedCharacterSequences) { _, r, _, _ in out.append(r) }
@@ -34,32 +39,60 @@ final class TextMorphDiffTests: XCTestCase {
         XCTAssertEqual(pairs("1,234 members", "1,235 members"), [0: 0, 1: 1, 2: 2, 3: 3, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 11, 12: 12])
     }
 
+    func testTheSameWordSplitIntoOtherLettersIsPairedAsFarAsBothGo() {
+        let joined = "\u{16D68}", split = "\u{16D67}\u{16D67}"
+        XCTAssertEqual(joined, split)
+        let loose = "\u{E01}\u{E31}3\u{F862} \u{FFFD}\u{11A8}s\u{323}\u{307}A\u{30A}", grouped = "\u{E01}\u{E31}3\u{F862}  \u{7F}\u{F860}\u{1E69}\u{C5}"
+        for (a, b) in [(joined, split), (split, joined), ("a " + split, "b " + joined), (split + " a", joined + " b"), (loose, grouped), (grouped, loose)] {
+            for (key, value) in pairs(a, b) {
+                XCTAssertLessThan(key, a.utf16.count)
+                XCTAssertLessThan(value, b.utf16.count)
+            }
+        }
+        XCTAssertEqual(pairs(split, joined), CharacterSet.alphanumerics.contains("\u{16D67}") ? [0: 0] : [:])
+        var found: [Int: Int] = [:]
+        let a = NSString(characters: [0xF86B, 0x395, 0x3A9], length: 3), b = NSString(characters: [0xF86B, 0x395, 0x3A9], length: 3)
+        TextMorphDiff.pairs(in: a, b, rangeA: NSRange(location: 0, length: 3), rangeB: NSRange(location: 1, length: 2), into: &found)
+        XCTAssertEqual(found[1], 1)
+    }
+
+    func testLettersWrittenInTwoWaysAreTheSameLetter() {
+        XCTAssertEqual(pairs("e\u{301}t\u{E9}s x", "\u{E9}te\u{301}s y"), [0: 0, 2: 1, 3: 2, 4: 4])
+        XCTAssertEqual(pairs("5\u{212A} a", "5K b"), [0: 0, 1: 1])
+        XCTAssertEqual(pairs("a\u{37E} b", "a; c"), [0: 0, 1: 1])
+        XCTAssertEqual(pairs("x\u{1F71}bcd", "y\u{3AC}bcd"), [1: 1, 2: 2, 3: 3, 4: 4])
+        XCTAssertEqual(pairs("ab\u{4E2D}cd1", "ab\u{4E2D}cd2"), [0: 0, 1: 1, 2: 2, 3: 3, 4: 4])
+    }
+
+    func testTwoWordsWithOneHashStayTwoWords() {
+        let a = "\u{100}\u{12A}\u{100}\u{100}\u{100}\u{100}\u{12A}\u{123}\u{13D}", b = "\u{123}\u{100}\u{11D}\u{10C}\u{121}\u{113}\u{100}\u{100}\u{100}"
+        func hash(_ s: String) -> Int { s.utf16.reduce(0) { $0 &* 1_000_003 &+ Int($1) } }
+        XCTAssertEqual(hash(a), hash(b))
+        XCTAssertEqual(pairs("1 " + a + " 2", "3 " + b + " 4"), [:])
+    }
+
     func testGraphemesOfARangeStayInsideTheRange() {
         let s = "ab 👍🏽 cd 🇷🇺 ef" as NSString
-        XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 3, length: 4)).map(\.location), [3])
-        XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 8, length: 7)).map(\.location), [8, 9, 10, 11])
-        XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 0, length: 2)).map(\.text), ["a", "b"])
+        XCTAssertEqual(letters(s, NSRange(location: 3, length: 4)).ranges.map(\.location), [3])
+        XCTAssertEqual(letters(s, NSRange(location: 8, length: 7)).ranges.map(\.location), [8, 9, 10, 11])
+        XCTAssertEqual(letters(s, NSRange(location: 0, length: 2)).texts, ["a", "b"])
     }
 
     func testATranscodingHintKeepsTheUnitsThatFoundationJoinsToIt() {
         for text in ["ab\u{F860}ABcd", "\u{F862}ABCDE", "a\u{F861}ABC"] {
             let s = text as NSString
-            XCTAssertEqual(TextMorphDiff.graphemes(s).map(\.location), whole(s).map(\.location), text)
+            XCTAssertEqual(letters(s, NSRange(location: 0, length: s.length)).ranges.map(\.location), whole(s).map(\.location), text)
         }
     }
 
     func testARangeGetsNoLetterFromOutside() {
         let s = "\u{10400}\u{034F}B c" as NSString
-        var found: [NSRange] = []
-        TextMorphDiff.clusters(s, in: NSRange(location: 3, length: 3)) { _, r in found.append(r) }
-        XCTAssertEqual(found, [NSRange(location: 3, length: 1), NSRange(location: 4, length: 1), NSRange(location: 5, length: 1)])
+        XCTAssertEqual(letters(s, NSRange(location: 3, length: 3)).ranges, [NSRange(location: 3, length: 1), NSRange(location: 4, length: 1), NSRange(location: 5, length: 1)])
     }
 
     func testARangeCutsALetterThatReachesOutside() {
         func found(_ text: String, _ location: Int, _ length: Int) -> [NSRange] {
-            var out: [NSRange] = []
-            TextMorphDiff.clusters(text as NSString, in: NSRange(location: location, length: length)) { _, r in out.append(r) }
-            return out
+            letters(text as NSString, NSRange(location: location, length: length)).ranges
         }
         let one = { NSRange(location: $0, length: 1) }
         XCTAssertEqual(found("e\u{301}x", 1, 2), [one(1), one(2)])
@@ -103,11 +136,7 @@ final class TextMorphDiffTests: XCTestCase {
             for _ in 0..<5 {
                 let lo = random.below(cuts.count), hi = lo + random.below(cuts.count - lo)
                 let range = NSRange(location: cuts[lo], length: cuts[hi] - cuts[lo])
-                var found: [NSRange] = [], texts: [String] = []
-                TextMorphDiff.clusters(s, in: range) { text, r in
-                    found.append(r)
-                    texts.append(text)
-                }
+                let (found, texts) = letters(s, range)
                 #if canImport(Darwin)
                 var expected: [NSRange] = [], expectedTexts: [String] = []
                 s.enumerateSubstrings(in: range, options: .byComposedCharacterSequences) { text, r, _, _ in

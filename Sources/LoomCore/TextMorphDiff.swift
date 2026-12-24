@@ -1,13 +1,14 @@
 import Foundation
 
 package enum TextMorphDiff {
-    static let tokenCells = 40_000
-    static let graphemeSpan = 48
+    private static let tokenCells = 40_000
+    private static let graphemeSpan = 48
     private static let maxBoundaryExpand = 16
 
     struct Grapheme {
         let location: Int
-        let text: String
+        let length: Int
+        let unit: unichar?
         let kind: Kind
     }
 
@@ -15,10 +16,14 @@ package enum TextMorphDiff {
         case word, space, mark
     }
 
-    struct Token {
+    private struct Token {
         let first: Int
         let end: Int
-        let text: String
+        let hash: Int
+        let text: String?
+        let canBePlain: Bool
+
+        var count: Int { end - first }
     }
 
     package struct Window {
@@ -32,20 +37,6 @@ package enum TextMorphDiff {
         }
     }
 
-    static func graphemes(_ s: NSString) -> [Grapheme] {
-        graphemes(s, in: NSRange(location: 0, length: s.length))
-    }
-
-    static func graphemes(_ s: NSString, in range: NSRange) -> [Grapheme] {
-        guard range.length > 0 else { return [] }
-        var out: [Grapheme] = []
-        out.reserveCapacity(range.length)
-        clusters(s, in: range) { text, r in
-            out.append(Grapheme(location: r.location, text: text, kind: kind(text)))
-        }
-        return out
-    }
-
     package static func isPlain(_ u: unichar) -> Bool {
         switch u {
         case 0x00...0x7E, 0xA0...0xAC, 0xAE...0x2FF, 0x370...0x3FF, 0x400...0x482, 0x48A...0x52F,
@@ -54,59 +45,106 @@ package enum TextMorphDiff {
         }
     }
 
-    package static func clusters(_ s: NSString, in range: NSRange, _ body: (String, NSRange) -> Void) {
-        let n = range.length
-        guard n > 0 else { return }
-        var units = [unichar](repeating: 0, count: n)
-        s.getCharacters(&units, range: range)
-        let lead = min(4, range.location)
-        var before = [unichar](repeating: 0, count: lead)
-        s.getCharacters(&before, range: NSRange(location: range.location - lead, length: lead))
-        let open = before.last.map(isPlain) ?? true
-        let close = NSMaxRange(range) == s.length || isPlain(s.character(at: NSMaxRange(range)))
-        func hinted(_ k: Int) -> Bool {
-            for back in 1...4 {
-                let index = k - back
-                guard index >= -lead else { break }
-                let unit = index >= 0 ? units[index] : before[lead + index]
-                if unit >= 0xF860, unit <= 0xF86B { return true }
-            }
-            return false
-        }
-        func boundary(_ k: Int) -> Bool {
-            guard k == 0 ? open && isPlain(units[0]) : k == n ? close && isPlain(units[n - 1]) : isPlain(units[k - 1]) && isPlain(units[k]) else { return false }
-            return !hinted(k)
-        }
-        var i = 0
-        while i < n {
-            if boundary(i), boundary(i + 1), let scalar = Unicode.Scalar(units[i]) {
-                body(String(Character(scalar)), NSRange(location: range.location + i, length: 1))
-                i += 1
-                continue
-            }
-            #if canImport(Darwin)
-            var j = i + 1
-            while j < n, !boundary(j) { j += 1 }
-            withoutActuallyEscaping(body) { body in
-                s.enumerateSubstrings(in: NSRange(location: range.location + i, length: j - i), options: .byComposedCharacterSequences) { sub, r, _, _ in
-                    body(sub ?? "", r)
-                }
-            }
-            i = j
-            #else
-            let j = min(n, max(i + 1, NSMaxRange(s.rangeOfComposedCharacterSequence(at: range.location + i)) - range.location))
-            let r = NSRange(location: range.location + i, length: j - i)
-            body(s.substring(with: r), r)
-            i = j
-            #endif
-        }
+    private static let kinds: [Kind] = (0..<0x530).map { Unicode.Scalar($0).map(kind) ?? .mark }
+
+    private static func kind(_ scalar: Unicode.Scalar) -> Kind {
+        if CharacterSet.whitespacesAndNewlines.contains(scalar) { return .space }
+        return CharacterSet.alphanumerics.contains(scalar) ? .word : .mark
+    }
+
+    private static func kind(_ unit: unichar) -> Kind {
+        Int(unit) < kinds.count ? kinds[Int(unit)] : Unicode.Scalar(unit).map(kind) ?? .mark
     }
 
     package static func kind(_ g: String) -> Kind {
-        guard let u = g.unicodeScalars.first else { return .space }
-        if CharacterSet.whitespacesAndNewlines.contains(u) { return .space }
-        if CharacterSet.alphanumerics.contains(u) { return .word }
-        return .mark
+        g.unicodeScalars.first.map(kind) ?? .space
+    }
+
+    struct Letters {
+        private(set) var graphemes: [Grapheme] = []
+        private let units: [unichar]
+        private let base: Int
+
+        init(_ s: NSString, in range: NSRange) {
+            guard range.length > 0 else {
+                units = []
+                base = range.location
+                return
+            }
+            base = max(0, range.location - 4)
+            var units = [unichar](repeating: 0, count: min(s.length, NSMaxRange(range) + 1) - base)
+            s.getCharacters(&units, range: NSRange(location: base, length: units.count))
+            self.units = units
+            graphemes.reserveCapacity(range.length)
+            var i = range.location - base, isCut = isBoundary(i)
+            let end = i + range.length
+            while i < end {
+                var j = i + 1, isNextCut = isBoundary(j)
+                if isCut, isNextCut {
+                    let unit = units[i]
+                    graphemes.append(Grapheme(location: base + i, length: 1, unit: Self.hasTwin(unit) ? nil : unit, kind: kind(unit)))
+                } else {
+                    #if canImport(Darwin)
+                    while j < end, !isNextCut {
+                        j += 1
+                        isNextCut = isBoundary(j)
+                    }
+                    for r in Self.composed(s, in: NSRange(location: base + i, length: j - i)) { append(r) }
+                    #else
+                    j = min(end, max(j, NSMaxRange(s.rangeOfComposedCharacterSequence(at: base + i)) - base))
+                    isNextCut = isBoundary(j)
+                    append(NSRange(location: base + i, length: j - i))
+                    #endif
+                }
+                isCut = isNextCut
+                i = j
+            }
+        }
+
+        private static func hasTwin(_ unit: unichar) -> Bool { unit == 0x374 || unit == 0x37E || unit == 0x387 }
+
+        #if canImport(Darwin)
+        private static func composed(_ s: NSString, in range: NSRange) -> [NSRange] {
+            var out: [NSRange] = []
+            s.enumerateSubstrings(in: range, options: [.byComposedCharacterSequences, .substringNotRequired]) { _, r, _, _ in out.append(r) }
+            return out
+        }
+        #endif
+
+        private func isBoundary(_ k: Int) -> Bool {
+            guard k == 0 || isPlain(units[k - 1]), k == units.count || isPlain(units[k]) else { return false }
+            for unit in units[max(0, k - 4)..<k] where unit >= 0xF860 && unit <= 0xF86B { return false }
+            return true
+        }
+
+        private mutating func append(_ r: NSRange) {
+            graphemes.append(Grapheme(location: r.location, length: r.length, unit: nil, kind: TextMorphDiff.kind(text(r))))
+        }
+
+        private func text(_ r: NSRange) -> String {
+            var text = String.UnicodeScalarView(), decoder = UTF16()
+            var rest = units[(r.location - base)..<(NSMaxRange(r) - base)].makeIterator()
+            while true {
+                switch decoder.decode(&rest) {
+                case .scalarValue(let scalar): text.append(scalar)
+                case .error: text.append("\u{FFFD}")
+                case .emptyInput: return String(text)
+                }
+            }
+        }
+
+        func text(_ graphemes: ArraySlice<Grapheme>) -> String {
+            graphemes.reduce(into: "") { $0 += text(NSRange(location: $1.location, length: $1.length)) }
+        }
+
+        func utf8Count(_ grapheme: Grapheme) -> Int {
+            guard let unit = grapheme.unit else { return text(NSRange(location: grapheme.location, length: grapheme.length)).utf8.count }
+            return unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3
+        }
+
+        func canBePlain(_ grapheme: Grapheme) -> Bool {
+            units[(grapheme.location - base)..<(grapheme.location - base + grapheme.length)].allSatisfy { $0 < 0x2200 }
+        }
     }
 
     package static func isSpaceUnit(_ s: NSString, at index: Int) -> Bool {
@@ -118,28 +156,63 @@ package enum TextMorphDiff {
         return kind(s.substring(with: r)) == .space
     }
 
-    static func tokens(_ g: [Grapheme]) -> [Token] {
-        var out: [Token] = []
-        var i = 0
-        while i < g.count {
-            switch g[i].kind {
-            case .space:
-                i += 1
-            case .mark:
-                out.append(Token(first: i, end: i + 1, text: g[i].text))
-                i += 1
-            case .word:
-                var e = i + 1
-                var text = g[i].text
-                while e < g.count, g[e].kind == .word {
-                    text += g[e].text
-                    e += 1
+    private struct Words {
+        let letters: Letters
+        private(set) var tokens: [Token] = []
+
+        init(_ s: NSString, in range: NSRange) {
+            letters = Letters(s, in: range)
+            let graphemes = letters.graphemes
+            var i = 0
+            while i < graphemes.count {
+                var end = i + 1
+                if graphemes[i].kind == .word {
+                    while end < graphemes.count, graphemes[end].kind == .word { end += 1 }
                 }
-                out.append(Token(first: i, end: e, text: text))
-                i = e
+                if graphemes[i].kind != .space { tokens.append(token(graphemes[i..<end])) }
+                i = end
             }
         }
-        return out
+
+        private func token(_ graphemes: ArraySlice<Grapheme>) -> Token {
+            var hash = 0, isPlain = true
+            for grapheme in graphemes {
+                hash = hash &* 1_000_003 &+ Int(grapheme.unit ?? 0)
+                isPlain = isPlain && grapheme.unit != nil
+            }
+            return Token(first: graphemes.startIndex, end: graphemes.endIndex, hash: hash, text: isPlain ? nil : letters.text(graphemes),
+                         canBePlain: isPlain || graphemes.allSatisfy(letters.canBePlain))
+        }
+
+        private func text(_ token: Token) -> String { token.text ?? letters.text(letters.graphemes[token.first..<token.end]) }
+
+        func matches(_ i: Int, _ other: Words, _ j: Int) -> Bool {
+            let a = tokens[i], b = other.tokens[j]
+            if a.text != nil || b.text != nil {
+                guard a.text != nil || b.canBePlain, b.text != nil || a.canBePlain else { return false }
+                return text(a) == other.text(b)
+            }
+            guard a.hash == b.hash, a.count == b.count else { return false }
+            for k in 0..<a.count where letters.graphemes[a.first + k].unit != other.letters.graphemes[b.first + k].unit { return false }
+            return true
+        }
+    }
+
+    private struct LetterNames {
+        private var names: [String: Int] = [:]
+
+        mutating func name(_ i: Int, of letters: Letters) -> Int {
+            if let unit = letters.graphemes[i].unit { return Int(unit) }
+            let text = letters.text(letters.graphemes[i...i])
+            if let name = names[text] { return name }
+            var name = 0x10000 + names.count
+            if letters.canBePlain(letters.graphemes[i]) {
+                let composed = text.precomposedStringWithCanonicalMapping.utf16
+                if composed.count == 1, let unit = composed.first, isPlain(unit) { name = Int(unit) }
+            }
+            names[text] = name
+            return name
+        }
     }
 
     private static func isWordUnit(_ c: unichar) -> Bool {
@@ -201,7 +274,7 @@ package enum TextMorphDiff {
             let lo = max(0, index - 4), hi = min(s.length, index + 2)
             for i in lo..<hi {
                 let c = s.character(at: i)
-                if c < 32 || c > 126 { return s.rangeOfComposedCharacterSequence(at: index) }
+                if c < 32 || !isPlain(c) { return s.rangeOfComposedCharacterSequence(at: index) }
             }
             return NSRange(location: index, length: 1)
         }
@@ -237,14 +310,7 @@ package enum TextMorphDiff {
             endB += clamped
         }
         func belongs(_ s: NSString, range: NSRange) -> Bool {
-            if range.length == 1 {
-                let c = s.character(at: range.location)
-                if c < 0x80 {
-                    if expandToSpace { return !isSpaceUnit(s, at: range.location) }
-                    return Self.isWordUnit(c)
-                }
-            }
-            let k = kind(s.substring(with: range))
+            let k = range.length == 1 ? kind(s.character(at: range.location)) : kind(s.substring(with: range))
             return expandToSpace ? k != .space : k == .word
         }
         if !prefixBreak && start > 0 {
@@ -285,24 +351,29 @@ package enum TextMorphDiff {
         return Window(a: NSRange(location: start, length: endA - start), b: NSRange(location: start, length: endB - start))
     }
 
-    static func lcs(_ a: [String], _ b: [String], cells: Int) -> [(Int, Int)] {
+    private static func lcs(_ countA: Int, _ countB: Int, _ matches: (Int, Int) -> Bool) -> [(Int, Int)] {
         var head = 0
-        while head < a.count, head < b.count, a[head] == b[head] { head += 1 }
+        while head < countA, head < countB, matches(head, head) { head += 1 }
         var tail = 0
-        while tail < a.count - head, tail < b.count - head, a[a.count - 1 - tail] == b[b.count - 1 - tail] { tail += 1 }
+        while tail < countA - head, tail < countB - head, matches(countA - 1 - tail, countB - 1 - tail) { tail += 1 }
         var out: [(Int, Int)] = (0..<head).map { ($0, $0) }
-        let n = a.count - head - tail, m = b.count - head - tail
-        if n > 0, m > 0, n * m <= cells {
+        let n = countA - head - tail, m = countB - head - tail
+        if n > 0, m > 0 {
             let w = m + 1
-            var t = [Int32](repeating: 0, count: (n + 1) * w)
+            var t = [Int32](repeating: 0, count: (n + 1) * w), same = [Bool](repeating: false, count: n * w)
             for i in stride(from: n - 1, through: 0, by: -1) {
                 for j in stride(from: m - 1, through: 0, by: -1) {
-                    t[i * w + j] = a[head + i] == b[head + j] ? t[(i + 1) * w + j + 1] + 1 : max(t[(i + 1) * w + j], t[i * w + j + 1])
+                    if matches(head + i, head + j) {
+                        same[i * w + j] = true
+                        t[i * w + j] = t[(i + 1) * w + j + 1] + 1
+                    } else {
+                        t[i * w + j] = max(t[(i + 1) * w + j], t[i * w + j + 1])
+                    }
                 }
             }
             var i = 0, j = 0
             while i < n, j < m {
-                if a[head + i] == b[head + j] {
+                if same[i * w + j] {
                     out.append((head + i, head + j))
                     i += 1
                     j += 1
@@ -313,58 +384,48 @@ package enum TextMorphDiff {
                 }
             }
         }
-        for k in 0..<tail { out.append((a.count - tail + k, b.count - tail + k)) }
+        for k in 0..<tail { out.append((countA - tail + k, countB - tail + k)) }
         return out
     }
 
     package static func pairs(in a: NSString, _ b: NSString, rangeA: NSRange, rangeB: NSRange, into result: inout [Int: Int]) {
         guard rangeA.length > 0, rangeB.length > 0 else { return }
-        let ga = graphemes(a, in: rangeA), gb = graphemes(b, in: rangeB)
-        let ta = tokens(ga), tb = tokens(gb)
+        let wa = Words(a, in: rangeA), wb = Words(b, in: rangeB)
+        let ta = wa.tokens, tb = wb.tokens
+        let ga = wa.letters.graphemes, gb = wb.letters.graphemes
+        func pair(_ i: Int, _ j: Int) {
+            for k in 0..<min(ta[i].count, tb[j].count) { result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location }
+        }
         var head = 0
-        while head < ta.count, head < tb.count, ta[head].text == tb[head].text {
-            for k in 0..<(ta[head].end - ta[head].first) {
-                result[ga[ta[head].first + k].location] = gb[tb[head].first + k].location
-            }
+        while head < ta.count, head < tb.count, wa.matches(head, wb, head) {
+            pair(head, head)
             head += 1
         }
         var tail = 0
-        while tail < ta.count - head, tail < tb.count - head,
-              ta[ta.count - 1 - tail].text == tb[tb.count - 1 - tail].text {
-            tail += 1
-        }
+        while tail < ta.count - head, tail < tb.count - head, wa.matches(ta.count - 1 - tail, wb, tb.count - 1 - tail) { tail += 1 }
         let midEndA = ta.count - tail, midEndB = tb.count - tail
+        var names = LetterNames()
         func gap(_ ra: Range<Int>, _ rb: Range<Int>) {
             guard !ra.isEmpty, !rb.isEmpty else { return }
             let xa = ra.flatMap { ta[$0].first..<ta[$0].end }, xb = rb.flatMap { tb[$0].first..<tb[$0].end }
             guard xa.count <= graphemeSpan, xb.count <= graphemeSpan else { return }
-            let m = lcs(xa.map { ga[$0].text }, xb.map { gb[$0].text }, cells: graphemeSpan * graphemeSpan)
+            let na = xa.map { names.name($0, of: wa.letters) }, nb = xb.map { names.name($0, of: wb.letters) }
+            let m = lcs(na.count, nb.count) { na[$0] == nb[$1] }
             guard m.count * 2 >= max(xa.count, xb.count) else { return }
             for (i, j) in m { result[ga[xa[i]].location] = gb[xb[j]].location }
         }
-        if head < midEndA || head < midEndB {
-            var pa = head, pb = head
-            if head < midEndA, head < midEndB {
-                let sa = (head..<midEndA).map { ta[$0].text }
-                let sb = (head..<midEndB).map { tb[$0].text }
-                for (mi, mj) in lcs(sa, sb, cells: tokenCells) {
-                    let i = head + mi, j = head + mj
-                    gap(pa..<i, pb..<j)
-                    for k in 0..<(ta[i].end - ta[i].first) {
-                        result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
-                    }
-                    pa = i + 1
-                    pb = j + 1
-                }
-            }
-            gap(pa..<midEndA, pb..<midEndB)
-        }
-        for t in 0..<tail {
-            let i = midEndA + t, j = midEndB + t
-            for k in 0..<(ta[i].end - ta[i].first) {
-                result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
+        var pa = head, pb = head
+        let countA = midEndA - head, countB = midEndB - head
+        if countA > 0, countB > 0, countA * countB <= tokenCells {
+            for (i, j) in lcs(countA, countB, { wa.matches(head + $0, wb, head + $1) }) {
+                gap(pa..<(head + i), pb..<(head + j))
+                pair(head + i, head + j)
+                pa = head + i + 1
+                pb = head + j + 1
             }
         }
+        gap(pa..<midEndA, pb..<midEndB)
+        for t in 0..<tail { pair(midEndA + t, midEndB + t) }
     }
 
     package static func pairs(_ a: NSString, _ b: NSString) -> [Int: Int] {
@@ -372,11 +433,7 @@ package enum TextMorphDiff {
         var result: [Int: Int] = [:]
         result.reserveCapacity(min(a.length, b.length))
         func pairUnchanged(_ range: NSRange, shift: Int) {
-            guard range.length > 0 else { return }
-            clusters(a, in: range) { sub, r in
-                guard kind(sub) != .space else { return }
-                result[r.location] = r.location + shift
-            }
+            for grapheme in Letters(a, in: range).graphemes where grapheme.kind != .space { result[grapheme.location] = grapheme.location + shift }
         }
         pairUnchanged(NSRange(location: 0, length: w.a.location), shift: 0)
         pairs(in: a, b, rangeA: w.a, rangeB: w.b, into: &result)

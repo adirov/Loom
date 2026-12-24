@@ -175,10 +175,11 @@ public struct LoomTextMorph {
 
     public static func letters(of string: String, in units: Range<Int>, from byte: Int) -> [Letter] {
         var bytes = byte
-        return TextMorphDiff.graphemes(string as NSString, in: NSRange(units)).compactMap { grapheme in
+        let source = TextMorphDiff.Letters(string as NSString, in: NSRange(units))
+        return source.graphemes.compactMap { grapheme in
             let start = bytes
-            bytes += grapheme.text.utf8.count
-            return grapheme.kind == .space ? nil : Letter(bytes: start..<bytes, units: grapheme.location..<grapheme.location + grapheme.text.utf16.count)
+            bytes += source.utf8Count(grapheme)
+            return grapheme.kind == .space ? nil : Letter(bytes: start..<bytes, units: grapheme.location..<grapheme.location + grapheme.length)
         }
     }
 
