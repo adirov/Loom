@@ -202,7 +202,7 @@ public final class LoomSearchField: LoomSearchEditor {
                   hidden: !editorOnly && state != .focus)
         }
         bidi = { storage, range in
-            LoomTextKitEditor.bidiLine(storage, range: range, full: range).map { line in
+            TextKitLayout.bidiLine(storage, range: range, full: range).map { line in
                 (line.rightToLeftBase, { line.neighbor(of: $0, right: $1, text: storage.string as NSString) })
             }
         }
