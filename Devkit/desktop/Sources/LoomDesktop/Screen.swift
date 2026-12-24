@@ -125,6 +125,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var routesKeys = true
     var routesShortcutKeys = true
     var isAccessibilityHidden = false
+    var isSecret = false
     var inputCaptureHint: String?
     var textFieldInset: CGFloat {
         get { type.textFieldInset }
@@ -3915,7 +3916,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func accessNodes(readsSensitive: Bool = loom_access_screen_reader(), in area: CGRect? = nil) -> [Access.Node] {
         if let screen = menuScreen, let nodes = screen.painter.hostMenu?.accessNodes(for: screen) ?? screen.painter.menu?.accessNodes(for: screen) { return nodes }
         let current = focused ?? painter.field?.element ?? painter.timeEntry?.element, shown = placement.bounds(CGRect(origin: .zero, size: size))
-        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, readsSensitive: readsSensitive, place: { self.layer($0).then(self.placement) },
+        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, readsSensitive: readsSensitive,
+                           hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), place: { self.layer($0).then(self.placement) },
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isAccessibilityHidden ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
         if !nodes.contains(where: \.focused), let current {
             for e in sequence(first: current, next: \.parent) {

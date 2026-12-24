@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
     uint32_t start, length;
     float advance;
-    bool rtl;
+    bool rtl, color;
 } LoomTextCluster;
 typedef struct {
     float ascent, descent, cap_height;

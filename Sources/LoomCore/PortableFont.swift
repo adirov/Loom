@@ -29,6 +29,7 @@ public struct LoomFontFace: Hashable, Sendable {
     public var hasFixedDigits = false
     public var design = ""
     public var features = ""
+    public fileprivate(set) var hasColorGlyphs = false
 
     public init(name: String = LoomFontFace.systemName, weight: LoomFontWeight = .regular) {
         self.name = name
@@ -154,6 +155,7 @@ public extension LoomFont {
     var isBold: Bool { face.weight >= .semibold }
     var isItalic: Bool { face.isItalic }
     var isMonospaced: Bool { face.isMonospaced }
+    var hasColorGlyphs: Bool { face.hasColorGlyphs }
     var ascender: CGFloat { metrics.ascender }
     var descender: CGFloat { metrics.descender }
     var leading: CGFloat { metrics.leading }
@@ -194,6 +196,12 @@ public extension LoomFont {
 }
 
 package extension LoomFont {
+    var coloringGlyphs: LoomFont {
+        var face = face
+        face.hasColorGlyphs = true
+        return LoomFont(face: face, size: pointSize, metrics: metrics)
+    }
+
     var hasItalicDescriptor: Bool { face.isItalic }
 }
 #endif

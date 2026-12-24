@@ -2,6 +2,7 @@ import Foundation
 
 extension LoomRasterSpace {
     public static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    public static var device: CGColorSpace { CGColorSpaceCreateDeviceRGB() }
     private static let lock = NSLock()
     private static var registry = LoomRasterSpaceRegistry<CGColorSpace>(defaultSpace: sRGB)
 
@@ -12,7 +13,8 @@ extension LoomRasterSpace {
     }
 
     public static func context(width: Int, height: Int, space: CGColorSpace = sRGB) -> CGContext? {
-        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: space, bitmapInfo: LoomBitmap.bgra)
+        guard space.model == .rgb else { return nil }
+        return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: space, bitmapInfo: LoomBitmap.bgra)
     }
 
     static func isChromatic(_ color: CGColor) -> Bool {

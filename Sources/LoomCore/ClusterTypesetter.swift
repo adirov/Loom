@@ -24,6 +24,44 @@ extension LoomTypesetter {
     }
 }
 
+public struct LoomShapedRun {
+    public let range: NSRange
+    public let isRightToLeft: Bool
+    public let attributes: [NSAttributedString.Key: Any]
+}
+
+extension LoomClusterLine {
+    public var runs: [LoomShapedRun] {
+        var parts: [(first: Glyphs, range: NSRange)] = []
+        for glyph in glyphs {
+            if let (first, range) = parts.last, first.continues(in: glyph), glyph.isRightToLeft ? NSMaxRange(glyph.range) == range.location : NSMaxRange(range) == glyph.range.location {
+                parts[parts.count - 1].range = NSUnionRange(range, glyph.range)
+            } else {
+                parts.append((glyph, glyph.range))
+            }
+        }
+        return parts.map { LoomShapedRun(range: $0.range, isRightToLeft: $0.first.isRightToLeft, attributes: $0.first.attributes) }
+    }
+}
+
+private extension LoomClusterLine.Glyphs {
+    func continues(in next: Self) -> Bool {
+        let other = next.style
+        return isRightToLeft == next.isRightToLeft && isToken == next.isToken && hasColor == next.hasColor && style.font == other.font && style.color == other.color && style.kern == other.kern
+            && style.strikethrough == other.strikethrough && style.underline == other.underline && style.attachment == nil && other.attachment == nil
+    }
+
+    var attributes: [NSAttributedString.Key: Any] {
+        var fields: [NSAttributedString.Key: Any] = [.font: hasColor ? style.font.coloringGlyphs : style.font]
+        fields[.foregroundColor] = style.color
+        if style.kern != 0 { fields[.kern] = style.kern }
+        if style.strikethrough { fields[.strikethroughStyle] = 1 }
+        if style.underline { fields[.underlineStyle] = 1 }
+        fields[LoomTypesetter.spacerKey] = style.attachment.map(Double.init)
+        return fields
+    }
+}
+
 extension LoomClusterBreaker {
     public func paragraphEndLine(_ text: NSAttributedString, from start: Int, maxWidth: CGFloat, truncation: LoomTextTruncation,
                                  token: () -> LoomClusterLine) -> LoomClusterLine? {

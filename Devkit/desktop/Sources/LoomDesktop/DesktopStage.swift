@@ -100,12 +100,11 @@ extension Screen: LoomViewSurface {
         guard canCapture(element) else { return nil }
         let area = Area(CGRect(origin: .zero, size: frame.size)), painter = painter
         let look = painter.look(element)
-        guard case let .drawn(width, height, texels) = PictureSheet().draw(frame.size, scale: Double(scale), with: painter, { canvas in
+        return PictureSheet.image(frame.size, scale: scale, with: painter) { canvas in
             var canvas = canvas
             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
             if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area) } }
-        }) else { return nil }
-        return LoomBitmap.image(texels.flatMap { [$0.z, $0.y, $0.x, $0.w] }, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+        }
     }
 
     var holdsSwipedRow: Bool { painter.swipes.open != nil }
@@ -473,6 +472,7 @@ final class DesktopStage: LoomWindowSystem {
                     surface.routesKeys = view.routesKeys
                     surface.routesShortcutKeys = view.routesShortcutKeys
                     surface.isAccessibilityHidden = view.hidesElementsFromAccessibility
+                    surface.isSecret = view.isInSecureTextField
                     hosted[id] = surface
                     order.append(view)
                     hosts = true
