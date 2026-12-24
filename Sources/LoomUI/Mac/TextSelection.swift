@@ -5,11 +5,10 @@ import LoomCoreAnimationCA
 extension TextBox {
     func selectedSpans(_ range: NSRange) -> LoomRichText? {
         if let hostSpans { return hostSpans.rich.slice(range) }
-        guard key.host == nil, !key.spans.isNull else { return nil }
-        let rich = TextSystem.spanText(key.spans, markdown: key.markdown, boldInk: key.boldInk, linkWeight: key.linkWeight)
-        guard rich.string.utf16.elementsEqual((string as String).utf16) else { return nil }
-        return rich.slice(range)
+        return key.selectedSpans(range, of: string)
     }
+
+    var copied: LoomCopiedText { LoomCopiedText(string: string, isHosted: key.host != nil, attributed: attributed, spans: selectedSpans) }
 }
 
 final class LoomTextSelection {
@@ -411,23 +410,14 @@ extension LoomView {
         return (e.renderObject as? StepSliderLayer)?.stepRects.contains { $0.contains(local) } == true ? "pointingHand" : nil
     }
 
-    public var selectedAttributedText: NSAttributedString? {
-        guard textSelectionPermitted, textSelection.hasSelection, let e = textSelection.element, let box = textBox(e) else { return nil }
-        let r = textSelection.range
-        guard r.location + r.length <= box.string.length, r.length > 0 else { return nil }
-        return attributedText(in: r, element: e, box: box)
+    var selectedPart: (element: Element, range: NSRange, text: LoomCopiedText)? {
+        guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element), NSMaxRange(range) <= box.string.length else { return nil }
+        return (element, range, box.copied)
     }
 
     @objc func copy(_ sender: Any?) {
         if documentTextInput?.performCommand(#selector(copy(_:)), sender: sender) == true { return }
-        guard textSelectionPermitted else { return }
-        if let hostedTextSelection {
-            hostedTextSelection.copy()
-            return
-        }
-        guard let text = selectedText else { return }
-        if let copier = copyAttributedText, let attributed = selectedAttributedText, copier(attributed) { return }
-        if copyText?(text) == true { return }
+        guard !copySelectedText(), let text = selectedText else { return }
         LoomHostPasteboard.copy(text)
     }
 }

@@ -14,29 +14,6 @@ public extension LoomModalMorph {
     static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, .all) }
 }
 
-public struct LoomMarkdownLink: Hashable {
-    public let target: String
-}
-
-public typealias LoomTextMenuPresenter = (LoomView, LoomTextMenu) -> Void
-
-public struct LoomTextMenu {
-    public let event: LoomInputEvent
-    public let text: String
-    public let link: String?
-    public let attributedText: NSAttributedString?
-    public let linkValue: Any?
-    public let linkText: String?
-    public let selectionRange: NSRange?
-    public let selectionOnly: Bool
-    public let spans: LoomRichText?
-
-    public init(event: LoomInputEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
-        (self.event, self.text, self.link, self.attributedText, self.linkValue) = (event, text, link, attributedText, linkValue ?? link)
-        (self.linkText, self.selectionRange, self.selectionOnly, self.spans) = (linkText ?? link, selectionRange, selectionOnly, spans)
-    }
-}
-
 public extension LoomModalView {
     static var windowRedirect: ((LoomViewWindow) -> LoomViewWindow)?
     static var parentViewRedirect: ((LoomViewWindow) -> LoomHostView?)?

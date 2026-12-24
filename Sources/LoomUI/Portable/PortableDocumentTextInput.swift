@@ -33,7 +33,7 @@ extension LoomView {
             return true
         }
         guard let command = TextEditorKeys.command(for: event) else { return false }
-        _ = input.performCommand(command)
+        if !input.performCommand(command), command == "copy:", !copySelectedText() { _ = selectedText.map(LoomTypesetEditor.copiesText) }
         return true
     }
 }

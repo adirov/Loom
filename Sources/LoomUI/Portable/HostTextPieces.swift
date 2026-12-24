@@ -47,6 +47,11 @@ public extension LoomHostTextLayout {
         }
     }
 
+    var textStyles: [LoomSurfaceTextStyle] {
+        lines.flatMap(\.glyphs).filter { !$0.isToken }.map { LoomSurfaceTextStyle($0.range, font: $0.style.font, underline: $0.style.underline, strikethrough: $0.style.strikethrough) }
+            + links.map { LoomSurfaceTextStyle($0.range, link: $0.target) }
+    }
+
     func character(at point: CGPoint) -> (nearest: Int, under: Int, isInside: Bool) {
         guard let index = lines.indices.first(where: { point.y <= origins[$0].y + lines[$0].metrics.descent }) ?? lines.indices.last else { return (0, 0, false) }
         let line = lines[index], origin = origins[index], x = point.x - origin.x
