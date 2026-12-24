@@ -151,6 +151,14 @@ public extension LoomHostedArtwork {
     func hosted(in host: LoomHostView?) { mount(in: host) }
 }
 
+public extension LoomViewWindow {
+    var colorSpace: LoomColorSpace? { LoomRasterSpace.sRGB }
+}
+
+public extension LoomColorSpace {
+    var cgColorSpace: LoomColorSpace? { self }
+}
+
 public func performSublayerRemoval(_ layer: SimpleLayer, animated: Bool, duration: Double = 0.2) {
     guard animated else { return layer.removeFromSuperlayer() }
     layer.animateAlpha(from: CGFloat(layer.opacity), to: 0, duration: duration, removeOnCompletion: false) { [weak layer] _ in layer?.removeFromSuperlayer() }

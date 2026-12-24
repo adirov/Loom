@@ -274,12 +274,45 @@ struct LoomShapeCoverage {
             if !shape.contains(closest) { return 0 }
         }
         func holds(_ dx: CGFloat, _ dy: CGFloat) -> Bool { shape.contains(CGPoint(x: left + dx, y: top + dy).applying(place)) }
+        return Self.share { holds($0.x, $0.y) }
+    }
+
+    private static func share(_ holds: (CGPoint) -> Bool) -> Float {
         var hits = 0
-        let side = CGFloat(Self.grid)
-        for row in 0 ..< Self.grid {
-            for column in 0 ..< Self.grid where holds((CGFloat(column) + 0.5) / side, (CGFloat(row) + 0.5) / side) { hits += 1 }
+        let side = CGFloat(grid)
+        for row in 0 ..< grid {
+            for column in 0 ..< grid where holds(CGPoint(x: (CGFloat(column) + 0.5) / side, y: (CGFloat(row) + 0.5) / side)) { hits += 1 }
         }
-        return Float(hits) / Float(Self.grid * Self.grid)
+        return Float(hits) / Float(grid * grid)
+    }
+
+    static func joined(_ areas: [LoomShapeCoverage], evenOdd: Bool, width: Int, height: Int) -> [Float] {
+        var whole = [Int32](repeating: 0, count: width * height), parts = whole, values = [Float](repeating: 0, count: whole.count)
+        for area in areas {
+            let columns = area.columns(in: width)
+            var row = area.row(over: columns)
+            for y in area.rows(in: height) {
+                area.fill(&row, columns: columns, y: y)
+                for (index, x) in columns.enumerated() where row.values[index] > 0 {
+                    if row.values[index] == 1 { whole[y * width + x] += 1 } else { (parts[y * width + x], values[y * width + x]) = (parts[y * width + x] + 1, row.values[index]) }
+                }
+            }
+        }
+        for index in values.indices {
+            let covers = evenOdd ? whole[index] % 2 == 1 : whole[index] > 0
+            if parts[index] == 0 || covers && !evenOdd {
+                values[index] = covers ? 1 : 0
+            } else if parts[index] > 1 {
+                let corner = CGPoint(x: CGFloat(index % width), y: CGFloat(index / width))
+                values[index] = share { spot in
+                    let count = areas.filter { $0.shape.contains(CGPoint(x: corner.x + spot.x, y: corner.y + spot.y).applying($0.place)) }.count
+                    return evenOdd ? count % 2 == 1 : count > 0
+                }
+            } else if covers {
+                values[index] = 1 - values[index]
+            }
+        }
+        return values
     }
 }
 
@@ -316,6 +349,15 @@ struct LoomSoftwarePicture {
         let sampler: LoomPixelSampler
     }
 
+    struct Clip {
+        let columns: Range<Int>
+        let rows: Range<Int>
+        let mask: [Float]?
+        let isCrisp: Bool
+
+        static func crisp(_ value: Float) -> Float { value > 1 / 512 ? 1 : 0 }
+    }
+
     let width: Int
     let height: Int
     let bytesPerRow: Int
@@ -337,6 +379,10 @@ struct LoomSoftwarePicture {
             }
             if mask == nil || cut != nil { draw(step, transform: step.transform.concatenating(base), cut: cut, grid: grid) }
         }
+    }
+
+    mutating func fill(_ rect: CGRect, _ color: LoomColor, transform: CGAffineTransform, clip: Clip) {
+        draw(.init(content: .fill(color, rect), blend: .normal, opacity: 1, transform: transform, mask: nil), transform: transform, cut: nil, clip: clip, grid: { _ in nil })
     }
 
     var grid: LoomPixelGrid {
@@ -364,7 +410,7 @@ struct LoomSoftwarePicture {
         return Cut(area: area, sampler: sampler)
     }
 
-    private mutating func draw(_ step: LoomPictureDrawing.Step, transform: CGAffineTransform, cut: Cut?, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+    private mutating func draw(_ step: LoomPictureDrawing.Step, transform: CGAffineTransform, cut: Cut?, clip: Clip? = nil, grid: (LoomPixelImage) -> LoomPixelGrid?) {
         let shape: LoomShapeCoverage.Shape?, source: Source?
         switch step.content {
         case let .clear(rect):
@@ -384,7 +430,7 @@ struct LoomSoftwarePicture {
         }
         let area = shape.flatMap { LoomShapeCoverage($0, transform: transform) }
         guard shape == nil || area != nil else { return }
-        let columns = area?.columns(in: width) ?? 0 ..< width, opacity = Float(max(0, min(1, step.opacity)))
+        let columns = (area?.columns(in: width) ?? 0 ..< width).clamped(to: clip?.columns ?? 0 ..< width), opacity = Float(max(0, min(1, step.opacity)))
         guard !columns.isEmpty else { return }
         let clears = source == nil
         var row = area?.row(over: columns), cutRow = cut?.area.row(over: columns)
@@ -400,13 +446,17 @@ struct LoomSoftwarePicture {
         case let .picture(sampler)? where sampler.isCopied && opacity == 1 && (step.blend == .normal || replaces): copied = sampler
         default: break
         }
-        for y in area?.rows(in: height) ?? 0 ..< height {
+        for y in (area?.rows(in: height) ?? 0 ..< height).clamped(to: clip?.rows ?? 0 ..< height) {
             if let area, row != nil { area.fill(&row!, columns: columns, y: y) }
             if let cut, cutRow != nil {
                 cut.area.fill(&cutRow!, columns: columns, y: y)
                 for (index, x) in columns.enumerated() { coverage[index] = (row?.values[index] ?? 1) * (cutRow!.values[index] * cut.sampler.color(x: x, y: y).w) }
             } else if let row {
                 coverage = row.values
+            }
+            if let clip {
+                if clip.isCrisp { for index in coverage.indices { coverage[index] = Clip.crisp(coverage[index]) } }
+                if let mask = clip.mask { for (index, x) in columns.enumerated() { coverage[index] *= mask[y * width + x] } }
             }
             let start = y * bytesPerRow + columns.lowerBound * 4
             if let plain {
