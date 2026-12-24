@@ -34,6 +34,19 @@ final class TextMorphDiffTests: XCTestCase {
         XCTAssertEqual(pairs("1,234 members", "1,235 members"), [0: 0, 1: 1, 2: 2, 3: 3, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 11, 12: 12])
     }
 
+    func testTheSameWordSplitIntoOtherLettersIsPairedAsFarAsBothGo() {
+        let joined = "\u{16D68}", split = "\u{16D67}\u{16D67}"
+        XCTAssertEqual(joined, split)
+        let loose = "\u{E01}\u{E31}3\u{F862} \u{FFFD}\u{11A8}s\u{323}\u{307}A\u{30A}", grouped = "\u{E01}\u{E31}3\u{F862}  \u{7F}\u{F860}\u{1E69}\u{C5}"
+        for (a, b) in [(joined, split), (split, joined), ("a " + split, "b " + joined), (split + " a", joined + " b"), (loose, grouped), (grouped, loose)] {
+            for (key, value) in pairs(a, b) {
+                XCTAssertLessThan(key, a.utf16.count)
+                XCTAssertLessThan(value, b.utf16.count)
+            }
+        }
+        XCTAssertEqual(pairs(split, joined), CharacterSet.alphanumerics.contains("\u{16D67}") ? [0: 0] : [:])
+    }
+
     func testGraphemesOfARangeStayInsideTheRange() {
         let s = "ab 👍🏽 cd 🇷🇺 ef" as NSString
         XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 3, length: 4)).map(\.location), [3])

@@ -321,11 +321,12 @@ package enum TextMorphDiff {
         guard rangeA.length > 0, rangeB.length > 0 else { return }
         let ga = graphemes(a, in: rangeA), gb = graphemes(b, in: rangeB)
         let ta = tokens(ga), tb = tokens(gb)
+        func pair(_ x: Token, _ y: Token) {
+            for (i, j) in zip(x.first..<x.end, y.first..<y.end) { result[ga[i].location] = gb[j].location }
+        }
         var head = 0
         while head < ta.count, head < tb.count, ta[head].text == tb[head].text {
-            for k in 0..<(ta[head].end - ta[head].first) {
-                result[ga[ta[head].first + k].location] = gb[tb[head].first + k].location
-            }
+            pair(ta[head], tb[head])
             head += 1
         }
         var tail = 0
@@ -350,9 +351,7 @@ package enum TextMorphDiff {
                 for (mi, mj) in lcs(sa, sb, cells: tokenCells) {
                     let i = head + mi, j = head + mj
                     gap(pa..<i, pb..<j)
-                    for k in 0..<(ta[i].end - ta[i].first) {
-                        result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
-                    }
+                    pair(ta[i], tb[j])
                     pa = i + 1
                     pb = j + 1
                 }
@@ -361,9 +360,7 @@ package enum TextMorphDiff {
         }
         for t in 0..<tail {
             let i = midEndA + t, j = midEndB + t
-            for k in 0..<(ta[i].end - ta[i].first) {
-                result[ga[ta[i].first + k].location] = gb[tb[j].first + k].location
-            }
+            pair(ta[i], tb[j])
         }
     }
 
