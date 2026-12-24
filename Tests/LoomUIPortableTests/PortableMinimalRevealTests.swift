@@ -108,6 +108,27 @@ final class PortableMinimalRevealTests: XCTestCase {
         }
     }
 
+    func testARevealPutsItsRowInTheMiddle() throws {
+        let (view, scroll) = try list()
+        for (id, offset) in [("r20", 700), ("r19", 660), ("r0", 0), ("r2", 0)] as [(String, CGFloat)] {
+            XCTAssertTrue(view.reveal(id: id))
+            XCTAssertEqual(scroll.scrollOffset.y, offset, id)
+        }
+        view.revealWhenReady(id: "r6")
+        settle(view)
+        XCTAssertNil(view.pendingReveal)
+        XCTAssertEqual(scroll.scrollOffset.y, 122)
+        for id in ["r250", "r40", "r249"] {
+            XCTAssertNil(view.element(id: id))
+            XCTAssertTrue(view.reveal(id: id))
+            XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: id))).midY, view.rect(of: scroll).midY, accuracy: 0.5, id)
+        }
+        XCTAssertTrue(view.reveal(id: "r399"))
+        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset)
+        XCTAssertFalse(view.reveal(id: "missing"))
+        XCTAssertTrue((view.surface as? LoomPlainSurface)?.session.keptElements.isEmpty == true)
+    }
+
     func testTheScrollOfARevealIsToldFromTheScrollOfTheUser() throws {
         let (view, scroll) = try list()
         var heard: [String] = []

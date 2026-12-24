@@ -92,8 +92,18 @@ public extension LoomView {
     @discardableResult
     func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {
         cancelPendingMinimalReveal()
-        if element(id: id) == nil, runtime.realizeRow(withId: id) != nil { updateNow() }
-        return element(id: id).map { surface.reveal($0, animated: animated) } ?? false
+        updateNow()
+        return keepingRows { row in
+            guard let shown = row(id), !shown.style.hidden else { return false }
+            guard let scroll = LoomRevealFlashGeometry.scrollAncestor(shown) else { return true }
+            settle(scroll) {
+                let frame = LoomRevealFlashGeometry.revealRowFrame(shown, absoluteFrame: LoomFocusTraversal.absoluteFrame), viewport = LoomFocusTraversal.absoluteFrame(scroll)
+                let step = LoomRevealRow.step(to: frame, in: scroll, viewport: viewport, scale: window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale, shownOffset: nil)
+                guard case let .jumps(target) = step else { return nil }
+                return target
+            }
+            return true
+        }
     }
 
     func shake(id: String, silent: Bool = false) {
@@ -107,19 +117,28 @@ public extension LoomView {
 extension LoomView: LoomPendingRevealHost {
     func updateForMinimalReveal() { updateIfPending() }
     func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
+        keepingRows { row in
+            guard let shown = row(id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: shown) else { return }
+            let alignment = LoomMinimalRevealAlignment(row: shown, scroll: scroll, edge: edge, previous: previous.flatMap(row), presentedOffset: nil)
+            settle(scroll) { alignment.nextOffset }
+        }
+    }
+
+    private func keepingRows<Result>(_ body: ((String) -> Element?) -> Result) -> Result {
         let session = surface.session, kept = session.keptElements
         defer { session.keptElements = kept }
-        func row(_ id: String) -> Element? {
+        return body { id in
             guard let row = element(id: id) ?? runtime.realizeRow(withId: id) else { return nil }
             session.keptElements.append(row)
             updateIfPending()
             return element(id: id)
         }
-        guard let shown = row(id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: shown) else { return }
-        let alignment = LoomMinimalRevealAlignment(row: shown, scroll: scroll, edge: edge, previous: previous.flatMap(row), presentedOffset: nil)
+    }
+
+    private func settle(_ scroll: Element, at nextOffset: () -> CGFloat?) {
         surface.stopGlide(of: scroll)
         for _ in 0..<32 {
-            guard let target = alignment.nextOffset else { break }
+            guard let target = nextOffset() else { break }
             self.scroll(scroll, toOffset: target, animated: false)
             updateNow(preservingScrollOffsetOf: scroll)
         }

@@ -296,12 +296,6 @@ extension Screen: LoomViewSurface {
         return made
     }
 
-    func reveal(_ element: Element, animated: Bool) -> Bool {
-        reveal(element)
-        loom_host_redraw()
-        return true
-    }
-
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         let unit = event.hasPreciseScrollingDeltas ? 1 : Self.wheelLineHeight
         return scroll(point, dx: Double(event.scrollingDeltaX) * unit, dy: Double(event.scrollingDeltaY) * unit, precise: event.hasPreciseScrollingDeltas)
