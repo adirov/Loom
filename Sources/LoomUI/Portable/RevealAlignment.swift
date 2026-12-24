@@ -28,6 +28,11 @@ public final class LoomPendingReveal {
         return placementCompletion
     }
 
+    func finishPlacement() {
+        guard let placed = takePlacementCompletion() else { return }
+        if Thread.isMainThread { placed() } else { DispatchQueue.main.async(execute: placed) }
+    }
+
     func leave(for next: LoomPendingReveal?) {
         if next !== self { takePlacementCompletion()?() }
     }

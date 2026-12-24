@@ -493,6 +493,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     deinit {
         runtime.stopSources()
         visibleRects.removeObservers()
+        pendingReveal?.finishPlacement()
     }
 
     private func adoptSwipeHooks() { (surface.onSwipedRowChange, surface.makeSwipeIcon) = (onRevealChange, makeRevealIcon) }

@@ -142,6 +142,22 @@ final class PortableMinimalRevealTests: XCTestCase {
         XCTAssertEqual(heard, ["reveal", "placed", "user"])
     }
 
+    func testAReleasedViewEndsItsReveal() throws {
+        for waits in [false, true] {
+            var ended = 0
+            weak var released: LoomView?
+            do {
+                let (view, _) = try list(40)
+                view.revealMinimalWhenReady(id: "r250", edge: "bottom") { ended += 1 }
+                if waits { settle(view) }
+                XCTAssertEqual(ended, 0)
+                released = view
+            }
+            XCTAssertNil(released)
+            XCTAssertEqual(ended, 1)
+        }
+    }
+
     func testAnotherScrollOrDocumentEndsAWaitingReveal() throws {
         let (view, scroll) = try list(40)
         let other = try LoomCompiler.compile("Rect()"), context = LoomUIContext(theme: .light, localize: { $0 })

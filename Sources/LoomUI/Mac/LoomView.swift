@@ -1428,9 +1428,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             TextRasterizer.shared.removeOrphans()
             if relieves { LoomCaches.relieveAllocatorSoon(after: 1) }
         }
-        if let placed = pendingReveal?.takePlacementCompletion() {
-            if Thread.isMainThread { placed() } else { DispatchQueue.main.async(execute: placed) }
-        }
+        pendingReveal?.finishPlacement()
         guard textSystem.requiresMainThreadHostText else { return }
         let runtime = runtime
         let renderer = renderer
