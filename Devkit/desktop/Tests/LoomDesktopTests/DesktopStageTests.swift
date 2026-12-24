@@ -961,6 +961,64 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual((view.surface as? Screen)?.effectBudget, .plugin)
     }
 
+    private func word(_ word: String, of element: Element, in view: LoomView) throws -> CGPoint {
+        let screen = try XCTUnwrap(view.surface as? Screen), text = screen.type.selectable(element), range = try XCTUnwrap(text.text.bytes((text.text as NSString).range(of: word)))
+        let rect = try XCTUnwrap(text.selectionRects(range).first), origin = view.rect(of: element).origin
+        return view.convert(CGPoint(x: origin.x + rect.midX, y: origin.y + rect.midY), to: nil)
+    }
+
+    private func press(_ p: CGPoint, clicks: UInt32 = 1, button: UInt32 = 0) {
+        for kind: UInt32 in 1...2 { mouse(kind, Float(p.x), Float(p.y), button, clicks, 0) }
+        draw()
+    }
+
+    private func pressCopyKeys() throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "c"))), 18) }
+
+    private func viewOfSelectableText(_ context: LoomUIContext) throws -> (view: LoomView, body: Element) {
+        prepareDesktopText()
+        let view = LoomView(document: try LoomCompiler.compile("""
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Read **the** [guide](https://example.com/guide) today", markdown: true).selectable().font(size: 14).id("body")
+            Rect().frame(width: 100, height: 20).onTap { emit("tapped") }.id("button")
+        }
+        """), context: context, frame: CGRect(x: 20, y: 30, width: 360, height: 200), trust: .app)
+        try show(view)
+        return (view, try XCTUnwrap(view.element(id: "body")))
+    }
+
+    func testCopyingFromTheWindowGoesThroughTheCopiersOfTheView() throws {
+        let (view, body) = try viewOfSelectableText(LoomUIContext(theme: .light, localize: { $0 })), screen = try XCTUnwrap(view.surface as? Screen), copy = Screen.copy
+        var visible: [String] = [], rich: [NSAttributedString] = [], plain: [String] = []
+        Screen.copy = {
+            visible.append($0)
+            return true
+        }
+        defer { Screen.copy = copy }
+        let today = try word("today", of: body, in: view)
+        press(today, clicks: 2)
+        XCTAssertEqual(view.selectedText, "today")
+        try pressCopyKeys()
+        XCTAssertEqual(visible, ["today"])
+        view.copyText = {
+            plain.append($0)
+            return true
+        }
+        try pressCopyKeys()
+        XCTAssertEqual(plain, ["today"])
+        view.copyAttributedText = {
+            rich.append($0)
+            return true
+        }
+        try pressCopyKeys()
+        XCTAssertEqual(rich.map(\.string), ["today"])
+        XCTAssertEqual((rich.first?.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont)?.pointSize, 14)
+        press(today, button: 1)
+        XCTAssertNotNil(screen.painter.menu)
+        screen.choose(.copy)
+        XCTAssertEqual(rich.map(\.string), ["today", "today"])
+        XCTAssertEqual([visible, plain], [["today"], ["today"]])
+    }
+
     func testAHostedDocumentLeavesThePointerToItsHost() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 100, y: 100, width: 40, height: 40), trust: .app)
         var points: [CGPoint] = [], wheels = 0
