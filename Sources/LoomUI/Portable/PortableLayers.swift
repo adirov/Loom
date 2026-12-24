@@ -151,7 +151,7 @@ open class SimpleLayer: LoomHostLayer {
 
     var keyframes: LoomLayerKeyframes?
 
-    public var isMoving: Bool { slides > 0 || keyframes?.moves == true }
+    public var isMoving: Bool { slides < 0 }
     public var shownOpacity: Double { keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
 
     var placedTransform: LoomTransform { affineTransform }

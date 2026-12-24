@@ -335,7 +335,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func scrollWheel(with event: LoomInputEvent) {
-        if !takesHostEvent(event) { super.scrollWheel(with: event) }
+        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)) { super.scrollWheel(with: event) }
     }
 
     public func performPresentationUpdate(_ changes: () -> Void) {
@@ -668,11 +668,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func rightMouseDown(with event: LoomInputEvent) {
-        if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
+        super.rightMouseDown(with: event)
     }
 
     public override func deliver(_ event: LoomInputEvent) {
-        if event.eventKind == .secondaryDown || event.eventKind == .scroll || !takesHostEvent(event) { super.deliver(event) }
+        super.deliver(event)
     }
 
     private func takesHostEvent(_ event: LoomInputEvent) -> Bool { takesPointer(event) || surfaceTakes(event) }

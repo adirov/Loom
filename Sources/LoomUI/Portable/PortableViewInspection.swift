@@ -151,7 +151,7 @@ public extension LoomView {
     }
 
     func hideFromAccessibility() { isAccessibilityHidden = true }
-    var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
+    var hidesElementsFromAccessibility: Bool { isAccessibilityHidden }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()

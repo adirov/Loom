@@ -40,7 +40,7 @@ open class LoomPresentedWindow: LoomViewWindow {
 
     open override var isFullScreen: Bool? { super.isFullScreen ?? isShownFullScreen }
     open override var canBecomeKey: Bool { _canBecomeKey }
-    open override func orderFrontRegardless() { show(true) }
+    open override func orderFrontRegardless() {}
     public func orderFront(_ sender: Any?) { show(true) }
     public func orderOut(_ sender: Any?) { show(false) }
 

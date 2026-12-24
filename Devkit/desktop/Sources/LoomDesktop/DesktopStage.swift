@@ -339,7 +339,6 @@ final class DesktopStage: LoomWindowSystem {
         LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead }
         LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
         LoomView.releasePointerLocks = { PointerLock.end() }
-        LoomModalMorph.beep = { Screen.beep() }
     }
 
     private func exclude() {
@@ -481,7 +480,6 @@ final class DesktopStage: LoomWindowSystem {
         let frame = Self.scaled(view.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
         let scale = CGSize(width: outer.width * view.shownScale.width, height: outer.height * view.shownScale.height)
         guard !view.isHidden, opacity > 0 else { return }
-        if !(view is LoomView) { view.layoutIfNeeded() }
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
         let own = frame.intersection(clip)
         var raisedDocument: Placed?

@@ -86,7 +86,6 @@ open class LoomHostView: NSObject, LoomFocusHost {
             guard frame != oldValue else { return }
             LoomHostMotion.requestFrame()
             if frame.size != oldValue.size { frameSizeDidChange(from: oldValue.size) }
-            else { NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self) }
         }
     }
 
@@ -161,11 +160,11 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open func layout() {}
     open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
-    open var needsLayout = false { didSet { if needsLayout, !oldValue { LoomHostMotion.requestFrame() } } }
+    open var needsLayout = false
     private var laidOutSize: CGSize?
 
     public func layoutIfNeeded() {
-        guard needsLayout || laidOutSize != frame.size else { return }
+        guard needsLayout, laidOutSize != frame.size else { return }
         (needsLayout, laidOutSize) = (false, frame.size)
         layout()
     }
@@ -175,13 +174,12 @@ open class LoomHostView: NSObject, LoomFocusHost {
         for view in subviews { view.layoutSubtreeIfNeeded() }
     }
 
-    open func rightMouseDown(with event: LoomInputEvent) { nextResponder?.rightMouseDown(with: event) }
+    open func rightMouseDown(with event: LoomInputEvent) {}
 
     open func deliver(_ event: LoomInputEvent) {
         switch event.eventKind {
         case .secondaryDown: rightMouseDown(with: event)
-        case .scroll: scrollWheel(with: event)
-        default: nextResponder?.deliver(event)
+        default: break
         }
     }
 
@@ -296,7 +294,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     package func vanish(_ timing: LoomAnimationTiming, shrinkingTo scale: CGFloat, completion: @escaping (Bool) -> Void) {
         let start = shownOpacity
         stopFading()
-        shrink = scale < 1 && start > 0 ? (start, scale) : nil
+        (shrink, alphaValue) = (nil, 0)
         runFade(from: start, to: 0, timing, completion: completion)
     }
 
@@ -345,7 +343,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public let router = LoomWindowRouter(endsSwipeWithOwner: true)
     public var blocksSwipe: ((LoomViewWindow) -> Bool)?
     public weak var system: LoomWindowSystem?
-    open var title = "" { didSet { if title != oldValue { system?.titleChanged(of: self) } } }
+    open var title = "" { didSet {} }
     public var isMovable = true
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
@@ -388,7 +386,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     open func makeKeyAndOrderFront(_ sender: Any?) { (isVisible, isKeyWindow) = (true, true) }
     open func orderFrontRegardless() { isVisible = true }
     open var canBecomeKey: Bool { true }
-    public var isOccluded: Bool? { isVisible ? system?.isOccluded(self) : true }
+    public var isOccluded: Bool? { nil }
     open var isFullScreen: Bool? { system?.isFullScreen(self) }
     public var visibleScreenFrame: CGRect? { system?.visibleScreenFrame(of: self) }
 

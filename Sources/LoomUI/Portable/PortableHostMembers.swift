@@ -144,7 +144,7 @@ public extension LoomHostedArtwork {
 }
 
 public extension LoomViewWindow {
-    var colorSpace: LoomColorSpace? { LoomRasterSpace.sRGB }
+    var colorSpace: LoomColorSpace? { nil }
 }
 
 public extension LoomColorSpace {

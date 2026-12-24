@@ -195,7 +195,7 @@ pub fn report(window: &Window) -> (bool, bool) {
 
 #[ffi_export]
 pub fn loom_window_hidden(id: u32) -> bool {
-    OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id && !pane.visible))
+    OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id && pane.visible))
 }
 
 pub fn shield(wanted: bool) -> bool {
