@@ -1,0 +1,10 @@
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -703,7 +703,6 @@
+         surface.allowsSwipe = swipe
+         surface.dragThreshold = dragThreshold
+         adoptSwipeHooks()
+-        surface.textRules = textRules
+         attachPlugins()
+         rebuildSlots()
+         unmountHostedLayers()

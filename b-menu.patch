@@ -1,0 +1,11 @@
+--- a/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
+@@ -62,7 +62,7 @@
+ }
+ 
+ extension LoomView: ScreenTextHost {
+-    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
++    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { nil }
+ }
+ 
+ extension Screen: LoomViewSurface {

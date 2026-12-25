@@ -1,0 +1,11 @@
+--- a/Sources/LoomUI/Portable/PortableTextSelection.swift
++++ b/Sources/LoomUI/Portable/PortableTextSelection.swift
+@@ -60,7 +60,7 @@
+ 
+     func takesCopy(_ text: String, ofSelection: Bool) -> Bool { ofSelection ? copySelectedText() : takesCopy(text, NSAttributedString(string: text)) }
+ 
+-    func keepsTextSelection(in selected: Element, pressing element: Element) -> Bool { preservesTextSelectionOnPress?(selected, element) == true }
++    func keepsTextSelection(in selected: Element, pressing element: Element) -> Bool { false }
+ 
+     func pressed(onText: Bool, extending: Bool) {
+         if extending, nativeParagraphText != nil { return }

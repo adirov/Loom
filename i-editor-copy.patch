@@ -1,0 +1,11 @@
+--- a/Sources/LoomUI/Portable/PortableDocumentTextInput.swift
++++ b/Sources/LoomUI/Portable/PortableDocumentTextInput.swift
+@@ -33,7 +33,7 @@
+             return true
+         }
+         guard let command = TextEditorKeys.command(for: event) else { return false }
+-        if !input.performCommand(command), command == "copy:", !copySelectedText() { _ = selectedText.map(LoomTypesetEditor.copiesText) }
++        _ = input.performCommand(command)
+         return true
+     }
+ }

@@ -1,0 +1,11 @@
+--- a/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
+@@ -585,7 +585,7 @@
+     var takesTyping: Bool { isTyping && Desktop.screen?.showsMenu != true }
+ 
+     func yieldTyping(to screen: Screen, selected: String?) {
+-        if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(order.last { $0.selectedText == text }) }
++        if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(nil) }
+     }
+ 
+     private var editing: (view: LoomView, input: LoomDocumentTextInput)? {

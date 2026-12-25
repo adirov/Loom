@@ -1,0 +1,10 @@
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -1812,7 +1812,6 @@
+         pressedLink = control == nil ? link(at: p) : nil
+         pressedTextAction = control == nil ? textActionHit(at: p) : nil
+         let selects = select(p, clicks: clicks, extending: modifiers & 1 != 0)
+-        if !keep { textHost?.pressed(onText: selectingText || selectionGrew, extending: modifiers & 1 != 0) }
+         if selects { return startPress() }
+         if control == nil, !selectingText, link(at: p) == nil {
+             grab(at: p)

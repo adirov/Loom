@@ -1,0 +1,11 @@
+--- a/Sources/LoomUI/Portable/PortableViewInspection.swift
++++ b/Sources/LoomUI/Portable/PortableViewInspection.swift
+@@ -18,7 +18,7 @@
+ 
+ extension LoomView: LoomFocusObserver {
+     public func focusChanged(_ focused: Bool) {
+-        if !focused {
++        if false {
+             documentTextInput?.unmark()
+             hostedTextSelection?.clear()
+             clearTextSelection()

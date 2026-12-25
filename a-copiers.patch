@@ -1,0 +1,11 @@
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -2166,7 +2166,7 @@
+     }
+ 
+     private func copy(_ text: String, ofSelection: Bool) {
+-        if textHost?.takesCopy(text, ofSelection: ofSelection) != true, !text.isEmpty { _ = Self.copyVisible(text) }
++        if !text.isEmpty { _ = Self.copyVisible(text) }
+     }
+ 
+     private func inputNear(_ p: CGPoint) -> Element? {

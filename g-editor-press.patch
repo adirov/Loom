@@ -1,0 +1,10 @@
+--- a/Sources/LoomUI/Portable/PortableTextSelection.swift
++++ b/Sources/LoomUI/Portable/PortableTextSelection.swift
+@@ -65,7 +65,6 @@
+     func pressed(onText: Bool, extending: Bool) {
+         if extending, nativeParagraphText != nil { return }
+         if onText {
+-            if let editor = window?.focusedTextInput, editor !== self { return }
+             window?.makeFirstResponder(self)
+         } else if nativeParagraphText != nil { window?.makeFirstResponder(nil) }
+     }
