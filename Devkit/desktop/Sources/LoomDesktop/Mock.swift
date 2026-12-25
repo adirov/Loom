@@ -251,8 +251,7 @@ final class Mock: ScreenLibraries {
 
     func libraries(_ registry: LoomLibraries, for document: Document) -> LoomLibraries {
         let result = LoomLibraries().merged(with: registry)
-        let missing = Set(registry.unimplemented)
-        for name in document.functions where scripts[name] != nil || missing.contains(name) {
+        for name in document.functions where scripts[name] != nil || registry.isUnimplemented(name) {
             for function in registry.functions(named: name) {
                 switch function.kind {
                 case .pure:

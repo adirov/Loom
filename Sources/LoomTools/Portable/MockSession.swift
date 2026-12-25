@@ -49,10 +49,9 @@ final class LoomMockSession {
 
     func libraries(_ registry: LoomLibraries, document: Document, responses: [String: Value]) -> LoomLibraries {
         let libraries = LoomLibraries().merged(with: registry)
-        let unimplemented = Set(registry.unimplemented)
         for name in document.functions {
             let scripted = responses[name]
-            let missing = unimplemented.contains(name)
+            let missing = registry.isUnimplemented(name)
             let isClock = name.hasPrefix("time.") || name == "motion.reduced"
             for function in registry.functions(named: name) {
                 switch function.kind {

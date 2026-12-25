@@ -49,17 +49,18 @@ public struct LoomHostProfileFile: Codable {
 
     public static func load(_ directory: URL) throws -> LoomHostProfile {
         let root = directory.standardizedFile
+        let resolved = root.resolvedFile.pathComponents
         let file = try LoomPortableJSON.decode(Self.self, file: root.appendingPathComponent(fileName))
-        let prelude = try file.prelude.map { try String(contentsOf: resolve($0, in: root), encoding: .utf8) }
-        let docs = try file.preludeDocs.map { try String(contentsOf: resolve($0, in: root), encoding: .utf8) }
+        let prelude = try file.prelude.map { try String(contentsOf: resolve($0, in: root, resolved), encoding: .utf8) }
+        let docs = try file.preludeDocs.map { try String(contentsOf: resolve($0, in: root, resolved), encoding: .utf8) }
         var topics: [String: () -> String?] = [:]
         for (topic, path) in file.docs ?? [:] where isTopicName(topic) {
-            let text = try String(contentsOf: resolve(path, in: root), encoding: .utf8)
+            let text = try String(contentsOf: resolve(path, in: root, resolved), encoding: .utf8)
             topics[topic] = { text }
         }
-        let declared = try file.libraries.map { try LoomLibraryManifest.load(resolve($0, in: root)) }
+        let declared = try file.libraries.map { try LoomLibraryManifest.load(resolve($0, in: root, resolved)) }
         let icons = try file.icons.map { path in
-            let url = try resolve(path, in: root)
+            let url = try resolve(path, in: root, resolved)
             let handle = try FileHandle(forReadingFrom: url)
             defer { handle.closeFile() }
             let data = handle.readData(ofLength: LoomVectorTable.maxIconSetBytes + 1)
@@ -72,11 +73,11 @@ public struct LoomHostProfileFile: Codable {
             LoomLibraries.standard.merged(with: LoomLibraries(declared))
         }, iconTable: icons)
         if let path = file.contracts {
-            profile.previewContracts = try loadContracts(resolve(path, in: root))
+            profile.previewContracts = try loadContracts(resolve(path, in: root, resolved))
             profile.contractNames = Set(profile.previewContracts.keys)
         }
         if let path = file.referencePrelude {
-            let reference = try String(contentsOf: resolve(path, in: root), encoding: .utf8)
+            let reference = try String(contentsOf: resolve(path, in: root, resolved), encoding: .utf8)
             profile.referencePrelude = { reference }
         }
         return profile
@@ -135,14 +136,12 @@ public struct LoomHostProfileFile: Codable {
         try encoder.encode(file).write(to: directory.appendingPathComponent(fileName), options: options)
     }
 
-    private static func resolve(_ path: String, in root: URL) throws -> URL {
+    private static func resolve(_ path: String, in root: URL, _ rootComponents: [String]) throws -> URL {
         let isDrivePath = path.count >= 2 && path[path.index(after: path.startIndex)] == ":"
         guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("\\"), !isDrivePath else {
             throw LoomToolError("\(path) is outside the profile")
         }
-        let resolvedRoot = root.resolvedFile
         let url = root.appendingPathComponent(path).resolvedFile
-        let rootComponents = resolvedRoot.pathComponents
         let urlComponents = url.pathComponents
         guard urlComponents.count > rootComponents.count,
               zip(rootComponents, urlComponents).allSatisfy({

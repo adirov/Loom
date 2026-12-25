@@ -431,11 +431,16 @@ public final class LoomLibraries {
 
     private func noteMissing(_ document: Document) {
         for name in document.functions {
-            guard functions[name].map({ $0.kind != .async && !isImplemented($0) }) == true || asyncFunctions[name].map({ !isImplemented($0) }) == true else { continue }
+            guard isUnimplemented(name) else { continue }
             missedLock.lock()
             missed.insert(name)
             missedLock.unlock()
         }
+    }
+
+    public func isUnimplemented(_ name: String) -> Bool {
+        if let f = functions[name], f.kind != .async, !isImplemented(f) { return true }
+        return asyncFunctions[name].map { !isImplemented($0) } ?? false
     }
 
     private func isImplemented(_ f: LoomFunction) -> Bool {
@@ -495,21 +500,7 @@ public final class LoomLibraries {
     }
 
     public var unimplemented: [String] {
-        var names = Set<String>()
-        for f in functions.values where f.kind != .async {
-            let missing: Bool
-            switch f.kind {
-            case .pure: missing = pure[f.name] == nil
-            case .action: missing = actions[f.name] == nil
-            case .source: missing = sources[f.name] == nil
-            case .async: missing = false
-            }
-            if missing { names.insert(f.name) }
-        }
-        for f in asyncFunctions.values where asyncActions[f.name] == nil {
-            names.insert(f.name)
-        }
-        return names.sorted()
+        Set(functions.keys.filter(isUnimplemented)).union(asyncFunctions.keys.filter(isUnimplemented)).sorted()
     }
 
     public func merged(with other: LoomLibraries) -> LoomLibraries {
