@@ -1,0 +1,24 @@
+import "./kit.loom"
+state chats = []
+state messages = []
+state status = "online"
+state open = false
+if open {
+    ZStack {
+        Wallpaper()
+        VStack(spacing: 0) {
+            ChatHeader(title: "Weekend plans", status: status, hue: 210).background(.background)
+            ScrollView(anchor: .bottom) {
+                List(spacing: 0) {
+                    for m, i in messages key m.id {
+                        if i == 0 || m.day != messages[i - 1].day { DayHeader(title: m.day).sticky() }
+                        Bubble(m: m, width: 420).transition("grow@0.9|shrink@0.9")
+                    }
+                }
+            }.grow().id("thread")
+            Composer(text: "Message").background(.background)
+        }.fillWidth().fillHeight()
+    }
+} else {
+    ScrollView { List(spacing: 0) { for c in chats key c.id { ChatRow(c: c).border(.separator, bottom: 1) } } }.fillWidth().fillHeight().id("chats").background(.background)
+}
