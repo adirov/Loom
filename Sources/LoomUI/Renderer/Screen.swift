@@ -983,7 +983,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func spoiler(at p: CGPoint) -> Element? {
-        guard let (e, local) = hit(p, { takesText($0) || Self.interactive($0) }), e.kind == .text,
+        guard let (e, local) = hit(p, takesText), e.kind == .text,
               type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) else { return nil }
         return e
     }

@@ -15,12 +15,15 @@ final class DustTests: XCTestCase {
 
     private let size = CGSize(width: 300, height: 100), middle = CGPoint(x: 150, y: 50)
 
-    private func open(_ span: String, parent: String = "", _ events: @escaping (String) -> Void) throws -> Screen {
+    private func open(_ span: String, parent: String = "", above: String = "", _ events: @escaping (String) -> Void) throws -> Screen {
         let source = """
+        ZStack {
         VStack {
             Text { \(span) }.font(size: 40).frame(width: 300, height: 100).textAlign(.center)
                 .onTextAction { emit("action", phase, id) }.onLink { emit("link", url) }
         }\(parent)
+        \(above)
+        }
         """
         let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
         screen.type.rects = { _, _, _ in [CGRect(x: 100, y: -50, width: 100, height: 101)] }
@@ -59,6 +62,18 @@ final class DustTests: XCTestCase {
         screen.frame(size, scale: 1, time: 1)
         click(screen, middle)
         XCTAssertEqual(events, ["action reveal spoiler", "link https://example.com"])
+    }
+
+    func testASpoilerUnderATapAreaIsRevealedBeforeTheAreaIsTapped() throws {
+        var events: [String] = []
+        let area = "Rect().background(\"clear\").frame(width: 300, height: 100).onTap { emit(\"card\") }"
+        let screen = try open("Span(\"MMMM\").spoiler()", above: area) { events.append($0) }
+        click(screen, middle)
+        XCTAssertEqual(events, ["action reveal spoiler"])
+        screen.frame(size, scale: 1, time: 1)
+        click(screen, middle)
+        click(screen, CGPoint(x: 50, y: 50))
+        XCTAssertEqual(events, ["action reveal spoiler", "card", "card"])
     }
 
     func testReleasingOverASpoilerDoesNotOpenTheLinkAboveIt() throws {
