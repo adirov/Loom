@@ -42,6 +42,7 @@ final class ScrollActions {
         guard !requests.isEmpty || !motions.isEmpty else { return false }
         let pending = requests
         requests.removeAll()
+        if !pending.isEmpty { screen.finishOpening() }
         let kept = session.keptElements
         defer { session.keptElements = kept }
         for request in pending {

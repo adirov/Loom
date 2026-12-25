@@ -65,6 +65,7 @@ final class ScrollState {
         didSet { hasFullGridOffsets = false }
     }
     var estimatedRowHeight: CGFloat = 0
+    var openedAhead: CGFloat?
     var estimatedHeaderHeight: CGFloat = 0
     var offsetsValid: Bool = false
     var offsetsPlaced: Bool = false
@@ -137,6 +138,7 @@ final class ScrollState {
         placeThrough = -1
         rowOffsets = []
         estimatedRowHeight = 0
+        openedAhead = nil
         offsetsValid = false
         offsetsPlaced = false
         totalHeight = 0

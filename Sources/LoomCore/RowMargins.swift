@@ -4,6 +4,8 @@ package struct LoomRowMargins {
     package var list: CGFloat?
     package let grid: CGFloat?
     static let standard: CGFloat = 0.5
+    static let edge: CGFloat = 64
+    static let step: CGFloat = 0.25
 
     package init(_ document: Document) {
         func margin(_ name: String) -> CGFloat? {

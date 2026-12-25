@@ -73,6 +73,9 @@ final class Transitions {
     private var removals: [(root: Element, animation: Double)] = []
     private var animation = 0.0
     private var changed = false
+    private var opening: (time: Double, animation: Double, enters: Bool)?
+    var awaitsRows = false
+    var laterRows = Set<ObjectIdentifier>()
     var quiet = false
     private var time = 0.0
     private var screen: (size: CGSize, scale: CGFloat)?
@@ -100,8 +103,10 @@ final class Transitions {
         (self.root, self.time) = (root.link, time)
         screen = (size, scale)
         if !still { for removal in removals { leave(removal.root, animation: removal.animation) } }
+        if awaitsRows, opening == nil { opening = (time, animation, !still && !quiet) }
         if still || changed { scan(root, entering: !still && !quiet, order: order) }
-        (removals, changed, animation, quiet) = ([], false, 0, false)
+        (removals, changed, animation, quiet, laterRows) = ([], false, 0, false, [])
+        if !awaitsRows { opening = nil }
         if !moving.isEmpty { moving = moving.filter { $0.value.moves(at: time) } }
         leaving.removeAll { moving[ObjectIdentifier($0.element)] == nil }
         if !leaving.isEmpty || !before.isEmpty || !last.isEmpty { arrange(order) }
@@ -166,14 +171,19 @@ final class Transitions {
                     leaving.removeAll { $0.element === e }
                     moving[ids[index]] = nil
                 }
-                if entering, places[ids[index]]?.link !== e.link { enter(e, in: host) }
+                let start = comesLater(e) ? opening : nil
+                if start?.enters ?? entering, places[ids[index]]?.link !== e.link { enter(e, in: host, at: start?.time ?? time, animation: start?.animation ?? animation) }
             }
         }
         if !root.style.hidden, !root.isLazy, paths[Int(root.node)] { visit(root) }
         places = known
     }
 
-    private func enter(_ e: Element, in host: Element) {
+    private func comesLater(_ e: Element) -> Bool {
+        !laterRows.isEmpty && sequence(first: e, next: \.parent).contains { laterRows.contains(ObjectIdentifier($0)) }
+    }
+
+    private func enter(_ e: Element, in host: Element, at time: Double, animation: Double) {
         let side = LoomTransition(e.style.transition).enter
         guard Self.plays(side) else { return }
         let own = e.style.animationCurve, sideMotion = LoomSideMotion(side, animation: e.style.animation, curve: own)
@@ -195,7 +205,7 @@ final class Transitions {
         for shift in LoomSideShift.entering(side, size: e.frame.size, duration: sideMotion.duration, curve: own) {
             motion.shift(from: shift.offset, to: .zero, Pace(shift.motion.curve(side: sideMotion.timing), from: time), at: time)
         }
-        if motion.moves(at: time) { moving[ObjectIdentifier(e)] = motion }
+        if motion.moves(at: self.time) { moving[ObjectIdentifier(e)] = motion }
     }
 
     private func leave(_ root: Element, animation: Double) {

@@ -527,6 +527,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let made = fixture?.diagnostics.map { $0.withRecording(makeSession) } ?? makeSession()
         made.engine.rightToLeft = rightToLeft
+        made.hostRules.buildsRowsAheadLater = fixture == nil
         made.engine.holdsHiddenPages = made.runtime.hasPagers && !made.runtime.hasGeometryBindings
         made.runtime.profiler = fixture?.profiler
         made.runtime.actionTimerClock = { [weak self] in self?.timer($0, $1, $2) }
@@ -639,10 +640,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if parent == nil { GlassSetting.report() }
         stepSlides(at: time)
         stepEdge()
+        if session.awaitsRows { session.buildMoreRows() }
         var root = layout(in: size)
         #if os(Linux) || os(Windows)
         if let carried {
             self.carried = nil
+            finishOpening()
             restore(carried)
             root = layout(in: size)
         }
@@ -779,6 +782,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #endif
         awaitsFrame = false
+        painter.transitions.awaitsRows = session.awaitsRows
+        painter.transitions.laterRows = session.takeLaterRows()
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.painter.finishRaised() }
@@ -833,7 +838,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
-        if parent == nil, pinsLag { painter.again(0) }
+        if session.awaitsRows || parent == nil && pinsLag { painter.again(0) }
         #if os(Linux) || os(Windows)
         if hostingView?.slotsLag == true { loom_host_redraw() }
         #endif
@@ -2684,6 +2689,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !isHeldBack { announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p) }
         tooltips.dismiss()
         endGlide()
+        finishOpening()
         scrollModifiers = modifiers
         if precise { painter.swipes.noteWheel(within: scrollRouter.gestureTimeout) }
         if let menu = painter.hostMenu {
@@ -2874,6 +2880,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func showBar(_ hits: ScrollBar.Hits) -> Bool {
         if painter.bar.isPressed { return true }
         let found = painter.bar.target(hits, in: self)?.track.element
+        if found != nil { finishOpening() }
         if let old = painter.bar.show(found) { painter.scrolled = (old, clock.now) }
         return found != nil
     }
@@ -2999,6 +3006,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func relayout() { _ = layout(in: size) }
+
+    func finishOpening() {
+        guard session.awaitsRows else { return }
+        session.buildAllRows()
+        relayout()
+    }
 
     func firePage(_ pager: Element, position: CGFloat, animated: Bool) {
         guard let action = pager.style.onPage else { return }
@@ -4332,6 +4345,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
+        finishOpening()
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }
@@ -4367,6 +4381,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func page(_ name: String, back: Bool) {
+        finishOpening()
         guard let e = scrollForKeys() else { return }
         let page = e.pageDistance
         let steps: [String: CGFloat] = ["up": -40, "down": 40, "pageup": -page, "pagedown": page, "space": back ? -page : page, "home": -.greatestFiniteMagnitude, "end": .greatestFiniteMagnitude]
