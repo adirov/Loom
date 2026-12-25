@@ -1439,6 +1439,33 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(try colors(points), ["green", "red", "blue"])
     }
 
+    func testAnAnimationRunsInAHostThatIsDrawnBeforeItsDocumentOrWithoutIt() throws {
+        let (view, _, part) = try presented(".opacity(log > 0 ? 0.2 : 1)"), page = try XCTUnwrap(view.superview), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+        page.addSubview(host, positioned: .below, relativeTo: view)
+        view.setPresentationHosts([(part, host)])
+        let painter = try XCTUnwrap(view.surface as? Screen).painter
+        var asked: [Double] = []
+        painter.asksFrame = { asked.append($0) }
+        for (hides, value, from, to) in [(false, 1, 1.0, 0.2), (true, 0, 0.2, 1.0)] {
+            view.isHidden = hides
+            settle()
+            view.runtime.set("log", .int(value))
+            view.runtime.animateNextFlush(1, curve: LoomCurve(kind: .timing("linear"), duration: 1, delay: 0))
+            view.updateNow()
+            draw()
+            XCTAssertEqual(try XCTUnwrap(view.shownOpacity(of: part)), from, accuracy: 0.1, "\(hides)")
+            asked = []
+            draw(after: 0.5)
+            XCTAssertEqual(try XCTUnwrap(view.shownOpacity(of: part)), 0.6, accuracy: 0.15, "\(hides)")
+            XCTAssertEqual(asked.min(), 1.0 / 60, "\(hides)")
+            settle()
+            asked = []
+            draw()
+            XCTAssertEqual(try XCTUnwrap(view.shownOpacity(of: part)), to, accuracy: 0.001, "\(hides)")
+            XCTAssertEqual(asked, [], "\(hides)")
+        }
+    }
+
     func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {
         let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview)
         for order in [LoomHostView.Order.above, .below] {

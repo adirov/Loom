@@ -136,7 +136,8 @@ final class Painter {
     private var presented: Set<ObjectIdentifier> = []
     private var isPresenting = false
     private var awaitsRaised = false
-    private(set) var wasAwake = false
+    private var beganAhead = false
+    var asksFrame: (Double) -> Void = { loom_host_wake($0) }
 
     final class RaisedParts { fileprivate var held: [Held] = [] }
 
@@ -290,7 +291,6 @@ final class Painter {
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         images.beginFrame()
         defer { images.endFrame() }
-        wasAwake = wake != nil || paced != nil
         (wake, paced) = (nil, nil)
         followPresented()
         (showsGuarded, isGuarded) = (false, false)
@@ -302,8 +302,8 @@ final class Painter {
         pulses.removeSettled(at: time)
         rowMoves.removeSettled(at: time)
         animations.match(in: root, leaving: !transitions.isEmpty)
-        animations.begin(at: time, mediaOffset: mediaOffset, size: size, tracking: followsPointer)
-        followsPointer = false
+        if !beganAhead { beginAnimations(in: size) }
+        beganAhead = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
@@ -384,6 +384,18 @@ final class Painter {
         finishContent()
     }
 
+    private func beginAnimations(in size: CGSize) {
+        animations.begin(at: time, mediaOffset: mediaOffset, size: size, tracking: followsPointer)
+        followsPointer = false
+    }
+
+    func beginAhead(in size: CGSize, at time: Double) {
+        self.time = time
+        strips.removeAll(keepingCapacity: true)
+        beginAnimations(in: size)
+        (beganAhead, awaitsRaised) = (true, true)
+    }
+
     private func followPresented() {
         let next = Set(presentedElements?().map(ObjectIdentifier.init) ?? [])
         guard next != presented else { return }
@@ -436,7 +448,7 @@ final class Painter {
         (wake, paced, holdsRaised, holdsContent, replays) = (nil, nil, holdingRaised, false, false)
         defer {
             if !isBetweenFrames {
-                if let wake { loom_host_wake(wake) }
+                if let wake { asksFrame(wake) }
                 if let paced { loom_host_pace(paced) }
             }
             (wake, paced, holdsRaised, holdsContent, replays, isGuarded, heldClips) = outer
@@ -458,7 +470,7 @@ final class Painter {
 
     func finishRaised() {
         guard awaitsRaised, !isBetweenFrames else { return }
-        (held, awaitsRaised) = ([], false)
+        (held, awaitsRaised, beganAhead) = ([], false, false)
         if flights == nil { animations.end() }
     }
 

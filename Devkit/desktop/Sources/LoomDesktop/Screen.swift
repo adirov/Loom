@@ -218,7 +218,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var isOpen = false
     var raised: [String: RaisedLayer] = [:]
     var lifted: [String: Screen] = [:]
-    private var paintedAhead: [Screen] = []
+    private var beganNumber: UInt64?
     var embedded: ((String) -> Screen?)? {
         didSet {
             type.measureChild = embedded == nil ? nil : { [weak self] in self?.measureChild($0, offered: $1) }
@@ -595,9 +595,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         follow(scale: scale)
         painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
             if let self, let layer = self.raised[name] {
-                let isAhead = layer.presented != nil && rootScreen.map(layer.screen.isDrawn) != true
-                if isAhead { self.paintedAhead.append(layer.screen) }
-                self.paint(layer, in: rect, radii, on: canvas, betweenFrames: isAhead)
+                if layer.presented != nil, let rootScreen { layer.screen.beginAhead(of: rootScreen, at: time) }
+                self.paint(layer, in: rect, radii, on: canvas, betweenFrames: false)
                 return true
             }
             if let self, let child = self.lifted[name] {
@@ -787,8 +786,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
         nested.values.forEach { $0.painter.finishRaised() }
-        if paintedAhead.contains(where: { $0.painter.wasAwake && $0.painter.wake == nil && $0.painter.paced == nil }) { loom_host_wake(0) }
-        paintedAhead = []
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
@@ -860,6 +857,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func isDrawn(with window: Screen) -> Bool { frameRoot === window && frameNumber == window.frameNumber }
+
+    private func beginAhead(of window: Screen, at time: Double) {
+        guard !isDrawn(with: window), beganNumber != window.frameNumber else { return }
+        beganNumber = window.frameNumber
+        painter.beginAhead(in: hostingView?.bounds.size ?? size, at: time)
+    }
 
     func openFlights() -> Flights {
         if let flights { return flights }
