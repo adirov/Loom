@@ -64,5 +64,11 @@ extension Scenario {
                          stage.apply("messages", [.patch(key: .int(index + 1), fields: ["reactions": .list((0..<stage.data.random.int(1..<6)).map { stage.data.reaction($0) })], at: index)], animation: 0.25)
                      }
                  }),
+        Scenario("chat-open-cold", "A chat of 500 mixed messages takes the place of the chat list and gives it back, the first time with nothing measured or drawn before", seed: 77,
+                 state: { ["chats": .list($0.chats(500)), "messages": .list($0.messages(500))] },
+                 step: { stage, frame in
+                     if frame % 60 == 10 { stage.set("open", .bool(true)) }
+                     if frame % 60 == 40 { stage.set("open", .bool(false)) }
+                 }),
     ]
 }
