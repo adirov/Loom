@@ -637,6 +637,110 @@
         "p99" : 5.113
       }
     },
+    "chat-open-cold" : {
+      "commitMs" : {
+        "max" : 1.279,
+        "p50" : 0.027,
+        "p95" : 0.224,
+        "p99" : 1.152
+      },
+      "commitsPerFrame" : 0.617,
+      "cpuMs" : {
+        "max" : 50.948,
+        "p50" : 0.236,
+        "p95" : 5.465,
+        "p99" : 25.537
+      },
+      "createdLayers" : 6,
+      "droppedFrames" : 17,
+      "effectLayers" : 0,
+      "evaluations" : 4040,
+      "frameMs" : {
+        "max" : 64.689,
+        "p50" : 0.231,
+        "p95" : 5.834,
+        "p99" : 27.015
+      },
+      "framesOverBudget" : 5,
+      "gpuMsPerFrame" : 0,
+      "grownMegabytes" : 6.844,
+      "heapBlocksPerFrame" : {
+        "max" : 13967,
+        "p50" : 23,
+        "p95" : 487,
+        "p99" : 2907
+      },
+      "heapKilobytesPerFrame" : {
+        "max" : 3000.188,
+        "p50" : 3.156,
+        "p95" : 122,
+        "p99" : 1149.703
+      },
+      "layers" : 325,
+      "layoutMs" : {
+        "max" : 15.302,
+        "p50" : 0.003,
+        "p95" : 1.599,
+        "p99" : 10.817
+      },
+      "maxCommitsInFrame" : 1,
+      "maxSubmissionsInFrame" : 0,
+      "measures" : 2640,
+      "megaInstructions" : {
+        "max" : 323.58,
+        "p50" : 1.392,
+        "p95" : 33.355,
+        "p99" : 189.813
+      },
+      "mirrorMs" : {
+        "max" : 0,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0
+      },
+      "paintedLayers" : 654,
+      "peakMegabytes" : 52.315,
+      "perRun" : [
+        {
+          "frameMs" : 2.025,
+          "frameP95Ms" : 5.834,
+          "gpuMs" : 0,
+          "megaCycles" : 4.871,
+          "megaInstructions" : 14.617,
+          "millijoules" : 2.845,
+          "peakMegabytes" : 52.315,
+          "steadyMegabytes" : 52.315
+        }
+      ],
+      "prepareMs" : {
+        "max" : 40.675,
+        "p50" : 0.006,
+        "p95" : 2.196,
+        "p99" : 12.454
+      },
+      "rasterizedTexts" : 13,
+      "runLoopMs" : {
+        "max" : 1.048,
+        "p50" : 0.135,
+        "p95" : 0.316,
+        "p99" : 1.028
+      },
+      "submissions" : 0,
+      "submissionsPerFrame" : 0,
+      "submitMs" : {
+        "max" : 0,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0
+      },
+      "textLayouts" : 147,
+      "updateMs" : {
+        "max" : 6.314,
+        "p50" : 0.014,
+        "p95" : 1.742,
+        "p99" : 5.974
+      }
+    },
     "chat-rich-text" : {
       "commitMs" : {
         "max" : 0.344,
