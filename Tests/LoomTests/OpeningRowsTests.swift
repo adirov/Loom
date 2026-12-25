@@ -95,7 +95,7 @@ final class OpeningRowsTests: XCTestCase {
         XCTAssertEqual(stages.now.picture, stages.later.picture, name, line: line)
     }
 
-    func testEqualRowsFollowInTwoFramesAndEndAsBefore() throws {
+    func testEqualRowsFollowInTheNextFramesAndEndAsBefore() throws {
         for shape in Shape.allCases where shape != .headers {
             let stages = try pair(shape.source(Self.equal)), first = stages.later.built
             compare(stages, "\(shape)")
@@ -109,7 +109,7 @@ final class OpeningRowsTests: XCTestCase {
                 built = stages.later.built
                 frames += 1
             }
-            XCTAssertEqual(frames, 2, "\(shape)")
+            XCTAssertEqual(frames, shape == .bottom ? 1 : 2, "\(shape)")
             XCTAssertEqual(stages.later.rows?.children.compactMap { $0.locals.last?.asInt }, stages.now.rows?.children.compactMap { $0.locals.last?.asInt }, "\(shape)")
             XCTAssertEqual(stages.later.rows?.rowOffsets, stages.now.rows?.rowOffsets, "\(shape)")
             XCTAssertEqual(stages.later.scroll?.scrollOffset, stages.now.scroll?.scrollOffset, "\(shape)")
@@ -228,13 +228,13 @@ final class OpeningRowsTests: XCTestCase {
         let stage = try Stage(Shape.bottom.source(Self.equal), later: true)
         stage.frame()
         let first = stage.built
-        XCTAssertEqual(stage.settle(), 2)
+        XCTAssertEqual(stage.settle(), 1)
         for open in [false, true] {
             stage.session.runtime.set("open", .bool(open))
             stage.frame()
         }
         XCTAssertEqual(stage.built, first)
-        XCTAssertEqual(stage.settle(), 2)
+        XCTAssertEqual(stage.settle(), 1)
     }
 
     func testOnlyRowsThatFollowAreToldApart() throws {

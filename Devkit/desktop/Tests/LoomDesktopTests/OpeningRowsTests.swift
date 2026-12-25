@@ -79,12 +79,14 @@ final class OpeningRowsTests: XCTestCase {
 
     private func shown(_ screen: Screen) -> [String] {
         guard let rows = screen.runtime.lazyForEaches.first else { return [] }
-        return rows.children.compactMap { row in
+        return rows.children.compactMap { (row: Element) -> String? in
             guard let content = row.kind.isTransparent ? row.layoutChildren.first : row else { return nil }
             let frame = LoomFocusTraversal.absoluteFrame(content)
             guard frame.intersects(CGRect(x: 0, y: 0, width: 400, height: 400)) else { return nil }
             let pose = screen.painter.transitions.pose(content)
-            return ([Double(frame.minY), Double(frame.height), pose?.opacity ?? 1, pose?.scale ?? 1].map { "\(($0 * 100).rounded() / 100)" } + ["\(row.locals.last?.asInt ?? -1)"]).joined(separator: " ")
+            let numbers: [Double] = [Double(frame.minY), Double(frame.height), pose?.opacity ?? 1, pose?.scale ?? 1]
+            let texts: [String] = numbers.map { "\(($0 * 100).rounded() / 100)" }
+            return texts.joined(separator: " ") + " \(row.locals.last?.asInt ?? -1)"
         }
     }
 
