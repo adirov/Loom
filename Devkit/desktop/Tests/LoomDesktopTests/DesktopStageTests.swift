@@ -1368,7 +1368,7 @@ final class DesktopStageTests: XCTestCase {
         Desktop.drawsFrames = true
         let content = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\").fillWidth().fillHeight()"), context: context(.standard), trust: .app)
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-        view.media = { _, _ in LoomViewSlot(content) }
+        view.media = { element, _ in element.style.image == "slot" ? LoomViewSlot(content) : nil }
         let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
         page.backgroundColor = .white
         page.addSubview(view)
@@ -1500,6 +1500,39 @@ final class DesktopStageTests: XCTestCase {
             draw()
             draw()
             XCTAssertEqual(events, ["half", "timeout"], place)
+        }
+    }
+
+    func testMediaInAHostTellsItsDocumentWhatItPlays() throws {
+        let id = UUID().uuidString
+        defer { LoomMediaData.remove(id: id) }
+        LoomMediaData.register(Data(#"""
+        {"v":"5.7.4","fr":24,"ip":0,"op":4,"w":8,"h":8,"layers":[
+            {"ty":1,"ind":1,"sw":8,"sh":8,"sc":"#FF0000","ip":0,"op":4,"st":0,"sr":1,
+             "ks":{"o":{"a":1,"k":[{"t":0,"s":[100],"o":{"x":[0.5],"y":[0.5]},"i":{"x":[0.5],"y":[0.5]}},{"t":4,"s":[0]}]},"r":{"k":0},"p":{"k":[0,0,0]},"a":{"k":[0,0,0]},"s":{"k":[100,100,100]}}}
+        ]}
+        """#.utf8), id: id)
+        let media = "if shows { Media(\"\(LoomMediaData.source(id: id)):once\").frame(width: 10, height: 10).onChange { emit(\"media\", newValue.event) } }"
+        let (view, _, part) = try presented(states: "state shows = false", inside: media)
+        var events: [String] = []
+        let picture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        let (ahead, capturing) = (Desktop.ahead, GlassHost.capturing)
+        defer {
+            try? FileManager.default.removeItem(at: picture)
+            (Desktop.ahead, GlassHost.capturing) = (ahead, capturing)
+        }
+        try XCTUnwrap(view.surface as? Screen).painter.glass.keyWindow = { true }
+        view.onEmit = { events += $1.map(\.text) }
+        try forEachPlace(of: part, in: view) { place in
+            events = []
+            view.runtime.set("shows", .bool(true))
+            view.updateNow()
+            Desktop.ahead += LoomHostClock.now
+            XCTAssertTrue(try Desktop.run(stage.screen, Options(["media.loom", "--scale", "1", "--wait", "0.3", "--wait", "0.3", "--shot", picture.path])), place)
+            XCTAssertEqual(events, ["load", "end"], place)
+            view.runtime.set("shows", .bool(false))
+            view.updateNow()
+            settle()
         }
     }
 

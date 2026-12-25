@@ -834,8 +834,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         if painter.flights == nil || rootScreen === self { finishPictures() }
         for screen in painter.flights != nil && rootScreen === self ? documents : [self] { screen.sendTimerEvents() }
-        for layer in raised.values where layer.presented != nil { layer.screen.sendTimerEvents() }
-        for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
+        sendMediaEvents()
+        for layer in raised.values where layer.presented != nil {
+            layer.screen.sendTimerEvents()
+            layer.screen.sendMediaEvents()
+        }
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         if parent == nil, pinsLag { painter.again(0) }
@@ -888,6 +891,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for (e, action, event) in painter.takeFireTimerEvents() {
             runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)])
         }
+    }
+
+    private func sendMediaEvents() {
+        for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
     }
 
     private func finishPictures() {
