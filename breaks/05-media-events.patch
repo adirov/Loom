@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 3d7f8e72..4b68b8d3 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -840,7 +840,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+         sendMediaEvents()
+         for layer in raised.values where layer.presented != nil {
+             layer.screen.sendTimerEvents()
+-            layer.screen.sendMediaEvents()
+         }
+         for then in overlayEffects.takeFinished() { then() }
+         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }

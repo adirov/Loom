@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 1243ad97..9912b5d8 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -444,7 +444,7 @@ final class Painter {
+         (wake, paced, holdsRaised, holdsContent, replays) = (nil, nil, holdingRaised, false, false)
+         defer {
+             if !isBetweenFrames {
+-                if let wake { asksFrame(wake) }
++                if let wake, !awaitsRaised { asksFrame(wake) }
+                 if let paced { loom_host_pace(paced) }
+             }
+             (wake, paced, holdsRaised, holdsContent, replays, isGuarded, heldClips) = outer

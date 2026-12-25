@@ -1,0 +1,27 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index bb90fca9..92cfcc71 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -291,7 +291,7 @@ final class Painter {
+         (wake, paced) = (nil, nil)
+         followPresented()
+         (showsGuarded, isGuarded) = (false, false)
+-        if !beganAhead { strips.removeAll(keepingCapacity: true) }
++        strips.removeAll(keepingCapacity: true)
+         presses.removeSettled(at: time)
+         fades.update(pressed: pressLook, at: time)
+         ripples.removeSettled(at: time)
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 3d7f8e72..6ef39690 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -868,9 +868,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     private func beginAhead(of window: Screen, at time: Double) {
+         guard !isDrawn(with: window), beganNumber != window.frameNumber else { return }
+         beganNumber = window.frameNumber
+-        stepSlides(at: time)
+-        _ = startSlides(at: time)
+-        if !slides.isEmpty { painter.asksFrame(1.0 / 60) }
+         painter.beginAhead(in: hostingView?.bounds.size ?? size, at: time)
+     }
+ 

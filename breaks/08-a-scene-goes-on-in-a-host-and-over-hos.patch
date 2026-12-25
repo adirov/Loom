@@ -1,0 +1,46 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 92cfcc71..c48123ec 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -375,8 +375,6 @@ final class Painter {
+         if !awaitsRaised, flights == nil { animations.end() }
+     }
+ 
+-    var awaitsParts: Bool { awaitsRaised || !lifted.isEmpty }
+-
+     func finishLifted() {
+         guard !lifted.isEmpty else { return }
+         lifted = []
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 6ef39690..21695e6a 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -218,7 +218,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     var raised: [String: RaisedLayer] = [:]
+     var lifted: [String: Screen] = [:]
+     private var beganNumber: UInt64?
+-    private var awaitsPictures = false
+     var embedded: ((String) -> Screen?)? {
+         didSet {
+             type.measureChild = embedded == nil ? nil : { [weak self] in self?.measureChild($0, offered: $1) }
+@@ -785,10 +784,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
+         lifted.values.forEach { $0.painter.finishLifted() }
+         raised.values.forEach { $0.screen.painter.finishRaised() }
+-        for child in nested.values {
+-            child.painter.finishRaised()
+-            if child.awaitsPictures { child.finishPictures() }
+-        }
++        nested.values.forEach { $0.painter.finishRaised() }
+         drawnPointer = pointerLook
+         if parent == nil { closeStaleMenu() }
+         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
+@@ -901,8 +897,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     }
+ 
+     private func finishPictures() {
+-        awaitsPictures = painter.awaitsParts
+-        guard !awaitsPictures else { return }
+         #if !os(Android)
+         let wasDrawing = drawing
+         drawing = true
