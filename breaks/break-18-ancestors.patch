@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortablePresentationHost.swift b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+index 5171677a..e4da8562 100644
+--- a/Sources/LoomUI/Portable/PortablePresentationHost.swift
++++ b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+@@ -71,7 +71,7 @@ extension LoomView {
+     func hostedPath(of element: Element) -> [Element] {
+         let root = presentation(of: element)?.element
+         var path = [element]
+-        while let last = path.last, last !== root, let parent = last.parent { path.append(parent) }
++        while let last = path.last, let parent = last.parent { path.append(parent) }
+         return path
+     }
+ 

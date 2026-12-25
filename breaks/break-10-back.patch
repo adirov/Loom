@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortablePresentationHost.swift b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+index 5171677a..30ea3edf 100644
+--- a/Sources/LoomUI/Portable/PortablePresentationHost.swift
++++ b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+@@ -93,7 +93,6 @@ extension LoomView {
+             host.takeSubview(view)
+         } else {
+             guard housed.remove(id) != nil, view.superview == nil || view.superview is LoomPresentationHost else { return false }
+-            takeSubview(view)
+         }
+         return true
+     }

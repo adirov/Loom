@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortablePresentationHost.swift b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+index 5171677a..de181c54 100644
+--- a/Sources/LoomUI/Portable/PortablePresentationHost.swift
++++ b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+@@ -16,8 +16,6 @@ public final class LoomPresentationHost: LoomHostView {
+         masksToBounds = false
+     }
+ 
+-    deinit { owner?.needsLayout = true }
+-
+     @_spi(LoomDesktop) public var presented: (view: LoomView, element: Element)? {
+         guard let owner, let element, owner.renders(element, in: self) else { return nil }
+         return (owner, element)

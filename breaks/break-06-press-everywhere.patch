@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index d8edea71..b7884eed 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -1256,7 +1256,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     private func screen(in e: Element, takes p: CGPoint, under passed: [Screen] = []) -> Bool {
+         if e.kind == .media, let layer = raised[Painter.source(e)] {
+             guard !passed.contains(where: { $0 === layer.screen }) else { return false }
+-            return layer.presented.map { $0.isForeground && $0.takes(p) } ?? layer.screen.takesAboveNatives(layer.screen.local(p))
++            return layer.presented.map { $0.isForeground } ?? layer.screen.takesAboveNatives(layer.screen.local(p))
+         }
+         if e.kind == .media, let child = lifted[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
+         guard e.kind == .media, let child = nested[Painter.source(e)], !passed.contains(where: { $0 === child }) else { return false }

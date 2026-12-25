@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PresentationRoutes.swift b/Sources/LoomUI/Portable/PresentationRoutes.swift
+index 3841ca36..059f4ecf 100644
+--- a/Sources/LoomUI/Portable/PresentationRoutes.swift
++++ b/Sources/LoomUI/Portable/PresentationRoutes.swift
+@@ -30,7 +30,6 @@ extension LoomPresentationHost {
+     func presentedHit(at local: CGPoint, native: (LoomView) -> LoomPlatformView?) -> LoomPlatformView? {
+         guard let owner, let element,
+               let inParent = LoomPresentationHostPlan.hitTestParentPoint(local: local, bounds: bounds, elementFrame: element.frame, isHidden: isHidden, rendered: owner.renders(element, in: self)) else { return nil }
+-        if LoomView.foregroundHit(element, inParent) { return owner }
+         let hit = native(owner)
+         return hit === self ? nil : hit
+     }

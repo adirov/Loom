@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortablePresentationHost.swift b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+index 5171677a..2e383d2c 100644
+--- a/Sources/LoomUI/Portable/PortablePresentationHost.swift
++++ b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+@@ -81,7 +81,7 @@ extension LoomView {
+ 
+     func showsPresented(_ view: LoomHostView) -> Bool {
+         guard let host = view.superview as? LoomPresentationHost, host.owner === self else { return false }
+-        return host.window?.isVisible == true && !host.isHiddenOrHasHiddenAncestor
++        return false
+     }
+ 
+     func house(_ view: LoomHostView, of element: Element) -> Bool {

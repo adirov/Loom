@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortablePresentationHost.swift b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+index 5171677a..cc63ecee 100644
+--- a/Sources/LoomUI/Portable/PortablePresentationHost.swift
++++ b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+@@ -65,7 +65,7 @@ extension LoomView {
+     }
+ 
+     func place(of element: Element) -> CGRect {
+-        presentation(of: element)?.element.map { hosted.posedFrame(of: element, in: $0) } ?? hosted.posedFrame(of: element)
++        hosted.posedFrame(of: element)
+     }
+ 
+     func hostedPath(of element: Element) -> [Element] {

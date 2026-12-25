@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortablePresentationHost.swift b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+index 5171677a..3889ad7a 100644
+--- a/Sources/LoomUI/Portable/PortablePresentationHost.swift
++++ b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+@@ -54,7 +54,7 @@ extension LoomView {
+     }
+ 
+     func presentation(of element: Element) -> LoomPresentationRoute? {
+-        LoomPresentationPlan.route(around: element, in: presentationRoutes, outermost: true)
++        LoomPresentationPlan.route(around: element, in: presentationRoutes, outermost: false)
+     }
+ 
+     static func foregroundHit(_ element: Element, _ point: CGPoint) -> Bool { LoomStillPoses.foregroundHit(element, point) }

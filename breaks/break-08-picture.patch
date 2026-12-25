@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift b/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
+index cb5a2e4b..dd8742b6 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
+@@ -149,7 +149,7 @@ extension Screen: LoomViewSurface {
+             var canvas = canvas
+             background.map { canvas.fill(bounds, $0) }
+             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
+-            if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area, raised: painter.isPresented(element)) } }
++            if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area, raised: false) } }
+         }
+     }
+ 

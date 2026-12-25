@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index fb45c0c6..8b641002 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -1041,7 +1041,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+     func stackHostedViews() {
+         if nativesFollowPaintOrder { stackHostedViews(of: runtime.root, in: self) }
+         for route in presentationRoutes.values {
+-            if let element = route.element, let host = route.host { stackHostedViews(of: element, in: host) }
+         }
+     }
+ 

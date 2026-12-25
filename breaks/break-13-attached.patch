@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortablePresentationHost.swift b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+index 5171677a..30031326 100644
+--- a/Sources/LoomUI/Portable/PortablePresentationHost.swift
++++ b/Sources/LoomUI/Portable/PortablePresentationHost.swift
+@@ -61,7 +61,7 @@ extension LoomView {
+ 
+     func renders(_ element: Element, in host: LoomPresentationHost) -> Bool {
+         guard let route = presentation(of: element), route.element === element, route.host === host else { return false }
+-        return LoomLazyAnchor.isAttached(element, in: runtime) && !element.isInactiveAlternative && !sequence(first: element, next: \.parent).contains { $0.style.hidden }
++        return !element.isInactiveAlternative && !sequence(first: element, next: \.parent).contains { $0.style.hidden }
+     }
+ 
+     func place(of element: Element) -> CGRect {

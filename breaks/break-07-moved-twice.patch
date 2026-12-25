@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 7fc04200..cd3f727c 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -403,7 +403,7 @@ final class Painter {
+                 (held, heldClips) = ([], [])
+                 isGuarded = sequence(first: e, next: \.parent).contains { $0.style.preventsCapture }
+                 _ = animated(e)
+-                let slid = animations.slid(e), corner = CGPoint(x: rect.minX + presented.origin.x - e.frame.minX - slid.x, y: rect.minY + presented.origin.y - e.frame.minY - slid.y)
++                let slid = CGPoint.zero, corner = CGPoint(x: rect.minX + presented.origin.x - e.frame.minX - slid.x, y: rect.minY + presented.origin.y - e.frame.minY - slid.y)
+                 var inner = clipped
+                 inner.t = canvas.t.moved(Double(corner.x), Double(corner.y))
+                 draw(e, look, inner, canvas.t.area(rect), raised: !e.style.aboveNatives)

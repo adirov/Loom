@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PresentationRoutes.swift b/Sources/LoomUI/Portable/PresentationRoutes.swift
+index 3841ca36..7c0ac768 100644
+--- a/Sources/LoomUI/Portable/PresentationRoutes.swift
++++ b/Sources/LoomUI/Portable/PresentationRoutes.swift
+@@ -53,7 +53,7 @@ extension LoomView {
+ 
+     func syncPresentationHostFrames(animation: Double, curve: LoomCurve?) {
+         for route in presentationRoutes.values {
+-            guard let element = route.element, let host = route.host, host.followsElementFrame, host.superview === self else { continue }
++            guard let element = route.element, let host = route.host, host.followsElementFrame else { continue }
+             let frame = layoutFrame(of: element)
+             switch LoomPresentationPlan.move(from: host.frame, to: frame, animation: animation, curve: curve) {
+             case .none: continue

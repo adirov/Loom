@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index fb45c0c6..ca0775b1 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -656,7 +656,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+         metrics.elements = runtime.liveElements
+         metrics.measures = layoutEngine.measureCount - measured
+         committed = true
+-        syncPresentationHostFrames(animation: motion.duration, curve: motion.curve)
++        syncPresentationHostFrames(animation: 0, curve: motion.curve)
+         mountMedia()
+         for id in concealed { element(id: id).map { surface.conceal($0, true) } }
+         syncKeyframeMirrors()

@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/RaisedLayer.swift b/Devkit/desktop/Sources/LoomDesktop/RaisedLayer.swift
+index ec9f401a..48f48f35 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/RaisedLayer.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/RaisedLayer.swift
+@@ -22,7 +22,7 @@ extension Screen {
+             if isBetween { child.betweenFrames { child.painter.paintRaised(in: rect, radii, on: canvas) } } else { child.painter.paintRaised(in: rect, radii, on: canvas) }
+             return
+         }
+-        func paint() { if child.painter.paint(presented, in: rect, radii, on: canvas) { isShielded = true } }
++        func paint() { if child.painter.paint(presented, in: rect, radii, on: canvas) { } }
+         if isBetween { child.betweenFrames(paint) } else { paint() }
+     }
+ }

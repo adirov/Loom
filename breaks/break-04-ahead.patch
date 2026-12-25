@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index d8edea71..1831cbfc 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -592,7 +592,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+         follow(scale: scale)
+         painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
+             if let self, let layer = self.raised[name] {
+-                let isAhead = layer.presented != nil && rootScreen.map(layer.screen.isDrawn) != true
++                let isAhead = layer.presented != nil && false
+                 if isAhead { self.paintedAhead.append(layer.screen) }
+                 self.paint(layer, in: rect, radii, on: canvas, betweenFrames: isAhead)
+                 return true

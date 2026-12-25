@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 7fc04200..d079fece 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -407,7 +407,6 @@ final class Painter {
+                 var inner = clipped
+                 inner.t = canvas.t.moved(Double(corner.x), Double(corner.y))
+                 draw(e, look, inner, canvas.t.area(rect), raised: !e.style.aboveNatives)
+-                parts.held = held
+                 held = outer
+             }
+         }

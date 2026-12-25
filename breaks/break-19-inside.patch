@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index fb45c0c6..80e59765 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -1267,7 +1267,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+     }
+ 
+     private func liesUnderAnElement(_ hit: LoomHostView, at local: CGPoint) -> Bool {
+-        guard hit !== self, !isPresented(hit), runtime.document.uses(.aboveNatives), LoomStillPoses.foregroundHit(runtime.root, local) else { return false }
++        guard hit !== self, runtime.document.uses(.aboveNatives), LoomStillPoses.foregroundHit(runtime.root, local) else { return false }
+         guard let slot = mounted.first(where: { nativeView(for: $0).map(hit.isDescendant) == true }) else { return true }
+         return !sequence(first: slot, next: \.parent).contains { $0.style.aboveNatives }
+     }

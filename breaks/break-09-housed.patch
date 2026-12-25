@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index fb45c0c6..b1eeb1e9 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -1026,7 +1026,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+         mounted = live
+         for element in live {
+             let control = slots.mount(element, frame: place(of: element), theme: theme)
+-            slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
+             clipSlot(element)
+             slots.host(of: element)?.hostView.map { view in
+                 round(view, hostedRadius(of: element))

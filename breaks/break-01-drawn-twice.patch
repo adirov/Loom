@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 7fc04200..2fb84026 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -805,7 +805,6 @@ final class Painter {
+ 
+     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
+         if look.holdsBody, isUnseen(e) { return }
+-        if !raised, !isPresenting, !presented.isEmpty, isPresented(e) { return }
+         if holdsRaised, !raised, e.style.aboveNatives, !drawsGone {
+             spoil()
+             if canvas.isFlat, canvas.place.isStraight { needsWindow = true }
