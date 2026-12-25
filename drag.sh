@@ -14,7 +14,7 @@ sleep 3
 xdotool windowfocus "$window" || true
 eval "$(xdotool getwindowgeometry --shell "$window")"
 echo "window at $X,$Y size ${WIDTH}x$HEIGHT"
-row=$((Y + ${ROW:-20}))
+row=$((Y + ${ROW:-$((HEIGHT / 2))}))
 at() { xdotool mousemove "$1" "$2"; sleep 0.15; }
 slide() { for x in "$@"; do at "$x" "$row"; done; }
 word() { xdotool mousemove 200 $row click 1; sleep 0.3; xdotool key Home; xdotool key ctrl+shift+Right; sleep 0.3; }
