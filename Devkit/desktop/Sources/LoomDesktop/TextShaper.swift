@@ -70,7 +70,7 @@ final class HostTextShaper: LoomTextShaper {
         if let index = indices[cut] { return index }
         let face = cut.face
         if let tags = LoomFontFeatures.tags(of: face.features) { loom_text_features(UInt32(face.features), tags) }
-        let made = Self.lineMetrics(loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut)), for: face)
+        let made = timed(.encode) { Self.lineMetrics(loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut)), for: face) }
         #if canImport(AppKit)
         let font = LoomFont.systemFont(ofSize: CGFloat(face.size))
         #else

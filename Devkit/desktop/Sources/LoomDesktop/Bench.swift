@@ -67,6 +67,12 @@ final class Bench: SceneStage {
         screen.images.host = pictures.picture
         StageTimes.current = StageTimes(frames: frames)
         loom_host_on_stage { StageTimes.current.enter(Int($0)) }
+        screen.session.probe = { name in
+            guard let name else { return loom_host_stage_end() }
+            Tally.add("built.\(name)")
+            loom_host_stage(FrameStage.acquire.rawValue)
+        }
+        if let ahead = ProcessInfo.processInfo.environment["LOOM_AHEAD"].flatMap(Double.init) { screen.session.lazyMargin = CGFloat(ahead) }
     }
 
     private static func fitted(_ size: CGSize, _ limit: CGSize) -> CGSize {

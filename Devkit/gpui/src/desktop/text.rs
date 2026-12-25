@@ -1664,6 +1664,7 @@ impl Block {
                 }
             });
         }
+        let _stage = stages::enter(stages::Stage::Letters);
         let device = window.scale_factor();
         let count: usize = segments.iter().filter_map(|s| s.layout.as_ref()).flat_map(|layout| part.runs(layout)).map(|run| part.glyphs(run).len()).sum();
         if count == 0 {

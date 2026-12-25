@@ -565,12 +565,20 @@ impl Render for Screen {
                     },
                     |_, scene, window, cx| {
                         panes::enter(window);
+                        let stage = stages::enter(stages::Stage::Elements);
                         scene.paint(window, cx);
+                        drop(stage);
                         listen(window);
                         drops::listen(window);
                         drag_out::listen(window, cx);
                         field::install(window, cx);
-                        window.defer(cx, settle);
+                        window.defer(cx, |window, cx| {
+                            #[cfg(feature = "capture")]
+                            stages::close(stages::Stage::Present as u32);
+                            settle(window, cx);
+                        });
+                        #[cfg(feature = "capture")]
+                        stages::open(stages::Stage::Present as u32);
                     },
                 )
                 .size_full(),

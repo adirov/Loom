@@ -780,6 +780,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         awaitsFrame = false
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
+        timed(.bench) { Tally.flush(root, size, painter.turn) }
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.painter.finishRaised() }
         drawnPointer = pointerLook

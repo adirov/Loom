@@ -738,23 +738,33 @@ final class Painter {
         }
         if !raised { drawLeaving(transitions.leaving(before: e), of: e.layoutParent, canvas, visible) }
         isListing = false
-        guard isListed, e.hasChildren, takesRows, canvas.t.isEven, let row = row(e) else { return drawAfresh(e, look, canvas, visible, raised: raised) }
-        if isAway(row, on: canvas, visible) { return }
-        guard row.fits, let setting = setting(of: e, on: canvas) else { return drawAfresh(e, look, canvas, visible) }
+        guard isListed, e.hasChildren, takesRows, canvas.t.isEven, let row = row(e) else {
+            if isListed, e.hasChildren { Tally.add("d.norow.\(e.frame.height == 76 ? "row" : "part")"); if !takesRows { Tally.add("d.takesno") }; if animations.isChanging { Tally.add("d.changing") } }
+            return drawAfresh(e, look, canvas, visible, raised: raised)
+        }
+        if isAway(row, on: canvas, visible) { Tally.add("a.away.\(e.frame.height == 76 ? "row" : "part")"); return }
+        guard row.fits, let setting = setting(of: e, on: canvas) else { Tally.add("\(row.fits ? "e.nosetting" : row.rests > 0 ? "e.resting" : "e.nofit").\(e.frame.height == 76 ? "row" : "part")"); return drawAfresh(e, look, canvas, visible) }
         guard stands(row) else {
+            Tally.add("f.moves.\(e.frame.height == 76 ? "row" : "part")")
             isListing = true
             return drawAfresh(e, look, canvas, visible)
         }
         let origin = canvas.t.apply(e.frame.origin)
-        if replay(row, setting, at: origin, on: canvas, visible) { return }
+        if replay(row, setting, at: origin, on: canvas, visible) { Tally.add("b.copied.\(e.frame.height == 76 ? "row" : "part")"); return }
         if row.setting != nil, row.age == 0 { postpone(row) }
         let isStill = row.last == origin
         row.last = origin
-        guard row.resumes <= turn, isStill || canvas.t.area(e.frame).isInside(visible) else { return drawAfresh(e, look, canvas, visible) }
+        guard row.resumes <= turn, isStill || canvas.t.area(e.frame).isInside(visible) else { Tally.add("g.waits.\(e.frame.height == 76 ? "row" : "part")"); return drawAfresh(e, look, canvas, visible) }
+        Tally.add("c.records.\(e.frame.height == 76 ? "row" : "part")")
         record(row, setting, at: origin, on: canvas, visible) { drawAfresh(e, look, canvas, visible) }
     }
 
     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
+        Tally.add("h.views")
+        if isCopying { Tally.add("h.views.replica") }
+        if e.kind == .text { Tally.add("h.text") }
+        if e.kind == .media { Tally.add("h.media") }
+        if !canvas.t.area(e.frame).touches(visible) { Tally.add("h.views.unseen") }
         if look.holdsBody, isUnseen(e) { return }
         if holdsRaised, !raised, e.style.aboveNatives, !drawsGone {
             spoil()
@@ -1396,6 +1406,10 @@ final class Painter {
     }
 
     private func box(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Moving? = nil, resting: Affine, in visible: Area, blurred: inout Bool) -> (() -> Void)? {
+        Tally.cost("box") { boxCounted(e, resolved, c, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred) }
+    }
+
+    private func boxCounted(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Moving? = nil, resting: Affine, in visible: Area, blurred: inout Bool) -> (() -> Void)? {
         let s = e.style
         if e.kind == .searchField, s.stripWheel { return nil }
         let radii = boxRadii(e, bounds, radii)
@@ -1461,7 +1475,7 @@ final class Painter {
             finishGlass = glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient)
         } else if let wallpaper {
             if c.isFlat, c.place.isStraight, wallpaper.pattern?.blends == true { needsWindow = true }
-            paint(wallpaper, e, c, bounds, radii)
+            Tally.cost("wallpaper") { paint(wallpaper, e, c, bounds, radii) }
         } else if let shimmer {
             spoil()
             shimmer.paint(c, bounds, radii, at: isFixture ? nil : time - animations.lag)
@@ -1593,6 +1607,10 @@ final class Painter {
     }
 
     private func path(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
+        Tally.cost("path") { pathCounted(e, resolved, c, bounds, shown) }
+    }
+
+    private func pathCounted(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
         let s = e.style
         let traced = shown == nil ? resolved.traced.flatMap { $0.fits(c.t, bounds.size) ? $0 : nil } : nil
         var next = TracedPath(t: c.t, size: bounds.size)
@@ -1736,6 +1754,10 @@ final class Painter {
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
+        Tally.cost("text") { textCounted(e, look, c, inner, visible) }
+    }
+
+    private func textCounted(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
         #if os(Linux) || os(Windows)
         if let scene = inkScene, !e.style.id.isEmpty, let label = scene.labels[e.style.id] {
             let color = scene.theme.color(e.effectiveForeground, default: "text")
@@ -1748,7 +1770,7 @@ final class Painter {
             drawSelection(e, c)
             return draw(hosted, e, c, inner)
         }
-        let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone), content = text.content, block = text.block
+        let s = e.style, text = Tally.cost("block") { look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone) }, content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         drawSelection(e, c)
@@ -1880,6 +1902,10 @@ final class Painter {
     }
 
     private func picture(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii, blur: Double) {
+        Tally.cost("picture") { pictureCounted(e, look, c, rect, radii, blur: blur) }
+    }
+
+    private func pictureCounted(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii, blur: Double) {
         func paint(_ face: ShownContent.Face, on canvas: Canvas, leaves: Bool = false) {
             let (placed, target, corners) = symbolPlace(e, face.name, canvas, rect, radii)
             let first = look.first.map { FirstPicture.Request(first: $0, name: face.name, shade: leaves ? nil : FirstPicture.Shade(tint: face.tint, gray: e.style.linearGray, greyTint: e.style.greyTint)) }
@@ -1930,9 +1956,9 @@ final class Painter {
 
     func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?, blur: Double = 0, gray: Bool = false, sampling: LoomImageSampling = .linear, first: FirstPicture.Request? = nil, symbol: () -> Bool = { false }) {
         if art != nil { spoil() }
-        if art?(name, c, rect) == true || hosted(name, c, rect, radii, mode: mode, tint: tint, first: first) { return }
+        if art?(name, c, rect) == true || Tally.cost("hosted", { hosted(name, c, rect, radii, mode: mode, tint: tint, first: first) }) { return }
         let placement = LoomImagePlacement(mode) ?? .fit
-        switch gray ? images.gray(name) : images.art(name) {
+        switch gray ? images.gray(name) : Tally.cost("art", { images.art(name) }) {
         case let .vector(vector, icon)?:
             func ink(_ ink: Ink) -> Ink { gray ? Ink(rgba: LoomLinearGray.rgba(ink.packed)) : ink }
             let size = images.size(name) ?? vector.size
@@ -1953,7 +1979,7 @@ final class Painter {
                     let x = Double(placed.midX), y = Double(placed.midY)
                     c.t = Affine.translation(-x, -y).then(.scale(icon.mirror == true ? -1 : 1, icon.flip == true ? -1 : 1)).then(.translation(x, y)).then(c.t)
                 }
-                c.vector(vector, placed, current: ink(current), tint: tint ?? icon.tint.map { ink(palette.ink($0, "text")) })
+                Tally.cost("vector") { c.vector(vector, placed, current: ink(current), tint: tint ?? icon.tint.map { ink(palette.ink($0, "text")) }) }
             }
             let parts = parts(placement, of: size, in: rect, on: c)
             switch placement {
@@ -2137,6 +2163,10 @@ final class Painter {
     }
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+        Tally.cost("media") { mediaCounted(e, c, rect, radii) }
+    }
+
+    private func mediaCounted(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         if embed != nil { spoil() }

@@ -37,6 +37,7 @@ public final class LoomLayoutSession {
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var placedGroups: [PlacedRowGroup] = []
+    public var probe: ((String?) -> Void)?
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
@@ -207,7 +208,9 @@ public final class LoomLayoutSession {
 
     @discardableResult
     private func flush() -> UpdateResult {
+        probe?("flush")
         let result = runtime.flush()
+        probe?(nil)
         if hostRules.followsListMoves, !result.lazyRowMoves.isEmpty {
             let shown = listMoves.note(result.lazyRowMoves)
             if !shown.isEmpty { willMoveRows?(shown) }
@@ -234,6 +237,8 @@ public final class LoomLayoutSession {
         let released = releaseDistantRows(in: viewport)
         var changed = released
         while realizeVisibleRows(in: viewport) || changed {
+            probe?("round")
+            probe?(nil)
             changed = false
             rowGeneration &+= 1
             update()
@@ -246,6 +251,12 @@ public final class LoomLayoutSession {
         for rows in runtime.lazyForEaches { rows.orderRealizedRows() }
     }
 
+    private func build(_ row: Int, of rows: Element) -> Bool {
+        probe?("row")
+        defer { probe?(nil) }
+        return runtime.realize(rows, row: row) != nil
+    }
+
     private func realizeVisibleRows(in viewport: CGSize) -> Bool {
         var changed = false
         for rows in runtime.lazyForEaches where rows.rowCount > 0 && !rows.isConcealed && !isHeld(rows) {
@@ -256,7 +267,7 @@ public final class LoomLayoutSession {
             var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * ahead) } ?? 0
             while true {
                 index = rows.firstUnrealizedLazyRow(from: index, offsets: offsets, limit: limit, forward: true)
-                guard index < offsets.count, offsets[index] <= limit, runtime.realize(rows, row: index) != nil else { break }
+                guard index < offsets.count, offsets[index] <= limit, build(index, of: rows) else { break }
                 changed = true
                 if needsEstimate { break }
                 index += 1

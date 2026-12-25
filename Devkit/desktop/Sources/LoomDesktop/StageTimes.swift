@@ -4,6 +4,8 @@ import CLoomHost
 import Foundation
 #if os(Windows)
 import WinSDK
+#elseif os(macOS)
+import LoomBenchSupport
 #endif
 
 enum FrameStage: UInt32, CaseIterable {
@@ -105,6 +107,9 @@ struct ThreadClock {
     init() { ticksPerMillisecond = 1e6 }
 
     static var now: UInt64 {
+        #if os(macOS)
+        if let counters = LoomBenchCounters.counters() { return counters.instructions }
+        #endif
         var time = timespec()
         _ = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
         return UInt64(time.tv_sec) * 1_000_000_000 + UInt64(time.tv_nsec)

@@ -3,6 +3,9 @@
 pub enum Stage {
     Frame = 1,
     Shaping = 5,
+    Elements = 6,
+    Letters = 7,
+    Present = 11,
 }
 
 pub struct Guard(());
@@ -23,7 +26,7 @@ pub fn enter(_stage: Stage) -> Guard {
 }
 
 #[cfg(feature = "capture")]
-pub use bench::note;
+pub use bench::{close, enter as open, note};
 
 #[cfg(feature = "capture")]
 mod bench {
@@ -75,6 +78,12 @@ mod bench {
             windows: cx.compositor_name().to_owned(),
             software: specs.is_software_emulated,
         }));
+    }
+
+    pub fn close(stage: u32) {
+        if OPEN.with_borrow(|open| open.last() == Some(&stage)) {
+            leave();
+        }
     }
 
     #[ffi_export]

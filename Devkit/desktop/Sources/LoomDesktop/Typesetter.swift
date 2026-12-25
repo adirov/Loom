@@ -855,6 +855,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
         if let hosted = hosted(element) { return hosted.size }
+        Tally.measured(element, maxWidth)
         let text = text(element), made = block(element, text, width: maxWidth)
         if element.textLayout === text { text.measured = made } else { element.textLayout = made }
         return made.size

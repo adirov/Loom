@@ -124,21 +124,22 @@ extension Painter {
     }
 
     func replay(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area) -> Bool {
+        if row.setting == nil { Tally.add("r.empty") } else if row.setting != setting { Tally.add("r.setting") } else if row.age >= RowRecording.longest { Tally.add("r.old") }
         guard row.setting == setting, row.age < RowRecording.longest, row.number &+ 1 == loom_replay_number() else { return false }
         let x = Double(origin.x - row.origin.x), y = Double(origin.y - row.origin.y), dx = x * c.scale, dy = y * c.scale
         guard row.visible.moved(x, y) == visible || !row.isCut && row.visible == visible else { return false }
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
         for picture in row.pictures {
             if let hosted = picture.hosted {
-                if picture.id == 0, picture.isPending != images.hostHandles(hosted.name) { return false }
+                if picture.id == 0, picture.isPending != images.hostHandles(hosted.name) { Tally.add("r.pending"); return false }
                 let shown = images.host?(hosted.name, hosted.size)
                 if let next = shown?.next { expect(next) }
-                guard picture.isHeld || shown?.id ?? 0 == picture.id else { return false }
+                guard picture.isHeld || shown?.id ?? 0 == picture.id else { Tally.add("r.picture"); return false }
             }
             guard picture.id == 0 || loom_image_keep(picture.id) == picture.stamp else { return false }
         }
         let record = loom_replay(row.number, row.record.start, row.record.end, Float(dx.rounded() / c.scale), Float(dy.rounded() / c.scale))
-        guard record.whole else { return false }
+        guard record.whole else { Tally.add("r.notwhole"); return false }
         row.record = record
         row.number = loom_replay_number()
         row.origin = origin
@@ -170,6 +171,7 @@ extension Painter {
         row.blocks = type.recorded ?? []
         type.recorded = nil
         guard row.record.whole, spoils == before.0 else {
+            Tally.add("c.spoiled")
             return postpone(row)
         }
         row.setting = setting
