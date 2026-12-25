@@ -1,0 +1,5 @@
+title "Loom text drag"
+state note = "ABCDEFGHIJKLMNOP two three four"
+VStack {
+    TextField("Note", text: $note).id("note").fillWidth()
+}
