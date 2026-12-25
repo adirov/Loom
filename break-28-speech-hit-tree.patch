@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 5ffba181..90a19e6e 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -133,7 +133,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     var isSecret = false
+     var dragThreshold = LoomPressTravel.dragThreshold
+     var accessHost: () -> (isOutside: Bool, screen: Screen?) = { (false, nil) }
+-    var takesAccess: (CGPoint) -> Bool = { _ in true }
++    var takesAccess: (CGPoint) -> Bool { get { { _ in true } } set {} }
+     var isOutsideAccess: Bool { isAccessibilityHidden || accessHost().isOutside }
+     var inputCaptureHint: String?
+     var textFieldInset: CGFloat {

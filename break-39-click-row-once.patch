@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 5ffba181..a0ce5321 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -1810,7 +1810,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+             press(at: p)
+             return loom_host_redraw()
+         }
+-        if clicks > 1, document.meta["tableRowPointerActivation"]?.isTruthy == true, pressTarget(p, Self.outranksText) == nil { return press(at: p) }
++        if clicks > 9, document.meta["tableRowPointerActivation"]?.isTruthy == true, pressTarget(p, Self.outranksText) == nil { return press(at: p) }
+         pressedSpoiler = control == nil ? spoiler(at: p) : nil
+         if pressedSpoiler != nil {
+             painter.selection = nil

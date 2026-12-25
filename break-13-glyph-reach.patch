@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/HostedText.swift b/Devkit/desktop/Sources/LoomDesktop/HostedText.swift
+index 97cfa217..a29af101 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/HostedText.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/HostedText.swift
+@@ -116,7 +116,7 @@ final class LabelShaper: LoomTextShaper {
+ 
+     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
+         let face = palette.face(FontSpec(font))
+-        guard Thread.isMainThread, (0.5...8).contains(scale), face.size == Double(font.pointSize) else { return nil }
++        guard Thread.isMainThread, face.size == Double(font.pointSize) else { return nil }
+         return shaper.mask(of: text, face, italic: font.face.isItalic, scale: Float(scale), x: Float(x))
+     }
+ }

@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 5ffba181..f33ab3df 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -2237,7 +2237,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+             if let id = PieChart.of(e).click(at: local), let action = s.onChange { runtime.perform(action: action, on: e, arguments: [.string(id)], directInput: true) }
+             return loom_host_redraw()
+         }
+-        hostActivation?(e)
+         if e.kind == .toggle, !s.disabled, !setToggle(e, side ?? (currentValue(s) == 0)) { return }
+         guard let action = s.onTap else { return }
+         let arguments: [Value] = s.tapPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), Self.modifiers(modifiers)] : []

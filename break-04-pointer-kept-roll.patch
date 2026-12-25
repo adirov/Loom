@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift b/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift
+index 16628754..c0dd4b3d 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift
+@@ -135,7 +135,6 @@ final class PointerTilts {
+             made.ran = peer.ran && peer.paint != paint
+         }
+         made.reference = reference
+-        if let roll = rolls[reference.style.id] { made.state.setRoll(roll) }
+         bindings[id] = made
+         return made
+     }

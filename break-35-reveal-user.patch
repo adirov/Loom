@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableViewScroll.swift b/Sources/LoomUI/Portable/PortableViewScroll.swift
+index b746e62b..b491786a 100644
+--- a/Sources/LoomUI/Portable/PortableViewScroll.swift
++++ b/Sources/LoomUI/Portable/PortableViewScroll.swift
+@@ -112,7 +112,6 @@ public extension LoomView {
+     func scroll(_ element: Element, by dy: CGFloat) { scrollByUser(element, by: dy) }
+ 
+     func scrollByUser(_ element: Element, by dy: CGFloat) {
+-        cancelPendingMinimalReveal()
+         surface.stopGlide(of: element)
+         let stopped = scrolling.index(of: element).map { scrolling.moves.remove(at: $0) }
+         release(element)

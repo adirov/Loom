@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift b/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
+index 859cf1ff..3e561576 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/DesktopStage.swift
+@@ -254,7 +254,7 @@ extension Screen: LoomViewSurface {
+     }
+     func pointerState(of element: Element) -> LoomPointerState? { painter.tilts.pose(of: element).map { LoomPointerState($0.state, spec: $0.spec) } }
+     func setPointerRoll(_ roll: Double, reference: String) {
+-        guard painter.tilts.setRoll(roll, reference: reference) else { return }
++        painter.tilts.setRoll(roll, reference: reference)
+         tiltsMoved()
+         awaitsFrame = true
+         loom_host_redraw()

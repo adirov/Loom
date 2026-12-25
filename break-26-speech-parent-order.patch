@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 5ffba181..05a1f343 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -4110,7 +4110,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+                            hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), place: { self.stableLayer($0).then(self.placement) },
+                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isOutsideAccess ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
+         for index in nodes.indices where nodes[index].screen === self && !nodes[index].frame.isEmpty && !takesAccess(CGPoint(x: nodes[index].frame.midX, y: nodes[index].frame.midY)) { nodes[index].frame = .zero }
+-        if !nested.isEmpty { Access.joinHosts(&nodes) }
+         if !nodes.contains(where: \.focused), let current {
+             for e in sequence(first: current, next: \.parent) {
+                 let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil }

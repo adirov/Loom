@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/LiveScroll.swift b/Devkit/desktop/Sources/LoomDesktop/LiveScroll.swift
+index b59d3d16..84e29274 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/LiveScroll.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/LiveScroll.swift
+@@ -11,7 +11,6 @@ extension Screen: DocumentEventHost {
+     }
+ 
+     func scrollLive(_ step: ScrollStep, on e: Element, precise: Bool) {
+-        userScrolled()
+         guard step.axis == .vertical, e.kind == .scroll, followsLiveScroll else { return apply(step, to: e) }
+         var step = step
+         if documentLiveScroll !== e {

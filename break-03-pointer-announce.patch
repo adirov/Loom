@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift b/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift
+index 16628754..84cb0a20 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/PointerTilts.swift
+@@ -110,7 +110,6 @@ final class PointerTilts {
+         let now = SIMD4(binding.state.pose, binding.state.roll)
+         guard now != binding.seen else { return }
+         binding.seen = now
+-        moved = true
+     }
+ 
+     private static func reference(_ e: Element, _ id: String?) -> Element? {

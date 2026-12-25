@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomCore/LayoutSession.swift b/Sources/LoomCore/LayoutSession.swift
+index 78dd6453..0a9908ad 100644
+--- a/Sources/LoomCore/LayoutSession.swift
++++ b/Sources/LoomCore/LayoutSession.swift
+@@ -199,7 +199,7 @@ public final class LoomLayoutSession {
+     private func update(followsLists: Bool = false) -> UpdateResult {
+         let lists = followsLists ? LoomListStamps(runtime) : nil
+         let result = flush()
+-        if lists?.differ(in: runtime) == true { listsChanged = true }
++        _ = lists
+         if visibleRowsOnly, realizeRevealedRows() { flush() }
+         return result
+     }

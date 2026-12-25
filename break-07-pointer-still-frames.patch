@@ -1,0 +1,13 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 93410c08..079ffa0e 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -751,7 +751,7 @@ final class Painter {
+         if replays, moving != nil || frame.origin != e.layerFrame.origin { replays = false }
+         let tilt = tilts.tilt(e, palette, type.generation)
+         if let tilt {
+-            if tilt.moving { again(1.0 / 60) }
++            again(1.0 / 60)
+             guard tilt.visible else { return }
+         }
+         let opacity = c.alpha

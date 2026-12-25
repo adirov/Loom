@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index 11464195..0b2d6885 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -999,7 +999,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+     }
+ 
+     public override func accessibilityHitTest(_ point: CGPoint) -> Any? {
+-        if let hostAccessibilityHitTest { return hostAccessibilityHitTest(point) { defaultAccessibilityHitTest(point) } }
+         return defaultAccessibilityHitTest(point)
+     }
+ 

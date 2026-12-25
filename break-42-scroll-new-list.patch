@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableViewScroll.swift b/Sources/LoomUI/Portable/PortableViewScroll.swift
+index b746e62b..b8f8f710 100644
+--- a/Sources/LoomUI/Portable/PortableViewScroll.swift
++++ b/Sources/LoomUI/Portable/PortableViewScroll.swift
+@@ -192,7 +192,6 @@ public extension LoomView {
+ 
+     private func show(_ element: Element, at y: CGFloat) {
+         guard element.scrollOffset.y != y else { return }
+-        if !scrolling.observers.isEmpty { watchScrolls() }
+         element.scrollOffset.y = y
+         element.sticksToBottom = y >= element.maxScrollOffset - 0.5
+         needsLayout = true

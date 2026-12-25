@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PointerState.swift b/Sources/LoomUI/Portable/PointerState.swift
+index 5784dea8..07972bfb 100644
+--- a/Sources/LoomUI/Portable/PointerState.swift
++++ b/Sources/LoomUI/Portable/PointerState.swift
+@@ -20,7 +20,7 @@ public struct LoomPointerState: Equatable, Sendable {
+ 
+     public init(_ state: LoomPointerTransformState, spec: LoomPointerTransformSpec) {
+         let pose = state.pose
+-        self = .weighted(x: pose.x, y: pose.y, hover: pose.z, roll: state.roll, pitch: state.pitchAngle(spec: spec), yaw: state.yawAngle(spec: spec))
++        self = .weighted(x: pose.x, y: pose.y, hover: 1, roll: state.roll, pitch: state.pitchAngle(spec: spec), yaw: state.yawAngle(spec: spec))
+     }
+ 
+     static func weighted(x: Double, y: Double, hover: Double, roll: Double, pitch: Double, yaw: Double) -> LoomPointerState {

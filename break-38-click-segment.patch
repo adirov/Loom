@@ -1,0 +1,12 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Screen.swift b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+index 5ffba181..c5f93f4b 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Screen.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Screen.swift
+@@ -2216,7 +2216,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     }
+ 
+     func pick(_ e: Element, _ index: Int) {
+-        hostActivation?(e)
+         if Double(index) != currentValue(e.style).rounded(.towardZero) { change(e, .int(index)) }
+         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
+     }

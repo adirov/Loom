@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index 11464195..fa06324d 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -274,7 +274,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+     public private(set) var surface: LoomViewSurface
+     public var trust: LoomTrust {
+         didSet {
+-            runtime.trust = trust
+             if trust != oldValue { needsLayout = true }
+         }
+     }

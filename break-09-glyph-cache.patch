@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/GlyphMask.swift b/Sources/LoomUI/Portable/GlyphMask.swift
+index d6f308b8..7d8ad6f8 100644
+--- a/Sources/LoomUI/Portable/GlyphMask.swift
++++ b/Sources/LoomUI/Portable/GlyphMask.swift
+@@ -30,7 +30,7 @@ public struct LoomGlyphMask: Equatable {
+         lock.lock()
+         let cached = cache[key]
+         lock.unlock()
+-        if let cached { return cached }
++        _ = cached
+         guard let made = render(text, font: font, scale: scale) else { return nil }
+         lock.lock()
+         if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }

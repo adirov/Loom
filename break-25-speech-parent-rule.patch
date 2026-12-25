@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index 11464195..5804c21e 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -989,7 +989,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+     }
+ 
+     public override func accessibilityParent() -> Any? {
+-        if let hostAccessibilityParent { return hostAccessibilityParent(defaultAccessibilityParent) }
+         return defaultAccessibilityParent()
+     }
+ 

@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/LabelSpanText.swift b/Sources/LoomUI/Portable/LabelSpanText.swift
+index 99cd1600..529f1ebb 100644
+--- a/Sources/LoomUI/Portable/LabelSpanText.swift
++++ b/Sources/LoomUI/Portable/LabelSpanText.swift
+@@ -60,7 +60,7 @@ extension LoomCoreTextBackend.Label {
+                 func piece(_ a: Int, _ b: Int) -> Span {
+                     span.replacingText(String(decoding: units[a ..< b], as: UTF16.self))
+                 }
+-                if from > 0 { result.append(piece(0, from)) }
++                
+                 var changed = piece(from, to)
+                 change(&changed)
+                 result.append(changed)

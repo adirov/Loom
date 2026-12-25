@@ -1,0 +1,14 @@
+diff --git a/Sources/LoomUI/Portable/PortableGlyphMask.swift b/Sources/LoomUI/Portable/PortableGlyphMask.swift
+index 61720400..8c581206 100644
+--- a/Sources/LoomUI/Portable/PortableGlyphMask.swift
++++ b/Sources/LoomUI/Portable/PortableGlyphMask.swift
+@@ -7,8 +7,7 @@ extension LoomGlyphMask {
+         let advance = LoomCoreTextBackend.Label(text, font: font).line.metrics.width, edge = 2
+         guard let ink = LoomTextShapers.current.mask(of: text, font: font, scale: scale, x: -advance / 2) else { return nil }
+         let width = ink.width + 2 * edge + 1, height = ink.height + 2 * edge + 1
+-        guard width <= 4096, height <= 4096 else { return nil }
+-        var bytes = [UInt8](repeating: 0, count: width * height)
++                var bytes = [UInt8](repeating: 0, count: width * height)
+         for row in 0..<ink.height {
+             let start = (row + edge) * width + edge
+             bytes.replaceSubrange(start..<start + ink.width, with: ink.bytes[row * ink.width..<(row + 1) * ink.width])

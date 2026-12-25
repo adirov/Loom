@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index 11464195..108b9fe9 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -624,7 +624,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+         onHostLayout?()
+         plugins.forEach { $0.didRender(self) }
+         onUpdate?(metrics)
+-        if surface.session.listsChanged {
++        do {
+             surface.session.listsChanged = false
+             recheckPendingMinimalReveal()
+         }

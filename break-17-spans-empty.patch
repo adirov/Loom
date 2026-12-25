@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/LabelSpanText.swift b/Sources/LoomUI/Portable/LabelSpanText.swift
+index 99cd1600..274cf4d8 100644
+--- a/Sources/LoomUI/Portable/LabelSpanText.swift
++++ b/Sources/LoomUI/Portable/LabelSpanText.swift
+@@ -7,7 +7,7 @@ extension LoomCoreTextBackend.Label {
+         public private(set) var length: Int
+ 
+         public init(_ spans: [Span] = []) {
+-            self.spans = spans.filter { !$0.text.isEmpty }
++            self.spans = spans
+             self.length = self.spans.reduce(0) { $0 + $1.text.utf16.count }
+         }
+ 

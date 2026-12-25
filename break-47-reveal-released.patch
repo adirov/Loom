@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index 11464195..238a7bda 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -493,7 +493,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+     deinit {
+         runtime.stopSources()
+         visibleRects.removeObservers()
+-        pendingReveal?.finishPlacement()
+     }
+ 
+     private func adoptSwipeHooks() { (surface.onSwipedRowChange, surface.makeSwipeIcon) = (onRevealChange, makeRevealIcon) }

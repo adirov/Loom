@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableViewHosting.swift b/Sources/LoomUI/Portable/PortableViewHosting.swift
+index b082944b..cc9d618e 100644
+--- a/Sources/LoomUI/Portable/PortableViewHosting.swift
++++ b/Sources/LoomUI/Portable/PortableViewHosting.swift
+@@ -129,7 +129,6 @@ extension LoomView: LoomPendingRevealHost {
+         defer { session.keptElements = kept }
+         return body { id in
+             guard let row = element(id: id) ?? runtime.realizeRow(withId: id) else { return nil }
+-            session.keptElements.append(row)
+             updateIfPending()
+             return element(id: id)
+         }

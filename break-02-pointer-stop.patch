@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PointerState.swift b/Sources/LoomUI/Portable/PointerState.swift
+index 5784dea8..89dab704 100644
+--- a/Sources/LoomUI/Portable/PointerState.swift
++++ b/Sources/LoomUI/Portable/PointerState.swift
+@@ -34,7 +34,7 @@ extension LoomView {
+         nextPointerObserver += 1
+         pointerObservers[key] = handler
+         return { [weak self] in
+-            self?.pointerObservers[key] = nil
++            _ = self
+         }
+     }
+ 

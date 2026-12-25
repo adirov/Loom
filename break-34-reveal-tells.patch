@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableViewHosting.swift b/Sources/LoomUI/Portable/PortableViewHosting.swift
+index b082944b..128778cf 100644
+--- a/Sources/LoomUI/Portable/PortableViewHosting.swift
++++ b/Sources/LoomUI/Portable/PortableViewHosting.swift
+@@ -142,7 +142,6 @@ extension LoomView: LoomPendingRevealHost {
+             self.scroll(scroll, toOffset: target, animated: false)
+             updateNow(preservingScrollOffsetOf: scroll)
+         }
+-        reportScrolling()
+     }
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/PortableViewScroll.swift b/Sources/LoomUI/Portable/PortableViewScroll.swift
+index b746e62b..9d52c3f6 100644
+--- a/Sources/LoomUI/Portable/PortableViewScroll.swift
++++ b/Sources/LoomUI/Portable/PortableViewScroll.swift
+@@ -123,7 +123,7 @@ public extension LoomView {
+     @discardableResult
+     func addScrollObserver(strips: Bool = false, _ observer: @escaping (Element) -> Void) -> Int {
+         if scrolling.observers.isEmpty {
+-            (scrolling.watched, scrolling.generation) = ([], -1)
++            scrolling.generation = -1
+             if committed { watchScrolls() }
+         }
+         return LoomScrollObserverRegistry.add(nextId: &scrolling.nextObserver, observers: &scrolling.observers, strips: strips, observer: observer)

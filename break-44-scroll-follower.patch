@@ -1,0 +1,12 @@
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index 11464195..d8658b95 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -761,6 +761,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+ 
+     private func followScroll() {
+         let previous = scrollFollower
++        scrollFollower.map(removeScrollObserver)
+         scrollFollower = onScroll == nil ? nil : addScrollObserver { [weak self] in self?.onScroll?($0) }
+         previous.map(removeScrollObserver)
+     }

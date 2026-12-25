@@ -1,0 +1,13 @@
+diff --git a/Sources/LoomUI/Portable/LabelSpanText.swift b/Sources/LoomUI/Portable/LabelSpanText.swift
+index 99cd1600..bb82973f 100644
+--- a/Sources/LoomUI/Portable/LabelSpanText.swift
++++ b/Sources/LoomUI/Portable/LabelSpanText.swift
+@@ -19,7 +19,7 @@ extension LoomCoreTextBackend.Label {
+             var spans: [Span] = []
+             LoomMarkdown.forEachLinkRun(text, keepUnmatchedBrackets: false) { run, target in
+                 var span = makeSpan(substitute(run), target != nil)
+-                span.linkValue = target.flatMap(linkValue)
++                _ = linkValue
+                 spans.append(span)
+             }
+             self.init(spans)
