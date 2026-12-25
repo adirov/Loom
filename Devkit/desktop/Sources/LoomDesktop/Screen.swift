@@ -219,6 +219,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var raised: [String: RaisedLayer] = [:]
     var lifted: [String: Screen] = [:]
     private var beganNumber: UInt64?
+    private var awaitsPictures = false
     var embedded: ((String) -> Screen?)? {
         didSet {
             type.measureChild = embedded == nil ? nil : { [weak self] in self?.measureChild($0, offered: $1) }
@@ -785,7 +786,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
-        nested.values.forEach { $0.painter.finishRaised() }
+        for child in nested.values {
+            child.painter.finishRaised()
+            if child.awaitsPictures { child.finishPictures() }
+        }
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
@@ -898,6 +902,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func finishPictures() {
+        awaitsPictures = painter.awaitsParts
+        guard !awaitsPictures else { return }
         #if !os(Android)
         let wasDrawing = drawing
         drawing = true

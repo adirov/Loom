@@ -1572,6 +1572,23 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    func testASceneGoesOnInAHostAndOverHostedViews() throws {
+        for look in ["", ".aboveNatives()"] {
+            let (view, _, part) = try presented(inside: """
+            Scene3D(camera: .ortho(size: 12, position: [0, 10, 0]), shadows: false, fields: [.wind(vector: [2, 0, 1])], gust: 1, cloudShadows: true) {
+                Mesh(.plane).size([16, 1, 16])
+            }.frame(width: 10, height: 10)\(look)
+            """)
+            let scenes = try XCTUnwrap((view.surface as? Screen)?.scenes)
+            func goesOn(_ place: String) {
+                XCTAssertTrue(scenes.isRunning, look + place)
+                XCTAssertEqual(scenes.images, 1, look + place)
+            }
+            goesOn("document")
+            try forEachPlace(of: part, in: view, goesOn)
+        }
+    }
+
     func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {
         let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview)
         for order in [LoomHostView.Order.above, .below] {

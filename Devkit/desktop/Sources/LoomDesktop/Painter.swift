@@ -379,6 +379,8 @@ final class Painter {
         if !awaitsRaised, flights == nil { animations.end() }
     }
 
+    var awaitsParts: Bool { awaitsRaised || !lifted.isEmpty }
+
     func finishLifted() {
         guard !lifted.isEmpty else { return }
         lifted = []
