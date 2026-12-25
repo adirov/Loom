@@ -869,6 +869,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func beginAhead(of window: Screen, at time: Double) {
         guard !isDrawn(with: window), beganNumber != window.frameNumber else { return }
         beganNumber = window.frameNumber
+        stepSlides(at: time)
+        _ = startSlides(at: time)
+        if !slides.isEmpty { painter.asksFrame(1.0 / 60) }
         painter.beginAhead(in: hostingView?.bounds.size ?? size, at: time)
     }
 

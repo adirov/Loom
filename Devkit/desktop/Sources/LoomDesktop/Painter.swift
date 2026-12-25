@@ -294,7 +294,7 @@ final class Painter {
         (wake, paced) = (nil, nil)
         followPresented()
         (showsGuarded, isGuarded) = (false, false)
-        strips.removeAll(keepingCapacity: true)
+        if !beganAhead { strips.removeAll(keepingCapacity: true) }
         presses.removeSettled(at: time)
         fades.update(pressed: pressLook, at: time)
         ripples.removeSettled(at: time)

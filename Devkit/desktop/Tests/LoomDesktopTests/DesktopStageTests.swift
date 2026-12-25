@@ -1589,6 +1589,27 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    func testAStripInAHostSlidesToItsRevealedChild() throws {
+        let strip = """
+        ScrollView(.horizontal, reveal: "tab-\\(tab)", justify: .center) {
+            HStack(spacing: 0) { for i in range(20) key i { Rect().frame(width: 20, height: 10).id("tab-\\(i)") } }
+        }.id("strip").frame(width: 40, height: 10)
+        """
+        let (view, _, part) = try presented(states: "state tab = 0", inside: strip), element = try XCTUnwrap(view.element(id: "strip"))
+        var tab = 0
+        try forEachPlace(of: part, in: view) { place in
+            tab = 6 - tab
+            view.runtime.set("tab", .int(tab))
+            view.updateNow()
+            draw()
+            draw(after: 0.1)
+            XCTAssertGreaterThan(element.scrollOffset.x, 1, place)
+            XCTAssertLessThan(element.scrollOffset.x, 109, place)
+            draw(after: 1)
+            XCTAssertEqual(element.scrollOffset.x, tab == 0 ? 0 : 110, accuracy: 0.001, place)
+        }
+    }
+
     func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {
         let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview)
         for order in [LoomHostView.Order.above, .below] {
