@@ -24,11 +24,12 @@ struct SceneView3D {
 
 final class SceneRaster3D {
     private static let pixelsPerLane = 32_768
+    private static let shadedBands = 12, shadedPixels = 262_144
     static let maxLanes = 6
     static let maxSide = 16_384
 
     private let vignette = SceneVignette3D.Gains()
-    private var frame = RasterFrame3D()
+    private(set) var frame = RasterFrame3D()
     private var lanes: [RasterLane3D] = []
     private(set) var materials = RasterMaterials3D()
     private(set) var pixels: [UInt8] = []
@@ -40,6 +41,9 @@ final class SceneRaster3D {
     private(set) var asciiSets: [F4] = []
     private(set) var asciiTints: [F4] = []
 
+    var materialRunner: ((LoomShaderProgram) -> SceneMaterialRunner3D?)? {
+        didSet { materials.points.provider = materialRunner }
+    }
     var glyphProvider: SceneDriver3D.GlyphProvider? {
         didSet {
             frame.cards = nil
@@ -82,6 +86,7 @@ final class SceneRaster3D {
 
     func release() {
         (frame, lanes, pixels, materials) = (RasterFrame3D(), [], [], RasterMaterials3D())
+        materials.points.provider = materialRunner
         animatesClouds = false
         (untouched, rest) = ([], nil)
         vignette.clear()
@@ -227,24 +232,34 @@ final class SceneRaster3D {
     }
 
     func finish(_ drawn: Range<Int>? = nil) {
-        let drawn = drawn ?? 0..<frame.bands.count, bands = drawn.count, cores = ProcessInfo.processInfo.activeProcessorCount
-        let work = frame.materials.reduce(0) { $0 + $1.work(detail: $1.detail) } / RasterMaterials3D.laneWork
-        let count = max(1, min(bands, cores, Self.maxLanes, max(frame.width * frame.height / Self.pixelsPerLane, Int(min(work, Double(Self.maxLanes)).rounded(.up)))))
+        let drawn = drawn ?? 0..<frame.bands.count
+        materials.points.begin()
+        guard !frame.materials.isEmpty else { return draw(drawn) }
+        let group = max(Self.shadedBands, Self.shadedPixels / (frame.width * RasterLane3D.bandHeight))
+        for from in stride(from: drawn.lowerBound, to: drawn.upperBound, by: group) { draw(from..<min(from + group, drawn.upperBound)) }
+    }
+
+    private func draw(_ drawn: Range<Int>) {
+        let bands = drawn.count, most = min(ProcessInfo.processInfo.activeProcessorCount, Self.maxLanes)
+        let count = max(1, min(bands, most, frame.width * frame.height / Self.pixelsPerLane))
         while lanes.count < count { lanes.append(RasterLane3D()) }
         if lanes.count > count { lanes.removeLast(lanes.count - count) }
-        let ascii = frame.asciiSets != nil
+        let ascii = frame.asciiSets != nil, lanes = lanes, points = materials.points
         for (i, lane) in lanes.enumerated() { lane.resize(width: frame.width, bands: (bands - i + count - 1) / count, ascii: ascii) }
-        let frames = frame.materials.isEmpty ? Array(repeating: frame, count: count) : materials.lanes(count, width: frame.width, isCoarse: frame.materials.contains { $0.step > 1 }).prefix(count).map { shading in
-            var frame = frame
-            frame.shading = shading
-            return frame
+        func each(_ run: (Int) -> Void) {
+            if count == 1 { run(0) } else { DispatchQueue.concurrentPerform(iterations: count, execute: run) }
         }
-        if count == 1 {
-            lanes[0].draw(frames[0], bands: stride(from: drawn.lowerBound, to: drawn.upperBound, by: 1))
-        } else {
-            let lanes = lanes
-            DispatchQueue.concurrentPerform(iterations: count) { lanes[$0].draw(frames[$0], bands: stride(from: drawn.lowerBound + $0, to: drawn.upperBound, by: count)) }
+        func own(_ lane: Int) -> StrideTo<Int> { stride(from: drawn.lowerBound + lane, to: drawn.upperBound, by: count) }
+        var frames = Array(repeating: frame, count: count)
+        if !frame.materials.isEmpty {
+            let shading = points.lanes(count)
+            for i in 0..<count { frames[i].shading = shading[i] }
+            let found = RasterParts3D(count), seen = frames
+            each { found.put(lanes[$0].collect(seen[$0], bands: own($0), into: shading[$0]), $0) }
+            points.shade(frame, found.parts.flatMap { $0 }, lanes: most)
         }
+        let drawnFrames = frames
+        each { lanes[$0].draw(drawnFrames[$0], bands: own($0)) }
         let size = frame.width * frame.height, block = frame.width * RasterLane3D.bandHeight
         if pixels.count != size * 4 { pixels = Array(repeating: 0, count: size * 4) }
         if ascii {
@@ -395,15 +410,15 @@ extension RasterFrame3D {
                   let mesh = node.deformedMesh ?? node.mesh, mesh.triangles <= view.triangles - drawnTriangles, let data = mesh.rasterData {
             drawnTriangles += mesh.triangles
             if !view.ascii, node.material == SceneMaterialShader.kind, let shader = node.materialShader, let slot = materials.slot(shader.name, in: scene) {
-                addShaded(data, node, shader, slot, materials.machines[slot], view, scene)
+                addShaded(data, node, shader, slot, materials, view, scene)
             } else {
                 add(data, node, view)
             }
         }
     }
 
-    private mutating func addShaded(_ data: MeshData, _ node: Node3D, _ shader: SceneMaterialShader, _ slot: Int, _ machine: LoomShaderMachine, _ view: SceneView3D, _ scene: Scene3DModel) {
-        let instance = node.instance, base = vertices.count, whole = view.viewProj * instance, tint = Self.unpacked(node.color), turn = Self.normals(instance)
+    private mutating func addShaded(_ data: MeshData, _ node: Node3D, _ shader: SceneMaterialShader, _ slot: Int, _ programs: RasterMaterials3D, _ view: SceneView3D, _ scene: Scene3DModel) {
+        let machine = programs.machines[slot], instance = node.instance, base = vertices.count, whole = view.viewProj * instance, tint = Self.unpacked(node.color), turn = Self.normals(instance)
         let (c0, c1, c2, c3) = whole.columns, (m0, m1, m2, m3) = instance.columns
         for v in data.vertices {
             let clip: F4 = c0 * v.x + c1 * v.y + c2 * v.z + c3
@@ -423,34 +438,38 @@ extension RasterFrame3D {
         (plain.casts, plain.receives) = (node.castShadow, node.receiveShadow)
         (surface.kind, surface.casts, surface.receives, surface.shader) = (RasterSurface3D.unlit, node.castShadow, false, materials.count)
         add(data.indices[...], base: base, surface)
-        let (blocks, shared) = blocks(start..<triangles.count, flat: RasterMaterials3D.isFlat(machine))
+        let (blocks, shared) = blocks(start..<triangles.count, flat: RasterMaterials3D.isFlat(machine), joins: machine.readsNeighbors, flatRuns: programs.speed(slot))
         materials.append(RasterMaterial3D(node: ObjectIdentifier(node), slot: slot, arguments: RasterMaterials3D.arguments(shader.args),
                                           inputs: node.materialInputs as? RasterMaterialInputs3D, model: model, eye: view.eye,
                                           localEye: back.0 * offset.x + back.1 * offset.y + back.2 * offset.z, light: F4(-view.lighting.direction, view.shadows.active(view.lighting, linear: view.linear) ? 1 : 0),
                                           viewport: half * 2, time: Float(time.truncatingRemainder(dividingBy: 3600)), scale: scene.scale,
-                                          cost: machine.cost + RasterMaterials3D.perRun, plain: plain, triangles: start..<triangles.count, vertices: base..<vertices.count,
+                                          cost: programs.cost(slot) / programs.speed(slot), plain: plain, joins: machine.readsNeighbors, triangles: start..<triangles.count, vertices: base..<vertices.count,
                                           blocks: blocks, shared: shared))
     }
 
-    private func blocks(_ range: Range<Int>, flat: Bool) -> (count: SIMD8<Double>, shared: Int) {
+    private func blocks(_ range: Range<Int>, flat: Bool, joins: Bool, flatRuns: Double) -> (count: SIMD8<Double>, shared: Int) {
         var sum = SIMD8<Double>.zero, flats = 0.0, shared = 8, low = SIMD2(repeating: Int32.max), high = SIMD2(repeating: Int32.min)
         for t in triangles[range] {
             if flat, isFlat(t) {
-                flats += 1
+                flats += flatRuns
                 continue
             }
             (low, high) = (pointwiseMin(low, SIMD2(t.minX, t.minY)), pointwiseMax(high, SIMD2(t.maxX, t.maxY)))
             let a = vertices[Int(t.a)].screen, b = vertices[Int(t.b)].screen, c = vertices[Int(t.c)].screen
             let right = SIMD2<Double>(Double(b.x - a.x), Double(b.y - a.y)), left = SIMD2<Double>(Double(c.x - a.x), Double(c.y - a.y))
             let area: Double = abs(right.x * left.y - right.y * left.x) / 2
-            for i in 0..<5 {
+            for i in 0..<(joins ? 6 : 5) {
                 let columns = Double(t.maxX >> i - t.minX >> i + 1), rows = Double(t.maxY >> i - t.minY >> i + 1)
                 sum[i] += min(columns * rows, area / Double(1 << (2 * i)) + 2 * (columns + rows))
             }
         }
+        if joins {
+            for i in 0..<5 { sum[i] = 4 * sum[i + 1] + (i > 0 ? sum[i] : 0) }
+            sum[5] = 0
+        }
         for i in 1..<5 where low.x <= high.x {
             let columns: Int32 = (high.x >> i) - (low.x >> i) + 1, rows: Int32 = (high.y >> i) - (low.y >> i) + 1
-            let all = Double(columns) * Double(rows)
+            let all = Double(columns) * Double(rows) * (joins ? 4 : 1)
             guard shared < i || sum[i] > 2 * all else { continue }
             sum[i] = min(sum[i], all)
             shared = min(shared, i)
@@ -482,7 +501,7 @@ extension RasterFrame3D {
         for material in materials where !material.triangles.isEmpty {
             let machine = shaders.machines[material.slot]
             if material.isPlain {
-                let surface = Int(triangles[material.triangles.lowerBound].surface), work = material.cost * Double(material.vertices.count)
+                let surface = Int(triangles[material.triangles.lowerBound].surface), work = shaders.cost(material.slot) * Double(material.vertices.count)
                 if work <= left {
                     left -= work
                     material.bind(machine)

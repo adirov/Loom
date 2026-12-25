@@ -263,6 +263,21 @@ bool loom_program_blur(float across, float down, LoomTextureNumbers pass, uint32
 static inline bool loom_program_soften(float across, float down, const float *_Nonnull pass, size_t count, uint32_t columns, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_program_blur(across, down, (LoomTextureNumbers){pass, count}, columns, (LoomTextureBytes){before, before_length}, before_columns, (LoomMaskBuffer){data, length});
 }
+typedef struct { float *_Nonnull data; size_t length; } LoomNumberBuffer;
+uint32_t loom_surface_open(LoomProgramWords words);
+static inline uint32_t loom_surface_load(const uint32_t *_Nonnull words, size_t count) {
+    return loom_surface_open((LoomProgramWords){words, count});
+}
+void loom_surface_close(uint32_t surface);
+void loom_surface_clear(uint32_t surface);
+bool loom_surface_level(uint32_t surface, uint32_t slot, uint32_t wrap, bool linear, uint32_t columns, uint32_t rows, LoomTextureBytes rgba, LoomTextureNumbers numbers);
+static inline bool loom_surface_show(uint32_t surface, uint32_t slot, uint32_t wrap, bool linear, uint32_t columns, uint32_t rows, const void *_Nonnull rgba, size_t length, const float *_Nonnull numbers, size_t count) {
+    return loom_surface_level(surface, slot, wrap, linear, columns, rows, (LoomTextureBytes){(const uint8_t *)rgba, length}, (LoomTextureNumbers){numbers, count});
+}
+bool loom_surface_colors(uint32_t surface, LoomTextureNumbers settings, LoomTextureNumbers values, LoomNumberBuffer rgb);
+static inline bool loom_surface_paint(uint32_t surface, const float *_Nonnull settings, size_t settings_count, const float *_Nonnull values, size_t values_count, float *_Nonnull rgb, size_t count) {
+    return count > 0 && loom_surface_colors(surface, (LoomTextureNumbers){settings, settings_count}, (LoomTextureNumbers){values, values_count}, (LoomNumberBuffer){rgb, count});
+}
 uint32_t loom_texture_open(uint32_t columns, uint32_t rows, LoomTextureBytes bgra, LoomTextureNumbers numbers, bool is_reduced);
 static inline uint32_t loom_texture_load(uint32_t columns, uint32_t rows, const uint8_t *_Nonnull bgra, size_t length, const float *_Nonnull numbers, size_t count, bool is_reduced) {
     return loom_texture_open(columns, rows, (LoomTextureBytes){bgra, length}, (LoomTextureNumbers){numbers, count}, is_reduced);

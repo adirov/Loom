@@ -20,6 +20,13 @@ public final class SceneDriver3D {
     let raster = SceneRaster3D()
     private(set) var panels: PanelPictures3D?
     private var asciiPass: AsciiPass3D?
+    public var materialRunner: ((LoomShaderProgram) -> SceneMaterialRunner3D?)? {
+        get { raster.materialRunner }
+        set {
+            raster.materialRunner = newValue
+            needsDraw = true
+        }
+    }
     public var glyphProvider: GlyphProvider? {
         get { raster.glyphProvider }
         set {

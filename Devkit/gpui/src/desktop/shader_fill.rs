@@ -8,7 +8,7 @@ use super::{
     text::finite,
 };
 use safer_ffi::prelude::*;
-use std::{array::from_fn, cell::RefCell, collections::HashMap, rc::Rc};
+use std::{array::from_fn, cell::RefCell, collections::{BTreeMap, HashMap}, rc::Rc, sync::{Arc, Mutex, MutexGuard, PoisonError}};
 
 const MAX_PROGRAMS: usize = 256;
 const MAX_WORK: u64 = 40_000_000;
@@ -24,6 +24,18 @@ struct Store {
 
 thread_local! {
     static STORE: RefCell<Store> = RefCell::default();
+}
+
+#[derive(Clone)]
+struct Surface {
+    program: Arc<Program>,
+    inputs: shader_texture::Inputs,
+}
+
+static SURFACES: Mutex<BTreeMap<u32, Surface>> = Mutex::new(BTreeMap::new());
+
+fn surfaces() -> MutexGuard<'static, BTreeMap<u32, Surface>> {
+    SURFACES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn program(id: u32) -> Option<Rc<Program>> {
@@ -60,7 +72,7 @@ pub fn loom_program_open(words: c_slice::Ref<'_, u32>) -> u32 {
         if s.programs.len() >= MAX_PROGRAMS {
             return 0;
         }
-        let Some(program) = Program::new(&words) else { return 0 };
+        let Some(program) = Program::new(&words).filter(|program| !program.is_surface) else { return 0 };
         s.last = s.last.checked_add(1).unwrap_or(1);
         s.programs.insert(s.last, Rc::new(program));
         s.last
@@ -70,6 +82,38 @@ pub fn loom_program_open(words: c_slice::Ref<'_, u32>) -> u32 {
 #[ffi_export]
 pub fn loom_program_close(program: u32) {
     STORE.with_borrow_mut(|s| s.programs.remove(&program));
+}
+
+#[ffi_export]
+pub fn loom_surface_open(words: c_slice::Ref<'_, u32>) -> u32 {
+    let mut surfaces = surfaces();
+    let Some(id) = (1..=MAX_PROGRAMS as u32).find(|id| !surfaces.contains_key(id)) else { return 0 };
+    let Some(program) = Program::new(&words).filter(|program| program.is_surface && program.cost <= MAX_WORK) else { return 0 };
+    surfaces.insert(id, Surface { program: Arc::new(program), inputs: Default::default() });
+    id
+}
+
+#[ffi_export]
+pub fn loom_surface_close(surface: u32) {
+    surfaces().remove(&surface);
+}
+
+#[ffi_export]
+pub fn loom_surface_clear(surface: u32) {
+    if let Some(surface) = surfaces().get_mut(&surface) {
+        surface.inputs = Default::default();
+    }
+}
+
+#[ffi_export]
+pub fn loom_surface_level(surface: u32, slot: u32, wrap: u32, linear: bool, columns: u32, rows: u32, rgba: c_slice::Ref<'_, u8>, numbers: c_slice::Ref<'_, f32>) -> bool {
+    surfaces().get_mut(&surface).and_then(|surface| surface.inputs.get_mut(slot as usize)).is_some_and(|held| shader_texture::Texture::add(held, wrap, linear, [columns as usize, rows as usize], &rgba, &numbers))
+}
+
+#[ffi_export]
+pub fn loom_surface_colors(surface: u32, settings: c_slice::Ref<'_, f32>, values: c_slice::Ref<'_, f32>, mut rgb: c_slice::Mut<'_, f32>) -> bool {
+    let held = surfaces().get(&surface).cloned();
+    held.is_some_and(|held| held.program.surface(&held.inputs, &settings, &values, &mut rgb))
 }
 
 #[ffi_export]

@@ -20,6 +20,7 @@ struct RasterMaterial3D {
     let scale: Float
     let cost: Double
     let plain: RasterSurface3D
+    var joins = false
     var triangles = 0..<0
     var vertices = 0..<0
     var blocks = SIMD8<Double>.zero
@@ -65,253 +66,30 @@ struct RasterMaterial3D {
         machine.set(.surfaceLocalView, RasterLight3D.unit(F4(localEye - local, 0)))
         return machine.run()
     }
-
-    func colors(_ machine: LoomShaderMachine, world: RasterQuad3D, normal: RasterQuad3D, base: (F4, F4, F4, F4), screen: (F4, F4),
-                local: RasterQuad3D, localNormal: RasterQuad3D, _ points: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
-        func set(_ input: LoomShaderInput, _ v: RasterQuad3D) { machine.set(input, lanes: v.x, v.y, v.z) }
-        set(.surfaceWorld, world)
-        set(.surfaceNormal, normal.unit)
-        machine.set(.surfaceColor, lanes: base.0, base.1, base.2, base.3)
-        set(.surfaceView, (RasterQuad3D(F4(eye, 0)) - world).unit)
-        machine.set(.surfaceScreen, lanes: screen.0, screen.1)
-        set(.surfaceLocal, local)
-        set(.surfaceLocalNormal, localNormal.unit)
-        set(.surfaceLocalView, (RasterQuad3D(F4(localEye, 0)) - local).unit)
-        let color = machine.run(points)
-        return RasterQuad3D(color.x, color.y, color.z)
-    }
-}
-
-struct RasterBlocks3D {
-    private struct Block {
-        var stamp = 0
-        var owner: UInt32 = 0
-        var color = F4.zero
-    }
-
-    private var table: [Block] = []
-    private var rest: [UInt64: F4] = [:]
-    private var columns = 0
-    private var stamp = 0
-    private var band = -1
-    var clashed = false
-
-    var bytes: Int { table.capacity * MemoryLayout<Block>.stride + rest.capacity * (MemoryLayout<UInt64>.stride + MemoryLayout<F4>.stride) }
-
-    mutating func begin(width: Int, isCoarse: Bool) {
-        band = -1
-        columns = width / 2 + 1
-        let count = isCoarse ? columns * RasterLane3D.bandHeight / 2 : 0
-        if table.count != count { table = Array(repeating: Block(), count: count) }
-    }
-
-    mutating func enter(_ band: Int) {
-        guard band != self.band else { return }
-        (self.band, stamp, clashed) = (band, stamp + 1, false)
-        if !rest.isEmpty { rest.removeAll(keepingCapacity: true) }
-    }
-
-    private static func key(_ owner: UInt32, _ column: Int, _ line: Int) -> UInt64 { UInt64(owner) << 32 | UInt64(column) << 8 | UInt64(line) }
-
-    func color(_ owner: UInt32, column: Int, line: Int) -> F4? {
-        let block = table[line * columns + column]
-        if block.stamp == stamp, block.owner == owner { return block.color }
-        return rest.isEmpty ? nil : rest[Self.key(owner, column, line)]
-    }
-
-    mutating func keep(_ color: F4, _ owner: UInt32, column: Int, line: Int) {
-        let at = line * columns + column, old = table[at]
-        if old.stamp == stamp { rest[Self.key(old.owner, column, line)] = old.color }
-        table[at] = Block(stamp: stamp, owner: owner, color: color)
-    }
-
-    func pixel(_ owner: UInt32, column: Int, line: Int) -> F4? { rest[Self.key(owner, column, line)] }
-
-    mutating func keepPixel(_ color: F4, _ owner: UInt32, column: Int, line: Int) { rest[Self.key(owner, column, line)] = color }
-}
-
-final class RasterMaterialLane3D {
-    private struct Point {
-        var world = F3.zero, normal = F3.zero, local = F3.zero, localNormal = F3.zero
-        var base = F4.zero
-        var screen = SIMD2<Float>.zero
-    }
-
-    private let programs: [LoomShaderProgram]
-    private var machines: [LoomShaderMachine?]
-    private var bound: [Int]
-    private var blocks = RasterBlocks3D()
-    private var ids: [SIMD4<UInt32>] = []
-    private var top = 0
-    private var last = (triangle: UInt32.max, owner: UInt32.max)
-    private(set) var runs = 0
-
-    var bytes: Int { machines.reduce(0) { $0 + ($1?.bytes ?? 0) } + blocks.bytes }
-
-    init(_ programs: [LoomShaderProgram]) {
-        self.programs = programs
-        machines = Array(repeating: nil, count: programs.count)
-        bound = Array(repeating: -1, count: programs.count)
-    }
-
-    func begin(width: Int, isCoarse: Bool) {
-        for i in bound.indices { bound[i] = -1 }
-        blocks.begin(width: width, isCoarse: isCoarse)
-        (runs, last) = (0, (.max, .max))
-    }
-
-    func dropInputs() {
-        for case let machine? in machines { RasterMaterial3D.reset(machine) }
-    }
-
-    func hold(_ ids: [SIMD4<UInt32>], top: Int) { (self.ids, self.top) = (ids, top) }
-
-    private func machine(_ index: Int, _ material: RasterMaterial3D) -> LoomShaderMachine? {
-        let slot = material.slot
-        if machines[slot] == nil { machines[slot] = try? LoomShaderMachine(programs[slot]) }
-        guard let machine = machines[slot] else { return nil }
-        if bound[slot] != index {
-            bound[slot] = index
-            material.bind(machine)
-        }
-        return machine
-    }
-
-    func colors(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int, _ shares: RasterQuad3D, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>, clashes: Bool) -> RasterQuad3D {
-        var held = RasterBlocks3D()
-        swap(&held, &blocks)
-        defer { swap(&held, &blocks) }
-        held.enter(y / RasterLane3D.bandHeight)
-        let step = frame.materials[index].step
-        if step > 1 { return coarse(frame, triangle, index, step, x: x, y: y, seen, &held) }
-        if clashes { held.clashed = true }
-        guard held.clashed else { return shaded(frame, triangle, index, shares, x: x, y: y, seen) }
-        let line = y % RasterLane3D.bandHeight
-        var colors = RasterQuad3D(F4.zero), points = seen
-        for i in 0..<4 where seen[i] {
-            guard let color = held.pixel(triangle, column: x + i, line: line) else { continue }
-            (colors.x[i], colors.y[i], colors.z[i], points[i]) = (color.x, color.y, color.z, false)
-        }
-        guard any(points) else { return colors }
-        let made = shaded(frame, triangle, index, shares, x: x, y: y, points)
-        for i in 0..<4 where points[i] {
-            (colors.x[i], colors.y[i], colors.z[i]) = (made.x[i], made.y[i], made.z[i])
-            if clashes { held.keepPixel(F4(made[i], 0), triangle, column: x + i, line: line) }
-        }
-        return colors
-    }
-
-    private func coarse(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int, _ step: Int, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>,
-                        _ held: inout RasterBlocks3D) -> RasterQuad3D {
-        if last.triangle != triangle { last = (triangle, owner(frame, triangle, index)) }
-        let owner = last.owner, line = (y - top) / step
-        var colors = RasterQuad3D(F4.zero)
-        for i in 0..<4 where seen[i] {
-            let column = (x + i) / step
-            var color = held.color(owner, column: column, line: line)
-            if color == nil {
-                var points = (Point(), Point(), Point(), Point()), columns = SIMD4(repeating: column), count = 1
-                points.0 = middle(frame, owner, index, column, line, step) ?? point(frame, triangle, x: x + i, y: y)
-                for next in column + 1..<column + 4 where next * step < frame.width && held.color(owner, column: next, line: line) == nil {
-                    guard let made = middle(frame, owner, index, next, line, step) else { continue }
-                    if count == 1 { points.1 = made } else if count == 2 { points.2 = made } else { points.3 = made }
-                    columns[count] = next
-                    count += 1
-                }
-                let made = shaded(points, count, frame.materials[index], index)
-                for k in 0..<count { held.keep(F4(made[k], 0), owner, column: columns[k], line: line) }
-                color = F4(made[0], 0)
-            }
-            if let color { (colors.x[i], colors.y[i], colors.z[i]) = (color.x, color.y, color.z) }
-        }
-        return colors
-    }
-
-    private func owner(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int) -> UInt32 {
-        let material = frame.materials[index]
-        if material.step.trailingZeroBitCount >= material.shared { return .max - UInt32(index) }
-        guard triangle > 0 else { return triangle }
-        let a = frame.triangles[Int(triangle)], b = frame.triangles[Int(triangle) - 1]
-        guard a.surface == b.surface else { return triangle }
-        func meets(_ corner: Int32) -> Int { corner == b.a || corner == b.b || corner == b.c ? 1 : 0 }
-        guard meets(a.a) + meets(a.b) + meets(a.c) == 2 else { return triangle }
-        let normal = frame.vertices[Int(a.a)].normal
-        func agrees(_ corner: Int32) -> Bool { frame.vertices[Int(corner)].normal == normal }
-        return agrees(a.b) && agrees(a.c) && agrees(b.a) && agrees(b.b) && agrees(b.c) ? triangle - 1 : triangle
-    }
-
-    private func middle(_ frame: RasterFrame3D, _ owner: UInt32, _ index: Int, _ column: Int, _ line: Int, _ step: Int) -> Point? {
-        let half = step / 2, x: Int = min(column * step + half, frame.width - 1), y: Int = min(line * step + half, frame.height - 1 - top)
-        let found = ids[y * frame.width + x]
-        for i in 0..<4 where found[i] > 0 && (i == 0 || found[i] != found[i - 1]) {
-            let triangle = found[i] - 1
-            if frame.surfaces[Int(frame.triangles[Int(triangle)].surface)].shader == index, self.owner(frame, triangle, index) == owner {
-                return point(frame, triangle, x: x, y: y + top)
-            }
-        }
-        return nil
-    }
-
-    private func point(_ frame: RasterFrame3D, _ triangle: UInt32, x: Int, y: Int) -> Point {
-        let t = frame.triangles[Int(triangle)], weight = t.weight + t.weightX * Float(x - Int(t.minX)) + t.weightY * Float(y - Int(t.minY)), sum = weight.sum()
-        let s = sum > 0 ? weight / sum : F3(repeating: 1 / 3)
-        let a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
-        let p = frame.locals[a.glyph], q = frame.locals[b.glyph], r = frame.locals[c.glyph]
-        func mixed(_ a: F3, _ b: F3, _ c: F3) -> F3 { a + (b - a) * s.y + (c - a) * s.z }
-        return Point(world: mixed(a.world, b.world, c.world), normal: mixed(a.normal, b.normal, c.normal), local: mixed(p.point, q.point, r.point),
-                     localNormal: mixed(p.normal, q.normal, r.normal), base: a.color + (b.color - a.color) * s.y + (c.color - a.color) * s.z,
-                     screen: SIMD2(Float(x) + 0.5, Float(y) + 0.5) / SIMD2(Float(frame.width), Float(frame.height)))
-    }
-
-    private func shaded(_ points: (Point, Point, Point, Point), _ count: Int, _ material: RasterMaterial3D, _ index: Int) -> RasterQuad3D {
-        guard let machine = machine(index, material) else { return RasterQuad3D(F4.zero) }
-        runs += count
-        let (a, b, c, d) = points
-        if count == 1 {
-            return RasterQuad3D(material.color(machine, world: a.world, normal: a.normal, base: a.base, screen: a.screen, local: a.local, localNormal: a.localNormal))
-        }
-        func quad(_ a: F3, _ b: F3, _ c: F3, _ d: F3) -> RasterQuad3D { RasterQuad3D(F4(a.x, b.x, c.x, d.x), F4(a.y, b.y, c.y, d.y), F4(a.z, b.z, c.z, d.z)) }
-        return material.colors(machine, world: quad(a.world, b.world, c.world, d.world), normal: quad(a.normal, b.normal, c.normal, d.normal),
-                               base: (F4(a.base.x, b.base.x, c.base.x, d.base.x), F4(a.base.y, b.base.y, c.base.y, d.base.y),
-                                      F4(a.base.z, b.base.z, c.base.z, d.base.z), F4(a.base.w, b.base.w, c.base.w, d.base.w)),
-                               screen: (F4(a.screen.x, b.screen.x, c.screen.x, d.screen.x), F4(a.screen.y, b.screen.y, c.screen.y, d.screen.y)),
-                               local: quad(a.local, b.local, c.local, d.local), localNormal: quad(a.localNormal, b.localNormal, c.localNormal, d.localNormal),
-                               SIMD4(0, 1, 2, 3) .< Int32(count))
-    }
-
-    private func shaded(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int, _ shares: RasterQuad3D, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
-        let material = frame.materials[index]
-        guard let machine = machine(index, material) else { return RasterQuad3D(F4.zero) }
-        let t = frame.triangles[Int(triangle)], a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
-        let p = frame.locals[a.glyph], q = frame.locals[b.glyph], r = frame.locals[c.glyph]
-        for i in 0..<4 where seen[i] { runs += 1 }
-        func part(_ a: Float, _ b: Float, _ c: Float) -> F4 { F4(repeating: a) + shares.y * (b - a) + shares.z * (c - a) }
-        func mixed(_ a: F3, _ b: F3, _ c: F3) -> RasterQuad3D { RasterQuad3D(part(a.x, b.x, c.x), part(a.y, b.y, c.y), part(a.z, b.z, c.z)) }
-        return material.colors(machine, world: mixed(a.world, b.world, c.world), normal: mixed(a.normal, b.normal, c.normal),
-                               base: (part(a.color.x, b.color.x, c.color.x), part(a.color.y, b.color.y, c.color.y),
-                                      part(a.color.z, b.color.z, c.color.z), part(a.color.w, b.color.w, c.color.w)),
-                               screen: ((SIMD4(0, 1, 2, 3) + Float(x) + 0.5) / material.viewport.x, F4(repeating: (Float(y) + 0.5) / material.viewport.y)),
-                               local: mixed(p.point, q.point, r.point), localNormal: mixed(p.normal, q.normal, r.normal), seen)
-    }
 }
 
 final class RasterMaterials3D {
-    static let laneWork = 2.5e7
-    static let work = laneWork * 4
+    static let laneWork = 2e6
+    static let work = 1e8
+    static let hostSpeed = 16.0
     static let stillWork = work * 60
     static let perRun = 30.0
     static let margin = 0.75
 
     private var slots: [String: Int?] = [:]
-    private var programs: [LoomShaderProgram] = []
-    private var lanes: [RasterMaterialLane3D] = []
+    private(set) var programs: [LoomShaderProgram] = []
+    let points = RasterMaterialPoints3D()
     private(set) var machines: [LoomShaderMachine] = []
     private var steps: [ObjectIdentifier: Int] = [:]
     private var plain: Set<ObjectIdentifier> = []
     private var share = work
 
-    var bytes: Int { machines.reduce(0) { $0 + $1.bytes } + lanes.reduce(0) { $0 + $1.bytes } }
-    var runs: Int { lanes.reduce(0) { $0 + $1.runs } }
+    var bytes: Int { machines.reduce(0) { $0 + $1.bytes } + points.bytes }
+    var runs: Int { points.runs }
+
+    func cost(_ slot: Int) -> Double { machines[slot].cost + Self.perRun }
+
+    func speed(_ slot: Int) -> Double { points.isHosted(slot) ? Self.hostSpeed : 1 }
 
     func machine(_ name: String, kind: LoomShaderKind, in scene: Scene3DModel) -> LoomShaderMachine? {
         slot(name, kind: kind, in: scene).map { machines[$0] }
@@ -326,13 +104,13 @@ final class RasterMaterials3D {
         slots[name] = programs.count
         programs.append(program)
         machines.append(machine)
-        lanes = []
+        points.add(program)
         return programs.count - 1
     }
 
     func dropInputs() {
         machines.forEach(RasterMaterial3D.reset)
-        lanes.forEach { $0.dropInputs() }
+        points.dropInputs()
     }
 
     func settle(_ materials: inout [RasterMaterial3D]) {
@@ -381,12 +159,6 @@ final class RasterMaterials3D {
 
     static func isFlat(_ machine: LoomShaderMachine) -> Bool {
         ![LoomShaderInput.surfaceWorld, .surfaceView, .surfaceScreen, .surfaceLocal, .surfaceLocalView].contains { machine.uses($0) }
-    }
-
-    func lanes(_ count: Int, width: Int, isCoarse: Bool) -> [RasterMaterialLane3D] {
-        while lanes.count < count { lanes.append(RasterMaterialLane3D(programs)) }
-        for lane in lanes { lane.begin(width: width, isCoarse: isCoarse) }
-        return lanes
     }
 
     static func arguments(_ values: [Value]) -> [SIMD4<Float>] {

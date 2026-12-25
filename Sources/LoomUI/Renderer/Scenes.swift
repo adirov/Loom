@@ -151,6 +151,7 @@ final class Scenes {
             _ = screen?.runtime.handle(name, args)
         }
         driver.modelsArrived = { loom_host_redraw() }
+        driver.materialRunner = SceneMaterialProgram.init
         return driver
     }
 

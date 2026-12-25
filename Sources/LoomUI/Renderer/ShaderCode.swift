@@ -23,13 +23,20 @@ struct ShaderCode {
     }
 
     static let version: UInt32 = 1
+    static let surfaceVersion: UInt32 = 2
     static let maxRegisters = 1 << 14
     static let maxWords = 1 << 18
     private static let position = 0, color = 2, size = 6, time = 8, scale = 9, target = 10, arguments = 12, inputs = 44
+    private static let surface: [LoomShaderInput: Int] = [
+        .time: 32, .scale: 33, .camera: 34, .light: 38, .viewport: 42, .surfaceModel: 44,
+        .surfaceWorld: 53, .surfaceNormal: 56, .surfaceColor: 59, .surfaceView: 63, .surfaceScreen: 66, .surfaceLocal: 68, .surfaceLocalNormal: 71, .surfaceLocalView: 74
+    ]
+    private static let surfaceInputs = 78
 
     private(set) var words: [UInt32] = []
     private let program: LoomShaderProgram
-    private var steady = (0..<ShaderCode.inputs).map { $0 >= ShaderCode.size }
+    private let isSurface: Bool
+    private var steady: [Bool]
     private var setup: [UInt32] = []
     private var body: [UInt32] = []
     private var constants: [UInt32: Int] = [:]
@@ -40,6 +47,8 @@ struct ShaderCode {
 
     init(_ program: LoomShaderProgram) throws {
         self.program = program
+        isSurface = program.kind == .material
+        steady = isSurface ? (0..<Self.surfaceInputs).map { $0 < Self.surface[.surfaceWorld]! } : (0..<Self.inputs).map { $0 >= Self.size }
         try program.validate()
         for (type, values) in zip(program.globals, program.globalValues) {
             let whole = try part(type), width = type.element.components
@@ -58,7 +67,7 @@ struct ShaderCode {
             body = []
             guard bodies.count + setup.count <= Self.maxWords else { throw Failure(description: "the program is too long") }
         }
-        words = [Self.version, UInt32(steady.count), UInt32(result.at), UInt32(result.width), UInt32(functions.count)] + setup + [Op.end.rawValue] + bodies
+        words = [isSurface ? Self.surfaceVersion : Self.version, UInt32(steady.count), UInt32(result.at), UInt32(result.width), UInt32(functions.count)] + setup + [Op.end.rawValue] + bodies
     }
 
     private mutating func part(_ type: LoomShaderType) throws -> Part {
@@ -211,6 +220,7 @@ struct ShaderCode {
     }
 
     private func input(_ input: LoomShaderInput) throws -> Part {
+        if isSurface, let at = Self.surface[input] { return Part(at: at, type: input.type) }
         switch input {
         case .position: return Part(at: Self.position, type: input.type)
         case .color: return Part(at: Self.color, type: input.type)
@@ -231,7 +241,7 @@ struct ShaderCode {
         case let .local(slot): return locals[slot]
         case let .global(index): return globals[index]
         case let .input(input): return try self.input(input)
-        case let .argument(index): return try element(Part(at: Self.arguments, type: LoomShaderType(.float, 4, count: 8)), index)
+        case let .argument(index): return try element(Part(at: isSurface ? 0 : Self.arguments, type: LoomShaderType(.float, 4, count: 8)), index)
         case let .unary(op, operand):
             let from = try self.expression(operand)
             switch op {
