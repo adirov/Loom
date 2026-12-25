@@ -312,6 +312,18 @@ open class LoomHostView: NSObject, LoomFocusHost {
         if !view.isHidden, isHiddenOrHasHiddenAncestor { view.report(true) }
     }
 
+    package func takeSubview(_ view: LoomHostView) {
+        guard view !== self, !isInside(view) else { return }
+        guard let old = view.superview, old !== self, old.window === window else { return addSubview(view) }
+        let wasHidden = view.isHiddenOrHasHiddenAncestor
+        old.subviews.removeAll { $0 === view }
+        subviews.append(view)
+        view.superview = self
+        view.viewport = nil
+        if view.isHiddenOrHasHiddenAncestor != wasHidden { view.report(!wasHidden) }
+        LoomHostMotion.requestFrame()
+    }
+
     public func removeFromSuperview() {
         guard let superview else { return }
         let appears = !isHidden && superview.isHiddenOrHasHiddenAncestor

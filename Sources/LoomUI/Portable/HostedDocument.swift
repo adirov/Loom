@@ -27,14 +27,24 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
 
     func posedFrame(of element: Element) -> CGRect { posed(element.frame, of: element) }
 
+    func posedFrame(of element: Element, in root: Element) -> CGRect {
+        posed(element.frame, of: element, in: root).offsetBy(dx: -root.frame.minX, dy: -root.frame.minY)
+    }
+
+    func placedFrame(of element: Element) -> CGRect { lifted(element.frame, above: element) }
+
     func posedPoint(_ local: CGPoint, in element: Element) -> CGPoint {
         posed(CGRect(x: element.frame.minX + local.x, y: element.frame.minY + local.y, width: 0, height: 0), of: element).origin
     }
 
-    private func posed(_ frame: CGRect, of element: Element) -> CGRect {
-        var r = Poses.pose(element).map(frame.applying) ?? frame, p = element.parent
+    private func posed(_ frame: CGRect, of element: Element, in root: Element? = nil) -> CGRect {
+        lifted(Poses.pose(element).map(frame.applying) ?? frame, above: element, in: root)
+    }
+
+    private func lifted(_ frame: CGRect, above element: Element, in root: Element? = nil) -> CGRect {
+        var r = frame, p = element === root ? nil : element.parent
         while let x = p {
-            p = x.parent
+            p = x === root ? nil : x.parent
             if x.kind.isTransparent { continue }
             r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
             if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }

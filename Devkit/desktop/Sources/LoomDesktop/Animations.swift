@@ -954,6 +954,11 @@ final class Animations {
     func displaces(_ e: Element) -> Bool { lending && (!left.isEmpty && left[ObjectIdentifier(e)] != nil || moves(e)) }
 
     func moves(_ e: Element) -> Bool { motions[ObjectIdentifier(e)].map { $0.center.running || $0.size.running || $0.turn.running } ?? false }
+    func slid(_ e: Element) -> CGPoint {
+        guard let motion = motion(of: e), motion.center.running || motion.size.running else { return .zero }
+        let time = clock(e, at: time), center = motion.center.value(at: time), size = motion.size.value(at: time)
+        return CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2) - motion.origin
+    }
     func slides(_ e: Element) -> Bool { motions[ObjectIdentifier(e)]?.center.running == true }
 
     func forget(_ e: Element) {

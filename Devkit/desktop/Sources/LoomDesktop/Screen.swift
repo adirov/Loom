@@ -213,8 +213,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let children = ChildScreens()
     private weak var sizedBy: Screen?
     private var isOpen = false
-    var raised: [String: Screen] = [:]
+    var raised: [String: RaisedLayer] = [:]
     var lifted: [String: Screen] = [:]
+    private var paintedAhead: [Screen] = []
     var embedded: ((String) -> Screen?)? {
         didSet {
             type.measureChild = embedded == nil ? nil : { [weak self] in self?.measureChild($0, offered: $1) }
@@ -590,8 +591,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         defer { drawing = false }
         follow(scale: scale)
         painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
-            if let self, let child = self.raised[name] {
-                child.painter.paintRaised(in: rect, radii, on: canvas)
+            if let self, let layer = self.raised[name] {
+                let isAhead = layer.presented != nil && rootScreen.map(layer.screen.isDrawn) != true
+                if isAhead { self.paintedAhead.append(layer.screen) }
+                self.paint(layer, in: rect, radii, on: canvas, betweenFrames: isAhead)
                 return true
             }
             if let self, let child = self.lifted[name] {
@@ -779,7 +782,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         awaitsFrame = false
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
         lifted.values.forEach { $0.painter.finishLifted() }
-        raised.values.forEach { $0.painter.finishRaised() }
+        raised.values.forEach { $0.screen.painter.finishRaised() }
+        nested.values.forEach { $0.painter.finishRaised() }
+        if paintedAhead.contains(where: { $0.painter.wasAwake && $0.painter.wake == nil && $0.painter.paced == nil }) { loom_host_wake(0) }
+        paintedAhead = []
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
@@ -1236,7 +1242,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }, under passed: [Screen] = []) -> Screen? {
         guard !nested.isEmpty, !files.isEmpty || painter.bar.target(at: p, in: self) == nil else { return nil }
-        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)] ?? lifted[Painter.source($0.element)] }
+        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)]?.screen ?? lifted[Painter.source($0.element)] }
     }
 
     private func takesAboveNatives(_ p: CGPoint) -> Bool {
@@ -1248,7 +1254,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func screen(in e: Element, takes p: CGPoint, under passed: [Screen] = []) -> Bool {
-        if e.kind == .media, let child = raised[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesAboveNatives(child.local(p)) }
+        if e.kind == .media, let layer = raised[Painter.source(e)] {
+            guard !passed.contains(where: { $0 === layer.screen }) else { return false }
+            return layer.presented.map { $0.isForeground && $0.takes(p) } ?? layer.screen.takesAboveNatives(layer.screen.local(p))
+        }
         if e.kind == .media, let child = lifted[Painter.source(e)] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
         guard e.kind == .media, let child = nested[Painter.source(e)], !passed.contains(where: { $0 === child }) else { return false }
         return !child.passesThroughNonInteractive || child.painter.menu != nil || child.hit(child.local(p), Self.interactive) != nil || child.child(child.local(p)) != nil

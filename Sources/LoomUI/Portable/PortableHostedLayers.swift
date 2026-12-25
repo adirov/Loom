@@ -72,7 +72,7 @@ final class LoomMountedLayer {
         guard !stopped, ownsSlot else { return }
         stop()
         guard ownsSlot else { return }
-        (view.superview as? LoomView)?.resetOpacity(of: view)
+        (view.superview as? LoomView ?? (view.superview as? LoomPresentationHost)?.owner)?.resetOpacity(of: view)
         view.removeFromSuperview()
         view.syncHost()
         guard ownsSlot else { return }
@@ -163,7 +163,7 @@ extension LoomView {
     }
 
     func drawingHostedLayers(over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage {
-        let hosted = mountedLayers.filter { $0.isCurrent && !$0.view.isHidden }.map { mounted in
+        let hosted = mountedLayers.filter { $0.isCurrent && !$0.view.isHidden && $0.view.superview === self }.map { mounted in
             (layer: mounted.view.hosted, frame: mounted.view.frame, opacity: Float(mounted.view.alphaValue))
         }
         guard !hosted.isEmpty else { return document }
@@ -173,9 +173,10 @@ extension LoomView {
     private func canPlay(_ mounted: LoomMountedLayer, in viewport: CGRect) -> Bool {
         guard playsHostedLayers, playbackActive else { return false }
         if documentLayer != nil { return true }
-        guard window?.isVisible == true, !viewport.isEmpty, mounted.view.superview === self,
-              !mounted.view.isHidden, !mounted.view.hosted.isHidden, mounted.layer?.isHidden == false else { return false }
         let element = mounted.element
+        guard !mounted.view.isHidden, !mounted.view.hosted.isHidden, mounted.layer?.isHidden == false else { return false }
+        if showsPresented(mounted.view) { return mounted.hosted.playsInBackgroundWindow || !isInactiveForPause(element) }
+        guard window?.isVisible == true, !viewport.isEmpty, mounted.view.superview === self else { return false }
         if let id = mounted.hosted.playbackVisibleAncestorID {
             var anchor = element.parent
             while let parent = anchor, parent.style.id != id { anchor = parent.parent }
@@ -189,7 +190,7 @@ extension LoomView {
 
     func moveHostedLayers() {
         for mounted in mountedLayers where mounted.isCurrent {
-            let frame = rect(of: mounted.element)
+            let frame = place(of: mounted.element)
             guard mounted.size == frame.size else {
                 place(mounted)
                 continue
@@ -206,7 +207,8 @@ extension LoomView {
 
     private func place(_ mounted: LoomMountedLayer) {
         guard let layer = mounted.layer else { return }
-        let element = mounted.element, frame = rect(of: element)
+        let element = mounted.element, frame = place(of: element)
+        if house(mounted.view, of: element) { mounted.view.syncHost() }
         move(mounted, to: frame)
         followOpacity(mounted.view, of: element)
         let motion = mounted.motion

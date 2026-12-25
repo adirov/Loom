@@ -5,7 +5,7 @@ import LoomCore
 #if os(Linux) || os(Windows)
 import LoomGeometry
 import LoomNavigation
-import LoomUI
+@_spi(LoomDesktop) import LoomUI
 
 extension Palette {
     init(_ theme: LoomTheme) throws {
@@ -80,6 +80,7 @@ extension Screen: LoomViewSurface {
         }
         images.wear(request.context.theme)
         images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        painter.presentedElements = { [weak self] in self?.hostingView?.presentedElements ?? [] }
         painter.hostsContent = { [weak self] element in self?.hostingView?.hostsContent(of: element) == true }
         hostTooltip = { [weak self] point in self?.hostingView?.hostTooltips(at: point) }
         images.hostSize = { [weak self] name in
@@ -148,7 +149,7 @@ extension Screen: LoomViewSurface {
             var canvas = canvas
             background.map { canvas.fill(bounds, $0) }
             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
-            if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area) } }
+            if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area, raised: painter.isPresented(element)) } }
         }
     }
 
@@ -537,6 +538,7 @@ final class DesktopStage: LoomWindowSystem {
         var turn = 0.0
         var raises = false
         var lifts = false
+        var presented: RaisedLayer.Presented?
         var mirror = CGPoint(x: 1, y: 1)
 
         var inset: CGPoint {
@@ -724,7 +726,7 @@ final class DesktopStage: LoomWindowSystem {
         hosted = [:]
         order = []
         (screen.raised, screen.lifted) = ([:], [:])
-        let raising = Set(placed.compactMap { item in item.raises ? item.document.map(ObjectIdentifier.init) : nil })
+        let raising = Set(placed.compactMap { item in item.raises && item.presented == nil ? item.document.map(ObjectIdentifier.init) : nil })
         let lifting = Set(placed.compactMap { item in item.lifts ? item.document.map(ObjectIdentifier.init) : nil })
         var drawn: [String: Picture] = [:]
         painted = [:]
@@ -744,7 +746,7 @@ final class DesktopStage: LoomWindowSystem {
             }
             if item.raises || item.lifts {
                 if let view = item.document, view.paintsDocument, let surface = view.surface as? Screen {
-                    if item.lifts { screen.lifted[id] = surface } else { screen.raised[id] = surface }
+                    if item.lifts { screen.lifted[id] = surface } else { screen.raised[id] = RaisedLayer(screen: surface, presented: item.presented) }
                     raises = true
                 }
             } else if let view = item.document {
@@ -822,7 +824,7 @@ final class DesktopStage: LoomWindowSystem {
         let corners = view.cornerRadius > 0 ? view.maskedCorners : corners
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
         let own = frame.intersection(clip)
-        var raisedDocument: Placed?, liftedDocument: Placed?
+        var raisedDocument: Placed?, liftedDocument: Placed?, raisedLevel: CGFloat = 1
         defer { raisedDocument.map { placed.append($0) } }
         if !own.isNull, own.width > 0, own.height > 0 {
             if view.preventsCapture { screen.isShielded = true }
@@ -842,6 +844,16 @@ final class DesktopStage: LoomWindowSystem {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
+        if let host = view as? LoomPresentationHost, let (document, element) = host.presented, scale.width > 0, scale.height > 0, inner.width > 0, inner.height > 0 {
+            let origin = CGPoint(x: (frame.minX - inner.minX) / scale.width, y: (frame.minY - inner.minY) / scale.height), parts = Painter.RaisedParts()
+            func layer(_ isForeground: Bool) -> Placed {
+                let presented = RaisedLayer.Presented(element: element, origin: origin, isForeground: isForeground, parts: parts, takes: { [weak host] in host?.takesForeground(at: $0) == true })
+                return Placed(id: Self.id(view) + (isForeground ? ".foreground" : ".presented"), fill: .clear, document: document, frame: inner, scale: scale, clip: inner, radius: inner == frame ? radius : 0, corners: corners, opacity: opacity, raises: true, presented: presented)
+            }
+            placed.append(layer(false))
+            if document.runtime.document.uses(.aboveNatives) { raisedDocument = layer(true) }
+        }
+        if let document = raisedDocument?.document, raisedDocument?.presented == nil { raisedLevel = document.contentLayer.zPosition }
         if let container = view as? LoomNativeContainerView { return collect(contentOf: container, in: frame, scale: scale, clip: inner, radius: radius, corners: corners, opacity: opacity, into: &placed) }
         if let document = view as? LoomView, scale.width > 0, scale.height > 0 {
             let near = inner.offsetBy(dx: -frame.minX, dy: -frame.minY)
@@ -854,7 +866,7 @@ final class DesktopStage: LoomWindowSystem {
                 placed.append(lifted)
                 liftedDocument = nil
             }
-            if let raised = raisedDocument, let document = raised.document, (child.layer?.zPosition ?? 0) > document.contentLayer.zPosition {
+            if let raised = raisedDocument, (child.layer?.zPosition ?? 0) > raisedLevel {
                 placed.append(raised)
                 raisedDocument = nil
             }

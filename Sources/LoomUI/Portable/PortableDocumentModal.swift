@@ -125,7 +125,7 @@ public final class LoomDocumentModalView: LoomHostView {
         super.init(frame: frame)
         (autoresizingMask, contentView.isEventLess) = ([.width, .height], true)
         (loomView.backgroundToken, loomView.acceptsFocus) = ("clear", false)
-        containerHost.followsElementFrame = true
+        (containerHost.followsElementFrame, containerHost.masksToBounds) = (true, true)
         loomView.media = { [weak self] element, _ in self?.makeMedia(element) }
         loomView.onEmit = { [weak self] event, args in self?.onEvent?(event, args) }
         loomView.onUpdate = { [weak self] _ in self?.placeContainer() }

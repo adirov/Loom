@@ -1241,6 +1241,163 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(Array(head.pixels[0..<4]), [0, 0, 255, 255])
     }
 
+    private func presented(_ extra: String = "", around: String = "") throws -> (view: LoomView, content: LoomView, element: Element) {
+        let source = """
+        state left = 10
+        state protects = false
+        state log = 0
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ffff00").frame(width: 200, height: 200)
+            ZStack(alignment: .topLeading) {
+                Media("slot").frame(width: 20, height: 40).margin(leading: 20)
+                Rect().fill("#ff0000").frame(width: 40, height: 10).aboveNatives().onTap { log += 1 }
+            }.frame(width: 40, height: 40).background("#00ff00").preventsCapture(protects)\(extra).margin(leading: left, top: 10).id("part")
+        }.frame(width: 200, height: 200, alignment: .topLeading)\(around)
+        """
+        let drew = Desktop.drawsFrames
+        addTeardownBlock { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let content = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\").fillWidth().fillHeight()"), context: context(.standard), trust: .app)
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        view.media = { _, _ in LoomViewSlot(content) }
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
+        page.addSubview(view)
+        try show(page)
+        settle()
+        return (view, content, try XCTUnwrap(view.element(id: "part")))
+    }
+
+    private func colors(_ points: [(x: Int, y: Int)]) throws -> [String] {
+        draw()
+        let screen = stage.screen, image = try XCTUnwrap(screen.picture(of: XCTUnwrap(screen.runtime.root), scale: 1))
+        let names: [[UInt8]: String] = [[0, 255, 255, 255]: "yellow", [0, 255, 0, 255]: "green", [0, 0, 255, 255]: "red", [255, 0, 0, 255]: "blue", [255, 255, 255, 255]: "paper"]
+        return points.map { x, y in
+            let pixel = Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4))
+            return names[pixel] ?? "\(pixel)"
+        }
+    }
+
+    func testAPresentedElementIsDrawnOnceInItsHostWithItsHostedViewUnderItsForeground() throws {
+        let (view, content, part) = try presented(), page = try XCTUnwrap(view.superview)
+        let here = [(x: 15, y: 40), (x: 15, y: 15), (x: 40, y: 40), (x: 40, y: 15)], there = here.map { (x: $0.x + 90, y: $0.y + 200) }
+        XCTAssertEqual(try colors(here + there), ["green", "red", "blue", "red", "paper", "paper", "paper", "paper"])
+        let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+        page.addSubview(host)
+        view.setPresentationHosts([(part, host)])
+        XCTAssertTrue(content.superview?.superview === host || content.superview === host)
+        XCTAssertEqual(try colors(here + there), ["yellow", "yellow", "yellow", "yellow", "green", "red", "blue", "red"])
+        host.frame.origin.x = 60
+        XCTAssertEqual(try colors([(x: 65, y: 240), (x: 120, y: 240)]), ["green", "paper"])
+        host.isHidden = true
+        XCTAssertEqual(try colors(here), ["yellow", "yellow", "yellow", "yellow"])
+        host.isHidden = false
+        view.setPresentationHosts([])
+        XCTAssertEqual(try colors(here + there), ["green", "red", "blue", "red", "paper", "paper", "paper", "paper"])
+    }
+
+    func testAnElementOverOrBesideASunkViewIsStillDrawnOnlyInItsHost() throws {
+        for extra in ["", ".aboveNatives()"] {
+            let (view, _, part) = try presented(extra), page = try XCTUnwrap(view.superview), sunk = LoomHostView(frame: CGRect(x: 150, y: 150, width: 10, height: 10)), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+            sunk.wantsLayer = true
+            sunk.layer?.zPosition = -1
+            view.addSubview(sunk)
+            page.addSubview(host)
+            view.setPresentationHosts([(part, host)])
+            settle()
+            XCTAssertEqual(try colors([(x: 15, y: 40), (x: 15, y: 15), (x: 105, y: 240), (x: 105, y: 215)]), ["yellow", "yellow", "green", "red"], extra)
+        }
+    }
+
+    func testAHostOverTheOldPlaceShowsTheSamePicture() throws {
+        for extra in ["", ".cornerRadius(8).clip()", ".shadow(4)", ".rotation(20)", ".opacity(0.5)"] {
+            let (view, _, part) = try presented(extra), screen = stage.screen, root = try XCTUnwrap(screen.runtime.root)
+            draw()
+            let before = try XCTUnwrap(screen.picture(of: root, scale: 1)).pixels
+            let host = LoomPresentationHost(frame: view.layoutFrame(of: part))
+            view.addSubview(host)
+            view.setPresentationHosts([(part, host)])
+            draw()
+            XCTAssertTrue(try XCTUnwrap(screen.picture(of: root, scale: 1)).pixels == before, extra)
+        }
+    }
+
+    func testAHostBelowItsViewAndAHostWhoseViewIsHiddenAreDrawnToo() throws {
+        let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+        page.addSubview(host, positioned: .below, relativeTo: view)
+        view.setPresentationHosts([(part, host)])
+        let points = [(x: 105, y: 240), (x: 105, y: 215), (x: 130, y: 240)]
+        XCTAssertEqual(try colors(points), ["green", "red", "blue"])
+        view.isHidden = true
+        XCTAssertEqual(try colors(points), ["green", "red", "blue"])
+    }
+
+    func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {
+        let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview)
+        for order in [LoomHostView.Order.above, .below] {
+            let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+            page.addSubview(host, positioned: order, relativeTo: view)
+            view.setPresentationHosts([(part, host)])
+            draw()
+            XCTAssertFalse(stage.screen.showsGuarded)
+            view.runtime.set("protects", .bool(true))
+            settle()
+            XCTAssertTrue(stage.screen.showsGuarded, "\(order)")
+            host.isHidden = true
+            draw()
+            XCTAssertFalse(stage.screen.showsGuarded)
+            view.runtime.set("protects", .bool(false))
+            settle()
+        }
+    }
+
+    func testAPressOverThePresentedForegroundReachesTheDocumentThroughACover() throws {
+        let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview), cover = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#ffffff\").fillWidth().fillHeight().onTap { emit(\"cover\") }"), context: context(.standard), frame: page.bounds, trust: .app)
+        var covered = 0
+        cover.onEmit = { _, _ in covered += 1 }
+        page.addSubview(cover)
+        func press(_ x: Float, _ y: Float) {
+            for kind: UInt32 in 0 ... 2 { mouse(kind, x, y, 0, 1, 0) }
+            settle()
+        }
+        settle()
+        press(20, 14)
+        XCTAssertEqual([covered, view.runtime.value(of: "log")?.asDouble.map { Int($0) }], [1, 0])
+        let host = LoomPresentationHost(frame: view.layoutFrame(of: part))
+        page.addSubview(host)
+        view.setPresentationHosts([(part, host)])
+        settle()
+        press(20, 14)
+        XCTAssertEqual([covered, view.runtime.value(of: "log")?.asDouble.map { Int($0) }], [1, 1])
+        press(14, 40)
+        XCTAssertEqual([covered, view.runtime.value(of: "log")?.asDouble.map { Int($0) }], [2, 1])
+    }
+
+    func testAHostThatFollowsAnAnimatedFlushMovesItsElementOnce() throws {
+        let (view, _, part) = try presented(), host = LoomPresentationHost(frame: view.layoutFrame(of: part))
+        view.addSubview(host)
+        host.followsElementFrame = true
+        view.setPresentationHosts([(part, host)])
+        settle()
+        view.runtime.set("left", .double(110))
+        view.runtime.animateNextFlush(1, curve: LoomCurve(kind: .timing("linear"), duration: 1, delay: 0))
+        view.updateNow()
+        draw()
+        let start = LoomHostMotion.now()
+        draw(after: 0.5)
+        let shown = host.shownFrame.minX, passed = LoomHostMotion.now() - start
+        XCTAssertEqual(Double(shown), 10 + 100 * passed, accuracy: 15)
+        XCTAssertEqual(try colors([(x: Int(shown) + 5, y: 40), (x: Int(shown) - 5, y: 40)]), ["green", "yellow"])
+    }
+
+    func testAPictureOfThePresentedElementStillShowsIt() throws {
+        let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+        page.addSubview(host)
+        view.setPresentationHosts([(part, host)])
+        draw()
+        let image = try XCTUnwrap(view.snapshot(id: "part"))
+        XCTAssertEqual(Array(image.pixels[(30 * image.bytesPerRow + 5 * 4)...].prefix(4)), [0, 255, 0, 255])
+    }
+
     func testAKeyItsDocumentPassesOnIsNotTaken() throws {
         let view = LoomView(document: try LoomCompiler.compile("on key(name) { if name == \"escape\" { emit(\"pass\") } }\nRect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         view.onEmit = { [weak view] name, _ in if name == "pass" { view?.passEvent() } }

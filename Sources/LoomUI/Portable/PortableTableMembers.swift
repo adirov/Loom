@@ -18,7 +18,7 @@ public extension LoomView {
     func snapshot(id: String) -> LoomPixelImage? { element(id: id).flatMap { surface.picture(of: $0, scale: max(1, window?.backingScaleFactor ?? 1)) } }
     func setPointerCursor(_ name: ((CGPoint) -> String?)?) { surface.pointerCursor = name }
     static func keyName(_ event: LoomInputEvent) -> String? { LoomKeyNames.navigation(event.keyCode) }
-    func isLifted(_ element: Element) -> Bool { surface.isLifted(element) }
+    func isLifted(_ element: Element) -> Bool { surface.isLifted(element) || unprojectedFrame(of: element) != nil }
     func renderedImage(ofElement id: String, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
         updateIfPending()
         guard let frame = element(id: id).map({ rect(of: $0) }), let image = renderedImage(of: frame, scale: scale) else { return nil }

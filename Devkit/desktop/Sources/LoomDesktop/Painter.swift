@@ -129,8 +129,15 @@ final class Painter {
     private var lifted: [Held] = []
     private var front: (root: Element, canvas: Canvas)?
     private var heldClips: [Held.Clip] = []
+    var presentedElements: (() -> [Element])?
+    private var presented: Set<ObjectIdentifier> = []
+    private var isPresenting = false
+    private var awaitsRaised = false
+    private(set) var wasAwake = false
 
-    private struct Held {
+    final class RaisedParts { fileprivate var held: [Held] = [] }
+
+    fileprivate struct Held {
         typealias Clip = (canvas: Canvas, bounds: CGRect, radii: Radii)
         let element: Element
         let canvas: Canvas
@@ -276,7 +283,9 @@ final class Painter {
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         images.samples.beginFrame()
+        wasAwake = wake != nil || paced != nil
         (wake, paced) = (nil, nil)
+        followPresented()
         (showsGuarded, isGuarded) = (false, false)
         strips.removeAll(keepingCapacity: true)
         presses.removeSettled(at: time)
@@ -328,8 +337,9 @@ final class Painter {
         if !refused.isEmpty { refused = refused.filter { $0.value.turn >= oldest } }
         if portableFills.finish(turn: oldest) { again(1.0 / 60) }
         if !holdsContent { paintFront(root, on: canvas) }
-        glass.end(keepingLast: flights != nil || !held.isEmpty || !lifted.isEmpty)
-        if flights == nil, held.isEmpty, lifted.isEmpty { animations.end() }
+        awaitsRaised = !held.isEmpty || !presented.isEmpty
+        glass.end(keepingLast: flights != nil || awaitsRaised || !lifted.isEmpty)
+        if flights == nil, !awaitsRaised, lifted.isEmpty { animations.end() }
         return wake
     }
 
@@ -357,7 +367,7 @@ final class Painter {
     private func finishContent() {
         guard !isBetweenFrames else { return }
         front = nil
-        if held.isEmpty, flights == nil { animations.end() }
+        if !awaitsRaised, flights == nil { animations.end() }
     }
 
     func finishLifted() {
@@ -366,12 +376,54 @@ final class Painter {
         finishContent()
     }
 
+    private func followPresented() {
+        let next = Set(presentedElements?().map(ObjectIdentifier.init) ?? [])
+        guard next != presented else { return }
+        presented = next
+        rows.removeAll()
+    }
+
+    func isPresented(_ e: Element) -> Bool { presented.contains(ObjectIdentifier(e)) }
+
     func paintRaised(in rect: CGRect, _ radii: Radii, on canvas: Canvas) {
         paint(held, holdingRaised: false, in: rect, radii, on: canvas) {}
-        finishRaised()
+        held = []
+        if presented.isEmpty { finishRaised() }
+    }
+
+    func paint(_ presented: RaisedLayer.Presented, in rect: CGRect, _ radii: Radii, on canvas: Canvas) -> Bool {
+        let (e, parts, seen) = (presented.element, presented.parts, showsGuarded), wasPresenting = isPresenting
+        (isPresenting, showsGuarded) = (true, false)
+        defer { (isPresenting, showsGuarded) = (wasPresenting, seen || showsGuarded) }
+        paintingApart(holdingRaised: !presented.isForeground) {
+            canvas.clipping(rect, radii) { clipped in
+                guard !presented.isForeground else { return paint(parts.held) }
+                let look = look(e), outer = held
+                guard !look.skipped else { return }
+                (held, heldClips) = ([], [])
+                isGuarded = sequence(first: e, next: \.parent).contains { $0.style.preventsCapture }
+                _ = animated(e)
+                let slid = animations.slid(e), corner = CGPoint(x: rect.minX + presented.origin.x - e.frame.minX - slid.x, y: rect.minY + presented.origin.y - e.frame.minY - slid.y)
+                var inner = clipped
+                inner.t = canvas.t.moved(Double(corner.x), Double(corner.y))
+                draw(e, look, inner, canvas.t.area(rect), raised: !e.style.aboveNatives)
+                parts.held = held
+                held = outer
+            }
+        }
+        return showsGuarded
     }
 
     private func paint(_ parts: [Held], holdingRaised: Bool, in rect: CGRect, _ radii: Radii, on canvas: Canvas, then finish: () -> Void) {
+        paintingApart(holdingRaised: holdingRaised) {
+            canvas.clipping(rect, radii) { _ in
+                paint(parts)
+                finish()
+            }
+        }
+    }
+
+    private func paintingApart(holdingRaised: Bool, _ body: () -> Void) {
         let outer = (wake, paced, holdsRaised, holdsContent, replays, isGuarded, heldClips)
         (wake, paced, holdsRaised, holdsContent, replays) = (nil, nil, holdingRaised, false, false)
         defer {
@@ -381,24 +433,25 @@ final class Painter {
             }
             (wake, paced, holdsRaised, holdsContent, replays, isGuarded, heldClips) = outer
         }
+        body()
+    }
+
+    private func paint(_ parts: [Held]) {
         func draw(_ part: Held, through clips: ArraySlice<Held.Clip>) {
             guard let clip = clips.first else { return self.draw(part.element, look(part.element), part.canvas, part.visible, raised: true) }
             clip.canvas.clipping(clip.bounds, clip.radii) { _ in draw(part, through: clips.dropFirst()) }
         }
-        canvas.clipping(rect, radii) { _ in
-            for part in parts {
-                isGuarded = sequence(first: part.element, next: \.parent).contains { $0.style.preventsCapture }
-                heldClips = part.clips
-                draw(part, through: part.clips[...])
-            }
-            finish()
+        for part in parts {
+            isGuarded = sequence(first: part.element, next: \.parent).contains { $0.style.preventsCapture }
+            heldClips = part.clips
+            draw(part, through: part.clips[...])
         }
     }
 
     func finishRaised() {
-        guard !held.isEmpty else { return }
-        held = []
-        if flights == nil, !isBetweenFrames { animations.end() }
+        guard awaitsRaised, !isBetweenFrames else { return }
+        (held, awaitsRaised) = ([], false)
+        if flights == nil { animations.end() }
     }
 
     func takeFireTimerEvents() -> [(Element, Int32, FireTimerEvent)] {
@@ -752,6 +805,7 @@ final class Painter {
 
     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if look.holdsBody, isUnseen(e) { return }
+        if !raised, !isPresenting, !presented.isEmpty, isPresented(e) { return }
         if holdsRaised, !raised, e.style.aboveNatives, !drawsGone {
             spoil()
             if canvas.isFlat, canvas.place.isStraight { needsWindow = true }

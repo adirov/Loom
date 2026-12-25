@@ -2104,15 +2104,7 @@ final class Renderer {
     }
 
     func presentationHost(for element: Element) -> LoomPresentationHost? {
-        guard !presentations.isEmpty else { return nil }
-        var current: Element? = element
-        while let ancestor = current {
-            if let presentation = presentations[ObjectIdentifier(ancestor)], presentation.element === ancestor {
-                return presentation.host
-            }
-            current = ancestor.parent
-        }
-        return nil
+        LoomPresentationPlan.route(around: element, in: presentations, outermost: false)?.host
     }
 
     private func walkLifted(_ e: Element, into liftHost: CALayer, forced: Bool, revisit: Bool) {
