@@ -227,7 +227,7 @@ final class Painter {
     var swappingNodes: [Bool] = []
     var nativeControls: Set<NodeKind> = []
     private(set) var turn = 0
-    var oldestTurn: Int { flights == nil ? turn : turn - 1 }
+    private var oldestTurn: Int { flights == nil && held.isEmpty && lifted.isEmpty && presented.isEmpty ? turn : turn - 1 }
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
     let glassLabels = GlassLabels()
@@ -345,7 +345,7 @@ final class Painter {
         if portableFills.finish(turn: oldest) { again(1.0 / 60) }
         if !holdsContent { paintFront(root, on: canvas) }
         awaitsRaised = !held.isEmpty || !presented.isEmpty
-        glass.end(keepingLast: flights != nil || awaitsRaised || !lifted.isEmpty)
+        glass.end(keepingLast: oldestTurn < turn)
         if flights == nil, !awaitsRaised, lifted.isEmpty { animations.end() }
         return wake
     }

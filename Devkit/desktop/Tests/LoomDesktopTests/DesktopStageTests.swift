@@ -1536,6 +1536,22 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    func testParticlesGoOnInAHostAndOverHostedViews() throws {
+        for look in ["", ".aboveNatives()"] {
+            let (view, _, part) = try presented(inside: "Rect().frame(width: 10, height: 10)\(look).particles(style: \"spoiler\")"), painter = try XCTUnwrap(view.surface as? Screen).painter
+            func goesOn(_ place: String) throws {
+                draw()
+                let overlay = try XCTUnwrap(painter.particleOverlays.values.first, look + place)
+                for _ in 0..<3 {
+                    draw(after: 0.1)
+                    XCTAssertTrue(painter.particleOverlays.values.first === overlay, look + place)
+                }
+            }
+            try goesOn("document")
+            try forEachPlace(of: part, in: view, goesOn)
+        }
+    }
+
     func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {
         let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview)
         for order in [LoomHostView.Order.above, .below] {
