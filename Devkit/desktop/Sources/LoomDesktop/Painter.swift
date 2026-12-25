@@ -302,7 +302,10 @@ final class Painter {
         pulses.removeSettled(at: time)
         rowMoves.removeSettled(at: time)
         animations.match(in: root, leaving: !transitions.isEmpty)
-        if !beganAhead { beginAnimations(in: size) }
+        if !beganAhead {
+            beginAnimations(in: size)
+            turn &+= 1
+        }
         beganAhead = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
         cubes.begin(at: time)
@@ -310,7 +313,6 @@ final class Painter {
         let exact = followed?.hostRules.fractionalFrameIDs ?? []
         if exact != exactFrames { rows.removeAll() }
         exactFrames = exact
-        turn &+= 1
         raisedTabs = tabs?.hasLens == true ? tabs : nil
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty && pulses.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: ordered)
@@ -392,6 +394,7 @@ final class Painter {
         self.time = time
         strips.removeAll(keepingCapacity: true)
         beginAnimations(in: size)
+        turn &+= 1
         (beganAhead, awaitsRaised) = (true, true)
     }
 

@@ -1552,6 +1552,26 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    func testACheckmarkMovesInAHostWhoseDocumentIsHidden() throws {
+        let (view, _, part) = try presented(states: "state checked = false", inside: "Image(\"box\").checkmark(\"tick\").selected(checked).frame(width: 10, height: 10)")
+        let painter = try XCTUnwrap(view.surface as? Screen).painter
+        var asked: [Double] = [], checked = false
+        painter.asksFrame = { asked.append($0) }
+        try forEachPlace(of: part, in: view) { place in
+            checked.toggle()
+            view.runtime.set("checked", .bool(checked))
+            view.updateNow()
+            draw()
+            asked = []
+            draw(after: 0.04)
+            XCTAssertEqual(asked.min(), 1.0 / 60, place)
+            settle()
+            asked = []
+            draw()
+            XCTAssertEqual(asked, [], place)
+        }
+    }
+
     func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {
         let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview)
         for order in [LoomHostView.Order.above, .below] {
