@@ -1348,16 +1348,18 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(Array(head.pixels[0..<4]), [0, 0, 255, 255])
     }
 
-    private func presented(_ extra: String = "", around: String = "") throws -> (view: LoomView, content: LoomView, element: Element) {
+    private func presented(_ extra: String = "", around: String = "", states: String = "", inside: String = "") throws -> (view: LoomView, content: LoomView, element: Element) {
         let source = """
         state left = 10
         state protects = false
         state log = 0
+        \(states)
         ZStack(alignment: .topLeading) {
             Rect().fill("#ffff00").frame(width: 200, height: 200)
             ZStack(alignment: .topLeading) {
                 Media("slot").frame(width: 20, height: 40).margin(leading: 20)
                 Rect().fill("#ff0000").frame(width: 40, height: 10).aboveNatives().onTap { log += 1 }
+                \(inside)
             }.frame(width: 40, height: 40).background("#00ff00").preventsCapture(protects)\(extra).margin(leading: left, top: 10).id("part")
         }.frame(width: 200, height: 200, alignment: .topLeading)\(around)
         """
@@ -1463,6 +1465,41 @@ final class DesktopStageTests: XCTestCase {
             draw()
             XCTAssertEqual(try XCTUnwrap(view.shownOpacity(of: part)), to, accuracy: 0.001, "\(hides)")
             XCTAssertEqual(asked, [], "\(hides)")
+        }
+    }
+
+    private func forEachPlace(of part: Element, in view: LoomView, _ body: (String) throws -> Void) throws {
+        let page = try XCTUnwrap(view.superview)
+        for (place, order, hides) in [("above", LoomHostView.Order.above, false), ("below", .below, false), ("hidden", .above, true)] {
+            let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+            page.addSubview(host, positioned: order, relativeTo: view)
+            view.setPresentationHosts([(part, host)])
+            view.isHidden = hides
+            settle()
+            try body(place)
+        }
+    }
+
+    func testATimerInAHostTellsItsDocumentWhatHappened() throws {
+        let timer = "FireTimer(deadline: deadline, timeout: 20).onChange { emit(\"timer\", newValue) }.frame(width: 10, height: 10)"
+        let (view, _, part) = try presented(states: "state deadline = 9999999999", inside: timer), painter = try XCTUnwrap(view.surface as? Screen).painter
+        var wall = 1000.0, events: [String] = []
+        painter.wall = { wall }
+        view.onEmit = { events += $1.map(\.text) }
+        try forEachPlace(of: part, in: view) { place in
+            wall += 1000
+            events = []
+            view.runtime.set("deadline", .double(wall + 15))
+            view.updateNow()
+            draw()
+            XCTAssertEqual(events, [], place)
+            wall += 5.5
+            draw()
+            XCTAssertEqual(events, ["half"], place)
+            wall += 10
+            draw()
+            draw()
+            XCTAssertEqual(events, ["half", "timeout"], place)
         }
     }
 
