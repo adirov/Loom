@@ -232,7 +232,7 @@ final class RowPinsTests: XCTestCase {
             XCTAssertEqual(pair.scroll.scrollOffset.y, end)
             XCTAssertFalse(pair.log().contains { $0.hasPrefix("scroll") }, "\(end)")
         }
-        pair.frame()
+        for _ in 0..<2 { pair.frame() }
         for screen in [pair.page, pair.list, pair.pins] { XCTAssertNil(screen.painter.wake ?? screen.clock.next) }
     }
 

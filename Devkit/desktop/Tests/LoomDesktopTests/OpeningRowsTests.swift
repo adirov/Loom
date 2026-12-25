@@ -64,6 +64,7 @@ final class OpeningRowsTests: XCTestCase {
 
     private func chat(later: Bool, opening: String, open: Bool = false, row: String = "Rect().frame(height: 30 + (i * 37) % 90).fillWidth()") throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile("""
+            import scroll
             state items = []
             state open = \(open)
             on show { \(opening) }
@@ -133,5 +134,21 @@ final class OpeningRowsTests: XCTestCase {
                 if frame >= (open ? 1 : 2) { _ = screen.scroll(CGPoint(x: 200, y: 200), dx: 0, dy: 60, precise: true) }
             }
         }
+    }
+
+    func testAPressFinishesTheOpeningAndAPictureDoesNot() throws {
+        let screen = try chat(later: true, opening: "", open: true), size = CGSize(width: 400, height: 400)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.session.awaitsRows)
+        screen.down(CGPoint(x: 200, y: 200), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertFalse(screen.session.awaitsRows)
+        screen.up(CGPoint(x: 200, y: 200), button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 1)
+        let hovered = try chat(later: true, opening: "open = true")
+        hovered.frame(size, scale: 1, time: 0)
+        hovered.move(CGPoint(x: 200, y: 200), held: false)
+        XCTAssertTrue(hovered.runtime.handle("show", []))
+        hovered.frame(size, scale: 1, time: 0.1)
+        XCTAssertTrue(hovered.session.awaitsRows)
     }
 }

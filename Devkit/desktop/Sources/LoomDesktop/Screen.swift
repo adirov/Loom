@@ -1012,6 +1012,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        if !drawing { finishOpening() }
         let look = painter.look(e)
         return look.hidden ? nil : hit(e, look, p, match)
     }
@@ -2689,7 +2690,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !isHeldBack { announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p) }
         tooltips.dismiss()
         endGlide()
-        finishOpening()
         scrollModifiers = modifiers
         if precise { painter.swipes.noteWheel(within: scrollRouter.gestureTimeout) }
         if let menu = painter.hostMenu {
@@ -2880,7 +2880,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func showBar(_ hits: ScrollBar.Hits) -> Bool {
         if painter.bar.isPressed { return true }
         let found = painter.bar.target(hits, in: self)?.track.element
-        if found != nil { finishOpening() }
         if let old = painter.bar.show(found) { painter.scrolled = (old, clock.now) }
         return found != nil
     }
@@ -4345,11 +4344,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
-        finishOpening()
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }
             guard scroll.kind.isScroll, pages || !scroll.isPager else { continue }
+            finishOpening()
             land(scroll)
             guard let back = window(scroll).inverse else { continue }
             let frame = part.map(layer(e).then(back).bounds) ?? window(e).then(back).bounds(CGRect(origin: .zero, size: e.frame.size)), size = scroll.frame.size
@@ -4381,7 +4380,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func page(_ name: String, back: Bool) {
-        finishOpening()
         guard let e = scrollForKeys() else { return }
         let page = e.pageDistance
         let steps: [String: CGFloat] = ["up": -40, "down": 40, "pageup": -page, "pagedown": page, "space": back ? -page : page, "home": -.greatestFiniteMagnitude, "end": .greatestFiniteMagnitude]

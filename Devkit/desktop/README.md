@@ -183,7 +183,7 @@ Horizontal scroll views, pagers, small views and views inside a blurred one keep
 
 ## Lazy lists
 
-A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazyMargin` and `meta lazyGridMargin` set another distance, by the rules of LoomUI. The least is a quarter of the viewport. A list that has just appeared starts with the rows in sight, and the rows ahead and behind follow in the next frames. A scroll in these frames builds the rest first. A list with `onAppear` in its rows, or with `loadMore` at its end, is built at once.
+A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazyMargin` and `meta lazyGridMargin` set another distance, by the rules of LoomUI. The least is a quarter of the viewport. A list that has just appeared starts with the rows in sight, and the rows ahead and behind follow in the next frames. Input in these frames builds the rest first. A list with `onAppear` in its rows, or with `loadMore` at its end, is built at once.
 
 ## Views beside rows
 
