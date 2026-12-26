@@ -107,6 +107,21 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertEqual(view.focusedFieldId, "city")
     }
 
+    func testAViewMayUpdateWhileTheFieldOfItsFormerDocumentLosesTheFocus() throws {
+        let input = Input(), (view, screen) = try show(source, context(hosted: input))
+        XCTAssertTrue(screen.focus(on: "name"))
+        var updates = 0
+        let observer = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: view.window, queue: nil) { _ in
+            updates += 1
+            view.update(context: self.context(.dark, hosted: input))
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        view.update(context: context(hosted: input), document: try LoomCompiler.compile(source.replacingOccurrences(of: "City", with: "Town")))
+        XCTAssertEqual(updates, 1)
+        XCTAssertNil(view.window?.focusTarget)
+        XCTAssertTrue(input.field.superview === view)
+    }
+
     func testAClickReachesAViewAboveNativesAndNotTheHostedControlUnderIt() throws {
         for (cover, taps) in [("", 0), (".aboveNatives()", 1)] {
             let input = Input(), inner = try hold("state taps = 0\nRect().fill(\"#ffffff\").frame(width: 200, height: 80).onTap { taps = taps + 1 }", in: input, size)

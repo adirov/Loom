@@ -1095,6 +1095,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func makeSlots() {
+        let former = slots
+        defer { withExtendedLifetime(former) {} }
         for element in mounted { slots?.host(of: element)?.hostView.map { round($0, 0); resetOpacity(of: $0) } }
         endCubeFollows()
         slots = nil
