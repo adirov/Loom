@@ -9,7 +9,6 @@ public final class LoomUserPrelude {
     private final class Preparation {
         private let lock = NSLock()
         private var table: Table
-        private var done = false
         private var completion: (() -> Void)?
 
         init(key: String, url: URL, seed: Table? = nil, completion: @escaping () -> Void) {
@@ -35,8 +34,8 @@ public final class LoomUserPrelude {
 
         func finish() {
             let call: (() -> Void)? = lock.locked {
-                defer { (done, completion) = (true, nil) }
-                return done ? nil : completion
+                defer { completion = nil }
+                return completion
             }
             if let call { DispatchQueue.main.async(execute: call) }
         }
@@ -58,45 +57,24 @@ public final class LoomUserPrelude {
             guard let base else { return nil }
             return { path, importer in
                 let module = try base(path, importer)
-                self.record(module)
+                let hash = LoomOverrideRecord.sha256(module.text)
+                self.lock.locked { self.hashes[module.id] = hash }
                 return module
             }
-        }
-
-        private func record(_ module: LoomModuleSource) {
-            let hash = LoomOverrideRecord.sha256(module.text)
-            lock.locked { hashes[module.id] = hash }
         }
 
         var recorded: [String: String] { lock.locked { hashes } }
     }
 
-    private final class WorkList {
-        private let lock = NSLock()
-        private var screens: [Screen]
-        private var index = 0
-
-        init(_ screens: [Screen]) {
-            self.screens = screens
-        }
-
-        func next() -> Screen? {
-            lock.locked {
-                guard index < screens.count else { return nil }
-                index += 1
-                return screens[index - 1]
-            }
-        }
-    }
-
     private static func run(_ screens: [Screen], name: String, priority: QualityOfService, concurrency: Int, cancelled: @escaping () -> Bool, process: @escaping (Screen) -> Void) {
-        let work = WorkList(screens)
+        let lock = NSLock()
+        var work = screens.makeIterator()
         let workers = DispatchGroup()
         for _ in 0..<min(max(1, concurrency), screens.count) {
             workers.enter()
             start(name, priority: priority) {
                 defer { workers.leave() }
-                while !cancelled(), let screen = work.next() {
+                while !cancelled(), let screen = lock.locked({ work.next() }) {
                     autoreleasepool { process(screen) }
                 }
             }
@@ -206,7 +184,7 @@ public final class LoomUserPrelude {
         instancesLock.lock()
         let all = instances.live
         instancesLock.unlock()
-        for prelude in all { prelude.locked { prelude.dropAllRetained() } }
+        for prelude in all { prelude.locked { prelude.resolved.dropAll() } }
     }
 
     private func locked<T>(_ body: () -> T) -> T { lock.locked(body) }
@@ -443,13 +421,9 @@ public final class LoomUserPrelude {
         screenLiterals(in: document, valid: LoomScreenResolver.isValidScreenId)
     }
 
-    private func dropRetained(_ id: String) { resolved.drop(id) }
-
-    private func dropAllRetained() { resolved.dropAll() }
-
     private func clear() {
         (entries, ineligible, rewarming, retries, queued) = ([:], [], [], 0, nil)
-        dropAllRetained()
+        resolved.dropAll()
     }
 
     public func componentsChanged() {
@@ -592,13 +566,16 @@ public final class LoomUserPrelude {
                 let pass = WarmPass(open: [])
                 if let directory = self.resolved(host).cacheDirectory { try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
                 Self.run(screens, name: "prepare", priority: priority, concurrency: self.maxPreparing, cancelled: cancelled) { screen in
-                    _ = self.process(screen, skin: skin, prelude: text, preludeKey: key, generation: 0, host: host, pass: pass, into: preparation)
+                    for _ in 0...Self.maxRetries {
+                        guard !cancelled() else { break }
+                        let outcome = self.process(screen, skin: skin, prelude: text, preludeKey: key, generation: 0, host: host, pass: pass, into: preparation)
+                        guard case .transient = outcome else { break }
+                    }
                 }
                 let table = preparation.result
                 let merged: Set<String> = self.locked {
                     guard self.preludeKey == key, self.components == skin.source else {
-                        if let current = self.stashed.first(where: { $0.key == key && $0.url == skin.source }) {
-                            var combined = current
+                        if var combined = self.known(key: key, url: skin.source) {
                             for id in wanted {
                                 if let entry = table.entries[id] {
                                     combined.entries[id] = entry
@@ -638,7 +615,7 @@ public final class LoomUserPrelude {
 
     private func forget(_ id: String) {
         locked {
-            dropRetained(id)
+            resolved.drop(id)
             entries[id] = nil
             rewarming.remove(id)
             ineligible.insert(id)
@@ -853,7 +830,7 @@ public final class LoomUserPrelude {
             guard self.generation == generation else { return false }
             ineligible.insert(id)
             rewarming.remove(id)
-            dropRetained(id)
+            resolved.drop(id)
             return entries.removeValue(forKey: id) != nil
         }
         if removed { deliver?([id]) }
@@ -874,7 +851,7 @@ public final class LoomUserPrelude {
             guard rebuilt || entries[screen.id] != entry else { return (false, repaired) }
             entries[screen.id] = entry
             prewarmEpoch &+= 1
-            if rebuilt || resolved[screen.id]?.key != key { dropRetained(screen.id) }
+            if rebuilt || resolved[screen.id]?.key != key { resolved.drop(screen.id) }
             return (true, repaired)
         }
         guard changed || repaired else { return }

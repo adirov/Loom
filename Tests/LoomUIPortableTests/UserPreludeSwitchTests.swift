@@ -14,6 +14,31 @@ extension UserPreludeTests {
                                 isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
     }
 
+    func testSwitchRetriesOnlyTransientCompilerFailures() {
+        let compile = LoomCompilation.compile
+        func check(transient: Bool, recovers: Bool = false, chosen: Bool, attempts: Int) {
+            let store = LoomUserPrelude()
+            store.subscribedIDs = { ["settings.main"] }
+            _ = install(store, cache: false)
+            LoomCompilation.compile = { source, prelude, libraries, trust in
+                guard recovers && store.compiles > 0 else {
+                    throw LoomCompilation.Failure(message: "compiler failure", transient: transient)
+                }
+                return try compile(source, prelude, libraries, trust)
+            }
+            let ready = expectation(description: "switch")
+            store.prepareSwitch(skin(inset: 31, file: "next"), cancelled: { false }) { success in
+                XCTAssertEqual(success, chosen)
+                ready.fulfill()
+            }
+            wait(for: [ready], timeout: 30)
+            XCTAssertEqual(store.compiles, attempts)
+        }
+        check(transient: true, recovers: true, chosen: true, attempts: 2)
+        check(transient: true, chosen: false, attempts: LoomUserPrelude.maxRetries + 1)
+        check(transient: false, chosen: true, attempts: 1)
+    }
+
     func testSwitchStagesLateSubscribersBeyondTheRetentionBudget() throws {
         var active: LoomScreenResolver.Skin?
         LoomScreenResolver.activeSkin = { active }
@@ -88,23 +113,20 @@ extension UserPreludeTests {
         store.subscribedIDs = { ["settings.main"] }
         let resolver = install(store)
         let main = try bundled("settings.main")
-        XCTAssertFalse(store.isPrepared(next))
-
-        let ready = expectation(description: "prepared")
-        store.prepare(next, within: 30) { ready.fulfill() }
-        wait(for: [ready], timeout: 30)
-        XCTAssertTrue(store.waitUntilIdle())
-        XCTAssertTrue(store.isPrepared(next))
+        func prepare() {
+            XCTAssertFalse(store.isPrepared(next))
+            let ready = expectation(description: "prepared")
+            store.prepare(next, within: 30) { ready.fulfill() }
+            wait(for: [ready], timeout: 30)
+            XCTAssertTrue(store.waitUntilIdle())
+            XCTAssertTrue(store.isPrepared(next))
+        }
+        prepare()
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "23", "preparing never changes what the current skin shows")
 
         store.subscribedIDs = { ["settings.main", "settings.rows"] }
-        XCTAssertFalse(store.isPrepared(next), "a screen opened since then isn't prepared yet")
         let compiled = store.compiles
-        let more = expectation(description: "prepared again")
-        store.prepare(next, within: 30) { more.fulfill() }
-        wait(for: [more], timeout: 30)
-        XCTAssertTrue(store.waitUntilIdle())
-        XCTAssertTrue(store.isPrepared(next))
+        prepare()
         XCTAssertEqual(store.compiles, compiled + 1, "only the newly opened screen compiles")
 
         active = next
