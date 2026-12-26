@@ -569,10 +569,10 @@ extension Screen: LoomViewSurface {
             let host = detached.accessibilityParent()
             return (host == nil, detached === view ? (host as? LoomView)?.surface as? Screen : nil)
         }
-        takesAccess = { [weak self] point in
-            guard let view = self?.hostingView, let window = view.window else { return true }
-            let place = window.convertPoint(toScreen: point)
-            return sequence(first: view as LoomHostView, next: \.superview).allSatisfy { ($0 as? LoomView)?.hostAccessibilityHitTest == nil || $0.accessibilityHitTest(place) != nil }
+        accessHitTest = { [weak self] in
+            guard let view = self?.hostingView, let window = view.window else { return nil }
+            let hosts = sequence(first: view as LoomHostView, next: \.superview).filter { ($0 as? LoomView)?.hostAccessibilityHitTest != nil }
+            return hosts.isEmpty ? nil : { point in hosts.allSatisfy { $0.accessibilityHitTest(window.convertPoint(toScreen: point)) != nil } }
         }
         userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }

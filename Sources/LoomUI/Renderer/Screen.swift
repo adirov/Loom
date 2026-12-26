@@ -114,7 +114,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var dragThreshold = LoomPressTravel.dragThreshold
     var accessHost: () -> (isOutside: Bool, screen: Screen?) = { (false, nil) }
     var isWithheld: (_ readsSensitive: Bool) -> Bool = { _ in false }
-    var takesAccess: (CGPoint) -> Bool = { _ in true }
+    var accessHitTest: () -> ((CGPoint) -> Bool)? = { nil }
     var isOutsideAccess: Bool { isAccessibilityHidden || accessHost().isOutside }
     public var inputCaptureHint: String?
     public var textFieldInset: CGFloat {
@@ -3827,7 +3827,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, readsSensitive: readsSensitive,
                            hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), leavesOut: { [painter, hostLeavesOut] in painter.isHosted($0) || hostLeavesOut($0) }, place: { self.stableLayer($0).then(self.placement) },
                            embedded: { self.documents(in: $0).filter { !($0.isOutsideAccess && !$0.hidesHostedViews || $0.isWithheld(readsSensitive)) } }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
-        for index in nodes.indices where nodes[index].screen === self && !nodes[index].frame.isEmpty && !takesAccess(CGPoint(x: nodes[index].frame.midX, y: nodes[index].frame.midY)) { nodes[index].frame = .zero }
+        if let takesAccess = accessHitTest() {
+            for index in nodes.indices where nodes[index].screen === self && !nodes[index].frame.isEmpty && !takesAccess(CGPoint(x: nodes[index].frame.midX, y: nodes[index].frame.midY)) { nodes[index].frame = .zero }
+        }
         if let first = mark ?? hostNode(in: area?.intersection(shown) ?? shown) { nodes.insert(first, at: 0) }
         if !nested.isEmpty {
             if !isEmbedded { nodes = Self.placeHosts(nodes, readsSensitive: readsSensitive) }
