@@ -4,6 +4,10 @@ What Loom is, the build loop, what works without a host, what a document cannot 
 
 [Mental model](#mental-model) · [The build loop](#the-build-loop) · [Standalone and host](#standalone-and-host) · [What a document cannot see or do](#what-a-document-cannot-see-or-do) · [SwiftUI names with a Loom form](#swiftui-names-with-a-loom-form) · [Rules and pitfalls](#rules-and-pitfalls) · [Where to look](#where-to-look)
 
+## Drive a screen
+
+Start with the screen driver. After building LoomDesktop, run `python3 tools/drive/drive.py my.loom --steps '[{"press":"save"}]'` from the Loom checkout. In Telegram run `tools/loom/loom drive chatlist.list --steps '[{"press":"chat-1"}]'`. Omit steps to list targets. Use ids or role and text. Never click coordinates. Reserve screenshots for appearance.
+
 ## Mental model
 
 Loom is a declarative UI engine for macOS, Linux and Windows. A `.loom` file in a small SwiftUI-like language compiles to a validated, data-only document that renders natively: with Core Animation layers on macOS, through GPUI on Linux and Windows.

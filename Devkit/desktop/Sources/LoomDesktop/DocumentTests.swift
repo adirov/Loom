@@ -8,28 +8,25 @@ import LoomRenderer
 import LoomUI
 
 enum DesktopDocumentTests {
-    private static var runOnce: (() -> Void)?
+    private static var active = false
     private static var renderFrame: ((Float, Float, Float, Double) -> Void)?
 
     private static func withHost<T>(scale: Double, _ body: @escaping () throws -> T) throws -> T {
-        guard runOnce == nil else { throw Failure("a desktop test run is already active") }
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: image) }
-        var result: Result<T, Error>?
-        runOnce = { result = Result(catching: body) }
-        defer { runOnce = nil }
-        let captured = loom_host_capture(image.path, 16, 16, Float(scale), { _, _, _, _ in }, { _, _, _, _, _, _ in },
-                                         { _, _, _, _, _ in }, { _, _, _ in }, { _ in
-            DesktopDocumentTests.runOnce?()
+        guard !active else { throw Failure("a desktop test run is already active") }
+        active = true
+        defer { active = false }
+        var result: T?
+        try ScreenCheck.host(scale: scale) {
+            result = try body()
             return false
-        })
-        guard captured, let result else { throw Failure("could not start the headless desktop test host") }
-        return try result.get()
+        }
+        guard let result else { throw Failure("could not start the headless desktop test host") }
+        return result
     }
 
     private static func prepare(_ screen: URL, options: Options, width: Double? = nil) throws -> (document: Document, registry: LoomLibraries, scenario: LoomScenario, options: Options) {
         let prelude = try Prelude.cached(options.prelude)
-        let registry = try LoomPortableCheck.fixtureRegistry(for: screen, base: prelude.libraries)
+        let registry = try LoomPortableCheck.fixtureRegistry(for: screen, base: options.drive ? prelude.withoutDialogs : prelude.libraries)
         let document = try Screen.compile(screen, prelude: prelude, registry: registry)
         var scenario = try LoomScenarioFile.load(beside: screen).resolve(options.scenario)
         try LoomTestState.validateWidth(width)
@@ -54,6 +51,21 @@ enum DesktopDocumentTests {
                     try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
                 }
                 return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
+            }
+        }
+    }
+
+    static func drive(_ file: URL, options: Options) throws {
+        try withHost(scale: options.scale) {
+            let prepared = try prepare(file, options: options)
+            let scenario = try LoomScreenDriver.open(prepared.scenario)
+            let session = try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: scenario, options: options)
+            let screen = session.screen
+            try LoomScreenDriver.run(session, inspect: { screen.elementInspector() }) { target in
+                let visible = screen.reach(target).visibleFrame
+                let hit = screen.hit(CGPoint(x: visible.midX, y: visible.midY)) { $0 === target || Screen.interactive($0) }
+                guard let found = hit?.element else { return true }
+                return !sequence(first: found, next: \.parent).contains { $0 === target }
             }
         }
     }
@@ -207,7 +219,7 @@ enum DesktopDocumentTests {
     }
 
     static func previews(_ screen: URL?, variantsText: String, options: Options) throws -> [String: Any] {
-        guard runOnce == nil, renderFrame == nil else { throw Failure("a desktop test run is already active") }
+        guard !active, renderFrame == nil else { throw Failure("a desktop test run is already active") }
         let variants = try LoomPreviewSheet.decodeVariants(variantsText), prelude = try Prelude.cached(options.prelude)
         let source: String, scenarios: LoomScenarioFile?, registry: LoomLibraries, baseOptions: Options
         if let screen {

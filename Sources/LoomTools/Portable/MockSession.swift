@@ -2,7 +2,10 @@ import Foundation
 import LoomCompiler
 import LoomCore
 
-final class LoomMockSession {
+public final class LoomMockSession {
+    @_spi(LoomDesktop) public var delivery: ((Double, @escaping () -> Void) -> () -> Void)?
+    @_spi(LoomDesktop) public var missing: ((String) -> Void)?
+
     struct Call {
         let name: String
         let arguments: [Value]
@@ -25,6 +28,7 @@ final class LoomMockSession {
 
     private final class Subscription {
         var cancelled = false
+        var cancel: [() -> Void] = []
     }
 
     private(set) var calls: [Call] = []
@@ -36,7 +40,7 @@ final class LoomMockSession {
     private var automatic = false
     private let recordCalls: Bool
 
-    init(recordCalls: Bool = true) {
+    public init(recordCalls: Bool = true) {
         self.recordCalls = recordCalls
     }
 
@@ -47,7 +51,7 @@ final class LoomMockSession {
         for delivery in deliveries { schedule(max(0, delivery.due - time), delivery.run) }
     }
 
-    func libraries(_ registry: LoomLibraries, document: Document, responses: [String: Value]) -> LoomLibraries {
+    @_spi(LoomDesktop) public func libraries(_ registry: LoomLibraries, document: Document, responses: [String: Value]) -> LoomLibraries {
         let libraries = LoomLibraries().merged(with: registry)
         for name in document.functions {
             let scripted = responses[name]
@@ -82,7 +86,7 @@ final class LoomMockSession {
                         self?.record(name, arguments)
                         registry.callAction(name, arguments, call)
                     }
-                case .source where scripted != nil || missing || isClock:
+                case .source where scripted != nil || missing || (delivery == nil && isClock):
                     libraries.implementSource(name) { [weak self] arguments, _, emit in
                         let subscription = Subscription()
                         guard let self, let response = self.response(name, arguments, scripted) else { return {} }
@@ -92,11 +96,11 @@ final class LoomMockSession {
                                 self.errors.append("\(name): publication requires a value and a valid delay")
                                 continue
                             }
-                            self.schedule(delay) { if !subscription.cancelled { emit(value) } }
+                            subscription.cancel.append(self.schedule(delay) { [weak subscription] in if subscription?.cancelled == false { emit(value) } })
                         }
-                        return { subscription.cancelled = true }
+                        return { subscription.cancelled = true; subscription.cancel.forEach { $0() } }
                     }
-                case .async where scripted == nil && name == "time.sleep":
+                case .async where delivery == nil && scripted == nil && name == "time.sleep":
                     libraries.implementAsync(name) { [weak self] arguments, call in
                         guard let self else { return }
                         self.record(name, arguments)
@@ -134,15 +138,18 @@ final class LoomMockSession {
 
     private func response(_ name: String, _ arguments: [Value], _ script: Value?) -> Response? {
         record(name, arguments)
-        guard var value = script else { return nil }
+        guard var value = script else { missing?(name); return nil }
         if case let .record(record) = value, let sequence = record["sequence"] {
             let index = cursors[name, default: 0]
             guard let replies = sequence.asList, index < replies.count else {
+                if delivery != nil { return sequence.asList?.last.map(Self.parse) }
                 errors.append("\(name): mock responses exhausted at call \(index + 1)")
                 return nil
             }
             value = replies[index]
             cursors[name] = index + 1
+        } else if let table = value.fixtureFields?["byArgument"]?.fixtureFields {
+            return table[arguments.first?.text ?? ""].map(Self.parse)
         }
         return Self.parse(value)
     }
@@ -171,12 +178,15 @@ final class LoomMockSession {
         return delay
     }
 
-    private func schedule(_ delay: Double, _ work: @escaping () -> Void) {
+    @discardableResult
+    private func schedule(_ delay: Double, _ work: @escaping () -> Void) -> () -> Void {
+        if let delivery { return delivery(delay, work) }
         if automatic {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000, execute: work)
         } else {
             enqueue(delay, run: work)
         }
+        return {}
     }
 
     func scheduleTimer(_ kind: LoomTimerKind, seconds: Double, fire: @escaping () -> Void) -> (() -> Void)? {

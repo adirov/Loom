@@ -16,6 +16,7 @@ struct Options {
     #if LOOM_CAPTURE && LOOM_PORTABLE
     static let testUsage = """
 
+           LoomDesktop screen.loom --drive [--scenario name] [--prelude prelude.loom] [--strings file.strings] [--scale n]
            LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom] [--strings file.strings]
            LoomDesktop screen.loom --inspect [--element id] [--question why] [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
            LoomDesktop screen.loom --query "kind=text and truncated" [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
@@ -68,6 +69,7 @@ struct Options {
     let screen: URL?
     var tests: URL?
     var filter: String?
+    var drive = false
     var inspect = false
     var question: String?
     var query: String?
@@ -185,59 +187,28 @@ struct Options {
                 verbose = true
                 continue
             }
-            if argument == "--fixture" {
-                seenOptions.append(argument)
-                isFixture = true
-                continue
-            }
-            if argument == "--check" {
-                seenOptions.append(argument)
-                check = true
-                continue
-            }
-            if argument == "--watch" {
-                #if LOOM_PORTABLE
-                seenOptions.append(argument)
-                watch = true
-                continue
-                #else
-                throw Failure("--watch is only available on Linux and Windows")
-                #endif
-            }
-            #if LOOM_CAPTURE && LOOM_PORTABLE
-            if argument == "--inspect" {
-                seenOptions.append(argument)
-                inspect = true
-                continue
-            }
-            if argument == "--validate" {
-                seenOptions.append(argument)
-                validate = true
-                continue
-            }
-            if argument == "--profile" {
-                seenOptions.append(argument)
-                profile = true
-                continue
-            }
-            if argument == "--budget" {
-                seenOptions.append(argument)
-                budget = true
-                continue
-            }
-            if argument == "--record" {
-                seenOptions.append(argument)
-                record = true
-                continue
-            }
-            if argument == "--anonymize" {
-                seenOptions.append(argument)
-                anonymize = true
-                continue
-            }
-            #endif
-            guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
             seenOptions.append(argument)
+            switch argument {
+            case "--fixture": isFixture = true; continue
+            case "--check": check = true; continue
+            #if LOOM_PORTABLE
+            case "--watch": watch = true; continue
+            #else
+            case "--watch": throw Failure("--watch is only available on Linux and Windows")
+            #endif
+            #if LOOM_CAPTURE && LOOM_PORTABLE
+            case "--drive": drive = true; continue
+            case "--inspect": inspect = true; continue
+            case "--validate": validate = true; continue
+            case "--profile": profile = true; continue
+            case "--budget": budget = true; continue
+            case "--record": record = true; continue
+            case "--anonymize": anonymize = true; continue
+            #endif
+            default: break
+            }
+
+            guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
             switch argument {
             #if LOOM_CAPTURE && LOOM_PORTABLE
             case "--test":
@@ -412,7 +383,7 @@ struct Options {
         guard component == nil else { throw Failure("--component requires --contract-test or --previews") }
         guard contracts == nil else { throw Failure("--contracts requires --previews") }
         guard out == nil || previews != nil else { throw Failure("--out requires --previews") }
-        let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
+        let toolMode = drive || inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
         if check {
             let allowed = ["--check", "--data", "--steps", "--find", "--pictures", "--json", "--prelude", "--scenario", "--mock", "--size", "--scale", "--theme", "--strings", "--media", "--icons"]
             if let otherOption = seenOptions.first(where: { !allowed.contains($0) }) { throw Failure("--check cannot be combined with \(otherOption)") }
@@ -434,41 +405,21 @@ struct Options {
             }
         } else if checkData != nil || checkSteps != nil || checkKinds != nil || checkPictures != nil {
             throw Failure("--data, --steps, --find and --pictures require --check")
-        } else if inspect {
-            if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
-                throw Failure("--inspect cannot be combined with \(otherOption)")
+        } else if toolMode, previews == nil {
+            let modes: [(String, [String])] = [
+                ("--drive", ["--strings", "--scale", "--theme", "--icons", "--media"]),
+                ("--inspect", ["--element", "--question", "--width", "--tokens"]),
+                ("--query", ["--width", "--tokens"]), ("--validate", ["--width", "--inset"]),
+                ("--journal", []), ("--profile", ["--top"]), ("--budget", []),
+                ("--record", ["--width", "--step", "--element", "--anonymize"])
+            ]
+            for (mode, flags) in modes where seenOptions.contains(mode) {
+                if let other = seenOptions.first(where: { !([mode, "--prelude", "--scenario"] + flags).contains($0) }) {
+                    throw Failure("\(mode) cannot be combined with \(other)")
+                }
+                guard screen != nil else { throw Failure("\(mode) requires a screen") }
             }
-            guard screen != nil else { throw Failure("--inspect requires a screen") }
-        } else if query != nil {
-            if let otherOption = seenOptions.first(where: { !["--query", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
-                throw Failure("--query cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--query requires a screen") }
-        } else if validate {
-            if let otherOption = seenOptions.first(where: { !["--validate", "--prelude", "--scenario", "--width", "--inset"].contains($0) }) {
-                throw Failure("--validate cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--validate requires a screen") }
-        } else if journal != nil {
-            if let otherOption = seenOptions.first(where: { !["--journal", "--prelude", "--scenario"].contains($0) }) {
-                throw Failure("--journal cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--journal requires a screen") }
-        } else if profile {
-            if let otherOption = seenOptions.first(where: { !["--profile", "--prelude", "--scenario", "--top"].contains($0) }) {
-                throw Failure("--profile cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--profile requires a screen") }
-        } else if budget {
-            if let otherOption = seenOptions.first(where: { !["--budget", "--prelude", "--scenario"].contains($0) }) {
-                throw Failure("--budget cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--budget requires a screen") }
-        } else if record {
-            if let otherOption = seenOptions.first(where: { !["--record", "--prelude", "--scenario", "--width", "--step", "--element", "--anonymize"].contains($0) }) {
-                throw Failure("--record cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--record requires a screen") }
+            if drive, !(0.5...4).contains(scale) { throw Failure("--scale must be 0.5...4") }
         } else if previews != nil {
         } else {
             guard question == nil else { throw Failure("--question requires --inspect") }

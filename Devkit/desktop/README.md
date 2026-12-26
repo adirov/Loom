@@ -20,6 +20,10 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 `--sounds sounds.json` names the document's own sounds, such as `{"ding":"ding.wav"}` for `audio.play("ding")`. In an app they come from the package, from `LoomAudio.register` or from `LoomAudio.soundLoader`. File paths are relative to the manifest. Without the option LoomDesktop looks for `sounds/sounds.json` beside the screen and in the folders above it, like `media/media.json`. A file found this way may only name files in its folder. If it does more or isn't such a map, stderr says so and it isn't used. `--sounds folder` takes every sound file of a folder under its name with and without the extension, as in a plugin package. The files are decoded by [`LoomAudioPayload.decodeFile`](../../docs/audio.md), without `ffmpeg`, in the background from the start. A sound has one or two channels at 8 to 48 kHz. There can be up to 256 files of up to 32 MiB and ten minutes, and 128 MiB of decoded sound in all, which is almost six minutes of stereo at 48 kHz. A changed file is read again after a restart. A name without a file, and a file that can't be read, is reported once on stderr and stays silent. `builtin:` names always mean the built-in sounds.
 
+## Drive a mock
+
+After the normal `package.sh` build run `python3 ../../tools/drive/drive.py demo/input.loom` from this directory. On Windows use `python`. The command opens the mock and lists visible controls. Add `--steps '[{"type":["@0.3","My note"]}]'` for a change report. The `--drive` transport on LoomDesktop is private to the driver and uses newline-delimited JSON on standard input and output.
+
 ## Checking a screen
 
 `./LoomDesktop my.loom --check` runs the screen without a window with generated data and reports rows that jump. See [checking a screen](../../docs/screen-check.md).

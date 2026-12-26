@@ -2,7 +2,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 
-public struct LoomScenario {
+public struct LoomScenario: Equatable {
     public var state: [String: Value] = [:]
     public var update: [String: Value] = [:]
     public var libraries: [String: Value] = [:]
@@ -95,7 +95,7 @@ public struct LoomScenario {
         }
     }
 
-    fileprivate mutating func apply(_ values: [String: Value]) throws {
+    mutating func apply(_ values: [String: Value]) throws {
         func fields(_ key: String) throws -> [String: Value] {
             guard let value = values[key] else { return [:] }
             guard case let .record(record) = value else { throw LoomToolError("\(key) must be a record") }
@@ -142,6 +142,20 @@ public struct LoomScenarioFile {
 
     public init() {
         scenarios = ["default": LoomScenario()]
+    }
+
+    @_spi(LoomDesktop) public init(desktopFile file: URL) throws {
+        if file.pathExtension == "loom" {
+            try self.init(loom: String(contentsOf: file, encoding: .utf8))
+        } else {
+            guard let value = LoomJSON.decodeUTF8(try Data(contentsOf: file), maxBytes: 64 << 20, maxNodes: 2_000_000, maxDepth: 48) else {
+                throw LoomToolError("\(file.path): expected a JSON object")
+            }
+            if let base = value.fixtureFields?["scenarios"]?.fixtureFields?["default"], base.fixtureFields == nil {
+                throw LoomToolError("default scenario in \(file.lastPathComponent) must be an object")
+            }
+            try self.init(json: value)
+        }
     }
 
     init(json: Value) throws {

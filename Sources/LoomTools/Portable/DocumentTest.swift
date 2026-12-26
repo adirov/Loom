@@ -197,7 +197,10 @@ extension LoomTestScreen {
         return value
     }
 
-    private func execute(_ args: FixtureArgs) throws {
+    func execute(_ args: FixtureArgs, target: Element? = nil) throws {
+        func existing(_ id: String, _ verb: String) throws -> Element {
+            try target ?? self.existing(id, verb)
+        }
         switch args.name {
         case "set":
             try args.validate(0, Set(args.named.keys))

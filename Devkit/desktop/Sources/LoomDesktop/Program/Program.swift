@@ -54,6 +54,10 @@ public enum LoomDesktopProgram {
                 print(report.summary)
                 exit(report.failed == 0 ? 0 : 1)
             }
+            if options.drive, let screen = options.screen {
+                try DesktopDocumentTests.drive(screen, options: options)
+                exit(0)
+            }
             if options.inspect, let screen = options.screen {
                 let elements = try DesktopDocumentTests.inspect(screen, options: options)
                 if options.question != nil {

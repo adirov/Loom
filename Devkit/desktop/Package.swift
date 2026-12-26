@@ -68,11 +68,7 @@ let package = Package(
     ]
 )
 
-if !capture.isEmpty {
-    package.targets.first { $0.name == "LoomDesktop" }?.dependencies += [
-        .product(name: "LoomTools", package: "Loom"),
-    ]
-}
+package.targets.first { $0.name == "LoomDesktop" }?.dependencies.append(.product(name: "LoomTools", package: "Loom"))
 
 let services = URL(fileURLWithPath: Context.environment["LOOM_PLATFORM_SERVICES"] ?? Context.packageDirectory + "/../../../PlatformServices").standardized.path
 if let rust = Context.environment["LOOM_ANDROID"] {
@@ -80,7 +76,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
     package.targets = [
         .target(
             name: "LoomAndroid",
-            dependencies: [cHost, renderer, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom")],
+            dependencies: [.product(name: "LoomTools", package: "Loom"), cHost, renderer, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom")],
             path: "Sources/LoomDesktop",
             exclude: ["HostWindow.swift", "Window.swift", "WindowPlace.swift", "Program"],
             swiftSettings: [.define("LOOM_ANDROID_DEMO")],
