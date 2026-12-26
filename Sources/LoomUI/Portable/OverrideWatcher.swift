@@ -134,15 +134,15 @@ public final class LoomOverrideWatcher {
     public func notify(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
         queue.async { [self] in
-            lock.lock()
-            let subscribed = Set(subscriptions.values.map { $0.id })
-            lock.unlock()
-            let dependents = LoomScreenResolver.moduleDependents(ids, among: subscribed.subtracting(ids))
-            lock.lock()
-            let targets = subscriptions.values.filter { ids.contains($0.id) || dependents.contains($0.id) }
-            lock.unlock()
-            for target in targets { target.handler() }
+            for target in targets(of: ids) { target.handler() }
         }
+    }
+
+    private func targets(of ids: Set<String>, all: Bool = false) -> [(id: String, handler: () -> Void)] {
+        let dependents = LoomScreenResolver.moduleDependents(ids, among: subscribedIDs.subtracting(ids))
+        lock.lock()
+        defer { lock.unlock() }
+        return subscriptions.values.filter { all || ids.contains($0.id) || dependents.contains($0.id) }
     }
 
     fileprivate func remove(_ subscription: Subscription) {
@@ -190,14 +190,7 @@ public final class LoomOverrideWatcher {
     private func deliver(_ changed: Set<String>) {
         guard !changed.isEmpty else { return }
         if changed.contains("components") { userPrelude.componentsChanged() }
-        lock.lock()
-        let subscribed = Set(subscriptions.values.map { $0.id })
-        lock.unlock()
-        let dependents = LoomScreenResolver.moduleDependents(changed, among: subscribed.subtracting(changed))
-        lock.lock()
-        let all = changed.contains("components")
-        let targets = subscriptions.values.filter { all || changed.contains($0.id) || dependents.contains($0.id) }
-        lock.unlock()
+        let targets = targets(of: changed, all: changed.contains("components"))
         if let warm {
             let ids = Set(targets.map { $0.id })
             for id in ids { warm(id) }

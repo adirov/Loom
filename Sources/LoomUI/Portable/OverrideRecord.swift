@@ -129,10 +129,6 @@ public struct LoomOverrideRecord: Equatable {
         sha256(Data(text.utf8))
     }
 
-    private static func stamp(_ date: Date) -> NSNumber {
-        NSNumber(value: (date.timeIntervalSince1970 * 1000).rounded() / 1000)
-    }
-
     public var json: [String: Any] {
         var object: [String: Any] = [
             "format": LoomOverrideRecord.format,
@@ -141,14 +137,14 @@ public struct LoomOverrideRecord: Equatable {
             "source": source,
             "request": request,
             "diff": diff,
-            "created": LoomOverrideRecord.stamp(created),
-            "updated": LoomOverrideRecord.stamp(updated),
+            "created": LoomOverrideHistory.stamp(created),
+            "updated": LoomOverrideHistory.stamp(updated),
             "state": state.rawValue,
             "reason": reason,
             "attempts": attempts,
         ]
         object["base"] = base?.json
-        object["redoRequested"] = redoRequested.map(LoomOverrideRecord.stamp)
+        object["redoRequested"] = redoRequested.map(LoomOverrideHistory.stamp)
         return object
     }
 
@@ -164,22 +160,13 @@ public struct LoomOverrideRecord: Equatable {
         return data
     }
 
-    private static let reportDateFormatter = ISO8601DateFormatter()
-    private static let reportDateLock = NSLock()
-
-    private static func reportDate(_ date: Date) -> String {
-        reportDateLock.lock()
-        defer { reportDateLock.unlock() }
-        return reportDateFormatter.string(from: date)
-    }
-
     public var report: [String: Any] {
         var out: [String: Any] = [
             "id": id,
             "state": state.rawValue,
             "request": request,
-            "changed": Self.reportDate(updated),
-            "made": Self.reportDate(created),
+            "changed": LoomOverrideHistory.reportDate(updated),
+            "made": LoomOverrideHistory.reportDate(created),
         ]
         out["base"] = base?.json ?? "unknown"
         if !reason.isEmpty { out["reason"] = reason }

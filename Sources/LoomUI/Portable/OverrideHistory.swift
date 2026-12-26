@@ -94,7 +94,7 @@ public struct LoomOverrideHistory: Equatable {
         versions.filter { $0.version <= number }.reduce("") { LoomOverrideRecord.joinRequests($0, $1.request) }
     }
 
-    private static func stamp(_ date: Date) -> NSNumber {
+    static func stamp(_ date: Date) -> NSNumber {
         NSNumber(value: (date.timeIntervalSince1970 * 1000).rounded() / 1000)
     }
 
