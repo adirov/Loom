@@ -2707,7 +2707,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func twist(_ p: CGPoint, by degrees: Double, _ phase: Pinch) { route(.rotate, p, by: degrees, phase) }
 
-    private func route(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Pinch) {
+    public func route(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Pinch) {
         var route = pinches[kind] ?? PinchRoute()
         if phase == .began {
             route.child = pointerPinchTarget(kind) == nil ? child(p) : pressedChild
@@ -2721,17 +2721,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let hostPinch {
             if reachesHost { hostPinch(kind, p, amount, phase) }
         } else {
-            deliver(kind, p, by: amount, phase)
+            _ = deliver(kind, p, by: amount, phase)
         }
     }
 
-    @discardableResult
-    func magnify(_ p: CGPoint, by magnification: Double, _ phase: Pinch) -> Bool { deliver(.magnify, p, by: magnification, phase) }
-
-    @discardableResult
-    func rotate(_ p: CGPoint, by degrees: Double, _ phase: Pinch) -> Bool { deliver(.rotate, p, by: degrees, phase) }
-
-    private func deliver(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Pinch) -> Bool {
+    func deliver(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Pinch) -> Bool {
         if phase == .began {
             pinches[kind, default: PinchRoute()].target = (pressedChild == nil ? pointerPinchTarget(kind) : nil) ?? (runtime.pinchHandlers ? pinchTarget(kind, at: p) : nil)
         }

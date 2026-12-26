@@ -486,11 +486,11 @@ extension Screen: LoomViewSurface {
     }
 
     public func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        magnify(point, by: Double(event.magnification), phase(reachedBy: event))
+        deliver(.magnify, point, by: Double(event.magnification), phase(reachedBy: event))
     }
 
     public func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        rotate(point, by: Double(event.rotation), phase(reachedBy: event))
+        deliver(.rotate, point, by: Double(event.rotation), phase(reachedBy: event))
     }
 
     private func phase(reachedBy event: LoomInputEvent) -> Pinch {
@@ -505,7 +505,7 @@ extension Screen: LoomViewSurface {
 
     private func pinchHost(_ kind: LoomEventKind, at p: CGPoint, by amount: Double, _ phase: Pinch) {
         guard let view = hostingView else {
-            if kind == .rotate { rotate(p, by: amount, phase) } else { magnify(p, by: amount, phase) }
+            _ = deliver(kind, p, by: amount, phase)
             return
         }
         let location = view.convert(p, to: nil)

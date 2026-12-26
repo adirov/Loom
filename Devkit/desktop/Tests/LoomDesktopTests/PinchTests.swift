@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -30,6 +31,15 @@ final class PinchTests: XCTestCase {
         screen.pinch(CGPoint(x: 20, y: 120), by: 0, .cancelled)
         screen.pinch(CGPoint(x: 20, y: 120), by: 0.5, .changed)
         XCTAssertEqual(events, ["top 0 false 20 90 false", "top 0.5 false 20 120 false", "top 0 true 20 120 true"])
+    }
+
+    func testATurnReachesThePageTogetherWithItsZoom() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let screen = try open("Rect().frame(width: 200, height: 200).onMagnify { emit(\"zoom\", magnification, ended) }.onRotate { emit(\"turn\", degrees, ended) }")
+        loom_host_send_pinch(20, 40, 1.5, 90)
+        XCTAssertTrue(try Desktop.run(screen, Options(["pinch.loom", "--wait", "0", "--shot", file.path])))
+        XCTAssertEqual(events, ["zoom 0 false", "zoom 0.5 false", "turn 90 false", "zoom 0 true", "turn 0 true"])
     }
 
     func testReplacingTheScreenCancelsAPinchAtItsLastPoint() throws {

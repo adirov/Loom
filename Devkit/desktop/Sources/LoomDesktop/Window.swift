@@ -331,13 +331,9 @@ func finger(_ kind: UInt32, _ x: Float, _ y: Float) -> Bool {
 
 private func pinched(_ gesture: LoomEventKind, _ kind: UInt32, _ x: Float, _ y: Float, _ amount: Float) {
     guard let phase = Screen.Pinch(rawValue: kind) else { return }
-    if let look = PointerLock.active {
-        if gesture == .rotate { look.twist(by: Double(amount), phase) } else { look.pinch(by: Double(amount), phase) }
-        return
-    }
-    let p = CGPoint(x: Double(x), y: Double(y))
-    guard Desktop.stage?.offersPinch(gesture, p, by: Double(amount), phase) != true else { return }
-    if gesture == .rotate { Desktop.screen?.twist(p, by: Double(amount), phase) } else { Desktop.screen?.pinch(p, by: Double(amount), phase) }
+    let amount = Double(amount), p = CGPoint(x: Double(x), y: Double(y))
+    if let look = PointerLock.active { return gesture == .rotate ? look.twist(by: amount, phase) : look.pinch(by: amount, phase) }
+    if Desktop.stage?.offersPinch(gesture, p, by: amount, phase) != true { Desktop.screen?.route(gesture, p, by: amount, phase) }
 }
 
 #if LOOM_CAPTURE
@@ -384,7 +380,7 @@ func perform(_ step: Options.Step, at index: Int) {
     case let .hover(x, y): loom_host_send_mouse(0, Float(x), Float(y), false, 1)
     case let .scroll(x, y, dx, dy): loom_host_send_scroll(Float(x), Float(y), Float(dx), Float(dy))
     case let .swipe(x, y, dx): loom_host_send_swipe(Float(x), Float(y), Float(dx))
-    case let .pinch(x, y, scale): loom_host_send_pinch(Float(x), Float(y), Float(scale))
+    case let .pinch(x, y, scale): loom_host_send_pinch(Float(x), Float(y), Float(scale), 0)
     case let .type(text): for character in text { _ = loom_host_send_key(String(character), true, false) }
     case let .preedit(text, start, end): loom_host_send_text(1, text, start, end)
     case let .commit(text): loom_host_send_text(0, text, .max, .max)

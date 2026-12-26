@@ -1,9 +1,7 @@
 use super::LIFETIME;
 use crate::desktop::wayland_queue::{PATIENCE, catch_up, wait};
-use gpui::TouchPhase;
 use raw_window_handle::{DisplayHandle, WindowHandle};
 use std::{
-    collections::VecDeque,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
@@ -18,16 +16,10 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
-use wayland_protocols::wp::pointer_gestures::zv1::client::{
-    zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
-    zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
-};
 use wayland_protocols::xdg::activation::v1::client::{
     xdg_activation_token_v1::{self, XdgActivationTokenV1},
     xdg_activation_v1::{self, XdgActivationV1},
 };
-
-const TURN_LIMIT: usize = 8;
 
 static SHELL: Mutex<Option<Shell>> = Mutex::new(None);
 
@@ -48,7 +40,6 @@ struct Seat {
     seat: WlSeat,
     pointer: Option<WlPointer>,
     keyboard: Option<WlKeyboard>,
-    pinch: Option<ZwpPointerGesturePinchV1>,
     pointed: Option<WlSurface>,
     focused: Option<WlSurface>,
 }
@@ -60,23 +51,11 @@ struct State {
     press: Option<Press>,
     question: u32,
     answer: Option<String>,
-    gestures: Option<ZwpPointerGesturesV1>,
-    turns: Turns,
-}
-
-#[derive(Default)]
-struct Turns {
-    gestures: VecDeque<f32>,
-    claimed: bool,
-    begun: bool,
 }
 
 impl Seat {
     fn drop_pointer(&mut self) {
         self.pointed = None;
-        if let Some(pinch) = self.pinch.take() {
-            pinch.destroy();
-        }
         if let Some(pointer) = self.pointer.take().filter(|pointer| pointer.version() >= wl_pointer::REQ_RELEASE_SINCE) {
             pointer.release();
         }
@@ -86,47 +65,6 @@ impl Seat {
         self.focused = None;
         if let Some(keyboard) = self.keyboard.take().filter(|keyboard| keyboard.version() >= wl_keyboard::REQ_RELEASE_SINCE) {
             keyboard.release();
-        }
-    }
-}
-
-impl Turns {
-    fn begin(&mut self) {
-        if self.gestures.len() == TURN_LIMIT {
-            self.gestures.pop_front();
-        }
-        self.gestures.push_back(0.);
-    }
-
-    fn add(&mut self, degrees: f32) {
-        if let Some(turn) = self.gestures.back_mut() {
-            *turn += degrees;
-        }
-    }
-
-    fn take(&mut self, phase: TouchPhase) -> Option<(TouchPhase, f32)> {
-        match phase {
-            TouchPhase::Started => {
-                if self.claimed {
-                    self.gestures.pop_front();
-                }
-                self.claimed = !self.gestures.is_empty();
-                self.begun = false;
-                None
-            }
-            TouchPhase::Moved => {
-                let degrees = std::mem::take(self.gestures.front_mut()?);
-                if self.begun {
-                    return Some((phase, degrees));
-                }
-                self.begun = degrees != 0.;
-                self.begun.then_some((TouchPhase::Started, degrees))
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                self.claimed = false;
-                let left = self.gestures.pop_front()?;
-                std::mem::take(&mut self.begun).then_some((phase, if phase == TouchPhase::Cancelled { 0. } else { left }))
-            }
         }
     }
 }
@@ -155,19 +93,15 @@ impl Dispatch<WlRegistry, ()> for State {
             wl_registry::Event::Global { name, interface, .. } if interface == XdgActivationV1::interface().name => {
                 state.activation = Some(registry.bind(name, 1, queue, ()));
             }
-            wl_registry::Event::Global { name, interface, version } if interface == ZwpPointerGesturesV1::interface().name => {
-                state.gestures = Some(registry.bind(name, version.min(3), queue, ()));
-            }
             wl_registry::Event::Global { name, interface, version } if interface == WlSeat::interface().name && state.seat.is_none() => {
                 let seat = registry.bind(name, version.min(7), queue, ());
-                state.seat = Some(Seat { global: name, seat, pointer: None, keyboard: None, pinch: None, pointed: None, focused: None });
+                state.seat = Some(Seat { global: name, seat, pointer: None, keyboard: None, pointed: None, focused: None });
             }
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some(mut seat) = state.seat.take_if(|seat| seat.global == name) {
                     seat.drop_pointer();
                     seat.drop_keyboard();
                     state.press = None;
-                    state.turns = Turns::default();
                 }
             }
             _ => {}
@@ -180,11 +114,8 @@ impl Dispatch<WlSeat, ()> for State {
         let (wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) }, Some(seat)) = (event, &mut state.seat) else { return };
         if !capabilities.contains(Capability::Pointer) {
             seat.drop_pointer();
-            state.turns = Turns::default();
         } else if seat.pointer.is_none() {
-            let pointer = seat.seat.get_pointer(queue, ());
-            seat.pinch = state.gestures.as_ref().map(|gestures| gestures.get_pinch_gesture(&pointer, queue, ()));
-            seat.pointer = Some(pointer);
+            seat.pointer = Some(seat.seat.get_pointer(queue, ()));
         }
         if !capabilities.contains(Capability::Keyboard) {
             seat.drop_keyboard();
@@ -215,20 +146,6 @@ impl Dispatch<WlKeyboard, ()> for State {
             (wl_keyboard::Event::Key { serial, state: WEnum::Value(KeyState::Pressed), .. }, _) => {
                 state.pressed(serial, |seat| seat.focused.clone());
             }
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<ZwpPointerGesturesV1, ()> for State {
-    fn event(_: &mut Self, _: &ZwpPointerGesturesV1, _: zwp_pointer_gestures_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
-}
-
-impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
-    fn event(state: &mut Self, _: &ZwpPointerGesturePinchV1, event: zwp_pointer_gesture_pinch_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        match event {
-            zwp_pointer_gesture_pinch_v1::Event::Begin { .. } => state.turns.begin(),
-            zwp_pointer_gesture_pinch_v1::Event::Update { rotation, .. } => state.turns.add(-rotation as f32),
             _ => {}
         }
     }
@@ -315,13 +232,6 @@ pub fn heard() {
     }
 }
 
-pub fn turned(phase: TouchPhase) -> Option<(TouchPhase, f32)> {
-    let mut shell = SHELL.try_lock().ok()?;
-    let shell = shell.as_mut()?;
-    shell.catch_up()?;
-    shell.state.turns.take(phase)
-}
-
 pub fn token() -> Option<String> {
     lock().as_mut()?.token()
 }
@@ -357,7 +267,6 @@ mod tests {
     const COMPOSITOR: u32 = 5;
     const SEAT: u32 = 6;
     const ACTIVATION: u32 = 7;
-    const GESTURES: u32 = 8;
 
     struct Client;
 
@@ -375,7 +284,6 @@ mod tests {
         seat: u32,
         pointer: u32,
         keyboard: u32,
-        pinch: u32,
     }
 
     fn serve(mut socket: UnixStream, requests: &Sender<Request>, silent: &AtomicBool) -> Option<()> {
@@ -391,7 +299,6 @@ mod tests {
                     announce(&socket, last, COMPOSITOR, "wl_compositor", 6);
                     announce(&socket, last, SEAT, "wl_seat", 7);
                     announce(&socket, last, ACTIVATION, "xdg_activation_v1", 1);
-                    announce(&socket, last, GESTURES, "zwp_pointer_gestures_v1", 3);
                 }
                 (registry, wl_registry::REQ_BIND_OPCODE) if registries.contains(&registry) => match arguments[1..].starts_with(&text("wl_seat")) {
                     true => emit(&socket, last, wl_seat::EVT_CAPABILITIES_OPCODE, &[3]),
@@ -428,7 +335,7 @@ mod tests {
             let globals = connection.display().get_registry(&queue.handle(), ());
             let compositor: WlCompositor = globals.bind(COMPOSITOR, 6, &queue.handle(), ());
             let surface = compositor.create_surface(&queue.handle(), ());
-            Self { socket, requests, silent, shell, surface, registry: 0, seat: 0, pointer: 0, keyboard: 0, pinch: 0 }
+            Self { socket, requests, silent, shell, surface, registry: 0, seat: 0, pointer: 0, keyboard: 0 }
         }
 
         fn sync(&mut self) {
@@ -442,9 +349,6 @@ mod tests {
             (self.registry, self.seat) = (*registry, *bound.last().unwrap());
             let device = |opcode| seen.iter().find(|request| (request.0, request.1) == (self.seat, opcode)).unwrap().2[0];
             (self.pointer, self.keyboard) = (device(wl_seat::REQ_GET_POINTER_OPCODE), device(wl_seat::REQ_GET_KEYBOARD_OPCODE));
-            let pointer = self.pointer;
-            let gesture = seen.iter().find(|(_, opcode, a)| *opcode == zwp_pointer_gestures_v1::REQ_GET_PINCH_GESTURE_OPCODE && a.len() == 2 && a[1] == pointer);
-            self.pinch = gesture.unwrap().2[0];
         }
 
         fn window(&self) -> u32 {
@@ -581,121 +485,5 @@ mod tests {
 
         let (client, _) = UnixStream::pair().unwrap();
         assert!(Shell::new(Connection::from_socket(client).unwrap()).is_none());
-    }
-
-    impl Desktop {
-        fn put(&self, opcode: u16, arguments: &[u32]) {
-            emit(&self.socket, self.pinch, opcode, arguments);
-        }
-
-        fn begin(&self) {
-            self.put(zwp_pointer_gesture_pinch_v1::EVT_BEGIN_OPCODE, &[1, 0, self.window(), 2]);
-        }
-
-        fn turn(&self, clockwise: i32) {
-            self.put(zwp_pointer_gesture_pinch_v1::EVT_UPDATE_OPCODE, &[0, 0, 0, 256, (clockwise * 256) as u32]);
-        }
-
-        fn end(&self, cancelled: u32) {
-            self.put(zwp_pointer_gesture_pinch_v1::EVT_END_OPCODE, &[2, 0, cancelled]);
-        }
-
-        fn read(&self) {
-            let connection = self.shell.connection.clone();
-            connection.new_event_queue::<Client>().roundtrip(&mut Client).unwrap();
-        }
-
-        fn takes(&mut self, phase: TouchPhase) -> Option<(TouchPhase, f32)> {
-            self.shell.catch_up().unwrap();
-            self.shell.state.turns.take(phase)
-        }
-    }
-
-    #[test]
-    fn a_turn_without_a_change_of_scale_is_heard_counterclockwise() {
-        let mut desktop = Desktop::start();
-        assert_eq!(desktop.takes(TouchPhase::Started), None);
-        desktop.begin();
-        desktop.sync();
-        assert_eq!(desktop.takes(TouchPhase::Started), None);
-        for (clockwise, heard) in [(5, (TouchPhase::Started, -5.)), (-3, (TouchPhase::Moved, 3.))] {
-            desktop.turn(clockwise);
-            desktop.sync();
-            assert_eq!(desktop.takes(TouchPhase::Moved), Some(heard));
-        }
-        desktop.end(0);
-        desktop.sync();
-        assert_eq!(desktop.takes(TouchPhase::Ended), Some((TouchPhase::Ended, 0.)));
-        assert_eq!(desktop.takes(TouchPhase::Moved), None);
-    }
-
-    #[test]
-    fn a_zoom_without_a_turn_is_no_turn() {
-        for (cancelled, last) in [(0, TouchPhase::Ended), (1, TouchPhase::Cancelled)] {
-            let mut desktop = Desktop::start();
-            desktop.begin();
-            for scale in [384, 512] {
-                desktop.put(zwp_pointer_gesture_pinch_v1::EVT_UPDATE_OPCODE, &[0, 0, 0, scale, 0]);
-            }
-            desktop.end(cancelled);
-            desktop.sync();
-            let heard = [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Moved, last].map(|phase| desktop.takes(phase));
-            assert_eq!(heard, [None; 4]);
-            assert!(desktop.shell.state.turns.gestures.is_empty());
-        }
-    }
-
-    #[test]
-    fn angles_read_ahead_of_the_window_are_counted_once() {
-        let mut desktop = Desktop::start();
-        desktop.begin();
-        desktop.turn(5);
-        desktop.turn(2);
-        desktop.end(0);
-        desktop.begin();
-        desktop.turn(11);
-        desktop.read();
-        let heard = [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Moved, TouchPhase::Ended, TouchPhase::Started, TouchPhase::Moved];
-        let expected = [
-            None,
-            Some((TouchPhase::Started, -7.)),
-            Some((TouchPhase::Moved, 0.)),
-            Some((TouchPhase::Ended, 0.)),
-            None,
-            Some((TouchPhase::Started, -11.)),
-        ];
-        assert_eq!(heard.map(|phase| desktop.takes(phase)), expected);
-    }
-
-    #[test]
-    fn the_end_brings_what_is_left_and_a_cancel_drops_it() {
-        for (cancelled, phase, left) in [(0, TouchPhase::Ended, -4.), (1, TouchPhase::Cancelled, 0.)] {
-            let mut desktop = Desktop::start();
-            desktop.begin();
-            desktop.turn(9);
-            desktop.sync();
-            assert_eq!(desktop.takes(TouchPhase::Started), None);
-            assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -9.)));
-            desktop.turn(4);
-            desktop.end(cancelled);
-            desktop.read();
-            assert_eq!(desktop.takes(phase), Some((phase, left)));
-            assert!(desktop.shell.state.turns.gestures.is_empty());
-        }
-    }
-
-    #[test]
-    fn a_gesture_the_window_never_ended_is_forgotten() {
-        let mut desktop = Desktop::start();
-        desktop.begin();
-        desktop.turn(40);
-        desktop.sync();
-        assert_eq!(desktop.takes(TouchPhase::Started), None);
-        desktop.end(0);
-        desktop.begin();
-        desktop.turn(1);
-        desktop.sync();
-        assert_eq!(desktop.takes(TouchPhase::Started), None);
-        assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -1.)));
     }
 }

@@ -1463,12 +1463,13 @@ pub fn loom_host_send_swipe(x: f32, y: f32, dx: f32) {
 
 #[cfg(feature = "capture")]
 #[ffi_export]
-pub fn loom_host_send_pinch(x: f32, y: f32, scale: f32) {
+pub fn loom_host_send_pinch(x: f32, y: f32, scale: f32, counterclockwise: f32) {
     let position = gpui::point(px(x), px(y));
-    let steps = [(gpui::TouchPhase::Started, 0.), (gpui::TouchPhase::Moved, scale - 1.), (gpui::TouchPhase::Ended, 0.)];
+    let steps = [(gpui::TouchPhase::Started, 0., 0.), (gpui::TouchPhase::Moved, scale - 1., -counterclockwise), (gpui::TouchPhase::Ended, 0., 0.)];
     QUEUE.with_borrow_mut(|q| {
-        for (phase, delta) in steps {
-            q.push(Step::Input(gpui::PlatformInput::Pinch(gpui::PinchEvent { position, delta, phase, ..Default::default() })));
+        for (phase, delta, turn) in steps {
+            let rotation = gpui::degrees(turn);
+            q.push(Step::Input(gpui::PlatformInput::Pinch(gpui::PinchEvent { position, delta, rotation, phase, ..Default::default() })));
         }
     });
 }
