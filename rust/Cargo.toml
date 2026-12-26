@@ -1,0 +1,3 @@
+[workspace]
+members = ["audio-payload"]
+resolver = "3"
