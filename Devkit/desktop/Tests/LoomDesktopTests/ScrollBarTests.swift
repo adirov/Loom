@@ -89,6 +89,26 @@ final class ScrollBarTests: ScreenTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testAClickOnTheTrackGlidesOnePage() throws {
+        let screen = try open(list()), scroll = try scroll(screen)
+        press(screen, 195, 190)
+        release(screen, 195, 190)
+        var offsets: [CGFloat] = []
+        for _ in 0..<12 {
+            step(screen, 0.05)
+            offsets.append(scroll.scrollOffset.y)
+        }
+        XCTAssertTrue(offsets.contains { $0 > 0 && $0 < 176 }, "\(offsets)")
+        XCTAssertEqual(offsets.last, 176)
+        press(screen, 195, 190)
+        release(screen, 195, 190)
+        step(screen, 0.05)
+        press(screen, 195, 190)
+        release(screen, 195, 190)
+        for _ in 0..<12 { step(screen, 0.05) }
+        XCTAssertEqual(scroll.scrollOffset.y, 528)
+    }
+
     func testAHiddenBarLeavesTheWholeWidthToTheRows() throws {
         for source in [list(".scrollIndicators(false)"), "ScrollView { Rect().frame(width: 200, height: 40).onTap { emit(\"tap\", 0) } }.fillWidth().fillHeight()"] {
             let screen = try open(source)
@@ -387,5 +407,63 @@ final class ScrollBarTests: ScreenTestCase {
         window.files = ["/tmp/a.png"]
         XCTAssertTrue(window.dropFiles(at: CGPoint(x: 195, y: 100)))
         XCTAssertEqual(events, ["drop 1"])
+    }
+
+    func testProbeTheBarWidensOverTime() throws {
+        let stage = try PaintStage(list(), size)
+        stage.frame(0)
+        let root = stage.session.runtime.root!
+        var found: Element? = root.kind == .scroll ? root : nil
+        root.forEachDescendant { if $0.kind == .scroll { found = $0 } }
+        _ = stage.painter.bar.show(try XCTUnwrap(found))
+        let early = try XCTUnwrap(TestPNG.decode(try stage.shot(0.01))), late = try XCTUnwrap(TestPNG.decode(try stage.shot(1)))
+        XCTAssertFalse(early.rgb(191, 20) == late.rgb(191, 20), "\(early.rgb(191, 20)) \(late.rgb(191, 20)) \(late.rgb(100, 20))")
+    }
+
+    func testProbeTheBarHasTheColorOfTheMac() throws {
+        for theme in ["Day", "Night"] {
+            let ink = try Palette(file: nil, name: theme).ink(.token("secondary"), "secondary").opaque(0.6)
+            let color = LoomColor.loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a)
+            let mac = try indicatorPicture(theme, style: .init(width: LoomScroller.width, radius: LoomScroller.width / 2, inset: LoomScroller.inset, day: color, night: color))
+            let plain = try indicatorPicture(theme, style: nil)
+            XCTAssertTrue(plain.rgb(196, 20) == mac.rgb(196, 20), "\(theme) here \(plain.rgb(196, 20)) mac \(mac.rgb(196, 20))")
+        }
+    }
+
+    func testProbeTheKnobOfAnotherListFadesToo() throws {
+        let screen = try open("HStack(spacing: 0) { ScrollView { Rect().frame(width: 100, height: 900) }.id(\"a\").frame(width: 100, height: 200); ScrollView { Rect().frame(width: 100, height: 900) }.id(\"b\").frame(width: 100, height: 200) }")
+        for x in [50.0, 150] { screen.scroll(CGPoint(x: x, y: 100), dx: 0, dy: -20, precise: false) }
+        screen.frame(size, scale: 1, time: 0.1)
+        for id in ["a", "b"] { XCTAssertGreaterThan(screen.indicator(try element(screen, id)), 0, id) }
+    }
+
+    func testProbeTheKnobSitsOnWholePixels() throws {
+        func picture(_ offset: CGFloat) throws -> [UInt8] {
+            let stage = try PaintStage("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()", size)
+            stage.frame(0)
+            let root = stage.session.runtime.root!
+            var found: Element? = root.kind == .scroll ? root : nil
+            root.forEachDescendant { if $0.kind == .scroll { found = $0 } }
+            let scroll = try XCTUnwrap(found)
+            scroll.scrollOffset.y = offset
+            stage.painter.scrolled = (scroll, 0)
+            return Array(try XCTUnwrap(TestPNG.decode(try stage.shot(0))).rgba)
+        }
+        XCTAssertTrue(try picture(33) == picture(35))
+        XCTAssertFalse(try picture(35) == picture(60))
+    }
+
+    func testProbePageKeysMoveTheFirstListAndOnlyWithoutAFocusedControl() throws {
+        let lists = "HStack(spacing: 0) { ScrollView { Rect().frame(width: 100, height: 900).onTap { emit(\"tap\") } }.id(\"a\").frame(width: 100, height: 200); ScrollView { Rect().frame(width: 100, height: 900) }.id(\"b\").frame(width: 100, height: 200) }"
+        func offsets(_ prepare: (Screen) -> Void, _ key: String) throws -> [CGFloat] {
+            let screen = try open(lists)
+            prepare(screen)
+            screen.key(key, modifiers: 0)
+            for _ in 0..<4 { step(screen) }
+            return [try element(screen, "a").scrollOffset.y, try element(screen, "b").scrollOffset.y]
+        }
+        XCTAssertEqual(try offsets({ self.hover($0, 150, 100) }, "pagedown"), [176, 0], "pointer over the second")
+        XCTAssertEqual(try offsets({ $0.key("tab", modifiers: 0) }, "pagedown"), [0, 0], "with a focused control")
+        XCTAssertEqual(try offsets({ _ in }, "down"), [0, 0], "arrow")
     }
 }
