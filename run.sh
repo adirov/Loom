@@ -5,7 +5,7 @@ set -u
 LOOM=$(cd "$1" && pwd) PROGRAM=$(realpath "$2") HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$HERE/results/$(git -C "$LOOM" rev-parse --short=9 HEAD); mkdir -p "$OUT"
 RUN=$(mktemp -d); chmod 700 "$RUN"; export XDG_RUNTIME_DIR=$RUN
-printf 'xwayland disable\ndefault_border none\noutput HEADLESS-1 resolution 1280x720\n' > "$RUN/config"
+printf 'xwayland disable\ndefault_border none\noutput HEADLESS-1 resolution 1280x720\nseat * pointer_constraint enable\n' > "$RUN/config"
 APP= SWAY=
 trap '[ -n "$APP" ] && kill $APP; [ -n "$SWAY" ] && kill $SWAY' EXIT
 env -u WAYLAND_DISPLAY -u DISPLAY -u SWAYSOCK WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$RUN/config" > "$OUT/sway.log" 2>&1 &
@@ -16,7 +16,7 @@ for _ in $(seq 50); do S=$(ls "$RUN" | grep -E '^wayland-[0-9]+$' | head -1); [ 
 SWAYSOCK=$(ls "$RUN"/sway-ipc.*.sock | head -1); export SWAYSOCK WAYLAND_DISPLAY=$S GPUI_TEST_ISOLATED_DISPLAY=$S; unset DISPLAY
 FAILED=0
 step() { if [ "$1" = 0 ]; then echo "PASS $2"; else echo "FAIL $2"; FAILED=1; fi; }
-test_rust() { (cd "$LOOM/Devkit/gpui" && cargo test --locked --features capture --lib -- "$@"); }
+test_rust() { (cd "$LOOM/Devkit/gpui" && cargo test --locked --features capture --lib --no-run && timeout 300 cargo test --locked --features capture --lib -- "$@"); }
 test_rust wayland > "$OUT/tests.log" 2>&1; step $? "tests with a fake desktop"
 test_rust sway_locks --ignored > "$OUT/sway-test.log" 2>&1; step $? "test in sway"
 grep -hE '^test .*(ok|FAILED|ignored.*)$|^test result|panicked' "$OUT/tests.log" "$OUT/sway-test.log"

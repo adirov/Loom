@@ -16,6 +16,7 @@ use wayland_client::{
         wl_output::WlOutput,
         wl_pointer::ButtonState,
         wl_registry::{self, WlRegistry},
+        wl_seat::WlSeat,
         wl_shm::{Format, WlShm},
         wl_shm_pool::WlShmPool,
     },
@@ -27,6 +28,17 @@ use wayland_protocols_wlr::{
     },
     virtual_pointer::v1::client::{zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1, zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1},
 };
+
+mod keyboard {
+    use wayland_client::{self, protocol::*};
+    pub mod __interfaces {
+        use wayland_client::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!("virtual-keyboard.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("virtual-keyboard.xml");
+}
+use keyboard::{zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1};
 
 #[derive(Default)]
 struct State {
@@ -67,6 +79,9 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for State {
 delegate_noop!(State: ZwlrVirtualPointerManagerV1);
 delegate_noop!(State: ZwlrVirtualPointerV1);
 delegate_noop!(State: ZwlrScreencopyManagerV1);
+delegate_noop!(State: ZwpVirtualKeyboardManagerV1);
+delegate_noop!(State: ZwpVirtualKeyboardV1);
+delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: WlShmPool);
 delegate_noop!(State: ignore WlShm);
 delegate_noop!(State: ignore WlOutput);
@@ -206,7 +221,10 @@ fn main() {
         queue,
         failed: false,
     };
+    let (seat, keyboards): (WlSeat, ZwpVirtualKeyboardManagerV1) = (globals.bind(&handle, 1..=1, ()).unwrap(), globals.bind(&handle, 1..=1, ()).unwrap());
+    let _keyboard = keyboards.create_virtual_keyboard(&seat, &handle, ());
     driver.sync();
+    sleep(Duration::from_millis(500));
     for step in env::args().skip(1) {
         let parts: Vec<&str> = step.split(',').collect();
         let number = |i: usize| parts[i].parse::<f64>().unwrap();

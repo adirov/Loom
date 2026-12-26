@@ -51,8 +51,10 @@ version = "0.1.0"
 dependencies = [
  "png",
  "rustix",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols-wlr",
+ "wayland-scanner",
 ]
 
 [[package]]
