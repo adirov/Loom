@@ -122,7 +122,7 @@ final class HostWindow: LoomRenderWindow {
         flights?.end()
         documents?.end()
         documents = nil
-        (screen, back, stage) = (nil, nil, nil)
+        (screen, back, stage, RenderWindows.parts[id]) = (nil, nil, nil, nil)
         Desktop.leaves(self)
     }
 }

@@ -64,6 +64,7 @@ struct Signals {
 static SIGNALS: Mutex<Signals> = Mutex::new(Signals { waiting: false, send: None });
 
 const EARLY: f64 = 0.004;
+const SOON: f64 = 0.02;
 const SOFTWARE_PACE: f64 = 1. / 30.;
 const UNDRAWN: Duration = Duration::from_secs(2);
 
@@ -273,9 +274,18 @@ fn follow(window: &mut Window, cx: &App) {
         window.on_next_frame(|window, cx| {
             panes::enter(window);
             FOLLOWING.set(false);
-            match PACED.get().into_iter().chain(LINKED.get()).reduce(f64::min) {
+            let frame = PACED.get().into_iter().chain(LINKED.get()).reduce(f64::min);
+            match frame.into_iter().chain(next_look()).reduce(f64::min) {
                 Some(due) if now() < due => follow(window, cx),
-                Some(_) if !STAGING.get() && surface::request_redraw() => advance(window, cx),
+                Some(_) if !STAGING.get() && surface::request_redraw() => {
+                    if frame.is_some_and(|due| due <= now()) {
+                        return advance(window, cx);
+                    }
+                    turn_scene(window, cx);
+                    if frame.is_some() {
+                        follow(window, cx);
+                    }
+                }
                 _ => {}
             }
         });
@@ -330,10 +340,12 @@ fn restage(window: &mut Window, cx: &mut App) {
     };
     let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
     if scene == shown.scene && !field::moved() && !access::changed() {
+        SHOWN.set(Some(Shown { scene, ..shown }));
         surface::unchanged();
         settle(window, cx);
     } else {
-        let steps = (!window.is_a11y_active()).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
+        let is_kept = !window.is_a11y_active() && !shown.scene.has_parts() && !scene.has_parts();
+        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
         if steps.is_some() {
             cx.notify(shown.view);
         } else {
@@ -351,6 +363,10 @@ fn next_turn() -> Option<f64> {
     SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_turn())
 }
 
+fn next_look() -> Option<f64> {
+    SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_look())
+}
+
 fn turn_scene(window: &mut Window, cx: &mut App) {
     if STAGING.get() || NEXT.with_borrow(Option::is_some) {
         return;
@@ -362,13 +378,14 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     else {
         return restage(window, cx);
     };
+    let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
     let steps = shown.steps.clone().unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
     cx.notify(shown.view);
-    NEXT.set(Some(Shown { scene: shown.scene.at(time), steps: Some(steps), ..shown }));
+    NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
 }
 
 fn await_turn(window: &mut Window, cx: &mut App) {
-    let Some(at) = next_turn() else { return };
+    let Some(at) = next_turn().filter(|_| next_look().is_none()) else { return };
     if TURN_AT.replace(Some(at)) == Some(at) {
         return;
     }
@@ -381,7 +398,7 @@ fn await_turn(window: &mut Window, cx: &mut App) {
                 if TURN_AT.get() != Some(at) {
                     return;
                 }
-                if next_turn() != Some(at) || !surface::request_redraw() {
+                if next_turn() != Some(at) || next_look().is_some() || !surface::request_redraw() {
                     return TURN_AT.set(None);
                 }
                 await_frame(window, cx);
@@ -508,6 +525,22 @@ fn selected(_: &App) -> Option<String> {
     None
 }
 
+fn paced(time: f64, wait: f64) -> f64 {
+    time + wait.max(if glass::loom_renderer_is_software() { SOFTWARE_PACE } else { 0. }) - EARLY
+}
+
+pub fn due(time: f64, wait: f64) -> (f64, bool) {
+    if wait > SOON { (time + wait, false) } else { (paced(time, wait), true) }
+}
+
+pub fn ask(wait: f64) {
+    if wait <= SOON {
+        loom_host_pace(wait);
+    } else if wait.is_finite() {
+        loom_host_wake(wait);
+    }
+}
+
 pub fn settle(window: &mut Window, cx: &mut App) {
     panes::enter(window);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -574,10 +607,8 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         request_frame(window, cx);
     }
     let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
-    let due = |wait: f64| STAGED_AT.get() + wait - EARLY;
-    let least = if glass::loom_renderer_is_software() { SOFTWARE_PACE } else { 0. };
-    let paced = pending.pace.map(|wait| due(wait.max(least)));
-    let linked = pending.link.filter(|wait| wait.is_finite()).map(due);
+    let paced = pending.pace.map(|wait| paced(STAGED_AT.get(), wait));
+    let linked = pending.link.filter(|wait| wait.is_finite()).map(|wait| STAGED_AT.get() + wait - EARLY);
     if pending.link.is_some() {
         LINKED.set(linked);
     }
@@ -589,6 +620,8 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     }
     if paced.is_some() {
         PACED.set(paced);
+    }
+    if paced.is_some() || next_look().is_some() {
         follow(window, cx);
     } else if let Some(due) = linked {
         rest_until(due, window, cx);

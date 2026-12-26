@@ -89,6 +89,15 @@ final class InfiniteRingTests: XCTestCase {
         XCTAssertEqual(try wakes(ring("nil") + ".speed(0)", 0, 1), [nil, nil])
     }
 
+    func testTheHostTurnsTheRingWithoutTheScreen() throws {
+        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
+        let stage = try stage(ring("nil"))
+        _ = try stage.shot(0, 0.6)
+        XCTAssertEqual([stage.painter.wake, stage.painter.paced], [nil, nil])
+        let step = try XCTUnwrap(RenderWindows.parts.values.first?.max { $0.key < $1.key }?.value)
+        check(try arc(try paintedData(stage.size) { _ in XCTAssertEqual(step(0.3), self.frame) }), 69, 194.9, "0.3 seconds later")
+    }
+
     func testReducedMotionDrawsTheSameRing() throws {
         let still = try stage(ring("nil"))
         still.painter.reducesMotion = true

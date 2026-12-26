@@ -308,6 +308,15 @@ public final class Painter {
         expect(seconds)
     }
 
+    func play(_ draw: @escaping (Double) -> Double?) {
+        loom_part_begin()
+        let wait = draw(0), part = loom_part_end(wait ?? -1) { RenderWindows.parts[RenderWindows.current.id]?[$0]?($1) ?? -1 }
+        guard let wait else { return }
+        guard part > 0 else { return wait > 0 ? pace(wait) : again(1.0 / 60) }
+        RenderWindows.parts[RenderWindows.current.id, default: [:]][part] = draw
+        spoil()
+    }
+
     func expect(_ seconds: Double) {
         watch?.ask(in: seconds)
         if seconds > 0.05 { wake = min(wake ?? seconds, seconds) } else { paced = min(paced ?? seconds, seconds) }

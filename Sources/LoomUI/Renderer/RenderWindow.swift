@@ -104,6 +104,7 @@ public enum RenderWindows {
     public static var current: LoomRenderWindow = Unopened()
     public static var drawsFrames = false
     public static var ahead = 0.0
+    public static var parts: [UInt32: [UInt32: (Double) -> Double?]] = [:]
     static var isAppActive: () -> Bool = loom_app_active
     static var isActive: Bool { all.count > 1 ? isAppActive() : Screen.isWindowActive() }
     private static var wasActive = false

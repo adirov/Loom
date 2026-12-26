@@ -120,6 +120,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     let size = CGSize(width: Double(width), height: Double(height))
     Desktop.size = size
     SystemDisplay.followRenderer()
+    RenderWindows.parts[RenderWindows.current.id] = nil
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Shot.advance(to: now)

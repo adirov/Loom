@@ -122,15 +122,12 @@ impl Scene {
     }
 
     pub fn next_turn(&self) -> Option<f64> {
-        next_turn(self.cycles(), self.time)
+        next_turn(self.cycles(), self.time).into_iter().chain(self.next_part(false)).reduce(f64::min)
     }
 
     pub fn turns_by(&self, time: f64) -> bool {
         self.cycles().iter().any(|Cycling { cycle, .. }| cycle.turn(time) > cycle.turn(self.time))
-    }
-
-    pub fn at(&self, time: f64) -> Self {
-        Self { frame: self.frame.clone(), cursor: self.cursor, time }
+            || [true, false].into_iter().filter_map(|follows| self.next_part(follows)).any(|due| due <= time)
     }
 
     fn visible_start(&self, scale: f32) -> usize {
@@ -139,10 +136,12 @@ impl Scene {
 
     fn turning(&self) -> Vec<Range<usize>> {
         let mut turning: Vec<Range<usize>> = Vec::new();
-        for Cycling { item, .. } in self.cycles() {
+        let mut moving: Vec<_> = self.cycles().iter().map(|cycling| cycling.item..cycling.item + 1).chain(self.parts.iter().map(|part| part.items.clone())).collect();
+        moving.sort_by_key(|items| items.start);
+        for items in moving {
             match turning.last_mut() {
-                Some(last) if item - last.end < NEAR => last.end = item + 1,
-                _ => turning.push(*item..item + 1),
+                Some(last) if items.start.saturating_sub(last.end) < NEAR => last.end = last.end.max(items.end),
+                _ => turning.push(items),
             }
         }
         turning
@@ -526,7 +525,9 @@ pub struct Steps {
 
 impl Steps {
     pub fn new(scene: &Scene, cx: &mut App) -> Self {
-        Self::around(scene.turning(), scene, cx)
+        let mut still = scene.clone();
+        still.parts.clear();
+        Self::around(scene.turning(), &still, cx)
     }
 
     pub fn between(shown: &Scene, scene: &Scene, kept: Option<&Self>, cx: &mut App) -> Option<Self> {
@@ -573,7 +574,7 @@ impl Steps {
 pub fn loom_path_cycle(colors: c_slice::Ref<'_, u32>, time: f64, every: f64) -> bool {
     stage(|s| {
         let ahead = time - staged_at();
-        if s.layers.is_open() || s.blend.is_some() || !s.stops.is_empty() || !(1..=LONGEST).contains(&colors.len()) || !ahead.is_finite() || !(every > 0.) {
+        if s.parts.is_open() || s.layers.is_open() || s.blend.is_some() || !s.stops.is_empty() || !(1..=LONGEST).contains(&colors.len()) || !ahead.is_finite() || !(every > 0.) {
             return false;
         }
         let start = s.frame.colors.len();

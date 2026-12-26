@@ -152,6 +152,8 @@ static inline bool loom_path_cycle_part(const uint32_t *_Nonnull colors, size_t 
     return loom_path_cycle((LoomColors){colors + start, count}, time, every);
 }
 void loom_path_name(uint64_t name);
+void loom_part_begin(void);
+uint32_t loom_part_end(double wait, double (*_Nonnull draw)(uint32_t part, double elapsed));
 uint64_t loom_path_kept(void);
 bool loom_path_again(uint64_t kept, uint32_t color);
 typedef struct { float a, b, c, d, tx, ty; } LoomMatrix;

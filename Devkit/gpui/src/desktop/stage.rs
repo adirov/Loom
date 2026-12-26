@@ -3,12 +3,13 @@ mod cycle;
 mod hidden;
 mod layer;
 mod drawing;
+mod part;
 mod replay;
 pub(super) mod soft;
 
 pub use cycle::Steps;
 #[cfg(all(test, feature = "capture"))]
-pub use {cycle::loom_path_cycle, layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end}, soft::{loom_blur_begin, loom_blur_end}};
+pub use {cycle::loom_path_cycle, part::{loom_part_begin, loom_part_end}, layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end}, soft::{loom_blur_begin, loom_blur_end}};
 
 use super::{
     backdrop::Backdrop,
@@ -295,6 +296,7 @@ pub struct Stage {
     cycle: Option<cycle::Cycle>,
     curve: CornerCurve,
     groups: Vec<OpenGroup>,
+    parts: part::Parts,
     layering: layer::Open,
     text_scales: [Vec<f32>; 2],
     is_single: bool,
@@ -308,12 +310,14 @@ pub struct Scene {
     frame: Option<Rc<Frame>>,
     cursor: u32,
     time: f64,
+    parts: Vec<part::Part>,
 }
 
 impl PartialEq for Scene {
     fn eq(&self, other: &Self) -> bool {
         self.cursor == other.cursor
             && self.cycles_alike(other)
+            && self.parts_alike(other)
             && match (&self.frame, &other.frame) {
                 (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
                 _ => self.items_alike(other) && self.stops() == other.stops(),
@@ -353,6 +357,20 @@ fn oversized_stops(capacity: usize) -> bool {
     capacity * size_of::<Stop>() > SHRINK_ITEM_BYTES
 }
 
+impl Stage {
+    fn start(&mut self, clip: Bounds<Pixels>) {
+        self.clips.clear();
+        self.clips.push(clip);
+        self.stops.clear();
+        self.angle = 0.;
+        self.steps.clear();
+        self.dash.clear();
+        self.blend = None;
+        self.cycle = None;
+        self.curve = CornerCurve::Circular;
+    }
+}
+
 pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     shader::begin();
     STAGE.with_borrow_mut(|s| {
@@ -371,17 +389,10 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
             s.frame = s.spares.swap_remove(best);
         }
         s.frame.viewport = viewport;
-        s.clips.clear();
-        s.clips.push(viewport);
-        s.stops.clear();
-        s.angle = 0.;
-        s.steps.clear();
-        s.dash.clear();
+        s.start(viewport);
         s.cursor = 0;
-        s.blend = None;
-        s.cycle = None;
-        s.curve = CornerCurve::Circular;
         s.groups.clear();
+        s.parts.begin();
         s.layering.clear();
         s.text_scales.swap(0, 1);
         s.text_scales[0].clear();
@@ -400,7 +411,7 @@ pub fn expect_single_frame() {
 pub fn end() -> Scene {
     let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
         (s.is_single, s.is_painting) = (false, false);
-        let next = s.end_cycles();
+        let (next, parts) = (s.end_cycles(), s.end_parts());
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
         let stops_used = s.frame.stops.len();
@@ -445,7 +456,7 @@ pub fn end() -> Scene {
             old.clear();
             s.recycle(old);
         }
-        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at() }, s.layers.asks_again(), next)
+        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts }, s.layers.asks_again(), next)
     });
     if moves {
         loom_host_redraw();
@@ -943,7 +954,17 @@ impl Scene {
     }
 
     fn paint_items(&self, range: Range<usize>, window: &mut Window, cx: &mut gpui::App) {
-        let (items, stops) = (self.items(), self.stops());
+        let mut start = range.start;
+        for (items, shown) in self.parts_in(&range) {
+            self.paint_run(start..items.start, window, cx);
+            shown.paint_run(0..shown.items().len(), window, cx);
+            start = items.end;
+        }
+        self.paint_run(start..range.end, window, cx);
+    }
+
+    fn paint_run(&self, range: Range<usize>, window: &mut Window, cx: &mut gpui::App) {
+        let (items, stops) = (&self.items()[..range.end], self.stops());
         let mut turning = self.cycles_in(&range).iter().peekable();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
         let mut letters = text::Letters::default();
@@ -952,7 +973,7 @@ impl Scene {
             _ => range.start,
         };
         while i < range.end {
-            let end = clip_run_end(&items[..range.end], i);
+            let end = clip_run_end(items, i);
             let clip = items[i].clip;
             let run = &items[i..end];
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {

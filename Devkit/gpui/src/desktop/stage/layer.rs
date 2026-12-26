@@ -123,6 +123,19 @@ impl Corner {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Round {
+    clip: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    curve: CornerCurve,
+}
+
+impl Round {
+    pub(super) fn cuts(&self, item: &Item, scale: f32) -> bool {
+        sticks_out(item, &self.clip, &self.radii, self.curve, scale.max(1.))
+    }
+}
+
 fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, scale: f32) -> bool {
     let ink = match &item.shape {
         Shape::Quad(..) | Shape::Specks(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
@@ -244,7 +257,7 @@ impl Stage {
         }
         let first = self.layering.fades.last().copied().max(self.layers.start()).unwrap_or(0);
         let at = first + behind.get(first..)?.iter().enumerate().rev().take(MAX_BEHIND).find(|(_, item)| touches(item, area))?.0;
-        let color = plain_color(&behind[at], area)?;
+        let color = plain_color(&behind[at], area).filter(|_| !self.parts.any_after(at))?;
         self.replay.look_behind(at);
         Some(color)
     }
@@ -330,10 +343,11 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
         let Some(start) = s.layering.rounds.pop() else { return };
         let (clip, radii) = (rect(x, y, w, h), corners(a, b, c, d));
         let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
-        let scale = s.scale.max(1.);
-        if s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| sticks_out(item, &clip, &radii, curve, scale)) {
-            return;
+        let round = Round { clip, radii, curve };
+        if s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| round.cuts(item, s.scale)) {
+            return s.parts.round(start, round);
         }
+        s.parts.lose(start);
         if !s.keeps_groups() {
             return soft::cut_corners(s, start, clip, soft::sides(&radii));
         }

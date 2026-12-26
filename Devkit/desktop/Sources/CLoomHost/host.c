@@ -106,6 +106,8 @@ void loom_group_next(void) { }
 bool loom_group_end(uint32_t kind, float opacity) { return false; }
 void loom_blend(uint32_t mode, bool linear) { }
 bool loom_path_cycle(LoomColors colors, double time, double every) { return false; }
+void loom_part_begin(void) { }
+uint32_t loom_part_end(double wait, double (*draw)(uint32_t part, double elapsed)) { return 0; }
 bool loom_glass_supported(void) { return 0; }
 bool loom_renderer_is_software(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
