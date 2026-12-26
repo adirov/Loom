@@ -21,6 +21,11 @@ struct LoomLiveResize {
         !lists.contains { LoomRevealFlashGeometry.scrollAncestor($0).map(isMoving) ?? false }
     }
 
+    static func layOutShownRows(_ engine: LayoutEngine, createMargin: CGFloat = 200) {
+        engine.visibleResizeOnly = true
+        engine.resizeMargin = margin(createMargin: createMargin)
+    }
+
     mutating func begin() {
         isRunning = true
         hasNewWidth = false
@@ -38,10 +43,26 @@ struct LoomLiveResize {
         !inLiveResize && (isRunning || hasNewWidth || visibleResizeOnly)
     }
 
+    mutating func end(_ engine: LayoutEngine, relayout: Bool, committed: Bool) -> (forgetsWidths: Bool, followUp: FollowUp) {
+        engine.visibleReflowOnly = false
+        engine.visibleResizeOnly = false
+        return end(relayout: relayout, rowsWaited: engine.takeDeferredResize(), committed: committed)
+    }
+
     mutating func end(relayout: Bool, rowsWaited: Bool, committed: Bool) -> (forgetsWidths: Bool, followUp: FollowUp) {
         defer { self = LoomLiveResize() }
         guard relayout else { return (hasNewWidth, .none) }
         return (hasNewWidth, rowsWaited && committed ? .update : .refresh)
+    }
+}
+
+extension LoomView {
+    var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
+    public var isLiveResizing: Bool { liveResize.isRunning || inLiveResize || window?.inLiveResize == true }
+
+    func windowChangedInLiveResize() {
+        guard window == nil || liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) else { return }
+        endLiveResizeState(relayout: window != nil)
     }
 }
 

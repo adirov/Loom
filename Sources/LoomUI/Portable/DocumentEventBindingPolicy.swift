@@ -48,8 +48,4 @@ enum LoomDocumentEventBindingPolicy {
     static func gestureAmount(for kind: GestureKind, magnification: CGFloat, rotation: Float) -> CGFloat {
         kind == .magnify ? magnification : CGFloat(rotation)
     }
-
-    static func shouldSettleOffscreenRows(isLiveResizing: Bool) -> Bool {
-        !isLiveResizing
-    }
 }

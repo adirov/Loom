@@ -5,6 +5,7 @@ import LoomCoreAnimation
 import LoomNavigation
 
 public typealias LoomSplitCursor = String
+public typealias LoomSplitDirection = LoomInterfaceDirection
 
 extension LoomSplit.Host {
     static let leftCursor = "resizeLeft", rightCursor = "resizeRight"
@@ -32,14 +33,6 @@ extension LoomSplit.Host {
 }
 
 extension LoomSplit {
-    public var userInterfaceLayoutDirection: LoomInterfaceDirection {
-        get { rightToLeft ? .rightToLeft : .leftToRight }
-        set {
-            host.explicitRightToLeft = newValue == .rightToLeft
-            needsLayout = true
-        }
-    }
-
     func configurePlatformHost() {
         view.setPointerCursor { [weak self] point in self?.hoverCursor(at: point) }
     }

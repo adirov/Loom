@@ -880,41 +880,6 @@ final class LiveResizeTests: LoomUITestCase {
         XCTAssertEqual(tipRectAfter.minX - tipRectBefore.minX, 60, accuracy: 0.5)
     }
 
-    func testMovingToAnotherWindowDuringLiveResizeEndsIt() throws {
-        let source = """
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    Text(row.body).padding(h: 12, v: 8).fillWidth()
-                }
-            }
-        }.fillWidth().fillHeight()
-        """
-        let rows: [Value] = (0 ..< 200).map { i in
-            .record(["id": .string("r\(i)"), "body": .string("Message \(i) with enough words to wrap across lines when the window narrows")])
-        }
-        let view = try loomView(source, width: 300, height: 480, state: ["rows": .list(rows)], encoded: true)
-        let window = keepWindow(view, style: [.titled, .resizable])
-        view.updateNow()
-
-        view.viewWillStartLiveResize()
-        for w in stride(from: CGFloat(301), through: 340, by: 1) {
-            view.setFrameSize(NSSize(width: w, height: 480))
-        }
-        XCTAssertTrue(view.layoutEngine.visibleResizeOnly)
-
-        let other = keepWindow(frame: view.frame, style: [.titled, .resizable])
-        window.contentView = NSView()
-        other.contentView = view
-        XCTAssertFalse(view.layoutEngine.visibleResizeOnly)
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
-
-        view.setFrameSize(NSSize(width: 320, height: 480))
-        XCTAssertFalse(view.layoutEngine.visibleResizeOnly)
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
-    }
-
     func testLiveResizeSkipsRedundantNativeControlUpdates() throws {
         final class CountingControl: LoomNativeControl {
             let view = NSView()

@@ -370,7 +370,7 @@ extension LoomView: LoomGestureHost {
     }
 
     package func dragDidEnd() {
-        if LoomDocumentEventBindingPolicy.shouldSettleOffscreenRows(isLiveResizing: isLiveResizing) { settleOffscreenRows() }
+        if !isLiveResizing { settleOffscreenRows() }
     }
 
     package func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor {
@@ -536,26 +536,21 @@ public extension LoomSplitSidebarSide {
 }
 
 public typealias LoomSplitCursor = NSCursor
+public typealias LoomSplitDirection = NSUserInterfaceLayoutDirection
 
 extension LoomSplit.Host {
-    private struct WeakLiveResizeView {
-        weak var view: LoomView?
-    }
-
     func beginHandleLiveResize(in view: LoomView) {
         guard endResize == nil, view.window?.inLiveResize != true else { return }
-        var views: [WeakLiveResizeView] = []
+        let views = NSHashTable<LoomView>.weakObjects()
         func collect(_ parent: NSView) {
             for subview in parent.subviews {
-                if let loom = subview as? LoomView { views.append(WeakLiveResizeView(view: loom)) }
+                if let loom = subview as? LoomView { views.add(loom) }
                 collect(subview)
             }
         }
         collect(view)
-        endResize = {
-            for entry in views { entry.view?.viewDidEndLiveResize() }
-        }
-        for entry in views { entry.view?.viewWillStartLiveResize() }
+        endResize = { views.allObjects.forEach { $0.viewDidEndLiveResize() } }
+        views.allObjects.forEach { $0.viewWillStartLiveResize() }
     }
 
     static let leftCursor = NSCursor.resizeLeft, rightCursor = NSCursor.resizeRight
@@ -578,14 +573,6 @@ extension LoomSplit.Host {
 }
 
 extension LoomSplit {
-    public var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
-        get { rightToLeft ? .rightToLeft : .leftToRight }
-        set {
-            host.explicitRightToLeft = newValue == .rightToLeft
-            needsLayout = true
-        }
-    }
-
     func configurePlatformHost() {
         view.userInterfaceLayoutDirection = .leftToRight
         view.pointerCursor = { [weak self] point in self?.hoverCursor(at: point) }

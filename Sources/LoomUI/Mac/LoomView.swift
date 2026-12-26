@@ -49,8 +49,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
-
     private static let runtimeLock = NSLock()
     private var publishedRuntime: LoomRuntime
     public let textSystem: TextSystem
@@ -1396,18 +1394,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.space = LoomRasterSpace.of(window)
     }
 
-    private var liveResize = LoomLiveResize()
+    var liveResize = LoomLiveResize()
     private var frameSizeUpdateRequiresForce = false
     public var onFrameSizeChange: ((_ previous: NSSize, _ current: NSSize) -> Void)?
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
-    public var isLiveResizing: Bool { liveResize.isRunning || inLiveResize || window?.inLiveResize == true }
 
     public override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
         liveResize.begin()
         renderer.liveResizing = true
-        layoutEngine.visibleResizeOnly = true
-        layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
+        LoomLiveResize.layOutShownRows(layoutEngine, createMargin: renderer.createMargin)
         textSystem.setLiveResizing(true)
         notifyLiveResize(true)
     }
@@ -1436,12 +1432,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if layoutEngine.takeDeferredResize(), committed { update(force: true) }
     }
 
-    private func endLiveResizeState(relayout: Bool) {
-        layoutEngine.visibleReflowOnly = false
+    func endLiveResizeState(relayout: Bool) {
         renderer.liveResizing = false
-        layoutEngine.visibleResizeOnly = false
         textSystem.setLiveResizing(false)
-        let end = liveResize.end(relayout: relayout, rowsWaited: layoutEngine.takeDeferredResize(), committed: committed)
+        let end = liveResize.end(layoutEngine, relayout: relayout, committed: committed)
         if end.forgetsWidths { forgetTextWidths() }
         switch end.followUp {
         case .none: break
@@ -1466,10 +1460,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public override func setFrameSize(_ newSize: NSSize) {
         let previous = frame.size
         let isLive = isLiveResizing
-        if isLive {
-            layoutEngine.visibleResizeOnly = true
-            layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
-        }
+        if isLive { LoomLiveResize.layOutShownRows(layoutEngine, createMargin: renderer.createMargin) }
         switch liveResize.resizeWidth(from: previous.width, to: newSize.width, isLive: isLive, keepsLayout: keepsLayoutOnResize) {
         case .none: break
         case .startResizing: textSystem.setLiveResizing(true)
@@ -5688,12 +5679,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if window == nil, !windowOverlays.isEmpty { closeWindowOverlays() }
         accessibilityGroupContext = nil
         noteImageVisibility()
-        if window == nil {
-            endActionsOutsideAWindow()
-            endLiveResizeState(relayout: false)
-        } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
-            endLiveResizeState(relayout: true)
-        }
+        if window == nil { endActionsOutsideAWindow() }
+        windowChangedInLiveResize()
         for plugin in plugins { plugin.windowChanged(self) }
         if window == nil { cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures(); layerScroll?.touchedScroll = nil }
         if window == nil { finishAllReveals() }

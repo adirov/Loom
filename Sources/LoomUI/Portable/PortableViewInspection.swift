@@ -53,8 +53,7 @@ public extension LoomHostView {
     }
 
     var backingScaleFactor: CGFloat { window?.backingScaleFactor ?? 1 }
-    var isLiveResizing: Bool { window?.inLiveResize == true }
-    var inLiveResize: Bool { isLiveResizing }
+    var inLiveResize: Bool { window?.inLiveResize == true }
 }
 
 @_spi(LoomDesktop) extension LoomView {

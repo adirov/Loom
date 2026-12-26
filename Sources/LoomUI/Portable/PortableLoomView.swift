@@ -488,6 +488,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onVisibleRectChange: ((CGRect) -> Void)? { didSet { observeVisibleRect() } }
     var visibleRects = LoomVisibleRectObservation()
     public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
+    var liveResize = LoomLiveResize()
     public var accessibility = LoomHostAccessibility()
     public static var readHostAccessibility: (Any) -> LoomHostAccessibility? = { _ in nil }
     public var accessibilityHitFallback: ((CGPoint) -> Any?)?
@@ -1535,6 +1536,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
+        if isLiveResizing { LoomLiveResize.layOutShownRows(layoutEngine) }
         runtime.publishViewSize(frame.size)
         let change = LoomSizeChange(keepsLayout: keepsLayoutOnResize, committed: committed, passes: renderPasses)
         onFrameSizeChange?(previous, frame.size)
@@ -1602,8 +1604,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func liveResizeChanged(_ resizing: Bool) {
+        if resizing { liveResize.begin() } else { endLiveResizeState(relayout: true) }
         notifyLiveResize(resizing)
         super.liveResizeChanged(resizing)
+    }
+
+    func endLiveResizeState(relayout: Bool) {
+        if liveResize.end(layoutEngine, relayout: relayout, committed: committed).followUp == .update { updateNow() }
     }
 
     public override func viewDidChangeBackingProperties() {
@@ -1615,6 +1622,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncThemeSources()
+        windowChangedInLiveResize()
         if window != nil {
             updateIfPending()
             followKeyframes()

@@ -20,8 +20,6 @@ public enum LoomLayerConceal {
 }
 
 extension LoomView {
-    var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
-
     var effectsHost: SimpleLayer? {
         let host = LoomPresentationHost(frame: bounds)
         host.masksToBounds = false

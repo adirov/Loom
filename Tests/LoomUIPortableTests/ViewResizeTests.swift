@@ -1,5 +1,6 @@
 import LoomCompiler
 import LoomCore
+import LoomNavigation
 @testable import LoomUI
 import XCTest
 
@@ -95,6 +96,34 @@ final class ViewResizeTests: XCTestCase {
         XCTAssertEqual(widen(&resize), .startResizing)
         XCTAssertTrue(resize.isLeftOver(inLiveResize: false, visibleResizeOnly: false))
         XCTAssertFalse(resize.isLeftOver(inLiveResize: true, visibleResizeOnly: false))
+    }
+
+    func testLeavingTheWindowDuringALiveResizeEndsIt() throws {
+        #if LOOM_PORTABLE
+        let windows = (0 ..< 2).map { _ in LoomViewWindow(size: CGSize(width: 300, height: 480)) }
+        let content = windows[0].root, other = windows[1].root
+        #else
+        let windows = (0 ..< 2).map { _ in NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 480), styleMask: .borderless, backing: .buffered, defer: false) }
+        let content = try XCTUnwrap(windows[0].contentView), other = try XCTUnwrap(windows[1].contentView)
+        #endif
+        let split = LoomSplit.Host()
+        defer { withExtendedLifetime(windows) {} }
+        for (container, target) in [("List", other), ("VStack", other), ("List", nil), ("VStack", nil)] {
+            let source = "ScrollView { \(container)(spacing: 0) { for i in range(200) key i { Rect().frame(height: 20).fillWidth() } } }.fillWidth().fillHeight()"
+            let view = LoomView(document: try LoomCompiler.compile(source), frame: content.bounds), columns = LoomView(document: try LoomCompiler.compile("Rect()"), frame: content.bounds)
+            content.addSubview(columns)
+            columns.addSubview(view)
+            view.updateNow()
+            split.beginHandleLiveResize(in: columns)
+            for width in 301 ... 340 { view.frame.size.width = CGFloat(width) }
+            XCTAssertTrue(view.layoutEngine.visibleResizeOnly && view.layoutEngine.hasDeferredResize)
+            if let target { target.addSubview(view) } else { view.removeFromSuperview() }
+            for width: CGFloat in [340, 320] {
+                view.frame.size.width = width
+                XCTAssertFalse(view.isLiveResizing || view.layoutEngine.visibleResizeOnly || view.layoutEngine.hasDeferredResize)
+            }
+            split.endHandleLiveResize()
+        }
     }
 
     func testRowsAreLaidOutALittleFartherThanTheyAreDrawn() {

@@ -33,12 +33,10 @@ final class DocumentEventBindingPolicyTests: XCTestCase {
         if case .context = LoomDocumentEventBindingPolicy.windowInput(eventKind: .secondaryDown) {} else { XCTFail() }
     }
 
-    func testGestureMappingAndResizeSettlement() {
+    func testGestureMapping() {
         XCTAssertEqual(LoomDocumentEventBindingPolicy.gestureKind(for: .magnify), .magnify)
         XCTAssertEqual(LoomDocumentEventBindingPolicy.gestureKind(for: .rotate), .rotate)
         XCTAssertEqual(LoomDocumentEventBindingPolicy.gestureAmount(for: .magnify, magnification: 0.25, rotation: 2), 0.25)
         XCTAssertEqual(LoomDocumentEventBindingPolicy.gestureAmount(for: .rotate, magnification: 0.25, rotation: 2), 2)
-        XCTAssertTrue(LoomDocumentEventBindingPolicy.shouldSettleOffscreenRows(isLiveResizing: false))
-        XCTAssertFalse(LoomDocumentEventBindingPolicy.shouldSettleOffscreenRows(isLiveResizing: true))
     }
 }
