@@ -86,6 +86,18 @@ ScrollView {
 
 The check reports only what it can prove: both heights are fixed numbers, and the request fills the value that was missing. An ordinary compile doesn't run it. A host that checks the text of an editor passes `performanceChecks: true`.
 
+## Lists that grow
+
+A host can name the lists that grow with an account in its prelude:
+
+```loom
+let growingLists = ["members", "messages", "stickers"]
+Text("prelude")
+```
+
+Then `loomc check` warns only about an eager loop over one of those: `data.members`, `shownMembers`, a function that filters them, or a component that gets them.
+It is quiet for every other list, for a window such as `slice(members, row * 3, row * 3 + 3)`, and in an ordinary compile. A host without that line hears about every loop whose length isn't known.
+
 ## Search a list once
 
 When a row goes through the list of its own loop, every row takes longer the longer the list is, and an eager loop takes 100 times as long for 10 times as many rows. The same happens to a `filter` or a `map` whose function goes through the same list, and past the step limit (the `language` topic, Functions) its result is `nil`.

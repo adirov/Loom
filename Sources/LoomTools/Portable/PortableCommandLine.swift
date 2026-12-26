@@ -25,11 +25,6 @@ public struct LoomPortableCommandLine {
         }
     }
 
-    public struct ProfileSelection {
-        public let profile: LoomHostProfile
-        public let usesPrelude: Bool
-    }
-
     package struct ParsedArguments {
         let wantsJSON: Bool
         package let positionals: [String]
@@ -122,11 +117,11 @@ public struct LoomPortableCommandLine {
         return merged
     }
 
-    public static func applyProfileOptions(args: [String], base: LoomHostProfile, preludeFlags: [String] = ["--host-prelude"], currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) throws -> ProfileSelection {
+    public static func applyProfileOptions(args: [String], base: LoomHostProfile, preludeFlags: [String] = ["--host-prelude"], currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) throws -> (profile: LoomHostProfile, usesPrelude: Bool) {
         let directory = option("--profile", in: args), preludeFile = option("--prelude", in: args), manifests = options("--library", in: args)
         let (profile, libraries) = try loadProfile(base, directory: directory, prelude: preludeFile, manifests: manifests, in: currentDirectory)
-        return ProfileSelection(profile: libraries.isEmpty ? profile : mergedProfile(base: profile, prelude: profile.prelude, declared: libraries),
-                                usesPrelude: directory != nil || preludeFile != nil || !manifests.isEmpty || preludeFlags.contains(where: args.contains))
+        return (libraries.isEmpty ? profile : mergedProfile(base: profile, prelude: profile.prelude, declared: libraries),
+                directory != nil || preludeFile != nil || !manifests.isEmpty || preludeFlags.contains(where: args.contains))
     }
 
     private static func loadProfile(_ base: LoomHostProfile, directory: String?, prelude: String?, manifests: [String], in currentDirectory: URL) throws -> (LoomHostProfile, [LoomLibrary]) {

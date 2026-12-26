@@ -74,6 +74,8 @@ final class CheckFixTests: XCTestCase {
                 "func total() = sum(items, x => x.size)\nScrollView {\n    List {\n        let sharedTotal = total()\n        for row in items key row.id {\n            let items = [row]\n            Text(str(sharedTotal)).id(\"\\(count(items))\")\n        }\n    }\n}\n",
             "func own() = any(items, x => x.id == 1) ? 1 : 0\nfunc rest() {\n    let first = filter(items, x => x.id == own()) + filter(items, x => x.id != own())\n    return map(first, x => x.id)\n}\nVStack {\n    let mine = find(items, x => x.id == own())\n    Text(str(count(rest())) + str(mine.id))\n}\n":
                 "func own() = any(items, x => x.id == 1) ? 1 : 0\nfunc rest() {\n    let sharedOwn = own()\n    let first = filter(items, x => x.id == sharedOwn) + filter(items, x => x.id != sharedOwn)\n    return map(first, x => x.id)\n}\nVStack {\n    let sharedOwn2 = own()\n    let mine = find(items, x => x.id == sharedOwn2)\n    Text(str(count(rest())) + str(mine.id))\n}\n",
+            "func shown() = filter(items, x => x.id != 0)\nScrollView { List {\n    for row, i in shown() key row.id {\n        Text(row.id)\n        if i < count(shown()) - 1 { Divider() }\n    }\n} }\n":
+                "func shown() = filter(items, x => x.id != 0)\nScrollView { List {\n    let sharedShown = shown()\n    for row, i in sharedShown key row.id {\n        Text(row.id)\n        if i < count(sharedShown) - 1 { Divider() }\n    }\n} }\n",
             "import time\nstate now = 0 from time.tick(1)\nText(\"a\")\n": "import time\nText(\"a\")\n",
         ]
         for (source, expected) in cases {

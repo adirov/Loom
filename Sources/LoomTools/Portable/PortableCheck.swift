@@ -381,6 +381,8 @@ public enum LoomPortableCheck {
         }
         var found = LoomCheckReport()
         for part in parts { found.add(part) }
+        var known: Set<String> = []
+        found.issues = found.issues.filter { known.insert($0.formattedLine).inserted }
         let folder = path.map { files.first == $0 ? $0.deletingLastPathComponent() : $0 } ?? root ?? currentDirectory
         for change in dryRun ? [] : found.changes {
             do { try change.write(inside: folder) } catch {

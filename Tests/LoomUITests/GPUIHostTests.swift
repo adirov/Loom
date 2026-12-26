@@ -62,6 +62,20 @@ final class GPUIHostTests: XCTestCase {
         return Array(try XCTUnwrap(drawn.dataProvider?.data) as Data)
     }
 
+    private func layeredWindow() throws -> (NSWindow, NSView) {
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
+        addTeardownBlock { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        content.wantsLayer = true
+        return (window, content)
+    }
+
+    private func use(_ renderer: ValueTransformer?) {
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
+        (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = (renderer, true, true)
+        addTeardownBlock { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+    }
+
     func testTheMaskLeavesOnlyNativeRectsInBothGeometries() throws {
         for flipped in [false, true] {
             let root = CALayer()
@@ -132,11 +146,7 @@ final class GPUIHostTests: XCTestCase {
 
     func testAWindowGetsOneSurfaceBelowItsContentAndSkipsUnchangedFrames() throws {
         let renderer = RecordingRenderer()
-        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
-        LoomGPUIRenderer.shared = renderer
-        LoomGPUIHost.enabled = true
-        LoomFrameClock.assumeVisible = true
-        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        use(renderer)
         let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120), style: [.titled])
         let content = try XCTUnwrap(window.contentView)
         content.wantsLayer = true
@@ -224,15 +234,8 @@ final class GPUIHostTests: XCTestCase {
 
     func testARefusedFrameReplacesTheSurfaceAndWhatItHolds() throws {
         let renderer = RecordingRenderer()
-        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
-        LoomGPUIRenderer.shared = renderer
-        LoomGPUIHost.enabled = true
-        LoomFrameClock.assumeVisible = true
-        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
-        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
-        defer { window.close() }
-        let content = try XCTUnwrap(window.contentView)
-        content.wantsLayer = true
+        use(renderer)
+        let (window, content) = try layeredWindow()
         window.orderFrontRegardless()
         LoomGPUIHost.attach(window)
         let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
@@ -325,12 +328,10 @@ final class GPUIHostTests: XCTestCase {
     func testAHiddenWindowFreesItsSurfaceByItselfAndDrawsAgainWhenItComesBack() throws {
         _ = NSApplication.shared
         let renderer = RecordingRenderer()
-        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomGPUIHost.driven, LoomFrameClock.assumeVisible)
-        LoomGPUIRenderer.shared = renderer
-        LoomGPUIHost.enabled = true
+        use(renderer)
+        let driven = LoomGPUIHost.driven
         LoomGPUIHost.driven = false
-        LoomFrameClock.assumeVisible = true
-        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomGPUIHost.driven, LoomFrameClock.assumeVisible) = before }
+        defer { LoomGPUIHost.driven = driven }
         func run(until done: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.25)) } while !done() && Date() < deadline
@@ -377,15 +378,8 @@ final class GPUIHostTests: XCTestCase {
     }
 
     func testAStillWindowSubmitsNothingAndStopsItsClock() throws {
-        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
-        LoomGPUIRenderer.shared = RecordingRenderer()
-        LoomGPUIHost.enabled = true
-        LoomFrameClock.assumeVisible = true
-        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
-        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
-        defer { window.close() }
-        let content = try XCTUnwrap(window.contentView)
-        content.wantsLayer = true
+        use(RecordingRenderer())
+        let (window, content) = try layeredWindow()
         let box = CALayer()
         box.delegate = LoomActionlessDelegate.shared
         box.frame = CGRect(x: 20, y: 10, width: 60, height: 40)
@@ -416,15 +410,8 @@ final class GPUIHostTests: XCTestCase {
 
     func testAFrameWithPixelsIsReleasedOnceItIsSubmitted() throws {
         let renderer = FrameWatcher()
-        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
-        LoomGPUIRenderer.shared = renderer
-        LoomGPUIHost.enabled = true
-        LoomFrameClock.assumeVisible = true
-        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
-        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
-        defer { window.close() }
-        let content = try XCTUnwrap(window.contentView)
-        content.wantsLayer = true
+        use(renderer)
+        let (window, content) = try layeredWindow()
         let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 256,
                                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let layer = CALayer()
@@ -454,15 +441,8 @@ final class GPUIHostTests: XCTestCase {
 
     func testFramesWaitWhileTheRendererIsBehind() throws {
         let renderer = FrameWatcher()
-        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
-        LoomGPUIRenderer.shared = renderer
-        LoomGPUIHost.enabled = true
-        LoomFrameClock.assumeVisible = true
-        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
-        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
-        defer { window.close() }
-        let content = try XCTUnwrap(window.contentView)
-        content.wantsLayer = true
+        use(renderer)
+        let (window, content) = try layeredWindow()
         let layer = CALayer()
         layer.backgroundColor = NSColor.red.cgColor
         layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
@@ -549,10 +529,7 @@ final class GPUIHostTests: XCTestCase {
 
     func testAClosedWindowReleasesItsSurfaceLayer() throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
-        let before = (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
-        LoomGPUIHost.enabled = true
-        LoomFrameClock.assumeVisible = true
-        defer { (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        use(LoomGPUIRenderer.shared)
         let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120), style: [.titled])
         weak var layer: CALayer?
         try autoreleasepool {

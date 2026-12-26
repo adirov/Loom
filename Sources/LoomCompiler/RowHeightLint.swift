@@ -15,9 +15,10 @@ extension Codegen {
         guard let warning = dynamicRepeatWarnings[index], constantRepeatSlots[index].map(written.contains) ?? true else { return }
         if parent?.kind == .list || parent?.kind == .hlist {
             effects += rowEffects(in: nodes[Int(index)].children.array)
-        } else if sites.insert("\(warning.file ?? ""):\(warning.line):\(warning.column)").inserted {
-            warnings.append(warning)
+            return
         }
+        let place = GrowingLists.place(warning.file, line: warning.line, column: warning.column)
+        if growingLoops?.contains(place) ?? true, sites.insert(place).inserted { warnings.append(warning) }
     }
 
     mutating func warnAboutEagerRepeats(_ root: Int32, written: Set<Int32>) {

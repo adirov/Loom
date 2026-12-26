@@ -249,30 +249,33 @@ final class MetalTabBarTests: LoomUITestCase {
         XCTAssertNil(raised()?.contents)
     }
 
-    func testAnElasticBarRecolorsTheIconsUnderTheLensAndMovesInWholePoints() throws {
-        let tabs = """
+    private func elasticTabs(icons: Bool = false, selects: Bool = false, reorder: Bool = false) throws -> LoomView {
+        let icon = ##"ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))"##
+        let view = try view("""
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 for i in range(4) key i {
-                    ZStack(alignment: .topLeading) {
-                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
-                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                    ZStack(alignment: .topLeading) { \(icons ? icon : "") }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == \(selects ? "group.selected" : "0"))
                 }
             }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
         }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
-        let view = try view(tabs, state: """
+        """, state: """
         meta tabGroup = "tabs"
         meta tabGroupState = "group"
         meta tabGroupElasticSelection = true
-        meta tabGroupInk = "text"
-        meta tabGroupSelectedInk = "accent"
-        state group = ["selected": 0, "reorder": false, "hidden": false]
+        \(icons ? "meta tabGroupInk = \"text\"\nmeta tabGroupSelectedInk = \"accent\"" : "")
+        state group = ["selected": 0, "reorder": \(reorder), "hidden": false]
+        \(selects ? "on tabSelect(index, dragged) { group = [\"selected\": index, \"reorder\": false, \"hidden\": false] }" : "")
         """, height: 200)
         show(view)
         view.updateNow()
         spin()
+        return view
+    }
+
+    func testAnElasticBarRecolorsTheIconsUnderTheLensAndMovesInWholePoints() throws {
+        let view = try elasticTabs(icons: true)
         let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
         let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
         XCTAssertNil(overlay.contents)
@@ -304,28 +307,10 @@ final class MetalTabBarTests: LoomUITestCase {
     }
 
     func testAPressThatTurnsTheLensOnLiftsItLikeEveryOtherPress() throws {
-        let tabs = """
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                for i in range(4) key i {
-                    ZStack {}.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == 0)
-                }
-            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
-        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
         var frames: [CGRect] = [], springs: [CGFloat?] = []
         for enabled in [true, false] {
             LoomTabGroup.lensEnabled = { enabled }
-            let view = try view(tabs, state: """
-            meta tabGroup = "tabs"
-            meta tabGroupState = "group"
-            meta tabGroupElasticSelection = true
-            state group = ["selected": 0, "reorder": false, "hidden": false]
-            """, height: 200)
-            show(view)
-            view.updateNow()
-            spin()
+            let view = try elasticTabs()
             LoomTabGroup.lensEnabled = { true }
             let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self))
             plugin.beginSelection(at: CGPoint(x: 151, y: 24), timestamp: 1)
@@ -342,31 +327,9 @@ final class MetalTabBarTests: LoomUITestCase {
         LoomMetalGlass.stills = false
         let before = LoomMetalGlass.workingSpace
         defer { LoomMetalGlass.workingSpace = before }
-        let tabs = """
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                for i in range(4) key i {
-                    ZStack(alignment: .topLeading) {
-                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
-                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == 0)
-                }
-            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
-        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
         func icon(on space: CGColorSpace) throws -> [CGFloat] {
             LoomMetalGlass.workingSpace = space
-            let view = try view(tabs, state: """
-            meta tabGroup = "tabs"
-            meta tabGroupState = "group"
-            meta tabGroupElasticSelection = true
-            meta tabGroupInk = "text"
-            meta tabGroupSelectedInk = "accent"
-            state group = ["selected": 0, "reorder": false, "hidden": false]
-            """, height: 200)
-            show(view)
-            view.updateNow()
-            spin()
+            let view = try elasticTabs(icons: true)
             let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
             let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
             plugin.beginSelection(at: CGPoint(x: 53, y: 24), timestamp: 1)
@@ -385,25 +348,8 @@ final class MetalTabBarTests: LoomUITestCase {
 
     func testTheHighlightIsNotDrawnTwiceWhenThePressStarts() throws {
         LoomMetalGlass.stills = false
-        let tabs = """
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                for i in range(4) key i {
-                    ZStack {}.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == 0)
-                }
-            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
-        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
         for (from, to) in [(53.0, 53.0), (53.0, 347.0)] {
-            let view = try view(tabs, state: """
-            meta tabGroup = "tabs"
-            meta tabGroupState = "group"
-            meta tabGroupElasticSelection = true
-            state group = ["selected": 0, "reorder": false, "hidden": false]
-            """, height: 200)
-            show(view)
-            view.updateNow()
+            let view = try elasticTabs()
             for _ in 0..<3 { spin() }
             let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
             let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
@@ -424,25 +370,7 @@ final class MetalTabBarTests: LoomUITestCase {
 
     func testTheHighlightReturnsAfterATabIsMoved() throws {
         LoomMetalGlass.stills = false
-        let tabs = """
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                for i in range(4) key i {
-                    ZStack {}.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == 0)
-                }
-            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
-        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
-        let view = try view(tabs, state: """
-        meta tabGroup = "tabs"
-        meta tabGroupState = "group"
-        meta tabGroupElasticSelection = true
-        state group = ["selected": 0, "reorder": true, "hidden": false]
-        """, height: 200)
-        show(view)
-        view.updateNow()
-        spin()
+        let view = try elasticTabs(reorder: true)
         let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self))
         func glass() -> LoomMetalGlass? { (plugin.group?.renderObject as? LoomLayer)?.surface?.metalGlass }
         let resting = try XCTUnwrap(glass()?.highlight)
@@ -514,29 +442,8 @@ final class MetalTabBarTests: LoomUITestCase {
 
     func testTheBarDrawsItsRestingIconsAndNeverLosesThem() throws {
         LoomMetalGlass.stills = false
-        let tabs = """
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                for i in range(4) key i {
-                    ZStack(alignment: .topLeading) {
-                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
-                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == 0)
-                }
-            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
-        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
         for reorder in [false, true] {
-            let view = try view(tabs, state: """
-            meta tabGroup = "tabs"
-            meta tabGroupState = "group"
-            meta tabGroupElasticSelection = true
-            meta tabGroupInk = "text"
-            meta tabGroupSelectedInk = "accent"
-            state group = ["selected": 0, "reorder": \(reorder), "hidden": false]
-            """, height: 200)
-            show(view)
-            view.updateNow()
+            let view = try elasticTabs(icons: true, reorder: reorder)
             for _ in 0..<4 { spin() }
             let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
             let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
@@ -603,29 +510,7 @@ final class MetalTabBarTests: LoomUITestCase {
 
     func testARestingBarFollowsAnIconThatChangesAndThenStopsDrawing() throws {
         LoomMetalGlass.stills = false
-        let tabs = """
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                for i in range(4) key i {
-                    ZStack(alignment: .topLeading) {
-                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
-                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == group.selected)
-                }
-            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
-        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
-        let view = try view(tabs, state: """
-        meta tabGroup = "tabs"
-        meta tabGroupState = "group"
-        meta tabGroupElasticSelection = true
-        meta tabGroupInk = "text"
-        meta tabGroupSelectedInk = "accent"
-        state group = ["selected": 0, "reorder": false, "hidden": false]
-        on tabSelect(index, dragged) { group = ["selected": index, "reorder": false, "hidden": false] }
-        """, height: 200)
-        show(view)
-        view.updateNow()
+        let view = try elasticTabs(icons: true, selects: true)
         for _ in 0..<4 { spin() }
         let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
         let group = try XCTUnwrap((plugin.group?.renderObject as? LoomLayer)?.surface?.metalGlass?.group)
@@ -661,29 +546,7 @@ final class MetalTabBarTests: LoomUITestCase {
 
     func testANewTabTurnsBlueOnlyUnderTheMovingLens() throws {
         LoomMetalGlass.stills = false
-        let tabs = """
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                for i in range(4) key i {
-                    ZStack(alignment: .topLeading) {
-                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
-                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
-                        .accessibility(str(i), role: "radioButton", value: i == group.selected)
-                }
-            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
-        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
-        """
-        let view = try view(tabs, state: """
-        meta tabGroup = "tabs"
-        meta tabGroupState = "group"
-        meta tabGroupElasticSelection = true
-        meta tabGroupInk = "text"
-        meta tabGroupSelectedInk = "accent"
-        state group = ["selected": 0, "reorder": false, "hidden": false]
-        on tabSelect(index, dragged) { group = ["selected": index, "reorder": false, "hidden": false] }
-        """, height: 200)
-        show(view)
-        view.updateNow()
+        let view = try elasticTabs(icons: true, selects: true)
         for _ in 0..<4 { spin() }
         let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
         let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)

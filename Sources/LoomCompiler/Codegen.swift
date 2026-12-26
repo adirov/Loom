@@ -572,6 +572,7 @@ struct Codegen {
     var lintedPadding: Set<String> = []
     var lintedTransparent: Set<String> = []
     var checksTimelines = false
+    var growingLoops: Set<String>?
     var repair: SourceRepair?
     var timelines: [TimelinePlace] = []
     var opaquePreludeScreens: Set<String> = []
@@ -770,6 +771,10 @@ struct Codegen {
             for (i, p) in h.params.enumerated() { scope.locals[p] = Int32(i) }
             scope.localCount = Int32(h.params.count)
             handlers.append(Handler(name: h.name, parameters: h.params.count, action: try action(h.body, scope, exclusive: h.exclusive)))
+        }
+        if case let .list(words)? = moduleValues[GrowingLists.constant] {
+            let isNeeded = performanceChecks && !dynamicRepeatWarnings.isEmpty
+            growingLoops = isNeeded ? GrowingLists(file, modules: modules, words: Set(words.map(\.text))).loops : []
         }
         if performanceChecks {
             warnAboutCheckedRows(root, written: dynamicRepeatWarnings.isEmpty ? [] : Codegen.writtenSlots(actions), state: state, sources: sources)

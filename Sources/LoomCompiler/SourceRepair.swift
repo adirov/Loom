@@ -70,10 +70,11 @@ final class SourceRepair {
         guard let local = names[key] ?? ([shared] + (2...99).map { shared + String($0) }).first(where: { !taken.contains($0) }) else { return nil }
         names[key] = local
         taken.insert(local)
+        let head = text(place.offset..<first.lowerBound), items = head.range(of: " in \(expression) ").map { place.offset + head[..<$0.lowerBound].utf16.count + 4 }
         let line = text(line(around: place.offset)), indent = line.prefix { $0 == " " || $0 == "\t" }
         let end = line.hasSuffix("\r\n") ? "\r\n" : "\n"
         return LoomSourceFix([.init(offset: place.offset, old: place.word, new: "let \(local) = \(expression)\(end)\(indent)\(place.word)")]
-            + ranges.map { .init(offset: $0.lowerBound, old: expression, new: local) })
+            + (ranges.map(\.lowerBound) + (place.word == "for" ? [items].compactMap { $0 } : [])).map { .init(offset: $0, old: expression, new: local) })
     }
 
     func removeState(_ slot: String, setBy name: String, at offset: Int) -> LoomSourceFix? {
