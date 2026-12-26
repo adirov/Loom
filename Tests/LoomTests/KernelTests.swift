@@ -53,12 +53,15 @@ final class KernelTests: XCTestCase {
         [.double(1.0 / 60), .int(400)],
     ]
 
-    func same(_ a: Value, _ b: Value) -> Bool {
-        switch (a, b) {
-        case let (.double(x), .double(y)): return x == y || (x.isNaN && y.isNaN)
-        case let (.list(x), .list(y)): return x.count == y.count && zip(x, y).allSatisfy { same($0, $1) }
-        case let (.record(x), .record(y)): return x.keys == y.keys && zip(x.values, y.values).allSatisfy { same($0, $1) }
-        default: return a == b
+    func testKernelParityDistinguishesZeroSignsInListResults() throws {
+        let expr = Expr(code: [.local(0), .local(0), .makeList(2)])
+        let kernel = try XCTUnwrap(Kernel.build(0, [expr], speculate: false))
+        for zero in [0.0, -0.0] {
+            var steps = 0
+            let result = try XCTUnwrap(kernel.run([], ValueBuffer([.double(zero)]), nil, [expr], &steps))
+            XCTAssertTrue(same(result, VM.eval(expr, slots: [], locals: [.double(zero)], env: nil, program: [expr])))
+            let other = VM.eval(expr, slots: [], locals: [.double(-zero)], env: nil, program: [expr])
+            XCTAssertFalse(same(result, other))
         }
     }
 

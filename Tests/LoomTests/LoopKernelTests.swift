@@ -42,15 +42,6 @@ final class LoopKernelTests: XCTestCase {
     VStack { Text("loops") }
     """
 
-    func same(_ a: Value, _ b: Value) -> Bool {
-        switch (a, b) {
-        case let (.double(x), .double(y)): return x == y || (x.isNaN && y.isNaN)
-        case let (.list(x), .list(y)): return x.count == y.count && zip(x, y).allSatisfy { same($0, $1) }
-        case let (.record(x), .record(y)): return x.keys == y.keys && zip(x.values, y.values).allSatisfy { same($0, $1) }
-        default: return a == b
-        }
-    }
-
     func runtimes(_ source: String) throws -> (LoomRuntime, LoomRuntime) {
         let doc = try LoomCompiler.compile(source)
         let fast = LoomRuntime(document: doc, trust: .app)
