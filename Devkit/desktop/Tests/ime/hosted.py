@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import pathlib
+import selectors
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ DESKTOP = HERE.parents[1]
 GPUI = DESKTOP.parent / "gpui"
 TITLE = "Hosted editor"
 SCREEN = (1280, 960)
+XVFB_READY_SECONDS = 20
 XKEYS = {"enter": "Return", "space": "space", "escape": "Escape", "backspace": "BackSpace", "left": "Left", "right": "Right", "undo": "ctrl+z"}
 ENGINES = {
     "pinyin": {"ibus": "libpinyin", "fcitx5": "pinyin", "word": "nihao", "choose": ["space"], "chosen": "你好", "plain": "nihao"},
@@ -249,7 +251,27 @@ class Desktop:
                 process.wait(3)
             except subprocess.TimeoutExpired:
                 process.kill()
+                process.wait(3)
         shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def read_xvfb_display(number, seconds):
+    end = time.monotonic() + seconds
+    line = b""
+    with selectors.DefaultSelector() as selector:
+        selector.register(number, selectors.EVENT_READ)
+        while time.monotonic() < end:
+            if not selector.select(max(0, end - time.monotonic())):
+                break
+            part = os.read(number, 16 - len(line))
+            check(part, "Xvfb did not start")
+            line += part
+            if b"\n" in line:
+                display, rest = line.split(b"\n", 1)
+                check(display.isdigit() and int(display) < 65536 - 6000 and not rest, "invalid Xvfb display number")
+                return display.decode("ascii")
+            check(len(line) < 16 and line.isdigit(), "invalid Xvfb display number")
+    raise Failure("timed out: Xvfb display number")
 
 
 class X11(Desktop):
@@ -258,11 +280,14 @@ class X11(Desktop):
     def begin(self):
         self.configure()
         number, write = os.pipe()
-        self.start("xvfb", "Xvfb", "-displayfd", str(write), "-screen", "0", "1024x768x24", "-nolisten", "tcp", pass_fds=(write,))
-        os.close(write)
-        with os.fdopen(number) as file:
-            display = file.readline().strip()
-        check(display, "Xvfb did not start")
+        try:
+            try:
+                self.start("xvfb", "Xvfb", "-displayfd", str(write), "-screen", "0", "1024x768x24", "-nolisten", "tcp", pass_fds=(write,))
+            finally:
+                os.close(write)
+            display = read_xvfb_display(number, XVFB_READY_SECONDS)
+        finally:
+            os.close(number)
         self.env["DISPLAY"] = f":{display}"
         self.env["XMODIFIERS"] = "@im=ibus" if self.framework == "ibus" else "@im=fcitx"
         if self.framework == "ibus":
