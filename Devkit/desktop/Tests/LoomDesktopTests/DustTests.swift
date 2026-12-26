@@ -61,9 +61,13 @@ final class DustTests: XCTestCase {
         var events: [String] = []
         let area = "Rect().background(\"clear\").frame(width: 300, height: 100).onTap { emit(\"card\") }"
         let screen = try open("Text { Span(\"MMMM\").spoiler() }", above: area) { events.append($0) }
+        screen.move(middle, held: false)
+        screen.frame(size, scale: 1, time: 0.5)
+        XCTAssertEqual(screen.pointerCursorKind, CursorName.kind(LoomPointerShape.hand))
         screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(screen.pointerCursorKind, CursorName.kind(""))
         screen.click(middle)
         screen.click(CGPoint(x: 50, y: 50))
         XCTAssertEqual(events, ["action reveal spoiler", "card", "card"])

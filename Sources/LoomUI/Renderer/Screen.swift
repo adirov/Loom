@@ -983,9 +983,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func spoiler(at p: CGPoint) -> Element? {
-        guard let (e, local) = hit(p, takesText), e.kind == .text,
-              type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) else { return nil }
-        return e
+        hit(p, takesText).flatMap { conceals($0.element, at: $0.local) ? $0.element : nil }
+    }
+
+    private func conceals(_ e: Element, at local: CGPoint) -> Bool {
+        e.kind == .text && type.marks(e, at: local).contains { $0.spoiler && $0.shown == 0 }
     }
 
     private func uncover(_ e: Element) {
@@ -1018,24 +1020,20 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if painter.bar.shown != nil { return 0 }
         if let drag = painter.textDrag, drag.isActive { return drag.cursor }
         var firstText: (Element, CGPoint)?
-        var firstTextOrInteractive: (Element, CGPoint)?
         var shaped: (Element, CGPoint)?
         var name = ""
         let field = uncoveredHit(p) { e, local in
             if Field.takes(e), Field.opens(e), e.kind != .codeField { return true }
             if firstText == nil, takesText(e) { firstText = (e, local) }
-            if firstTextOrInteractive == nil, takesText(e) || Self.interactive(e) { firstTextOrInteractive = (e, local) }
             if name.isEmpty, shaped == nil, LoomPointerShape.belongs(to: e, pointsAtButtons: LoomView.buttonPointer, isInteractive: Self.interactive) { shaped = (e, local) }
             if name.isEmpty, shaped == nil, e.kind == .chartPreview, !e.style.disabled { name = ChartPreview.of(e).state.cursor(at: local, in: ChartPreview.area(e.frame.size)) ?? "" }
             return false
         }
         if let (e, local) = field, clears(e, at: local) || token(e, at: local) != nil { return 0 }
         if field != nil { return 2 }
-        let isConcealed = firstTextOrInteractive.map { e, local in
-            !isBusy(e) && e.kind == .text && type.marks(e, at: local).contains { $0.spoiler && $0.shown == 0 }
-        } == true
-        if let pointerCursor, !isConcealed { return (textActionHit(at: p)?.action.cursor ?? pointerCursor(p)).map(CursorName.kind) }
         let text = firstText.flatMap { isBusy($0.0) ? nil : $0 }
+        let isConcealed = text.map { conceals($0, at: $1) } == true
+        if let pointerCursor, !isConcealed { return (textActionHit(at: p)?.action.cursor ?? pointerCursor(p)).map(CursorName.kind) }
         if let shape = LoomPointerShape.overText(isConcealed: isConcealed, action: textActionHit(at: p)?.action.cursor, isLink: text.map { link($0, at: $1) != nil } == true,
                                                  isSelectable: text.map { $0.style.selectable && type.selectable($0).covers($1) } == true) { return CursorName.kind(shape) }
         if let (e, local) = shaped, !isBusy(e) {
