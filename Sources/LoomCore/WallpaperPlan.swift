@@ -19,7 +19,7 @@ public struct LoomWallpaperPlan {
     public let canvas: Value?
     public var hasPattern: Bool { themePicture != nil || !patternName.isEmpty }
 
-    public init?(_ record: LoomRecord, isDark: Bool, theme: () -> (mode: LoomWallpaperMode?, phase: Int)) {
+    public init?(_ record: LoomRecord, isDark: Bool, maxDuration: Double = LoomMotionLimits.trusted.duration, theme: () -> (mode: LoomWallpaperMode?, phase: Int)) {
         guard record["type"]?.text == "wallpaper" else { return nil }
         var colors: [LoomColor]?, picture: LoomPixelImage?, size: CGSize?, themePhase = 0
         var items: [Value] = [], fallback = "clear", name = record["pattern"]?.text ?? ""
@@ -43,7 +43,7 @@ public struct LoomWallpaperPlan {
         (themeColors, themePicture, self.items, self.fallback, patternName) = (colors, picture, items, fallback, name)
         pattern = LoomWallpaperPatternArgs(record, size: size, colorCount: colors?.count ?? items.count, intensityValue: intensity, isDark: isDark)
         phase = record["phase"]?.asInt ?? themePhase
-        duration = record["duration"]?.asDouble ?? 0.5
+        duration = min(record["duration"]?.asDouble ?? 0.5, maxDuration)
         self.rotation = rotation
         canvas = record["canvas"]
     }

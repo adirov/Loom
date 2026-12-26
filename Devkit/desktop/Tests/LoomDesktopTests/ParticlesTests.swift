@@ -11,18 +11,18 @@ final class ParticlesTests: XCTestCase {
     override func setUp() { loom_panel_begin(100, 100) }
     override func tearDown() { _ = loom_panel_end(0, 0) }
 
-    private func open(_ arguments: String) throws -> Screen {
+    private func open(_ arguments: String, trust: LoomTrust = .app) throws -> Screen {
         try open(source: """
         state on = true
         on halt(v) { on = !v }
         VStack(spacing: 0) {
             Particles(playing: on, \(arguments)).frame(width: 100, height: 100)
         }
-        """)
+        """, trust: trust)
     }
 
-    private func open(source: String) throws -> Screen {
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(source: String, trust: LoomTrust = .app) throws -> Screen {
+        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:], trust: trust)
         screen.painter.isActive = { true }
         screen.frame(size, scale: 1, time: 0)
         return screen
@@ -623,5 +623,20 @@ final class ParticlesTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testAdditiveRenderModeShortBurstsAndUntrustedLimits() throws {
+        let additive = try open(#"renderMode: "additive", duration: 0.005, birthRate: 100, lifetime: 1, velocity: 0"#)
+        let burst = try step(additive, 0.015)
+        XCTAssertTrue(burst.additive)
+        XCTAssertEqual(burst.sparks.count, 2)
+        let standard = try open("birthRate: 1000, lifetime: 30, duration: 20", trust: .untrusted)
+        let limited = try step(standard, 5).sparks.count
+        XCTAssertGreaterThan(limited, 0)
+        XCTAssertLessThanOrEqual(limited, Int(LoomLimits.untrusted.particles))
+        XCTAssertTrue(try step(standard, 21).sparks.isEmpty)
+        let sprite = try open(#"engine: "spritekit", count: 1, birthRate: 1, lifetime: 30, velocity: 0"#, trust: .untrusted)
+        XCTAssertEqual(try step(sprite, 5).sparks.count, 1)
+        XCTAssertTrue(try step(sprite, 11).sparks.isEmpty)
     }
 }

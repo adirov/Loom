@@ -13,7 +13,7 @@ struct GPUIParticle: Equatable {
 struct GPUIParticleCurve {
     enum Channel: Int { case red, green, blue, alpha }
 
-    static let most = 64
+    static let most = LoomParticles.mostKeyframes
 
     let channel: Channel
     let values: [CGFloat]
@@ -25,18 +25,13 @@ struct GPUIParticleCurve {
         guard let channel = channels[keyPath], !values.isEmpty, values.count <= Self.most else { return nil }
         self.channel = channel
         self.values = values
-        self.locations = locations.count == values.count ? locations : values.indices.map { values.count == 1 ? 0 : CGFloat($0) / CGFloat(values.count - 1) }
+        self.locations = locations.count == values.count ? locations : LoomParticles.evenTimes(count: values.count).map { CGFloat($0) }
         self.additive = additive
     }
 
     func value(at progress: CGFloat) -> CGFloat {
-        guard let first = locations.first, progress > first else { return values[0] }
-        for index in locations.indices.dropFirst() where progress <= locations[index] {
-            let start = locations[index - 1], span = locations[index] - start
-            let fraction = span > 0 ? (progress - start) / span : 1
-            return values[index - 1] + (values[index] - values[index - 1]) * fraction
-        }
-        return values[values.count - 1]
+        guard let part = LoomParticles.sampleSegment(count: locations.count, at: progress, time: { locations[$0] }) else { return values[0] }
+        return part.from == part.to ? values[part.from] : values[part.from] + (values[part.to] - values[part.from]) * part.fraction
     }
 }
 
@@ -63,7 +58,7 @@ struct GPUIParticleCell {
 }
 
 struct GPUIParticleSource {
-    enum Shape { case point, line, rectangle, circle, rectangles }
+    typealias Shape = LoomParticles.Shape
 
     var cells: [GPUIParticleCell] = []
     var position = CGPoint.zero
@@ -78,8 +73,7 @@ struct GPUIParticleSource {
     var isEmitting: Bool { cells.contains(where: \.isEmitting) }
 
     private var thinning: CGFloat {
-        let rates = cells.reduce(CGFloat(0)) { $0 + $1.birthRate * $1.longestLife }
-        return rates > CGFloat(Self.most) ? CGFloat(Self.most) / rates : 1
+        LoomParticles.rateScale(live: cells.reduce(CGFloat(0)) { $0 + $1.birthRate * $1.longestLife }, limit: CGFloat(Self.most))
     }
 
     private func births(of cell: GPUIParticleCell, rate: CGFloat, from start: CGFloat, until end: CGFloat?, at now: CGFloat) -> ClosedRange<Int>? {

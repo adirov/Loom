@@ -37,14 +37,9 @@ public enum LoomKeyframeMirrorSampling {
 
     public static func sample(_ values: [Double], times: [Double]?, at fraction: Double) -> Double {
         guard values.count > 1 else { return values.first ?? 0 }
-        let keyTimes = times?.count == values.count ? times! : (0..<values.count).map { Double($0) / Double(values.count - 1) }
-        if fraction <= keyTimes[0] { return values[0] }
-        for i in 1..<values.count where fraction <= keyTimes[i] {
-            let span = keyTimes[i] - keyTimes[i - 1]
-            let t = span > 0 ? (fraction - keyTimes[i - 1]) / span : 1
-            return values[i - 1] + (values[i] - values[i - 1]) * t
-        }
-        return values[values.count - 1]
+        let hasTimes = times?.count == values.count, span = Double(values.count - 1)
+        guard let part = LoomParticles.sampleSegment(count: values.count, at: fraction, time: { hasTimes ? times![$0] : Double($0) / span }) else { return values[0] }
+        return part.from == part.to ? values[part.from] : values[part.from] + (values[part.to] - values[part.from]) * part.fraction
     }
 
     public static func clampedDuration(_ duration: Double, maximum: Double) -> Double {

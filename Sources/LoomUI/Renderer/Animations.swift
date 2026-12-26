@@ -542,12 +542,15 @@ private final class DesktopKeyframes {
     let gradientStops: GradientTrack<Double>?
     let gradientAngle: LoomKeyframeTrack?
     let letters: LoomLetterTrack?
+    private let blurLimit: Double
     private var retiming: LoomKeyframeRetiming?
     private let loops: Bool
     private var pause = LoomPausedLoop()
 
     init(_ frames: LoomKeyframes, limits: LoomMotionLimits, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
         let k = limits.limited(frames)
+        let limit = Double(limits.blurLimit)
+        blurLimit = limit
         rectMask = RectMaskTrack(k)
         matrices = MatrixTrack(k)
         let isSampled = k.sampled && k.canBeSampled(scrubbed: element.style.scrub != nil)
@@ -581,7 +584,7 @@ private final class DesktopKeyframes {
             names += LoomKeyframes.shapeTracks.filter { hasDash || $0 != "lineDashPhase" }
         }
         mask = ElementMask.isAbsent(element) ? LoomKeyframeMaskPlan(k) : nil
-        let channels = names.reduce(into: mask?.samples ?? [:]) { $0[$1] = k.track($1) }
+        let channels = names.reduce(into: mask?.samples ?? [:]) { $0[$1] = k.track($1, maximumBlur: limit) }
         tracks = channels
         onlyNumbers = !k.sampled && k.timeline == nil && k.colors.isEmpty && k.lists.isEmpty && k.params.isEmpty && k.events.isEmpty &&
             k.values.keys.allSatisfy { channels[$0] != nil }
@@ -675,7 +678,7 @@ private final class DesktopKeyframes {
                 look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
             }
         }
-        if let value = sample("blur") { look.blur = min(200, max(0, value)) }
+        if let value = sample("blur") { look.blur = min(blurLimit, max(0, value)) }
         if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
         if let value = sample("rotation") { look.turn.angle = value }
         let scale = sample("scale")
@@ -732,7 +735,7 @@ final class Animations {
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
         var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<[CGRect]>, shadow: MovingShadow
 
-        init(_ e: Element, _ look: Shown) {
+        init(_ e: Element, _ look: Shown, blurLimit: Double) {
             link = e.link
             host = e.layoutParent.map(ObjectIdentifier.init)
             center = Track(CGPoint(x: look.frame.midX, y: look.frame.midY))
@@ -743,7 +746,7 @@ final class Animations {
             fill = Track(look.fill)
             border = Track(look.border)
             edge = Track(look.edge)
-            blur = Track(Look.blur(e))
+            blur = Track(Look.blur(e, limit: blurLimit))
             path = MorphingPath(e.style.pathData)
             stroke = Track(StrokeTrim(e.style.stroke))
             sides = Track(Insets(borderSides: e.style.borderSides).borderRects(in: look.frame.size))
@@ -1014,7 +1017,7 @@ final class Animations {
     }
 
     private func track(_ e: Element, _ look: Shown) -> Motion {
-        let made = Motion(e, look)
+        let made = Motion(e, look, blurLimit: Double(limits.blurLimit))
         keep(made)
         if let old = motions.updateValue(made, forKey: ObjectIdentifier(e)), old.paint == paint { painted -= 1 }
         latest = (ObjectIdentifier(e), made)
@@ -1187,7 +1190,7 @@ final class Animations {
         out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time, keeps: keeps, tail: tail)
         out.border = max(0, motion.border.aim(look.border, dress, at: time, keeps: keeps, tail: tail))
         out.edge = motion.edge.aim(look.edge, recolor, at: time, keeps: keeps, tail: tail)
-        let blur = motion.blur.aim(Look.blur(e), dress, at: time, keeps: keeps, tail: tail)
+        let blur = motion.blur.aim(Look.blur(e, limit: Double(limits.blurLimit)), dress, at: time, keeps: keeps, tail: tail)
         if motion.blur.running { out.blur = max(0, blur) }
         out.pathFrame = motion.path.aim(s.pathData, fits: s.contentMode != "original", in: out.frame.size, dress, at: time, keeps: keeps, tail: tail)
         if !s.borderSides.isNull || !motion.sides.target.isEmpty {

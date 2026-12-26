@@ -59,4 +59,19 @@ final class BlurTests: XCTestCase {
             XCTAssertEqual(painter.look(e).blur, blur, view)
         }
     }
+
+    func testUntrustedLimitsClampStaticKeyframedAndBackdropBlur() throws {
+        let size = CGSize(width: 100, height: 100)
+        let source = #"ZStack { Image("cover").blur(300) Rect().frame(width: 20, height: 20).keyframes(blur: [0, 300], duration: 1, curve: "linear").scrub(by: 0.5) }"#
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], trust: .untrusted)
+        screen.frame(size, scale: 1, time: 0)
+        func find(_ e: Element, _ kind: NodeKind) -> Element? { e.kind == kind ? e : e.children.lazy.compactMap { find($0, kind) }.first }
+        let image = try XCTUnwrap(find(screen.runtime.root, .image)), rect = try XCTUnwrap(find(screen.runtime.root, .rect))
+        XCTAssertEqual(screen.painter.look(image).blur, 30)
+        XCTAssertEqual(try XCTUnwrap(screen.painter.animated(rect)?.blur), 15, accuracy: 1e-9)
+        let day = try Palette(file: nil, name: "Day")
+        XCTAssertEqual(Backdrop(.record(["blur": .int(500)]), day, blurLimit: LoomLimits.untrusted.blur)?.blur, 30)
+        XCTAssertEqual(Backdrop(.record(["material": "variableBlur", "radius": .int(80)]), day)?.blur, 80)
+        XCTAssertEqual(Backdrop(.record(["material": "variableBlur", "radius": .int(80)]), day, blurLimit: LoomLimits.untrusted.blur)?.blur, 30)
+    }
 }

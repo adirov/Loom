@@ -277,4 +277,11 @@ final class WallpaperTests: XCTestCase {
         let pending = try patterned(", pattern: \"app:stars\"") { $0.images.hostHandles = { $0 == "app:stars" } }
         XCTAssertEqual(pending, try patterned(""))
     }
+
+    func testUntrustedWallpaperClampsTransitionDuration() throws {
+        let value: Value = .record(["type": "wallpaper", "colors": .list(["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"]), "duration": .double(60)])
+        let day = try Palette(file: nil, name: "Day")
+        XCTAssertEqual(Wallpaper(value, day)?.duration, 60)
+        XCTAssertEqual(Wallpaper(value, day, maxDuration: LoomLimits.untrusted.duration)?.duration, 10)
+    }
 }

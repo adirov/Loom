@@ -232,6 +232,7 @@ public final class Painter {
     var isFixture = false
     var hostsContent: ((Element) -> Bool)?
     var trusted = true
+    private var limits = LoomLimits.trusted
     var framed: ((() -> Void) -> Void)?
     var replicaLimit = LoomReplicas.limit(.app)
     var silhouetteLimit: CGFloat = 64
@@ -343,7 +344,8 @@ public final class Painter {
         defer { watch?.end() }
         raisedTabs = tabs?.hasLens == true ? tabs : nil
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && fieldDrop == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
-        transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: (followed?.runtime.trust ?? .app).blurLimit, order: { self.ordered($0) })
+        if let trust = followed?.runtime.trust { limits = LoomLimits.of(trust) }
+        transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: limits.blur, order: { self.ordered($0) })
         prepareExternalGlassPresses(in: root)
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
         if !transitions.isEmpty {
@@ -549,9 +551,9 @@ public final class Painter {
     }
 
     public func look(_ e: Element) -> Look {
-        let kept = e.renderObject
-        if let known = (kept as? Look), known.stamp == e.styleStamp, known.palette == type.generation { return known }
-        let made = Look(e, palette, type.generation)
+        let kept = e.renderObject, blurLimit = Double(limits.blur)
+        if let known = (kept as? Look), known.stamp == e.styleStamp, known.palette == type.generation, known.blurLimit == blurLimit { return known }
+        let made = Look(e, palette, type.generation, blurLimit: blurLimit)
         if kept == nil || kept is Look { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
         made.slide = (kept as? Look)?.slide
@@ -1745,7 +1747,7 @@ public final class Painter {
             }
         }
         #endif
-        let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
+        let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette, maxDuration: limits.duration) : nil
         let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
         let filled = gradient == nil && shader == nil && wallpaper == nil
         var ink = filled && !spaced ? (shown?.fill ?? fill(e)).ink : nil
@@ -1759,7 +1761,7 @@ public final class Painter {
             if let ink, !hasStencil { c.fill(bounds, radii, ink) }
             BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
         } else if !s.backdrop.isNull, isFlat {
-            blurred = Backdrop(s.backdrop, palette).map { backdrop in
+            blurred = Backdrop(s.backdrop, palette, blurLimit: limits.blur).map { backdrop in
                 if c.isFlat, c.place.isStraight, backdrop.isBlurred { needsWindow = true }
                 return c.backdrop(backdrop, bounds, radii)
             } ?? false
@@ -1957,7 +1959,7 @@ public final class Painter {
 
     private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles, _ visible: Area = .everywhere) {
         let seen = !reducesMotion && !c.t.area(bounds).shared(visible).isEmpty
-        if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, active: active || glass.keyWindow(), seen: seen, turn: turn) {
+        if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, limits: limits, active: active || glass.keyWindow(), seen: seen, turn: turn) {
             let next = particles.next { $0.isEmpty ? nil : images.size($0) }
             if next.extent.map({ c.t.area($0).shared(visible).isEmpty }) != true { pace(next.frame) }
         }
@@ -2214,8 +2216,8 @@ public final class Painter {
     }
 
     private func blur(of e: Element, _ look: Look, _ shown: Moving?) -> Double {
-        let own = shown?.blur ?? look.blur
-        return transitions.pose(e)?.blur.over(own) ?? own
+        let limit = Double(limits.blur), own = min(limit, shown?.blur ?? look.blur)
+        return min(limit, transitions.pose(e)?.blur.over(own) ?? own)
     }
 
     private func blursItself(_ e: Element) -> Bool {

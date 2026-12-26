@@ -75,19 +75,6 @@ extension LoomSurfaceValues {
         host.setValue(false, forKey: groupBlendingKey)
     }
 
-    static func letBlendReachBehind(_ l: LoomLayer) {
-        guard let blend = l.surface?.blend, !blend.isEmpty, let host = l.superlayer else { return }
-        blendThrough(host)
-    }
-
-    static func blendFilter(_ name: String) -> Any? {
-        switch LoomSurfaceStyle.blendFilter(name) {
-        case let .named(key): return key
-        case let .filter(key): return LoomBackdropFilter.blend(named: key)
-        case nil: return nil
-        }
-    }
-
     static func lineCap(_ s: String) -> CAShapeLayerLineCap {
         LoomStrokeCap(named: s).layerCap
     }
@@ -106,20 +93,20 @@ extension LoomSurfaceValues {
 extension Renderer {
     var limits: LoomLimits { LoomLimits.of(trust) }
 
-    static func anchorPoint(_ e: Element) -> CGPoint {
-        e.style.transformAnchor
-    }
-
     func applySurface(_ l: LoomLayer, _ e: Element) {
         let s = e.style
-        let anchor = Renderer.anchorPoint(e)
+        let anchor = s.transformAnchor
         if l.modelAnchorPoint != anchor { l.anchorPoint = anchor }
         if s.blend != (l.surface?.blend ?? "") {
-            l.compositingFilter = LoomSurfaceValues.blendFilter(s.blend)
+            switch LoomBlendMode.filter(s.blend) {
+            case let .named(key): l.compositingFilter = key
+            case let .filter(key): l.compositingFilter = LoomBackdropFilter.blend(named: key)
+            case nil: l.compositingFilter = nil
+            }
             let surface = l.surfaceIfNeeded()
             surface.blend = s.blend
             if surface.isEmpty { l.surface = nil }
-            LoomSurfaceValues.letBlendReachBehind(l)
+            if !s.blend.isEmpty, let host = l.superlayer { LoomSurfaceValues.blendThrough(host) }
         }
         if s.sampling != (l.surface?.sampling ?? "") {
             LoomSurfaceValues.applySampling(s.sampling, to: l)
@@ -275,17 +262,11 @@ extension Renderer {
             return
         }
         emitter.signature = signature
-        var described = specs.map { LoomParticleCell($0, defaults: v, image: e.kind == .particles ? e.style.image : "") }
-        for i in described.indices {
-            described[i].lifetime = min(described[i].lifetime, limits.duration)
-            if let budget = effectBudget { described[i].boundLife(to: budget.emitterLifetime) }
-        }
         let asked = LoomParticles.duration(v)
         let seconds = effectBudget.map { min(asked ?? $0.emitterSeconds, $0.emitterSeconds) } ?? asked.map { min($0, limits.duration) }
-        let cap = effectBudget.map { min(limits.particles, $0.emitterParticles) } ?? limits.particles
-        let rate = LoomParticles.rateScale(described, limit: cap) { seconds ?? $0.lifetime }
+        let cap = Double(effectBudget.map { min(limits.particles, $0.emitterParticles) } ?? limits.particles)
+        let described = LoomParticles.configuredCells(v, image: e.kind == .particles ? e.style.image : "", maxDuration: limits.duration, maxParticles: cap, maxLife: effectBudget?.emitterLifetime, burst: seconds) { $0.lifetime }
         let cells = zip(described, colors).map { cell($0, color: $1) }
-        if rate < 1 { for cell in cells { cell.birthRate *= rate } }
         if LoomParticleColors.apply(keyframes, to: emitter) {
             LoomParticleColors.start(keyframes, on: cells)
         } else {
@@ -312,7 +293,7 @@ extension Renderer {
         }
         emitter.birthRate = 0
         if effectBudget != nil, !emitterGate.take((hostView as? LoomView)?.userActions ?? 0) { return }
-        let a = CABasicAnimation("birthRate", from: 1, to: 1, seconds: max(0.02, seconds))
+        let a = CABasicAnimation("birthRate", from: 1, to: 1, seconds: max(LoomParticles.minimumBurstDuration, seconds))
         emitter.add(a, forKey: Renderer.burstKey)
     }
 
@@ -501,44 +482,9 @@ enum LoomParticleColors {
     }
 }
 
-extension LoomCubeState {
-    func transform(face index: Int, at progress: CGFloat, in box: CGRect) -> CATransform3D {
-        CATransform3D(LoomCubeGeometry.transform(state: self, face: index, at: progress, in: box))
-    }
-}
-
 extension Renderer {
     static let cubeSettleCurve = CAMediaTimingFunction(name: .easeInEaseOut)
     static let cubeFadeCurve = CAMediaTimingFunction(name: .easeOut)
-
-    static func cubeContainer(of e: Element) -> Element? {
-        LoomCubeGeometry.container(of: e)
-    }
-
-    static func cubeFaces(of container: Element) -> [Element] {
-        LoomCubeGeometry.faces(of: container)
-    }
-
-    static func cubeFace(of e: Element) -> (container: Element, index: Int)? {
-        LoomCubeGeometry.face(of: e)
-    }
-
-    static func cubeFaceTransform(index: Int, width: CGFloat, direction: CGFloat) -> CATransform3D {
-        CATransform3D(LoomCubeGeometry.faceTransform(index: index, width: width, direction: direction))
-    }
-
-    static func cubeSublayerTransform(progress: CGFloat, direction: CGFloat, half: CGFloat) -> CATransform3D {
-        CATransform3D(LoomCubeGeometry.sublayerTransform(progress: progress, direction: direction, half: half))
-    }
-
-    static func cubePivoted(_ t: CATransform3D, dx: CGFloat, dy: CGFloat) -> CATransform3D {
-        CATransform3D(LoomCubeGeometry.pivoted(LoomTransform3D(t), dx: dx, dy: dy))
-    }
-
-    private static func cubeBoxOffset(_ state: LoomCubeState, center: CGPoint) -> CGVector {
-        let offset = LoomCubeGeometry.boxOffset(state, center: center)
-        return CGVector(dx: offset.dx, dy: offset.dy)
-    }
 
     func applyCube(_ e: Element, _ l: LoomLayer) {
         let id = ObjectIdentifier(l)
@@ -546,7 +492,7 @@ extension Renderer {
         guard let state = LoomCubeState(e.style.cube) else {
             if previous != nil {
                 endCube(l)
-                for element in Renderer.cubeFaces(of: e) {
+                for element in LoomCubeGeometry.faces(of: e) {
                     guard let face = element.renderObject as? LoomLayer else { continue }
                     face.transform = CATransform3DIdentity
                     face.opacity = Float(element.style.opacity)
@@ -556,21 +502,21 @@ extension Renderer {
             return
         }
         let half = (state.box?.width ?? l.bounds.width) / 2
-        let offset = Renderer.cubeBoxOffset(state, center: CGPoint(x: l.bounds.midX, y: l.bounds.midY))
+        let offset = LoomCubeGeometry.boxOffset(state, center: CGPoint(x: l.bounds.midX, y: l.bounds.midY))
         let settling = state.shouldSettle(from: previous)
-        let sublayer = Renderer.cubePivoted(Renderer.cubeSublayerTransform(progress: state.progress, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy)
+        let sublayer = CATransform3D(LoomCubeGeometry.pivoted(LoomCubeGeometry.sublayerTransform(progress: state.progress, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy))
         if !CATransform3DEqualToTransform(l.sublayerTransform, sublayer) { l.sublayerTransform = sublayer }
         if settling {
             let from = previous ?? 0
             cubeSettles[id] = from
-            let start = Renderer.cubePivoted(Renderer.cubeSublayerTransform(progress: from, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy)
+            let start = CATransform3D(LoomCubeGeometry.pivoted(LoomCubeGeometry.sublayerTransform(progress: from, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy))
             let settle = CABasicAnimation("sublayerTransform", from: NSValue(caTransform3D: start), to: NSValue(caTransform3D: sublayer), seconds: 0.25, curve: Renderer.cubeSettleCurve)
             l.add(settle, forKey: "cube")
         } else if !state.settle {
             l.removeAnimation(forKey: "cube")
         }
         cubes[id] = state.progress
-        for (i, c) in Renderer.cubeFaces(of: e).enumerated() {
+        for (i, c) in LoomCubeGeometry.faces(of: e).enumerated() {
             if let face = c.renderObject as? LoomLayer { applyCubeFace(index: i, face, state, animated: settling, from: previous) }
         }
     }
@@ -582,14 +528,14 @@ extension Renderer {
     }
 
     func applyCubeFace(_ e: Element, _ l: LoomLayer) {
-        guard let (p, i) = Renderer.cubeFace(of: e), let state = LoomCubeState(p.style.cube) else { return }
+        guard let (p, i) = LoomCubeGeometry.face(of: e), let state = LoomCubeState(p.style.cube) else { return }
         applyCubeFace(index: i, l, state, animated: false, from: nil)
     }
 
     private func applyCubeFace(index: Int, _ l: LoomLayer, _ state: LoomCubeState, animated: Bool, from previous: CGFloat?) {
         if l.isDoubleSided { l.isDoubleSided = false }
-        let offset = Renderer.cubeBoxOffset(state, center: l.position)
-        let t = Renderer.cubePivoted(Renderer.cubeFaceTransform(index: index, width: state.box?.width ?? l.bounds.width, direction: state.direction), dx: offset.dx, dy: offset.dy)
+        let offset = LoomCubeGeometry.boxOffset(state, center: l.position)
+        let t = CATransform3D(LoomCubeGeometry.pivoted(LoomCubeGeometry.faceTransform(index: index, width: state.box?.width ?? l.bounds.width, direction: state.direction), dx: offset.dx, dy: offset.dy))
         let opacity = state.faceOpacity(index, at: state.progress)
         if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
         let from = previous.map { state.faceOpacity(index, at: $0) } ?? opacity
@@ -647,7 +593,7 @@ public enum LoomLayerSnapshot {
     public static func image(of layers: [CALayer], in rect: CGRect, relativeTo root: CALayer, scale: CGFloat) -> CGImage? {
         guard let context = bitmap(rect.size, scale: scale) else { return nil }
         var hasContent = false
-        for layer in orderedSiblingLayers(layers) {
+        for layer in LoomLayerSnapshotPlan.orderedSiblings(layers, parent: \.superlayer, children: { $0.sublayers ?? [] }, depth: \.zPosition) {
             let frame = frame(of: layer, relativeTo: root)
             let opacity = opacity(of: layer, relativeTo: root)
             guard opacity > 0, frame.intersects(rect), let image = image(of: layer) else { continue }
@@ -710,7 +656,7 @@ public enum LoomLayerSnapshot {
         context.restoreGState()
         shown.forEach { $0.isHidden = false }
         flipSublayers(of: layer, in: context)
-        for sublayer in ordered(shown) {
+        for sublayer in LoomLayerSnapshotPlan.ordered(shown, depth: \.zPosition) {
             place(sublayer, in: context, scale: scale, documentOrigin: documentOrigin)
         }
         context.restoreGState()
@@ -727,14 +673,6 @@ public enum LoomLayerSnapshot {
         guard layer.isGeometryFlipped else { return }
         context.translateBy(x: 0, y: layer.bounds.minY + layer.bounds.maxY)
         context.scaleBy(x: 1, y: -1)
-    }
-
-    private static func orderedSiblingLayers(_ layers: [CALayer]) -> [CALayer] {
-        LoomLayerSnapshotPlan.orderedSiblings(layers, parent: \.superlayer, children: { $0.sublayers ?? [] }, depth: \.zPosition)
-    }
-
-    private static func ordered(_ layers: [CALayer]) -> [CALayer] {
-        LoomLayerSnapshotPlan.ordered(layers, depth: \.zPosition)
     }
 
     private static func place(_ layer: CALayer, in context: CGContext, scale: CGFloat, documentOrigin: CGPoint? = nil) {

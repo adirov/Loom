@@ -1,4 +1,5 @@
 #if DEBUG || LOOM_BENCH || LOOM_PORTABLE
+  import LoomCore
   import LoomGeometry
 
   protocol GPUIParticleTexture: AnyObject {
@@ -27,13 +28,7 @@
     ) {
       source.position = position
       source.size = size
-      switch shape {
-      case "line": source.shape = .line
-      case "rectangle", "cuboid": source.shape = .rectangle
-      case "circle", "sphere": source.shape = .circle
-      case "rectangles": source.shape = .rectangles
-      default: source.shape = .point
-      }
+      source.shape = LoomParticles.Shape(named: shape)
       source.outline = outline
       source.rects = rects.filter { $0.width > 0 && $0.height > 0 }
       source.seed = seed

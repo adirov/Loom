@@ -14,65 +14,6 @@ extension LoomWallpaperLayer {
 }
 
 extension LoomWallpaperGradient {
-    public static func preview(size: CGSize, colors: [CGColor], flipVertical: Bool = false) -> CGImage {
-        let values = colors.prefix(4).map { rgb($0).map { min(1, max(0, $0)) } }
-        return still(size: size, colors: values, phase: 0, flipVertical: flipVertical)
-            ?? image(size: CGSize(width: 1, height: 1), colors: values, positions: positions(0))!
-    }
-
-    static func rgb(_ color: CGColor) -> [Float] {
-        guard let c = color.srgbComponents else { return [0, 0, 0] }
-        return [Float(c.x), Float(c.y), Float(c.z)]
-    }
-
-    private static let stillLock = NSLock()
-    private static let stills = LoomImageCache<LoomWallpaperGradientKey>(byteLimit: 16 << 20, countLimit: 16)
-    private static let morphs = LoomWallpaperMorphCache<CGImage>()
-
-    static func purgeImages() {
-        stillLock.lock()
-        stills.removeAll()
-        stillLock.unlock()
-        morphs.removeAll()
-    }
-
-    static func still(size: CGSize, colors: [[Float]], phase: Int, flipVertical: Bool = false) -> CGImage? {
-        guard let (width, height) = LoomRuntimeLimits.bitmap(width: max(1, size.width), height: max(1, size.height), scale: 1, rounding: .towardZero) else { return nil }
-        let key = LoomWallpaperGradientKey(width: width, height: height, colors: colors, from: phase, to: phase, duration: 0, flipVertical: flipVertical)
-        stillLock.lock()
-        let hit = stills.get(key)
-        stillLock.unlock()
-        if let hit { return hit }
-        guard let made = image(size: size, colors: colors, positions: positions(phase), flipVertical: flipVertical) else { return nil }
-        stillLock.lock()
-        stills.set(key, made)
-        stillLock.unlock()
-        return made
-    }
-
-    static func morph(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [CGImage] {
-        let key = LoomWallpaperGradientKey(width: Int(size.width), height: Int(size.height), colors: colors, from: from, to: to, duration: duration)
-        return morphs.get(key) {
-            frames(size: size, colors: colors, from: from, to: to, duration: duration)
-        }
-    }
-
-    static func image(size: CGSize, colors: [[Float]], positions: [CGPoint], flipVertical: Bool = false) -> CGImage? {
-        guard let (width, height) = LoomRuntimeLimits.bitmap(width: max(1, size.width), height: max(1, size.height), scale: 1, rounding: .towardZero) else { return nil }
-        let rowBytes = LoomBitmap.rowBytes(width)
-        let bytes = pixels(width: width, height: height, rowBytes: rowBytes, colors: colors, positions: positions, flipVertical: flipVertical)
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: rowBytes, space: LoomRasterSpace.sRGB, bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-    }
-
-    static func frames(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [CGImage] {
-        LoomWallpaperGradientPlan.morphFrames(from: positions(from), to: positions(to), duration: duration) { morphed in
-            image(size: size, colors: colors, positions: morphed)
-        }
-    }
-
     static func apply(_ layer: LoomWallpaperLayer, rgb: [[Float]], phase: Int, duration: Double) {
         let size: CGSize
         switch LoomWallpaperGradientPlan.update(bounds: layer.bounds.size, rgb: rgb, phase: phase, duration: duration,

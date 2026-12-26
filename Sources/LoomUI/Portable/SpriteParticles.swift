@@ -19,7 +19,7 @@ struct SpriteParticles {
     var isFile: Bool { Self.isFile(image) }
     var texture: String { fields?["image"]?.text ?? image }
     var textureSize: CGFloat { number("size", 8) }
-    var isAdditive: Bool { fields?["renderMode"]?.text == "additive" }
+    var isAdditive: Bool { LoomParticles.isAdditive(options) }
     var tint: ColorRef? { fields?["color"].flatMap { ColorRef($0) } ?? foreground }
     var ramp: [ColorRef?] { (fields?["colors"]?.asList ?? []).map { ColorRef($0) } }
     var shownColors: [ColorRef?] {
@@ -55,8 +55,7 @@ struct SpriteTrack: Equatable {
     let times: [Double]
 
     static func times(_ given: [Double], count: Int) -> [Double] {
-        if given.count == count { return given }
-        return (0 ..< count).map { count == 1 ? 0 : Double($0) / Double(count - 1) }
+        given.count == count ? given : LoomParticles.evenTimes(count: count)
     }
 }
 
@@ -73,8 +72,7 @@ struct SpriteLimit {
     let particles: Float
 
     func birthRate(_ rate: CGFloat, lifetime: CGFloat) -> CGFloat {
-        let live = rate * max(lifetime, 0.01), most = CGFloat(particles)
-        return live > most ? rate * (most / live) : rate
+        rate * LoomParticles.rateScale(live: rate * max(lifetime, 0.01), limit: CGFloat(particles))
     }
 
     func count(_ count: Int) -> Int {

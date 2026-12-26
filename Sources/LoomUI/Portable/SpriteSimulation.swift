@@ -25,12 +25,12 @@ public final class LoomSpriteSimulation {
         var steps = 0
         var partial = 0.0
 
-        init(_ emission: LoomParticleCell, spread: CGSize, seed: UInt64, number: Int, at born: Double, center: Vector) {
+        init(_ emission: LoomParticleCell, spread: CGSize, seed: UInt64, number: Int, at born: Double, center: Vector, maxDuration: Double) {
             var random = LoomParticleRandom(seed, number: number)
             func offset(_ range: Double) -> Double { (random.unit() - 0.5) * range }
             self.number = number
             self.born = born
-            lifetime = min(600, emission.lifetime + offset(emission.lifetimeRange))
+            lifetime = min(maxDuration, emission.lifetime + offset(emission.lifetimeRange))
             position = center + Vector(offset(spread.width), offset(spread.height))
             let angle = -emission.direction + offset(emission.emissionRange)
             velocity = Vector(cos(angle), -sin(angle)) * (emission.velocity + offset(emission.velocityRange))
@@ -92,6 +92,7 @@ public final class LoomSpriteSimulation {
     private let field: LoomSpriteFieldPlan?
     private let count: Int
     private let rate: Double
+    private let maxDuration: Double
     private var live: [Particle] = []
     private var center: Vector?
     private var emitted = 0
@@ -99,11 +100,11 @@ public final class LoomSpriteSimulation {
     private var stopped: Double?
     private var offset = 0.0
 
-    public init(_ element: Element, seed: UInt64, limit: Int) {
+    public init(_ element: Element, seed: UInt64, limit: Int, maxDuration: Double = LoomMotionLimits.trusted.duration) {
         var options = element.style.particles
         if case var .record(fields) = options {
             for key in ["scales", "alphas", "colors", "times"] {
-                if case let .list(items)? = fields[key], items.count > GPUIParticleCurve.most { fields[key] = nil }
+                if case let .list(items)? = fields[key], items.count > LoomParticles.mostKeyframes { fields[key] = nil }
             }
             options = .record(fields)
         }
@@ -113,16 +114,17 @@ public final class LoomSpriteSimulation {
         size = min(2048, max(0, particles.textureSize))
         isAdditive = particles.isAdditive
         colors = particles.shownColors
-        times = SpriteTrack.normalized(particles.times(colors.count))
+        times = LoomParticles.normalizedTimes(particles.times(colors.count))
         scales = particles.scales?.bounded
         alphas = particles.alphas?.bounded
         emission = particles.emission
         spread = particles.spread
         field = LoomSpriteFieldPlan(options)
         self.limit = max(1, min(limit, 5000))
+        self.maxDuration = max(0.01, maxDuration)
         let budget = SpriteLimit(particles: Float(self.limit))
         count = budget.count(particles.count)
-        let longest = min(600, emission.lifetime + abs(emission.lifetimeRange) / 2)
+        let longest = min(self.maxDuration, emission.lifetime + abs(emission.lifetimeRange) / 2)
         rate = budget.birthRate(emission.birthRate, lifetime: longest)
         playback.birthRate = rate
     }
@@ -174,7 +176,7 @@ public final class LoomSpriteSimulation {
         while emitted < end {
             let born = offset + Double(emitted) / rate
             let origin = born < now ? previous : center
-            let particle = Particle(emission, spread: spread, seed: seed, number: emitted, at: born, center: origin)
+            let particle = Particle(emission, spread: spread, seed: seed, number: emitted, at: born, center: origin, maxDuration: maxDuration)
             emitted += 1
             if live.count < limit, particle.lifetime > 0, now < particle.born + particle.lifetime { live.append(particle) }
         }
@@ -182,16 +184,8 @@ public final class LoomSpriteSimulation {
 }
 
 private extension SpriteTrack {
-    static func normalized(_ times: [Double]) -> [Double] {
-        var last = 0.0
-        return times.map { value in
-            if value.isFinite { last = max(last, min(1, value)) }
-            return last
-        }
-    }
-
     var bounded: SpriteTrack {
-        SpriteTrack(values: values.map { $0.isFinite ? max(-LoomRuntimeLimits.coordinate, min(LoomRuntimeLimits.coordinate, $0)) : 0 }, times: Self.normalized(times))
+        SpriteTrack(values: values.map { $0.isFinite ? max(-LoomRuntimeLimits.coordinate, min(LoomRuntimeLimits.coordinate, $0)) : 0 }, times: LoomParticles.normalizedTimes(times))
     }
 
     func sample(_ progress: Double) -> Double {

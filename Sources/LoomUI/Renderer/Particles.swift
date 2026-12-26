@@ -72,14 +72,11 @@ final class Particles {
         }
     }
 
-    private enum Form { case point, line, box, circle }
-
     static let most = 1500.0
     static let frame = 1.0 / 60
     static let slowFrame = 1.0 / 30
     static let slowSpeed = 15.0
     private static let cells = 16
-    private static let longest = 600.0
     static let bursts = 64
     private static let mostKept = 4096
 
@@ -92,6 +89,7 @@ final class Particles {
     private var sprite: LoomSpriteSimulation?
     private var spriteColors: [(at: Double, ink: Ink)] = []
     private var spriteID = ""
+    private var spriteDuration = 0.0
     private var previousTurn: Int?
     private var previousTime: Double?
     private var spriteTime = 0.0
@@ -109,12 +107,14 @@ final class Particles {
     private var dark = false
     private var foreground: ColorRef?
     private var foregroundInk = Ink(1, 1, 1)
+    private var activeLimits = LoomLimits.trusted
+    private var particleCap = Int(Particles.most)
     private var playing = false
     private var since = 0.0
     private var clock = PausableTime()
     private var seed: UInt64 = 0
     private var duration: Double?
-    private var form = Form.point, mode = "volume"
+    private var form = LoomParticles.Shape.point, mode = "volume"
 
     static func of(_ e: Element) -> Particles {
         e.drawn(by: Particles())
@@ -124,53 +124,36 @@ final class Particles {
         e.kind == .particles ? e.style.image : ""
     }
 
-    private static func seed(_ e: Element) -> UInt64 {
-        e.style.id.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01b3 }
-    }
-
     private static func sample(_ keys: [(at: Double, ink: Ink)], _ t: Double) -> Ink {
-        guard let first = keys.first, let last = keys.last else { return .clear }
-        if t <= first.at { return first.ink }
-        for i in 1..<keys.count where t <= keys[i].at {
-            let a = keys[i - 1], b = keys[i]
-            return b.at > a.at ? a.ink.mixed(b.ink, (t - a.at) / (b.at - a.at)) : b.ink
-        }
-        return last.ink
+        guard let part = LoomParticles.sampleSegment(count: keys.count, at: t, time: { keys[$0].at }) else { return .clear }
+        return part.from == part.to ? keys[part.from].ink : keys[part.from].ink.mixed(keys[part.to].ink, part.fraction)
     }
 
-    private func build(_ e: Element, _ palette: Palette) {
+    private func build(_ e: Element, _ palette: Palette, _ limits: LoomLimits) {
         let v = e.style.particles
+        let maxDuration = limits.duration, maxParticles = min(Self.most, Double(limits.particles))
+        particleCap = Int(maxParticles)
         keys = LoomParticles.keyframes(v) {
             let ink = palette.ink($0, "white")
             return (ink.r, ink.g, ink.b, ink.a)
         }.map { (at: $0.time, ink: Ink($0.red, $0.green, $0.blue, $0.alpha)) }
-        cells = LoomParticles.cells(v).prefix(Self.cells).map { value in
-            var spec = LoomParticleCell(value, defaults: v, image: Self.image(e))
-            spec.birthRate = max(0, spec.birthRate)
-            spec.lifetime = min(max(0, spec.lifetime), Self.longest)
-            spec.lifetimeRange = min(max(0, spec.lifetimeRange), Self.longest)
-            return Cell(spec: spec, explicitInk: keys.isEmpty ? LoomParticleCell.color(value, defaults: v).map { palette.ink($0, "white") } : nil)
+        duration = LoomParticles.burstDuration(v, maxDuration: maxDuration)
+        let configured = LoomParticles.configuredCells(v, image: Self.image(e), maxDuration: maxDuration, maxParticles: maxParticles, cellLimit: Self.cells, burst: duration) { $0.lifetime + $0.lifetimeRange }
+        cells = zip(configured, LoomParticles.cells(v)).map { spec, value in
+            Cell(spec: spec, explicitInk: keys.isEmpty ? LoomParticleCell.color(value, defaults: v).map { palette.ink($0, "white") } : nil)
         }
         names = cells.map(\.spec.image)
         sides = cells.map(\.spec.size)
-        duration = LoomParticles.duration(v).map { min($0, Self.longest) }
-        let rate = LoomParticles.rateScale(cells.map(\.spec), limit: Self.most) { duration ?? $0.lifetime + $0.lifetimeRange }
-        for i in cells.indices { cells[i].spec.birthRate *= rate }
-        switch LoomParticles.field(v, "shape")?.text {
-        case "line": form = .line
-        case "rectangle", "cuboid": form = .box
-        case "circle", "sphere": form = .circle
-        default: form = .point
-        }
+        form = LoomParticles.Shape(named: LoomParticles.field(v, "shape")?.text)
         mode = LoomParticles.field(v, "mode")?.text ?? "volume"
-        seed = Self.seed(e)
+        seed = LoomParticles.seed(of: e.style.id)
     }
 
     private func place(_ r: inout LoomParticleRandom) -> (x: Double, y: Double, reach: Double) {
         switch form {
-        case .point: return (0, 0, 0)
+        case .point, .rectangles: return (0, 0, 0)
         case .line: return (mode == "points" ? (r.unit() < 0.5 ? -0.5 : 0.5) : r.unit() - 0.5, 0, 0)
-        case .box:
+        case .rectangle:
             switch mode {
             case "points": return (r.unit() < 0.5 ? -0.5 : 0.5, r.unit() < 0.5 ? -0.5 : 0.5, 0)
             case "outline":
@@ -226,14 +209,15 @@ final class Particles {
     }
 
     #if LOOM_PORTABLE
-    private func updateSprite(_ e: Element, _ palette: Palette, _ time: Double, _ size: CGSize, _ now: Value, limit: Int, active: Bool, turn: Int) -> Bool {
-        let restart = sprite?.limit != limit || now != shape || spriteID != e.style.id || time < since || palette.isDark != dark
+    private func updateSprite(_ e: Element, _ palette: Palette, _ time: Double, _ size: CGSize, _ now: Value, limit: Int, maxDuration: Double, active: Bool, turn: Int) -> Bool {
+        let restart = sprite?.limit != limit || spriteDuration != maxDuration || now != shape || spriteID != e.style.id || time < since || palette.isDark != dark
         if restart || palette.colors != paletteColors || foreground != e.style.foreground {
-            let next = LoomSpriteSimulation(e, seed: Self.seed(e), limit: limit)
+            let next = LoomSpriteSimulation(e, seed: LoomParticles.seed(of: e.style.id), limit: limit, maxDuration: maxDuration)
             let colors = next.colors.map { palette.ink($0, "white") }
             if restart || colors != spriteColors.map(\.ink) {
                 sprite = next
                 spriteID = e.style.id
+                spriteDuration = maxDuration
                 shape = now
                 names = [next.texture]
                 sides = [next.size]
@@ -270,7 +254,7 @@ final class Particles {
         return (motions.allSatisfy(\.isSlow) ? Self.slowFrame : Self.frame, area.insetBy(dx: -reach, dy: -reach))
     }
 
-    func update(_ e: Element, _ palette: Palette, _ time: Double, in size: CGSize, limit: Int? = nil, active: Bool = true, seen: Bool = true, turn: Int = 0) -> Bool {
+    func update(_ e: Element, _ palette: Palette, _ time: Double, in size: CGSize, limit: Int? = nil, limits: LoomLimits = .trusted, active: Bool = true, seen: Bool = true, turn: Int = 0) -> Bool {
         sparks.removeAll(keepingCapacity: true)
         ranges.removeAll(keepingCapacity: true)
         let v = e.style.particles, image = Self.image(e), now: Value
@@ -286,12 +270,13 @@ final class Particles {
         if native, !image.hasSuffix(".sks"), LoomParticles.field(v, "image")?.text.hasSuffix(".sks") != true {
             guard time.isFinite else { return false }
             isSprite = true
-            return updateSprite(e, palette, time, size, now, limit: limit ?? Int(Self.most), active: active && seen, turn: turn)
+            let cap = min(limit ?? Int(Self.most), Int(limits.particles))
+            return updateSprite(e, palette, time, size, now, limit: cap, maxDuration: limits.duration, active: active && seen, turn: turn)
         }
         sprite = nil
         #endif
         isSprite = false
-        additive = false
+        additive = LoomParticles.isAdditive(v)
         guard !native else {
             Log.note("particles with SpriteKit")
             shape = .null
@@ -300,8 +285,8 @@ final class Particles {
         clock.move(to: time, runs: active)
         let time = clock.now
         let restart = now != shape || time < since
-        let rebuild = restart || palette.isDark != dark || palette.colors != paletteColors
-        if rebuild { build(e, palette) }
+        let rebuild = restart || limits != activeLimits || palette.isDark != dark || palette.colors != paletteColors
+        if rebuild { build(e, palette, limits) }
         let color = e.style.foreground
         if (rebuild || color != foreground), cells.contains(where: { $0.explicitInk == nil && keys.isEmpty }) {
             foregroundInk = palette.ink(color, "white")
@@ -310,6 +295,7 @@ final class Particles {
             recolour()
         }
         shape = now
+        activeLimits = limits
         paletteColors = palette.colors
         dark = palette.isDark
         foreground = color
@@ -356,7 +342,7 @@ final class Particles {
             oldest = oldest ?? low
             if births.count < kept { births = [Birth](repeating: Birth(), count: 1 << (Int.bitWidth - (kept - 1).leadingZeroBitCount)) }
             for number in low...high {
-                guard sparks.count < Int(Self.most) else { break }
+                guard sparks.count < particleCap else { break }
                 let birth = Double(number) / spec.birthRate
                 let born = birth - run.base
                 let age = time - run.from - born
@@ -372,8 +358,8 @@ final class Particles {
                 guard scale > 0, ink.a > 0.001 else { continue }
                 let area = sources[position].source, spot: CGPoint
                 switch form {
-                case .point: spot = area.center
-                case .line, .box: spot = CGPoint(x: area.center.x + CGFloat(spark.x) * area.size.width, y: area.center.y + CGFloat(spark.y) * area.size.height)
+                case .point, .rectangles: spot = area.center
+                case .line, .rectangle: spot = CGPoint(x: area.center.x + CGFloat(spark.x) * area.size.width, y: area.center.y + CGFloat(spark.y) * area.size.height)
                 case .circle:
                     let radius = area.size.width / 2 * CGFloat(spark.reach)
                     spot = CGPoint(x: area.center.x + CGFloat(spark.x) * radius, y: area.center.y + CGFloat(spark.y) * radius)

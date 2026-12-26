@@ -56,6 +56,7 @@ public final class Look {
     let oneSided: Bool
     let opacity: Double
     let padding: Insets
+    let blurLimit: Double
     let blur: Double
     let shadow: BoxShadow?
     let surface: Surface
@@ -94,8 +95,9 @@ public final class Look {
 
     func isShown(cutting: Bool) -> Bool { !skipped || cutting && cuts }
 
-    init(_ e: Element, _ palette: Palette, _ generation: Int) {
+    init(_ e: Element, _ palette: Palette, _ generation: Int, blurLimit: Double = Double(LoomTrust.app.blurLimit)) {
         let s = e.style, scrolls = e.kind.isScroll
+        self.blurLimit = blurLimit
         hasParticleOverlay = e.kind != .particles && !s.particles.isNull
         stamp = e.styleStamp
         self.palette = generation
@@ -119,7 +121,7 @@ public final class Look {
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
         padding = e.contentPadding
-        blur = Self.blur(e)
+        blur = Self.blur(e, limit: blurLimit)
         shadow = BoxShadow(LoomShadowPlan(s), palette)
         surface = Self.surface(e, shadow, palette)
         hasMatrix = LoomTransform3D(e) != nil
@@ -139,9 +141,9 @@ public final class Look {
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? Double(LoomSegmentsInks.disabledOpacity) : 1) }
 
-    static func blur(_ e: Element) -> Double { blur(Double(e.style.blur)) }
+    static func blur(_ e: Element, limit: Double = Double(LoomTrust.app.blurLimit)) -> Double { blur(Double(e.style.blur), limit: limit) }
 
-    static func blur(_ radius: Double) -> Double { min(200, max(0, radius)) }
+    static func blur(_ radius: Double, limit: Double = Double(LoomTrust.app.blurLimit)) -> Double { min(limit, max(0, radius)) }
 
     private static func draws(_ kind: NodeKind) -> Bool {
         switch kind {

@@ -70,17 +70,4 @@ public extension LoomImageTransform {
         return drawing.pixelsOrBlank()
     }
 }
-
-public extension LoomWallpaperGradient {
-    static func preview(size: CGSize, colors: [LoomColor], flipVertical: Bool = false) -> LoomPixelImage {
-        let values = colors.prefix(4).map { (LoomTheme.srgbComponents($0) ?? [0, 0, 0]).prefix(3).map { Float($0) } }
-        func mesh(_ size: CGSize) -> LoomPixelImage? {
-            guard let (width, height) = LoomRuntimeLimits.bitmap(width: max(1, size.width), height: max(1, size.height), scale: 1, rounding: .towardZero) else { return nil }
-            let rowBytes = LoomBitmapPlan.rowBytes(width)
-            return LoomPixelGrid(width: width, height: height, bytesPerRow: rowBytes,
-                                 pixels: pixels(width: width, height: height, rowBytes: rowBytes, colors: values, positions: positions(0), flipVertical: flipVertical)).image
-        }
-        return mesh(size) ?? mesh(CGSize(width: 1, height: 1))!
-    }
-}
 #endif

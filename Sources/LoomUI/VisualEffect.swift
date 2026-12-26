@@ -148,14 +148,8 @@ extension LoomMaterialTemplates {
             guard let part = key.captured(hasBackdrop: backdrop != nil) else { return nil }
             if part == .flatSublayers {
                 guard let group = root?.sublayers?.first, let flat = group.sublayers?.filter({ type(of: $0) == CALayer.self }), !flat.isEmpty else { return nil }
-                group.removeFromSuperlayer()
-                group.autoresizingMask = []
                 group.sublayers = flat
-                for s in flat { s.autoresizingMask = [] }
-                guard let data = try? NSKeyedArchiver.archivedData(withRootObject: group, requiringSecureCoding: false) else { return nil }
-                if cache.count >= 16 { cache.removeAll() }
-                cache[key] = data
-                return data
+                return keep(group, key)
             }
             guard let backdrop else {
                 guard let flat = root?.sublayers?.first else { return nil }
@@ -167,13 +161,9 @@ extension LoomMaterialTemplates {
             backdrop.filters = (backdrop.filters as? [NSObject])?.filter { kept.contains(String(describing: $0)) }
             backdrop.backgroundColor = nil
             backdrop.isOpaque = false
-            backdrop.autoresizingMask = []
             backdrop.sublayers = nil
             backdrop.mask = nil
-            guard let data = try? NSKeyedArchiver.archivedData(withRootObject: backdrop, requiringSecureCoding: false) else { return nil }
-            if cache.count >= 16 { cache.removeAll() }
-            cache[key] = data
-            return data
+            return keep(backdrop, key)
         }
     }
 

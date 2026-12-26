@@ -21,8 +21,8 @@ struct Wallpaper {
     let canvas: Value?
     let pattern: WallpaperPattern?
 
-    init?(_ value: Value, _ palette: Palette) {
-        guard case let .record(g) = value, let plan = LoomWallpaperPlan(g, isDark: palette.isDark, theme: palette.wallpaper) else { return nil }
+    init?(_ value: Value, _ palette: Palette, maxDuration: Double = LoomMotionLimits.trusted.duration) {
+        guard case let .record(g) = value, let plan = LoomWallpaperPlan(g, isDark: palette.isDark, maxDuration: maxDuration, theme: palette.wallpaper) else { return nil }
         inks = (plan.themeColors?.compactMap { Ink($0) } ?? plan.items.map { palette.ink(ColorRef($0), plan.fallback) }).map { $0.opaque(1) }
         pattern = WallpaperPattern(plan)
         (phase, duration, rotation, canvas) = (plan.phase, plan.duration, plan.rotation, plan.canvas)

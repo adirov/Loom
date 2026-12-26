@@ -56,8 +56,8 @@ public enum LoomMaterialRule {
         }
     }
 
-    public static func clampedBlur(_ value: Double?, fallback: Double) -> Double {
-        min(maxBlurRadius, max(0, value ?? fallback))
+    public static func clampedBlur(_ value: Double?, fallback: Double, limit: Double = maxBlurRadius) -> Double {
+        min(limit, max(0, value ?? fallback))
     }
 
     public static func blurSaturation(for material: LoomMaterialKind, isDark: Bool) -> Double {
@@ -117,4 +117,26 @@ package struct LoomBackdropFilters: Equatable {
             }
         }
     }
+}
+
+public struct LoomBackdropPlan: Equatable {
+    public let blur: CGFloat
+    public let saturation: CGFloat
+    public let brightness: CGFloat
+
+    public init?(_ value: Value, limit: CGFloat) {
+        guard value != .null else { return nil }
+        if case let .record(fields) = value {
+            guard fields["material"] == nil else { return nil }
+            blur = CGFloat(LoomMaterialRule.clampedBlur(fields["blur"]?.asFiniteDouble ?? fields["value"]?.asFiniteDouble, fallback: 20, limit: Double(limit)))
+            saturation = CGFloat(fields["saturation"]?.asFiniteDouble ?? 1)
+            brightness = CGFloat(fields["brightness"]?.asFiniteDouble ?? 0)
+        } else {
+            blur = CGFloat(LoomMaterialRule.clampedBlur(value.asFiniteDouble, fallback: 20, limit: Double(limit)))
+            saturation = 1
+            brightness = 0
+        }
+    }
+
+    public var adjustsColor: Bool { saturation != 1 || brightness != 0 }
 }

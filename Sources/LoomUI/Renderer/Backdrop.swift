@@ -30,18 +30,18 @@ struct Backdrop {
         (edge, fadesUp, plate) = (nil, false, nil)
     }
 
-    init?(_ value: Value, _ palette: Palette) {
+    init?(_ value: Value, _ palette: Palette, blurLimit: CGFloat = LoomTrust.app.blurLimit) {
         guard value != .null, value.asString != "glass" else { return nil }
-        let fields = value.fields ?? [:]
-        func number(_ name: String) -> Double? { fields[name]?.asDouble.flatMap { $0.isFinite ? $0 : nil } }
-        guard let material = fields["material"]?.text, !material.isEmpty else {
-            blur = LoomMaterialRule.clampedBlur(number("blur") ?? number("value") ?? value.asDouble, fallback: 20)
-            (saturation, brightness) = (number("saturation") ?? 1, number("brightness") ?? 0)
+        if let plan = LoomBackdropPlan(value, limit: blurLimit) {
+            (blur, saturation, brightness) = (Double(plan.blur), Double(plan.saturation), Double(plan.brightness))
             (edge, fadesUp, tone, darken, tint, plate) = (nil, false, .clear, .clear, .clear, nil)
             return
         }
+        let fields = value.fields ?? [:]
+        func number(_ name: String) -> Double? { fields[name]?.asFiniteDouble }
+        guard let material = fields["material"]?.text, !material.isEmpty else { return nil }
         if material == "variableBlur" {
-            blur = LoomMaterialRule.clampedBlur(number("blur"), fallback: 1)
+            blur = LoomMaterialRule.clampedBlur(number("blur") ?? number("radius"), fallback: 1, limit: Double(blurLimit))
             edge = number("edgeSize") ?? .infinity
             fadesUp = fields["fade"]?.text == "top"
             (saturation, brightness, tone, darken, tint, plate) = (1, 0, .clear, .clear, .clear, nil)

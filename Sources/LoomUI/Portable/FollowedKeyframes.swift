@@ -8,7 +8,7 @@ struct LoomPlayedKeyframes {
     let frames: LoomKeyframes
 
     init(_ frames: LoomKeyframes, within limits: LoomLimits, from now: Double) {
-        self.frames = LoomMotionLimits(duration: limits.duration, repeats: limits.repeats).limited(frames)
+        self.frames = limits.motion.limited(frames)
         clock = LoomKeyframeClock(self.frames, from: now)
     }
 
