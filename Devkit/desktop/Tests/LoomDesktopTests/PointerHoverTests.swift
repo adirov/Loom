@@ -84,28 +84,46 @@ final class PointerHoverTests: ScreenTestCase {
         XCTAssertEqual(events, ["scrub hover 25", "scrub hover null"])
     }
 
-    func testADragThatPressesNoViewLightsUpNoOther() throws {
-        let screen = try open("""
-        VStack(spacing: 0) {
-            Rect().frame(width: 200, height: 40)
-            for name in ["a", "b"] key name { Rect().frame(width: 200, height: 40).id(name).hoverColor(.highlight).onTap {} }
-            Rect().frame(width: 200, height: 80)
+    func testADragThatPressesNoViewLeavesTheOthersAlone() throws {
+        prepareDesktopText()
+        for start in ["Rect()", "Text(\"Some words\").selectable()", "Slider(level, min: 0, max: 1)"] {
+            let screen = try open("""
+            state level = 0.5
+            ScrollView {
+                \(start).frame(width: 200, height: 40)
+                for name in ["a", "b"] key name {
+                    Rect().frame(width: 200, height: 40).id(name).hoverColor(.highlight).tooltip(name).onHover { emit("hover", name, hovering) }.onTap {}
+                }
+                Rect().frame(width: 200, height: 160)
+            }
+            """)
+            func press(_ y: Double) {
+                screen.move(CGPoint(x: 20, y: y), held: false)
+                screen.down(CGPoint(x: 20, y: y), button: 0, clicks: 1, modifiers: 0)
+            }
+            func drag(_ y: Double) -> String? {
+                screen.move(CGPoint(x: 20, y: y), held: true)
+                return screen.highlighted?.style.id
+            }
+            func rest(_ time: Double) {
+                screen.frame(size, scale: 1, time: time)
+                screen.frame(size, scale: 1, time: time + 1.5)
+            }
+            press(20)
+            XCTAssertNil(drag(60), start)
+            rest(1)
+            screen.scroll(CGPoint(x: 20, y: 60), dx: 0, dy: -40, precise: true)
+            rest(3)
+            XCTAssertNil(screen.highlighted, start)
+            XCTAssertNil(screen.tooltip, start)
+            XCTAssertEqual(events, [], start)
+            screen.up(CGPoint(x: 20, y: 60), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(screen.highlighted?.style.id, "b", start)
+            rest(5)
+            XCTAssertEqual(screen.tooltip?.text, "b", start)
+            press(20)
+            XCTAssertEqual([drag(60), drag(120), drag(20)], ["b", nil, "a"], start)
+            XCTAssertEqual(events.map { $0.replacingOccurrences(of: "hover ", with: "") }, ["b true", "b false", "a true", "a false", "b true", "b false", "a true"], start)
         }
-        """)
-        func press(_ y: Double) {
-            screen.move(CGPoint(x: 20, y: y), held: false)
-            screen.down(CGPoint(x: 20, y: y), button: 0, clicks: 1, modifiers: 0)
-        }
-        func drag(_ y: Double) -> String? {
-            screen.move(CGPoint(x: 20, y: y), held: true)
-            return screen.highlighted?.style.id
-        }
-        press(20)
-        XCTAssertNil(drag(60))
-        screen.up(CGPoint(x: 20, y: 60), button: 0, clicks: 1, modifiers: 0)
-        screen.move(CGPoint(x: 21, y: 60), held: false)
-        XCTAssertEqual(screen.highlighted?.style.id, "a")
-        press(60)
-        XCTAssertEqual(drag(100), "b")
     }
 }

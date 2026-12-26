@@ -37,6 +37,8 @@ extension Screen {
 
     func holders(of child: Screen) -> [Screen] { sequence(first: child) { $0.holdingScreen?() }.dropFirst().filter(isNested) }
 
+    func pointedChild(at p: CGPoint) -> Screen? { painter.bar.isFrozen ? pressedChild : child(p) }
+
     func enterChild(_ child: Screen, at p: CGPoint) {
         let front = hoveredChild, holders = holders(of: child)
         exitChildren(at: p) { screen in screen !== child && !holders.contains { $0 === screen } }
@@ -65,7 +67,7 @@ extension Screen {
         return parent.underPointer.prefix(place + 1).contains(where: \.aimsTooltip)
     }
 
-    var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gesture?.active != true && painter.reorder?.drag.isActive != true && painter.textDrag?.isActive != true }
+    var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gesture?.active != true && painter.reorder?.drag.isActive != true && !painter.bar.isFrozen }
 
     func aimTooltip(at p: CGPoint?) {
         let point = RenderWindows.isActive && showsTooltip ? p : nil
@@ -107,7 +109,7 @@ extension Screen {
     func hoverAfterScroll(_ p: CGPoint) {
         parent?.movesUnderPointer = true
         if let parent, parent.hoveredChild !== self { return parent.pressedChild == nil && parent.hoveredHolders.contains { $0 === self } ? hover(p) : () }
-        if let child = child(p) {
+        if let child = pointedChild(at: p) {
             enterChild(child, at: p)
             let moved = movesUnderPointer
             child.hoverAfterScroll(child.local(p))

@@ -1062,17 +1062,21 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return pointer.map { shownCursor != .some(cursor(at: $0)) } == true
     }
 
-    func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause = .content, redraws: Bool = true, relights: Bool = true) {
+    func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause = .content, redraws: Bool = true) {
         if point == nil { shownCursor = nil } else if !hearsPointer, painter.pressed == nil { return aimTooltip(at: point) }
         var acted = redraws
         pointer = point
         painter.tilts.pointer = point
+        if point != nil, painter.bar.isFrozen, painter.pressed == nil || drag != nil {
+            tooltips.aim(at: nil, point)
+            awaitsFrame = true
+            return loom_host_redraw()
+        }
         var barHits = ScrollBar.Hits()
         let seeksBar = painter.bar.canShow
         var tooltipHit: (element: Element, local: CGPoint)?
         var topHit: (element: Element, local: CGPoint)?
-        var found = LoomHoverTargets(.init(in: runtime, color: relights && painter.hoverColors, content: relights && painter.stateContent, segments: painter.glass.enabled,
-                                           chart: painter.hasCharts))
+        var found = LoomHoverTargets(.init(in: runtime, color: painter.hoverColors, content: painter.stateContent, segments: painter.glass.enabled, chart: painter.hasCharts))
         let showsTooltip = self.showsTooltip
         if let point, !painter.bar.isPressed {
             _ = hit(runtime.root, point) { e, local in
@@ -1096,7 +1100,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         painter.hoveredChart = found.chart?.element
         if let chart = found.chart { painter.chartPointer = chart.local }
-        if relights { (painter.hoverColored, painter.hoverContent) = (found.color?.element, found.content?.element) }
+        (painter.hoverColored, painter.hoverContent) = (found.color?.element, found.content?.element)
         if hoverHandler.update(found.action, cause: cause, leavingAt: { old in
             guard let point = p ?? leavingAt, LoomLazyAnchor.isAttached(old, in: runtime) else { return nil }
             return inside(point, of: old)
@@ -1262,7 +1266,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.menu?.selected = menu.command(at: p)
             return loom_host_redraw()
         }
-        if let child = held ? pressedChild : child(p) {
+        if let child = pointedChild(at: p) {
             enterChild(child, at: p)
             child.move(child.local(p), held: held, modifiers: modifiers)
             return held ? () : hoverAround(p)
@@ -1278,8 +1282,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if held { pressedPoint = p }
         if held, let drag = painter.textDrag, drag.isActive || lift(drag, at: p) {
             aim(drag, at: p, modifiers: modifiers)
-            hover(p, cause: .move, relights: false)
-            return loom_host_redraw()
+            return hover(p, cause: .move)
         }
         if held, painter.tabs?.drag(to: p, timestamp: tabEventTime) == true { return loom_host_redraw() }
         if dragBody(to: p, held: held) { return loom_host_redraw() }
@@ -1323,7 +1326,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else if let e = painter.pressed {
             dragPress(e, to: p)
         }
-        hover(p, cause: .move, redraws: !rests, relights: !held || painter.pressed != nil && drag == nil)
+        hover(p, cause: .move, redraws: !rests)
     }
 
     private var restsUnderPointer: Bool {
@@ -1859,6 +1862,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             releaseBar()
             return hover(p)
         }
+        let endsDrag = button == 0 && painter.bar.isFrozen
         painter.bar.isFrozen = false
         let releasesAfterActivation = button == 0 && painter.presses.target.map { LoomPressFeedback.releasesAfterActivation($0, allowed: allowsPressScaling, scalesHost: pressedHost != nil) } == true
         defer { if releasesAfterActivation { endPress() } }
@@ -1883,6 +1887,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         cancelLongPress()
         if button == 0 { release(at: p) }
+        if endsDrag { hoverAfterScroll(p) }
         if button == 0, let drag = painter.textDrag {
             guard !drag.isActive else {
                 drop(drag, at: p, modifiers: modifiers)
@@ -1892,10 +1897,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             click(drag)
         }
         if button == 0, painter.tabs?.release(at: p) == true { return loom_host_redraw() }
-        if button == 0, releaseBody(at: p) {
-            hover(p)
-            return loom_host_redraw()
-        }
+        if button == 0, releaseBody(at: p) { return hover(p) }
         let toggle = painter.toggleDrag?.element
         if button == 0, releaseGlass(p, modifiers: modifiers) { return loom_host_redraw() }
         guard button == 0 else { return loom_host_redraw() }
