@@ -63,7 +63,7 @@ final class PresentedWindows: LoomWindowPresenter {
                 settle()
             }
             if floats { loom_host_float_window(host.id) }
-            (host.movesByBackground, host.isBorderless) = (window.isBorderless, window.isBorderless)
+            (host.movesByBackground, host.isBorderless) = (window.isBorderless && !window.isShownFullScreen, window.isBorderless)
             if window.isBorderless { loom_host_bare_window(host.id) }
             prepare(host, for: window)
             let frame = window.origin == .zero && !floats && !window.isBorderless ? .zero : window.frame

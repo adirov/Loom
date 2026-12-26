@@ -759,10 +759,10 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testAWindowWithoutABorderDrawsOnItsOwnAndLeavesWithTheMainOne() throws {
-        let (_, focused, _, _) = try film { $0.isBorderless = true }
+        let focused = try film { $0.isBorderless = true }.1, full = try film { $0.isBorderless = true; $0.toggleFullScreen(nil) }.1
         let (window, host, _, _) = try film { ($0.isBorderless, $0._canBecomeKey) = (true, false) }
         XCTAssertEqual([focused, host].map { $0.screen?.paintsBackground }, [false, false])
-        XCTAssertEqual([Desktop.main, focused, host].map(\.movesByBackground), [false, true, true])
+        XCTAssertEqual([Desktop.main, focused, host, full].map(\.movesByBackground), [false, true, true, false])
         LoomPresentedWindow.presenter = presenter
         Desktop.main.wasClosed?()
         XCTAssertFalse(window.isVisible)
