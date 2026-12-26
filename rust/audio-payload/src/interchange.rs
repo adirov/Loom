@@ -1,13 +1,6 @@
 use crate::{Error, Limits, Payload};
 
-#[derive(Clone, Copy)]
-enum Encoding {
-    Integer { width: usize, little: bool },
-    Float { width: usize },
-    Unsigned,
-    ALaw,
-    MuLaw,
-}
+use crate::pcmfile::Encoding;
 
 impl Encoding {
     fn new(bits: u16, codec: &[u8]) -> Result<Self, Error> {
@@ -24,75 +17,18 @@ impl Encoding {
                 width: 4,
                 little: false,
             },
-            b"fl32" | b"FL32" => Self::Float { width: 4 },
-            b"fl64" | b"FL64" => Self::Float { width: 8 },
+            b"fl32" | b"FL32" => Self::Float {
+                width: 4,
+                little: false,
+            },
+            b"fl64" | b"FL64" => Self::Float {
+                width: 8,
+                little: false,
+            },
             b"raw " => Self::Unsigned,
             b"alaw" | b"ALAW" => Self::ALaw,
             b"ulaw" | b"ULAW" => Self::MuLaw,
             _ => return Err(Error::BadFormat),
-        })
-    }
-
-    fn width(self) -> usize {
-        match self {
-            Self::Integer { width, .. } | Self::Float { width } => width,
-            _ => 1,
-        }
-    }
-
-    fn sample(self, bytes: &[u8]) -> Result<f32, Error> {
-        Ok(match self {
-            Self::Integer { width, little } => {
-                let mut word = [0; 4];
-                if little {
-                    word[4 - width..].copy_from_slice(bytes);
-                    i32::from_le_bytes(word) as f32 / 2_147_483_648.0
-                } else {
-                    word[..width].copy_from_slice(bytes);
-                    i32::from_be_bytes(word) as f32 / 2_147_483_648.0
-                }
-            }
-            Self::Float { width } => {
-                let value = if width == 4 {
-                    f64::from(f32::from_be_bytes(
-                        bytes.try_into().map_err(|_| Error::BadFormat)?,
-                    ))
-                } else {
-                    f64::from_be_bytes(bytes.try_into().map_err(|_| Error::BadFormat)?)
-                };
-                if !(value.abs() <= 4.0) {
-                    return Err(Error::BadSamples);
-                }
-                value as f32
-            }
-            Self::Unsigned => (f32::from(bytes[0]) - 128.0) / 128.0,
-            Self::ALaw => {
-                let value = bytes[0] ^ 0x55;
-                let segment = (value >> 4) & 7;
-                let low = i32::from(value & 15) << 4;
-                let magnitude = if segment == 0 {
-                    low + 8
-                } else {
-                    (low + 264) << (segment - 1)
-                };
-                (if value & 128 != 0 {
-                    magnitude
-                } else {
-                    -magnitude
-                }) as f32
-                    / 32768.0
-            }
-            Self::MuLaw => {
-                let value = !bytes[0];
-                let segment = (value >> 4) & 7;
-                let magnitude = (((i32::from(value & 15) << 3) + 132) << segment) - 132;
-                (if value & 128 != 0 {
-                    -magnitude
-                } else {
-                    magnitude
-                }) as f32
-                    / 32768.0
-            }
         })
     }
 }
@@ -182,25 +118,5 @@ pub fn decode_interchange(input: &[u8], limits: Limits) -> Result<Payload, Error
     if frames == 0 {
         return Err(Error::Truncated);
     }
-    let size = limits.payload_size(rate, channels, frames)?;
-    let mut samples = Vec::new();
-    samples
-        .try_reserve_exact((size - 16) / 4)
-        .map_err(|_| Error::LimitExceeded)?;
-    for channel in 0..channels {
-        for word in audio
-            .chunks_exact(width)
-            .skip(channel)
-            .step_by(channels)
-            .take(frames)
-        {
-            samples.push(encoding.sample(word)?);
-        }
-    }
-    Ok(Payload {
-        rate,
-        channels: channels as i64,
-        frames: frames as i64,
-        samples,
-    })
+    encoding.decode(audio, frames, channels, rate, limits)
 }

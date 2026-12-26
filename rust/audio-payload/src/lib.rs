@@ -1,10 +1,15 @@
 #![forbid(unsafe_code)]
 
+mod alac;
+mod bits;
+mod caf;
 mod container;
 mod flac;
 mod interchange;
+mod pcmfile;
 mod wave;
 
+pub use caf::decode_caf;
 pub use container::Container;
 pub use flac::decode_flac;
 pub use interchange::decode_interchange;
@@ -126,24 +131,23 @@ impl Payload {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        let size = self
+        let count = self
             .samples
             .len()
-            .checked_mul(4)
-            .and_then(|n| n.checked_add(16))
+            .checked_add(4)
             .ok_or(Error::LimitExceeded)?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
+        let mut words = Vec::new();
+        words
+            .try_reserve_exact(count)
             .map_err(|_| Error::LimitExceeded)?;
-        bytes.extend_from_slice(b"TGA1");
-        bytes.extend_from_slice(&[1, 0, self.channels as u8, 0]);
-        bytes.extend_from_slice(&(self.rate as u32).to_le_bytes());
-        bytes.extend_from_slice(&(self.frames as u32).to_le_bytes());
-        for sample in &self.samples {
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        Ok(bytes)
+        words.extend([
+            *b"TGA1",
+            [1, 0, self.channels as u8, 0],
+            (self.rate as u32).to_le_bytes(),
+            (self.frames as u32).to_le_bytes(),
+        ]);
+        words.extend(self.samples.iter().map(|sample| sample.to_le_bytes()));
+        Ok(words.into_flattened())
     }
 }
 
@@ -177,12 +181,10 @@ impl<'a> Pcm<'a> {
             _ => {}
         }
         let samples = &bytes[16..];
-        if samples
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|b| u32::from_le_bytes(*b) & 0x7fff_ffff > 4.0f32.to_bits())
-        {
+        let peak = samples.as_chunks::<4>().0.iter().fold(0u32, |peak, b| {
+            peak.max(u32::from_le_bytes(*b) & 0x7fff_ffff)
+        });
+        if peak > 4.0f32.to_bits() {
             return Err(Error::BadSamples);
         }
         Ok(Self {

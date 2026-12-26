@@ -1,5 +1,6 @@
 import argparse
 import base64
+import gzip
 import os
 import random
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare Rust and Swift audio reads, including the exact wire bytes or error.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
+parser.add_argument("--save-inputs", type=Path, help="write the compressed corpus for cross-architecture replay")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -45,6 +47,10 @@ while let line = readLine() {
         switch parts[0] {
         case "p": result = try LoomAudioPayload.decode(data, limits: limits)
         case "w": result = try LoomAudioPayload.decodeWave(data, limits: limits)
+        case "c":
+            guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
+            guard LoomAudioContainer.sniff(data) == .caf else { throw LoomAudioPayloadError.badMagic }
+            result = try LoomAudioPayload.decodeFile(data, limits: limits)
         case "f":
             guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
             let bytes = Array(data)
@@ -68,7 +74,7 @@ rust_program = out / "target" / "release" / "examples" / ("compare.exe" if os.na
 flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules")]
 subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomWireBytes",
                 "-emit-module-path", module, sources / "LoomWireBytes" / "WireBytes.swift", "-o", obj], check=True, cwd=out)
-inputs = [sources / "LoomAudioPayload" / name for name in ("AudioPayload.swift", "PCMFile.swift", "Wave.swift", "InterchangeFile.swift", "FLAC.swift", "FLACFile.swift", "SoundBits.swift")]
+inputs = sorted((sources / "LoomAudioPayload").glob("*.swift"))
 swift_tests = crate.parents[1] / "Tests/LoomAudioPayloadTests"
 inputs.extend(swift_tests / name for name in ("FLACBuilder.swift", "SoundBuilder.swift"))
 subprocess.run([swiftc, *flags, "-I", out, *inputs, reference, obj, "-o", swift_program], check=True, cwd=out)
@@ -123,6 +129,26 @@ for kind in (b'AIFF', b'AIFC'):
                 sound = bytes(8) + rng.randbytes(width*channels*4)
                 add("i", iff_chunk(b'FORM',kind + iff_chunk(b'COMM',common) + iff_chunk(b'SSND',sound)))
 
+def caf_chunk(tag, body):
+    return tag + struct.pack(">Q",len(body)) + body
+
+for floating,depth in [(False,8),(False,16),(False,24),(False,32),(True,32),(True,64)]:
+    for little in (False,True):
+        for channels in (1,2):
+            width = depth // 8
+            desc = struct.pack(">d4sIIIII",8000,b"lpcm",int(floating)+2*little,width*channels,1,channels,depth)
+            sample = struct.pack("<d" if little else ">d",0.25) if depth == 64 else rng.randbytes(width)
+            chunks = caf_chunk(b"desc",desc) + caf_chunk(b"data",bytes(4) + sample*channels*8)
+            add("c", b"caff"+struct.pack(">HH",1,0)+chunks)
+
+sound_corpus = (sources / "LoomFuzz/FuzzSound.swift").read_text()
+alac_seeds = [base64.b64decode(s) for s in re.findall(r'"""\s*(.*?)\s*"""',sound_corpus, re.S)]
+caf_alac = [seed for seed in alac_seeds if seed.startswith(b"caff") and seed[28:32] == b"alac"]
+if not caf_alac:
+    raise RuntimeError("Expected the CAF ALAC file from the sound corpus")
+for seed in caf_alac:
+    add("c", seed)
+
 fixtures = (crate.parents[1] / "Tests/LoomAudioPayloadTests/FLACTests.swift").read_text()
 encoded_flac = re.findall(r'private static let (?:stereoFile|deepFile) = decode\("""(.*?)"""\)', fixtures, re.S)
 if len(encoded_flac) != 2:
@@ -139,6 +165,10 @@ for channels in (1, 2):
 
 total = accepted = 0
 cases = sorted(cases)
+if args.save_inputs:
+    with gzip.open(args.save_inputs, "wt", encoding="ascii") as corpus:
+        for mode, data in cases:
+            corpus.write(f"{mode} {base64.b64encode(data).decode()}\n")
 for start in range(0,len(cases),1024):
     batch = [(mode, policy, data) for mode,data in cases[start:start+1024] for policy in range(3)]
     swift = ''.join(f'{mode} {policy} {base64.b64encode(data).decode()}\n' for mode,policy,data in batch)
