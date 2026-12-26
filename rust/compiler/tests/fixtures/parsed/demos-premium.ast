@@ -1,0 +1,157 @@
+span 1199 4137
+span 1224 3827
+span 1245 3808
+span 1279 1479
+span 1304 1369
+span 1386 1448
+span 1492 1530
+span 1543 1694
+span 1708 2931
+span 1791 2884
+span 1837 2108
+span 1874 1965
+span 2012 2080
+span 2133 2586
+span 2203 2485
+span 2256 2285
+span 2334 2453
+span 2514 2560
+span 2611 2619
+span 2644 2697
+span 2945 3778
+span 3037 3614
+span 3100 3313
+span 3137 3202
+span 3231 3287
+span 3338 3537
+span 3408 3437
+span 3466 3511
+span 3562 3570
+span 3664 3694
+span 3832 4114
+span 3849 4072
+imports 
+constants 
+title "Premium"
+state "plan" (lit str "annual") 2:7@22
+state "plans" (list [(rec [("id" (lit str "annual")) ("title" (lit str "Annual")) ("price" (lit double 4007eb851eb851ec)) ("total" (lit str "$35.99 per year")) ("save" (lit int 40))]) (rec [("id" (lit str "monthly")) ("title" (lit str "Monthly")) ("price" (lit double 4013f5c28f5c28f6)) ("total" (lit str "billed monthly")) ("save" (lit int 0))])]) 3:7@44
+state "features" (list [(rec [("icon" (lit str "infinity")) ("color" (lit str "purple")) ("title" (lit str "Doubled Limits")) ("text" (lit str "Up to 1000 channels, 30 folders, 10 pins, 20 public links, 4 accounts and more."))]) (rec [("icon" (lit str "arrow.down.circle.fill")) ("color" (lit str "pink")) ("title" (lit str "Unlimited Cloud Storage")) ("text" (lit str "4 GB per each document, unlimited storage for your chats and media overall."))]) (rec [("icon" (lit str "bolt.fill")) ("color" (lit str "orange")) ("title" (lit str "Faster Download Speed")) ("text" (lit str "No more limits on the speed with which media and documents are downloaded."))]) (rec [("icon" (lit str "mic.fill")) ("color" (lit str "indigo")) ("title" (lit str "Voice-to-Text Conversion")) ("text" (lit str "Ability to read the transcript of any incoming voice message."))]) (rec [("icon" (lit str "hand.raised.fill")) ("color" (lit str "red")) ("title" (lit str "No Ads")) ("text" (lit str "No more ads in public channels where the app sometimes shows ads."))]) (rec [("icon" (lit str "heart.fill")) ("color" (lit str "green")) ("title" (lit str "Infinite Reactions")) ("text" (lit str "React with thousands of emoji \u{2014} with multiple reactions per message."))])]) 4:7@243
+root (view "VStack" 6:1@1199 [(arg "spacing" (lit int 0))] [(view "ScrollView" 7:5@1224 [] [(view "VStack" 8:9@1245 [(arg "spacing" (lit int 14))] [(view "ZStack" 9:13@1279 [] [(view "Circle" 10:17@1304 [] - - [(mod "frame" 10:26@1313 [(arg "width" (lit int 96)) (arg "height" (lit int 96))] -) (mod "fill" 10:55@1342 [(arg - (case "purple"))] -) (mod "opacity" 10:69@1356 [(arg - (lit double 3fc3333333333333))] -)]) (view "Image" 11:17@1386 [(arg - (lit str "star.fill"))] - - [(mod "frame" 11:36@1405 [(arg "width" (lit int 56)) (arg "height" (lit int 56))] -) (mod "color" 11:65@1434 [(arg - (case "purple"))] -)])] - [(mod "padding" 12:15@1463 [(arg "top" (lit int 18))] -)]) (view "Text" 13:13@1492 [(arg - (lit str "Premium Plan"))] - - [(mod "font" 13:34@1513 [(arg - (case "largeTitle"))] -)]) (view "Text" 14:13@1543 [(arg - (lit str "Go beyond the limits, get exclusive features and support us by subscribing to Premium Plan."))] - - [(mod "textAlign" 14:113@1643 [(arg - (case "center"))] -) (mod "color" 14:132@1662 [(arg - (case "secondary"))] -) (mod "padding" 14:150@1680 [(arg "h" (lit int 24))] -)]) (view "VStack" 16:13@1708 [(arg "spacing" (lit int 8))] [(for "p" - (id "plans" 17:26@1754) (field (id "p" 17:36@1764) "id" 17:38@1766) [(view "HStack" 18:21@1791 [(arg "spacing" (lit int 12))] [(view "ZStack" 19:25@1837 [] [(view "Circle" 20:29@1874 [] - - [(mod "frame" 20:38@1883 [(arg "width" (lit int 22)) (arg "height" (lit int 22))] -) (mod "border" 20:67@1912 [(arg - (? (eq (id "plan" 20:74@1919) (field (id "p" 20:82@1927) "id" 20:84@1929)) (case "accent") (case "separator"))) (arg "width" (lit int 2))] -)]) (if (eq (id "plan" 21:32@1997) (field (id "p" 21:40@2005) "id" 21:42@2007)) [(view "Circle" 21:47@2012 [] - - [(mod "frame" 21:56@2021 [(arg "width" (lit int 12)) (arg "height" (lit int 12))] -) (mod "fill" 21:85@2050 [(arg - (case "accent"))] -) (mod "transition" 21:99@2064 [(arg - (case "pop"))] -)])] -)] - []) (view "VStack" 23:25@2133 [(arg "spacing" (lit int 2)) (arg "alignment" (case "leading"))] [(view "HStack" 24:29@2203 [(arg "spacing" (lit int 6))] [(view "Text" 25:33@2256 [(arg - (field (id "p" 25:38@2261) "title" 25:40@2263))] - - [(mod "font" 25:47@2270 [(arg - (case "headline"))] -)]) (if (gt (field (id "p" 26:36@2321) "save" 26:38@2323) (lit int 0)) [(view "Text" 26:49@2334 [(arg - (interp [(lit str "-") (field (id "p" 26:58@2343) "save" 26:60@2345) (lit str "%")]))] - - [(mod "font" 26:69@2354 [(arg "size" (lit int 11)) (arg "weight" (case "bold"))] -) (mod "color" 26:99@2384 [(arg - (case "white"))] -) (mod "padding" 26:113@2398 [(arg "h" (lit int 6)) (arg "v" (lit int 2))] -) (mod "background" 26:133@2418 [(arg - (case "accent"))] -) (mod "cornerRadius" 26:153@2438 [(arg - (lit int 5))] -)])] -)] - []) (view "Text" 28:29@2514 [(arg - (field (id "p" 28:34@2519) "total" 28:36@2521))] - - [(mod "color" 28:43@2528 [(arg - (case "secondary"))] -) (mod "font" 28:61@2546 [(arg - (case "callout"))] -)])] - []) (view "Spacer" 30:25@2611 [] - - []) (view "Text" 31:25@2644 [(arg - (interp [(lit str "$") (call "fixed" 31:34@2653 [(field (id "p" 31:40@2659) "price" 31:42@2661) (lit int 2)]) (lit str "/month")]))] - - [(mod "color" 31:61@2680 [(arg - (case "secondary"))] -)])] - [(mod "padding" 32:23@2720 [(arg - (lit int 12))] -) (mod "background" 32:35@2732 [(arg - (case "card"))] -) (mod "cornerRadius" 32:53@2750 [(arg - (lit int 12))] -) (mod "border" 32:70@2767 [(arg - (? (eq (id "plan" 32:77@2774) (field (id "p" 32:85@2782) "id" 32:87@2784)) (case "accent") (case "separator"))) (arg "width" (? (eq (id "plan" 32:121@2818) (field (id "p" 32:129@2826) "id" 32:131@2828)) (lit int 2) (lit int 1)))] -) (mod "onTap" 32:143@2840 [(arg - (action [(animate 3fc999999999999a [(assign "plan" (field (id "p" 32:179@2876) "id" 32:181@2878) 32:172@2869)])]))] -)])] [] 17:17@1745)] - [(mod "padding" 34:15@2917 [(arg "h" (lit int 16))] -)]) (view "VStack" 36:13@2945 [(arg "spacing" (lit int 0))] [(for "f" "i" (id "features" 37:29@2994) (field (id "f" 37:42@3007) "title" 37:44@3009) [(view "HStack" 38:21@3037 [(arg "spacing" (lit int 12)) (arg "alignment" (case "top"))] [(view "ZStack" 39:25@3100 [] [(view "Rect" 40:29@3137 [] - - [(mod "frame" 40:36@3144 [(arg "width" (lit int 30)) (arg "height" (lit int 30))] -) (mod "fill" 40:65@3173 [(arg - (field (id "f" 40:70@3178) "color" 40:72@3180))] -) (mod "cornerRadius" 40:79@3187 [(arg - (lit int 8))] -)]) (view "Image" 41:29@3231 [(arg - (field (id "f" 41:35@3237) "icon" 41:37@3239))] - - [(mod "frame" 41:43@3245 [(arg "width" (lit int 18)) (arg "height" (lit int 18))] -) (mod "color" 41:72@3274 [(arg - (case "white"))] -)])] - []) (view "VStack" 43:25@3338 [(arg "spacing" (lit int 3)) (arg "alignment" (case "leading"))] [(view "Text" 44:29@3408 [(arg - (field (id "f" 44:34@3413) "title" 44:36@3415))] - - [(mod "font" 44:43@3422 [(arg - (case "headline"))] -)]) (view "Text" 45:29@3466 [(arg - (field (id "f" 45:34@3471) "text" 45:36@3473))] - - [(mod "color" 45:42@3479 [(arg - (case "secondary"))] -) (mod "font" 45:60@3497 [(arg - (case "callout"))] -)])] - []) (view "Spacer" 47:25@3562 [] - - [])] - [(mod "padding" 48:23@3593 [(arg "h" (lit int 14)) (arg "v" (lit int 10))] -)]) (if (lt (id "i" 49:24@3638) (sub (call "count" 49:28@3642 [(id "features" 49:34@3648)]) (lit int 1))) [(view "Divider" 49:50@3664 [] - - [(mod "padding" 49:60@3674 [(arg "leading" (lit int 56))] -)])] -)] [] 37:17@2982)] - [(mod "background" 51:15@3729 [(arg - (case "card"))] -) (mod "cornerRadius" 51:33@3747 [(arg - (lit int 12))] -) (mod "padding" 51:50@3764 [(arg "h" (lit int 16))] -)])] - [(mod "padding" 52:11@3789 [(arg "bottom" (lit int 16))] -)])] - [(mod "fillHeight" 53:7@3815 [] -)]) (view "VStack" 54:5@3832 [] [(view "Button" 55:9@3849 [(arg - (interp [(lit str "Subscribe for ") (? (eq (id "plan" 55:33@3873) (lit str "annual")) (lit str "$35.99 per year") (lit str "$4.99 per month"))]))] - [(emit "subscribe" [(id "plan" 55:113@3953)])] [(mod "font" 56:14@3974 [(arg - (case "headline"))] -) (mod "color" 56:30@3990 [(arg - (case "accentText"))] -) (mod "padding" 56:49@4009 [(arg "v" (lit int 12))] -) (mod "fillWidth" 56:64@4024 [] -) (mod "background" 56:76@4036 [(arg - (case "accent"))] -) (mod "cornerRadius" 56:96@4056 [(arg - (lit int 10))] -)])] - [(mod "padding" 57:7@4079 [(arg - (lit int 16))] -) (mod "background" 57:19@4091 [(arg - (case "background"))] -)])] - [(mod "background" 58:3@4117 [(arg - (case "surface"))] -)])
+half 0: 1:7 unterminated string
+drop 0: ok 69178c966df56028
+half 1: 2:11 expected '='
+drop 1: ok d176b40cfbe411e5
+half 2: 3:95 unterminated string
+drop 2: ok b61ea8b71386f380
+half 3: 4:437 unterminated string
+drop 3: ok 97a42b8572f5c8a4
+half 4: ok c13c6c2219df5c72
+drop 4: ok c0ea1fe9527ef808
+half 5: 6:11 expected ',' or ')'
+drop 5: 57:1 expected identifier
+half 6: 7:9 unexpected end of file, expected '}'
+drop 6: 57:1 expected identifier
+half 7: 8:15 unexpected end of file, expected '}'
+drop 7: 57:1 expected identifier
+half 8: 9:11 unexpected end of file, expected '}'
+drop 8: 57:1 expected identifier
+half 9: 10:41 expected ',' or ')'
+drop 9: ok bc2fd822a77cbbd
+half 10: 11:40 unexpected end of file, expected '}'
+drop 10: ok ac6f7575ce2c5862
+half 11: 12:16 unexpected end of file, expected '}'
+drop 11: 58:1 unexpected end of file, expected '}'
+half 12: 13:18 unterminated string
+drop 12: ok 751b8bcb0b07cae8
+half 13: 14:18 unterminated string
+drop 13: ok 3337dc422f5c3b07
+half 14: 15:1 unexpected end of file, expected '}'
+drop 14: ok 179fe3581a53bd89
+half 15: 16:17 unexpected end of file, expected '}'
+drop 15: 57:1 expected identifier
+half 16: 17:21 expected identifier
+drop 16: 57:1 expected identifier
+half 17: 18:21 unexpected end of file, expected '}'
+drop 17: 57:1 expected identifier
+half 18: 19:17 unexpected end of file, expected '}'
+drop 18: 57:1 expected identifier
+half 19: 20:60 expected ',' or ')'
+drop 19: ok 142b96c63e71921f
+half 20: 21:59 unexpected end of file, expected '}'
+drop 20: ok 70289c828448f8d7
+half 21: 22:13 unexpected end of file, expected '}'
+drop 21: 58:1 unexpected end of file, expected '}'
+half 22: 23:33 expected ',' or ')'
+drop 22: 57:1 expected identifier
+half 23: 24:25 unexpected end of file, expected '}'
+drop 23: 57:1 expected identifier
+half 24: 25:31 unexpected end of file, expected '}'
+drop 24: ok 12f73aeebc41c79a
+half 25: 26:85 expected ',' or ')'
+drop 25: ok 2c084bcc38c20d9f
+half 26: 27:15 unexpected end of file, expected '}'
+drop 26: 58:1 unexpected end of file, expected '}'
+half 27: 28:38 expected ',' or ')'
+drop 27: ok 8a1d73955491c352
+half 28: 29:13 unexpected end of file, expected '}'
+drop 28: 58:1 unexpected end of file, expected '}'
+half 29: 30:17 unexpected end of file, expected '}'
+drop 29: ok 5c0c560f8daaaf6a
+half 30: 31:30 unterminated string
+drop 30: ok cd8e85ad381da498
+half 31: 32:94 expected ':'
+drop 31: 58:1 unexpected end of file, expected '}'
+half 32: 33:9 unexpected end of file, expected '}'
+drop 32: 58:1 unexpected end of file, expected '}'
+half 33: 34:14 expected identifier
+drop 33: 58:1 unexpected end of file, expected '}'
+half 34: 35:1 unexpected end of file, expected '}'
+drop 34: ok b1b51fead37120bc
+half 35: 36:17 unexpected end of file, expected '}'
+drop 35: 57:1 expected identifier
+half 36: 37:26 expected 'in'
+drop 36: 57:1 expected identifier
+half 37: 38:30 expected ',' or ')'
+drop 37: 57:1 expected identifier
+half 38: 39:17 unexpected end of file, expected '}'
+drop 38: 57:1 expected identifier
+half 39: 40:47 expected ',' or ')'
+drop 39: ok a9cc574945620510
+half 40: 41:42 expected identifier
+drop 40: ok e7e236a7e32ca004
+half 41: 42:13 unexpected end of file, expected '}'
+drop 41: 58:1 unexpected end of file, expected '}'
+half 42: 43:33 expected ',' or ')'
+drop 42: 57:1 expected identifier
+half 43: 44:29 unexpected end of file, expected '}'
+drop 43: ok 5b59ad09ab8f3d58
+half 44: 45:37 expected ',' or ')'
+drop 44: ok a9b8172c5a924ca2
+half 45: 46:13 unexpected end of file, expected '}'
+drop 45: 58:1 unexpected end of file, expected '}'
+half 46: 47:17 unexpected end of file, expected '}'
+drop 46: ok 52c8cf367627ca4a
+half 47: 48:22 unexpected end of file, expected '}'
+drop 47: 58:1 unexpected end of file, expected '}'
+half 48: 49:41 expected ',' or ')'
+drop 48: ok 6fccac85d3467326
+half 49: 50:9 unexpected end of file, expected '}'
+drop 49: 58:1 unexpected end of file, expected '}'
+half 50: 51:32 unexpected end of file, expected '}'
+drop 50: 58:1 unexpected end of file, expected '}'
+half 51: 52:15 unexpected end of file, expected '}'
+drop 51: 58:1 unexpected end of file, expected '}'
+half 52: 53:10 unexpected end of file, expected '}'
+drop 52: 58:1 unexpected end of file, expected '}'
+half 53: 54:7 unexpected end of file, expected '}'
+drop 53: 57:1 expected identifier
+half 54: 55:16 unterminated string
+drop 54: 55:13 expected identifier
+half 55: 56:56 unexpected end of file, expected '}'
+drop 55: ok f08121ed4f72840f
+half 56: 57:21 unexpected end of file, expected '}'
+drop 56: 58:1 unexpected end of file, expected '}'
+half 57: ok a97666097aee610e
+drop 57: 58:1 unexpected end of file, expected '}'
+half 58: ok 3644a673d994283e
+drop 58: ok 3644a673d994283e

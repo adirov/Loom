@@ -1,0 +1,88 @@
+import haptics
+import geo from "./modules/geo"
+title "Édition – ✨"
+meta version = 3
+type Point { x: number, y: number? }
+enum Shape { circle(number), square, label(string) }
+export let größe = 1_000
+let ratio = 1.5e
+state café: [string: [int]] = [:]
+var items: [Point] = [[x: 1, y: nil], ["x": 2.50, "y": 3]]
+var pct = 50%
+var pctSpaced = [12% , 3 % 2]
+var big = 9000000000000000
+var neg = -(-1)
+let flag = "🇮🇹🇫🇷 👩‍💻 e\u0301" + "x"
+let combined = "é" + "\(größe + 1)!" + "\("in\("ner")")" + "\(1 /* ) */ + 2)" + "\(f(")"))" // ok
+let raw = """
+  raw \(not) text
+  "quoted" ""
+  """
+let ternary = flag ? 1 : 2 ?? 3 || 4 && 5 == 6 != 7 < 8 <= 9 > 1 >= 2 + 3 - 4 * 5 / 6 % 7
+let opt = items?.first.x ?? items[0]["y"]
+let lambda = items.map(p => p.x).filter((a, b) => a > b).sortBy(x => -x).count()
+let spread = {...items[0], z: 3}
+let spread2 = [...items[0], "w": 4, ...[q: 1]]
+let shape = .label("hi")
+let shape2 = .circle(radius: 2, 3)
+let tint = color(light: "#fff", dark: "#000", alpha: 0.5)
+let mid = geo.lerp(1, 2)
+func add(a: int, b) -> int = a + b
+func pick<T>(xs: [T]) -> T? {
+    let first = xs.first()
+    return first
+}
+func twice(x) { x * 2 }
+func sum2(xs) { sum(xs) }
+func act(n) {
+    count += n
+    items[0].x = n
+    items[1] = [x: 0]
+    tags.toggle()
+    list.append(n)
+    list.remove(at: 0)
+    panel.x.toggle()
+    debounce("k", 0.3) { save() }
+    let t = after(1) { tick() }
+    t.cancel()
+    every(2) { tick() }
+    timer = throttle("k", 1) { go() }
+    try { await (timeout: 5) net.get("u") } catch e { emit("failed", e) }
+    for i, x in xs { if x > 1 { return } else if x < 0 { break2() } else { continue2() } }
+    withAnimation(0.5) { open = !open }
+    animate { open = false }
+    haptics.tap()
+    send("done", 1, 2)
+    return n
+}
+async func load() {
+    let r = await (3) api.fetch(id: 1)
+    data = r
+}
+exclusive on refresh(a, b) { await load() }
+on appear { count = 0 }
+voxels tree(size: 3, "oak")
+pixels hero(w: 8)
+shader glow """
+  float4 f() { return 1; }
+  """
+component Card(title: string, subtitle = "", items: [Point]) {
+    VStack(spacing: 4) {
+        Text(title).font(.headline)
+        slot header(title) { Text("default") }
+        slot footer
+        content
+        let n = items.count()
+        var m: int = 2
+        for p, i in items key p.x { Text("\(i): \(p.x)") }.padding(2)
+        ForEach item in items id item.y { Spacer() }
+        if n > 0 { Divider() } else if n < 0 { Spacer() } else { EmptyView() }
+    }.mask { Circle() }.onTap { act(1) }
+}
+VStack {
+    Card(title: "a", items: items).padding(8)
+    Button("Go") { act(2) }.disabled(false)
+    Button { Text("label") }.onTap { act(3) }
+    geo.Map(zoom: 2)
+    Text(café["k"]?.first ?? "none")
+}

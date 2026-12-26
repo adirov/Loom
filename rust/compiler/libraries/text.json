@@ -1,0 +1,144 @@
+{
+  "name": "text",
+  "functions": [
+    {
+      "name": "text.trimCharacters",
+      "parameters": [
+        "text"
+      ]
+    },
+    {
+      "name": "text.find",
+      "parameters": [
+        "text",
+        "target"
+      ]
+    },
+    {
+      "name": "text.replacing",
+      "parameters": [
+        "text",
+        "target",
+        "replacement"
+      ]
+    },
+    {
+      "name": "text.double",
+      "parameters": [
+        "text"
+      ]
+    },
+    {
+      "name": "text.digits",
+      "parameters": [
+        "text"
+      ]
+    },
+    {
+      "name": "text.number",
+      "parameters": [
+        "text"
+      ]
+    },
+    {
+      "name": "text.withoutEmoji",
+      "parameters": [
+        "text"
+      ]
+    },
+    {
+      "name": "text.glyphCount",
+      "parameters": [
+        "text"
+      ]
+    },
+    {
+      "name": "text.rightToLeft",
+      "parameters": [
+        "text"
+      ]
+    },
+    {
+      "name": "text.drawingSize",
+      "parameters": [
+        "text",
+        "font"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "text.measure",
+      "parameters": [
+        "text",
+        "font",
+        "maxWidth",
+        "lineLimit"
+      ],
+      "optional": 3
+    },
+    {
+      "name": "text.size",
+      "parameters": [
+        "text",
+        "font",
+        "maxWidth",
+        "lineLimit"
+      ],
+      "optional": 3
+    },
+    {
+      "name": "text.clusters",
+      "parameters": [
+        "text",
+        "font",
+        "maxWidth",
+        "lineLimit"
+      ],
+      "optional": 3
+    },
+    {
+      "name": "text.frames",
+      "parameters": [
+        "text",
+        "font",
+        "maxWidth",
+        "lineLimit"
+      ],
+      "optional": 3
+    },
+    {
+      "name": "text.containerSize",
+      "parameters": [
+        "text",
+        "font",
+        "maxWidth"
+      ],
+      "optional": 2
+    },
+    {
+      "name": "text.lines",
+      "parameters": [
+        "text",
+        "font",
+        "maxWidth"
+      ],
+      "optional": 2
+    },
+    {
+      "name": "text.font",
+      "parameters": [
+        "font"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "text.ink",
+      "parameters": [
+        "text",
+        "font",
+        "scale"
+      ],
+      "optional": 2
+    }
+  ]
+}

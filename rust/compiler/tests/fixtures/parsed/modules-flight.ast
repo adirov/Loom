@@ -1,0 +1,299 @@
+imports 
+import "loom:vec3" "v" 1:8@7
+constants "bird" "drone" "glider" "helicopter" "plane" "start" "still"
+binding "autopilot" "rotor" - (eq (field (id "cfg" 85:17@6641) "kind" 85:21@6645) (lit str "rotor")) 85:9@6633
+binding "autopilot" "to" - (call "v.sub" 86:14@6674 [(id "target" 86:20@6680) (field (id "b" 86:28@6688) "position" 86:30@6690)]) 86:9@6669
+binding "autopilot" "dh" - (call "v.len" 87:14@6713 [(call "v.flat" 87:20@6719 [(id "to" 87:27@6726)])]) 87:9@6708
+binding "autopilot" "away" - (? (eq (id "hit" 88:16@6746) (lit null)) (list [(lit int 0) (lit int 0) (lit int 0)]) (call "v.scale" 88:41@6771 [(call "v.norm" 88:49@6779 [(call "v.flat" 88:56@6786 [(field (id "hit" 88:63@6793) "normal" 88:67@6797)])]) (lit double 4004000000000000)])) 88:9@6739
+binding "autopilot" "desired" - (call "v.norm" 89:19@6830 [(call "v.add" 89:26@6837 [(call "v.norm" 89:32@6843 [(call "v.flat" 89:39@6850 [(id "to" 89:46@6857)])]) (id "away" 89:52@6863)])]) 89:9@6820
+binding "autopilot" "fwd" - (call "v.norm" 90:15@6884 [(call "v.flat" 90:22@6891 [(field (id "b" 90:29@6898) "forward" 90:31@6900)])]) 90:9@6878
+binding "autopilot" "err" - (call "v.signedAngle" 91:15@6924 [(id "fwd" 91:29@6938) (id "desired" 91:34@6943) (list [(lit int 0) (lit int 1) (lit int 0)])]) 91:9@6918
+binding "autopilot" "speed" - (call "v.len" 92:17@6979 [(field (id "b" 92:23@6985) "velocity" 92:25@6987)]) 92:9@6971
+binding "autopilot" "close" - (and (id "landing" 93:17@7013) (lt (id "dh" 93:28@7024) (lit int 6))) 93:9@7005
+binding "autopilot" "dist" - (call "v.len" 94:16@7046 [(id "to" 94:22@7052)]) 94:9@7039
+binding "autopilot" "hover" - (and (and (eq (field (id "cfg" 95:17@7072) "kind" 95:21@7076) (lit str "bird")) (id "landing" 95:39@7094)) (lt (id "dh" 95:50@7105) (lit int 9))) 95:9@7064
+binding "autopilot" "aim" - (? (id "landing" 96:15@7126) (add (add (index (id "target" 96:25@7136) (lit int 1)) (lit double 3fd3333333333333)) (call "min" 96:43@7154 [(mul (id "dh" 96:47@7158) (lit double 3fc3333333333333)) (lit int 25)])) (index (id "target" 96:64@7175) (lit int 1))) 96:9@7120
+binding "autopilot" "height" - (sub (id "aim" 97:18@7202) (index (field (id "b" 97:24@7208) "position" 97:26@7210) (lit int 1))) 97:9@7193
+binding "autopilot" "pitch" - (? (ne (id "hit" 98:17@7238) (lit null)) (lit double 3fe999999999999a) (? (id "close" 98:37@7258) (call "max" 98:45@7266 [(neg (lit double 3fd999999999999a)) (call "min" 98:55@7276 [(lit double 3fe3333333333333) (add (mul (id "height" 98:64@7285) (lit double 3fd3333333333333)) (lit double 3fc999999999999a))])]) (call "v.clamp1" 98:87@7308 [(mul (id "height" 98:96@7317) (lit double 3fc3333333333333))]))) 98:9@7230
+binding "autopilot" "flap" - (and (eq (field (id "cfg" 99:16@7348) "kind" 99:20@7352) (lit str "bird")) (or (ne (id "hit" 99:39@7371) (lit null)) (? (id "close" 99:54@7386) (or (gt (id "height" 99:62@7394) (lit double 3fd3333333333333)) (lt (id "speed" 99:78@7410) (lit int 3))) (or (gt (id "height" 99:91@7423) (lit int 1)) (lt (id "speed" 99:105@7437) (mul (field (id "cfg" 99:113@7445) "landSpeed" 99:117@7449) (lit double 3ff3333333333333))))))) 99:9@7341
+binding "autopilot" "arrived" - (? (id "landing" 100:19@7486) (lt (id "dist" 100:29@7496) (lit double 3fe3333333333333)) (and (lt (id "dh" 100:42@7509) (lit int 2)) (lt (call "abs" 100:52@7519 [(index (id "to" 100:56@7523) (lit int 1))]) (lit int 2)))) 100:9@7476
+binding "autopilot" "fwdAxis" - (call "v.norm" 101:19@7552 [(call "v.flat" 101:26@7559 [(field (id "b" 101:33@7566) "forward" 101:35@7568)])]) 101:9@7542
+binding "autopilot" "rightAxis" - (call "v.norm" 102:21@7598 [(call "v.flat" 102:28@7605 [(field (id "b" 102:35@7612) "right" 102:37@7614)])]) 102:9@7586
+binding "liftCoefficient" "over" - (sub (call "abs" 19:16@2013 [(id "aoa" 19:20@2017)]) (field (id "cfg" 19:27@2024) "stall" 19:31@2028)) 19:9@2006
+binding "liftCoefficient" "peak" - (mul (mul (field (id "cfg" 20:16@2049) "clSlope" 20:20@2053) (field (id "cfg" 20:30@2063) "stall" 20:34@2067)) (? (lt (id "aoa" 20:43@2076) (lit int 0)) (neg (lit int 1)) (lit int 1))) 20:9@2042
+binding "step" "rotor" - (eq (field (id "cfg" 35:17@2635) "kind" 35:21@2639) (lit str "rotor")) 35:9@2627
+binding "step" "f" - (field (id "b" 36:13@2667) "forward" 36:15@2669) 36:9@2663
+binding "step" "u" - (field (id "b" 37:13@2689) "up" 37:15@2691) 37:9@2685
+binding "step" "r" - (field (id "b" 38:13@2706) "right" 38:15@2708) 38:9@2702
+binding "step" "va" - (call "v.sub" 39:14@2727 [(field (id "b" 39:20@2733) "velocity" 39:22@2735) (id "wind" 39:32@2745)]) 39:9@2722
+binding "step" "speed" - (call "v.len" 40:17@2767 [(id "va" 40:23@2773)]) 40:9@2759
+binding "step" "ground" - (call "grounded" 41:18@2794 [(id "contacts" 41:27@2803)]) 41:9@2785
+binding "step" "groundSpeed" - (call "v.len" 42:23@2835 [(field (id "b" 42:29@2841) "velocity" 42:31@2843)]) 42:9@2821
+binding "step" "lift" - (? (id "rotor" 43:16@2868) (gt (field (id "input" 43:24@2876) "throttle" 43:30@2882) (lit int 0)) (or (or (gt (field (id "input" 43:46@2898) "flap" 43:52@2904) (lit int 0)) (gt (field (id "s" 43:64@2916) "pulse" 43:66@2918) (lit int 0))) (gt (field (id "input" 43:79@2931) "throttle" 43:85@2937) (lit double 3fe0000000000000)))) 43:9@2861
+binding "step" "landed" - (and (and (id "ground" 44:18@2970) (or (field (id "s" 44:29@2981) "landed" 44:31@2983) (lt (id "groundSpeed" 44:41@2993) (field (id "cfg" 44:55@3007) "landSpeed" 44:59@3011)))) (not (and (field (id "s" 44:75@3027) "landed" 44:77@3029) (id "lift" 44:87@3039)))) 44:9@2961
+binding "step" "takeoff" - (and (and (field (id "s" 45:19@3063) "landed" 45:21@3065) (id "lift" 45:31@3075)) (not (id "rotor" 45:40@3084))) 45:9@3053
+binding "step" "aoa" - (call "atan2" 46:15@3104 [(neg (call "v.dot" 46:22@3111 [(id "va" 46:28@3117) (id "u" 46:32@3121)])) (call "max" 46:36@3125 [(lit double 3f847ae147ae147b) (call "v.dot" 46:46@3135 [(id "va" 46:52@3141) (id "f" 46:56@3145)])])]) 46:9@3098
+binding "step" "bank" - (call "atan2" 47:16@3165 [(neg (index (id "r" 47:23@3172) (lit int 1))) (index (id "u" 47:29@3178) (lit int 1))]) 47:9@3158
+binding "step" "pitch" - (call "v.asin" 48:17@3200 [(index (id "f" 48:24@3207) (lit int 1))]) 48:9@3192
+binding "step" "heading" - (call "atan2" 49:19@3231 [(neg (index (id "f" 49:26@3238) (lit int 0))) (neg (index (id "f" 49:33@3245) (lit int 2)))]) 49:9@3221
+binding "step" "cl" - (? (id "rotor" 50:14@3264) (lit int 0) (call "liftCoefficient" 50:26@3276 [(id "cfg" 50:42@3292) (id "aoa" 50:47@3297)])) 50:9@3259
+binding "step" "stalled" - (and (and (and (and (not (id "rotor" 51:20@3321)) (not (id "landed" 51:30@3331))) (eq (coalesce (field (id "input" 51:41@3342) "hover" 51:47@3348) (lit int 0)) (lit int 0))) (gt (id "speed" 51:67@3368) (lit double 3fe0000000000000))) (or (gt (call "abs" 51:83@3384 [(id "aoa" 51:87@3388)]) (field (id "cfg" 51:94@3395) "stall" 51:98@3399)) (lt (id "speed" 51:107@3408) (mul (call "stallSpeed" 51:115@3416 [(id "cfg" 51:126@3427) (id "g" 51:131@3432)]) (lit double 3feb333333333333))))) 51:9@3310
+binding "step" "hover" - (and (and (eq (field (id "cfg" 52:17@3459) "kind" 52:21@3463) (lit str "bird")) (not (id "landed" 52:40@3482))) (gt (coalesce (field (id "input" 52:51@3493) "hover" 52:57@3499) (lit int 0)) (lit int 0))) 52:9@3451
+binding "step" "hv" - (coalesce (field (id "input" 53:14@3528) "hoverVelocity" 53:20@3534) (list [(lit int 0) (lit int 0) (lit int 0)])) 53:9@3523
+binding "step" "flapping" - (? (and (and (eq (field (id "cfg" 54:20@3580) "kind" 54:24@3584) (lit str "bird")) (not (id "landed" 54:43@3603))) (or (or (id "hover" 54:54@3614) (gt (field (id "input" 54:63@3623) "flap" 54:69@3629) (lit int 0))) (gt (field (id "s" 54:81@3641) "pulse" 54:83@3643) (lit int 0)))) (lit int 1) (lit int 0)) 54:9@3569
+binding "step" "stroke" - (add (lit double 3fe3333333333333) (mul (lit double 3fd999999999999a) (call "sin" 55:30@3691 [(mul (field (id "s" 55:34@3695) "phase" 55:36@3697) (lit double 401921fb3fa6defc))]))) 55:9@3670
+binding "step" "flapAcc" - (call "v.scale" 56:19@3733 [(call "v.add" 56:27@3741 [(call "v.scale" 56:33@3747 [(id "f" 56:41@3755) (lit double 3fe199999999999a)]) (call "v.scale" 56:51@3765 [(id "u" 56:59@3773) (lit double 3feb333333333333)])]) (mul (mul (field (id "cfg" 56:70@3784) "thrust" 56:74@3788) (id "flapping" 56:83@3797)) (id "stroke" 56:94@3808))]) 56:9@3723
+binding "step" "engine" - (? (eq (field (id "cfg" 57:18@3833) "kind" 57:22@3837) (lit str "plane")) (call "v.scale" 57:40@3855 [(id "f" 57:48@3863) (mul (field (id "cfg" 57:51@3866) "thrust" 57:55@3870) (call "max" 57:64@3879 [(lit int 0) (field (id "input" 57:71@3886) "throttle" 57:77@3892)]))]) (list [(lit int 0) (lit int 0) (lit int 0)])) 57:9@3824
+binding "step" "wing" - (? (or (id "rotor" 58:16@3930) (id "landed" 58:25@3939)) (list [(lit int 0) (lit int 0) (lit int 0)]) (call "v.add" 58:46@3960 [(call "v.add" 58:52@3966 [(call "wingAccel" 58:58@3972 [(id "cfg" 58:68@3982) (id "va" 58:73@3987) (id "f" 58:77@3991) (id "u" 58:80@3994) (id "r" 58:83@3997) (id "cl" 58:86@4000) (id "speed" 58:90@4004)]) (id "flapAcc" 58:98@4012)]) (id "engine" 58:108@4022)])) 58:9@3923
+binding "step" "hold" - (? (eq (field (id "input" 59:16@4045) "throttle" 59:22@4051) (lit int 0)) (mul (neg (index (field (id "b" 59:39@4068) "velocity" 59:41@4070) (lit int 1))) (lit double 3ff8000000000000)) (lit int 0)) 59:9@4038
+binding "step" "rotorAcc" - (call "v.add" 60:20@4111 [(call "v.scale" 60:26@4117 [(id "u" 60:34@4125) (div (mul (id "g" 60:37@4128) (add (lit int 1) (mul (field (id "input" 60:46@4137) "throttle" 60:52@4143) (coalesce (field (id "cfg" 60:64@4155) "climb" 60:68@4159) (lit int 1))))) (call "max" 60:83@4174 [(lit double 3fe0000000000000) (index (id "u" 60:92@4183) (lit int 1))]))]) (call "v.add" 60:100@4191 [(call "v.scale" 60:106@4197 [(id "va" 60:114@4205) (neg (coalesce (field (id "cfg" 60:120@4211) "drag" 60:124@4215) (lit int 0)))]) (list [(lit int 0) (id "hold" 60:141@4232) (lit int 0)])])]) 60:9@4100
+binding "step" "accel" - (? (id "hover" 61:17@4259) (call "v.add" 61:25@4267 [(call "v.scale" 61:31@4273 [(call "v.sub" 61:39@4281 [(id "hv" 61:45@4287) (field (id "b" 61:49@4291) "velocity" 61:51@4293)]) (lit int 3)]) (list [(lit int 0) (id "g" 61:70@4312) (lit int 0)])]) (? (id "rotor" 61:80@4322) (? (and (id "landed" 61:89@4331) (le (field (id "input" 61:99@4341) "throttle" 61:105@4347) (lit int 0))) (list [(lit int 0) (lit int 0) (lit int 0)]) (id "rotorAcc" 61:133@4375)) (id "wing" 61:145@4387))) 61:9@4251
+binding "step" "tBank" - (? (or (id "landed" 62:17@4409) (id "hover" 62:27@4419)) (lit int 0) (? (id "rotor" 62:40@4432) (mul (field (id "input" 62:48@4440) "roll" 62:54@4446) (field (id "cfg" 62:61@4453) "tilt" 62:65@4457)) (mul (field (id "input" 62:72@4464) "roll" 62:78@4470) (field (id "cfg" 62:85@4477) "maxBank" 62:89@4481)))) 62:9@4401
+binding "step" "tPitch" - (? (id "hover" 63:18@4507) (lit double 3fd3333333333333) (? (id "landed" 63:32@4521) (lit int 0) (? (id "rotor" 63:46@4535) (mul (neg (field (id "input" 63:55@4544) "pitch" 63:61@4550)) (field (id "cfg" 63:69@4558) "tilt" 63:73@4562)) (? (id "stalled" 63:81@4570) (neg (lit double 3fd6666666666666)) (mul (field (id "input" 63:99@4588) "pitch" 63:105@4594) (field (id "cfg" 63:113@4602) "maxPitch" 63:117@4606)))))) 63:9@4498
+binding "step" "k" - (? (id "rotor" 64:13@4629) (field (id "cfg" 64:21@4637) "response" 64:25@4641) (lit int 4)) 64:9@4625
+binding "step" "rollW" - (? (or (or (id "landed" 65:17@4670) (id "rotor" 65:27@4680)) (ne (field (id "cfg" 65:36@4689) "kind" 65:40@4693) (lit str "plane"))) (call "max" 65:58@4711 [(neg (coalesce (field (id "cfg" 65:64@4717) "rollRate" 65:68@4721) (lit int 6))) (call "min" 65:84@4737 [(coalesce (field (id "cfg" 65:88@4741) "rollRate" 65:92@4745) (lit int 6)) (mul (sub (id "tBank" 65:108@4761) (id "bank" 65:116@4769)) (id "k" 65:124@4777))])]) (mul (mul (field (id "input" 65:130@4783) "roll" 65:136@4789) (field (id "cfg" 65:143@4796) "rollRate" 65:147@4800)) (call "min" 65:158@4811 [(lit int 1) (div (id "speed" 65:165@4818) (mul (call "stallSpeed" 65:174@4827 [(id "cfg" 65:185@4838) (id "g" 65:190@4843)]) (lit double 3ff8000000000000)))]))) 65:9@4662
+binding "step" "pitchW" - (? (or (or (id "landed" 66:18@4871) (id "rotor" 66:28@4881)) (ne (field (id "cfg" 66:37@4890) "kind" 66:41@4894) (lit str "plane"))) (call "max" 66:59@4912 [(neg (coalesce (field (id "cfg" 66:65@4918) "pitchRate" 66:69@4922) (lit int 6))) (call "min" 66:86@4939 [(coalesce (field (id "cfg" 66:90@4943) "pitchRate" 66:94@4947) (lit int 6)) (mul (mul (sub (id "tPitch" 66:111@4964) (id "pitch" 66:120@4973)) (id "k" 66:129@4982)) (lit double 3fe8000000000000))])]) (sub (mul (mul (field (id "input" 66:142@4995) "pitch" 66:148@5001) (field (id "cfg" 66:156@5009) "pitchRate" 66:160@5013)) (call "min" 66:172@5025 [(lit int 1) (div (id "speed" 66:179@5032) (mul (call "stallSpeed" 66:188@5041 [(id "cfg" 66:199@5052) (id "g" 66:204@5057)]) (lit double 3ff8000000000000)))])) (mul (sub (id "aoa" 66:218@5071) (lit double 3faeb851eb851eb8)) (lit double 3ff8000000000000)))) 66:9@4862
+binding "step" "turn" - (? (or (or (id "landed" 67:16@5104) (id "rotor" 67:26@5114)) (id "hover" 67:35@5123)) (lit int 0) (div (div (mul (neg (id "g" 67:48@5136)) (call "sin" 67:52@5140 [(id "bank" 67:56@5144)])) (call "cos" 67:64@5152 [(call "max" 67:68@5156 [(neg (lit double 3ff3333333333333)) (call "min" 67:78@5166 [(lit double 3ff3333333333333) (id "bank" 67:87@5175)])])])) (call "max" 67:97@5185 [(lit int 3) (id "speed" 67:104@5192)]))) 67:9@5097
+binding "step" "slip" - (? (or (or (id "landed" 68:16@5214) (id "rotor" 68:26@5224)) (id "hover" 68:35@5233)) (lit int 0) (mul (neg (call "atan2" 68:48@5246 [(call "v.dot" 68:54@5252 [(id "va" 68:60@5258) (id "r" 68:64@5262)]) (call "max" 68:68@5266 [(lit int 1) (call "v.dot" 68:75@5273 [(id "va" 68:81@5279) (id "f" 68:85@5283)])])])) (lit int 4))) 68:9@5207
+binding "step" "face" - (? (and (id "hover" 69:16@5307) (gt (call "v.len" 69:25@5316 [(call "v.flat" 69:31@5322 [(id "hv" 69:38@5329)])]) (lit double 3fc999999999999a))) (mul (call "v.signedAngle" 69:51@5342 [(call "v.norm" 69:65@5356 [(call "v.flat" 69:72@5363 [(id "f" 69:79@5370)])]) (call "v.norm" 69:84@5375 [(call "v.flat" 69:91@5382 [(id "hv" 69:98@5389)])]) (list [(lit int 0) (lit int 1) (lit int 0)])]) (lit int 3)) (lit int 0)) 69:9@5300
+binding "step" "yawW" - (add (add (add (mul (neg (field (id "input" 70:17@5430) "yaw" 70:23@5436)) (field (id "cfg" 70:29@5442) "yawRate" 70:33@5446)) (? (eq (field (id "cfg" 70:44@5457) "kind" 70:48@5461) (lit str "plane")) (lit int 0) (id "turn" 70:70@5483))) (id "slip" 70:78@5491)) (id "face" 70:85@5498)) 70:9@5422
+binding "step" "spin" - (call "v.add" 71:16@5518 [(call "v.add" 71:22@5524 [(call "v.scale" 71:28@5530 [(id "f" 71:36@5538) (id "rollW" 71:39@5541)]) (call "v.scale" 71:47@5549 [(id "r" 71:55@5557) (id "pitchW" 71:58@5560)])]) (? (eq (field (id "cfg" 71:68@5570) "kind" 71:72@5574) (lit str "plane")) (call "v.add" 71:90@5592 [(call "v.scale" 71:96@5598 [(id "u" 71:104@5606) (id "yawW" 71:107@5609)]) (list [(lit int 0) (mul (id "turn" 71:118@5620) (lit double 3fd3333333333333)) (lit int 0)])]) (list [(lit int 0) (id "yawW" 71:140@5642) (lit int 0)]))]) 71:9@5511
+binding "step" "up" - (call "v.add" 72:14@5665 [(call "v.scale" 72:20@5671 [(id "u" 72:28@5679) (coalesce (field (id "cfg" 72:31@5682) "takeoff" 72:35@5686) (lit int 0))]) (call "v.scale" 72:50@5701 [(id "f" 72:58@5709) (lit double 3ff8000000000000)])]) 72:9@5660
+binding "step" "phase" - (? (gt (id "flapping" 73:17@5734) (lit int 0)) (sub (add (field (id "s" 73:32@5749) "phase" 73:34@5751) (mul (id "dt" 73:42@5759) (field (id "cfg" 73:47@5764) "flapHz" 73:51@5768))) (call "floor" 73:60@5777 [(add (field (id "s" 73:66@5783) "phase" 73:68@5785) (mul (id "dt" 73:76@5793) (field (id "cfg" 73:81@5798) "flapHz" 73:85@5802)))])) (call "v.approach" 73:95@5812 [(field (id "s" 73:106@5823) "phase" 73:108@5825) (lit double 3fd0000000000000) (id "dt" 73:121@5838)])) 73:9@5726
+binding "step" "state" - (? (id "landed" 74:17@5858) (lit str "landed") (? (id "stalled" 74:38@5879) (lit str "stalled") (? (id "hover" 74:61@5902) (lit str "flaring") (? (gt (id "flapping" 74:82@5923) (lit int 0)) (lit str "flapping") (? (id "rotor" 74:111@5952) (lit str "hovering") (lit str "gliding")))))) 74:9@5850
+binding "wingAccel" "liftDir" - (call "v.norm" 25:19@2241 [(call "v.cross" 25:26@2248 [(id "r" 25:34@2256) (id "va" 25:37@2259)])]) 25:9@2231
+binding "wingAccel" "lift" - (call "v.scale" 26:16@2279 [(id "liftDir" 26:24@2287) (mul (mul (mul (field (id "cfg" 26:33@2296) "lift" 26:37@2300) (id "speed" 26:44@2307)) (id "speed" 26:52@2315)) (id "cl" 26:60@2323))]) 26:9@2272
+binding "wingAccel" "drag" - (call "v.scale" 27:16@2342 [(id "va" 27:24@2350) (mul (mul (neg (field (id "cfg" 27:29@2355) "lift" 27:33@2359)) (id "speed" 27:40@2366)) (add (field (id "cfg" 27:49@2375) "drag0" 27:53@2379) (mul (mul (field (id "cfg" 27:61@2387) "induced" 27:65@2391) (id "cl" 27:75@2401)) (id "cl" 27:80@2406))))]) 27:9@2335
+binding "wingAccel" "side" - (call "v.scale" 28:16@2426 [(id "r" 28:24@2434) (mul (neg (call "v.dot" 28:28@2438 [(id "va" 28:34@2444) (id "r" 28:38@2448)])) (lit int 2))]) 28:9@2419
+title ""
+state "bird" (rec [("kind" (lit str "bird")) ("lift" (lit double 3fd3333333333333)) ("clSlope" (lit int 5)) ("stall" (lit double 3fd1eb851eb851ec)) ("drag0" (lit double 3f947ae147ae147b)) ("induced" (lit double 3fb47ae147ae147b)) ("thrust" (lit int 9)) ("maxBank" (lit double 3feccccccccccccd)) ("maxPitch" (lit double 3fe3333333333333)) ("rollRate" (lit int 3)) ("pitchRate" (lit double 4004000000000000)) ("yawRate" (lit double 3ff3333333333333)) ("landSpeed" (lit int 6)) ("takeoff" (lit int 4)) ("flapHz" (lit int 4)) ("cruise" (lit int 9))]) 3:5@31
+state "glider" (rec [("kind" (lit str "glider")) ("lift" (lit double 3fd0000000000000)) ("clSlope" (lit double 4016000000000000)) ("stall" (lit double 3fceb851eb851eb8)) ("drag0" (lit double 3f889374bc6a7efa)) ("induced" (lit double 3fa47ae147ae147b)) ("thrust" (lit int 0)) ("maxBank" (lit double 3fe999999999999a)) ("maxPitch" (lit double 3fe0000000000000)) ("rollRate" (lit int 2)) ("pitchRate" (lit double 3ff8000000000000)) ("yawRate" (lit double 3fe999999999999a)) ("landSpeed" (lit int 8)) ("takeoff" (lit int 0)) ("flapHz" (lit int 0)) ("cruise" (lit int 12))]) 4:5@284
+state "plane" (rec [("kind" (lit str "plane")) ("lift" (lit double 3fbeb851eb851eb8)) ("clSlope" (lit int 5)) ("stall" (lit double 3fd0a3d70a3d70a4)) ("drag0" (lit double 3f947ae147ae147b)) ("induced" (lit double 3fa999999999999a)) ("thrust" (lit int 12)) ("maxBank" (lit double 3ff3333333333333)) ("maxPitch" (lit double 3fe999999999999a)) ("rollRate" (lit double 4004000000000000)) ("pitchRate" (lit double 3ff8000000000000)) ("yawRate" (lit double 3fe3333333333333)) ("landSpeed" (lit int 14)) ("takeoff" (lit int 0)) ("flapHz" (lit int 0)) ("cruise" (lit int 22))]) 5:5@546
+state "helicopter" (rec [("kind" (lit str "rotor")) ("climb" (lit double 3fe6666666666666)) ("tilt" (lit double 3fd999999999999a)) ("yawRate" (lit double 3ff8000000000000)) ("drag" (lit double 3fe0000000000000)) ("response" (lit int 3)) ("landSpeed" (lit int 4)) ("cruise" (lit int 8))]) 6:5@807
+state "drone" (rec [("kind" (lit str "rotor")) ("climb" (lit int 1)) ("tilt" (lit double 3fe3333333333333)) ("yawRate" (lit int 3)) ("drag" (lit double 3fe999999999999a)) ("response" (lit int 6)) ("landSpeed" (lit int 4)) ("cruise" (lit int 10))]) 7:5@942
+state "still" (rec [("pitch" (lit int 0)) ("roll" (lit int 0)) ("yaw" (lit int 0)) ("throttle" (lit int 0)) ("flap" (lit int 0))]) 9:5@1070
+state "start" (rec [("landed" (lit false)) ("stalled" (lit false)) ("airspeed" (lit int 0)) ("aoa" (lit int 0)) ("bank" (lit int 0)) ("pitch" (lit int 0)) ("heading" (lit int 0)) ("phase" (lit int 0)) ("pulse" (lit int 0)) ("flapping" (lit int 0)) ("landing" (lit int 0)) ("force" (list [(lit int 0) (lit int 0) (lit int 0)])) ("spin" (list [(lit int 0) (lit int 0) (lit int 0)])) ("impulse" (list [(lit int 0) (lit int 0) (lit int 0)])) ("state" (lit str "flying"))]) 10:5@1142
+func "controls" ["pitch" "roll" "yaw" "throttle" "flap"] (rec [("pitch" (call "v.clamp1" 12:61@1442 [(id "pitch" 12:70@1451)])) ("roll" (call "v.clamp1" 12:86@1467 [(id "roll" 12:95@1476)])) ("yaw" (call "v.clamp1" 12:109@1490 [(id "yaw" 12:118@1499)])) ("throttle" (call "v.clamp1" 12:136@1517 [(id "throttle" 12:145@1526)])) ("flap" (? (id "flap" 12:164@1545) (lit int 1) (lit int 0)))]) 12:6@1387
+func "flap" ["s"] (rec [("landed" (field (id "s" 14:27@1586) "landed" 14:29@1588)) ("stalled" (field (id "s" 14:48@1607) "stalled" 14:50@1609)) ("airspeed" (field (id "s" 14:71@1630) "airspeed" 14:73@1632)) ("aoa" (field (id "s" 14:90@1649) "aoa" 14:92@1651)) ("bank" (field (id "s" 14:105@1664) "bank" 14:107@1666)) ("pitch" (field (id "s" 14:122@1681) "pitch" 14:124@1683)) ("heading" (field (id "s" 14:142@1701) "heading" 14:144@1703)) ("phase" (field (id "s" 14:162@1721) "phase" 14:164@1723)) ("pulse" (lit double 3fd3333333333333)) ("flapping" (field (id "s" 14:197@1756) "flapping" 14:199@1758)) ("landing" (field (id "s" 14:220@1779) "landing" 14:222@1781)) ("force" (field (id "s" 14:240@1799) "force" 14:242@1801)) ("spin" (field (id "s" 14:257@1816) "spin" 14:259@1818)) ("impulse" (field (id "s" 14:276@1835) "impulse" 14:278@1837)) ("state" (field (id "s" 14:296@1855) "state" 14:298@1857))]) 14:6@1565
+func "stallSpeed" ["cfg" "g"] (? (eq (field (id "cfg" 16:27@1891) "kind" 16:31@1895) (lit str "rotor")) (lit int 0) (call "sqrt" 16:53@1917 [(div (id "g" 16:58@1922) (mul (mul (field (id "cfg" 16:63@1927) "lift" 16:67@1931) (field (id "cfg" 16:74@1938) "clSlope" 16:78@1942)) (field (id "cfg" 16:88@1952) "stall" 16:92@1956)))])) 16:6@1870
+func "liftCoefficient" ["cfg" "aoa"] (? (gt (id "over" 21:12@2105) (lit int 0)) (mul (id "peak" 21:23@2116) (call "max" 21:30@2123 [(lit double 3fc999999999999a) (sub (lit int 1) (div (id "over" 21:43@2136) (field (id "cfg" 21:50@2143) "stall" 21:54@2147)))])) (mul (field (id "cfg" 21:63@2156) "clSlope" 21:67@2160) (id "aoa" 21:77@2170))) 18:6@1970
+func "wingAccel" ["cfg" "va" "f" "u" "r" "cl" "speed"] (call "v.add" 29:12@2467 [(call "v.add" 29:18@2473 [(id "lift" 29:24@2479) (id "drag" 29:30@2485)]) (id "side" 29:37@2492)]) 24:6@2182
+func "grounded" ["contacts"] (call "any" 32:27@2527 [(id "contacts" 32:31@2531) (lambda ["c"] (gt (index (field (id "c" 32:46@2546) "normal" 32:48@2548) (lit int 1)) (lit double 3fe3333333333333)) 32:41@2541)]) 32:6@2506
+func "step" ["cfg" "s" "b" "contacts" "input" "wind" "g" "dt"] (rec [("landed" (and (id "landed" 75:23@6009) (not (id "takeoff" 75:34@6020)))) ("stalled" (id "stalled" 75:54@6040)) ("airspeed" (id "speed" 75:75@6061)) ("aoa" (id "aoa" 75:89@6075)) ("bank" (id "bank" 75:102@6088)) ("pitch" (id "pitch" 75:117@6103)) ("heading" (id "heading" 75:135@6121)) ("phase" (id "phase" 76:22@6151)) ("pulse" (call "max" 76:38@6167 [(lit int 0) (sub (field (id "s" 76:45@6174) "pulse" 76:47@6176) (id "dt" 76:55@6184))])) ("flapping" (id "flapping" 76:72@6201)) ("landing" (field (id "s" 76:93@6222) "landing" 76:95@6224)) ("force" (call "v.scale" 77:22@6254 [(id "accel" 77:30@6262) (field (id "b" 77:37@6269) "mass" 77:39@6271)])) ("spin" (id "spin" 77:54@6286)) ("impulse" (? (id "takeoff" 77:71@6303) (call "v.scale" 77:81@6313 [(id "up" 77:89@6321) (field (id "b" 77:93@6325) "mass" 77:95@6327)]) (list [(lit int 0) (lit int 0) (lit int 0)]))) ("state" (id "state" 77:123@6355))]) 34:6@2571
+func "clips" ["s"] (rec [("flap" (? (field (id "s" 80:26@6390) "landed" 80:28@6392) (lit int 0) (field (id "s" 80:41@6405) "flapping" 80:43@6407))) ("glide" (? (field (id "s" 80:62@6426) "landed" 80:64@6428) (lit int 0) (sub (lit int 1) (field (id "s" 80:81@6445) "flapping" 80:83@6447)))) ("land" (? (or (field (id "s" 80:101@6465) "landed" 80:103@6467) (eq (field (id "s" 80:113@6477) "state" 80:115@6479) (lit str "flaring"))) (lit int 1) (lit int 0)))]) 80:6@6370
+func "feeler" ["b" "seconds"] (call "v.madd" 82:27@6534 [(field (id "b" 82:34@6541) "position" 82:36@6543) (field (id "b" 82:46@6553) "velocity" 82:48@6555) (id "seconds" 82:58@6565)]) 82:6@6513
+func "autopilot" ["cfg" "s" "b" "target" "hit" "landing"] (? (id "rotor" 103:12@7633) (rec [("pitch" (call "v.clamp1" 104:21@7659 [(mul (call "v.dot" 104:30@7668 [(id "to" 104:36@7674) (id "fwdAxis" 104:40@7678)]) (lit double 3fd0000000000000))])) ("roll" (call "v.clamp1" 104:66@7704 [(mul (call "v.dot" 104:75@7713 [(id "to" 104:81@7719) (id "rightAxis" 104:85@7723)]) (lit double 3fd0000000000000))])) ("yaw" (call "v.clamp1" 104:112@7750 [(mul (neg (id "err" 104:122@7760)) (lit int 2))])) ("throttle" (call "v.clamp1" 104:144@7782 [(sub (mul (index (id "to" 104:153@7791) (lit int 1)) (lit double 3fe0000000000000)) (mul (index (field (id "b" 104:167@7805) "velocity" 104:169@7807) (lit int 1)) (lit double 3fe0000000000000)))])) ("flap" (lit int 0)) ("arrived" (id "arrived" 104:211@7849)) ("flare" (lit false))]) (rec [("pitch" (id "pitch" 105:21@7894)) ("roll" (? (id "close" 105:36@7909) (call "v.clamp1" 105:44@7917 [(mul (neg (id "err" 105:54@7927)) (lit double 3fe0000000000000))]) (call "v.clamp1" 105:67@7940 [(mul (neg (id "err" 105:77@7950)) (lit double 3ff8000000000000))]))) ("yaw" (lit int 0)) ("throttle" (? (eq (field (id "cfg" 105:111@7984) "kind" 105:115@7988) (lit str "plane")) (? (id "close" 105:134@8007) (lit double 3fc999999999999a) (lit double 3fe999999999999a)) (lit int 0))) ("flap" (? (id "flap" 105:166@8039) (lit int 1) (lit int 0))) ("arrived" (id "arrived" 105:191@8064)) ("flare" (id "close" 105:209@8082)) ("hover" (? (id "hover" 105:225@8098) (lit int 1) (lit int 0))) ("hoverVelocity" (call "v.scale" 105:257@8130 [(call "v.norm" 105:265@8138 [(id "to" 105:272@8145)]) (call "min" 105:277@8150 [(lit int 3) (mul (id "dist" 105:284@8157) (lit double 3ff8000000000000))])]))])) 84:6@6580
+half 0: ok 5c6eb03252334cc0
+drop 0: ok b7a34460ab41156b
+half 1: ok a5d33b8f8e620465
+drop 1: ok ed4dccd9052c7b0c
+half 2: 3:127 expected an expression
+drop 2: ok 816b0ad70dba1128
+half 3: 4:124 unterminated string
+drop 3: ok d6045015759e0516
+half 4: 5:131 expected an expression
+drop 4: ok 801f23aa966869b6
+half 5: 6:63 unterminated string
+drop 5: ok 56f6f83d480eeacc
+half 6: 7:56 unterminated string
+drop 6: ok 487931695d67e72
+half 7: ok 7af04c8eebe45027
+drop 7: ok e2223b308184f234
+half 8: 9:36 expected an expression
+drop 8: ok 54f6ad381fa726c4
+half 9: 10:122 expected an expression
+drop 9: ok a954e977fa2c69aa
+half 10: ok 55f07a5b38bfbb44
+drop 10: ok 245ceb739b489024
+half 11: 12:89 expected ',' or ']'
+drop 11: ok 8d938cf89fbeb61b
+half 12: ok 58895163467e186c
+drop 12: ok f54e03131c78f1bf
+half 13: 14:152 expected an expression
+drop 13: ok 1ede6b66f1f09b5a
+half 14: ok 75c7181b4185c095
+drop 14: ok decb5e76d75c293a
+half 15: 16:50 expected ':'
+drop 15: ok 8f40cd9ee86b814
+half 16: ok 12c5890d40f2a133
+drop 16: ok 1d39d78598f3288f
+half 17: ok 9ceafb84c22fede8
+drop 17: 20:17 expected identifier
+half 18: 19:18 unexpected end of file in action
+drop 18: ok 4262a4911db773db
+half 19: 20:30 expected an expression
+drop 19: ok e8e3b0c9644902cc
+half 20: 21:40 expected ',' or ')'
+drop 20: ok a68a4073b9b3fcc4
+half 21: 22:1 unexpected end of file in action
+drop 21: 23:6 expected an assignment
+half 22: ok d8855f67347694ea
+drop 22: ok a33a7fea3d529dd6
+half 23: 24:23 expected ',' or ')'
+drop 23: 29:1 expected identifier
+half 24: 25:21 expected identifier
+drop 24: ok 1986abef1896761c
+half 25: 26:32 expected an expression
+drop 25: ok 671b3a16880ce29c
+half 26: 27:42 expected ',' or ')'
+drop 26: ok a7ae0e7fe0620b9a
+half 27: 28:23 unexpected end of file in action
+drop 27: ok 6a4896eab86271fc
+half 28: 29:21 expected ',' or ')'
+drop 28: ok ab0d075b0e3ac735
+half 29: 30:1 unexpected end of file in action
+drop 29: 31:6 expected an assignment
+half 30: ok 1ad5f085d861472
+drop 30: ok 4fd42d345720d84d
+half 31: 32:32 expected ',' or ')'
+drop 31: ok 31b82f1b9483f878
+half 32: ok 29be32ff163ec978
+drop 32: ok 107754244e7de669
+half 33: 34:27 expected ',' or ')'
+drop 33: 74:12 expected identifier
+half 34: 35:18 unexpected end of file in action
+drop 34: ok ce66454256e25f0a
+half 35: 36:9 expected an assignment
+drop 35: ok 51b62f6bf08947af
+half 36: 37:9 expected an assignment
+drop 36: ok 7a4921e46830a79
+half 37: 38:9 expected an assignment
+drop 37: ok df6d8798cb9daace
+half 38: 39:19 unexpected end of file in action
+drop 38: ok df8bdf400fb70d59
+half 39: 40:9 expected an assignment
+drop 39: ok f29c365cf3c3035
+half 40: 41:18 expected an expression
+drop 40: ok a4d72d430ae4c861
+half 41: 42:9 expected an assignment
+drop 41: ok 83d62667bc9e8715
+half 42: 43:50 expected ')'
+drop 42: ok f6fbe24a947759fd
+half 43: 44:46 expected ')'
+drop 43: ok 6790107c4396fe4b
+half 44: 45:23 unexpected end of file in action
+drop 44: ok 18d7bc160e49d094
+half 45: 46:30 expected ',' or ')'
+drop 45: ok d48489c9151e6591
+half 46: 47:17 unexpected end of file in action
+drop 46: ok 6a37f3c695b6ab96
+half 47: 48:9 expected an assignment
+drop 47: ok 8becbf564998dfe4
+half 48: 49:19 expected an expression
+drop 48: ok 759a397dcd9bfc7e
+half 49: 50:26 expected an expression
+drop 49: ok f96e0e6b575f9b32
+half 50: 51:71 unexpected end of file in action
+drop 50: ok 51ef56f0c8e18f5
+half 51: 52:36 unexpected end of file in action
+drop 51: ok 2f26ae6b8d665fc7
+half 52: 53:23 unexpected end of file in action
+drop 52: ok 9b25738aec322cd2
+half 53: 54:50 unexpected character '&'
+drop 53: ok ffc2afd67993bc8d
+half 54: 55:27 unexpected end of file in action
+drop 54: ok 85a948e9ffc39aec
+half 55: 56:51 expected an expression
+drop 55: ok 1156a1a50f896135
+half 56: 57:50 expected an expression
+drop 56: ok cd9a56a68a345327
+half 57: 58:58 expected an expression
+drop 57: ok 80b7647037113121
+half 58: 59:31 unexpected end of file in action
+drop 58: ok eee9fcefb1ba4023
+half 59: 60:76 expected an expression
+drop 59: ok 93c8aa6f68a85915
+half 60: 61:75 expected ',' or ')'
+drop 60: ok 22afdabdab1c2878
+half 61: 62:49 expected ':'
+drop 61: ok d27886d98aad0c08
+half 62: 63:64 expected ':'
+drop 62: ok 54ed870cb6fe4122
+half 63: 64:19 unexpected end of file in action
+drop 63: ok 8e8f3e6bca35bbe
+half 64: 65:100 expected ',' or ')'
+drop 64: ok 952f4fd25034482c
+half 65: 66:118 expected ')'
+drop 65: ok 91de06a3ec71adcd
+half 66: 67:55 unexpected end of file in action
+drop 66: ok 18d8fe1ebe4b1399
+half 67: 68:47 expected an expression
+drop 67: ok bc3935f62973593
+half 68: 69:61 expected ':'
+drop 68: ok 8cc9f6cabffbd895
+half 69: 70:45 expected ')'
+drop 69: ok b682d6ab357d2ab9
+half 70: 71:75 expected ',' or ')'
+drop 70: ok 467849b5d80ded86
+half 71: 72:33 expected ',' or ')'
+drop 71: ok 830ae3da7b969f1c
+half 72: 73:62 expected ':'
+drop 72: ok 8aca24b382ed31c8
+half 73: 74:69 unterminated string
+drop 73: ok e2b5390ad773671a
+half 74: 75:63 unterminated string
+drop 74: 75:20 expected '}'
+half 75: 76:52 expected ',' or ')'
+drop 75: ok ad480b6702122f9d
+half 76: 77:60 unterminated string
+drop 76: 77:1 expected an expression
+half 77: 78:1 unexpected end of file in action
+drop 77: 79:6 expected an assignment
+half 78: ok 169b23f6f691f51e
+drop 78: ok 1eecdc2c94d70be3
+half 79: 80:71 expected ',' or ']'
+drop 79: ok 19ac8d8fdd484870
+half 80: ok 87c1827c3530b3d1
+drop 80: ok af4124bc9b542264
+half 81: ok 7282c507cb575db9
+drop 81: ok 92c37d3e1020e116
+half 82: ok 6d4cef0edf2b6ece
+drop 82: ok 44984597bc4721c2
+half 83: 84:25 expected ',' or ')'
+drop 83: 103:9 expected identifier
+half 84: 85:18 unexpected end of file in action
+drop 84: ok 9649f6b25b84d6a8
+half 85: 86:20 expected an expression
+drop 85: ok 1cf37d920eb169ad
+half 86: 87:16 expected identifier
+drop 86: ok d165c6d0ecd2be6c
+half 87: 88:41 expected an expression
+drop 87: ok 2cf1ecb2d15e8901
+half 88: 89:29 expected ',' or ')'
+drop 88: ok e9d14e38d4099c55
+half 89: 90:20 unexpected end of file in action
+drop 89: ok 682a61d85b9c27a5
+half 90: 91:27 unexpected end of file in action
+drop 90: ok e841c9f8498cd4cd
+half 91: 92:17 expected an expression
+drop 91: ok 8392ad05b1c740d5
+half 92: 93:17 expected an expression
+drop 92: ok 3cc7a8aa97397560
+half 93: 94:9 expected an assignment
+drop 93: ok e8d9399ac107e076
+half 94: 95:28 expected an expression
+drop 94: ok 371e540905828da0
+half 95: 96:37 expected an expression
+drop 95: ok 871992a97694e8d9
+half 96: 97:19 unexpected end of file in action
+drop 96: ok 3ec16b9d550a143
+half 97: 98:56 expected ',' or ')'
+drop 97: ok 20493e01e6ccd231
+half 98: 99:68 expected ':'
+drop 98: ok e4bdbf419e0d84ab
+half 99: 100:33 expected ':'
+drop 99: ok 3065e7c02e19b90c
+half 100: 101:22 unexpected end of file in action
+drop 100: ok 13c70f901071273d
+half 101: 102:22 unexpected end of file in action
+drop 101: ok 65f4d7d46a1ebf3a
+half 102: 103:9 expected an assignment
+drop 102: ok f347f44f40079a29
+half 103: 104:118 expected ',' or ']'
+drop 103: 104:9 expected identifier
+half 104: 105:149 expected ')'
+drop 104: 105:1 expected ':'
+half 105: 106:1 unexpected end of file in action
+drop 105: 106:1 unexpected end of file in action
+half 106: ok c7234eef9f608c35
+drop 106: ok c7234eef9f608c35

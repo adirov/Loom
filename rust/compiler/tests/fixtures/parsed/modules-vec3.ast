@@ -1,0 +1,214 @@
+imports 
+constants 
+binding "clampLen" "l" - (call "len" 16:13@701 [(id "a" 16:17@705)]) 16:9@697
+binding "curve" "i" - (call "findIndex" 32:13@1523 [(id "points" 32:23@1533) (lambda ["p"] (ge (index (id "p" 32:36@1546) (lit int 0)) (id "x" 32:44@1554)) 32:31@1541)]) 32:9@1519
+binding "curve" "lo" - (index (id "points" 33:14@1570) (call "max" 33:21@1577 [(lit int 0) (sub (id "i" 33:28@1584) (lit int 1))])) 33:9@1565
+binding "curve" "hi" - (index (id "points" 34:14@1605) (id "i" 34:21@1612)) 34:9@1600
+binding "nlerp" "s" - (? (lt (call "qdot" 59:13@2596 [(id "a" 59:18@2601) (id "b" 59:21@2604)]) (lit int 0)) (neg (lit int 1)) (lit int 1)) 59:9@2592
+binding "norm" "l" - (call "len" 10:13@515 [(id "a" 10:17@519)]) 10:9@511
+binding "qaxis" "n" - (call "norm" 38:13@1780 [(id "axis" 38:18@1785)]) 38:9@1776
+binding "qaxis" "s" - (call "sin" 39:13@1803 [(div (id "angle" 39:17@1807) (lit int 2))]) 39:9@1799
+binding "qnorm" "l" - (call "sqrt" 54:13@2346 [(add (add (add (mul (index (id "q" 54:18@2351) (lit int 0)) (index (id "q" 54:25@2358) (lit int 0))) (mul (index (id "q" 54:32@2365) (lit int 1)) (index (id "q" 54:39@2372) (lit int 1)))) (mul (index (id "q" 54:46@2379) (lit int 2)) (index (id "q" 54:53@2386) (lit int 2)))) (mul (index (id "q" 54:60@2393) (lit int 3)) (index (id "q" 54:67@2400) (lit int 3))))]) 54:9@2342
+binding "qrotate" "u" - (list [(index (id "q" 49:14@2212) (lit int 0)) (index (id "q" 49:20@2218) (lit int 1)) (index (id "q" 49:26@2224) (lit int 2))]) 49:9@2207
+binding "qrotate" "t" - (call "scale" 50:13@2242 [(call "cross" 50:19@2248 [(id "u" 50:25@2254) (id "v" 50:28@2257)]) (lit int 2)]) 50:9@2238
+binding "slerp" "d" - (call "qdot" 63:13@2795 [(id "a" 63:18@2800) (id "b" 63:21@2803)]) 63:9@2791
+binding "slerp" "s" - (? (lt (id "d" 64:13@2818) (lit int 0)) (neg (lit int 1)) (lit int 1)) 64:9@2814
+binding "slerp" "c" - (call "abs" 65:13@2845 [(id "d" 65:17@2849)]) 65:9@2841
+binding "slerp" "th" - (call "acos" 66:14@2865 [(call "min" 66:19@2870 [(lit int 1) (id "c" 66:26@2877)])]) 66:9@2860
+binding "slerp" "k0" - (? (gt (id "c" 67:14@2894) (lit double 3feffbe76c8b4396)) (sub (lit int 1) (id "t" 67:31@2911)) (div (call "sin" 67:35@2915 [(mul (sub (lit int 1) (id "t" 67:44@2924)) (id "th" 67:49@2929))]) (call "sin" 67:55@2935 [(id "th" 67:59@2939)]))) 67:9@2889
+binding "slerp" "k1" - (mul (? (gt (id "c" 68:15@2957) (lit double 3feffbe76c8b4396)) (id "t" 68:28@2970) (div (call "sin" 68:32@2974 [(mul (id "t" 68:36@2978) (id "th" 68:40@2982))]) (call "sin" 68:46@2988 [(id "th" 68:50@2992)]))) (id "s" 68:57@2999)) 68:9@2951
+binding "spinTo" "d0" - (call "qmul" 72:14@3161 [(id "target" 72:19@3166) (call "qconj" 72:27@3174 [(id "q" 72:33@3180)])]) 72:9@3156
+binding "spinTo" "d" - (? (lt (index (id "d0" 73:13@3196) (lit int 3)) (lit int 0)) (call "scale" 73:25@3208 [(list [(index (id "d0" 73:32@3215) (lit int 0)) (index (id "d0" 73:39@3222) (lit int 1)) (index (id "d0" 73:46@3229) (lit int 2))]) (neg (lit int 1))]) (list [(index (id "d0" 73:61@3244) (lit int 0)) (index (id "d0" 73:68@3251) (lit int 1)) (index (id "d0" 73:75@3258) (lit int 2))])) 73:9@3192
+binding "spinTo" "s" - (call "len" 74:13@3277 [(id "d" 74:17@3281)]) 74:9@3273
+binding "spinTo" "angle" - (mul (lit int 2) (call "atan2" 75:21@3304 [(id "s" 75:27@3310) (call "abs" 75:30@3313 [(index (id "d0" 75:34@3317) (lit int 3))])])) 75:9@3292
+title ""
+func "add" ["a" "b"] (list [(add (index (id "a" 1:19@18) (lit int 0)) (index (id "b" 1:26@25) (lit int 0))) (add (index (id "a" 1:32@31) (lit int 1)) (index (id "b" 1:39@38) (lit int 1))) (add (index (id "a" 1:45@44) (lit int 2)) (index (id "b" 1:52@51) (lit int 2)))]) 1:6@5
+func "sub" ["a" "b"] (list [(sub (index (id "a" 2:19@75) (lit int 0)) (index (id "b" 2:26@82) (lit int 0))) (sub (index (id "a" 2:32@88) (lit int 1)) (index (id "b" 2:39@95) (lit int 1))) (sub (index (id "a" 2:45@101) (lit int 2)) (index (id "b" 2:52@108) (lit int 2)))]) 2:6@62
+func "scale" ["a" "k"] (list [(mul (index (id "a" 3:21@134) (lit int 0)) (id "k" 3:28@141)) (mul (index (id "a" 3:31@144) (lit int 1)) (id "k" 3:38@151)) (mul (index (id "a" 3:41@154) (lit int 2)) (id "k" 3:48@161))]) 3:6@119
+func "madd" ["a" "b" "k"] (list [(add (index (id "a" 4:23@186) (lit int 0)) (mul (index (id "b" 4:30@193) (lit int 0)) (id "k" 4:37@200))) (add (index (id "a" 4:40@203) (lit int 1)) (mul (index (id "b" 4:47@210) (lit int 1)) (id "k" 4:54@217))) (add (index (id "a" 4:57@220) (lit int 2)) (mul (index (id "b" 4:64@227) (lit int 2)) (id "k" 4:71@234)))]) 4:6@169
+func "dot" ["a" "b"] (add (add (mul (index (id "a" 5:18@254) (lit int 0)) (index (id "b" 5:25@261) (lit int 0))) (mul (index (id "a" 5:32@268) (lit int 1)) (index (id "b" 5:39@275) (lit int 1)))) (mul (index (id "a" 5:46@282) (lit int 2)) (index (id "b" 5:53@289) (lit int 2)))) 5:6@242
+func "cross" ["a" "b"] (list [(sub (mul (index (id "a" 6:21@314) (lit int 1)) (index (id "b" 6:28@321) (lit int 2))) (mul (index (id "a" 6:35@328) (lit int 2)) (index (id "b" 6:42@335) (lit int 1)))) (sub (mul (index (id "a" 6:48@341) (lit int 2)) (index (id "b" 6:55@348) (lit int 0))) (mul (index (id "a" 6:62@355) (lit int 0)) (index (id "b" 6:69@362) (lit int 2)))) (sub (mul (index (id "a" 6:75@368) (lit int 0)) (index (id "b" 6:82@375) (lit int 1))) (mul (index (id "a" 6:89@382) (lit int 1)) (index (id "b" 6:96@389) (lit int 0))))]) 6:6@299
+func "len" ["a"] (call "sqrt" 7:15@409 [(add (add (mul (index (id "a" 7:20@414) (lit int 0)) (index (id "a" 7:27@421) (lit int 0))) (mul (index (id "a" 7:34@428) (lit int 1)) (index (id "a" 7:41@435) (lit int 1)))) (mul (index (id "a" 7:48@442) (lit int 2)) (index (id "a" 7:55@449) (lit int 2))))]) 7:6@400
+func "dist" ["a" "b"] (call "len" 8:19@473 [(call "sub" 8:23@477 [(id "a" 8:27@481) (id "b" 8:30@484)])]) 8:6@460
+func "norm" ["a"] (? (gt (id "l" 11:12@533) (lit double 3eb0c6f7a0b5ed8d)) (list [(div (index (id "a" 11:28@549) (lit int 0)) (id "l" 11:35@556)) (div (index (id "a" 11:38@559) (lit int 1)) (id "l" 11:45@566)) (div (index (id "a" 11:48@569) (lit int 2)) (id "l" 11:55@576))]) (list [(lit int 0) (lit int 0) (lit int 0)])) 9:6@493
+func "flat" ["a"] (list [(index (id "a" 13:17@609) (lit int 0)) (lit int 0) (index (id "a" 13:26@618) (lit int 2))]) 13:6@598
+func "reject" ["a" "n"] (call "madd" 14:21@644 [(id "a" 14:26@649) (id "n" 14:29@652) (neg (call "dot" 14:33@656 [(id "a" 14:37@660) (id "n" 14:40@663)]))]) 14:6@629
+func "clampLen" ["a" "m"] (? (gt (id "l" 17:12@719) (id "m" 17:16@723)) (call "scale" 17:20@727 [(id "a" 17:26@733) (div (id "m" 17:29@736) (id "l" 17:33@740))]) (id "a" 17:38@745)) 15:6@672
+func "lerp" ["a" "b" "t"] (add (id "a" 19:22@770) (mul (sub (id "b" 19:27@775) (id "a" 19:31@779)) (id "t" 19:36@784))) 19:6@754
+func "lerp3" ["a" "b" "t"] (list [(add (index (id "a" 20:24@809) (lit int 0)) (mul (sub (index (id "b" 20:32@817) (lit int 0)) (index (id "a" 20:39@824) (lit int 0))) (id "t" 20:47@832))) (add (index (id "a" 20:50@835) (lit int 1)) (mul (sub (index (id "b" 20:58@843) (lit int 1)) (index (id "a" 20:65@850) (lit int 1))) (id "t" 20:73@858))) (add (index (id "a" 20:76@861) (lit int 2)) (mul (sub (index (id "b" 20:84@869) (lit int 2)) (index (id "a" 20:91@876) (lit int 2))) (id "t" 20:99@884)))]) 20:6@791
+func "clamp1" ["x"] (? (lt (id "x" 21:18@904) (neg (lit int 1))) (neg (lit int 1)) (? (gt (id "x" 21:33@919) (lit int 1)) (lit int 1) (id "x" 21:45@931))) 21:6@892
+func "exp" ["x"] (call "pow" 22:15@948 [(lit double 4005bf0a8b145769) (id "x" 22:38@971)]) 22:6@939
+func "asin" ["x"] (call "atan2" 23:16@989 [(call "clamp1" 23:22@995 [(id "x" 23:29@1002)]) (call "sqrt" 23:33@1006 [(call "max" 23:38@1011 [(lit int 0) (sub (lit int 1) (mul (call "clamp1" 23:49@1022 [(id "x" 23:56@1029)]) (call "clamp1" 23:61@1034 [(id "x" 23:68@1041)])))])])]) 23:6@979
+func "acos" ["x"] (sub (lit double 3ff921fb54442d18) (call "asin" 24:37@1083 [(id "x" 24:42@1088)])) 24:6@1052
+func "follow" ["smoothing" "dt"] (? (gt (id "smoothing" 25:30@1120) (lit int 0)) (sub (lit int 1) (call "exp" 25:50@1140 [(div (neg (id "dt" 25:55@1145)) (id "smoothing" 25:60@1150))])) (lit int 1)) 25:6@1096
+func "damp" ["a" "b" "smoothing" "dt"] (call "lerp" 26:34@1198 [(id "a" 26:39@1203) (id "b" 26:42@1206) (call "follow" 26:45@1209 [(id "smoothing" 26:52@1216) (id "dt" 26:63@1227)])]) 26:6@1170
+func "damp3" ["a" "b" "smoothing" "dt"] (call "lerp3" 27:35@1266 [(id "a" 27:41@1272) (id "b" 27:44@1275) (call "follow" 27:47@1278 [(id "smoothing" 27:54@1285) (id "dt" 27:65@1296)])]) 27:6@1237
+func "approach" ["a" "b" "step"] (? (lt (id "a" 28:29@1329) (id "b" 28:33@1333)) (call "min" 28:37@1337 [(add (id "a" 28:41@1341) (id "step" 28:45@1345)) (id "b" 28:51@1351)]) (call "max" 28:56@1356 [(sub (id "a" 28:60@1360) (id "step" 28:64@1364)) (id "b" 28:70@1370)])) 28:6@1306
+func "wrapAngle" ["a"] (call "atan2" 29:21@1393 [(call "sin" 29:27@1399 [(id "a" 29:31@1403)]) (call "cos" 29:35@1407 [(id "a" 29:39@1411)])]) 29:6@1378
+func "signedAngle" ["a" "b" "axis"] (call "atan2" 30:32@1446 [(call "dot" 30:38@1452 [(call "cross" 30:42@1456 [(id "a" 30:48@1462) (id "b" 30:51@1465)]) (id "axis" 30:55@1469)]) (call "dot" 30:62@1476 [(id "a" 30:66@1480) (id "b" 30:69@1483)])]) 30:6@1420
+func "curve" ["points" "x"] (? (lt (id "i" 35:12@1626) (lit int 0)) (index (call "last" 35:20@1634 [(id "points" 35:25@1639)]) (lit int 1)) (? (eq (id "i" 35:39@1653) (lit int 0)) (index (id "hi" 35:48@1662) (lit int 1)) (add (index (id "lo" 35:56@1670) (lit int 1)) (div (mul (sub (index (id "hi" 35:65@1679) (lit int 1)) (index (id "lo" 35:73@1687) (lit int 1))) (sub (id "x" 35:83@1697) (index (id "lo" 35:87@1701) (lit int 0)))) (call "max" 35:96@1710 [(lit double 3eb0c6f7a0b5ed8d) (sub (index (id "hi" 35:110@1724) (lit int 0)) (index (id "lo" 35:118@1732) (lit int 0)))]))))) 31:6@1492
+func "qaxis" ["axis" "angle"] (list [(mul (index (id "n" 40:13@1830) (lit int 0)) (id "s" 40:20@1837)) (mul (index (id "n" 40:23@1840) (lit int 1)) (id "s" 40:30@1847)) (mul (index (id "n" 40:33@1850) (lit int 2)) (id "s" 40:40@1857)) (call "cos" 40:43@1860 [(div (id "angle" 40:47@1864) (lit int 2))])]) 37:6@1747
+func "qmul" ["a" "b"] (list [(sub (add (add (mul (index (id "a" 43:5@1902) (lit int 3)) (index (id "b" 43:12@1909) (lit int 0))) (mul (index (id "a" 43:19@1916) (lit int 0)) (index (id "b" 43:26@1923) (lit int 3)))) (mul (index (id "a" 43:33@1930) (lit int 1)) (index (id "b" 43:40@1937) (lit int 2)))) (mul (index (id "a" 43:47@1944) (lit int 2)) (index (id "b" 43:54@1951) (lit int 1)))) (add (add (sub (mul (index (id "a" 44:5@1961) (lit int 3)) (index (id "b" 44:12@1968) (lit int 1))) (mul (index (id "a" 44:19@1975) (lit int 0)) (index (id "b" 44:26@1982) (lit int 2)))) (mul (index (id "a" 44:33@1989) (lit int 1)) (index (id "b" 44:40@1996) (lit int 3)))) (mul (index (id "a" 44:47@2003) (lit int 2)) (index (id "b" 44:54@2010) (lit int 0)))) (add (sub (add (mul (index (id "a" 45:5@2020) (lit int 3)) (index (id "b" 45:12@2027) (lit int 2))) (mul (index (id "a" 45:19@2034) (lit int 0)) (index (id "b" 45:26@2041) (lit int 1)))) (mul (index (id "a" 45:33@2048) (lit int 1)) (index (id "b" 45:40@2055) (lit int 0)))) (mul (index (id "a" 45:47@2062) (lit int 2)) (index (id "b" 45:54@2069) (lit int 3)))) (sub (sub (sub (mul (index (id "a" 46:5@2079) (lit int 3)) (index (id "b" 46:12@2086) (lit int 3))) (mul (index (id "a" 46:19@2093) (lit int 0)) (index (id "b" 46:26@2100) (lit int 0)))) (mul (index (id "a" 46:33@2107) (lit int 1)) (index (id "b" 46:40@2114) (lit int 1)))) (mul (index (id "a" 46:47@2121) (lit int 2)) (index (id "b" 46:54@2128) (lit int 2))))]) 42:6@1883
+func "qconj" ["q"] (list [(neg (index (id "q" 47:19@2152) (lit int 0))) (neg (index (id "q" 47:26@2159) (lit int 1))) (neg (index (id "q" 47:33@2166) (lit int 2))) (index (id "q" 47:39@2172) (lit int 3))]) 47:6@2139
+func "qrotate" ["q" "v"] (call "add" 51:12@2275 [(call "add" 51:16@2279 [(id "v" 51:20@2283) (call "scale" 51:23@2286 [(id "t" 51:29@2292) (index (id "q" 51:32@2295) (lit int 3))])]) (call "cross" 51:40@2303 [(id "u" 51:46@2309) (id "t" 51:49@2312)])]) 48:6@2183
+func "qnorm" ["q"] (? (gt (id "l" 55:12@2417) (lit double 3eb0c6f7a0b5ed8d)) (list [(div (index (id "q" 55:28@2433) (lit int 0)) (id "l" 55:35@2440)) (div (index (id "q" 55:38@2443) (lit int 1)) (id "l" 55:45@2450)) (div (index (id "q" 55:48@2453) (lit int 2)) (id "l" 55:55@2460)) (div (index (id "q" 55:58@2463) (lit int 3)) (id "l" 55:65@2470))]) (list [(lit int 0) (lit int 0) (lit int 0) (lit int 1)])) 53:6@2323
+func "qdot" ["a" "b"] (add (add (add (mul (index (id "a" 57:19@2508) (lit int 0)) (index (id "b" 57:26@2515) (lit int 0))) (mul (index (id "a" 57:33@2522) (lit int 1)) (index (id "b" 57:40@2529) (lit int 1)))) (mul (index (id "a" 57:47@2536) (lit int 2)) (index (id "b" 57:54@2543) (lit int 2)))) (mul (index (id "a" 57:61@2550) (lit int 3)) (index (id "b" 57:68@2557) (lit int 3)))) 57:6@2495
+func "nlerp" ["a" "b" "t"] (call "qnorm" 60:12@2631 [(list [(add (index (id "a" 60:19@2638) (lit int 0)) (mul (sub (mul (index (id "b" 60:27@2646) (lit int 0)) (id "s" 60:34@2653)) (index (id "a" 60:38@2657) (lit int 0))) (id "t" 60:46@2665))) (add (index (id "a" 60:49@2668) (lit int 1)) (mul (sub (mul (index (id "b" 60:57@2676) (lit int 1)) (id "s" 60:64@2683)) (index (id "a" 60:68@2687) (lit int 1))) (id "t" 60:76@2695))) (add (index (id "a" 60:79@2698) (lit int 2)) (mul (sub (mul (index (id "b" 60:87@2706) (lit int 2)) (id "s" 60:94@2713)) (index (id "a" 60:98@2717) (lit int 2))) (id "t" 60:106@2725))) (add (index (id "a" 60:109@2728) (lit int 3)) (mul (sub (mul (index (id "b" 60:117@2736) (lit int 3)) (id "s" 60:124@2743)) (index (id "a" 60:128@2747) (lit int 3))) (id "t" 60:136@2755)))])]) 58:6@2567
+func "slerp" ["a" "b" "t"] (call "qnorm" 69:12@3012 [(list [(add (mul (index (id "a" 69:19@3019) (lit int 0)) (id "k0" 69:26@3026)) (mul (index (id "b" 69:31@3031) (lit int 0)) (id "k1" 69:38@3038))) (add (mul (index (id "a" 69:42@3042) (lit int 1)) (id "k0" 69:49@3049)) (mul (index (id "b" 69:54@3054) (lit int 1)) (id "k1" 69:61@3061))) (add (mul (index (id "a" 69:65@3065) (lit int 2)) (id "k0" 69:72@3072)) (mul (index (id "b" 69:77@3077) (lit int 2)) (id "k1" 69:84@3084))) (add (mul (index (id "a" 69:88@3088) (lit int 3)) (id "k0" 69:95@3095)) (mul (index (id "b" 69:100@3100) (lit int 3)) (id "k1" 69:107@3107)))])]) 62:6@2766
+func "spinTo" ["q" "target" "seconds"] (? (gt (id "s" 76:12@3336) (lit double 3eb0c6f7a0b5ed8d)) (call "scale" 76:27@3351 [(id "d" 76:33@3357) (div (div (id "angle" 76:36@3360) (id "s" 76:44@3368)) (call "max" 76:48@3372 [(lit double 3f50624dd2f1a9fc) (id "seconds" 76:59@3383)]))]) (list [(lit int 0) (lit int 0) (lit int 0)])) 71:6@3119
+half 0: 1:29 expected ']'
+drop 0: ok 433c0fba3d154304
+half 1: 2:29 expected ']'
+drop 1: ok ad2419844e53ead6
+half 2: 3:25 expected ',' or ']'
+drop 2: ok f17c7eebbae542d8
+half 3: 4:37 expected an expression
+drop 3: ok c899b2f953236d73
+half 4: ok b8ef3b7d751f6b1d
+drop 4: ok 8d56a6e5ec9045d6
+half 5: 6:51 expected ']'
+drop 5: ok d497b293d121ac0c
+half 6: 7:30 expected ']'
+drop 6: ok 671df1ae89baa4c5
+half 7: 8:17 expected '='
+drop 7: ok 5d2e315fe89ac976
+half 8: ok f58844cdd9809275
+drop 8: 10:14 expected identifier
+half 9: 10:9 expected an assignment
+drop 9: ok d668b0d8e3495e04
+half 10: 11:35 expected an expression
+drop 10: ok d3ff55ac64755204
+half 11: 12:1 unexpected end of file in action
+drop 11: 12:6 expected an assignment
+half 12: 13:16 expected an expression
+drop 12: ok c2d7f897f6a4d885
+half 13: ok 6bb829d6633a9c56
+drop 13: ok 4e6b252555704d67
+half 14: ok dfbd5f864c9aa21f
+drop 14: 16:14 expected identifier
+half 15: 16:9 expected an assignment
+drop 15: ok 9262e74b6f8ae8f7
+half 16: 17:20 expected an expression
+drop 16: ok 44a72b758104cf23
+half 17: 18:1 unexpected end of file in action
+drop 17: 18:6 expected an assignment
+half 18: 19:19 expected '='
+drop 18: ok 791063607e3772be
+half 19: 20:51 expected ',' or ']'
+drop 19: ok b6317b042db390c9
+half 20: ok 946d6aea3966ddab
+drop 20: ok ceebd8e50c5c8088
+half 21: 22:20 expected ',' or ')'
+drop 21: ok 3e8d6a8cf71b6c3
+half 22: 23:37 expected ',' or ')'
+drop 22: ok 7f81b5a5110b9a0d
+half 23: ok 21a17b5de65142b
+drop 23: ok 873fbca162da2bd
+half 24: ok 287ae9961fad75e1
+drop 24: ok 2519a2382a37a401
+half 25: 26:34 expected an expression
+drop 25: ok a78064ff8ec86179
+half 26: 27:35 expected an expression
+drop 26: ok e318225a43c6080b
+half 27: 28:36 expected an expression
+drop 27: ok 1121b2d4abacab8b
+half 28: 29:21 expected an expression
+drop 28: ok b612a554cc62d51b
+half 29: ok e174daa096a185ac
+drop 29: ok 199925d9be56cbc5
+half 30: 31:12 expected identifier
+drop 30: 34:14 expected identifier
+half 31: 32:23 expected an expression
+drop 31: ok 10aa194ec04eb5c2
+half 32: 33:18 unexpected end of file in action
+drop 32: ok 979b9f09889ebe99
+half 33: 34:9 expected an assignment
+drop 33: ok 5e3a67022da6380c
+half 34: 35:63 expected an expression
+drop 34: ok 2f094e449aa8061d
+half 35: 36:1 unexpected end of file in action
+drop 35: 36:6 expected an assignment
+half 36: 37:13 expected ',' or ')'
+drop 36: 39:12 expected identifier
+half 37: 38:12 expected an expression
+drop 37: ok 3c4484512786b807
+half 38: 39:14 unexpected end of file in action
+drop 38: ok 8b5f3ff911752072
+half 39: 40:29 expected an expression
+drop 39: ok fa3cce4873ee9619
+half 40: 41:1 unexpected end of file in action
+drop 40: 41:6 expected an assignment
+half 41: ok 7105950319959f80
+drop 41: 42:6 expected identifier
+half 42: 43:30 expected ',' or ']'
+drop 42: ok 931663f3adcafc49
+half 43: 44:30 expected ',' or ']'
+drop 43: ok 8cceb447034fe61f
+half 44: 45:30 expected ',' or ']'
+drop 44: ok 73b233b348c3f1ef
+half 45: 46:30 expected ',' or ']'
+drop 45: 46:6 expected ',' or ']'
+half 46: 47:22 expected ']'
+drop 46: ok 4a865639b3cf9aaa
+half 47: ok fb0d3c231edc0a07
+drop 47: 51:1 expected identifier
+half 48: 49:16 expected an expression
+drop 48: ok fce349afd06cfeca
+half 49: 50:17 unexpected end of file in action
+drop 49: ok ce881d616c7091c5
+half 50: 51:26 expected ',' or ')'
+drop 50: ok 7680bc2b3dfd4117
+half 51: 52:1 unexpected end of file in action
+drop 51: 52:6 expected an assignment
+half 52: ok 1a4b9da903b94
+drop 52: 54:14 expected identifier
+half 53: 54:36 expected ',' or ')'
+drop 53: ok e232bff12593c4a7
+half 54: 55:41 expected ']'
+drop 54: ok 1dffd41675bc8b42
+half 55: 56:1 unexpected end of file in action
+drop 55: 56:6 expected an assignment
+half 56: 57:36 expected ']'
+drop 56: ok c8d39773d5f9dc6
+half 57: ok 314f2d8a42450eab
+drop 57: 60:1 expected identifier
+half 58: 59:18 expected an expression
+drop 58: ok 9c2dbb9daa3f0fdf
+half 59: 60:70 expected an expression
+drop 59: ok be3c5ece7e73a496
+half 60: 61:1 unexpected end of file in action
+drop 60: 61:6 expected an assignment
+half 61: ok dbf316d9e8685d4f
+drop 61: 69:1 expected identifier
+half 62: 63:12 expected an expression
+drop 62: ok a5306be693f93db7
+half 63: 64:14 unexpected end of file in action
+drop 63: ok 2d3471a958b45aa
+half 64: 65:9 expected an assignment
+drop 64: ok b950e8d1525e6c29
+half 65: 66:15 unexpected end of file in action
+drop 65: ok f34fe9f3494ad23e
+half 66: 67:31 expected an expression
+drop 66: ok 1f4f22209d11438d
+half 67: 68:29 expected ':'
+drop 67: ok ad62e1c3bf9b654a
+half 68: 69:56 expected an expression
+drop 68: ok 795e271c3dd5ff18
+half 69: 70:1 unexpected end of file in action
+drop 69: 70:6 expected an assignment
+half 70: 71:17 expected ',' or ')'
+drop 70: 75:14 expected identifier
+half 71: 72:18 unexpected end of file in action
+drop 71: ok 450a39fdd61dc0b7
+half 72: 73:41 expected ',' or ']'
+drop 72: ok a5bcc70351b50071
+half 73: 74:9 expected an assignment
+drop 73: ok 5a99f586108d8924
+half 74: 75:21 expected an expression
+drop 74: ok e80c152d0366d160
+half 75: 76:40 expected ',' or ')'
+drop 75: ok 4ccb1ed5100b2a4d
+half 76: 77:1 unexpected end of file in action
+drop 76: 77:1 unexpected end of file in action
+half 77: ok 39fc4fa64c5abafc
+drop 77: ok 39fc4fa64c5abafc

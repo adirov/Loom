@@ -1,0 +1,152 @@
+span 237 686
+span 780 854
+span 859 1192
+span 1283 1575
+span 1666 1987
+span 2080 2391
+span 2480 2769
+span 2893 3054
+span 3177 3503
+span 3602 3690
+span 3781 4085
+imports 
+constants 
+title ""
+component "Debris" "Debris" [("intensity" (lit double 3fe999999999999a)) ("wind" (lit double 3ff999999999999a)) ("color" (lit str "#9a8a5a")) ("area" (lit int 40))] [(view "Particles3D" 32:5@2080 [(arg "count" (call "round" 32:24@2099 [(mul (lit int 900) (id "intensity" 32:36@2111))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit double 3ff999999999999a) (lit int 0)])) (arg "area" (list [(id "area" 32:90@2165) (lit int 3) (id "area" 32:99@2174)])) (arg "velocity" (list [(list [(neg (lit int 1)) (neg (lit double 3fd999999999999a)) (neg (lit int 1))]) (list [(lit int 1) (lit int 1) (lit int 1)])])) (arg "wind" (id "wind" 33:62@2242)) (arg "drag" (lit double 3fd999999999999a)) (arg "wander" (lit double 3fd3333333333333)) (arg "life" (list [(lit int 3) (lit int 6)])) (arg "glyphs" (lit str "~,;'/")) (arg "color" (id "color" 34:41@2326)) (arg "size" (list [(lit double 3fc47ae147ae147b) (lit double 3fbeb851eb851eb8)])) (arg "spin" (list [(neg (lit int 8)) (lit int 8)])) (arg "farFade" (lit double 3fd999999999999a)) (arg "seed" (lit int 41))] - - [])] []
+component "Dust" "Dust" [("intensity" (lit double 3fe0000000000000)) ("wind" (lit double 3fe3333333333333)) ("color" (lit str "#c9b48a")) ("area" (lit int 30))] [(view "Particles3D" 59:5@3781 [(arg "count" (call "round" 59:24@3800 [(mul (lit int 800) (id "intensity" 59:36@3812))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit double 3fe3333333333333) (lit int 0)])) (arg "area" (list [(id "area" 59:90@3866) (lit double 3ff3333333333333) (id "area" 59:101@3877)])) (arg "velocity" (list [(list [(neg (lit double 3fc999999999999a)) (lit int 0) (neg (lit double 3fc999999999999a))]) (list [(lit double 3fc999999999999a) (lit double 3fb999999999999a) (lit double 3fc999999999999a)])])) (arg "wind" (id "wind" 60:69@3952)) (arg "wander" (lit double 3fd0000000000000)) (arg "life" (list [(lit int 4) (lit int 7)])) (arg "glyphs" (lit str ".'`")) (arg "color" (id "color" 61:39@4024)) (arg "size" (list [(lit double 3fb1eb851eb851ec) (lit double 3fa47ae147ae147b)])) (arg "farFade" (lit double 3fe0000000000000)) (arg "lit" (lit true)) (arg "seed" (lit int 81))] - - [])] []
+component "FallingLeaves" "FallingLeaves" [("intensity" (lit double 3fe0000000000000)) ("color" (lit str "#d8682a")) ("late" (lit str "#e9b53a")) ("glyphs" (lit str "*,'~")) ("area" (lit int 30))] [(view "Particles3D" 49:5@3177 [(arg "count" (call "round" 49:24@3196 [(mul (lit int 500) (id "intensity" 49:36@3208))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit int 6) (lit int 0)])) (arg "area" (list [(id "area" 49:88@3260) (lit int 6) (id "area" 49:97@3269)])) (arg "velocity" (list [(list [(neg (lit double 3fd3333333333333)) (neg (lit double 3feccccccccccccd)) (neg (lit double 3fd3333333333333))]) (list [(lit double 3fd3333333333333) (neg (lit double 3fe0000000000000)) (lit double 3fd3333333333333)])])) (arg "wind" (lit double 3fe999999999999a)) (arg "wander" (lit double 3fd999999999999a)) (arg "spin" (list [(neg (lit int 3)) (lit int 3)])) (arg "life" (lit int 12)) (arg "glyphs" (id "glyphs" 51:25@3415)) (arg "color" (list [(id "color" 51:41@3431) (id "late" 51:48@3438)])) (arg "size" (list [(lit double 3fc47ae147ae147b) (lit double 3fc1eb851eb851ec)])) (arg "collide" (lit true)) (arg "farFade" (lit double 3fd999999999999a)) (arg "seed" (lit int 71))] - - [])] []
+component "Fireflies" "Fireflies" [("count" (lit int 60)) ("at" (list [(lit int 0) (lit double 3fe999999999999a) (lit int 0)])) ("area" (list [(lit int 8) (lit double 3ff8000000000000) (lit int 8)])) ("color" (lit str "#e8ff9a")) ("fade" (lit str "#7fd040"))] [(view "Particles3D" 44:5@2893 [(arg "count" (id "count" 44:24@2912)) (arg "at" (id "at" 44:35@2923)) (arg "area" (id "area" 44:45@2933)) (arg "wander" (lit double 3fe3333333333333)) (arg "life" (lit int 8)) (arg "glyphs" (lit str "*.")) (arg "color" (list [(id "color" 44:95@2983) (id "fade" 44:102@2990)])) (arg "size" (list [(lit double 3fc1eb851eb851ec) (lit double 3fb70a3d70a3d70a)])) (arg "lit" (lit false)) (arg "seed" (lit int 61))] - - [])] []
+component "Hail" "Hail" [("intensity" (lit double 3fe6666666666666)) ("wind" (lit double 3fe3333333333333)) ("color" (lit str "#eef2f6")) ("area" (lit int 36))] [(view "Particles3D" 20:5@1283 [(arg "count" (call "round" 20:24@1302 [(mul (lit int 4000) (id "intensity" 20:37@1315))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit int 14) (lit int 0)])) (arg "area" (list [(id "area" 20:90@1368) (lit int 3) (id "area" 20:99@1377)])) (arg "velocity" (list [(list [(lit int 0) (neg (lit int 17)) (lit int 0)]) (list [(lit int 0) (neg (lit int 13)) (lit int 0)])])) (arg "wind" (id "wind" 21:61@1444)) (arg "life" (lit double 3ff999999999999a)) (arg "glyphs" (lit str "oo.")) (arg "color" (id "color" 21:100@1483)) (arg "size" (list [(lit double 3fb999999999999a) (lit double 3fb999999999999a)])) (arg "collide" (lit true)) (arg "bounce" (lit double 3fe3333333333333)) (arg "farFade" (lit double 3fe0000000000000)) (arg "seed" (lit int 21))] - - [])] []
+component "HeavyRain" "HeavyRain" [("intensity" (lit int 1)) ("wind" (lit double 3ff999999999999a)) ("color" (lit str "#b8c6d8")) ("area" (lit int 40))] [(view "Rain" 13:5@780 [(arg "intensity" (id "intensity" 13:21@796)) (arg "wind" (id "wind" 13:38@813)) (arg "color" (id "color" 13:51@826)) (arg "area" (id "area" 13:64@839)) (arg "seed" (lit int 13))] - - []) (view "Particles3D" 14:5@859 [(arg "count" (call "round" 14:24@878 [(mul (lit int 1500) (id "intensity" 14:37@891))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit double 3fd999999999999a) (lit int 0)])) (arg "area" (list [(id "area" 14:91@945) (lit double 3fe3333333333333) (id "area" 14:102@956)])) (arg "velocity" (list [(list [(neg (lit double 3fd3333333333333)) (lit double 3fc999999999999a) (neg (lit double 3fd3333333333333))]) (list [(lit double 3fd3333333333333) (lit double 3fe3333333333333) (lit double 3fd3333333333333)])])) (arg "wind" (lit double 3fe3333333333333)) (arg "wander" (lit double 3fc3333333333333)) (arg "life" (list [(lit double 3fd3333333333333) (lit double 3fe3333333333333)])) (arg "cycle" (list [(lit double 3fe999999999999a) (lit double 3ff999999999999a)])) (arg "glyphs" (lit str ".:")) (arg "color" (lit str "#9aa8b8")) (arg "size" (list [(lit double 3fb47ae147ae147b) (lit double 3f947ae147ae147b)])) (arg "farFade" (lit double 3fd999999999999a)) (arg "lit" (lit false)) (arg "seed" (lit int 17))] - - [])] []
+component "Meteors" "Meteors" [("intensity" (lit double 3fe0000000000000)) ("color" (lit str "#e6f6ff")) ("tail" (lit str "#7fb4ff"))] [(view "Particles3D" 38:5@2480 [(arg "count" (call "round" 38:24@2499 [(mul (lit int 16) (id "intensity" 38:35@2510))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit int 20) (neg (lit int 40))])) (arg "area" (list [(lit int 90) (lit int 8) (lit int 20)])) (arg "velocity" (list [(list [(neg (lit int 50)) (neg (lit int 14)) (lit int 5)]) (list [(neg (lit int 38)) (neg (lit int 9)) (lit int 8)])])) (arg "life" (lit double 3fe999999999999a)) (arg "cycle" (list [(lit int 4) (lit int 10)])) (arg "glyphs" (lit str "=-")) (arg "color" (list [(id "color" 40:25@2699) (id "tail" 40:32@2706)])) (arg "size" (list [(lit double 3fd6666666666666) (lit double 3fb47ae147ae147b)])) (arg "stretch" (lit double 3fc3333333333333)) (arg "lit" (lit false)) (arg "seed" (lit int 51))] - - [])] []
+component "Petals" "Petals" [("intensity" (lit double 3fe0000000000000)) ("color" (lit str "#f4b8c8")) ("late" (lit str "#fbe0e8")) ("area" (lit int 30))] [(view "FallingLeaves" 55:5@3602 [(arg "intensity" (id "intensity" 55:30@3627)) (arg "color" (id "color" 55:48@3645)) (arg "late" (id "late" 55:61@3658)) (arg "glyphs" (lit str "*'.")) (arg "area" (id "area" 55:88@3685))] - - [])] []
+component "Rain" "Rain" [("intensity" (lit double 3fe3333333333333)) ("wind" (lit int 1)) ("color" (lit str "#c8d4e0")) ("splashes" (lit true)) ("area" (lit int 40)) ("seed" (lit int 11))] [(view "Particles3D" 5:5@237 [(arg "count" (call "round" 5:24@256 [(mul (lit int 9000) (id "intensity" 5:37@269))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit int 14) (lit int 0)])) (arg "area" (list [(id "area" 5:90@322) (lit int 3) (id "area" 5:99@331)])) (arg "velocity" (list [(list [(lit int 0) (neg (lit int 12)) (lit int 0)]) (list [(lit int 0) (neg (lit int 9)) (lit int 0)])])) (arg "wind" (id "wind" 6:60@397)) (arg "life" (lit double 4004cccccccccccd)) (arg "glyphs" (lit str "||!:'")) (arg "color" (id "color" 6:101@438)) (arg "size" (list [(lit double 3fa999999999999a) (lit double 3fa999999999999a)])) (arg "stretch" (lit double 3fa1eb851eb851ec)) (arg "farFade" (lit double 3fe4cccccccccccd)) (arg "collide" (lit true)) (arg "splash" (? (id "splashes" 8:25@551) (rec [("glyphs" (lit str ".,'")) ("count" (lit int 2)) ("size" (lit double 3fbeb851eb851eb8)) ("life" (lit double 3fc47ae147ae147b))]) (lit false))) (arg "rings" (id "intensity" 9:24@652)) (arg "lit" (lit false)) (arg "seed" (id "seed" 9:53@681))] - - [])] []
+component "Snow" "Snow" [("intensity" (lit double 3fe3333333333333)) ("wind" (lit double 3fe0000000000000)) ("color" (lit str "#f4f6fa")) ("area" (lit int 40))] [(view "Particles3D" 26:5@1666 [(arg "count" (call "round" 26:24@1685 [(mul (lit int 6000) (id "intensity" 26:37@1698))])) (arg "follow" (lit str "camera")) (arg "at" (list [(lit int 0) (lit int 9) (lit int 0)])) (arg "area" (list [(id "area" 26:89@1750) (lit int 12) (id "area" 26:99@1760)])) (arg "velocity" (list [(list [(neg (lit double 3fc999999999999a)) (neg (lit double 3ff4cccccccccccd)) (neg (lit double 3fc999999999999a))]) (list [(lit double 3fc999999999999a) (neg (lit double 3fe6666666666666)) (lit double 3fc999999999999a)])])) (arg "wind" (id "wind" 27:73@1839)) (arg "wander" (lit double 3fd6666666666666)) (arg "life" (lit int 16)) (arg "glyphs" (lit str "*.+")) (arg "color" (id "color" 28:39@1907)) (arg "size" (list [(lit double 3fc0a3d70a3d70a4) (lit double 3fbc28f5c28f5c29)])) (arg "spin" (list [(neg (lit int 1)) (lit int 1)])) (arg "collide" (lit true)) (arg "farFade" (lit double 3fe0000000000000)) (arg "seed" (lit int 31))] - - [])] []
+func "mist" ["intensity"] (mul (div (call "max" 1:31@30 [(lit int 0) (sub (id "intensity" 1:38@37) (lit double 3fd999999999999a))]) (lit double 3fe3333333333333)) (lit double 3fe999999999999a)) 1:13@12
+func "wetness" ["intensity"] (call "min" 2:34@99 [(lit int 1) (mul (id "intensity" 2:41@106) (lit double 3ff3333333333333))]) 2:13@78
+half 0: ok cffa4f66e48f77bc
+drop 0: ok f8cfbf005a859ef7
+half 1: 2:29 expected ',' or ')'
+drop 1: ok f0d87a8a3998d8f2
+half 2: ok cd45f5bd62b1b92e
+drop 2: ok 794918aa1d18f487
+half 3: 4:55 expected ',' or ')'
+drop 3: 9:1 expected identifier
+half 4: 5:53 expected ',' or ')'
+drop 4: 5:25 expected identifier
+half 5: 6:54 expected an expression
+drop 5: ok dbf2f53f1a84133b
+half 6: 7:41 expected ',' or ')'
+drop 6: ok c7281c714d137823
+half 7: 8:47 unterminated string
+drop 7: ok 22cf63c722971433
+half 8: 9:29 expected ',' or ')'
+drop 8: 9:1 expected an expression
+half 9: 10:1 unexpected end of file, expected '}'
+drop 9: 11:38 expected ',' or ')'
+half 10: ok 509ecc0e85212cb0
+drop 10: ok 90d46c5d8a774f33
+half 11: 12:43 expected identifier
+drop 11: 16:1 expected identifier
+half 12: 13:40 expected ',' or ')'
+drop 12: ok a6d23b8f6d1d5af9
+half 13: 14:54 expected ',' or ')'
+drop 13: 14:25 expected identifier
+half 14: 15:63 expected ',' or ')'
+drop 14: ok 955c252896001e36
+half 15: 16:52 expected ',' or ')'
+drop 15: 16:1 expected an expression
+half 16: 17:1 unexpected end of file, expected '}'
+drop 16: 18:33 expected ',' or ')'
+half 17: ok 8ff4343a6a2ddc67
+drop 17: ok 2dfa8933b6b8673d
+half 18: 19:42 expected ',' or ')'
+drop 18: 22:1 expected identifier
+half 19: 20:53 expected ',' or ')'
+drop 19: 20:25 expected identifier
+half 20: 21:53 expected ',' or ')'
+drop 20: ok beccbd32de9b4c9e
+half 21: 22:43 expected an expression
+drop 21: 22:1 expected an expression
+half 22: 23:1 unexpected end of file, expected '}'
+drop 22: 24:33 expected ',' or ')'
+half 23: ok 22d9cf9e605a965
+drop 23: ok 2ab186086d1af7aa
+half 24: 25:42 expected ',' or ')'
+drop 24: 28:1 expected identifier
+half 25: 26:53 expected ',' or ')'
+drop 25: 26:25 expected identifier
+half 26: 27:50 expected ',' or ']'
+drop 26: ok 4923895d0a68a233
+half 27: 28:60 expected ',' or ']'
+drop 27: 28:1 expected an expression
+half 28: 29:1 unexpected end of file, expected '}'
+drop 28: 30:35 expected ',' or ')'
+half 29: ok 91d9351a1cb4f32c
+drop 29: ok 58e0aa85b9cf4b96
+half 30: 31:43 expected ',' or ')'
+drop 30: 34:1 expected identifier
+half 31: 32:53 expected ',' or ')'
+drop 31: 32:25 expected identifier
+half 32: 33:53 expected ',' or ']'
+drop 32: ok e68b3619e87ac425
+half 33: 34:53 expected an expression
+drop 33: 34:1 expected an expression
+half 34: 35:1 unexpected end of file, expected '}'
+drop 34: 36:36 expected ',' or ')'
+half 35: ok aa47e57557fff007
+drop 35: ok 5325bcb9cb073a4e
+half 36: 37:41 expected ',' or ')'
+drop 36: 40:1 expected identifier
+half 37: 38:51 expected ',' or ')'
+drop 37: 38:25 expected identifier
+half 38: 39:49 expected an expression
+drop 38: ok e6da24490c00914a
+half 39: 40:47 expected ',' or ']'
+drop 39: 40:1 expected an expression
+half 40: 41:1 unexpected end of file, expected '}'
+drop 40: 42:34 expected ',' or ')'
+half 41: ok 2fd3f53a8fef2ddd
+drop 41: ok 9d86c0f02f3ca183
+half 42: 43:58 expected identifier
+drop 42: 45:1 expected identifier
+half 43: 44:54 expected ',' or ')'
+drop 43: 44:21 expected identifier
+half 44: 45:29 expected an expression
+drop 44: 45:1 expected an expression
+half 45: 46:1 unexpected end of file, expected '}'
+drop 45: 47:42 expected ',' or ')'
+half 46: ok b46e1bb838be20ce
+drop 46: ok 62b81daa95c6aace
+half 47: 48:57 unterminated string
+drop 47: 51:1 expected identifier
+half 48: 49:52 expected ',' or ')'
+drop 48: 49:25 expected identifier
+half 49: 50:58 expected ',' or ']'
+drop 49: ok f060a7944acfde8c
+half 50: 51:57 expected ',' or ')'
+drop 50: 51:1 expected an expression
+half 51: 52:1 unexpected end of file, expected '}'
+drop 51: 53:35 expected ',' or ')'
+half 52: ok 678826d6ac8804ff
+drop 52: ok 640f165f2f5071e9
+half 53: 54:46 expected ',' or ')'
+drop 53: 55:1 expected identifier
+half 54: 55:47 expected an expression
+drop 54: ok b43b9660878a4605
+half 55: 56:1 unexpected end of file, expected '}'
+drop 55: 57:33 expected ',' or ')'
+half 56: ok 50f8945f17125de5
+drop 56: ok 89025dc05b434c6
+half 57: 58:42 expected ',' or ')'
+drop 57: 61:1 expected identifier
+half 58: 59:54 expected ',' or ')'
+drop 58: 59:25 expected identifier
+half 59: 60:51 expected an expression
+drop 59: ok c5f6876b9f726b75
+half 60: 61:50 expected ',' or ')'
+drop 60: 61:1 expected an expression
+half 61: 62:1 unexpected end of file, expected '}'
+drop 61: 62:1 unexpected end of file, expected '}'
+half 62: ok 1a4cb3bc1c452f71
+drop 62: ok 1a4cb3bc1c452f71

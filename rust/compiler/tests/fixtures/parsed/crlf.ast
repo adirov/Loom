@@ -1,0 +1,17 @@
+span 27 39
+imports 
+constants "a" "b"
+title ""
+state "a" (lit int 1) 1:5@4
+state "b" (lit str "x\u{d}\u{a}y") 2:5@15
+root (view "Text" 4:1@27 [(arg - (interp [(id "a" 4:9@35)]))] - - [])
+half 0: 1:6 expected '='
+drop 0: ok 99fb1cf35beb6399
+half 1: 2:6 expected '='
+drop 1: 3:7 unexpected character '\'
+half 2: 2:9 unterminated string
+drop 2: 3:7 unexpected character '\'
+half 3: 4:6 unterminated string
+drop 3: ok 6f8603dfa8403200
+half 4: ok 5ebac596d98b75f7
+drop 4: ok 5ebac596d98b75f7

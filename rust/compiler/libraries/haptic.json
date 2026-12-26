@@ -1,0 +1,27 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "haptic.tap",
+      "optional" : 2,
+      "parameters" : [
+        "kind",
+        "timing"
+      ],
+      "summary" : "Plays one tap: kind \"generic\" (the default), \"alignment\" (a snap into place) or \"levelChange\" (a step to a new level, the strongest). timing \"now\" (the default) or \"drawCompleted\", which waits for the window's next display pass so the tap lands with the frame that shows the change."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "haptic.pattern",
+      "optional" : 0,
+      "parameters" : [
+        "steps"
+      ],
+      "summary" : "Plays a short rhythm: each string is a tap of that kind, each number a pause in milliseconds before the next tap (taps are at least 20 ms apart). At most 8 taps within 1 s for untrusted and user documents (16 within 2 s for app documents); later steps are dropped. A new pattern replaces the one still playing, and a tap is skipped when the view is hidden by then."
+    }
+  ],
+  "name" : "haptic",
+  "summary" : "Force Touch trackpad feedback (NSHapticFeedbackManager), public, no grant. A tap is felt only while a finger rests on a Force Touch trackpad; elsewhere (a mouse, a Mac without one) it does nothing. Nothing plays while the view is hidden, occluded or minimised or the app is in the background. Untrusted and user documents (add-ons) feel it only as the result of a user action: within 2 s of a click, key or command the view handled, at most 4 calls per action and 8 taps a second; app documents have no action rule and 30 taps a second."
+}

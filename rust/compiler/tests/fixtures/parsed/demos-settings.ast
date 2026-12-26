@@ -1,0 +1,225 @@
+span 245 460
+span 295 368
+span 377 454
+span 509 748
+span 539 668
+span 548 610
+span 612 666
+span 677 688
+span 697 705
+span 807 1177
+span 837 966
+span 846 908
+span 910 964
+span 975 986
+span 995 1003
+span 1012 1041
+span 1050 1119
+span 1181 3569
+span 1198 3546
+span 1228 1845
+span 1273 1375
+span 1345 1373
+span 1388 1418
+span 1431 1525
+span 1502 1523
+span 1538 1568
+span 1581 1684
+span 1660 1682
+span 1697 1727
+span 1740 1835
+span 1813 1833
+span 1885 2046
+span 2065 3112
+span 2107 2616
+span 2188 2572
+span 2233 2412
+span 2437 2495
+span 2629 2638
+span 2651 2969
+span 2709 2795
+span 2718 2735
+span 2737 2745
+span 2747 2793
+span 2812 2854
+span 2871 2943
+span 2982 2991
+span 3004 3102
+span 3076 3100
+span 3121 3528
+span 3157 3247
+span 3260 3290
+span 3303 3392
+span 3405 3435
+span 3448 3518
+imports 
+constants 
+title "Settings"
+state "notifications" (lit true) 2:7@23
+state "sounds" (lit true) 3:7@50
+state "preview" (lit false) 4:7@70
+state "badge" (lit true) 5:7@92
+state "autoNight" (lit false) 6:7@111
+state "textSize" (lit int 13) 7:7@135
+state "theme" (lit str "System") 8:7@155
+state "themes" (list [(lit str "Day") (lit str "Night") (lit str "System")]) 9:7@178
+component "Group" "Group" [("header" -)] [(view "VStack" 12:5@245 [(arg "spacing" (lit int 6)) (arg "alignment" (case "leading"))] [(view "Text" 13:9@295 [(arg - (call "upper" 13:14@300 [(id "header" 13:20@306)]))] - - [(mod "font" 13:29@315 [(arg - (case "caption"))] -) (mod "color" 13:44@330 [(arg - (case "secondary"))] -) (mod "padding" 13:62@348 [(arg "leading" (lit int 14))] -)]) (view "VStack" 14:9@377 [(arg "spacing" (lit int 0))] [(content)] - [(mod "background" 14:40@408 [(arg - (case "card"))] -) (mod "cornerRadius" 14:58@426 [(arg - (lit int 10))] -) (mod "fillWidth" 14:75@443 [] -)])] - [])] []
+component "LinkRow" "LinkRow" [("icon" -) ("tint" -) ("title" -) ("value" (lit str ""))] [(view "HStack" 28:5@807 [(arg "spacing" (lit int 10))] [(view "ZStack" 29:9@837 [] [(view "Rect" 29:18@846 [] - - [(mod "frame" 29:25@853 [(arg "width" (lit int 26)) (arg "height" (lit int 26))] -) (mod "fill" 29:54@882 [(arg - (id "tint" 29:59@887))] -) (mod "cornerRadius" 29:65@893 [(arg - (lit int 6))] -)]) (view "Image" 29:82@910 [(arg - (id "icon" 29:88@916))] - - [(mod "frame" 29:94@922 [(arg "width" (lit int 16)) (arg "height" (lit int 16))] -) (mod "color" 29:123@951 [(arg - (case "white"))] -)])] - []) (view "Text" 30:9@975 [(arg - (id "title" 30:14@980))] - - []) (view "Spacer" 31:9@995 [] - - []) (view "Text" 32:9@1012 [(arg - (id "value" 32:14@1017))] - - [(mod "color" 32:21@1024 [(arg - (case "secondary"))] -)]) (view "Image" 33:9@1050 [(arg - (lit str "chevron.right"))] - - [(mod "frame" 33:32@1073 [(arg "width" (lit int 12)) (arg "height" (lit int 12))] -) (mod "color" 33:61@1102 [(arg - (case "secondary"))] -)])] - [(mod "padding" 34:7@1126 [(arg "h" (lit int 12)) (arg "v" (lit int 10))] -) (mod "onTap" 34:29@1148 [(arg - (action [(emit "open" [(id "title" 34:50@1169)])]))] -)])] []
+component "SwitchRow" "SwitchRow" [("icon" -) ("tint" -) ("title" -)] [(view "HStack" 19:5@509 [(arg "spacing" (lit int 10))] [(view "ZStack" 20:9@539 [] [(view "Rect" 20:18@548 [] - - [(mod "frame" 20:25@555 [(arg "width" (lit int 26)) (arg "height" (lit int 26))] -) (mod "fill" 20:54@584 [(arg - (id "tint" 20:59@589))] -) (mod "cornerRadius" 20:65@595 [(arg - (lit int 6))] -)]) (view "Image" 20:82@612 [(arg - (id "icon" 20:88@618))] - - [(mod "frame" 20:94@624 [(arg "width" (lit int 16)) (arg "height" (lit int 16))] -) (mod "color" 20:123@653 [(arg - (case "white"))] -)])] - []) (view "Text" 21:9@677 [(arg - (id "title" 21:14@682))] - - []) (view "Spacer" 22:9@697 [] - - []) (content)] - [(mod "padding" 24:7@728 [(arg "h" (lit int 12)) (arg "v" (lit int 8))] -)])] []
+root (view "ScrollView" 37:1@1181 [] [(view "VStack" 38:5@1198 [(arg "spacing" (lit int 22))] [(view "Group" 39:9@1228 [(arg "header" (lit str "Notifications"))] [(view "SwitchRow" 40:13@1273 [(arg "icon" (lit str "bell.fill")) (arg "tint" (case "red")) (arg "title" (lit str "Show Notifications"))] [(view "Toggle" 40:85@1345 [(arg "isOn" (bind "notifications" 40:98@1358))] - - [])] - []) (view "Divider" 41:13@1388 [] - - [(mod "padding" 41:23@1398 [(arg "leading" (lit int 48))] -)]) (view "SwitchRow" 42:13@1431 [(arg "icon" (lit str "speaker.wave.2.fill")) (arg "tint" (case "pink")) (arg "title" (lit str "Sounds"))] [(view "Toggle" 42:84@1502 [(arg "isOn" (bind "sounds" 42:97@1515))] - - [])] - []) (view "Divider" 43:13@1538 [] - - [(mod "padding" 43:23@1548 [(arg "leading" (lit int 48))] -)]) (view "SwitchRow" 44:13@1581 [(arg "icon" (lit str "text.bubble.fill")) (arg "tint" (case "orange")) (arg "title" (lit str "Message Preview"))] [(view "Toggle" 44:92@1660 [(arg "isOn" (bind "preview" 44:105@1673))] - - [])] - []) (view "Divider" 45:13@1697 [] - - [(mod "padding" 45:23@1707 [(arg "leading" (lit int 48))] -)]) (view "SwitchRow" 46:13@1740 [(arg "icon" (lit str "app.badge.fill")) (arg "tint" (case "blue")) (arg "title" (lit str "Badge Counter"))] [(view "Toggle" 46:86@1813 [(arg "isOn" (bind "badge" 46:99@1826))] - - [])] - [])] - []) (if (id "notifications" 48:12@1857) [(view "Text" 49:13@1885 [(arg - (? (id "sounds" 49:18@1890) (lit str "You will hear a sound for each new message.") (lit str "Notifications arrive silently.")))] - - [(mod "font" 49:109@1981 [(arg - (case "caption"))] -) (mod "color" 49:124@1996 [(arg - (case "secondary"))] -) (mod "padding" 49:142@2014 [(arg "h" (lit int 14))] -) (mod "transition" 49:157@2029 [(arg - (case "fade"))] -)])] -) (view "Group" 51:9@2065 [(arg "header" (lit str "Appearance"))] [(view "HStack" 52:13@2107 [(arg "spacing" (lit int 8))] [(for "t" - (id "themes" 53:26@2153) (id "t" 53:37@2164) [(view "VStack" 54:21@2188 [(arg "spacing" (lit int 6))] [(view "Rect" 55:25@2233 [] - - [(mod "frame" 55:32@2240 [(arg "height" (lit int 54))] -) (mod "fill" 55:50@2258 [(arg - (? (eq (id "t" 55:55@2263) (lit str "Night")) (lit str "#1c1c1e") (? (eq (id "t" 55:83@2291) (lit str "Day")) (lit str "#ffffff") (lit str "#8e8e93"))))] -) (mod "cornerRadius" 55:120@2328 [(arg - (lit int 8))] -) (mod "border" 55:136@2344 [(arg - (? (eq (id "theme" 55:143@2351) (id "t" 55:152@2360)) (case "accent") (case "separator"))) (arg "width" (? (eq (id "theme" 55:185@2393) (id "t" 55:194@2402)) (lit int 2) (lit int 1)))] -)]) (view "Text" 56:25@2437 [(arg - (id "t" 56:30@2442))] - - [(mod "font" 56:33@2445 [(arg - (case "callout"))] -) (mod "color" 56:48@2460 [(arg - (? (eq (id "theme" 56:54@2466) (id "t" 56:63@2475)) (case "accent") (case "text")))] -)])] - [(mod "fillWidth" 57:23@2518 [] -) (mod "onTap" 57:35@2530 [(arg - (action [(animate 3fc999999999999a [(assign "theme" (id "t" 57:72@2567) 57:64@2559)])]))] -)])] [] 53:17@2144)] - [(mod "padding" 59:15@2605 [(arg - (lit int 12))] -)]) (view "Divider" 60:13@2629 [] - - []) (view "VStack" 61:13@2651 [(arg "spacing" (lit int 8)) (arg "alignment" (case "leading"))] [(view "HStack" 62:17@2709 [] [(view "Text" 62:26@2718 [(arg - (lit str "Text Size"))] - - []) (view "Spacer" 62:45@2737 [] - - []) (view "Text" 62:55@2747 [(arg - (interp [(call "round" 62:63@2755 [(id "textSize" 62:69@2761)]) (lit str "pt")]))] - - [(mod "color" 62:84@2776 [(arg - (case "secondary"))] -)])] - []) (view "Slider" 63:17@2812 [(arg "value" (bind "textSize" 63:31@2826)) (arg "min" (lit int 10)) (arg "max" (lit int 22))] - - []) (view "Text" 64:17@2871 [(arg - (lit str "The quick brown fox jumps over the lazy dog"))] - - [(mod "font" 64:69@2923 [(arg "size" (id "textSize" 64:80@2934))] -)])] - [(mod "padding" 65:15@2958 [(arg - (lit int 12))] -)]) (view "Divider" 66:13@2982 [] - - []) (view "SwitchRow" 67:13@3004 [(arg "icon" (lit str "moon.fill")) (arg "tint" (case "indigo")) (arg "title" (lit str "Auto-Night Mode"))] [(view "Toggle" 67:85@3076 [(arg "isOn" (bind "autoNight" 67:98@3089))] - - [])] - [])] - []) (view "Group" 69:9@3121 [(arg "header" (lit str "Data"))] [(view "LinkRow" 70:13@3157 [(arg "icon" (lit str "internaldrive.fill")) (arg "tint" (case "green")) (arg "title" (lit str "Storage Usage")) (arg "value" (lit str "1.2 GB"))] - - []) (view "Divider" 71:13@3260 [] - - [(mod "padding" 71:23@3270 [(arg "leading" (lit int 48))] -)]) (view "LinkRow" 72:13@3303 [(arg "icon" (lit str "arrow.up.arrow.down")) (arg "tint" (case "teal")) (arg "title" (lit str "Network Usage")) (arg "value" (lit str "84 MB"))] - - []) (view "Divider" 73:13@3405 [] - - [(mod "padding" 73:23@3415 [(arg "leading" (lit int 48))] -)]) (view "LinkRow" 74:13@3448 [(arg "icon" (lit str "lock.fill")) (arg "tint" (case "gray")) (arg "title" (lit str "Privacy and Security"))] - - [])] - [])] - [(mod "padding" 76:7@3535 [(arg - (lit int 16))] -)])] - [(mod "background" 77:3@3549 [(arg - (case "surface"))] -)])
+half 0: 1:7 unterminated string
+drop 0: ok f9e44debab213f1f
+half 1: 2:14 expected '='
+drop 1: ok 5acc95d758ff3ff2
+half 2: 3:10 expected '='
+drop 2: ok ce5b7fe0c44ad4ff
+half 3: 4:11 expected '='
+drop 3: ok 350db477a42c2cd3
+half 4: 5:10 expected '='
+drop 4: ok 57af030d89723d12
+half 5: 6:12 expected '='
+drop 5: ok b83c4f43d5ab0be3
+half 6: 7:10 expected '='
+drop 6: ok 469d88e827bc5629
+half 7: 8:12 expected '='
+drop 7: ok 94e9f59483bcda21
+half 8: 9:17 unterminated string
+drop 8: ok af89e39fe24f52c1
+half 9: ok b4c21fa4ebd604d7
+drop 9: ok 702a550895b1ba79
+half 10: 11:13 expected '{'
+drop 10: 15:1 expected identifier
+half 11: 12:23 expected an expression
+drop 11: 15:1 expected identifier
+half 12: 13:41 expected ',' or ')'
+drop 12: ok 6439c94200105bc1
+half 13: 14:43 unexpected end of file, expected '}'
+drop 13: ok 3670c73fef3aca71
+half 14: 15:3 unexpected end of file, expected '}'
+drop 14: 26:44 expected ',' or ')'
+half 15: 16:1 unexpected end of file, expected '}'
+drop 15: 26:44 expected ',' or ')'
+half 16: ok 8452d34f60be5216
+drop 16: ok 2b9cdeffed25fec9
+half 17: 18:21 expected identifier
+drop 17: 24:1 expected identifier
+half 18: 19:13 expected ',' or ')'
+drop 18: 23:6 expected identifier
+half 19: 20:69 unexpected end of file, expected '}'
+drop 19: ok a3cd4e626fc6cf47
+half 20: 21:10 unexpected end of file, expected '}'
+drop 20: ok f6bdb22fdfcc8c9
+half 21: 22:9 unexpected end of file, expected '}'
+drop 21: ok ec010b1ec6d0682f
+half 22: 23:8 unexpected end of file, expected '}'
+drop 22: ok d47c6aa87397a7d8
+half 23: 24:14 unexpected end of file, expected '}'
+drop 23: 26:44 expected ',' or ')'
+half 24: 25:1 unexpected end of file, expected '}'
+drop 24: 26:44 expected ',' or ')'
+half 25: ok 99cd2d0ed402f777
+drop 25: ok 23bada34327a9148
+half 26: 27:26 expected ',' or ')'
+drop 26: 34:1 expected identifier
+half 27: 28:13 expected ',' or ')'
+drop 27: 33:6 expected identifier
+half 28: 29:69 unexpected end of file, expected '}'
+drop 28: ok 7f3c8f4aa9d25fd9
+half 29: 30:10 unexpected end of file, expected '}'
+drop 29: ok 4d35ae68a09ad239
+half 30: 31:9 unexpected end of file, expected '}'
+drop 30: ok b350b51d88103d8b
+half 31: 32:19 expected ',' or ')'
+drop 31: ok bd82fea7d6c988ad
+half 32: 33:39 expected ',' or ')'
+drop 32: ok a38cc0905545f27e
+half 33: 34:28 expected identifier
+drop 33: 77:1 unexpected end of file, expected '}'
+half 34: 35:1 unexpected end of file, expected '}'
+drop 34: 77:1 unexpected end of file, expected '}'
+half 35: ok d2c2a3d9b25620af
+drop 35: ok 3204c5eff3e7a23f
+half 36: ok 3130478998ec3b54
+drop 36: 76:1 expected identifier
+half 37: 38:13 expected ',' or ')'
+drop 37: 76:1 expected identifier
+half 38: 39:21 expected ',' or ')'
+drop 38: 76:1 expected identifier
+half 39: 40:58 expected ',' or ')'
+drop 39: ok bafd6b1fe45ddccc
+half 40: 41:22 unexpected end of file, expected '}'
+drop 40: ok b424e416c971ae09
+half 41: 42:54 expected ',' or ')'
+drop 41: ok 876cf4234e766b30
+half 42: 43:22 unexpected end of file, expected '}'
+drop 42: ok 2596fd90300cbbe9
+half 43: 44:58 expected ',' or ')'
+drop 43: ok 83f709d9f20ca422
+half 44: 45:22 unexpected end of file, expected '}'
+drop 44: ok 3ab4338b34cdd3cc
+half 45: 46:54 expected identifier
+drop 45: ok d423e1d34468489d
+half 46: 47:5 unexpected end of file, expected '}'
+drop 46: 77:1 unexpected end of file, expected '}'
+half 47: 48:14 expected '{'
+drop 47: 76:1 expected identifier
+half 48: 49:75 unterminated string
+drop 48: ok 1f614bb3a0f8a217
+half 49: 50:5 unexpected end of file, expected '}'
+drop 49: 75:6 expected identifier
+half 50: 51:19 expected ',' or ')'
+drop 50: 76:1 expected identifier
+half 51: 52:17 unexpected end of file, expected '}'
+drop 51: 76:1 expected identifier
+half 52: 53:20 expected identifier
+drop 52: 76:1 expected identifier
+half 53: 54:21 unexpected end of file, expected '}'
+drop 53: 76:1 expected identifier
+half 54: 55:96 unterminated string
+drop 54: ok 60515366dd02a7b2
+half 55: 56:42 expected ',' or ')'
+drop 55: ok 3a14aaf1e6ce7e57
+half 56: 57:39 unexpected end of file, expected '}'
+drop 56: 77:1 unexpected end of file, expected '}'
+half 57: 58:9 unexpected end of file, expected '}'
+drop 57: 77:1 unexpected end of file, expected '}'
+half 58: 59:13 unexpected end of file, expected '}'
+drop 58: 77:1 unexpected end of file, expected '}'
+half 59: 60:11 unexpected end of file, expected '}'
+drop 59: ok 4c9d4f0aa1d9d7d4
+half 60: 61:27 expected ',' or ')'
+drop 60: 76:1 expected identifier
+half 61: 62:52 expected an expression
+drop 61: ok f565e44a3a10ae06
+half 62: 63:30 expected an expression
+drop 62: ok 9d8df6c7caae259c
+half 63: 64:22 unterminated string
+drop 63: ok ea701ca15ce9fd
+half 64: 65:13 unexpected end of file, expected '}'
+drop 64: 77:1 unexpected end of file, expected '}'
+half 65: 66:11 unexpected end of file, expected '}'
+drop 65: ok 3a8f04d6726ba219
+half 66: 67:56 expected an expression
+drop 66: ok 57cb18e777dc3ce9
+half 67: 68:5 unexpected end of file, expected '}'
+drop 67: 77:1 unexpected end of file, expected '}'
+half 68: 69:16 expected ',' or ')'
+drop 68: 76:1 expected identifier
+half 69: 70:52 expected ',' or ')'
+drop 69: ok fb4c359eee2cc41b
+half 70: 71:22 unexpected end of file, expected '}'
+drop 70: ok 659fa3ae0c040ee3
+half 71: 72:51 expected ',' or ')'
+drop 71: ok fa66ba701079be2c
+half 72: 73:22 unexpected end of file, expected '}'
+drop 72: ok 49bfee4f0ae3332c
+half 73: 74:42 expected ',' or ')'
+drop 73: ok bafcc67682d85b7f
+half 74: 75:5 unexpected end of file, expected '}'
+drop 74: 77:1 unexpected end of file, expected '}'
+half 75: 76:9 unexpected end of file, expected '}'
+drop 75: 77:1 unexpected end of file, expected '}'
+half 76: ok fc6994457e612b1f
+drop 76: 77:1 unexpected end of file, expected '}'
+half 77: ok 1387a367643fdf19
+drop 77: ok 1387a367643fdf19

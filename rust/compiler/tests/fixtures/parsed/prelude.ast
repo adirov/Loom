@@ -1,0 +1,148 @@
+span 255 1005
+span 296 952
+span 329 384
+span 397 580
+span 626 794
+span 1037 1369
+span 1078 1218
+span 1243 1310
+span 1448 1986
+span 1489 1687
+span 1735 1776
+span 1806 1839
+span 2036 2183
+span 2221 2355
+imports 
+constants "easeInCirc" "easeOutCirc" "easeOutCubic" "footerHeight" "headerHeight" "panelRadius"
+title ""
+state "easeOutCirc" (call "cubicBezier" 1:19@18 [(lit int 0) (lit double 3fe1a9fbe76c8b44) (lit double 3fdcac083126e979) (lit int 1)]) 1:5@4
+state "easeInCirc" (call "cubicBezier" 2:18@67 [(lit double 3fe1a9fbe76c8b44) (lit int 0) (lit int 1) (lit double 3fdcac083126e979)]) 2:5@54
+state "easeOutCubic" (call "cubicBezier" 3:20@118 [(lit double 3fd54fdf3b645a1d) (lit int 1) (lit double 3fe55810624dd2f2) (lit int 1)]) 3:5@103
+state "panelRadius" (lit int 8) 4:5@154
+state "headerHeight" (lit int 33) 5:5@174
+state "footerHeight" (lit int 36) 6:5@196
+component "FooterBar" "FooterBar" [] [(view "ZStack" 26:5@1037 [(arg "alignment" (case "topLeading"))] [(view "Rect" 27:9@1078 [] - - [(mod "fill" 27:16@1085 [(arg - (case "emojiPanCategories"))] -) (mod "fillWidth" 27:42@1111 [] -) (mod "fillHeight" 27:54@1123 [] -) (mod "cornerRadius" 28:14@1149 [(arg "bottomLeading" (id "panelRadius" 28:42@1177)) (arg "bottomTrailing" (id "panelRadius" 28:71@1206))] -)]) (content) (view "Rect" 30:9@1243 [] - - [(mod "fill" 30:16@1250 [(arg - (case "shadowFg"))] -) (mod "frame" 30:32@1266 [(arg "height" (lit int 1))] -) (mod "fillWidth" 30:49@1283 [] -) (mod "margin" 30:61@1295 [(arg "top" (neg (lit int 1)))] -)])] - [(mod "frame" 31:7@1317 [(arg "height" (id "footerHeight" 31:21@1331))] -) (mod "fillWidth" 31:35@1345 [] -) (mod "id" 31:47@1357 [(arg - (lit str "footer"))] -)])] []
+component "FooterIcon" "FooterIcon" [("id" -) ("icon" -) ("iconActive" -) ("media" -) ("active" -) ("cellWidth" -)] [(view "ZStack" 35:5@1448 [] [(if (id "active" 36:12@1468) [(view "Rect" 37:13@1489 [] - - [(mod "fill" 37:20@1496 [(arg - (case "windowBgRipple"))] -) (mod "frame" 37:42@1518 [(arg "width" (lit int 28)) (arg "height" (lit int 28))] -) (mod "cornerRadius" 37:71@1547 [(arg - (id "panelRadius" 37:84@1560))] -) (mod "matchedGeometry" 38:18@1590 [(arg - (lit str "footerSelection"))] -) (mod "animation" 39:18@1642 [(arg "duration" (lit double 3fd999999999999a)) (arg "curve" (id "easeOutCubic" 39:50@1674))] -)])] -) (if (ne (id "media" 41:12@1709) (lit str "")) [(view "Media" 42:13@1735 [(arg - (id "media" 42:19@1741))] - - [(mod "frame" 42:26@1748 [(arg "width" (lit int 28)) (arg "height" (lit int 28))] -)])] [(view "Image" 44:13@1806 [(arg - (? (id "active" 44:19@1812) (id "iconActive" 44:28@1821) (id "icon" 44:41@1834)))] - - [])])] - [(mod "frame" 46:7@1856 [(arg "width" (id "cellWidth" 46:20@1869)) (arg "height" (id "footerHeight" 46:39@1888))] -) (mod "id" 46:53@1902 [(arg - (add (lit str "footer.") (id "id" 46:68@1917)))] -) (mod "pressOpacity" 47:10@1930 [(arg - (lit int 1))] -) (mod "onTap" 48:10@1955 [(arg - (action [(emit "footerTap" [(id "id" 48:36@1981)])]))] -)])] []
+component "Notice" "Notice" [("text" -) ("top" -)] [(view "Text" 57:5@2221 [(arg - (id "text" 57:10@2226))] - - [(mod "font" 57:16@2232 [(arg "size" (lit int 13))] -) (mod "color" 57:31@2247 [(arg - (case "windowSubTextFg"))] -) (mod "textAlign" 57:55@2271 [(arg - (case "center"))] -) (mod "lineLimit" 57:74@2290 [(arg - (lit int 3))] -) (mod "fillWidth" 58:10@2312 [] -) (mod "padding" 58:22@2324 [(arg "h" (lit int 11))] -) (mod "margin" 58:37@2339 [(arg "top" (id "top" 58:49@2351))] -)])] []
+component "SearchBand" "SearchBand" [("placeholder" -)] [(view "ZStack" 9:5@255 [(arg "alignment" (case "topLeading"))] [(view "HStack" 10:9@296 [(arg "spacing" (lit int 0))] [(view "Image" 11:13@329 [(arg - (lit str "icon.emoji.search"))] - - [(mod "frame" 11:40@356 [(arg "width" (lit int 33)) (arg "height" (lit int 33))] -)]) (view "SearchField" 12:13@397 [(arg - (id "placeholder" 12:25@409)) (arg "text" (bind "query" 12:44@428))] - - [(mod "id" 12:52@436 [(arg - (lit str "search"))] -) (mod "frame" 12:65@449 [(arg "height" (lit int 33))] -) (mod "fillWidth" 12:83@467 [] -) (mod "background" 13:18@496 [(arg - (lit str "#00000000"))] -) (mod "onChange" 14:18@537 [(arg - (action [(emit "queryChanged" [(id "newValue" 14:50@569)])]))] -)]) (if (ne (id "query" 15:16@596) (lit str "")) [(view "Image" 16:17@626 [(arg - (lit str "icon.emoji.searchCancel"))] - - [(mod "frame" 16:50@659 [(arg "width" (lit int 33)) (arg "height" (lit int 33))] -) (mod "id" 16:79@688 [(arg - (lit str "searchCancel"))] -) (mod "pressOpacity" 17:22@728 [(arg - (lit int 1))] -) (mod "onTap" 18:22@765 [(arg - (action [(emit "clearSearch" [])]))] -)])] -)] - [(mod "frame" 20:11@819 [(arg "height" (lit int 33))] -) (mod "fillWidth" 20:29@837 [] -) (mod "background" 20:41@849 [(arg - (case "windowBgOver"))] -) (mod "cornerRadius" 20:67@875 [(arg - (lit int 17))] -) (mod "clip" 20:84@892 [] -) (mod "margin" 21:14@912 [(arg "leading" (lit int 9)) (arg "top" (lit int 11)) (arg "trailing" (lit int 9))] -)])] - [(mod "frame" 22:7@959 [(arg "height" (lit int 49))] -) (mod "fillWidth" 22:25@977 [] -) (mod "id" 22:37@989 [(arg - (lit str "searchBand"))] -)])] []
+component "SectionTitle" "SectionTitle" [("title" -) ("maxWidth" -)] [(view "Text" 52:5@2036 [(arg - (id "title" 52:10@2041))] - - [(mod "font" 52:17@2048 [(arg "size" (lit int 13)) (arg "weight" (case "semibold"))] -) (mod "color" 52:51@2082 [(arg - (case "emojiPanHeaderFg"))] -) (mod "lineLimit" 52:76@2107 [(arg - (lit int 1))] -) (mod "frame" 53:10@2129 [(arg "maxWidth" (id "maxWidth" 53:26@2145))] -) (mod "margin" 53:36@2155 [(arg "leading" (lit int 15)) (arg "top" (lit int 10))] -)])] []
+half 0: ok f171117f8b5b2f27
+drop 0: ok 8cbe6d9730fbaa92
+half 1: ok 4ceb0c54ab703378
+drop 1: ok e51708725be09ce0
+half 2: ok 7220498d14fa74f8
+drop 2: ok 1eb25f14b9e84d51
+half 3: 4:10 expected '='
+drop 3: ok 6f5d9e6ab105652c
+half 4: 5:11 expected '='
+drop 4: ok 9751bbbd7582c7c6
+half 5: 6:11 expected '='
+drop 5: ok 1f28cfe5eb52053f
+half 6: ok 23c92ba81cd4494a
+drop 6: ok 68d574163f9396a6
+half 7: 8:18 expected '{'
+drop 7: 22:1 expected identifier
+half 8: 9:19 expected ',' or ')'
+drop 8: 21:6 expected identifier
+half 9: 10:15 unexpected end of file, expected '}'
+drop 9: 21:6 expected identifier
+half 10: 11:19 unterminated string
+drop 10: ok a103b34b035b5073
+half 11: 12:47 expected ',' or ')'
+drop 11: ok b52e882ca3bf114f
+half 12: 13:21 unexpected end of file, expected '}'
+drop 12: ok 51dd13aa6d576236
+half 13: 14:31 expected an assignment
+drop 13: ok c5b1f487b428393
+half 14: 15:15 expected an expression
+drop 14: 21:6 expected identifier
+half 15: 16:49 unexpected end of file, expected '}'
+drop 15: 16:21 expected identifier
+half 16: 17:19 unexpected end of file, expected '}'
+drop 16: ok 382812c020e84058
+half 17: 18:26 unexpected end of file, expected '}'
+drop 17: ok 3ee7d85365eafe97
+half 18: 19:7 unexpected end of file, expected '}'
+drop 18: 19:10 expected identifier
+half 19: 20:45 unexpected end of file, expected '}'
+drop 19: 20:13 expected identifier
+half 20: 21:27 expected ',' or ')'
+drop 20: ok 4bb58ee5c5b3daa2
+half 21: 22:27 unexpected end of file, expected '}'
+drop 21: 59:1 unexpected end of file, expected '}'
+half 22: 23:1 unexpected end of file, expected '}'
+drop 22: 59:1 unexpected end of file, expected '}'
+half 23: ok 8a0272e522808e1c
+drop 23: ok 2fee6ce01dff52a7
+half 24: 25:12 expected '{'
+drop 24: 31:1 expected identifier
+half 25: 26:19 expected ',' or ')'
+drop 25: 30:6 expected identifier
+half 26: 27:33 expected ',' or ')'
+drop 26: 27:13 expected identifier
+half 27: 28:42 expected an expression
+drop 27: ok a3774b106ed84b35
+half 28: 29:8 unexpected end of file, expected '}'
+drop 28: ok 5b29d7387731e25a
+half 29: 30:38 expected an expression
+drop 29: ok 14b6c3c2ecad341d
+half 30: 31:30 expected ',' or ')'
+drop 30: 59:1 unexpected end of file, expected '}'
+half 31: 32:1 unexpected end of file, expected '}'
+drop 31: 59:1 unexpected end of file, expected '}'
+half 32: ok 9461d1ced462fdf8
+drop 32: ok 528e1aa24e8f4a8e
+half 33: 34:36 duplicate parameter icon
+drop 33: 48:1 expected identifier
+half 34: 35:7 unexpected end of file, expected '}'
+drop 34: 45:6 expected identifier
+half 35: 36:10 unexpected end of file, expected '}'
+drop 35: 45:6 expected identifier
+half 36: 37:48 expected an expression
+drop 36: 37:17 expected identifier
+half 37: 38:26 unexpected end of file, expected '}'
+drop 37: ok 840ec4a55c052af4
+half 38: 39:32 expected ',' or ')'
+drop 38: ok 52e4fbf86ebe96d4
+half 39: 40:5 unexpected end of file, expected '}'
+drop 39: 45:6 expected identifier
+half 40: 41:13 expected '{'
+drop 40: 45:6 expected identifier
+half 41: 42:27 unexpected end of file, expected '}'
+drop 41: ok 6db733789a6f2313
+half 42: 43:9 unexpected end of file, expected '}'
+drop 42: ok 86fddcba8258c199
+half 43: 44:23 expected ',' or ')'
+drop 43: ok c2dd0458bd0460e0
+half 44: 45:5 unexpected end of file, expected '}'
+drop 44: 45:6 expected identifier
+half 45: 46:36 expected ',' or ')'
+drop 45: 46:9 expected identifier
+half 46: 47:13 unexpected end of file, expected '}'
+drop 46: ok c8890a54fbfc0cf3
+half 47: 48:21 expected an assignment
+drop 47: ok b599d1e81c4313d2
+half 48: 49:1 unexpected end of file, expected '}'
+drop 48: 59:1 unexpected end of file, expected '}'
+half 49: ok 4c44e617bfd3cfdb
+drop 49: ok 4c3a09fe9b62d589
+half 50: 51:21 expected '{'
+drop 50: 53:1 expected identifier
+half 51: 52:44 expected ',' or ')'
+drop 51: 52:9 expected identifier
+half 52: 53:32 expected ',' or ')'
+drop 52: ok 69b29d45b7d7e85
+half 53: 54:1 unexpected end of file, expected '}'
+drop 53: 59:1 unexpected end of file, expected '}'
+half 54: ok 56d1db0f5209b40
+drop 54: ok e8563919372bbca7
+half 55: 56:15 expected '{'
+drop 55: 58:1 expected identifier
+half 56: 57:43 expected ',' or ')'
+drop 56: 57:9 expected identifier
+half 57: 58:27 unexpected end of file, expected '}'
+drop 57: ok aa102518ef72fee8
+half 58: 59:1 unexpected end of file, expected '}'
+drop 58: 59:1 unexpected end of file, expected '}'
+half 59: ok d29f48a33bd736f6
+drop 59: ok d29f48a33bd736f6

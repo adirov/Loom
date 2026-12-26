@@ -1,0 +1,7 @@
+title "Format 5"
+state name = ""
+state count = 0
+on add(by) { count += by }
+Text("\(name) \(count)")
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onTap { emit("hello", name, count) }

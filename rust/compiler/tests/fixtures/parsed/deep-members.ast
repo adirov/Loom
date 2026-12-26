@@ -1,0 +1,19 @@
+error 8:1 too many member operations in one expression
+half 0: 1:34 expected identifier
+drop 0: 7:1 too many member operations in one expression
+half 1: 2:64 expected identifier
+drop 1: 7:1 too many member operations in one expression
+half 2: ok 504269e5a26f0abc
+drop 2: 7:1 too many member operations in one expression
+half 3: 4:68 expected identifier
+drop 3: 7:1 too many member operations in one expression
+half 4: 5:124 expected identifier
+drop 4: 7:1 too many member operations in one expression
+half 5: ok 2eaf95e8897f4215
+drop 5: 7:1 too many member operations in one expression
+half 6: 7:132 expected identifier
+drop 6: 7:266 too many member operations in one expression
+half 7: 8:1 too many member operations in one expression
+drop 7: 8:1 too many member operations in one expression
+half 8: 8:1 too many member operations in one expression
+drop 8: 8:1 too many member operations in one expression

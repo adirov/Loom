@@ -1,0 +1,19 @@
+error 6:900 nesting deeper than 128 levels
+half 0: 1:146 unexpected end of file in action
+drop 0: 5:900 nesting deeper than 128 levels
+half 1: 2:281 expected an assignment
+drop 1: 5:900 nesting deeper than 128 levels
+half 2: 3:294 unexpected end of file in action
+drop 2: 5:900 nesting deeper than 128 levels
+half 3: 4:299 expected '{'
+drop 3: 5:900 nesting deeper than 128 levels
+half 4: 5:551 expected '{'
+drop 4: 5:900 nesting deeper than 128 levels
+half 5: 6:583 expected an assignment
+drop 5: 6:900 nesting deeper than 128 levels
+half 6: 6:900 nesting deeper than 128 levels
+drop 6: 6:900 nesting deeper than 128 levels
+half 7: 6:900 nesting deeper than 128 levels
+drop 7: 6:900 nesting deeper than 128 levels
+half 8: 6:900 nesting deeper than 128 levels
+drop 8: 6:900 nesting deeper than 128 levels

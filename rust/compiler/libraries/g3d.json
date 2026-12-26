@@ -1,0 +1,631 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.height",
+      "optional" : 1,
+      "parameters" : [
+        "x",
+        "z",
+        "id"
+      ],
+      "summary" : "Reads the visible surface height at world x and z. Omit id to use the first terrain. Returns nil outside the grid."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.normal",
+      "optional" : 1,
+      "parameters" : [
+        "x",
+        "z",
+        "id"
+      ],
+      "summary" : "Reads the world-space unit face normal at the terrain surface or nil outside the grid. Omit id to use the first terrain."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.sculpt",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "x",
+        "z",
+        "radius",
+        "amount"
+      ],
+      "summary" : "Raises or lowers terrain with a smooth radial falloff, updates affected chunks and wakes bodies. Changing the terrain arguments resets edits."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.position",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: the node's world position [x, y, z] at this frame (moving nodes included), or nil: let p = g3d.position(\"hero\")."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.hit",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "tag",
+        "margin"
+      ],
+      "summary" : "In an action: the id of the first node with .tag(tag) whose world box overlaps the box of node id (both shrunk by margin world units in x and z), or nil: if g3d.hit(\"hero\", \"car\", 0.1) != nil { dead = true }."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.pick",
+      "optional" : 1,
+      "parameters" : [
+        "x",
+        "y",
+        "point"
+      ],
+      "summary" : "Returns the nearest node id under a scene point, or nil. Pass true for a record containing id and world x, y, z. Terrain hits follow the triangles and step walls."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.velocity",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: the linear velocity [vx, vy, vz] of the node's .body3d in world units per second, or nil."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.pointQuery",
+      "optional" : 0,
+      "parameters" : [
+        "x",
+        "y",
+        "z"
+      ],
+      "summary" : "Returns a named physics body containing the world point, or nil."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.regionQuery",
+      "optional" : 0,
+      "parameters" : [
+        "x1",
+        "y1",
+        "z1",
+        "x2",
+        "y2",
+        "z2"
+      ],
+      "summary" : "Returns up to 64 named physics bodies overlapping the axis-aligned world box."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.raycast",
+      "optional" : 1,
+      "parameters" : [
+        "x1",
+        "y1",
+        "z1",
+        "x2",
+        "y2",
+        "z2",
+        "layers"
+      ],
+      "summary" : "In an action: the first .body3d shape hit by the segment from (x1, y1, z1) to (x2, y2, z2) as [\"id\": id, \"x\": x, \"y\": y, \"z\": z, \"nx\": nx, \"ny\": ny, \"nz\": nz], or nil. layers (a list of Scene3D(layers:) names or a category bitmask) limits the hits to bodies in those layers."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.shapeCast",
+      "optional" : 1,
+      "parameters" : [
+        "radius",
+        "x1",
+        "y1",
+        "z1",
+        "x2",
+        "y2",
+        "z2",
+        "layers"
+      ],
+      "summary" : "In an action: sweeps a sphere of radius world units from (x1, y1, z1) to (x2, y2, z2) and returns the first rigid body as [\"id\":, \"x\":, \"y\":, \"z\":, \"nx\":, \"ny\":, \"nz\":, \"fraction\":] (the sphere centre at contact), or nil. layers (a list of Scene3D(layers:) names or a category bitmask) limits the hits to bodies in those layers."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.push",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "dx",
+        "dy",
+        "dz"
+      ],
+      "summary" : "Adds (dx, dy, dz) world units per second to the body's velocity and wakes it: g3d.push(\"ball\", 0, 6, 0)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.impulse",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "x",
+        "y",
+        "z"
+      ],
+      "summary" : "Applies a linear impulse (kg·units/s) at the body's centre of mass, so heavier bodies move less."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.setVelocity",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "vx",
+        "vy",
+        "vz"
+      ],
+      "summary" : "Sets the body's linear velocity in world units per second."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.spin",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "x",
+        "y",
+        "z"
+      ],
+      "summary" : "Adds angular velocity in degrees per second about the world axes."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.place",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "x",
+        "y",
+        "z"
+      ],
+      "summary" : "Moves the body to (x, y, z), keeping its rotation, with no velocity."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.gravity",
+      "optional" : 0,
+      "parameters" : [
+        "x",
+        "y",
+        "z"
+      ],
+      "summary" : "Sets the scene's gravity in world units per second squared and wakes every body."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.drive",
+      "optional" : 2,
+      "parameters" : [
+        "id",
+        "throttle",
+        "steer",
+        "brake"
+      ],
+      "summary" : "Drives a .body3d(.vehicle): throttle -1…1 (reverse to full), steer -1…1 (left to right of the steer: angle), brake 0…1; it holds until the next drive."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.vehicle",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: [\"speed\": forward speed, \"wheels\": n, \"contacts\": wheels on the ground, \"steer\": degrees] for a vehicle, or nil."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.walk",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "vx",
+        "vz"
+      ],
+      "summary" : "Sets the horizontal walking velocity of a .body3d(.character) in units per second; it keeps walking until the next walk: g3d.walk(\"hero\", 3, 0)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.jump",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "speed"
+      ],
+      "summary" : "Makes a grounded .body3d(.character) jump with its jump: speed (or speed) in units per second; ignored in the air."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.grounded",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: whether the character stands on walkable ground, or nil for a node that is not a character."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.keys",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: the names of the keys held down now, sorted (\"left\", \"right\", \"up\", \"down\", \"space\", letters), for polling input in on fixedTick. A click in the scene focuses it for keys."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.body",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: the body's state on the current physics step as [\"position\":, \"center\":, \"rotation\": [x, y, z, w], \"velocity\":, \"spin\": rad/s, \"forward\": -z, \"up\": +y, \"right\": +x, \"mass\":, \"awake\":] (vectors are [x, y, z] lists in world space), or nil."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.contacts",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: the shapes touching the body now (contact stay), up to 16, as [\"id\":, \"normal\": [x, y, z] pointing into the body, \"point\":, \"impulse\":]."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.overlap",
+      "optional" : 1,
+      "parameters" : [
+        "center",
+        "radius",
+        "layers"
+      ],
+      "summary" : "In an action: ids of bodies within radius of the [x, y, z] centre (up to 64, sorted); layers limits them."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.tickBudget",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: [\"budgetMs\":, \"lastMs\":, \"maxMs\":, \"frozen\":, \"diagnostic\":] for the document's on fixedTick; it freezes after repeated overruns."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.setCamera",
+      "optional" : 4,
+      "parameters" : [
+        "eye",
+        "target",
+        "up",
+        "fov"
+      ],
+      "summary" : "Places the camera at eye [x, y, z] looking at target with the up vector (roll) and fov in degrees, overriding Scene3D(camera:) until g3d.setCamera() with no arguments. Call it from on tick for smooth motion; camera behaviours (chase, orbit) are written in Loom, see loom:chase."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.force",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "force",
+        "at"
+      ],
+      "summary" : "Applies a world-space force [x, y, z] in newtons for the current physics step, at the body's centre of mass or at the world point at:. Call it from on fixedTick."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.torque",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "torque"
+      ],
+      "summary" : "Applies a world-space torque [x, y, z] in newton-metres for the current physics step."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.applyImpulse",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "impulse",
+        "at"
+      ],
+      "summary" : "Applies a world-space linear impulse [x, y, z] at the centre of mass or the world point at:."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.angularImpulse",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "impulse"
+      ],
+      "summary" : "Applies a world-space angular impulse [x, y, z]."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.setSpin",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "spin"
+      ],
+      "summary" : "Sets the body's angular velocity [x, y, z] in radians per second."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.orient",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "rotation"
+      ],
+      "summary" : "Sets the body's rotation to the quaternion [x, y, z, w], keeping its position."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.motor",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "speed"
+      ],
+      "summary" : "Sets the motor speed of the body's .joint3d hinges (degrees per second) and sliders (units per second)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.wake",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Wakes every body."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.reset",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Puts every body back where the document places it, with no velocity."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.cameraShake",
+      "optional" : 1,
+      "parameters" : [
+        "amount"
+      ],
+      "summary" : "Adds trauma 0…1 (default 0.5) to the follow camera's shake (amplitude shake: world units, decaying at shakeDecay per second)."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.navPath",
+      "optional" : 0,
+      "parameters" : [
+        "x1",
+        "y1",
+        "z1",
+        "x2",
+        "y2",
+        "z2"
+      ],
+      "summary" : "In an action: the shortest path over the scene's navmesh (the top faces of nodes with .navmesh()) as a list of [x, y, z] corners, from and to the nearest points on the mesh, or nil when they aren't connected."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.navNearest",
+      "optional" : 0,
+      "parameters" : [
+        "x",
+        "y",
+        "z"
+      ],
+      "summary" : "In an action: the nearest point [x, y, z] on the scene's navmesh, or nil without one."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.navigate",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "x",
+        "y",
+        "z",
+        "speed"
+      ],
+      "summary" : "Walks a .body3d(.character) along the navmesh path to the point at speed units per second (default 3), steering with g3d.walk on every physics step; on arrive3d(id) runs when it gets there. g3d.walk cancels it."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.path",
+      "optional" : 1,
+      "parameters" : [
+        "grid",
+        "from",
+        "to",
+        "radius"
+      ],
+      "summary" : "In an action: a walking route over the NavGrid with that .id from [x, z] to [x, z] for an agent of radius world units (default 0, at most 4 cells), as smoothed [x, z] waypoints starting at from. It keeps radius away from blocked: shapes; when the target is blocked or cut off it ends at the nearest point it can reach. nil when nothing near from is free or the scene's path budget is spent."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.reachable",
+      "optional" : 1,
+      "parameters" : [
+        "grid",
+        "from",
+        "to",
+        "radius"
+      ],
+      "summary" : "In an action: whether an agent of radius can walk on the NavGrid from [x, z] to a free [x, z]; nil when the grid is missing or the scene's path budget is spent."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.nearestFree",
+      "optional" : 1,
+      "parameters" : [
+        "grid",
+        "point",
+        "radius"
+      ],
+      "summary" : "In an action: the point [x, z] itself when an agent of radius fits there on the NavGrid, otherwise the centre of the nearest cell where it fits, or nil."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.time",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: the scene clock in seconds, rounded to 0.1 ms. It advances only while the scene runs, so it stops while the scene is paused, over its frame budget or hidden; it is not wall time."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.fixedTime",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: the fixed-step physics time in seconds (scaled by timeScale, stopped while paused)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.play",
+      "optional" : 3,
+      "parameters" : [
+        "id",
+        "clip",
+        "loop",
+        "blend",
+        "speed"
+      ],
+      "summary" : "Starts playing an animation clip on a Model node, optionally looping, cross-fading over blend seconds, and setting speed."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.stop",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "Stops skeletal animation playback on a Model node."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.setSpeed",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "speed"
+      ],
+      "summary" : "Sets playback speed multiplier on a Model node."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "g3d.setTime",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "seconds"
+      ],
+      "summary" : "Seeks the active animation clip on a Model node to a time in seconds."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.jointPosition",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "joint"
+      ],
+      "summary" : "In an action: returns the world position [x, y, z] of a joint on a Model node, or nil."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.clips",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: returns the animation clip names available on a Model node."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "g3d.joints",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: returns the joint names of a Model node's skeleton."
+    }
+  ],
+  "name" : "g3d",
+  "summary" : "Queries and physics actions for a Metal Scene3D(camera:) (Loom3D), public. Ids are the nodes' .id(...) values, positions are in world units. They read the scene of the view whose handler runs and return nil when the host doesn't link Loom3D or nothing matches."
+}

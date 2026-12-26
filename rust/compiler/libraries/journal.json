@@ -1,0 +1,16 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "journal.print",
+      "optional" : 0,
+      "parameters" : [
+        "value"
+      ],
+      "summary" : "Appends the value's text to this scope's journal."
+    }
+  ],
+  "name" : "journal",
+  "summary" : "A bounded journal for one document group."
+}

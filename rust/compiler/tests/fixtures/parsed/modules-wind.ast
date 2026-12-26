@@ -1,0 +1,46 @@
+imports 
+import "loom:vec3" "v" 1:8@7
+constants 
+binding "weight" "m" - (call "min" 12:13@783 [(call "min" 12:17@787 [(call "min" 12:21@791 [(sub (index (id "p" 12:25@795) (lit int 0)) (index (field (id "w" 12:32@802) "lo" 12:34@804) (lit int 0))) (sub (index (field (id "w" 12:41@811) "hi" 12:43@813) (lit int 0)) (index (id "p" 12:51@821) (lit int 0)))]) (call "min" 12:58@828 [(sub (index (id "p" 12:62@832) (lit int 1)) (index (field (id "w" 12:69@839) "lo" 12:71@841) (lit int 1))) (sub (index (field (id "w" 12:78@848) "hi" 12:80@850) (lit int 1)) (index (id "p" 12:88@858) (lit int 1)))])]) (call "min" 12:96@866 [(sub (index (id "p" 12:100@870) (lit int 2)) (index (field (id "w" 12:107@877) "lo" 12:109@879) (lit int 2))) (sub (index (field (id "w" 12:116@886) "hi" 12:118@888) (lit int 2)) (index (id "p" 12:126@896) (lit int 2)))])]) 12:9@779
+title ""
+func "field" ["direction" "strength" "gust" "turbulence"] (rec [("base" (call "v.scale" 3:62@88 [(call "v.norm" 3:70@96 [(id "direction" 3:77@103)]) (id "strength" 3:89@115)])) ("gust" (id "gust" 3:108@134)) ("period" (lit int 5)) ("turbulence" (id "turbulence" 3:141@167)) ("volumes" (list []))]) 3:6@32
+func "volume" ["lo" "hi" "velocity" "falloff"] (rec [("lo" (id "lo" 4:49@242)) ("hi" (id "hi" 4:59@252)) ("velocity" (id "velocity" 4:75@268)) ("falloff" (id "falloff" 4:96@289))]) 4:6@199
+func "withVolumes" ["f" "volumes"] (rec [("base" (field (id "f" 5:41@338) "base" 5:43@340)) ("gust" (field (id "f" 5:57@354) "gust" 5:59@356)) ("period" (field (id "f" 5:75@372) "period" 5:77@374)) ("turbulence" (field (id "f" 5:99@396) "turbulence" 5:101@398)) ("volumes" (id "volumes" 5:124@421))]) 5:6@303
+func "gustFactor" ["f" "t"] (call "max" 7:25@455 [(lit int 0) (add (lit int 1) (mul (field (id "f" 7:36@466) "gust" 7:38@468) (add (mul (lit double 3fe3333333333333) (call "sin" 7:52@482 [(add (div (mul (lit double 401921fb3fa6defc) (id "t" 7:67@497)) (field (id "f" 7:71@501) "period" 7:73@503)) (lit double 3fe6666666666666))])) (mul (lit double 3fd999999999999a) (call "sin" 7:95@525 [(add (div (mul (mul (lit double 401921fb3fa6defc) (id "t" 7:110@540)) (lit double 4002666666666666)) (field (id "f" 7:120@550) "period" 7:122@552)) (lit double 4000cccccccccccd))])))))]) 7:6@436
+func "turbulence" ["f" "p" "t"] (call "v.scale" 9:28@596 [(list [(call "sin" 9:37@605 [(add (add (mul (index (id "p" 9:41@609) (lit int 0)) (lit double 3fd7ae147ae147ae)) (mul (index (id "p" 9:55@623) (lit int 2)) (lit double 3fbc28f5c28f5c29))) (mul (id "t" 9:69@637) (lit double 3ff4cccccccccccd)))]) (mul (call "sin" 9:79@647 [(add (add (mul (index (id "p" 9:83@651) (lit int 1)) (lit double 3fda3d70a3d70a3d)) (mul (id "t" 9:97@665) (lit double 3ffb333333333333))) (lit double 3ffe666666666666))]) (lit double 3fe0000000000000)) (call "sin" 9:119@687 [(add (add (add (mul (index (id "p" 9:123@691) (lit int 2)) (lit double 3fd51eb851eb851f)) (mul (index (id "p" 9:137@705) (lit int 0)) (lit double 3fc0a3d70a3d70a4))) (mul (id "t" 9:151@719) (lit double 3ff199999999999a))) (lit double 400d99999999999a))])]) (field (id "f" 9:168@736) "turbulence" 9:170@738)]) 9:6@574
+func "weight" ["w" "p"] (? (le (id "m" 13:12@914) (lit int 0)) (lit int 0) (? (gt (field (id "w" 13:26@928) "falloff" 13:28@930) (lit int 0)) (call "min" 13:42@944 [(lit int 1) (div (id "m" 13:49@951) (field (id "w" 13:53@955) "falloff" 13:55@957))]) (lit int 1))) 11:6@756
+func "at" ["f" "p" "t"] (call "v.add" 16:20@993 [(call "v.add" 16:26@999 [(call "v.scale" 16:32@1005 [(field (id "f" 16:40@1013) "base" 16:42@1015) (call "gustFactor" 16:48@1021 [(id "f" 16:59@1032) (id "t" 16:62@1035)])]) (call "turbulence" 16:67@1040 [(id "f" 16:78@1051) (id "p" 16:81@1054) (id "t" 16:84@1057)])]) (call "reduce" 16:89@1062 [(field (id "f" 16:96@1069) "volumes" 16:98@1071) (list [(lit int 0) (lit int 0) (lit int 0)]) (lambda ["acc" "w"] (call "v.madd" 16:130@1103 [(id "acc" 16:137@1110) (field (id "w" 16:142@1115) "velocity" 16:144@1117) (call "weight" 16:154@1127 [(id "w" 16:161@1134) (id "p" 16:164@1137)])]) 16:118@1091)])]) 16:6@979
+half 0: ok 5c6eb03252334cc0
+drop 0: ok 3e5d7c325a97c141
+half 1: ok a5d33b8f8e620465
+drop 1: ok 3524062c89fd6e3e
+half 2: 3:84 expected ',' or ')'
+drop 2: ok a6179b8a7cb7ea96
+half 3: 4:52 expected an expression
+drop 3: ok f59e45600697d661
+half 4: 5:65 unterminated string
+drop 4: ok a9f8760dd31c7404
+half 5: ok 84be26ca9fe0410c
+drop 5: ok a4c0d44c93dfacfd
+half 6: 7:69 expected ',' or ')'
+drop 6: ok 9f22a72e383daa99
+half 7: ok f3aca6b7a5f9276c
+drop 7: ok fa59e6b6444f9c49
+half 8: 9:91 expected ',' or ')'
+drop 8: ok 4151e840ffae08cf
+half 9: ok 60051532a76bb379
+drop 9: ok 31e24b609bc8cac9
+half 10: ok bdf73a4a24edb934
+drop 10: 12:14 expected identifier
+half 11: 12:66 expected ',' or ')'
+drop 11: ok 9139d1fb21682e9d
+half 12: 13:34 expected ')'
+drop 12: ok 895b89cc3183b096
+half 13: 14:1 unexpected end of file in action
+drop 13: 15:6 expected an assignment
+half 14: ok 8914016e9f6b7f3e
+drop 14: ok 99c63c1714a981f0
+half 15: 16:85 expected ',' or ')'
+drop 15: ok 8914016e9f6b7f3e
+half 16: ok 16085aaae620a896
+drop 16: ok 16085aaae620a896

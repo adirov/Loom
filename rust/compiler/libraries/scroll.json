@@ -1,0 +1,31 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "scroll.to",
+      "optional" : 3,
+      "parameters" : [
+        "id",
+        "anchor",
+        "edge",
+        "animated"
+      ],
+      "summary" : "When id names a ScrollView: scrolls it to an edge, anchor \"top\" (the default) or \"bottom\" (\"leading\" or \"trailing\" for a horizontal one); \"bottom\" also pins a ScrollView(anchor: .bottom) list to the bottom again. When id names a view inside a ScrollView: scrolls the nearest one so the view is shown, anchor \"nearest\" (the default: only as far as needed), \"top\", \"center\" or \"bottom\". animated defaults to true. When anchor is a number and id names a List or LazyGrid over a long list: scrolls to that row, the third parameter being the edge, \"nearest\" (the default), \"top\", \"center\" or \"bottom\", or animated when it is true or false; after an edge, the fourth parameter is animated. Does nothing when no view has the id."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "scroll.toOffset",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "offset",
+        "animated"
+      ],
+      "summary" : "Scrolls the ScrollView with that id to offset points from its top (from its leading edge when horizontal), clamped to its content. animated defaults to true."
+    }
+  ],
+  "name" : "scroll",
+  "summary" : "Scrolling a ScrollView from an action, public: to an edge, to an element or to an offset. The scroll happens after the action's changes are laid out, so a row the action appends can be the target. Ids are .id(...) values; a row of a lazy list that is not realised yet is realised first. Read the offset with ScrollView(offset: $y) and the extents with .geometry($g)."
+}

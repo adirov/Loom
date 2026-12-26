@@ -1,0 +1,17 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "events.send",
+      "optional" : 0,
+      "parameters" : [
+        "topic",
+        "payload"
+      ],
+      "summary" : "Queues a topic and a value for on message(topic, payload) in the same scope."
+    }
+  ],
+  "name" : "events",
+  "summary" : "Messages scoped to one document group."
+}

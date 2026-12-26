@@ -1,0 +1,153 @@
+imports 
+import "loom:vec2" "v" 1:8@7
+constants "defaults"
+binding "align" "near" - (call "filter" 37:16@1712 [(id "others" 37:23@1719) (lambda ["o"] (lt (call "v.dist" 37:36@1732 [(field (id "a" 37:43@1739) "p" 37:45@1741) (field (id "o" 37:48@1744) "p" 37:50@1746)]) (field (id "cfg" 37:55@1751) "neighbour" 37:59@1755)) 37:31@1727)]) 37:9@1705
+binding "align" "sum" - (call "reduce" 38:15@1780 [(id "near" 38:22@1787) (list [(lit int 0) (lit int 0)]) (lambda ["acc" "o"] (call "v.add" 38:48@1813 [(id "acc" 38:54@1819) (field (id "o" 38:59@1824) "v" 38:61@1826)]) 38:36@1801)]) 38:9@1774
+binding "arrive" "off" - (call "v.sub" 14:15@595 [(id "target" 14:21@601) (field (id "a" 14:29@609) "p" 14:31@611)]) 14:9@589
+binding "arrive" "d" - (call "v.len" 15:13@626 [(id "off" 15:19@632)]) 15:9@622
+binding "arrive" "speed" - (call "min" 16:17@653 [(field (id "cfg" 16:21@657) "maxSpeed" 16:25@661) (div (mul (field (id "cfg" 16:35@671) "maxSpeed" 16:39@675) (id "d" 16:50@686)) (field (id "cfg" 16:54@690) "slowRadius" 16:58@694))]) 16:9@645
+binding "avoidWalls" "x" - (? (lt (index (field (id "a" 51:13@2411) "p" 51:15@2413) (lit int 0)) (add (index (id "bounds" 51:22@2420) (lit int 0)) (id "margin" 51:34@2432))) (field (id "cfg" 51:43@2441) "maxSpeed" 51:47@2445) (? (gt (index (field (id "a" 51:59@2457) "p" 51:61@2459) (lit int 0)) (sub (add (index (id "bounds" 51:68@2466) (lit int 0)) (index (id "bounds" 51:80@2478) (lit int 2))) (id "margin" 51:92@2490))) (neg (field (id "cfg" 51:102@2500) "maxSpeed" 51:106@2504)) (index (field (id "a" 51:117@2515) "v" 51:119@2517) (lit int 0)))) 51:9@2407
+binding "avoidWalls" "y" - (? (lt (index (field (id "a" 52:13@2535) "p" 52:15@2537) (lit int 1)) (add (index (id "bounds" 52:22@2544) (lit int 1)) (id "margin" 52:34@2556))) (field (id "cfg" 52:43@2565) "maxSpeed" 52:47@2569) (? (gt (index (field (id "a" 52:59@2581) "p" 52:61@2583) (lit int 1)) (sub (add (index (id "bounds" 52:68@2590) (lit int 1)) (index (id "bounds" 52:80@2602) (lit int 3))) (id "margin" 52:92@2614))) (neg (field (id "cfg" 52:102@2624) "maxSpeed" 52:106@2628)) (index (field (id "a" 52:117@2639) "v" 52:119@2641) (lit int 1)))) 52:9@2531
+binding "cohere" "near" - (call "filter" 43:16@1966 [(id "others" 43:23@1973) (lambda ["o"] (lt (call "v.dist" 43:36@1986 [(field (id "a" 43:43@1993) "p" 43:45@1995) (field (id "o" 43:48@1998) "p" 43:50@2000)]) (field (id "cfg" 43:55@2005) "neighbour" 43:59@2009)) 43:31@1981)]) 43:9@1959
+binding "cohere" "sum" - (call "reduce" 44:15@2034 [(id "near" 44:22@2041) (list [(lit int 0) (lit int 0)]) (lambda ["acc" "o"] (call "v.add" 44:48@2067 [(id "acc" 44:54@2073) (field (id "o" 44:59@2078) "p" 44:61@2080)]) 44:36@2055)]) 44:9@2028
+binding "integrate" "velocity" - (call "v.clampLen" 57:20@2777 [(call "v.madd" 57:31@2788 [(field (id "a" 57:38@2795) "v" 57:40@2797) (id "force" 57:43@2800) (id "dt" 57:50@2807)]) (field (id "cfg" 57:55@2812) "maxSpeed" 57:59@2816)]) 57:9@2766
+binding "separate" "push" - (call "reduce" 32:16@1408 [(id "others" 32:23@1415) (list [(lit int 0) (lit int 0)]) (lambda ["acc" "o"] (? (and (gt (call "v.dist" 32:51@1443 [(field (id "a" 32:58@1450) "p" 32:60@1452) (field (id "o" 32:63@1455) "p" 32:65@1457)]) (lit double 3eb0c6f7a0b5ed8d)) (lt (call "v.dist" 32:82@1474 [(field (id "a" 32:89@1481) "p" 32:91@1483) (field (id "o" 32:94@1486) "p" 32:96@1488)]) (field (id "cfg" 32:101@1493) "separation" 32:105@1497))) (call "v.madd" 32:118@1510 [(id "acc" 32:125@1517) (call "v.sub" 32:130@1522 [(field (id "a" 32:136@1528) "p" 32:138@1530) (field (id "o" 32:141@1533) "p" 32:143@1535)]) (div (lit int 1) (call "v.len2" 32:151@1543 [(call "v.sub" 32:158@1550 [(field (id "a" 32:164@1556) "p" 32:166@1558) (field (id "o" 32:169@1561) "p" 32:171@1563)])]))]) (id "acc" 32:178@1570)) 32:39@1431)]) 32:9@1401
+binding "wander" "heading" - (? (gt (call "v.len" 25:19@1101 [(field (id "a" 25:25@1107) "v" 25:27@1109)]) (lit double 3eb0c6f7a0b5ed8d)) (call "v.norm" 25:43@1125 [(field (id "a" 25:50@1132) "v" 25:52@1134)]) (list [(lit int 1) (lit int 0)])) 25:9@1091
+binding "wander" "turn" - (mul (mul (sub (call "random" 26:17@1162 [(id "seed" 26:24@1169)]) (lit double 3fe0000000000000)) (lit int 2)) (field (id "cfg" 26:43@1188) "wanderJitter" 26:47@1192)) 26:9@1154
+binding "wander" "centre" - (call "v.madd" 27:18@1222 [(field (id "a" 27:25@1229) "p" 27:27@1231) (id "heading" 27:30@1234) (field (id "cfg" 27:39@1243) "wanderDistance" 27:43@1247)]) 27:9@1213
+title ""
+state "defaults" (rec [("maxSpeed" (lit int 120)) ("maxForce" (lit int 240)) ("response" (lit int 6)) ("slowRadius" (lit int 80)) ("wanderRadius" (lit int 30)) ("wanderDistance" (lit int 60)) ("wanderJitter" (lit double 3ff8000000000000)) ("neighbour" (lit int 60)) ("separation" (lit int 28))]) 3:5@31
+func "agent" ["p" "velocity"] (rec [("p" (id "p" 5:33@241)) ("v" (id "velocity" 5:41@249))]) 5:6@214
+func "toward" ["cfg" "a" "desired"] (call "v.clampLen" 7:32@291 [(call "v.scale" 7:43@302 [(call "v.sub" 7:51@310 [(id "desired" 7:57@316) (field (id "a" 7:66@325) "v" 7:68@327)]) (field (id "cfg" 7:72@331) "response" 7:76@335)]) (field (id "cfg" 7:87@346) "maxForce" 7:91@350)]) 7:6@265
+func "seek" ["cfg" "a" "target"] (call "toward" 9:29@389 [(id "cfg" 9:36@396) (id "a" 9:41@401) (call "v.scale" 9:44@404 [(call "v.norm" 9:52@412 [(call "v.sub" 9:59@419 [(id "target" 9:65@425) (field (id "a" 9:73@433) "p" 9:75@435)])]) (field (id "cfg" 9:80@440) "maxSpeed" 9:84@444)])]) 9:6@366
+func "flee" ["cfg" "a" "threat"] (call "toward" 11:29@484 [(id "cfg" 11:36@491) (id "a" 11:41@496) (call "v.scale" 11:44@499 [(call "v.norm" 11:52@507 [(call "v.sub" 11:59@514 [(field (id "a" 11:65@520) "p" 11:67@522) (id "threat" 11:70@525)])]) (field (id "cfg" 11:80@535) "maxSpeed" 11:84@539)])]) 11:6@461
+func "arrive" ["cfg" "a" "target"] (call "toward" 17:12@717 [(id "cfg" 17:19@724) (id "a" 17:24@729) (? (gt (id "d" 17:27@732) (lit double 3eb0c6f7a0b5ed8d)) (call "v.scale" 17:42@747 [(id "off" 17:50@755) (div (id "speed" 17:55@760) (id "d" 17:63@768))]) (list [(lit int 0) (lit int 0)]))]) 13:6@556
+func "pursue" ["cfg" "a" "target" "targetVelocity"] (call "seek" 20:47@830 [(id "cfg" 20:52@835) (id "a" 20:57@840) (call "v.madd" 20:60@843 [(id "target" 20:67@850) (id "targetVelocity" 20:75@858) (div (call "v.dist" 20:91@874 [(field (id "a" 20:98@881) "p" 20:100@883) (id "target" 20:103@886)]) (call "max" 20:113@896 [(lit int 1) (field (id "cfg" 20:120@903) "maxSpeed" 20:124@907)]))])]) 20:6@789
+func "evade" ["cfg" "a" "threat" "threatVelocity"] (call "flee" 22:46@965 [(id "cfg" 22:51@970) (id "a" 22:56@975) (call "v.madd" 22:59@978 [(id "threat" 22:66@985) (id "threatVelocity" 22:74@993) (div (call "v.dist" 22:90@1009 [(field (id "a" 22:97@1016) "p" 22:99@1018) (id "threat" 22:102@1021)]) (call "max" 22:112@1031 [(lit int 1) (field (id "cfg" 22:119@1038) "maxSpeed" 22:123@1042)]))])]) 22:6@925
+func "wander" ["cfg" "a" "seed"] (call "seek" 28:12@1274 [(id "cfg" 28:17@1279) (id "a" 28:22@1284) (call "v.add" 28:25@1287 [(id "centre" 28:31@1293) (call "v.fromAngle" 28:39@1301 [(add (call "v.angle" 28:51@1313 [(id "heading" 28:59@1321)]) (id "turn" 28:70@1332)) (field (id "cfg" 28:76@1338) "wanderRadius" 28:80@1342)])])]) 24:6@1060
+func "separate" ["cfg" "a" "others"] (? (gt (call "v.len" 33:12@1586 [(id "push" 33:18@1592)]) (lit int 0)) (call "toward" 33:30@1604 [(id "cfg" 33:37@1611) (id "a" 33:42@1616) (call "v.scale" 33:45@1619 [(call "v.norm" 33:53@1627 [(id "push" 33:60@1634)]) (field (id "cfg" 33:67@1641) "maxSpeed" 33:71@1645)])]) (list [(lit int 0) (lit int 0)])) 31:6@1366
+func "align" ["cfg" "a" "others"] (? (gt (call "v.len" 39:12@1841 [(id "sum" 39:18@1847)]) (lit int 0)) (call "toward" 39:29@1858 [(id "cfg" 39:36@1865) (id "a" 39:41@1870) (call "v.scale" 39:44@1873 [(call "v.norm" 39:52@1881 [(id "sum" 39:59@1888)]) (field (id "cfg" 39:65@1894) "maxSpeed" 39:69@1898)])]) (list [(lit int 0) (lit int 0)])) 36:6@1673
+func "cohere" ["cfg" "a" "others"] (? (gt (call "count" 45:12@2095 [(id "near" 45:18@2101)]) (lit int 0)) (call "seek" 45:30@2113 [(id "cfg" 45:35@2118) (id "a" 45:40@2123) (call "v.scale" 45:43@2126 [(id "sum" 45:51@2134) (div (lit int 1) (call "count" 45:60@2143 [(id "near" 45:66@2149)]))])]) (list [(lit int 0) (lit int 0)])) 42:6@1926
+func "flock" ["cfg" "a" "others" "weights"] (call "v.add" 48:39@2207 [(call "v.add" 48:45@2213 [(call "v.scale" 48:51@2219 [(call "separate" 48:59@2227 [(id "cfg" 48:68@2236) (id "a" 48:73@2241) (id "others" 48:76@2244)]) (index (id "weights" 48:85@2253) (lit int 0))]) (call "v.scale" 48:98@2266 [(call "align" 48:106@2274 [(id "cfg" 48:112@2280) (id "a" 48:117@2285) (id "others" 48:120@2288)]) (index (id "weights" 48:129@2297) (lit int 1))])]) (call "v.scale" 48:143@2311 [(call "cohere" 48:151@2319 [(id "cfg" 48:158@2326) (id "a" 48:163@2331) (id "others" 48:166@2334)]) (index (id "weights" 48:175@2343) (lit int 2))])]) 48:6@2174
+func "avoidWalls" ["cfg" "a" "bounds" "margin"] (? (and (eq (id "x" 53:12@2658) (index (field (id "a" 53:17@2663) "v" 53:19@2665) (lit int 0))) (eq (id "y" 53:27@2673) (index (field (id "a" 53:32@2678) "v" 53:34@2680) (lit int 1)))) (list [(lit int 0) (lit int 0)]) (call "toward" 53:50@2696 [(id "cfg" 53:57@2703) (id "a" 53:62@2708) (list [(id "x" 53:66@2712) (id "y" 53:69@2715)])])) 50:6@2362
+func "integrate" ["cfg" "a" "force" "dt"] (rec [("p" (call "v.madd" 58:18@2843 [(field (id "a" 58:25@2850) "p" 58:27@2852) (id "velocity" 58:30@2855) (id "dt" 58:40@2865)])) ("v" (id "velocity" 58:50@2875))]) 56:6@2727
+half 0: ok 5c6eb03252334cc0
+drop 0: ok 71c95fc2c9d91ad2
+half 1: ok ec77a34f5c0b52f0
+drop 1: ok bc3cdacc20163b79
+half 2: 3:84 unterminated string
+drop 2: ok 95544cc1b5b8955
+half 3: ok 50889e19cc6fd554
+drop 3: ok 55f86a23d396f1bb
+half 4: 5:25 expected '='
+drop 4: ok 11dc18a32d646fc8
+half 5: ok 89a1b90a0b4e6017
+drop 5: ok c10f113231b27a25
+half 6: 7:50 expected ',' or ')'
+drop 6: ok f4411e90c3d39ef0
+half 7: ok cffd16be9e6afdcf
+drop 7: ok c3db3d2c51ae8dc5
+half 8: 9:47 expected ',' or ')'
+drop 8: ok 2155b2781495143a
+half 9: ok 2b86acd07c88f661
+drop 9: ok 9848c68f5dd55fc2
+half 10: 11:47 expected ',' or ')'
+drop 10: ok 79fad1542c72e37a
+half 11: ok cf576d3f257660c1
+drop 11: ok 56e324051c28252f
+half 12: 13:15 expected ',' or ')'
+drop 12: 17:1 expected identifier
+half 13: 14:17 expected identifier
+drop 13: ok b41da9e22ff13e44
+half 14: 15:12 expected an expression
+drop 14: ok 6535cac9568bf997
+half 15: 16:35 expected an expression
+drop 15: ok 799bb28103d50074
+half 16: 17:38 expected ',' or ')'
+drop 16: ok f52567a22c0005b4
+half 17: 18:1 unexpected end of file in action
+drop 17: 19:6 expected an assignment
+half 18: ok 69b940676ef8f60
+drop 18: ok dea012ba89ea8f99
+half 19: 20:68 expected ',' or ')'
+drop 19: ok 9c003858e7cec1d1
+half 20: ok 93b57afd1adf9d87
+drop 20: ok 5a43e5542083c054
+half 21: 22:67 expected ',' or ')'
+drop 21: ok ac5a02b024273a6e
+half 22: ok fcba0d6b1bee12c5
+drop 22: ok 190bab68efe7b075
+half 23: 24:14 expected ',' or ')'
+drop 23: 28:1 expected identifier
+half 24: 25:32 expected an expression
+drop 24: ok f63ea3d3d87076d
+half 25: 26:30 expected ')'
+drop 25: ok 1f05255542e1a371
+half 26: 27:29 expected an expression
+drop 26: ok a50a0833a6dd8921
+half 27: 28:48 expected ',' or ')'
+drop 27: ok 96db2d36d516d292
+half 28: 29:1 unexpected end of file in action
+drop 28: 30:6 expected an assignment
+half 29: ok 7f64f52a711633a6
+drop 29: ok b160fa08e5ddbcf8
+half 30: 31:16 expected ',' or ')'
+drop 30: 32:24 expected identifier
+half 31: 32:90 expected ',' or ')'
+drop 31: ok 1cc4eb0485e8afc9
+half 32: 33:45 expected an expression
+drop 32: ok 823e4c00a3ec868d
+half 33: 34:1 unexpected end of file in action
+drop 33: 35:6 expected an assignment
+half 34: ok b8d920a46e4c165b
+drop 34: ok e44679feb6f905a3
+half 35: 36:15 expected ',' or ')'
+drop 35: 38:23 expected identifier
+half 36: 37:35 expected an expression
+drop 36: ok 5f03d67bac724d4e
+half 37: 38:32 expected an expression
+drop 37: ok 905153c3462f2e89
+half 38: 39:44 expected an expression
+drop 38: ok 49b2a4b817d4a3c0
+half 39: 40:1 unexpected end of file in action
+drop 39: 41:6 expected an assignment
+half 40: ok 6badd3c4cc2b9456
+drop 40: ok 48cb6823d80f94b3
+half 41: 42:15 expected ',' or ')'
+drop 41: 44:24 expected identifier
+half 42: 43:35 expected an expression
+drop 42: ok c0824fe997e6657e
+half 43: 44:32 expected an expression
+drop 43: ok 46d20c7a04a8126c
+half 44: 45:41 expected ',' or ')'
+drop 44: ok 768036153934715b
+half 45: 46:1 unexpected end of file in action
+drop 45: 47:6 expected an assignment
+half 46: ok 7d77ee5699ce6456
+drop 46: ok 986b8faff288ef63
+half 47: 48:94 expected ']'
+drop 47: ok 8925f4901d50b684
+half 48: ok cff1843a1cb52b46
+drop 48: ok 9b02abd6c4c65a90
+half 49: 50:21 expected identifier
+drop 49: 52:14 expected identifier
+half 50: 51:62 expected ')'
+drop 50: ok de9c42a54c1f4938
+half 51: 52:62 expected ')'
+drop 51: ok b07d677fb55fca61
+half 52: 53:36 expected an expression
+drop 52: ok 1f4a3acdc66369d4
+half 53: 54:1 unexpected end of file in action
+drop 53: 55:6 expected an assignment
+half 54: ok c1a3a17141a68c5a
+drop 54: ok a5d10fb91e72f84f
+half 55: 56:18 expected ',' or ')'
+drop 55: 57:12 expected identifier
+half 56: 57:34 expected ',' or ')'
+drop 56: ok 10dbc9e019763da
+half 57: 58:30 expected an expression
+drop 57: ok 92ac94f993737a0e
+half 58: 59:1 unexpected end of file in action
+drop 58: 59:1 unexpected end of file in action
+half 59: ok 10545dc8ba5624d0
+drop 59: ok 10545dc8ba5624d0

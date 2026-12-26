@@ -1,0 +1,210 @@
+span 1692 4198
+span 1717 3850
+span 1850 1881
+span 1890 1956
+span 1965 2056
+span 2065 2161
+span 2208 2350
+span 2369 2477
+span 2486 2850
+span 2506 2557
+span 2570 2621
+span 2634 2709
+span 2859 3350
+span 2879 2929
+span 2942 3018
+span 3031 3108
+span 3121 3197
+span 3210 3287
+span 3359 3475
+span 3484 3579
+span 3626 3815
+span 3855 4178
+span 3885 3939
+span 3948 3994
+span 4003 4071
+span 4080 4088
+span 4097 4160
+imports "g3d"
+constants 
+on "key" ["code"] false [(if (or (eq (id "code" 20:8@832) (lit str "left")) (eq (id "code" 20:26@850) (lit str "a"))) [(assign "aim" (call "max" 20:46@870 [(neg (lit int 35)) (sub (id "aim" 20:55@879) (lit int 5))]) 20:40@864)] []) (if (or (eq (id "code" 21:8@897) (lit str "right")) (eq (id "code" 21:27@916) (lit str "d"))) [(assign "aim" (call "min" 21:47@936 [(lit int 35) (add (id "aim" 21:55@944) (lit int 5))]) 21:41@930)] []) (if (or (eq (id "code" 22:8@962) (lit str "up")) (eq (id "code" 22:24@978) (lit str "w"))) [(assign "power" (call "min" 22:46@1000 [(lit int 18) (add (id "power" 22:54@1008) (lit int 1))]) 22:38@992)] []) (if (or (eq (id "code" 23:8@1028) (lit str "down")) (eq (id "code" 23:26@1046) (lit str "s"))) [(assign "power" (call "max" 23:48@1068 [(lit int 5) (sub (id "power" 23:55@1075) (lit int 1))]) 23:40@1060)] []) (if (eq (id "code" 24:8@1095) (lit str "space")) [(assign "shots" (add (call "filter" 25:17@1129 [(id "shots" 25:24@1136) (lambda ["s"] (gt (field (id "s" 25:36@1148) "n" 25:38@1150) (sub (id "next" 25:42@1154) (lit int 11))) 25:31@1143)]) (list [(call "throwOf" 25:56@1168 [(id "next" 25:64@1176) (id "aim" 25:70@1182) (id "power" 25:75@1187)])])) 25:9@1121) (compound "next" add (lit int 1) 26:9@1203) (assign "calm" (lit false) 27:9@1221)] []) (if (eq (id "code" 29:8@1247) (lit str "r")) [(assign "shots" (list []) 30:9@1269) (assign "knocked" (list []) 31:9@1288) (assign "caught" (lit int 0) 32:9@1309) (assign "bumps" (lit int 0) 33:9@1328) (host "g3d.reset" 34:9@1346 [])] [])] 19:4@813
+on "collide3d" ["a" "b" "speed"] false [(if (gt (id "speed" 38:8@1401) (lit double 3ff8000000000000)) [(compound "bumps" add (lit int 1) 38:22@1415)] []) (if (and (and (eq (id "b" 39:8@1435) (lit str "ground")) (call "isCrate" 39:25@1452 [(id "a" 39:33@1460)])) (not (call "contains" 39:40@1467 [(id "knocked" 39:49@1476) (id "a" 39:58@1485)]))) [(assign "knocked" (add (id "knocked" 39:73@1500) (list [(id "a" 39:84@1511)])) 39:63@1490)] []) (if (and (and (eq (id "a" 40:8@1523) (lit str "ground")) (call "isCrate" 40:25@1540 [(id "b" 40:33@1548)])) (not (call "contains" 40:40@1555 [(id "knocked" 40:49@1564) (id "b" 40:58@1573)]))) [(assign "knocked" (add (id "knocked" 40:73@1588) (list [(id "b" 40:84@1599)])) 40:63@1578)] [])] 37:4@1369
+on "sensor3d" ["s" "o"] false [(if (eq (id "s" 42:24@1629) (lit str "basket")) [(compound "caught" add (lit int 1) 42:40@1645)] [])] 42:4@1609
+on "settle3d" [] false [(assign "calm" (lit true) 43:17@1677)] 43:4@1664
+title "Pebble Mill"
+state "aim" (lit int 0) 11:7@683
+state "power" (lit int 11) 12:7@697
+state "shots" (list []) 13:7@714
+state "next" (lit int 0) 14:7@731
+state "knocked" (list []) 15:7@746
+state "caught" (lit int 0) 16:7@765
+state "bumps" (lit int 0) 17:7@782
+state "calm" (lit true) 18:7@798
+func "crateX" ["i"] (sub (mul (mod (id "i" 6:19@368) (lit int 3)) (lit double 3fea3d70a3d70a3d)) (lit double 3fea3d70a3d70a3d)) 6:6@355
+func "crateY" ["i"] (add (lit double 3fd999999999999a) (mul (call "floor" 7:24@412 [(div (id "i" 7:30@418) (lit int 3))]) (lit double 3fe9eb851eb851ec))) 7:6@394
+func "crateColor" ["i"] (? (eq (mod (id "i" 8:22@453) (lit int 2)) (lit int 0)) (lit str "#b07a43") (lit str "#9a6634")) 8:6@437
+func "isCrate" ["id"] (call "any" 9:20@507 [(call "range" 9:24@511 [(lit int 9)]) (lambda ["i"] (eq (interp [(lit str "c") (id "i" 9:43@530)]) (id "id" 9:50@537)) 9:34@521)]) 9:6@493
+func "throwOf" ["n" "aim" "power"] (rec [("id" (interp [(lit str "p") (id "n" 10:42@582)])) ("n" (id "n" 10:52@592)) ("v" (list [(mul (call "sin" 10:61@601 [(mul (id "aim" 10:65@605) (lit double 3f91df4722d4405f))]) (id "power" 10:84@624)) (mul (id "power" 10:91@631) (lit double 3fe199999999999a)) (mul (neg (call "cos" 10:106@646 [(mul (id "aim" 10:110@650) (lit double 3f91df4722d4405f))])) (id "power" 10:129@669))]))]) 10:6@546
+root (view "VStack" 45:1@1692 [(arg "spacing" (lit int 0))] [(view "Scene3D" 46:5@1717 [(arg "camera" (rec [("case" (lit str "perspective")) ("fov" (lit int 46)) ("position" (list [(lit int 0) (lit double 401e000000000000) (lit int 12)])) ("target" (list [(lit int 0) (lit double 3ff999999999999a) (neg (lit int 2))]))])) (arg "background" (lit str "#f4e7d0")) (arg "fog" (list [(lit int 18) (lit int 40)]))] [(view "Light" 47:9@1850 [(arg - (case "ambient")) (arg "intensity" (lit double 3fe0000000000000))] - - []) (view "Light" 48:9@1890 [(arg - (case "directional")) (arg "intensity" (lit double 3feb333333333333)) (arg "direction" (list [(neg (lit double 3fdccccccccccccd)) (neg (lit int 1)) (neg (lit double 3fd3333333333333))]))] - - []) (view "Mesh" 49:9@1965 [(arg - (case "plane"))] - - [(mod "size" 49:22@1978 [(arg - (list [(lit int 30) (lit int 1) (lit int 30)]))] -) (mod "color" 49:40@1996 [(arg - (lit str "#d8bf8f"))] -) (mod "body3d" 49:57@2013 [(arg - (case "static")) (arg "friction" (lit double 3feccccccccccccd))] -) (mod "id" 49:88@2044 [(arg - (lit str "ground"))] -)]) (view "Mesh" 50:9@2065 [(arg - (case "box"))] - - [(mod "size" 50:20@2076 [(arg - (list [(lit int 6) (lit double 3fe3333333333333) (lit int 3)]))] -) (mod "position" 50:38@2094 [(arg - (list [(lit int 0) (lit double 3fd3333333333333) (neg (lit int 6))]))] -) (mod "color" 50:61@2117 [(arg - (lit str "#c6a46e"))] -) (mod "body3d" 50:78@2134 [(arg - (case "static"))] -) (mod "id" 50:94@2150 [(arg - (lit str "ledge"))] -)]) (for "i" - (call "range" 51:18@2179 [(lit int 9)]) (id "i" 51:31@2192) [(view "Mesh" 52:13@2208 [(arg - (case "box"))] - - [(mod "size" 52:24@2219 [(arg - (lit double 3fe999999999999a))] -) (mod "position" 52:34@2229 [(arg - (list [(call "crateX" 52:44@2239 [(id "i" 52:51@2246)]) (add (call "crateY" 52:55@2250 [(id "i" 52:62@2257)]) (lit double 3fe3333333333333)) (neg (lit int 6))]))] -) (mod "color" 52:77@2272 [(arg - (call "crateColor" 52:83@2278 [(id "i" 52:94@2289)]))] -) (mod "body3d" 52:98@2293 [(arg - (case "dynamic")) (arg "density" (lit double 3fe0000000000000)) (arg "friction" (lit double 3fe6666666666666))] -) (mod "id" 52:144@2339 [(arg - (interp [(lit str "c") (id "i" 52:151@2346)]))] -)])] [] 51:9@2170) (view "Mesh" 54:9@2369 [(arg - (case "cylinder"))] - - [(mod "size" 54:25@2385 [(arg - (list [(lit double 3fd6666666666666) (lit double 400b333333333333) (lit double 3fd6666666666666)]))] -) (mod "position" 54:49@2409 [(arg - (list [(lit double 4012000000000000) (lit double 3ffb333333333333) (neg (lit int 3))]))] -) (mod "color" 54:74@2434 [(arg - (lit str "#7a5634"))] -) (mod "body3d" 54:91@2451 [(arg - (case "static"))] -) (mod "id" 54:107@2467 [(arg - (lit str "post"))] -)]) (view "Group" 55:9@2486 [] [(view "Mesh" 56:13@2506 [(arg - (case "box"))] - - [(mod "size" 56:24@2517 [(arg - (list [(lit double 400ccccccccccccd) (lit double 3fd1eb851eb851ec) (lit double 3fceb851eb851eb8)]))] -) (mod "color" 56:48@2541 [(arg - (lit str "#e2d2b0"))] -)]) (view "Mesh" 57:13@2570 [(arg - (case "box"))] - - [(mod "size" 57:24@2581 [(arg - (list [(lit double 3fd1eb851eb851ec) (lit double 400ccccccccccccd) (lit double 3fceb851eb851eb8)]))] -) (mod "color" 57:48@2605 [(arg - (lit str "#e2d2b0"))] -)]) (view "Mesh" 58:13@2634 [(arg - (case "cylinder"))] - - [(mod "size" 58:29@2650 [(arg - (list [(lit double 3fe3333333333333) (lit double 3fd3333333333333) (lit double 3fe3333333333333)]))] -) (mod "rotation" 58:51@2672 [(arg - (list [(lit int 90) (lit int 0) (lit int 0)]))] -) (mod "color" 58:72@2693 [(arg - (lit str "#5b3d22"))] -)])] - [(mod "position" 59:11@2720 [(arg - (list [(lit double 4012000000000000) (lit double 400999999999999a) (neg (lit double 4004cccccccccccd))]))] -) (mod "body3d" 59:38@2747 [(arg - (case "dynamic")) (arg "density" (lit double 3ff8000000000000))] -) (mod "joint3d" 59:69@2778 [(arg "kind" (case "hinge")) (arg "axis" (list [(lit int 0) (lit int 0) (lit int 1)])) (arg "motor" (lit int 50)) (arg "force" (lit int 800))] -) (mod "id" 59:131@2840 [(arg - (lit str "mill"))] -)]) (view "Group" 60:9@2859 [] [(view "Mesh" 61:13@2879 [(arg - (case "box"))] - - [(mod "size" 61:24@2890 [(arg - (list [(lit double 3ffccccccccccccd) (lit double 3fbeb851eb851eb8) (lit double 3ffccccccccccccd)]))] -) (mod "color" 61:47@2913 [(arg - (lit str "#8f9a5c"))] -)]) (view "Mesh" 62:13@2942 [(arg - (case "box"))] - - [(mod "size" 62:24@2953 [(arg - (list [(lit double 3ffccccccccccccd) (lit double 3fe6666666666666) (lit double 3fbeb851eb851eb8)]))] -) (mod "position" 62:47@2976 [(arg - (list [(lit int 0) (lit double 3fd6666666666666) (lit double 3feae147ae147ae1)]))] -) (mod "color" 62:73@3002 [(arg - (lit str "#a7b06b"))] -)]) (view "Mesh" 63:13@3031 [(arg - (case "box"))] - - [(mod "size" 63:24@3042 [(arg - (list [(lit double 3ffccccccccccccd) (lit double 3fe6666666666666) (lit double 3fbeb851eb851eb8)]))] -) (mod "position" 63:47@3065 [(arg - (list [(lit int 0) (lit double 3fd6666666666666) (neg (lit double 3feae147ae147ae1))]))] -) (mod "color" 63:74@3092 [(arg - (lit str "#a7b06b"))] -)]) (view "Mesh" 64:13@3121 [(arg - (case "box"))] - - [(mod "size" 64:24@3132 [(arg - (list [(lit double 3fbeb851eb851eb8) (lit double 3fe6666666666666) (lit double 3ffccccccccccccd)]))] -) (mod "position" 64:47@3155 [(arg - (list [(lit double 3feae147ae147ae1) (lit double 3fd6666666666666) (lit int 0)]))] -) (mod "color" 64:73@3181 [(arg - (lit str "#a7b06b"))] -)]) (view "Mesh" 65:13@3210 [(arg - (case "box"))] - - [(mod "size" 65:24@3221 [(arg - (list [(lit double 3fbeb851eb851eb8) (lit double 3fe6666666666666) (lit double 3ffccccccccccccd)]))] -) (mod "position" 65:47@3244 [(arg - (list [(neg (lit double 3feae147ae147ae1)) (lit double 3fd6666666666666) (lit int 0)]))] -) (mod "color" 65:74@3271 [(arg - (lit str "#a7b06b"))] -)])] - [(mod "position" 66:11@3298 [(arg - (list [(neg (lit double 4010cccccccccccd)) (lit double 3faeb851eb851eb8) (neg (lit int 3))]))] -) (mod "body3d" 66:38@3325 [(arg - (case "static"))] -) (mod "id" 66:54@3341 [(arg - (lit str "rim"))] -)]) (view "Mesh" 67:9@3359 [(arg - (case "box"))] - - [(mod "size" 67:20@3370 [(arg - (list [(lit double 3ff8000000000000) (lit double 3fe0000000000000) (lit double 3ff8000000000000)]))] -) (mod "position" 67:42@3392 [(arg - (list [(neg (lit double 4010cccccccccccd)) (lit double 3fd999999999999a) (neg (lit int 3))]))] -) (mod "visible" 67:68@3418 [(arg - (lit false))] -) (mod "body3d" 67:83@3433 [(arg - (case "static")) (arg "sensor" (lit true))] -) (mod "id" 67:113@3463 [(arg - (lit str "basket"))] -)]) (view "Mesh" 68:9@3484 [(arg - (case "box"))] - - [(mod "size" 68:20@3495 [(arg - (list [(lit double 3fc999999999999a) (lit double 3fc999999999999a) (lit double 3ff6666666666666)]))] -) (mod "position" 68:42@3517 [(arg - (list [(lit int 0) (lit double 3feccccccccccccd) (lit double 4016666666666666)]))] -) (mod "rotation" 68:66@3541 [(arg - (list [(lit int 0) (id "aim" 68:79@3554) (lit int 0)]))] -) (mod "color" 68:88@3563 [(arg - (lit str "#4a3a2a"))] -)]) (for "s" - (id "shots" 69:18@3597) (field (id "s" 69:28@3607) "id" 69:30@3609) [(view "Mesh" 70:13@3626 [(arg - (case "sphere"))] - - [(mod "size" 70:27@3640 [(arg - (lit double 3fdae147ae147ae1))] -) (mod "position" 70:38@3651 [(arg - (list [(lit int 0) (lit int 1) (lit int 5)]))] -) (mod "color" 70:58@3671 [(arg - (lit str "#5f6b7a"))] -) (mod "material" 70:75@3688 [(arg - (rec [("case" (lit str "pbr")) ("_0" (lit str "#5f6b7a")) ("roughness" (lit double 3fd999999999999a))]))] -) (mod "body3d" 70:117@3730 [(arg - (case "dynamic")) (arg "density" (lit int 4)) (arg "restitution" (lit double 3fd0000000000000)) (arg "bullet" (lit true)) (arg "velocity" (field (id "s" 70:189@3802) "v" 70:191@3804))] -) (mod "id" 70:194@3807 [(arg - (field (id "s" 70:197@3810) "id" 70:199@3812))] -)])] [] 69:9@3588)] - [(mod "frame" 72:7@3832 [(arg "height" (lit int 520))] -)]) (view "HStack" 73:5@3855 [(arg "spacing" (lit int 14))] [(view "Text" 74:9@3885 [(arg - (interp [(lit str "Knocked ") (field (id "knocked" 74:25@3901) "count" 74:33@3909)]))] - - [(mod "font" 74:42@3918 [(arg "size" (lit int 15))] -) (mod "bold" 74:57@3933 [] -)]) (view "Text" 75:9@3948 [(arg - (interp [(lit str "Caught ") (id "caught" 75:24@3963)]))] - - [(mod "font" 75:34@3973 [(arg "size" (lit int 15))] -) (mod "bold" 75:49@3988 [] -)]) (view "Text" 76:9@4003 [(arg - (interp [(lit str "Aim ") (id "aim" 76:21@4015) (lit str "\u{b0}  Power ") (id "power" 76:36@4030)]))] - - [(mod "font" 76:45@4039 [(arg "size" (lit int 13))] -) (mod "color" 76:60@4054 [(arg - (case "secondary"))] -)]) (view "Spacer" 77:9@4080 [] - - []) (view "Text" 78:9@4097 [(arg - (? (id "calm" 78:14@4102) (lit str "calm") (lit str "moving")))] - - [(mod "font" 78:40@4128 [(arg "size" (lit int 13))] -) (mod "color" 78:55@4143 [(arg - (case "secondary"))] -)])] - [(mod "padding" 79:7@4167 [(arg - (lit int 12))] -)])] - [(mod "frame" 80:3@4181 [(arg "width" (lit int 640))] -)])
+half 0: ok cc49bee4985c6ebc
+drop 0: ok fb563de032ff19eb
+half 1: ok cc49bee4985c6ebc
+drop 1: ok 38235aed6057519
+half 2: ok cc49bee4985c6ebc
+drop 2: ok fb563de032ff19eb
+half 3: 4:7 unterminated string
+drop 3: ok aaa957a47aceb69a
+half 4: ok 60cbe7f0e0f85026
+drop 4: 33:18 unknown mutation .reset(): g3d takes = value, += value, -= value, *= value, .toggle(), .append(value) or .remove(at: index)
+half 5: 6:20 expected ')'
+drop 5: ok 366d9cac0684c35c
+half 6: ok 3b64ab5272e99387
+drop 6: ok 498cfc074a887c2d
+half 7: ok 39ca31c0cf1101ef
+drop 7: ok 7be9a9aec1e99a73
+half 8: 9:27 expected ',' or ')'
+drop 8: ok 8f649d99afaf1368
+half 9: 10:68 expected ',' or ')'
+drop 9: ok 94fb5b4a03251352
+half 10: 11:7 expected identifier
+drop 10: ok fdb6126a7dc95e6d
+half 11: 12:9 expected '='
+drop 11: ok 8ed594209f6aa3d8
+half 12: 13:9 expected '='
+drop 12: ok f54bdcf20048da7c
+half 13: 14:8 expected '='
+drop 13: ok e65cbfed773e5ed9
+half 14: 15:10 expected '='
+drop 14: ok 6e5a57c38ed937aa
+half 15: 16:9 expected '='
+drop 15: ok 69bfde769ab379d0
+half 16: 17:8 expected '='
+drop 16: ok 8892263cecf6b425
+half 17: 18:9 expected '='
+drop 17: ok 35316787444a44e9
+half 18: 19:8 expected identifier
+drop 18: 19:44 expected identifier
+half 19: 20:33 expected an expression
+drop 19: ok 167738d3c0dab30
+half 20: 21:32 expected '{'
+drop 20: ok f8eaab7b25123e76
+half 21: 22:32 unterminated string
+drop 21: ok feb275a05b9f2f3d
+half 22: 23:34 expected an expression
+drop 22: ok 1be66b8e2d73661b
+half 23: 24:13 expected '{'
+drop 23: 29:15 expected identifier
+half 24: 25:41 expected an expression
+drop 24: ok 5226d4295d4bc8de
+half 25: 26:9 unexpected end of file in action
+drop 25: ok 59da5a2fa5385132
+half 26: 27:11 expected an assignment
+drop 26: ok a39dfcfb474fa8dc
+half 27: 28:3 unexpected end of file in action
+drop 27: 36:4 expected an assignment
+half 28: 29:11 expected '{'
+drop 28: 35:1 expected identifier
+half 29: 30:10 expected an assignment
+drop 29: ok a97b585261e66ad5
+half 30: 31:11 expected an assignment
+drop 30: ok d2a5e66885de5fd5
+half 31: 32:10 expected an assignment
+drop 31: ok 80341a9b75e15065
+half 32: 33:9 unexpected end of file in action
+drop 32: ok 9697c68a07853592
+half 33: 34:10 expected an assignment
+drop 33: ok d50fd3fdc8c416b1
+half 34: 35:3 unexpected end of file in action
+drop 34: 36:4 expected an assignment
+half 35: 36:1 unexpected end of file in action
+drop 35: 36:4 expected an assignment
+half 36: 37:14 expected identifier
+drop 36: 37:28 expected identifier
+half 37: 38:17 expected '{'
+drop 37: ok 6fcfdde4f0831ceb
+half 38: 39:44 expected '{'
+drop 38: ok e41e910094311d15
+half 39: 40:44 expected '{'
+drop 39: ok 77273e1fa92fd855
+half 40: 41:1 unexpected end of file in action
+drop 40: 41:4 expected an assignment
+half 41: 42:28 expected an expression
+drop 41: ok b19d2e8d99a1ad67
+half 42: 43:15 expected '{'
+drop 42: ok bdeae4878e76c820
+half 43: ok bcfa98326e67cb5d
+drop 43: ok 9e7024905eaf4573
+half 44: 45:11 expected ',' or ')'
+drop 44: 79:1 expected identifier
+half 45: 46:65 expected ',' or ')'
+drop 45: 79:1 expected identifier
+half 46: 47:20 expected ',' or ')'
+drop 46: ok c73e272bbaaa110d
+half 47: 48:38 expected ',' or ')'
+drop 47: ok 8646b3b89ebbd2aa
+half 48: 49:46 unterminated string
+drop 48: ok f570f69797ef3b36
+half 49: 50:52 expected ',' or ']'
+drop 49: ok 53279eed4b118d61
+half 50: 51:17 expected an expression
+drop 50: 79:1 expected identifier
+half 51: 52:78 unexpected end of file, expected '}'
+drop 51: ok f8133d9652e18ce1
+half 52: 53:5 unexpected end of file, expected '}'
+drop 52: 80:1 unexpected end of file, expected '}'
+half 53: 54:59 expected an expression
+drop 53: ok 2d7799c967155cc6
+half 54: 55:8 unexpected end of file, expected '}'
+drop 54: 79:1 expected identifier
+half 55: 56:31 expected ',' or ']'
+drop 55: ok 6aa4deb82568422c
+half 56: 57:31 expected ',' or ']'
+drop 56: ok c57e5632806a7300
+half 57: 58:44 expected an expression
+drop 57: ok fc96e6f99f48a117
+half 58: 59:71 unexpected end of file, expected '}'
+drop 58: 80:1 unexpected end of file, expected '}'
+half 59: 60:8 unexpected end of file, expected '}'
+drop 59: 79:1 expected identifier
+half 60: 61:31 expected ',' or ']'
+drop 60: ok 7ad0bbde5ae80852
+half 61: 62:45 expected ',' or ')'
+drop 61: ok 8e5e966b5d5a2cbf
+half 62: 63:45 expected ',' or ')'
+drop 62: ok b0a3f069d3657b92
+half 63: 64:45 expected ',' or ')'
+drop 63: ok fd410a8b21fcc4d5
+half 64: 65:45 expected ',' or ')'
+drop 64: ok 27501fd0e4be5420
+half 65: 66:32 expected an expression
+drop 65: 80:1 unexpected end of file, expected '}'
+half 66: 67:63 expected an expression
+drop 66: ok 81b261ad78ad5d3e
+half 67: 68:52 expected an expression
+drop 67: ok 6dd47666415dfc81
+half 68: 69:17 expected an expression
+drop 68: 79:1 expected identifier
+half 69: 70:101 expected ',' or ')'
+drop 69: ok 27495adcd9014252
+half 70: 71:5 unexpected end of file, expected '}'
+drop 70: 80:1 unexpected end of file, expected '}'
+half 71: 72:13 expected an expression
+drop 71: 80:1 unexpected end of file, expected '}'
+half 72: 73:13 expected ',' or ')'
+drop 72: 79:1 expected identifier
+half 73: 74:14 unterminated string
+drop 73: ok e0f04d2262eafbf1
+half 74: 75:14 unterminated string
+drop 74: ok 64a9b95114584d05
+half 75: 76:14 unterminated string
+drop 75: ok 89a549aac23405a2
+half 76: 77:9 unexpected end of file, expected '}'
+drop 76: ok 9178e2657d85b108
+half 77: 78:30 unterminated string
+drop 77: ok 97d2ddd6b1b2adea
+half 78: 79:9 unexpected end of file, expected '}'
+drop 78: 80:1 unexpected end of file, expected '}'
+half 79: 80:10 expected ',' or ')'
+drop 79: 80:1 unexpected end of file, expected '}'
+half 80: ok 52542544a409c2a7
+drop 80: ok 52542544a409c2a7

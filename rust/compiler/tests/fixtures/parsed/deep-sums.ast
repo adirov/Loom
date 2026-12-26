@@ -1,0 +1,19 @@
+error 8:523 too many operators in one expression
+half 0: 1:65 expected an expression
+drop 0: 7:523 too many operators in one expression
+half 1: 2:125 expected an expression
+drop 1: 7:523 too many operators in one expression
+half 2: ok c440fcb63e32ee9
+drop 2: 7:523 too many operators in one expression
+half 3: 4:133 expected an expression
+drop 3: 7:523 too many operators in one expression
+half 4: 5:245 expected an expression
+drop 4: 7:523 too many operators in one expression
+half 5: ok b06f758d407c363f
+drop 5: 7:523 too many operators in one expression
+half 6: 7:261 expected an expression
+drop 6: 7:523 too many operators in one expression
+half 7: ok cf2ce9408b6cba66
+drop 7: ok 24fcd5f41895beee
+half 8: 8:523 too many operators in one expression
+drop 8: 8:523 too many operators in one expression

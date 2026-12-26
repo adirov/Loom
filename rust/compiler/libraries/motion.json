@@ -1,0 +1,56 @@
+{
+  "name": "motion",
+  "functions": [
+    {
+      "name": "motion.springRemaining",
+      "parameters": [
+        "t",
+        "omega",
+        "damping"
+      ]
+    },
+    {
+      "name": "motion.springImpulse",
+      "parameters": [
+        "t",
+        "omega",
+        "damping"
+      ]
+    },
+    {
+      "name": "motion.springSettle",
+      "parameters": [
+        "distance",
+        "tolerance",
+        "omega",
+        "damping",
+        "rate",
+        "limit"
+      ],
+      "optional": 2
+    },
+    {
+      "name": "motion.springSamples",
+      "parameters": [
+        "from",
+        "to",
+        "omega",
+        "damping",
+        "count",
+        "duration"
+      ]
+    },
+    {
+      "name": "motion.ease",
+      "parameters": [
+        "t",
+        "curve"
+      ]
+    },
+    {
+      "name": "motion.reduced",
+      "parameters": [],
+      "kind": "source"
+    }
+  ]
+}

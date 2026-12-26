@@ -1,0 +1,68 @@
+span 3077 3094
+imports 
+constants 
+title "Built-ins"
+state "hashes" (list [(call "sha256" 2:17@34 [(lit str "abc")]) (call "sha256" 2:32@49 [(lit str "")]) (call "uuid" 2:44@61 [(lit str "loom")]) (call "sha256" 2:58@75 [(lit str "\u{e9}\u{2728}")])]) 2:7@24
+state "base64s" (list [(call "base64" 3:18@106 [(lit str "hello!?")]) (call "base64" 3:37@125 [(lit str "")]) (call "base64" 3:49@137 [(lit str "\u{e9}")]) (call "base64Decode" 3:62@150 [(lit str "aGVsbG8hPw==")]) (call "base64Decode" 3:92@180 [(lit str "aGVsb=8h")]) (call "base64Decode" 3:118@206 [(lit str "/w==")]) (call "base64Decode" 3:140@228 [(lit str "abc")])]) 3:7@95
+state "regexes" (list [(call "regexMatches" 4:18@266 [(lit str "abc123") (lit str "^[a-z]+\u{5c}d+$")]) (call "regexMatches" 4:58@306 [(lit str "abc") (lit str "a{2}")]) (call "regexMatches" 4:87@335 [(lit str "x") (lit str "(a|b)*c?x$")]) (call "regexMatches" 4:120@368 [(lit str "tab\u{9}end") (lit str "\u{5c}s")]) (call "regexMatches" 4:153@401 [(lit str "ABC") (lit str "[^a-z]+")])]) 4:7@255
+state "extracts" (list [(call "regexExtract" 5:19@451 [(lit str "key=value; k2=v2") (lit str "(\u{5c}w+)=(\u{5c}w+)") (lit int 2)]) (call "regexExtract" 5:73@505 [(lit str "none") (lit str "\u{5c}d")]) (call "regexExtract" 5:102@534 [(lit str "a-b") (lit str "(x)?-") (lit int 1)]) (call "regexExtract" 5:135@567 [(lit str "\u{e9}1") (lit str ".\u{5c}d")])]) 5:7@439
+state "finds" (list [(call "regexFindAll" 6:16@610 [(lit str "a1 b22 c333") (lit str "\u{5c}d+")]) (call "regexFindAll" 6:53@647 [(lit str "aaa") (lit str "a*")]) (call "regexFindAll" 6:80@674 [(lit str "abab") (lit str "(a)(b)") (lit int 32) (lit int 2)]) (call "regexFindAll" 6:119@713 [(lit str "x") (lit str "x") (lit int 0)]) (call "regexFindAll" 6:146@740 [(lit str "a.b.c") (lit str "\u{5c}.") (lit int 1)])]) 6:7@601
+state "splits" (list [(call "split" 7:17@789 [(lit str "a,b,,c") (lit str ",")]) (call "split" 7:39@811 [(lit str "abc") (lit str "")]) (call "split" 7:57@829 [(lit str "oner\u{a}twor\u{a}") (lit str "r\u{a}")]) (call "split" 7:90@862 [(lit str "x--y--") (lit str "--")]) (call "split" 7:113@885 [(lit str "none") (lit str ";")])]) 7:7@779
+state "replaces" (list [(call "replace" 8:19@923 [(lit str "a-b-c") (lit str "-") (lit str "+")]) (call "replace" 8:47@951 [(lit str "aaa") (lit str "a") (lit str "")]) (call "replace" 8:72@976 [(lit str "abc") (lit str "") (lit str "x")]) (call "replace" 8:97@1001 [(lit str "\u{e9}\u{e9}\u{e9}") (lit str "\u{e9}") (lit str "e")]) (call "replace" 8:123@1027 [(lit str "x") (lit str "y") (lit str "z")])]) 8:7@911
+state "edges" (list [(call "startsWith" 9:16@1066 [(lit str "hello") (lit str "he")]) (call "startsWith" 9:43@1093 [(lit str "eu{301}x") (lit str "e")]) (call "endsWith" 9:73@1123 [(lit str "hello") (lit str "llo")]) (call "endsWith" 9:99@1149 [(lit str "") (lit str "")]) (call "startsWith" 9:117@1167 [(lit str "a") (lit str "")])]) 9:7@1057
+state "indexes" (list [(call "indexOf" 10:18@1205 [(lit str "hello") (lit str "l")]) (call "indexOf" 10:41@1228 [(lit str "hello") (lit str "l") (lit int 3)]) (call "indexOf" 10:67@1254 [(lit str "hello") (lit str "z")]) (call "indexOf" 10:90@1277 [(list [(lit int 1) (lit int 2) (lit int 3) (lit int 2)]) (lit int 2) (lit int 2)]) (call "indexOf" 10:119@1306 [(lit str "\u{1f44d}\u{1f3fd}a") (lit str "a")]) (call "indexOf" 10:139@1329 [(lit str "abc") (lit str "") (lit int 9)])]) 10:7@1194
+state "numbers" (list [(call "parseInt" 11:18@1369 [(lit str " 42 ")]) (call "parseInt" 11:36@1387 [(lit str "+7")]) (call "parseInt" 11:52@1403 [(lit str "4.2")]) (call "parseInt" 11:69@1420 [(lit double 400f333333333333)]) (call "parseInt" 11:84@1435 [(lit str "99999999999999999999")]) (call "parseDouble" 11:118@1469 [(lit str "1e3")]) (call "parseDouble" 11:138@1489 [(lit str ".5")]) (call "parseDouble" 11:157@1508 [(lit str "inf")]) (call "parseDouble" 11:177@1528 [(lit str " 0x1p-2 ")])]) 11:7@1358
+state "lists" (list [(call "unique" 12:16@1568 [(list [(lit int 1) (lit double 3ff0000000000000) (lit int 2) (lit str "2") (lit int 2)])]) (call "zip" 12:45@1597 [(list [(lit int 1) (lit int 2) (lit int 3)]) (list [(lit str "a") (lit str "b")])]) (call "chunk" 12:73@1625 [(list [(lit int 1) (lit int 2) (lit int 3) (lit int 4) (lit int 5)]) (lit int 2)]) (call "chunk" 12:100@1652 [(list [(lit int 1)]) (lit int 0)]) (call "removeAt" 12:115@1667 [(list [(lit int 1) (lit int 2) (lit int 3)]) (lit int 1)]) (call "removeAt" 12:139@1691 [(list [(lit int 1)]) (lit int 5)])]) 12:7@1559
+state "clamps" (list [(call "clamp" 13:17@1725 [(lit int 9) (lit int 0) (lit int 5)]) (call "clamp" 13:33@1741 [(neg (lit int 1)) (lit int 0) (lit int 5)]) (call "clamp" 13:50@1758 [(lit int 3) (lit int 0) (lit int 5)]) (call "clamp" 13:66@1774 [(lit int 1) (lit int 5) (lit int 0)]) (call "clamp" 13:82@1790 [(lit str "b") (lit str "a") (lit str "c")])]) 13:7@1715
+state "formats" (list [(call "format" 14:18@1829 [(lit str "{0} and %@") (lit str "a") (lit str "b")]) (call "format" 14:50@1861 [(lit str "%2$@ %1$@") (lit str "x") (lit str "y")]) (call "format" 14:81@1892 [(lit str "100%%")])]) 14:7@1818
+state "records" (list [(call "mergeRecord" 15:18@1926 [(rec [("a" (lit int 1)) ("b" (lit int 2))]) (rec [("b" (lit int 3))])]) (call "mergeRecord" 15:59@1967 [(rec [("a" (lit int 1))]) (rec [("c" (lit int 2))]) (lit null)]) (call "mergeRecord" 15:97@2005 [(rec [("a" (lit int 1))]) (lit int 3)])]) 15:7@1915
+state "jsons" (list [(call "jsonParse" 16:16@2046 [(lit str "{\u{22}b\u{22}: [1, 2.5, \u{22}x/y\u{22}], \u{22}a\u{22}: null}")]) (call "jsonEncode" 16:70@2100 [(rec [("b" (list [(lit int 1) (lit double 4004000000000000) (lit str "x/y")])) ("a" (lit null)) ("c" (lit true))])]) (call "jsonEncode" 16:127@2157 [(list [(lit int 1) (lit str "two") (lit false)])]) (call "jsonEncode" 16:158@2188 [(lit str "line\u{a}breaku{1}")]) (call "jsonParse" 16:190@2220 [(lit str "[1,]")])]) 16:7@2037
+state "encodings" (list [(call "jsonEncode" 17:20@2258 [(list [(lit double 3fb999999999999a) (lit double 3ff0000000000000) (mul (lit double 4202a05f20000000) (lit double 4202a05f20000000)) (neg (lit double 0)) (lit double 419d6f34547df3b6) (lit double 3e7ad7f29abcaf48) (lit double 4321c37937e08000) (lit double 4341c37937e08000) (lit double 3fd5555555555555)])]) (call "jsonEncode" 17:168@2406 [(rec [("b10" (lit int 1)) ("Z" (lit int 2)) ("a" (lit int 3)) ("b9" (lit int 4)) ("B9" (lit int 5)) ("b09" (lit int 6))])]) (call "jsonEncode" 17:236@2474 [(lit str "tab\u{9}herer\u{22}q\u{22} \u{e9}\u{2728}")]) (call "jsonEncode" 17:271@2509 [(list [(list [(list [(lit int 1)])])])])]) 17:7@2245
+state "dates" (list [(call "dateParse" 18:16@2545 [(lit str "2024-02-29T12:00:00+01:00")]) (call "dateParse" 18:56@2585 [(lit str "2023-02-29T12:00:00Z")]) (call "dateParse" 18:91@2620 [(lit str "1970-01-01T00:00:00.5Z")]) (call "dateParse" 18:128@2657 [(lit str "1582-10-04T00:00:00Z")]) (call "dateParse" 18:163@2692 [(lit str "1582-10-10T00:00:00Z")]) (call "dateParse" 18:198@2727 [(lit str "1500-02-29T00:00:00Z")])]) 18:7@2536
+state "stamps" (list [(call "dateFormat" 19:17@2778 [(call "dateParse" 19:28@2789 [(lit str "2024-02-29T11:00:00.25Z")])]) (call "dateFormat" 19:67@2828 [(call "dateParse" 19:78@2839 [(lit str "0999-03-01T00:00:00Z")])]) (call "dateDayRange" 19:114@2875 [(call "dateParse" 19:127@2888 [(lit str "2024-02-29T11:00:00Z")])])]) 19:7@2768
+state "colors" (list [(call "color" 20:17@2940 [(lit str "black") (lit double 3fe0000000000000)]) (call "color" 20:38@2961 [(lit str "#fff") (lit str "#000")]) (call "color" 20:61@2984 [(lit str "accent") (lit str "secondary") (lit double 3fd0000000000000)]) (call "color" 20:97@3020 [(lit str "clear")]) (call "hsl" 20:113@3036 [(lit int 120) (lit double 3fe0000000000000) (lit double 3fe0000000000000)]) (call "hsl" 20:133@3056 [(lit int 0) (lit int 1) (lit double 3fe0000000000000) (lit double 3fe0000000000000)])]) 20:7@2930
+root (view "Text" 21:1@3077 [(arg - (lit str "built-ins"))] - - [])
+half 0: 1:7 unterminated string
+drop 0: ok 23529e1e7d310777
+half 1: 2:36 expected ',' or ']'
+drop 1: ok 3dfea9b27f4eb66f
+half 2: 3:75 unterminated string
+drop 2: ok dd26e1bcd1a2593e
+half 3: 4:92 expected ',' or ']'
+drop 3: ok 7c8eb8aa84b38040
+half 4: 5:81 expected ',' or ']'
+drop 4: ok 8269f87884a92c77
+half 5: 6:89 expected ',' or ']'
+drop 5: ok c6b21e35c30ff3f
+half 6: 7:63 unterminated string
+drop 6: ok adc1b7a7d5d2920
+half 7: 8:73 expected ',' or ']'
+drop 7: ok 4240154835cbac54
+half 8: 9:67 unterminated string
+drop 8: ok 999a62ccbe985f8c
+half 9: 10:75 unterminated string
+drop 9: ok 1574374f10e9b021
+half 10: 11:93 unterminated string
+drop 10: ok e82593827d583d5c
+half 11: 12:78 expected ',' or ']'
+drop 11: ok 6ee767850512160d
+half 12: 13:52 expected ',' or ']'
+drop 12: ok fe902a1c9e19b36
+half 13: 14:49 expected an expression
+drop 13: ok 47f01f59a2fc5390
+half 14: 15:61 expected ',' or ']'
+drop 14: ok 22b3a9cc28b4916d
+half 15: 16:104 expected an expression
+drop 15: ok c251462facc928b6
+half 16: 17:146 expected an expression
+drop 16: ok 24a3bb712b999d74
+half 17: 18:101 unterminated string
+drop 17: ok 2f95cf0a02e33bb6
+half 18: 19:81 expected ',' or ')'
+drop 18: ok 1303f570e5e8dc1e
+half 19: 20:77 expected an expression
+drop 19: ok 13ab52ba8280e101
+half 20: 21:6 unterminated string
+drop 20: ok bc6973dd0522b46d
+half 21: ok 120d4482030295d0
+drop 21: ok 120d4482030295d0

@@ -1,0 +1,76 @@
+span 448 1244
+span 497 1187
+span 567 1067
+span 603 611
+span 630 1014
+span 1043 1051
+span 1086 1164
+imports "p2d"
+constants 
+on "settle" [] false [(compound "jumps" add (lit int 1) 7:15@434)] 7:4@423
+title "Bubble letters"
+state "messages" (list [(rec [("id" (lit str "m1")) ("out" (lit false)) ("t" (lit str "Hey! Did you see the new Loom letters?"))]) (rec [("id" (lit str "m2")) ("out" (lit true)) ("t" (lit str "Hover a bubble and its letters jump \u{1f389}"))]) (rec [("id" (lit str "m3")) ("out" (lit false)) ("t" (lit str "Kerning, ligatures (fi, ffl), emoji \u{1f44d}\u{1f3fd} and \u{5e9}\u{5dc}\u{5d5}\u{5dd} stay whole"))]) (rec [("id" (lit str "m4")) ("out" (lit true)) ("t" (lit str "They spin, fall back on springs and land exactly where the text was."))])]) 4:7@41
+state "jumps" (lit int 0) 5:7@409
+root (view "Physics" 9:1@448 [(arg "gravity" (list [(lit int 0) (lit int 1500)])) (arg "bounds" (lit false))] [(view "VStack" 10:5@497 [(arg "spacing" (lit int 8))] [(for "m" - (id "messages" 11:18@535) (field (id "m" 11:31@548) "id" 11:33@550) [(view "HStack" 12:13@567 [] [(if (field (id "m" 13:20@595) "out" 13:22@597) [(view "Spacer" 13:28@603 [] - - [])] -) (view "Text" 14:17@630 [(arg - (field (id "m" 14:22@635) "t" 14:24@637))] - - [(mod "font" 14:27@640 [(arg "size" (lit int 15))] -) (mod "color" 14:42@655 [(arg - (? (field (id "m" 14:48@661) "out" 14:50@663) (lit str "#ffffff") (lit str "#000000")))] -) (mod "lineLimit" 14:79@692 [(arg - (lit int 4))] -) (mod "padding" 15:22@726 [(arg "h" (lit int 12)) (arg "v" (lit int 8))] -) (mod "letters" 16:22@768 [] -) (mod "id" 17:22@799 [(arg - (field (id "m" 17:25@802) "id" 17:27@804))] -) (mod "background" 18:22@829 [(arg - (? (field (id "m" 18:33@840) "out" 18:35@842) (lit str "#3a8ef6") (lit str "#ffffff")))] -) (mod "cornerRadius" 19:22@892 [(arg - (lit int 18))] -) (mod "frame" 20:22@930 [(arg "maxWidth" (lit int 260))] -) (mod "onHover" 21:22@972 [(arg - (action [(if (id "hovering" 21:35@985) [(host "p2d.jump" 21:46@996 [(field (id "m" 21:55@1005) "id" 21:57@1007)])] [])]))] -)]) (if (not (field (id "m" 22:21@1035) "out" 22:23@1037)) [(view "Spacer" 22:29@1043 [] - - [])] -)] - [])] [] 11:9@526) (view "Text" 25:9@1086 [(arg - (interp [(lit str "settled ") (id "jumps" 25:25@1102) (lit str " times")]))] - - [(mod "font" 25:40@1117 [(arg "size" (lit int 11))] -) (mod "color" 25:55@1132 [(arg - (lit str "#8e8e93"))] -) (mod "padding" 25:72@1149 [(arg "top" (lit int 6))] -)])] - [(mod "padding" 27:6@1176 [(arg - (lit int 16))] -)])] - [(mod "frame" 29:2@1191 [(arg "width" (lit int 380)) (arg "height" (lit int 420))] -) (mod "background" 30:2@1223 [(arg - (lit str "#dfe7ee"))] -)])
+half 0: 1:7 unterminated string
+drop 0: ok 830645b75dcc6f15
+half 1: ok 8f5534115e161067
+drop 1: 20:54 unknown mutation .jump(): p2d takes = value, += value, -= value, *= value, .toggle(), .append(value) or .remove(at: index)
+half 2: ok abd288e8320f7d3d
+drop 2: ok 16d92c472649b294
+half 3: 4:180 unterminated string
+drop 3: ok 211a442ffff8a311
+half 4: 5:8 expected '='
+drop 4: ok 7dce3780302efd18
+half 5: ok 99708d467534a81f
+drop 5: ok cbcd8e2c9f1d47cc
+half 6: 7:14 unexpected end of file in action
+drop 6: ok 21d29a0f43d02fad
+half 7: ok ca7cdc3f627aeac
+drop 7: ok 4bca7af4428aae48
+half 8: 9:23 expected ',' or ']'
+drop 8: 27:1 expected identifier
+half 9: 10:13 expected ',' or ')'
+drop 9: 27:1 expected identifier
+half 10: 11:19 expected '{'
+drop 10: 27:1 expected identifier
+half 11: 12:11 unexpected end of file, expected '}'
+drop 11: 27:1 expected identifier
+half 12: 13:19 expected an expression
+drop 12: ok 8f77749f5910298b
+half 13: 14:46 unexpected end of file, expected '}'
+drop 13: 14:21 expected identifier
+half 14: 15:21 unexpected end of file, expected '}'
+drop 14: ok bce2d4ebfaf8753a
+half 15: 16:16 unexpected end of file, expected '}'
+drop 15: ok 3fa858d930125bd1
+half 16: 17:15 unexpected end of file, expected '}'
+drop 16: ok 3919206d343929ce
+half 17: 18:32 unexpected end of file, expected '}'
+drop 17: ok 8a17c16b03f697ee
+half 18: 19:19 unexpected end of file, expected '}'
+drop 18: ok 26ffde022266a580
+half 19: 20:21 unexpected end of file, expected '}'
+drop 19: ok 5f1df68f5063737
+half 20: 21:32 unexpected end of file in action
+drop 20: ok b15ccd99712220f5
+half 21: 22:20 expected an expression
+drop 21: ok 17ae6bf86dd63641
+half 22: 23:7 unexpected end of file, expected '}'
+drop 22: 30:1 unexpected end of file, expected '}'
+half 23: 24:5 unexpected end of file, expected '}'
+drop 23: 30:1 unexpected end of file, expected '}'
+half 24: 25:44 unexpected end of file, expected '}'
+drop 24: ok 56afb83933e0bc66
+half 25: 26:3 unexpected end of file, expected '}'
+drop 25: 30:1 unexpected end of file, expected '}'
+half 26: 27:9 unexpected end of file, expected '}'
+drop 26: ok f0ce874b70e64da4
+half 27: 28:1 unexpected end of file, expected '}'
+drop 27: 30:1 unexpected end of file, expected '}'
+half 28: 29:16 expected ',' or ')'
+drop 28: ok e16d09447817304a
+half 29: ok 24e375b252bf3b5f
+drop 29: ok 3b96c87717be0b1b
+half 30: ok 9af6541061ed2b3b
+drop 30: ok 9af6541061ed2b3b

@@ -1,0 +1,19 @@
+error 6:136 nesting deeper than 128 levels
+half 0: 1:20 expected an expression
+drop 0: 5:136 nesting deeper than 128 levels
+half 1: 2:35 expected an expression
+drop 1: 5:136 nesting deeper than 128 levels
+half 2: 3:37 expected an expression
+drop 2: 5:136 nesting deeper than 128 levels
+half 3: 4:37 expected an expression
+drop 3: 5:136 nesting deeper than 128 levels
+half 4: 5:65 expected an expression
+drop 4: 5:136 nesting deeper than 128 levels
+half 5: 6:69 expected an expression
+drop 5: 6:137 nesting deeper than 128 levels
+half 6: 6:136 nesting deeper than 128 levels
+drop 6: 6:136 nesting deeper than 128 levels
+half 7: 6:136 nesting deeper than 128 levels
+drop 7: 6:136 nesting deeper than 128 levels
+half 8: 6:136 nesting deeper than 128 levels
+drop 8: 6:136 nesting deeper than 128 levels

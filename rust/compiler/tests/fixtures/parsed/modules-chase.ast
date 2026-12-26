@@ -1,0 +1,74 @@
+imports 
+import "loom:vec3" "v" 1:8@7
+constants "defaults"
+binding "orbit" "a" - (add (field (id "c" 8:13@330) "orbit" 8:15@332) (mul (field (id "cfg" 8:23@340) "orbitSpeed" 8:27@344) (id "dt" 8:40@357))) 8:9@326
+binding "orbit" "want" - (call "v.add" 9:16@375 [(id "p" 9:22@381) (list [(mul (call "sin" 9:26@385 [(id "a" 9:30@389)]) (field (id "cfg" 9:35@394) "orbitRadius" 9:39@398)) (field (id "cfg" 9:52@411) "orbitHeight" 9:56@415) (mul (call "cos" 9:69@428 [(id "a" 9:73@432)]) (field (id "cfg" 9:78@437) "orbitRadius" 9:82@441))])]) 9:9@368
+binding "step" "moving" - (gt (call "v.len" 14:18@699 [(call "v.flat" 14:24@705 [(id "velocity" 14:31@712)])]) (lit int 2)) 14:9@690
+binding "step" "dir" - (? (id "moving" 15:15@741) (call "v.norm" 15:24@750 [(call "v.flat" 15:31@757 [(id "velocity" 15:38@764)])]) (call "v.norm" 15:51@777 [(call "v.flat" 15:58@784 [(id "forward" 15:65@791)])])) 15:9@735
+binding "step" "want" - (call "v.add" 16:16@816 [(call "v.madd" 16:22@822 [(id "p" 16:29@829) (id "dir" 16:32@832) (neg (field (id "cfg" 16:38@838) "distance" 16:42@842))]) (list [(lit int 0) (field (id "cfg" 16:57@857) "height" 16:61@861) (lit int 0)])]) 16:9@809
+binding "step" "look" - (call "v.madd" 17:16@888 [(id "p" 17:23@895) (id "velocity" 17:26@898) (field (id "cfg" 17:36@908) "lookAhead" 17:40@912)]) 17:9@881
+binding "up" "d" - (call "v.norm" 24:13@1398 [(call "v.sub" 24:20@1405 [(field (id "c" 24:26@1411) "look" 24:28@1413) (field (id "c" 24:34@1419) "eye" 24:36@1421)])]) 24:9@1394
+binding "up" "r" - (call "v.norm" 25:13@1439 [(call "v.cross" 25:20@1446 [(id "d" 25:28@1454) (list [(lit int 0) (lit int 1) (lit int 0)])])]) 25:9@1435
+title ""
+state "defaults" (rec [("distance" (lit int 7)) ("height" (lit int 2)) ("lag" (lit double 3fd0000000000000)) ("lookAhead" (lit double 3fd6666666666666)) ("bank" (lit double 3fe0000000000000)) ("orbitRadius" (lit int 6)) ("orbitHeight" (lit double 4004000000000000)) ("orbitSpeed" (lit double 3fd6666666666666)) ("fov" (lit int 55))]) 3:5@31
+func "start" ["p"] (rec [("eye" (list [(index (id "p" 5:26@211) (lit int 0)) (add (index (id "p" 5:32@217) (lit int 1)) (lit int 3)) (add (index (id "p" 5:42@227) (lit int 2)) (lit int 8))])) ("look" (id "p" 5:61@246)) ("roll" (lit int 0)) ("orbit" (lit int 0)) ("mode" (lit str "chase"))]) 5:6@191
+func "orbit" ["cfg" "c" "p" "dt"] (rec [("eye" (call "v.damp3" 10:20@474 [(field (id "c" 10:28@482) "eye" 10:30@484) (id "want" 10:35@489) (mul (field (id "cfg" 10:41@495) "lag" 10:45@499) (lit int 4)) (id "dt" 10:54@508)])) ("look" (call "v.damp3" 10:67@521 [(field (id "c" 10:75@529) "look" 10:77@531) (id "p" 10:83@537) (field (id "cfg" 10:86@540) "lag" 10:90@544) (id "dt" 10:95@549)])) ("roll" (call "v.damp" 10:108@562 [(field (id "c" 10:115@569) "roll" 10:117@571) (lit int 0) (lit double 3fd3333333333333) (id "dt" 10:131@585)])) ("orbit" (id "a" 10:145@599)) ("mode" (lit str "orbit"))]) 7:6@295
+func "step" ["cfg" "c" "p" "forward" "velocity" "bank" "landed" "dt"] (? (id "landed" 18:12@934) (call "orbit" 18:21@943 [(id "cfg" 18:27@949) (id "c" 18:32@954) (id "p" 18:35@957) (id "dt" 18:38@960)]) (rec [("eye" (call "v.damp3" 18:52@974 [(field (id "c" 18:60@982) "eye" 18:62@984) (id "want" 18:67@989) (field (id "cfg" 18:73@995) "lag" 18:77@999) (id "dt" 18:82@1004)])) ("look" (call "v.damp3" 18:95@1017 [(field (id "c" 18:103@1025) "look" 18:105@1027) (id "look" 18:111@1033) (mul (field (id "cfg" 18:117@1039) "lag" 18:121@1043) (lit double 3fe0000000000000)) (id "dt" 18:132@1054)])) ("roll" (call "v.damp" 18:145@1067 [(field (id "c" 18:152@1074) "roll" 18:154@1076) (mul (id "bank" 18:160@1082) (field (id "cfg" 18:167@1089) "bank" 18:171@1093)) (lit double 3fd3333333333333) (id "dt" 18:182@1104)])) ("orbit" (call "atan2" 18:196@1118 [(sub (index (field (id "c" 18:202@1124) "eye" 18:204@1126) (lit int 0)) (index (id "p" 18:213@1135) (lit int 0))) (sub (index (field (id "c" 18:219@1141) "eye" 18:221@1143) (lit int 2)) (index (id "p" 18:230@1152) (lit int 2)))])) ("mode" (lit str "chase"))])) 13:6@627
+func "pull" ["c" "hit"] (? (eq (id "hit" 21:21@1199) (lit null)) (id "c" 21:34@1212) (rec [("eye" (call "v.madd" 21:46@1224 [(list [(field (id "hit" 21:54@1232) "x" 21:58@1236) (field (id "hit" 21:61@1239) "y" 21:65@1243) (field (id "hit" 21:68@1246) "z" 21:72@1250)]) (call "v.norm" 21:76@1254 [(call "v.sub" 21:83@1261 [(field (id "c" 21:89@1267) "look" 21:91@1269) (list [(field (id "hit" 21:98@1276) "x" 21:102@1280) (field (id "hit" 21:105@1283) "y" 21:109@1287) (field (id "hit" 21:112@1290) "z" 21:116@1294)])])]) (lit double 3fd3333333333333)])) ("look" (field (id "c" 21:136@1314) "look" 21:138@1316)) ("roll" (field (id "c" 21:152@1330) "roll" 21:154@1332)) ("orbit" (field (id "c" 21:169@1347) "orbit" 21:171@1349)) ("mode" (field (id "c" 21:186@1364) "mode" 21:188@1366))])) 21:6@1184
+func "up" ["c"] (call "v.madd" 26:12@1480 [(call "v.scale" 26:19@1487 [(list [(lit int 0) (lit int 1) (lit int 0)]) (call "cos" 26:38@1506 [(field (id "c" 26:42@1510) "roll" 26:44@1512)])]) (id "r" 26:52@1520) (call "sin" 26:55@1523 [(field (id "c" 26:59@1527) "roll" 26:61@1529)])]) 23:6@1378
+half 0: ok 5c6eb03252334cc0
+drop 0: ok 1cb23ccb6e9cf738
+half 1: ok a5d33b8f8e620465
+drop 1: ok c6a0afe937ca8b45
+half 2: 3:77 unterminated string
+drop 2: ok 9372f13c00df8c1
+half 3: ok fb1499b505d7e35e
+drop 3: ok d7187c3fdc443377
+half 4: 5:52 expected an expression
+drop 4: ok 6e697d1c0a5ddce0
+half 5: ok 2bcdeeec5ff1cd69
+drop 5: ok 11a6b5ea3b52cc09
+half 6: 7:14 expected ',' or ')'
+drop 6: 9:12 expected identifier
+half 7: 8:21 unexpected end of file in action
+drop 7: ok a5f9e88ed8584588
+half 8: 9:48 expected ',' or ']'
+drop 8: ok e874e0809d9cb43b
+half 9: 10:82 expected an expression
+drop 9: ok 5347e029ad895503
+half 10: 11:1 unexpected end of file in action
+drop 10: 12:6 expected an assignment
+half 11: ok 62ce2169d34d762e
+drop 11: ok 3f057ea86a9e0381
+half 12: 13:30 expected identifier
+drop 12: 17:19 expected identifier
+half 13: 14:23 unexpected end of file in action
+drop 13: ok 10a921b5ce9d8336
+half 14: 15:37 expected ',' or ')'
+drop 14: ok 6b4877bdb946bb63
+half 15: 16:36 expected an expression
+drop 15: ok 3c809019bd085c87
+half 16: 17:25 expected an expression
+drop 16: ok 72a7807ec366862
+half 17: 18:127 expected an expression
+drop 17: ok 596b235e5c2546d8
+half 18: 19:1 unexpected end of file in action
+drop 18: 20:6 expected an assignment
+half 19: ok 5480be25bdcde1a2
+drop 19: ok 47c85868c56190dc
+half 20: 21:97 expected an expression
+drop 20: ok a96319b3a1b4d1bc
+half 21: ok e6fb8f2cab4353b6
+drop 21: ok 9b18947e8f00a870
+half 22: ok aa8143d7dccb64fa
+drop 22: 26:1 expected identifier
+half 23: 24:21 expected ',' or ')'
+drop 23: ok aaff7c1e1b0730ac
+half 24: 25:21 expected ',' or ')'
+drop 24: ok 629c8c5503189d7a
+half 25: 26:34 expected an expression
+drop 25: ok 97a29f89c13275d3
+half 26: 27:1 unexpected end of file in action
+drop 26: 27:1 unexpected end of file in action
+half 27: ok c284529c3a43a65f
+drop 27: ok c284529c3a43a65f

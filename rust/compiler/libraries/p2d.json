@@ -1,0 +1,443 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.push",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "dx",
+        "dy"
+      ],
+      "summary" : "Adds (dx, dy) points per second to the body's velocity and wakes it: p2d.push(\"card1\", 0, -900)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.velocity",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "vx",
+        "vy"
+      ],
+      "summary" : "Sets the body's velocity in points per second."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.glide",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "x",
+        "y",
+        "seconds"
+      ],
+      "summary" : "Drive a kinematic body to a point on the visible physics clock, then send on arrive(id). A glide replaces any previous glide on the same body."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.spin",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "degreesPerSecond"
+      ],
+      "summary" : "Adds angular velocity to the body."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.place",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "x",
+        "y",
+        "angle"
+      ],
+      "summary" : "Moves the body's centre to (x, y) in the container (and its angle in degrees), keeping its velocity."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.toss",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "Throws the body up with a random sideways velocity and spin (deterministic per world)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.shake",
+      "optional" : 1,
+      "parameters" : [
+        "strength"
+      ],
+      "summary" : "Kicks every dynamic body with a random impulse (strength in points per second, default 600)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.gravity",
+      "optional" : 0,
+      "parameters" : [
+        "x",
+        "y"
+      ],
+      "summary" : "Sets the world's gravity in points per second squared and wakes every body."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.wake",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Wakes every body."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.reset",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Puts every body back at its laid-out frame with no velocity."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.burst",
+      "optional" : 4,
+      "parameters" : [
+        "x",
+        "y",
+        "count",
+        "power",
+        "colors",
+        "physics"
+      ],
+      "summary" : "Throws confetti up from (x, y) in the container: count pieces (default 80) at up to power points per second (default 900), in up to 8 colors (theme tokens or hex; default a bright confetti palette). Drawn by one instanced Metal layer over the container, gone when they land and fade. With several Physics containers, physics is the .id of the one to burst in (default the first on screen)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.confetti",
+      "optional" : 2,
+      "parameters" : [
+        "count",
+        "physics"
+      ],
+      "summary" : "Rains confetti from the top edge of the container (count pieces, default 150). With several Physics containers, physics is the .id of the one to rain in (default the first on screen)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.steer",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "x",
+        "y",
+        "speed",
+        "acceleration"
+      ],
+      "summary" : "Walks a dynamic or kinematic body to (x, y) in the container on the physics clock: it accelerates at up to acceleration points per second squared (default 4 × speed) to at most speed points per second, slows down near the point, stops there and sends on arrive(id); it keeps colliding on the way. y nil steers only x (a side view with gravity). A new steer replaces the old one; speed 0 stops. A Sprite on the body plays its walk clip while it moves and idle when it stops, and faces the way it goes. The document does nothing per frame."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.motor",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "speed"
+      ],
+      "summary" : "Sets the motor speed of the body's revolute, wheel (degrees per second) or prismatic (points per second) joints: p2d.motor(\"lift\", -80)."
+    },
+    {
+      "access" : "public",
+      "kind" : "source",
+      "name" : "p2d.position",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "everyMs"
+      ],
+      "summary" : "The body's centre [x, y] in container points, read back into state at most every everyMs (default 100, 0 = every frame) and once more when the world settles: state ball = [0, 0] from p2d.position(\"ball\"). Only a value that changed updates the slot."
+    },
+    {
+      "access" : "public",
+      "kind" : "source",
+      "name" : "p2d.angle",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "everyMs"
+      ],
+      "summary" : "The body's angle in degrees, read back like p2d.position: state tilt = 0 from p2d.angle(\"plank\", 50)."
+    },
+    {
+      "access" : "public",
+      "kind" : "source",
+      "name" : "p2d.positions",
+      "optional" : 1,
+      "parameters" : [
+        "everyMs"
+      ],
+      "summary" : "Every body with an .id as a record id: [x, y, angle], read back like p2d.position (default every 250 ms): state where = [:] from p2d.positions()."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.regionQuery",
+      "optional" : 0,
+      "parameters" : [
+        "x1",
+        "y1",
+        "x2",
+        "y2"
+      ],
+      "summary" : "Returns up to 64 named bodies overlapping the axis-aligned rectangle in container points."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.pointQuery",
+      "optional" : 0,
+      "parameters" : [
+        "x",
+        "y"
+      ],
+      "summary" : "In an action: the id of the body under (x, y) in container points, or nil: let hit = p2d.pointQuery(x, y)."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.raycast",
+      "optional" : 1,
+      "parameters" : [
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "layers"
+      ],
+      "summary" : "In an action: the first body hit by the segment from (x1, y1) to (x2, y2) in container points as [\"id\": id, \"x\": x, \"y\": y, \"nx\": nx, \"ny\": ny], or nil. layers (a list of Physics(layers:) names or a category bitmask) limits the hits to bodies in those layers."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.shapeCast",
+      "optional" : 1,
+      "parameters" : [
+        "radius",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "layers"
+      ],
+      "summary" : "In an action: sweeps a circle of radius points from (x1, y1) to (x2, y2) and returns the first rigid body it touches as [\"id\": id, \"x\": x, \"y\": y, \"fraction\": f] (the circle's centre at contact, f from 0 to 1 along the sweep), or nil. layers (a list of Physics(layers:) names or a category bitmask) limits the hits to bodies in those layers."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.force",
+      "optional" : 2,
+      "parameters" : [
+        "id",
+        "fx",
+        "fy",
+        "x",
+        "y"
+      ],
+      "summary" : "Applies a force (kg·points/s²) for the next physics step at the body's centre or at the container point (x, y). Call it from on fixedTick."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.torque",
+      "optional" : 0,
+      "parameters" : [
+        "id",
+        "torque"
+      ],
+      "summary" : "Applies a torque (kg·points²/s²) for the next physics step."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.boxCast",
+      "optional" : 3,
+      "parameters" : [
+        "width",
+        "height",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "layers",
+        "ignore",
+        "oneWay"
+      ],
+      "summary" : "In an action: sweeps an axis-aligned box width × height points with its centre from (x1, y1) to (x2, y2) and returns the first solid shape it touches as [\"id\":, \"x\":, \"y\": (the box centre at contact), \"fraction\": 0…1 along the sweep, \"nx\":, \"ny\": (the contact normal out of the obstacle), \"vx\":, \"vy\": (the obstacle's velocity, for moving platforms), \"oneWay\":], or nil. layers limits the obstacles, ignore skips one body (the mover itself), and oneWay: true also stops on one-way platforms when the box moves down onto them. The building block for kinematic character controllers written in Loom."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.keys",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: the names of the keys held down now, sorted (\"left\", \"right\", \"up\", \"down\", \"space\", letters), for polling input in on fixedTick. A click in the container focuses it for keys."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.body",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: the body's state at the last step as [\"x\": x, \"y\": y, \"angle\": degrees, \"vx\": vx, \"vy\": vy] (centre in container points, velocity in points per second), or nil: let hero = p2d.body(\"hero\")."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.input",
+      "optional" : 2,
+      "parameters" : [
+        "id",
+        "move",
+        "jump",
+        "down"
+      ],
+      "summary" : "Holds the input of a .body(.platformer) character until the next call: move -1…1, jump held (a press is buffered, a release cuts the jump short), down held (down with a jump drops through a one-way platform). It adds to the arrow keys when the character has keys: true."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.controller",
+      "optional" : 0,
+      "parameters" : [
+        "id"
+      ],
+      "summary" : "In an action: a .body(.platformer) character as [\"x\", \"y\", \"vx\", \"vy\", \"grounded\", \"state\", \"facing\", \"wall\", \"coyote\"] (centre and velocity in container points; state is \"idle\", \"run\", \"jump\" or \"fall\"), or nil."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.play",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "clip",
+        "restart"
+      ],
+      "summary" : "Switches a Sprite to a clip of its sprite sheet (restart: true replays it from the first frame). The Sprite's clip: argument takes over again when its value changes."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.cameraShake",
+      "optional" : 1,
+      "parameters" : [
+        "amount"
+      ],
+      "summary" : "Adds trauma 0…1 (default 0.5) to the Physics(camera:) shake; the offset grows with trauma squared and decays at the camera's shakeDecay per second."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.camera",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: the visible world rectangle of a Physics(camera:) container as [\"x\", \"y\", \"w\", \"h\"] in container points, or nil without a camera."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.time",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: the fixed-step game time in seconds (physics steps × step length, scaled by timeScale and stopped while paused)."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.path",
+      "optional" : 1,
+      "parameters" : [
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "diagonal"
+      ],
+      "summary" : "In an action: an A* path over the collision grid of the container's Tilemaps from (x1, y1) to (x2, y2) in container points, as a list of [x, y] tile centres (straightened where the line is clear), or nil when no path exists. diagonal (default true) allows corner-safe diagonal steps."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.tile",
+      "optional" : 1,
+      "parameters" : [
+        "x",
+        "y",
+        "layer"
+      ],
+      "summary" : "In an action: the tile id at a container point (the first colliding layer, or the named layer), 0 for empty."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.setTile",
+      "optional" : 1,
+      "parameters" : [
+        "x",
+        "y",
+        "id",
+        "layer"
+      ],
+      "summary" : "Changes the tile at a container point (0 clears it). The tile's chunk is redrawn and its colliders are merged again on the next step."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "p2d.objects",
+      "optional" : 1,
+      "parameters" : [
+        "type"
+      ],
+      "summary" : "In an action: the object layer entries of the container's Tilemaps (Tiled points and rectangles) as [\"id\", \"name\", \"type\", \"x\", \"y\", \"w\", \"h\", \"props\"] in container points, optionally only those of a type."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "p2d.jump",
+      "optional" : 2,
+      "parameters" : [
+        "id",
+        "power",
+        "spin"
+      ],
+      "summary" : "Throws the body up with a random sideways velocity and spin; on a Text with .letters every letter jumps on its own spring and settles back into the static text: .onHover { if hovering { p2d.jump(\"msg\") } }. power in points per second (default 520), spin in degrees per second (default 540)."
+    }
+  ],
+  "name" : "p2d",
+  "summary" : "Physics for views inside a Physics { } container (Loom2D). Actions, public. Element ids are the bodies' .id(...) values; velocities are in points per second. They do nothing when the host doesn't link Loom2D or no body has the id."
+}

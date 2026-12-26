@@ -1,0 +1,297 @@
+span 992 1186
+span 1013 1068
+span 1070 1111
+span 1190 5859
+span 1203 3827
+span 1232 1977
+span 1265 1374
+span 1274 1282
+span 1284 1354
+span 1387 1502
+span 1515 1552
+span 1565 1636
+span 1649 1858
+span 1670 1711
+span 1713 1754
+span 1756 1792
+span 1871 1879
+span 1986 3790
+span 2029 3760
+span 2087 2439
+span 2149 2195
+span 2230 2320
+span 2343 2387
+span 2456 2942
+span 2518 2553
+span 2574 2623
+span 2959 3746
+span 3087 3508
+span 3224 3364
+span 3570 3680
+span 3851 4068
+span 3860 3868
+span 3870 3998
+span 4100 5177
+span 4121 4167
+span 4180 5112
+span 4239 4733
+span 4268 4349
+span 4370 4378
+span 4399 4435
+span 4456 4464
+span 4485 4715
+span 4750 4885
+span 4902 5033
+span 5212 5851
+span 5233 5279
+span 5292 5769
+span 5330 5370
+span 5387 5708
+span 5429 5550
+span 5571 5690
+imports 
+constants 
+on "key" ["name"] false [(if (and (eq (id "name" 26:8@823) (lit str "escape")) (id "discarding" 26:28@843)) [(animate 3fc999999999999a [(assign "discarding" (lit false) 26:62@877)])] [(if (and (eq (id "name" 27:13@912) (lit str "escape")) (id "editing" 27:33@932)) [(callAction "cancel" 27:43@942 [])] [])])] 25:4@804
+title ""
+state "name" (lit str "Alex Morgan") 1:7@6
+state "bio" (lit str "Product designer. Coffee, cameras and long walks; based in Lisbon and happy to talk about type, motion, tools and the small details that make an interface feel calm.") 2:7@33
+state "username" (lit str "alexmorgan") 3:7@213
+state "scrollY" (lit int 0) 4:7@243
+state "bioOpen" (lit false) 5:7@261
+state "toast" (lit false) 6:7@283
+state "toastJob" (lit null) 7:7@303
+state "tab" (lit int 0) 8:7@324
+state "editing" (lit false) 9:7@338
+state "draftName" (lit str "") 10:7@360
+state "draftBio" (lit str "") 11:7@381
+state "discarding" (lit false) 12:7@401
+state "rows" (add (list [(rec [("id" (lit int 0)) ("tabs" (lit true))])]) (call "map" 13:42@461 [(call "range" 13:46@465 [(lit int 60)]) (lambda ["i"] (rec [("id" (add (id "i" 13:69@488) (lit int 1))) ("tabs" (lit false))]) 13:57@476)])) 13:7@426
+component "Action" "Action" [("title" -) ("icon" -)] [(view "VStack" 31:5@992 [(arg "spacing" (lit int 4))] [(view "Image" 31:26@1013 [(arg - (id "icon" 31:32@1019))] - - [(mod "color" 31:38@1025 [(arg - (case "accent"))] -) (mod "frame" 31:53@1040 [(arg "width" (lit int 18)) (arg "height" (lit int 18))] -)]) (view "Text" 31:83@1070 [(arg - (id "title" 31:88@1075))] - - [(mod "font" 31:95@1082 [(arg - (case "caption"))] -) (mod "color" 31:110@1097 [(arg - (case "accent"))] -)])] - [(mod "padding" 32:10@1123 [(arg "v" (lit int 8))] -) (mod "fillWidth" 32:24@1137 [] -) (mod "background" 32:36@1149 [(arg - (case "surface"))] -) (mod "cornerRadius" 32:57@1170 [(arg - (lit int 10))] -)])] []
+func "p" ["y"] (call "clamp" 15:13@524 [(div (id "y" 15:19@530) (lit int 140)) (lit int 0) (lit int 1)]) 15:6@517
+action "cancel" "cancel" [] false [(if (or (ne (id "draftName" 22:8@667) (id "name" 22:21@680)) (ne (id "draftBio" 22:29@688) (id "bio" 22:41@700))) [(animate 3fc999999999999a [(assign "discarding" (lit true) 22:68@727)])] [(animate 3fd0000000000000 [(assign "editing" (lit false) 22:119@778)])])] 21:6@649
+action "edit" "edit" [] false [(assign "draftName" (id "name" 17:17@575) 17:5@563) (assign "draftBio" (id "bio" 18:16@595) 18:5@584) (animate 3fd0000000000000 [(assign "editing" (lit true) 19:27@625)])] 16:6@550
+root (view "ZStack" 35:1@1190 [] [(view "VStack" 36:5@1203 [(arg "spacing" (lit int 0))] [(view "VStack" 37:9@1232 [(arg "spacing" (lit int 6))] [(view "HStack" 38:13@1265 [] [(view "Spacer" 38:22@1274 [] - - []) (view "Button" 38:32@1284 [(arg - (lit str "Edit"))] - [(callAction "edit" 38:49@1301 [])] [(mod "background" 38:58@1310 [(arg - (case "clear"))] -) (mod "color" 38:77@1329 [(arg - (case "accent"))] -) (mod "id" 38:92@1344 [(arg - (lit str "edit"))] -)])] - [(mod "frame" 38:105@1357 [(arg "height" (lit int 32))] -)]) (view "Circle" 39:13@1387 [] - - [(mod "fill" 39:22@1396 [(arg - (case "accent")) (arg "opacity" (lit double 3fd0000000000000))] -) (mod "frame" 39:51@1425 [(arg "width" (sub (lit int 88) (mul (lit int 64) (call "p" 39:74@1448 [(id "scrollY" 39:76@1450)])))) (arg "height" (sub (lit int 88) (mul (lit int 64) (call "p" 39:104@1478 [(id "scrollY" 39:106@1480)]))))] -) (mod "id" 39:116@1490 [(arg - (lit str "avatar"))] -)]) (view "Text" 40:13@1515 [(arg - (id "name" 40:18@1520))] - - [(mod "font" 40:24@1526 [(arg - (case "headline"))] -) (mod "id" 40:40@1542 [(arg - (lit str "name"))] -)]) (view "Text" 41:13@1565 [(arg - (lit str "online"))] - - [(mod "font" 41:28@1580 [(arg - (case "caption"))] -) (mod "color" 41:43@1595 [(arg - (case "secondary"))] -) (mod "opacity" 41:61@1613 [(arg - (sub (lit int 1) (call "p" 41:73@1625 [(id "scrollY" 41:75@1627)])))] -)]) (view "HStack" 42:13@1649 [(arg "spacing" (lit int 8))] [(view "Action" 42:34@1670 [(arg "title" (lit str "Message")) (arg "icon" (lit str "message"))] - - []) (view "Action" 42:77@1713 [(arg "title" (lit str "Mute")) (arg "icon" (lit str "bell.slash"))] - - []) (view "Action" 42:120@1756 [(arg "title" (lit str "Call")) (arg "icon" (lit str "phone"))] - - [])] - [(mod "opacity" 43:18@1812 [(arg - (sub (lit int 1) (call "p" 43:30@1824 [(id "scrollY" 43:32@1826)])))] -) (mod "padding" 43:42@1836 [(arg "h" (lit int 16)) (arg "top" (lit int 4))] -)]) (view "Spacer" 44:13@1871 [] - - [])] - [(mod "frame" 45:11@1890 [(arg "height" (sub (lit int 248) (mul (lit int 160) (call "p" 45:37@1916 [(id "scrollY" 45:39@1918)]))))] -) (mod "fillWidth" 45:49@1928 [] -) (mod "clip" 45:61@1940 [] -) (mod "background" 45:68@1947 [(arg - (case "card"))] -) (mod "id" 45:86@1965 [(arg - (lit str "header"))] -)]) (view "ScrollView" 46:9@1986 [(arg "offset" (bind "scrollY" 46:28@2005))] [(view "VStack" 47:13@2029 [(arg "spacing" (lit int 0)) (arg "alignment" (case "leading"))] [(view "VStack" 48:17@2087 [(arg "spacing" (lit int 2)) (arg "alignment" (case "leading"))] [(view "Text" 49:21@2149 [(arg - (id "bio" 49:26@2154))] - - [(mod "lineLimit" 49:31@2159 [(arg - (? (id "bioOpen" 49:41@2169) (lit int 0) (lit int 2)))] -) (mod "id" 49:58@2186 [(arg - (lit str "bio"))] -)]) (if (not (id "bioOpen" 50:25@2220)) [(view "Text" 50:35@2230 [(arg - (lit str "more"))] - - [(mod "color" 50:48@2243 [(arg - (case "accent"))] -) (mod "onTap" 50:63@2258 [(arg - (action [(animate 3fc999999999999a [(assign "bioOpen" (lit true) 50:92@2287)])]))] -) (mod "id" 50:111@2306 [(arg - (lit str "bio-more"))] -)])] -) (view "Text" 51:21@2343 [(arg - (lit str "Bio"))] - - [(mod "font" 51:33@2355 [(arg - (case "caption"))] -) (mod "color" 51:48@2370 [(arg - (case "secondary"))] -)])] - [(mod "padding" 52:19@2406 [(arg "h" (lit int 16)) (arg "v" (lit int 10))] -) (mod "fillWidth" 52:41@2428 [] -)]) (view "VStack" 53:17@2456 [(arg "spacing" (lit int 2)) (arg "alignment" (case "leading"))] [(view "Text" 54:21@2518 [(arg - (interp [(lit str "@") (id "username" 54:30@2527)]))] - - [(mod "color" 54:42@2539 [(arg - (case "accent"))] -)]) (view "Text" 55:21@2574 [(arg - (lit str "Username"))] - - [(mod "font" 55:38@2591 [(arg - (case "caption"))] -) (mod "color" 55:53@2606 [(arg - (case "secondary"))] -)])] - [(mod "padding" 56:19@2642 [(arg "h" (lit int 16)) (arg "v" (lit int 10))] -) (mod "fillWidth" 56:41@2664 [] -) (mod "onTap" 56:53@2676 [(arg - (action [(emit "copy" [(interp [(lit str "@") (id "username" 57:38@2721)])]) (animate 3fc999999999999a [(assign "toast" (lit true) 58:42@2774)]) (cancel "toastJob" 59:21@2809) (timer after - (lit double 3ff8000000000000) (assign "toastJob") [(animate 3fc999999999999a [(assign "toast" (lit false) 60:66@2892)])] 60:21@2847)]))] -) (mod "id" 61:19@2928 [(arg - (lit str "username"))] -)]) (view "List" 62:17@2959 [(arg "spacing" (lit int 0))] [(for "r" - (id "rows" 63:30@3007) (field (id "r" 63:39@3016) "id" 63:41@3018) [(if (field (id "r" 64:28@3050) "tabs" 64:30@3052) [(view "HStack" 65:29@3087 [(arg "spacing" (lit int 0))] [(for "t" "i" (list [(lit str "Media") (lit str "Links") (lit str "Voice")]) (id "i" 66:77@3184) [(view "Text" 67:37@3224 [(arg - (id "t" 67:42@3229))] - - [(mod "bold" 67:45@3232 [(arg - (eq (id "tab" 67:50@3237) (id "i" 67:57@3244)))] -) (mod "color" 67:60@3247 [(arg - (? (eq (id "tab" 67:66@3253) (id "i" 67:73@3260)) (case "accent") (case "secondary")))] -) (mod "textAlign" 67:99@3286 [(arg - (case "center"))] -) (mod "padding" 67:118@3305 [(arg "v" (lit int 10))] -) (mod "fillWidth" 67:133@3320 [] -) (mod "onTap" 67:145@3332 [(arg - (action [(assign "tab" (id "i" 67:159@3346) 67:153@3340)]))] -) (mod "id" 67:163@3350 [(arg - (interp [(lit str "tab-") (id "i" 67:173@3360)]))] -)])] [] 66:33@3140)] - [(mod "fillWidth" 69:31@3429 [] -) (mod "background" 69:43@3441 [(arg - (case "card"))] -) (mod "border" 69:61@3459 [(arg - (case "separator")) (arg "bottom" (lit int 1))] -) (mod "sticky" 69:91@3489 [] -) (mod "id" 69:100@3498 [(arg - (lit str "tabs"))] -)])] [(view "Text" 71:29@3570 [(arg - (interp [(index (list [(lit str "Photo") (lit str "Link") (lit str "Voice message")]) (id "tab" 71:72@3613)) (lit str " ") (field (id "r" 71:80@3621) "id" 71:82@3623)]))] - - [(mod "padding" 71:88@3629 [(arg "h" (lit int 16)) (arg "v" (lit int 12))] -) (mod "fillWidth" 71:110@3651 [] -) (mod "id" 71:122@3663 [(arg - (interp [(lit str "row-") (field (id "r" 71:132@3673) "id" 71:134@3675)]))] -)])])] [] 63:21@2998)] - [])] - [])] - [(mod "grow" 76:11@3771 [] -) (mod "id" 76:18@3778 [(arg - (lit str "scroll"))] -)])] - [(mod "background" 77:7@3797 [(arg - (case "groupedBackground"))] -)]) (if (id "toast" 78:8@3835) [(view "VStack" 79:9@3851 [] [(view "Spacer" 79:18@3860 [] - - []) (view "Text" 79:28@3870 [(arg - (lit str "Username copied"))] - - [(mod "color" 79:52@3894 [(arg - (case "white"))] -) (mod "padding" 79:66@3908 [(arg "h" (lit int 14)) (arg "v" (lit int 8))] -) (mod "background" 79:87@3929 [(arg - (case "black")) (arg "opacity" (lit double 3fe8000000000000))] -) (mod "cornerRadius" 79:121@3963 [(arg - (lit int 16))] -) (mod "margin" 79:138@3980 [(arg "bottom" (lit int 24))] -)])] - [(mod "fillWidth" 80:14@4014 [] -) (mod "fillHeight" 80:26@4026 [] -) (mod "transition" 80:39@4039 [(arg - (case "fade"))] -) (mod "id" 80:57@4057 [(arg - (lit str "toast"))] -)])] -) (if (id "editing" 82:8@4082) [(view "ZStack" 83:9@4100 [] [(view "Rect" 84:13@4121 [] - - [(mod "fill" 84:20@4128 [(arg - (case "overlay"))] -) (mod "fillWidth" 84:35@4143 [] -) (mod "fillHeight" 84:47@4155 [] -)]) (view "VStack" 85:13@4180 [(arg "spacing" (lit int 12)) (arg "alignment" (case "leading"))] [(view "HStack" 86:17@4239 [] [(view "Button" 87:21@4268 [(arg - (lit str "Cancel"))] - [(callAction "cancel" 87:40@4287 [])] [(mod "background" 87:51@4298 [(arg - (case "clear"))] -) (mod "color" 87:70@4317 [(arg - (case "accent"))] -) (mod "id" 87:85@4332 [(arg - (lit str "edit-cancel"))] -)]) (view "Spacer" 88:21@4370 [] - - []) (view "Text" 89:21@4399 [(arg - (lit str "Edit profile"))] - - [(mod "font" 89:42@4420 [(arg - (case "headline"))] -)]) (view "Spacer" 90:21@4456 [] - - []) (view "Button" 91:21@4485 [(arg - (lit str "Done"))] - [(assign "name" (call "trim" 91:45@4509 [(id "draftName" 91:50@4514)]) 91:38@4502) (assign "bio" (id "draftBio" 91:68@4532) 91:62@4526) (emit "save" [(id "name" 91:91@4555) (id "bio" 91:97@4561)]) (animate 3fd0000000000000 [(assign "editing" (lit false) 91:125@4589)])] [(mod "disabled" 92:26@4634 [(arg - (eq (call "trim" 92:35@4643 [(id "draftName" 92:40@4648)]) (lit str "")))] -) (mod "background" 92:58@4666 [(arg - (case "clear"))] -) (mod "color" 92:77@4685 [(arg - (case "accent"))] -) (mod "id" 92:92@4700 [(arg - (lit str "edit-done"))] -)])] - []) (view "TextField" 94:17@4750 [(arg - (lit str "Name")) (arg "text" (bind "draftName" 94:41@4774))] - - [(mod "accessibilityLabel" 94:53@4786 [(arg - (lit str "Name"))] -) (mod "padding" 94:80@4813 [(arg "h" (lit int 8)) (arg "v" (lit int 6))] -) (mod "background" 94:100@4833 [(arg - (case "surface"))] -) (mod "cornerRadius" 94:121@4854 [(arg - (lit int 8))] -) (mod "id" 94:137@4870 [(arg - (lit str "edit-name"))] -)]) (view "TextField" 95:17@4902 [(arg - (lit str "Bio")) (arg "text" (bind "draftBio" 95:40@4925))] - - [(mod "accessibilityLabel" 95:51@4936 [(arg - (lit str "Bio"))] -) (mod "padding" 95:77@4962 [(arg "h" (lit int 8)) (arg "v" (lit int 6))] -) (mod "background" 95:97@4982 [(arg - (case "surface"))] -) (mod "cornerRadius" 95:118@5003 [(arg - (lit int 8))] -) (mod "id" 95:134@5019 [(arg - (lit str "edit-bio"))] -)])] - [(mod "padding" 96:15@5048 [(arg - (lit int 16))] -) (mod "frame" 96:27@5060 [(arg "width" (lit int 340))] -) (mod "background" 96:45@5078 [(arg - (case "card"))] -) (mod "cornerRadius" 96:63@5096 [(arg - (lit int 14))] -)])] - [(mod "fillWidth" 97:11@5123 [] -) (mod "fillHeight" 97:23@5135 [] -) (mod "transition" 97:36@5148 [(arg - (case "fade"))] -) (mod "id" 97:54@5166 [(arg - (lit str "sheet"))] -)])] -) (if (id "discarding" 99:8@5191) [(view "ZStack" 100:9@5212 [] [(view "Rect" 101:13@5233 [] - - [(mod "fill" 101:20@5240 [(arg - (case "overlay"))] -) (mod "fillWidth" 101:35@5255 [] -) (mod "fillHeight" 101:47@5267 [] -)]) (view "VStack" 102:13@5292 [(arg "spacing" (lit int 12))] [(view "Text" 103:17@5330 [(arg - (lit str "Discard changes?"))] - - [(mod "font" 103:42@5355 [(arg - (case "headline"))] -)]) (view "HStack" 104:17@5387 [(arg "spacing" (lit int 12))] [(view "Button" 105:21@5429 [(arg - (lit str "Keep editing"))] - [(animate 3fc999999999999a [(assign "discarding" (lit false) 105:67@5475)])] [(mod "background" 105:90@5498 [(arg - (case "surface"))] -) (mod "color" 105:111@5519 [(arg - (case "text"))] -) (mod "id" 105:124@5532 [(arg - (lit str "discard-keep"))] -)]) (view "Button" 106:21@5571 [(arg - (lit str "Discard"))] - [(animate 3fc999999999999a [(assign "discarding" (lit false) 106:62@5612) (assign "editing" (lit false) 106:82@5632)])] [(mod "background" 106:102@5652 [(arg - (case "red"))] -) (mod "id" 106:119@5669 [(arg - (lit str "discard-confirm"))] -)])] - [])] - [(mod "padding" 108:15@5723 [(arg - (lit int 20))] -) (mod "background" 108:27@5735 [(arg - (case "card"))] -) (mod "cornerRadius" 108:45@5753 [(arg - (lit int 14))] -)])] - [(mod "fillWidth" 109:11@5780 [] -) (mod "fillHeight" 109:23@5792 [] -) (mod "aboveNatives" 109:36@5805 [] -) (mod "transition" 109:51@5820 [(arg - (case "fade"))] -) (mod "id" 109:69@5838 [(arg - (lit str "discard"))] -)])] -)] - [])
+half 0: 1:14 expected an expression
+drop 0: ok b9eaaffa17d9ccc
+half 1: 2:13 unterminated string
+drop 1: ok fdfc2661f655008d
+half 2: 3:15 expected '='
+drop 2: ok f5959a2b98b7aa2d
+half 3: 4:9 expected '='
+drop 3: ok 553ce5d918270a91
+half 4: 5:11 expected '='
+drop 4: ok 555b550fa7002721
+half 5: 6:10 expected '='
+drop 5: ok f1cde026d233f03e
+half 6: 7:11 expected '='
+drop 6: ok fe041d459549af01
+half 7: 8:7 expected identifier
+drop 7: ok c19582d8a3c30a3a
+half 8: 9:11 expected '='
+drop 8: ok 25d5bb6d9b4a5037
+half 9: 10:11 expected '='
+drop 9: ok a61648da0f3f4eda
+half 10: 11:10 expected '='
+drop 10: ok 553d0f7b44d29ae2
+half 11: 12:13 expected '='
+drop 11: ok fa0b50a5aa8f80cb
+half 12: 13:46 expected an expression
+drop 12: ok 5c34550cfc5a1e87
+half 13: ok dbe67f7d08463d1f
+drop 13: ok 4d9f463390be5e0b
+half 14: ok e7d7d09c64008449
+drop 14: ok bf8b16ae1eea6b9b
+half 15: ok 6e7ac5d76e14e7f
+drop 15: 16:15 expected identifier
+half 16: 17:11 expected an assignment
+drop 16: ok ab9fa8d90dd52704
+half 17: 18:10 expected an assignment
+drop 17: ok b05dca6df1600afb
+half 18: 19:22 expected ')'
+drop 18: ok c75b3c6811c0a7bb
+half 19: 20:1 unexpected end of file in action
+drop 19: 20:6 expected an assignment
+half 20: ok 1b8fbd2de2615bc
+drop 20: 21:79 expected identifier
+half 21: 22:69 expected an assignment
+drop 21: ok 8a85b2e07ad53a26
+half 22: 23:1 unexpected end of file in action
+drop 22: 24:4 expected an assignment
+half 23: ok 854cdf83cff102c5
+drop 23: ok 1ab5c47a403d67c6
+half 24: 25:8 expected identifier
+drop 24: 25:73 expected identifier
+half 25: 26:42 expected an assignment
+drop 25: 26:10 expected an assignment
+half 26: 27:21 unterminated string
+drop 26: ok 5494dceb06da2bb4
+half 27: 28:1 unexpected end of file in action
+drop 27: 29:11 expected an assignment
+half 28: ok 13fe535f193b311c
+drop 28: ok 5f54250c65e7e6f6
+half 29: 30:16 expected '{'
+drop 29: 32:1 expected identifier
+half 30: 31:63 expected ',' or ')'
+drop 30: 31:9 expected identifier
+half 31: 32:37 unexpected end of file, expected '}'
+drop 31: ok ec36dc9f71d6cb1a
+half 32: 33:1 unexpected end of file, expected '}'
+drop 32: 111:1 unexpected end of file, expected '}'
+half 33: ok 86834240493b49a3
+drop 33: ok 5f57ae9e1787b67e
+half 34: ok 8b75600e0ecd4173
+drop 34: 110:1 expected identifier
+half 35: 36:13 expected ',' or ')'
+drop 35: 110:1 expected identifier
+half 36: 37:15 unexpected end of file, expected '}'
+drop 36: 110:1 expected identifier
+half 37: 38:61 unexpected end of file, expected '}'
+drop 37: ok 721c03a83a105e73
+half 38: 39:64 expected an expression
+drop 38: ok 9baa4491589ed8c9
+half 39: 40:25 unexpected end of file, expected '}'
+drop 39: ok d035a6d1d912432a
+half 40: 41:42 unexpected end of file, expected '}'
+drop 40: ok 24acda27391e593c
+half 41: 42:79 unexpected end of file, expected '}'
+drop 41: ok 7c5a941ede9366af
+half 42: 43:32 expected an expression
+drop 42: ok 22f0c02165bc47cf
+half 43: 44:11 unexpected end of file, expected '}'
+drop 43: ok 10efa8d05e15aaec
+half 44: 45:48 expected identifier
+drop 44: 111:1 unexpected end of file, expected '}'
+half 45: 46:20 expected an expression
+drop 45: 110:1 expected identifier
+half 46: 47:27 expected ',' or ')'
+drop 46: 110:1 expected identifier
+half 47: 48:29 expected ',' or ')'
+drop 47: 110:1 expected identifier
+half 48: 49:34 unexpected end of file, expected '}'
+drop 48: ok 72f466a6c37b81f5
+half 49: 50:64 unexpected end of file, expected '}'
+drop 49: ok 56b99c12b1cbaa22
+half 50: 51:32 expected identifier
+drop 50: ok 1bfe829beed916a2
+half 51: 52:26 unexpected end of file, expected '}'
+drop 51: 111:1 unexpected end of file, expected '}'
+half 52: 53:29 expected ',' or ')'
+drop 52: 110:1 expected identifier
+half 53: 54:26 unterminated string
+drop 53: ok 961672cfaedbc5d7
+half 54: 55:26 unterminated string
+drop 54: ok 535bc2dfba6c8821
+half 55: 56:30 expected an expression
+drop 55: 57:48 expected identifier
+half 56: 57:25 expected '('
+drop 56: ok 4fc82b56fca107ca
+half 57: 58:28 expected an assignment
+drop 57: ok bc59299c698f2cc4
+half 58: 59:19 unexpected end of file in action
+drop 58: ok 3d18c5488602f226
+half 59: 60:42 unexpected end of file in action
+drop 59: ok 971b0a5a52a77cc8
+half 60: 61:17 unexpected end of file in action
+drop 60: 61:34 expected identifier
+half 61: 62:18 unexpected end of file, expected '}'
+drop 61: 110:1 expected identifier
+half 62: 63:23 unexpected end of file, expected '}'
+drop 62: 110:1 expected identifier
+half 63: 64:18 unexpected end of file, expected '}'
+drop 63: 110:1 expected identifier
+half 64: 65:25 unexpected end of file, expected '}'
+drop 64: 68:30 expected identifier
+half 65: 66:40 expected identifier
+drop 65: 68:30 expected identifier
+half 66: 67:89 expected ',' or ')'
+drop 66: ok 38e9799d5f3c476d
+half 67: 68:17 unexpected end of file, expected '}'
+drop 67: 111:1 unexpected end of file, expected '}'
+half 68: 69:55 expected identifier
+drop 68: 111:1 unexpected end of file, expected '}'
+half 69: 70:17 unexpected end of file, expected '}'
+drop 69: ok 257dbb1cee329e29
+half 70: 71:34 unterminated string
+drop 70: ok d7febd929dc7ac81
+half 71: 72:13 unexpected end of file, expected '}'
+drop 71: 111:1 unexpected end of file, expected '}'
+half 72: 73:11 unexpected end of file, expected '}'
+drop 72: 111:1 unexpected end of file, expected '}'
+half 73: 74:9 unexpected end of file, expected '}'
+drop 73: 111:1 unexpected end of file, expected '}'
+half 74: 75:7 unexpected end of file, expected '}'
+drop 74: 111:1 unexpected end of file, expected '}'
+half 75: 76:15 unexpected end of file, expected '}'
+drop 75: 111:1 unexpected end of file, expected '}'
+half 76: 77:19 expected identifier
+drop 76: 111:1 unexpected end of file, expected '}'
+half 77: 78:8 expected an expression
+drop 77: 110:1 expected identifier
+half 78: 79:79 expected ',' or ')'
+drop 78: 79:13 expected identifier
+half 79: 80:34 unexpected end of file, expected '}'
+drop 79: ok 6d2c45266793e097
+half 80: 81:3 unexpected end of file, expected '}'
+drop 80: 111:1 unexpected end of file, expected '}'
+half 81: 82:9 expected '{'
+drop 81: 110:1 expected identifier
+half 82: 83:9 unexpected end of file, expected '}'
+drop 82: 96:10 expected identifier
+half 83: 84:30 expected ',' or ')'
+drop 83: ok adae44dcb61abdfd
+half 84: 85:28 expected an expression
+drop 84: 96:10 expected identifier
+half 85: 86:13 unexpected end of file, expected '}'
+drop 85: 96:10 expected identifier
+half 86: 87:50 expected identifier
+drop 86: ok 4e6135d27e751ae9
+half 87: 88:15 unexpected end of file, expected '}'
+drop 87: ok 2a785dc531a12b59
+half 88: 89:26 unterminated string
+drop 88: ok 97e1d55698c8355a
+half 89: 90:15 unexpected end of file, expected '}'
+drop 89: ok 36bd83b48673787d
+half 90: 91:72 unexpected end of file in action
+drop 90: ok 796dbb7ccf91b7b7
+half 91: 92:54 expected an expression
+drop 91: ok 2aa414238ca28870
+half 92: 93:9 unexpected end of file, expected '}'
+drop 92: 111:1 unexpected end of file, expected '}'
+half 93: 94:72 unterminated string
+drop 93: ok 5c92c7623e376b82
+half 94: 95:70 unterminated string
+drop 94: ok 9aba2dcbb46b3f9e
+half 95: 96:40 expected an expression
+drop 95: 111:1 unexpected end of file, expected '}'
+half 96: 97:33 unexpected end of file, expected '}'
+drop 96: 111:1 unexpected end of file, expected '}'
+half 97: 98:3 unexpected end of file, expected '}'
+drop 97: 111:1 unexpected end of file, expected '}'
+half 98: 99:10 expected '{'
+drop 98: 110:1 expected identifier
+half 99: 100:9 unexpected end of file, expected '}'
+drop 99: 108:10 expected identifier
+half 100: 101:30 expected ',' or ')'
+drop 100: ok 829ef75d750ef18c
+half 101: 102:17 unexpected end of file, expected '}'
+drop 101: 108:10 expected identifier
+half 102: 103:22 unterminated string
+drop 102: ok 7eff2a648fe1d7af
+half 103: 104:19 unexpected end of file, expected '}'
+drop 103: 108:10 expected identifier
+half 104: 105:71 expected an assignment
+drop 104: ok 2725d66eff7a11b6
+half 105: 106:70 expected an assignment
+drop 105: ok 947d00693c8d8bac
+half 106: 107:9 unexpected end of file, expected '}'
+drop 106: 111:1 unexpected end of file, expected '}'
+half 107: 108:31 unexpected end of file, expected '}'
+drop 107: 111:1 unexpected end of file, expected '}'
+half 108: 109:41 unexpected end of file, expected '}'
+drop 108: 111:1 unexpected end of file, expected '}'
+half 109: 110:3 unexpected end of file, expected '}'
+drop 109: 111:1 unexpected end of file, expected '}'
+half 110: 111:1 unexpected end of file, expected '}'
+drop 110: 111:1 unexpected end of file, expected '}'
+half 111: ok 7800f53508b408c4
+drop 111: ok 7800f53508b408c4

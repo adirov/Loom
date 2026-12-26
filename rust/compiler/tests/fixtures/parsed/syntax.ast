@@ -1,0 +1,241 @@
+span 214 215
+span 2073 2508
+span 2102 2129
+span 2159 2174
+span 2302 2322
+span 2378 2386
+span 2408 2417
+span 2436 2444
+span 2454 2465
+span 2481 2489
+span 2511 2715
+span 2524 2565
+span 2570 2609
+span 2614 2655
+span 2623 2636
+span 2660 2676
+span 2681 2713
+imports "haptics"
+import "./modules/geo" "geo" 2:8@22
+constants "combined" "flag" "gr\u{f6}\u{df}e" "lambda" "mid" "opt" "ratio" "raw" "shape" "shape2" "spread" "spread2" "ternary" "tint"
+type "Point" (record [("x" "number") ("y" "number?")]) 5:6@89 [] []
+type "Shape" (enum "circle" "label" "square") 6:6@126 [("circle" "number") ("label" "string")] ["circle" "square" "label"]
+stateType "caf\u{e9}" "[string: [int]]"
+stateType "items" "[Point]"
+functionTypes "add" [("a" "int")] "int" []
+functionTypes "pick" [("xs" "[T]")] "T?" ["T"]
+binding "pick" "first" - (call "first" 33:5@1120 [(id "xs" 32:17@1105)]) 32:9@1097
+on "refresh" ["a" "b"] true [(await "load" 62:30@1872 - [])] 62:14@1856
+on "appear" [] false [(assign "count" (lit int 0) 63:13@1899)] 63:4@1890
+meta "version" (lit int 3) 4:6@72
+shader "glow" "  float4 f() { return 1; }\u{a}  " 67:1@1957
+title "\u{c9}dition \u{2013} \u{2728}"
+state "gr\u{f6}\u{df}e" (lit int 1000) 7:12@185
+state "ratio" (lit double 3ff8000000000000) 8:5@203
+state "caf\u{e9}" (rec []) 9:7@222
+state "items" (list [(rec [("x" (lit int 1)) ("y" (lit null))]) (rec [("x" (lit double 4004000000000000)) ("y" (lit int 3))])]) 10:5@254
+state "pct" (lit str "50%") 11:5@313
+state "pctSpaced" (list [(lit str "12%") (mod (lit int 3) (lit int 2))]) 12:5@327
+state "big" (lit double 433ff973cafa8000) 13:5@357
+state "neg" (neg (neg (lit int 1))) 14:5@384
+state "flag" (add (lit str "\u{1f1ee}\u{1f1f9}\u{1f1eb}\u{1f1f7} \u{1f469}\u{200d}\u{1f4bb} eu0301") (lit str "x")) 15:5@400
+state "combined" (add (add (add (add (lit str "\u{e9}") (interp [(add (id "gr\u{f6}\u{df}e" 16:25@462) (lit int 1)) (lit str "!")])) (interp [(interp [(lit str "in") (lit str "ner")])])) (interp [(add (lit int 1) (lit int 2))])) (interp [(call "f" 16:84@521 [(lit str ")")])])) 16:5@442
+state "raw" (lit str "  raw \u{5c}(not) text\u{a}  \u{22}quoted\u{22} \u{22}\u{22}\u{a}  ") 17:5@540
+state "ternary" (? (id "flag" 21:15@602) (lit int 1) (coalesce (lit int 2) (or (lit int 3) (and (lit int 4) (ne (eq (lit int 5) (lit int 6)) (ge (gt (le (lt (lit int 7) (lit int 8)) (lit int 9)) (lit int 1)) (sub (add (lit int 2) (lit int 3)) (mod (div (mul (lit int 4) (lit int 5)) (lit int 6)) (lit int 7))))))))) 21:5@592
+state "opt" (coalesce (field (field (id "items" 22:11@688) "first" 22:18@695) "x" 22:24@701) (index (index (id "items" 22:29@706) (lit int 0)) (lit str "y"))) 22:5@682
+state "lambda" (call "count" 24:1@801 [(call "sortBy" 23:73@792 [(call "filter" 23:57@776 [(call "map" 23:33@752 [(id "items" 23:14@733) (lambda ["p"] (field (id "p" 23:29@748) "x" 23:31@750) 23:24@743)]) (lambda ["a" "b"] (gt (id "a" 23:51@770) (id "b" 23:55@774)) 23:41@760)]) (lambda ["x"] (neg (id "x" 23:71@790)) 23:65@784)])]) 23:5@724
+state "spread" (call "mergeRecord" 24:14@814 [(index (id "items" 24:18@818) (lit int 0)) (rec [("z" (lit int 3))])]) 24:5@805
+state "spread2" (call "mergeRecord" 25:15@848 [(index (id "items" 25:19@852) (lit int 0)) (rec [("w" (lit int 4))]) (rec [("q" (lit int 1))])]) 25:5@838
+state "shape" (rec [("case" (lit str "label")) ("_0" (lit str "hi"))]) 26:5@885
+state "shape2" (rec [("case" (lit str "circle")) ("radius" (lit int 2)) ("_0" (lit int 3))]) 27:5@910
+state "tint" (call "color" 28:12@952 [(lit str "#fff") (lit str "#000") (lit double 3fe0000000000000)]) 28:5@945
+state "mid" (call "geo.lerp" 29:11@1009 [(lit int 1) (lit int 2)]) 29:5@1003
+component "Card" "Card" [("title" -) ("subtitle" (lit str "")) ("items" -)] [(view "VStack" 70:5@2073 [(arg "spacing" (lit int 4))] [(view "Text" 71:9@2102 [(arg - (id "title" 71:14@2107))] - - [(mod "font" 71:21@2114 [(arg - (case "headline"))] -)]) (slot "header" [(id "title" 72:21@2150)] [(view "Text" 72:30@2159 [(arg - (lit str "default"))] - - [])] 72:9@2138) (slot "footer" [] - 73:9@2185) (content) (let "n" (call "count" 76:9@2251 [(id "items" 75:17@2229)]) 75:13@2225 -) (let "m" (lit int 2) 76:13@2255 "int") (for "p" "i" (id "items" 77:21@2286) (field (id "p" 77:31@2296) "x" 77:33@2298) [(view "Text" 77:37@2302 [(arg - (interp [(id "i" 77:45@2310) (lit str ": ") (field (id "p" 77:51@2316) "x" 77:53@2318)]))] - - [])] [(mod "padding" 77:60@2325 [(arg - (lit int 2))] -)] 77:9@2274) (for "item" - (id "items" 78:25@2360) (field (id "item" 78:34@2369) "y" 78:39@2374) [(view "Spacer" 78:43@2378 [] - - [])] [] 78:9@2344) (if (gt (id "n" 79:12@2400) (lit int 0)) [(view "Divider" 79:20@2408 [] - - [])] [(if (lt (id "n" 79:40@2428) (lit int 0)) [(view "Spacer" 79:48@2436 [] - - [])] [(view "EmptyView" 79:66@2454 [] - - [])])])] - [(mod "mask" 80:7@2474 [] [(view "Circle" 80:14@2481 [] - - [])]) (mod "onTap" 80:25@2492 [(arg - (action [(callAction "act" 80:33@2500 [(lit int 1)])]))] -)])] [("items" "[Point]") ("title" "string")]
+func "add" ["a" "b"] (add (id "a" 30:30@1053) (id "b" 30:34@1057)) 30:6@1029
+func "pick" ["xs"] (id "first" 33:12@1127) 31:6@1064
+func "twice" ["x"] (mul (id "x" 35:17@1151) (lit int 2)) 35:6@1140
+func "sum2" ["xs"] (call "sum" 36:17@1175 [(id "xs" 36:21@1179)]) 36:6@1164
+action "act" "act" ["n"] false [(compound "count" add (id "n" 38:14@1212) 38:5@1203) (setField "items" (lit int 0) "x" (id "n" 39:18@1231) 39:5@1218) (setIndex "items" (lit int 1) (rec [("x" (lit int 0))]) 40:5@1237) (toggle "tags" 41:5@1259) (append "list" (id "n" 42:17@1289) 42:5@1277) (remove "list" (lit int 0) 43:5@1296) (setField "panel" (lit null) "x" (not (field (id "panel" 44:5@1319) "x" 44:11@1325)) 44:5@1319) (timer debounce (lit str "k") (lit double 3fd3333333333333) discard [(callAction "save" 45:26@1361 [])] 45:5@1340) (timer after - (lit int 1) (local "t" false) [(callAction "tick" 46:24@1393 [])] 46:5@1374) (cancel "t" 47:5@1406) (timer every - (lit int 2) discard [(callAction "tick" 48:16@1432 [])] 48:5@1421) (timer throttle (lit str "k") (lit int 1) (assign "timer") [(callAction "go" 49:32@1472 [])] 49:5@1445) (try [(await "net.get" 50:11@1489 (lit int 5) [(lit str "u")])] "e" [(emit "failed" [(id "e" 50:70@1548)])] 50:5@1483) (for "i" "x" (id "xs" 51:17@1569) [(if (gt (id "x" 51:25@1577) (lit int 1)) [(return - 51:33@1585)] [(if (lt (id "x" 51:50@1602) (lit int 0)) [(callAction "break2" 51:58@1610 [])] [(callAction "continue2" 51:76@1628 [])])])] 51:5@1557) (animate 3fe0000000000000 [(assign "open" (not (id "open" 52:34@1677)) 52:26@1669)]) (animate 3fd0000000000000 [(assign "open" (lit false) 53:15@1698)]) (host "haptics.tap" 54:5@1717 []) (emit "done" [(lit int 1) (lit int 2)]) (return (id "n" 56:12@1765) 56:5@1758)] 37:6@1190
+action "load" "load" [] true [(local "r" (await "api.fetch" 59:13@1801 (lit int 3) [(lit int 1)]) false 59:5@1793 -) (assign "data" (id "r" 60:12@1839) 60:5@1832)] 58:12@1780
+voxels "tree" [("size" (lit int 3)) (- (lit str "oak"))] 64:8@1918
+asset "pixels" "hero" [("w" (lit int 8))] 65:8@1946
+root (view "e" 8:16@214 [] - - [])
+root (view "VStack" 82:1@2511 [] [(view "Card" 83:5@2524 [(arg "title" (lit str "a")) (arg "items" (id "items" 83:29@2548))] - - [(mod "padding" 83:36@2555 [(arg - (lit int 8))] -)]) (view "Button" 84:5@2570 [(arg - (lit str "Go"))] - [(callAction "act" 84:20@2585 [(lit int 2)])] [(mod "disabled" 84:29@2594 [(arg - (lit false))] -)]) (view "Button" 85:5@2614 [] [(view "Text" 85:14@2623 [(arg - (lit str "label"))] - - [])] - [(mod "onTap" 85:30@2639 [(arg - (action [(callAction "act" 85:38@2647 [(lit int 3)])]))] -)]) (view "geo.Map" 86:5@2660 [(arg "zoom" (lit int 2))] - - []) (view "Text" 87:5@2681 [(arg - (coalesce (field (index (id "caf\u{e9}" 87:10@2686) (lit str "k")) "first" 87:21@2697) (lit str "none")))] - - [])] - [])
+half 0: 1:8 expected library name or relative module path
+drop 0: 53:16 unknown mutation .tap(): haptics takes = value, += value, -= value, *= value, .toggle(), .append(value) or .remove(at: index)
+half 1: 2:16 expected library name or relative module path
+drop 1: ok f00c1afd620746cf
+half 2: 3:7 unterminated string
+drop 2: ok 47eb9582d6229f37
+half 3: ok f2a73ae2a472f31a
+drop 3: ok e9f28fa06c0413c1
+half 4: 5:19 expected ',' or '}'
+drop 4: ok f671e0a024aa39bb
+half 5: 6:27 expected ')'
+drop 5: ok 9d4f19ecbfd0a526
+half 6: 7:13 expected '='
+drop 6: ok 43cd4427fc47b398
+half 7: 8:9 expected '='
+drop 7: ok 2ff1f0e865068d0d
+half 8: 9:17 expected ']'
+drop 8: ok 880681d33aba2367
+half 9: 10:30 expected an expression
+drop 9: ok 211816c0090c38d4
+half 10: 11:7 expected '='
+drop 10: ok 615c5f20c7800226
+half 11: 12:15 expected '='
+drop 11: ok 8928477852289260
+half 12: ok d8863dffb557672
+drop 12: ok e4f0d44ec357d604
+half 13: 14:8 expected '='
+drop 13: ok 9682232e4147afbb
+half 14: 15:12 unterminated string
+drop 14: ok 8127ec9b48d2ed5e
+half 15: 16:40 unterminated string
+drop 15: ok 685ae84b7aca31ee
+half 16: 17:7 expected '='
+drop 16: 17:7 unexpected character '\'
+half 17: 17:11 unterminated """ string
+drop 17: ok 599703befe360395
+half 18: 17:11 unterminated """ string
+drop 18: ok aa9385b3d87bd0cb
+half 19: 17:11 unterminated """ string
+drop 19: 67:3 unterminated """ string
+half 20: 21:45 expected an expression
+drop 20: ok 10f5d9f8013ed9fb
+half 21: ok 3e81f84529597fa1
+drop 21: ok f9edf46b3beeaa7e
+half 22: 23:41 expected an expression
+drop 22: ok e830f88bbf44f84c
+half 23: 24:14 expected an expression
+drop 23: ok 596cb190d0a9484b
+half 24: 25:24 expected ',' or ']'
+drop 24: ok 268d2082be03adbc
+half 25: 26:13 expected an expression
+drop 25: ok 80ff9304fde95c86
+half 26: ok 8bf81c259e4774b9
+drop 26: ok 8787fe8bced37b54
+half 27: 28:25 unterminated string
+drop 27: ok 79d989de7f04aebe
+half 28: ok 3921f7015acb22c7
+drop 28: ok ee21080612b254d8
+half 29: 30:18 expected identifier
+drop 29: ok 796cd071d938bf83
+half 30: 31:15 expected ',' or ')'
+drop 30: 33:1 expected identifier
+half 31: 32:9 expected an assignment
+drop 31: ok e22552c0c4907d80
+half 32: 33:9 expected an assignment
+drop 32: 34:1 type parameters need a pure function
+half 33: 34:1 unexpected end of file in action
+drop 33: 34:6 expected an assignment
+half 34: 35:12 expected identifier
+drop 34: ok e07908b676ccef73
+half 35: 36:13 expected ',' or ')'
+drop 35: ok 4e405ce86816bf99
+half 36: ok b2b772fa6f9e8298
+drop 36: 37:11 expected identifier
+half 37: 38:8 expected an assignment
+drop 37: ok 9012f415bd175458
+half 38: 39:10 expected an assignment
+drop 38: ok d2e73b04b3c01af7
+half 39: 40:11 expected an expression
+drop 39: ok 2c1cd1e5c3037f28
+half 40: 41:9 expected an assignment
+drop 40: ok 7382664c97807c37
+half 41: 42:9 list cannot be extended here: an assignment target is name, name.field, name[i] or name[i].field; to change something deeper, assign the whole item (name[i] = [...name[i], "field": value])
+drop 41: ok 216163f86bcaa0aa
+half 42: 43:12 expected =, +=, -=, *=, .toggle(), .append(value) or .remove(at: index) after list.re
+drop 42: ok e0762d1e4222a32c
+half 43: 44:10 panel cannot be extended here: an assignment target is name, name.field, name[i] or name[i].field; to change something deeper, assign the whole item (name[i] = [...name[i], "field": value])
+drop 43: ok d142964411a065b3
+half 44: 45:17 expected ',' or ')'
+drop 44: ok 4c5d5e24451c1050
+half 45: 46:16 unexpected end of file in action
+drop 45: ok 4b5d85b5a3034f21
+half 46: 47:8 expected =, +=, -=, *=, .toggle(), .append(value) or .remove(at: index) after t.c
+drop 46: ok e404d5d703a8d00e
+half 47: 48:12 expected ',' or ')'
+drop 47: ok 27908b1fa6af4fb4
+half 48: 49:19 unexpected end of file in action
+drop 48: ok bb5c43f948872d66
+half 49: 50:30 expected a function call after await
+drop 49: ok 2933f344eb4175f9
+half 50: 51:46 expected '{'
+drop 50: ok 26f34ce054fcce45
+half 51: 52:20 expected ')'
+drop 51: ok 1e2cd3671874c293
+half 52: 53:15 unexpected end of file in action
+drop 52: ok 83cd59fc0758112f
+half 53: 54:9 expected an assignment
+drop 53: ok 823b22c13d655c29
+half 54: 55:10 unterminated string
+drop 54: ok ac95c24b3204b19e
+half 55: 56:7 expected an assignment
+drop 55: ok fc8221081c31470c
+half 56: 57:1 unexpected end of file in action
+drop 56: 57:7 expected an assignment
+half 57: ok b09b5d08170f151b
+drop 57: 59:10 expected identifier
+half 58: 59:20 expected an expression
+drop 58: ok fffcf27a0f84f5dd
+half 59: 60:7 expected an assignment
+drop 59: ok b4b4f1c4ade1b653
+half 60: 61:1 unexpected end of file in action
+drop 60: 61:11 expected an assignment
+half 61: 62:22 expected identifier
+drop 61: ok 6a4e595a635c95a9
+half 62: 63:12 unexpected end of file in action
+drop 62: ok 4b806db896b58c8f
+half 63: 64:14 expected ',' or ')'
+drop 63: ok d12105d0a91bd47a
+half 64: ok ce68aa45637f3298
+drop 64: ok 11de14f25ff7d70
+half 65: ok fc454947f3072142
+drop 65: 67:3 unterminated """ string
+half 66: 66:13 unterminated """ string
+drop 66: ok 83a67b6795a28ceb
+half 67: 66:13 unterminated """ string
+drop 67: 66:13 unterminated """ string
+half 68: 69:32 expected ',' or ')'
+drop 68: 80:1 expected identifier
+half 69: 70:13 expected ',' or ')'
+drop 69: 79:6 expected identifier
+half 70: 71:18 expected ',' or ')'
+drop 70: ok 980221e4c9fcea0e
+half 71: 72:24 expected ',' or ')'
+drop 71: ok 45cdba7c953e9d46
+half 72: 73:10 unexpected end of file, expected '}'
+drop 72: ok fff4bd8f8243b6ee
+half 73: 74:8 unexpected end of file, expected '}'
+drop 73: ok 35503fa1f1be5089
+half 74: 75:15 unexpected end of file, expected '}'
+drop 74: ok 209d2b81b498af65
+half 75: 76:12 unexpected end of file, expected '}'
+drop 75: ok 8c406c3ee4fb2184
+half 76: 77:35 expected '{'
+drop 76: ok 4c025e1ceaa8905
+half 77: 78:27 expected '{'
+drop 77: ok 5467f64977bce9a9
+half 78: 79:40 expected an expression
+drop 78: ok 92150c680ecd0340
+half 79: 80:21 expected an expression
+drop 79: 88:1 unexpected end of file, expected '}'
+half 80: 81:1 unexpected end of file, expected '}'
+drop 80: 88:1 unexpected end of file, expected '}'
+half 81: ok 79f88c43b72453ea
+drop 81: 87:1 expected identifier
+half 82: 83:23 expected ',' or ')'
+drop 82: ok f34b0ec75c5f3993
+half 83: 84:22 expected an assignment
+drop 83: ok 406098469f523f57
+half 84: 85:19 unterminated string
+drop 84: ok 3505c08a235e2709
+half 85: 86:11 unexpected end of file, expected '}'
+drop 85: ok c0914e77e3da7007
+half 86: 87:19 expected ',' or ')'
+drop 86: ok 8d8481776fae2c00
+half 87: 88:1 unexpected end of file, expected '}'
+drop 87: 88:1 unexpected end of file, expected '}'
+half 88: ok 9f4d7acee70f3202
+drop 88: ok 9f4d7acee70f3202

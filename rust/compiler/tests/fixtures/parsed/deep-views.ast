@@ -1,0 +1,19 @@
+error 6:1149 nesting deeper than 128 levels
+half 0: 1:170 unexpected end of file, expected '}'
+drop 0: 5:1149 nesting deeper than 128 levels
+half 1: 2:335 unexpected end of file, expected '}'
+drop 1: 5:1149 nesting deeper than 128 levels
+half 2: 3:352 unexpected end of file, expected '}'
+drop 2: 5:1149 nesting deeper than 128 levels
+half 3: 4:357 unexpected end of file, expected '}'
+drop 3: 5:1149 nesting deeper than 128 levels
+half 4: 5:665 unexpected end of file, expected '}'
+drop 4: 5:1149 nesting deeper than 128 levels
+half 5: 6:704 unexpected end of file, expected '}'
+drop 5: 6:1153 nesting deeper than 128 levels
+half 6: 6:1149 nesting deeper than 128 levels
+drop 6: 6:1149 nesting deeper than 128 levels
+half 7: 6:1149 nesting deeper than 128 levels
+drop 7: 6:1149 nesting deeper than 128 levels
+half 8: 6:1149 nesting deeper than 128 levels
+drop 8: 6:1149 nesting deeper than 128 levels

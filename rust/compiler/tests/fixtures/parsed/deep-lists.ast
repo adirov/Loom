@@ -1,0 +1,19 @@
+error 5:73 nesting deeper than 128 levels
+half 0: 1:35 expected an expression
+drop 0: 4:73 nesting deeper than 128 levels
+half 1: 2:65 expected an expression
+drop 1: 4:73 nesting deeper than 128 levels
+half 2: 3:68 expected an expression
+drop 2: 4:73 nesting deeper than 128 levels
+half 3: 4:69 expected an expression
+drop 3: 4:73 nesting deeper than 128 levels
+half 4: 5:73 nesting deeper than 128 levels
+drop 4: 5:73 nesting deeper than 128 levels
+half 5: 5:73 nesting deeper than 128 levels
+drop 5: 5:73 nesting deeper than 128 levels
+half 6: 5:73 nesting deeper than 128 levels
+drop 6: 5:73 nesting deeper than 128 levels
+half 7: 5:73 nesting deeper than 128 levels
+drop 7: 5:73 nesting deeper than 128 levels
+half 8: 5:73 nesting deeper than 128 levels
+drop 8: 5:73 nesting deeper than 128 levels

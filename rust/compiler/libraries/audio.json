@@ -1,0 +1,186 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.play",
+      "optional" : 3,
+      "parameters" : [
+        "name",
+        "volume",
+        "pan",
+        "pitch"
+      ],
+      "summary" : "Plays a sound once: volume 0…1 (default 1), pan -1 (left)…1 (right), pitch 0.25…4 (playback rate, default 1). A sound already playing as many times as its voice limit stops its oldest copy."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.playAt",
+      "optional" : 2,
+      "parameters" : [
+        "name",
+        "position",
+        "volume",
+        "pitch"
+      ],
+      "summary" : "Plays a sound once at a point: [x, y] in points of the view for 2D (panned and attenuated from the listener), [x, y, z] in world units in a Scene3D."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.playOn",
+      "optional" : 2,
+      "parameters" : [
+        "id",
+        "name",
+        "volume",
+        "pitch"
+      ],
+      "summary" : "Plays a sound once at the element or 3D node with that id, following it while it plays."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.start",
+      "optional" : 3,
+      "parameters" : [
+        "key",
+        "name",
+        "volume",
+        "pitch",
+        "id"
+      ],
+      "summary" : "Starts a looping sound under key (replacing a loop with the same key); with id it follows that element or 3D node."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.stop",
+      "optional" : 1,
+      "parameters" : [
+        "key",
+        "fade"
+      ],
+      "summary" : "Stops the loop with that key, or every voice of the sound with that name, fading out over fade seconds (default 0.05)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.set",
+      "optional" : 1,
+      "parameters" : [
+        "key",
+        "volume",
+        "pitch"
+      ],
+      "summary" : "Changes the volume and pitch of the loop with that key."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.music",
+      "optional" : 3,
+      "parameters" : [
+        "name",
+        "fade",
+        "volume",
+        "loop"
+      ],
+      "summary" : "Plays music, crossfading from the current track over fade seconds (default 1). Loops unless loop is false. The same track keeps playing."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.stopMusic",
+      "optional" : 1,
+      "parameters" : [
+        "fade"
+      ],
+      "summary" : "Fades the music out over fade seconds (default 1)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.volume",
+      "optional" : 0,
+      "parameters" : [
+        "bus",
+        "value"
+      ],
+      "summary" : "Sets the volume 0…1 of the \"master\", \"music\" or \"effects\" bus of this view."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.pause",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Pauses every sound and the music of this view where they are."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.resume",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Resumes what audio.pause() paused."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.stopAll",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Stops every sound of this view (not the music)."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "audio.preload",
+      "optional" : 0,
+      "parameters" : [
+        "names"
+      ],
+      "summary" : "Decodes and prepares sounds now so their first play starts without delay."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "audio.duration",
+      "optional" : 0,
+      "parameters" : [
+        "name"
+      ],
+      "summary" : "In an action: the sound's length in seconds, or nil when it isn't available."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "audio.playing",
+      "optional" : 0,
+      "parameters" : [
+        "key"
+      ],
+      "summary" : "In an action: whether the loop with that key, or any voice of the sound with that name, is playing."
+    },
+    {
+      "access" : "public",
+      "kind" : "pure",
+      "name" : "audio.voices",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In an action: the number of voices this view is playing."
+    }
+  ],
+  "name" : "audio",
+  "summary" : "Game sound (LoomAudio): one-shot effects, loops, music with crossfades, volumes and 2D/3D positional sound, public. Names are sounds of the plugin package's assets/ (\"jump.wav\" or \"jump\"), sounds the host registered, or built-in ones (\"builtin:coin\"). Keys name loops started with audio.start; ids are elements' .id(...) values. They do nothing when the host doesn't link LoomAudio."
+}

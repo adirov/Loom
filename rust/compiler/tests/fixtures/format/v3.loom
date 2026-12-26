@@ -1,0 +1,8 @@
+title "Format 3"
+state count = 0
+state name = "Ann"
+VStack(spacing: 8) {
+    Text("Count \(count)").font(.headline).foreground(count > 2 ? .accent : .text)
+    TextField("Name", text: $name)
+    Button("Add") { count = count + 1 }.padding(4)
+}

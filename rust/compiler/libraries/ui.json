@@ -1,0 +1,37 @@
+{
+  "functions" : [
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "ui.pass",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "In `on key`, `on keyUp` and `on fieldKey`: the page doesn't take the key."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "ui.focus",
+      "optional" : 1,
+      "parameters" : [
+        "id",
+        "options"
+      ],
+      "summary" : "Gives the keyboard to the view with that id, or the first thing in it that takes it. options are the app's."
+    },
+    {
+      "access" : "public",
+      "kind" : "action",
+      "name" : "ui.returnFocus",
+      "optional" : 0,
+      "parameters" : [
+
+      ],
+      "summary" : "Gives the keyboard back to the app."
+    }
+  ],
+  "name" : "ui",
+  "summary" : "The keyboard. The app adds its own functions to this library."
+}

@@ -1,0 +1,76 @@
+{
+  "name": "time",
+  "functions": [
+    {
+      "name": "time.tick",
+      "parameters": [
+        "intervalMs",
+        "limit",
+        "restart",
+        "running"
+      ],
+      "optional": 3,
+      "kind": "source"
+    },
+    {
+      "name": "time.now",
+      "parameters": [
+        "intervalMs",
+        "running"
+      ],
+      "optional": 2,
+      "kind": "source"
+    },
+    {
+      "name": "time.frame",
+      "parameters": [
+        "maxFps",
+        "restart",
+        "running",
+        "exact"
+      ],
+      "optional": 4,
+      "kind": "source"
+    },
+    {
+      "name": "time.sleep",
+      "parameters": [
+        "ms"
+      ],
+      "kind": "async"
+    },
+    {
+      "name": "time.cancelAwaits",
+      "parameters": [],
+      "kind": "action"
+    },
+    {
+      "name": "time.media",
+      "parameters": [],
+      "access": "app"
+    },
+    {
+      "name": "time.tzOffset",
+      "parameters": [
+        "timestamp"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "time.dateParts",
+      "parameters": [
+        "timestamp",
+        "utc"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "time.dayStart",
+      "parameters": [
+        "year",
+        "month",
+        "day"
+      ]
+    }
+  ]
+}

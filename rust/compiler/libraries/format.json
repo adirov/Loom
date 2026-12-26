@@ -1,0 +1,82 @@
+{
+  "name": "format",
+  "functions": [
+    {
+      "name": "format.bytes",
+      "parameters": [
+        "count"
+      ]
+    },
+    {
+      "name": "format.duration",
+      "parameters": [
+        "seconds"
+      ]
+    },
+    {
+      "name": "format.number",
+      "parameters": [
+        "value"
+      ]
+    },
+    {
+      "name": "format.percent",
+      "parameters": [
+        "fraction",
+        "digits"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "format.dateTime",
+      "parameters": [
+        "seconds"
+      ]
+    },
+    {
+      "name": "format.time",
+      "parameters": [
+        "seconds"
+      ]
+    },
+    {
+      "name": "format.currency",
+      "parameters": [
+        "amount",
+        "currency",
+        "trimZeros"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "format.languageName",
+      "parameters": [
+        "code",
+        "locale"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "format.regionName",
+      "parameters": [
+        "code",
+        "locale"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "format.scriptName",
+      "parameters": [
+        "code",
+        "locale"
+      ],
+      "optional": 1
+    },
+    {
+      "name": "format.double",
+      "parameters": [
+        "value"
+      ]
+    }
+  ]
+}
