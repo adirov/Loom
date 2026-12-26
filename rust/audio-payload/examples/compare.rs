@@ -1,4 +1,4 @@
-use loom_audio_payload::{Error, Limits, Pcm, decode_interchange, decode_wave};
+use loom_audio_payload::{Error, Limits, Pcm, decode_flac, decode_interchange, decode_wave};
 use std::io::{self, BufRead, BufWriter, Write};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -21,6 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let result = match mode {
             "p" => Pcm::parse(&input, limits).and_then(|p| p.decode()),
             "w" => decode_wave(&input, limits),
+            "f" => decode_flac(&input, limits),
             "i" => decode_interchange(&input, limits),
             _ => return Err("mode".into()),
         }

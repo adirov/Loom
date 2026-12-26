@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod container;
+mod flac;
 mod interchange;
 mod wave;
 
+pub use container::Container;
+pub use flac::decode_flac;
 pub use interchange::decode_interchange;
 pub use wave::decode_wave;
 
@@ -83,6 +87,24 @@ pub struct Payload {
 }
 
 impl Payload {
+    pub fn duration(&self) -> f64 {
+        self.frames as f64 / self.rate as f64
+    }
+
+    pub fn channel(&self, index: i64) -> &[f32] {
+        let Ok(frames) = usize::try_from(self.frames) else {
+            return &[];
+        };
+        let Ok(channel) = usize::try_from(index) else {
+            return &[];
+        };
+        if index >= self.channels || frames == 0 || channel >= self.samples.len() / frames {
+            return &[];
+        }
+        let start = channel * frames;
+        &self.samples[start..start + frames]
+    }
+
     pub fn validate(&self, limits: Limits) -> Result<(), Error> {
         let frames = usize::try_from(self.frames).map_err(|_| Error::BadFormat)?;
         let channels = usize::try_from(self.channels).map_err(|_| Error::BadFormat)?;

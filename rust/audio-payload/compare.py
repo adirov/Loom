@@ -2,6 +2,7 @@ import argparse
 import base64
 import os
 import random
+import re
 import struct
 import subprocess
 from pathlib import Path
@@ -16,6 +17,25 @@ sources = crate.parents[1] / "Sources"
 reference = out / "main.swift"
 reference.write_text(r"""import Foundation
 
+if CommandLine.arguments.dropFirst().first == "--flac-fixtures" {
+    for depth in 4...24 {
+        let values = (0..<64).map { (($0 % 11) - 5) << (depth - 4) }
+        let kinds: [FLACBuilder.Kind] = [.constant, .verbatim] + (0...4).map { .fixed($0) } +
+            (1...32).map { .linear([1] + Array(repeating: 0, count: $0 - 1), precision: 4, shift: 1) }
+        for (index, kind) in kinds.enumerated() {
+            var file = FLACBuilder(depth: depth)
+            file.add([values], [.init(kind: kind, method: index % 2, parts: 1)])
+            print(file.file.base64EncodedString())
+        }
+    }
+    for stereo in 8...10 {
+        var file = FLACBuilder(channels: 2)
+        let first = (0..<64).map { ($0 - 20) * 8 }
+        let second = (0..<64).map { (20 - $0) * 2 }
+        file.add(FLACBuilder.split(first, second, stereo), Array(repeating: .init(kind: .fixed(2), wasted: 1), count: 2), stereo: stereo)
+        print(file.file.base64EncodedString())
+    }
+} else {
 while let line = readLine() {
     let parts = line.split(separator: " ", omittingEmptySubsequences: false)
     let data = (Data([9, 8, 7]) + Data(base64Encoded: String(parts[2]))!).dropFirst(3)
@@ -25,12 +45,18 @@ while let line = readLine() {
         switch parts[0] {
         case "p": result = try LoomAudioPayload.decode(data, limits: limits)
         case "w": result = try LoomAudioPayload.decodeWave(data, limits: limits)
+        case "f":
+            guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
+            let bytes = Array(data)
+            guard FLACFile.starts(bytes) else { throw LoomAudioPayloadError.badMagic }
+            result = try FLACFile(bytes).decode(limits: limits)
         default:
             guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
             result = try InterchangeFile(Array(data)).decode(limits: limits)
         }
         print(result.encoded().base64EncodedString())
     } catch { print("!\(error)") }
+}
 }
 """)
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
@@ -42,7 +68,9 @@ rust_program = out / "target" / "release" / "examples" / ("compare.exe" if os.na
 flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules")]
 subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomWireBytes",
                 "-emit-module-path", module, sources / "LoomWireBytes" / "WireBytes.swift", "-o", obj], check=True, cwd=out)
-inputs = [sources / "LoomAudioPayload" / name for name in ("AudioPayload.swift", "PCMFile.swift", "Wave.swift", "InterchangeFile.swift")]
+inputs = [sources / "LoomAudioPayload" / name for name in ("AudioPayload.swift", "PCMFile.swift", "Wave.swift", "InterchangeFile.swift", "FLAC.swift", "FLACFile.swift", "SoundBits.swift")]
+swift_tests = crate.parents[1] / "Tests/LoomAudioPayloadTests"
+inputs.extend(swift_tests / name for name in ("FLACBuilder.swift", "SoundBuilder.swift"))
 subprocess.run([swiftc, *flags, "-I", out, *inputs, reference, obj, "-o", swift_program], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                env=env, check=True)
@@ -95,6 +123,20 @@ for kind in (b'AIFF', b'AIFC'):
                 sound = bytes(8) + rng.randbytes(width*channels*4)
                 add("i", iff_chunk(b'FORM',kind + iff_chunk(b'COMM',common) + iff_chunk(b'SSND',sound)))
 
+fixtures = (crate.parents[1] / "Tests/LoomAudioPayloadTests/FLACTests.swift").read_text()
+encoded_flac = re.findall(r'private static let (?:stereoFile|deepFile) = decode\("""(.*?)"""\)', fixtures, re.S)
+if len(encoded_flac) != 2:
+    raise RuntimeError("Expected the two Swift FLAC reference fixtures")
+for encoded in encoded_flac:
+    data = base64.b64decode(encoded)
+    add("f", data)
+
+generated = subprocess.run([swift_program, "--flac-fixtures"], text=True, capture_output=True, check=True)
+for line in generated.stdout.splitlines():
+    cases.add(("f", base64.b64decode(line)))
+for channels in (1, 2):
+    add("p", struct.pack("<4sHBBII", b"TGA1", 1, channels, 0, 8000, 12) + struct.pack("<f", 0.25) * (12 * channels))
+
 total = accepted = 0
 cases = sorted(cases)
 for start in range(0,len(cases),1024):
@@ -103,7 +145,8 @@ for start in range(0,len(cases),1024):
     rust = ''.join(f'{mode} {policy} {data.hex()}\n' for mode,policy,data in batch)
     ref = subprocess.run([swift_program], input=swift, text=True, capture_output=True, check=True, env=env).stdout.splitlines()
     new = subprocess.run([rust_program], input=rust, text=True, capture_output=True, check=True).stdout.splitlines()
-    assert len(batch) == len(ref) == len(new)
+    if len(batch) != len(ref) or len(batch) != len(new):
+        raise RuntimeError("A decoder returned an incomplete batch")
     for case, old, actual in zip(batch,ref,new):
         expected = old if old.startswith('!') else base64.b64decode(old).hex()
         if actual != expected:
