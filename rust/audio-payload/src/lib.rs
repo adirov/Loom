@@ -1,0 +1,209 @@
+#![forbid(unsafe_code)]
+
+mod wave;
+
+pub use wave::decode_wave;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Truncated,
+    BadMagic,
+    UnsupportedVersion,
+    BadFormat,
+    LimitExceeded,
+    BadSamples,
+    TrailingBytes,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub max_file_bytes: i64,
+    pub max_seconds: f64,
+    pub max_payload_bytes: i64,
+    pub min_sample_rate: i64,
+    pub max_sample_rate: i64,
+    pub max_channels: i64,
+}
+
+impl Limits {
+    pub const STANDARD: Self = Self {
+        max_file_bytes: 32 << 20,
+        max_seconds: 600.0,
+        max_payload_bytes: 240 << 20,
+        min_sample_rate: 8000,
+        max_sample_rate: 48000,
+        max_channels: 2,
+    };
+    pub const PLUGIN: Self = Self {
+        max_file_bytes: 2 << 20,
+        max_seconds: 60.0,
+        max_payload_bytes: 24 << 20,
+        ..Self::STANDARD
+    };
+    pub const UNTRUSTED: Self = Self {
+        max_file_bytes: 512 << 10,
+        max_seconds: 8.0,
+        max_payload_bytes: 4 << 20,
+        ..Self::STANDARD
+    };
+
+    fn allows_format(&self, rate: u32, channels: usize) -> bool {
+        rate > 0
+            && i64::from(rate) >= self.min_sample_rate
+            && i64::from(rate) <= self.max_sample_rate
+            && channels > 0
+            && i64::try_from(channels).is_ok_and(|c| c <= self.max_channels)
+    }
+
+    fn payload_size(&self, rate: u32, channels: usize, frames: usize) -> Result<usize, Error> {
+        let max_frames = (self.max_seconds * f64::from(rate)) as i64;
+        let length = frames
+            .checked_mul(channels)
+            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| n.checked_add(16))
+            .ok_or(Error::LimitExceeded)?;
+        if i64::try_from(frames).is_ok_and(|n| n <= max_frames)
+            && i64::try_from(length).is_ok_and(|n| n <= self.max_payload_bytes)
+        {
+            Ok(length)
+        } else {
+            Err(Error::LimitExceeded)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Payload {
+    pub rate: u32,
+    pub channels: u8,
+    pub frames: u32,
+    pub samples: Vec<f32>,
+}
+
+impl Payload {
+    pub fn validate(&self, limits: Limits) -> Result<(), Error> {
+        let frames = self.frames as usize;
+        let channels = usize::from(self.channels);
+        if !limits.allows_format(self.rate, channels)
+            || frames == 0
+            || frames.checked_mul(channels) != Some(self.samples.len())
+        {
+            return Err(Error::BadFormat);
+        }
+        limits.payload_size(self.rate, channels, frames)?;
+        if self
+            .samples
+            .iter()
+            .any(|x| x.to_bits() & 0x7fff_ffff > 4.0f32.to_bits())
+        {
+            return Err(Error::BadSamples);
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let size = self
+            .samples
+            .len()
+            .checked_mul(4)
+            .and_then(|n| n.checked_add(16))
+            .ok_or(Error::LimitExceeded)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(size)
+            .map_err(|_| Error::LimitExceeded)?;
+        bytes.extend_from_slice(b"TGA1");
+        bytes.extend_from_slice(&[1, 0, self.channels, 0]);
+        bytes.extend_from_slice(&self.rate.to_le_bytes());
+        bytes.extend_from_slice(&self.frames.to_le_bytes());
+        for sample in &self.samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        Ok(bytes)
+    }
+}
+
+#[derive(Debug)]
+pub struct Pcm<'a> {
+    rate: u32,
+    channels: u8,
+    frames: u32,
+    samples: &'a [u8],
+}
+
+impl<'a> Pcm<'a> {
+    pub fn parse(bytes: &'a [u8], limits: Limits) -> Result<Self, Error> {
+        let header = bytes.first_chunk::<16>().ok_or(Error::Truncated)?;
+        if &header[..4] != b"TGA1" {
+            return Err(Error::BadMagic);
+        }
+        if header[4..6] != [1, 0] {
+            return Err(Error::UnsupportedVersion);
+        }
+        let channels = header[6];
+        let rate = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
+        let frames = u32::from_le_bytes([header[12], header[13], header[14], header[15]]);
+        if header[7] != 0 || frames == 0 || !limits.allows_format(rate, channels.into()) {
+            return Err(Error::BadFormat);
+        }
+        let size = limits.payload_size(rate, channels.into(), frames as usize)?;
+        match bytes.len().cmp(&size) {
+            std::cmp::Ordering::Less => return Err(Error::Truncated),
+            std::cmp::Ordering::Greater => return Err(Error::TrailingBytes),
+            _ => {}
+        }
+        let samples = &bytes[16..];
+        if samples
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|b| u32::from_le_bytes(*b) & 0x7fff_ffff > 4.0f32.to_bits())
+        {
+            return Err(Error::BadSamples);
+        }
+        Ok(Self {
+            rate,
+            channels,
+            frames,
+            samples,
+        })
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+    pub fn channels(&self) -> u8 {
+        self.channels
+    }
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    pub fn read(&self, channel: usize, first: usize, output: &mut [f32]) {
+        let frames = self.frames as usize;
+        if channel >= usize::from(self.channels) || first > frames || output.len() > frames - first
+        {
+            return;
+        }
+        let words = self.samples.as_chunks::<4>().0;
+        let start = channel * frames + first;
+        for (sample, word) in output.iter_mut().zip(&words[start..]) {
+            *sample = f32::from_le_bytes(*word);
+        }
+    }
+
+    pub fn decode(&self) -> Result<Payload, Error> {
+        let words = self.samples.as_chunks::<4>().0;
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(words.len())
+            .map_err(|_| Error::LimitExceeded)?;
+        samples.extend(words.iter().map(|word| f32::from_le_bytes(*word)));
+        Ok(Payload {
+            rate: self.rate,
+            channels: self.channels,
+            frames: self.frames,
+            samples,
+        })
+    }
+}
