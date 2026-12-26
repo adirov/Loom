@@ -126,6 +126,8 @@ ScrollView {
 
 Keep the comparison: `str` puts `1` and `"1"` into one group, also `nil` and `""`, and `true` and `"true"`, which aren't equal. `str` also keeps the items without the field, because `groupBy` returns `nil` when a key is `nil`.
 
+`loomc check --fix` moves a value that is the same for every row into a `let` before the loop. A search by a field is left to you.
+
 The check stays quiet when it isn't sure. It says nothing about a search in the arguments or the content of a component, in a branch that depends on the row, in an action or in an imported module.
 Nor does it warn about one that calls a host function, compares with `<` or `!=` or sits in a loop inside the row, or about a list from `slice(tasks, 0, 50)`. A list known to stay short can keep the search, and inside `if count(tasks) <= 5 { … }` there is no warning.
 It misses a search in a function that also gets the row, such as `steps(task.id)`, and any search in a document with code nested more than 64 levels deep.

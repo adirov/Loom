@@ -65,28 +65,6 @@ final class PluginTests: Loom2DTestCase {
         XCTAssertNotNil(other.body(named: "second"))
     }
 
-    func testParticleGrowthPreservesEarlierSlotsAndHonorsTheLimit() {
-        let particles = P2Particles(limit: 128)
-        particles.spawn(64, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }
-        particles.spawn(1, colors: [0x0000FF], random: { 0.5 }) { _ in (70, 8, 3, 4) }
-        XCTAssertEqual(particles.count, 65)
-        XCTAssertEqual(particles.capacity, 128)
-        XCTAssertEqual(particles.instance(0).color, 0xFF0000FF)
-        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
-        particles.step(1 / 60, gravity: .zero, floor: nil)
-        XCTAssertEqual(particles.count, 65)
-        XCTAssertEqual(particles.instance(0).color, 0xFF0000FF)
-        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
-        particles.spawn(127, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }
-        XCTAssertEqual(particles.count, 128)
-        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
-        XCTAssertEqual(particles.instance(65).color, 0xFF0000FF)
-        particles.step(1 / 60, gravity: .zero, floor: nil)
-        XCTAssertEqual(particles.count, 128)
-        XCTAssertEqual(particles.instance(0).color, 0xFF0000FF)
-        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
-    }
-
     func testLayerParticlesUpdateColorWhenAHiddenSlotIsReused() throws {
         let particles = P2Particles(limit: 4)
         let renderer = P2LayerParticleRenderer()

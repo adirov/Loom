@@ -30,10 +30,6 @@ public final class LoomDirectoryHost: LoomEditingDirectoryHost, LoomAgentHost {
 
     public var themes: [(name: String, theme: LoomTheme)] { makeThemes() }
 
-    public static func repositoryScreens(root: URL) -> [String: URL] {
-        LoomPortableCheck.repositoryScreens(root: root)
-    }
-
     override func bundledOrigin(_ id: String) -> String {
         switch resolver.userPrelude?.status(id: id) ?? .inactive {
         case .inactive: return "bundled"

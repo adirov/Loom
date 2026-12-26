@@ -35,6 +35,7 @@ VStack(spacing: 12, alignment: .leading) {
 ```sh
 loomc new screen screens/my.screen    # my.screen.loom, .test.loom and .mock.json in screens/
 loomc check screens                   # compile and lint; 0 errors and 0 warnings is the goal
+loomc check screens --fix             # writes the repairs a check is certain about; --dry-run shows them
 loomc test my.screen.loom             # run the tests in my.screen.test.loom
 loomc shot my.screen.loom out.png     # render at 2x; --scenario name, --dark, or --all <dir>
 loomc tree my.screen.loom             # every element with its kind, id, frame and text

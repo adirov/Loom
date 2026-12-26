@@ -8,7 +8,9 @@ extension Codegen {
         for (declared, source) in clocks {
             let slot = Int(source.slot)
             guard !read.contains(slot), !file.handlers.contains(where: { Codegen.mayFollow(declared.slot, $0) }) else { continue }
-            warnings.append(error("\(declared.call) keeps waking the app for as long as the screen is open and uses its battery, but nothing on the screen reads the state \(declared.slot). \(insteadOf(declared.call)), with true as the condition if it is right on purpose", declared.loc))
+            var warning = error("\(declared.call) keeps waking the app for as long as the screen is open and uses its battery, but nothing on the screen reads the state \(declared.slot). \(insteadOf(declared.call)), with true as the condition if it is right on purpose", declared.loc)
+            warning.fix = repair?.removeState(declared.slot, setBy: declared.call, at: declared.loc.offset)
+            warnings.append(warning)
         }
     }
 

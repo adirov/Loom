@@ -64,7 +64,6 @@ public enum EditorDesignPalette {
 
     public static func chromeBackground(dark: Bool) -> ColorValue { dark ? ColorValue(0x18222D) : ColorValue(0xFFFFFF) }
     public static func sidebarBackground(dark: Bool) -> ColorValue { dark ? ColorValue(0x141E28) : ColorValue(0xF7F7F8) }
-    public static func sidebarTint(dark: Bool) -> ColorValue { dark ? ColorValue(0x141E28, alpha: 0.78) : ColorValue(0xF7F7F8, alpha: 0.76) }
     public static func editorBackground(dark: Bool) -> ColorValue { dark ? ColorValue(0x18222D) : ColorValue(0xFFFFFF) }
     public static func gutterBackground(dark: Bool) -> ColorValue { dark ? ColorValue(0x141D27) : ColorValue(0xFAFAFA) }
     public static func canvasBackground(dark: Bool) -> ColorValue { dark ? ColorValue(0x101820) : ColorValue(0xF4F4F4) }
@@ -75,7 +74,6 @@ public enum EditorDesignPalette {
     public static func accent(dark: Bool) -> ColorValue { dark ? ColorValue(0x2EA6FF) : ColorValue(0x2481CC) }
     public static func listSelection(dark: Bool) -> ColorValue { dark ? ColorValue(0x3B6BA5) : ColorValue(0x4C91C7) }
     public static func listSelectionText(dark: Bool) -> ColorValue { ColorValue(0xFFFFFF) }
-    public static func listHover(dark: Bool) -> ColorValue { dark ? ColorValue(0xFFFFFF, alpha: 0.06) : ColorValue(0x000000, alpha: 0.045) }
     public static func sectionHeader(dark: Bool) -> ColorValue { dark ? ColorValue(0x7E97B0) : ColorValue(0x707579) }
     public static func text(dark: Bool) -> ColorValue { dark ? ColorValue(0xFFFFFF) : ColorValue(0x000000) }
     public static func secondary(dark: Bool) -> ColorValue { dark ? ColorValue(0xB1C3D5) : ColorValue(0x707579) }

@@ -77,6 +77,8 @@ A screenshot batch requires unique PNG names on the destination volume. If a sce
 
 `loomc test` and `loomc check` use a companion `<screen>.libraries.json` only for that screen and its fixtures. Declarations from the active profile and `--library` take precedence over a companion declaration of the same library.
 
+`loomc check --fix` writes the repairs that a check is certain about: a value that is the same for every row moves in front of the loop, keyframes that end away from the view get the missing modifier, and a clock that nothing reads goes. Every other byte of the file stays. The result is compiled and checked again, with its test and mock files, and nothing is written when it has an error or no fewer findings. A file that already has an error is left alone, and so is a link that leads out of the checked folder. `--fix --dry-run` prints the difference and writes nothing. The report says how many findings `--fix` can repair and how many need a person. In JSON, such a finding has `"repairable": true`, and `repaired` and `diff` tell what was written.
+
 `loomc check` reports unknown test commands at the fixture line and requires `scenario(…)` or its alias `fixture(…)` to come first in a test. Use `loomc test` to execute the commands and evaluate expectations.
 
 ## Portable contract tests

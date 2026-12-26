@@ -75,10 +75,7 @@ public class LoomReadingDirectoryHost: LoomReadingHost {
                 }
                 checked.append(entry.screen)
             case let .failure(error as LoomCompilation.Failure):
-                var item: [String: Any] = ["line": error.line, "column": error.column, "message": "\(entry.screen) does not compile with this change: \(error.message)"]
-                let lines = source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
-                if error.line > 0, error.line <= lines.count { item["text"] = String(lines[error.line - 1].prefix(200)) }
-                return ["errors": [item]]
+                return ["errors": [LoomReadingTools.errorEntry(error, message: "\(entry.screen) does not compile with this change: \(error.message)", source: source)]]
             case let .failure(error):
                 return ["errors": [["line": 0, "column": 0, "message": "\(entry.screen) does not compile with this change: \(error)"]]]
             }

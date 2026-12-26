@@ -18,15 +18,8 @@ public final class LoomDeveloperTools {
         self.root = root
         self.profile = profile
         self.trust = trust
-        registry = profile.libraries()
-        for library in libraries where registry.libraries[library.name] == nil {
-            registry.declare(library)
-        }
+        registry = LoomPortableCheck.buildRegistry(profile: profile, libraries: libraries)
         strings = root.flatMap { root in profile.tooling.stringsPath.map { LoomPortableCheck.loadStrings(root.appendingPathComponent($0)) } } ?? [:]
-    }
-
-    public static func testFiles(_ path: URL) throws -> [URL] {
-        try LoomTestReport.testFiles(path)
     }
 
     public func test(_ path: URL, filter: String? = nil, scenario selected: String? = nil, screenSource: String? = nil) throws -> LoomTestReport {
@@ -74,8 +67,9 @@ public final class LoomDeveloperTools {
     }
 
     static func themeVocabulary(root: URL?, profile: LoomHostProfile) -> LoomThemeVocabulary? {
+        guard profile.name == LoomHostProfile.engine.name else { return nil }
         let themes = root.flatMap { root in profile.tooling.themeDirectory.map { LoomTheme.importThemes(from: root.appendingPathComponent($0)) } } ?? []
-        return themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
+        return themes.isEmpty ? Self.standaloneTheme : nil
     }
 
     func compileFixtureScreen(_ file: URL, source text: String? = nil, registry: LoomLibraries) throws -> Document {

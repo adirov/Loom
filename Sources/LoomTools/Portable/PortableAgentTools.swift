@@ -255,12 +255,16 @@ public class LoomReadingTools {
     }
 
     func compileErrors(_ failure: LoomCompilation.Failure, source: String? = nil) -> [String: Any] {
-        var error: [String: Any] = ["line": failure.line, "column": failure.column, "message": failure.message]
+        ["errors": [Self.errorEntry(failure, message: failure.message, source: source)]]
+    }
+
+    static func errorEntry(_ failure: LoomCompilation.Failure, message: String, source: String?) -> [String: Any] {
+        var error: [String: Any] = ["line": failure.line, "column": failure.column, "message": message]
         if let source, failure.line > 0 {
             let lines = source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
             if failure.line <= lines.count { error["text"] = String(lines[failure.line - 1].prefix(200)) }
         }
-        return ["errors": [error]]
+        return error
     }
 
     static func firstLine(mentioning problem: String, in source: String) -> Int {

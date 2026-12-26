@@ -38,7 +38,6 @@ public enum LoomAssetValuePayload {
         public static let widgetState = Limits(inputBytes: 16 << 10, nodes: 4097, depth: 17)
         public static let widgetCallback = Limits(inputBytes: 1 << 20, nodes: 16_384, depth: 24)
         public static let widgetRenderMessage = Limits(inputBytes: 4 << 20, nodes: 65_536, depth: 24)
-        public static let localWidgetStorage = Limits(inputBytes: 512 << 10, nodes: (512 << 10) + 2, depth: 1)
     }
 
     public enum Failure: Error {

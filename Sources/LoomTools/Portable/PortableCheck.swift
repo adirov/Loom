@@ -9,14 +9,18 @@ public struct LoomCheckIssue: Equatable {
     public let column: Int?
     public let severity: String
     public let message: String
+    public let fix: LoomSourceFix?
 
-    public init(file: String, line: Int? = nil, column: Int? = nil, severity: String, message: String) {
+    public init(file: String, line: Int? = nil, column: Int? = nil, severity: String, message: String, fix: LoomSourceFix? = nil) {
         self.file = file
         self.line = line
         self.column = column
         self.severity = severity
         self.message = message
+        self.fix = fix
     }
+
+    public var isError: Bool { severity == "error" }
 
     public var formattedLine: String {
         let location = line.map { ":\($0)" + (column.map { $0 > 0 ? ":\($0)" : "" } ?? "") } ?? ""
@@ -27,28 +31,47 @@ public struct LoomCheckIssue: Equatable {
         var dict: [String: Any] = ["file": file, "severity": severity, "message": message]
         if let line { dict["line"] = line }
         if let column { dict["column"] = column }
+        if fix != nil { dict["repairable"] = true }
         return dict
     }
 }
 
 public struct LoomCheckReport {
-    public let files: Int
-    public let checked: Int
-    public let nodes: Int
-    public let errors: Int
-    public let warnings: Int
-    public let skipped: Int
-    public let issues: [LoomCheckIssue]
-    public let message: String
-    public let costs: [String: LoomScreenCost]
-    public let costLimits: [String: [String: Double]]
-    public let costLimitSources: [String: String]
-    public let costRegressions: [String: [String]]
+    public internal(set) var files = 0
+    public internal(set) var checked = 0
+    public internal(set) var nodes = 0
+    public internal(set) var issues: [LoomCheckIssue] = []
+    public internal(set) var message = ""
+    public internal(set) var costs: [String: LoomScreenCost] = [:]
+    public internal(set) var costLimits: [String: [String: Double]] = [:]
+    public internal(set) var costLimitSources: [String: String] = [:]
+    public internal(set) var costRegressions: [String: [String]] = [:]
+    public internal(set) var repaired: [LoomCheckIssue] = []
+    var changes: [LoomCheckFix.Change] = []
+
+    public var errors: Int { issues.filter(\.isError).count }
+    public var skipped: Int { issues.filter { $0.severity == "skipped" }.count }
+    public var warnings: Int { issues.count - errors - skipped }
+    public var diff: String { changes.map(\.diff).joined(separator: "\n") }
+
+    mutating func add(_ other: LoomCheckReport) {
+        files += other.files
+        checked += other.checked
+        nodes += other.nodes
+        issues += other.issues
+        costs.merge(other.costs) { _, new in new }
+        costLimits.merge(other.costLimits) { _, new in new }
+        costLimitSources.merge(other.costLimitSources) { _, new in new }
+        costRegressions.merge(other.costRegressions) { _, new in new }
+        repaired += other.repaired
+        changes += other.changes
+    }
 
     public var ok: Bool { errors == 0 }
 
     public var payload: [String: Any] {
         var result: [String: Any] = ["files": files, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)]
+        if !repaired.isEmpty { result.merge(["repaired": repaired.map(\.dictionary), "diff": diff]) { _, new in new } }
         if costs.count == 1, let file = costs.keys.first {
             result["cost"] = costs[file]?.dictionary(withTop: true)
             result["costLimit"] = costLimits[file]
@@ -214,37 +237,16 @@ public enum LoomPortableCheck {
         [".test.loom", ".mock.loom", ".mock.json"].contains { file.lastPathComponent.hasSuffix($0) }
     }
 
-    private struct Findings {
-        var issues: [LoomCheckIssue] = []
-        var nodes = 0
-        var checked = 0
-        var skipped = 0
-        var costs: [String: LoomScreenCost] = [:]
-        var costLimits: [String: [String: Double]] = [:]
-        var costLimitSources: [String: String] = [:]
-        var costRegressions: [String: [String]] = [:]
-
-        mutating func add(_ other: Findings) {
-            issues += other.issues
-            nodes += other.nodes
-            checked += other.checked
-            skipped += other.skipped
-            costs.merge(other.costs) { _, new in new }
-            costLimits.merge(other.costLimits) { _, new in new }
-            costLimitSources.merge(other.costLimitSources) { _, new in new }
-            costRegressions.merge(other.costRegressions) { _, new in new }
-        }
-    }
-
     private static func examine(
         _ group: ArraySlice<URL>,
+        source: String? = nil,
         among files: [URL],
         strings: [String: String],
         registry baseRegistry: LoomLibraries,
         prelude: LoomSharedPrelude,
         trust: LoomTrust,
         theme: LoomThemeVocabulary?
-    ) -> Findings {
+    ) -> LoomCheckReport {
         func compileScreen(
             _ file: URL,
             registry: LoomLibraries,
@@ -253,6 +255,7 @@ public enum LoomPortableCheck {
         ) throws -> Document {
             try Self.compileScreen(
                 file,
+                source: file == group.first ? source : nil,
                 prelude: try prelude.get(),
                 registry: registry,
                 trust: trust,
@@ -262,7 +265,8 @@ public enum LoomPortableCheck {
             )
         }
 
-        var found = Findings()
+        var found = LoomCheckReport()
+        found.files = group.count
         var previousScreen: (url: URL, document: Document)?
         for file in group {
             do {
@@ -288,7 +292,6 @@ public enum LoomPortableCheck {
                     } catch let error as CompileError {
                         let path = screen.standardizedFile.path
                         if files.contains(where: { $0.standardizedFile.path == path }) {
-                            found.skipped += 1
                             found.issues.append(LoomCheckIssue(file: file.path, severity: "skipped", message: "skipped: \(screen.lastPathComponent) does not compile"))
                         } else {
                             found.issues.append(LoomCheckIssue(file: error.file ?? screen.path, line: error.line, column: error.column, severity: "error", message: error.message))
@@ -313,7 +316,7 @@ public enum LoomPortableCheck {
                     do {
                         let registry = try fixtureRegistry(for: file, base: baseRegistry)
                         let doc = try compileScreen(file, registry: registry, localizationReferences: strings.isEmpty ? nil : checkLocalization) { warning in
-                            found.issues.append(LoomCheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
+                            found.issues.append(LoomCheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message, fix: warning.file == nil ? warning.fix : nil))
                         }
                         previousScreen = (file.standardizedFile, doc)
                         found.nodes += doc.nodes.count
@@ -341,6 +344,16 @@ public enum LoomPortableCheck {
         return found
     }
 
+    private static func repaired(_ found: LoomCheckReport, _ file: URL, examine: (String) -> LoomCheckReport) -> LoomCheckReport {
+        guard found.issues.contains(where: { $0.fix != nil }), let source = try? String(contentsOf: file, encoding: .utf8) else { return found }
+        let (text, left, repaired) = LoomCheckFix.run(source, found, issues: \.issues, check: examine)
+        guard let change = LoomCheckFix.Change(file, from: source, to: text) else { return found }
+        var result = left
+        result.repaired = repaired
+        result.changes = [change]
+        return result
+    }
+
     public static func check(
         path: URL?,
         root: URL?,
@@ -350,7 +363,9 @@ public enum LoomPortableCheck {
         registry providedRegistry: LoomLibraries? = nil,
         trust: LoomTrust = .app,
         strings providedStrings: [String: String]? = nil,
-        theme: LoomThemeVocabulary? = nil
+        theme: LoomThemeVocabulary? = nil,
+        fix: Bool = false,
+        dryRun: Bool = false
     ) throws -> LoomCheckReport {
         let files = try checkFiles(path, root: root, currentDirectory: currentDirectory)
         let baseRegistry = providedRegistry ?? buildRegistry(profile: profile, libraries: libraries)
@@ -359,44 +374,45 @@ public enum LoomPortableCheck {
         } ?? [:])
         let prelude = LoomSharedPrelude(profile.prelude ?? "")
         let parts = LoomScreenWorkers.map(screenGroups(files)) { group in
-            examine(group, among: files, strings: strings, registry: baseRegistry, prelude: prelude, trust: trust, theme: theme)
+            func examined(_ source: String? = nil) -> LoomCheckReport {
+                examine(group, source: source, among: files, strings: strings, registry: baseRegistry, prelude: prelude, trust: trust, theme: theme)
+            }
+            return fix ? repaired(examined(), group[group.startIndex], examine: examined) : examined()
         }
-        var found = Findings()
+        var found = LoomCheckReport()
         for part in parts { found.add(part) }
-        let issues = found.issues, skipped = found.skipped, costs = found.costs, costRegressions = found.costRegressions
+        let folder = path.map { files.first == $0 ? $0.deletingLastPathComponent() : $0 } ?? root ?? currentDirectory
+        for change in dryRun ? [] : found.changes {
+            do { try change.write(inside: folder) } catch {
+                found.issues.append(LoomCheckIssue(file: change.file.path, severity: "error", message: "--fix wrote nothing to this file: \(error)"))
+                found.repaired.removeAll { $0.file == change.file.path }
+            }
+        }
         var sources: [String: String] = [:]
         func excerpt(_ issue: LoomCheckIssue) -> String? {
             guard let line = issue.line, let column = issue.column, column > 0 else { return nil }
             if sources[issue.file] == nil { sources[issue.file] = (try? String(contentsOfFile: issue.file, encoding: .utf8)) ?? "" }
             return sources[issue.file].flatMap { CompileError.excerpt($0, line: line, column: column) }
         }
-        let ranked = issues.filter { $0.severity == "error" } + issues.filter { $0.severity != "error" }
+        let ranked = found.issues.filter(\.isError) + found.issues.filter { !$0.isError }
         let lines = ranked.prefix(12).map { issue in
-            excerpt(issue).map { issue.formattedLine + "\n" + $0.split(separator: "\n").map { "    " + $0 }.joined(separator: "\n") } ?? issue.formattedLine
+            let line = issue.formattedLine + (issue.fix == nil ? "" : " [--fix repairs this]")
+            return excerpt(issue).map { line + "\n" + $0.split(separator: "\n").map { "    " + $0 }.joined(separator: "\n") } ?? line
         }
-        let errors = issues.filter { $0.severity == "error" }.count
-        let warnings = issues.count - errors - skipped
+        let errors = found.errors, warnings = found.warnings, skipped = found.skipped
         let sidecars = files.filter(isSidecar).count
         let counts = sidecars > 0 ? " (\(files.count - sidecars) screens, \(sidecars) sidecars)" : ""
         let summary = "Checked \(found.checked)/\(files.count) files\(counts), \(errors) errors, \(warnings) warnings" + (skipped > 0 ? ", \(skipped) skipped" : "")
-        let costLines = costs.keys.sorted().flatMap { file -> [String] in
-            guard let cost = costs[file], costs.count == 1 || costRegressions[file] != nil else { return [] }
+        let repairable = found.issues.filter { $0.fix != nil }.count
+        let advice = repairable > 0 ? ["--fix can repair \(repairable), \(errors + warnings - repairable) need a person"] : []
+        let places = found.repaired.prefix(12).map { "  \($0.file):\($0.line ?? 0):\($0.column ?? 0)" }
+        let outcome = fix ? ["\(dryRun ? "--fix would repair" : "Repaired") \(found.repaired.count) findings in \(Set(found.repaired.map(\.file)).count) files"] + places : []
+        let costLines = found.costs.keys.sorted().flatMap { file -> [String] in
+            guard let cost = found.costs[file], found.costs.count == 1 || found.costRegressions[file] != nil else { return [] }
             return [cost.text(file: file)] + cost.top.map(\.text)
         }
-        return LoomCheckReport(
-            files: files.count,
-            checked: found.checked,
-            nodes: found.nodes,
-            errors: errors,
-            warnings: warnings,
-            skipped: skipped,
-            issues: issues,
-            message: ([summary] + lines + costLines).joined(separator: "\n"),
-            costs: costs,
-            costLimits: found.costLimits,
-            costLimitSources: found.costLimitSources,
-            costRegressions: costRegressions
-        )
+        found.message = (outcome + (dryRun && !found.diff.isEmpty ? [found.diff] : []) + [summary] + advice + lines + costLines).joined(separator: "\n")
+        return found
     }
 
     package static func checkTestCommands(_ tests: [LoomFixtureBlock], file: URL) -> [LoomCheckIssue] {

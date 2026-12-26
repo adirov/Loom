@@ -4,10 +4,6 @@ import LoomCore
 import LoomTools
 
 extension LoomLanguageServer {
-    package static func usage(command: String = "loomc") -> String {
-        "  \(command) lsp [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app]\n"
-    }
-
     package static func serve(_ arguments: [String], host: LoomHostProfile = .current, command: String = "loomc", currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) -> Int32 {
         do {
             let parsed = try LoomPortableCommandLine.parseSubcommand("lsp", arguments: arguments.filter { $0 != "--stdio" }, allowed: ["--repo", "--profile", "--prelude", "--library", "--trust"], command: command)

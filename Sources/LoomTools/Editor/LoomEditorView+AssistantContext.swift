@@ -62,8 +62,6 @@ extension LoomEditorView: AssistantContextProviding {
                 let chip = "\(elementName)\(lineSuffix)"
                 let key = "loom-preview:\(fileDisplayName):\(chosen.node)"
                 var metadata: [String: String] = [
-                    "document": title,
-                    "file": fileDisplayName,
                     "element": elementName,
                     "nodeId": "\(chosen.node)",
                 ]
@@ -74,42 +72,16 @@ extension LoomEditorView: AssistantContextProviding {
                     metadata["sourceRange"] = rangeSpec
                 }
                 if !snippet.isEmpty { metadata["snippet"] = snippet }
-                return AssistantDropTarget(
-                    id: key,
-                    zone: .previewElement,
-                    chipLabel: chip,
-                    title: "\(title) · \(elementName)",
-                    symbol: AssistantContextZone.previewElement.defaultSymbol,
-                    highlightRectInWindow: highlightRect,
-                    cornerRadius: 8,
-                    view: preview,
-                    window: window,
-                    conversationKey: "loom-editor:\(title)",
-                    metadata: metadata,
-                    contextSummary: { [weak self] in
-                        self?.buildPreviewElementContext(elementName: elementName, styleID: chosen.style.id.isEmpty ? nil : chosen.style.id, startLine: startLine, endLine: endLine, snippet: snippet)
-                    }
-                )
+                return target(key, .previewElement, chip: chip, title: "\(title) · \(elementName)", rect: highlightRect, view: preview, metadata: metadata) {
+                    $0.buildPreviewElementContext(elementName: elementName, styleID: chosen.style.id.isEmpty ? nil : chosen.style.id, startLine: startLine, endLine: endLine, snippet: snippet)
+                }
             }
         }
         let canvasRect = canvas.convert(canvas.bounds, to: nil)
         let key = "loom-preview:\(fileDisplayName)"
-        return AssistantDropTarget(
-            id: key,
-            zone: .previewElement,
-            chipLabel: "Preview · \(fileDisplayName)",
-            title: "\(title) · Preview",
-            symbol: AssistantContextZone.previewElement.defaultSymbol,
-            highlightRectInWindow: canvasRect,
-            cornerRadius: 10,
-            view: canvas,
-            window: window,
-            conversationKey: "loom-editor:\(title)",
-            metadata: ["document": title, "file": fileDisplayName],
-            contextSummary: { [weak self] in
-                self?.buildEditorContext(dropLine: nil)
-            }
-        )
+        return target(key, .previewElement, chip: "Preview · \(fileDisplayName)", title: "\(title) · Preview", rect: canvasRect, radius: 10, view: canvas) {
+            $0.buildEditorContext(dropLine: nil)
+        }
     }
 
     private func testResultContextTarget(atWindowPoint point: NSPoint) -> AssistantDropTarget {
@@ -138,52 +110,32 @@ extension LoomEditorView: AssistantContextProviding {
             return makeTestTarget(index: 0, test: first, highlightRect: testsHost.convert(testsHost.bounds, to: nil))
         }
         let rect = testsHost.convert(testsHost.bounds, to: nil)
-        return AssistantDropTarget(
-            id: "loom-tests:\(fileDisplayName)",
-            zone: .testResult,
-            chipLabel: "Tests · \(fileDisplayName)",
-            title: "\(title) · Tests",
-            symbol: AssistantContextZone.testResult.defaultSymbol,
-            highlightRectInWindow: rect,
-            cornerRadius: 8,
-            view: testsHost,
-            window: window,
-            conversationKey: "loom-editor:\(title)",
-            metadata: ["document": title, "file": fileDisplayName],
-            contextSummary: { [weak self] in
-                self?.buildEditorContext(dropLine: nil)
-            }
-        )
+        return target("loom-tests:\(fileDisplayName)", .testResult, chip: "Tests · \(fileDisplayName)", title: "\(title) · Tests", rect: rect, view: testsHost) {
+            $0.buildEditorContext(dropLine: nil)
+        }
+    }
+
+    private func target(_ id: String, _ zone: AssistantContextZone, chip: String, title name: String, symbol: String? = nil, rect: CGRect, radius: CGFloat = 8,
+                        view: LoomHost, metadata: [String: String] = [:], summary: @escaping (LoomEditorView) -> String?) -> AssistantDropTarget {
+        AssistantDropTarget(id: id, zone: zone, chipLabel: chip, title: name, symbol: symbol, highlightRectInWindow: rect, cornerRadius: radius, view: view, window: window,
+                            conversationKey: "loom-editor:\(title)", metadata: metadata.merging(["document": title, "file": fileDisplayName]) { own, _ in own }) { [weak self] in
+            self.flatMap(summary)
+        }
     }
 
     func makeTestTarget(index: Int, test: LoomEditorTestResult, highlightRect: NSRect) -> AssistantDropTarget {
         let chip = test.passed ? "Test · \(test.name)" : "Failed · \(test.name)"
         let key = "loom-test:\(fileDisplayName):\(index):\(test.name)"
         var metadata: [String: String] = [
-            "document": title,
-            "file": fileDisplayName,
             "testName": test.name,
             "passed": test.passed ? "true" : "false",
             "location": test.location,
             "error": test.error,
         ]
         if let sourceID = config.sourceID { metadata["sourceId"] = sourceID }
-        return AssistantDropTarget(
-            id: key,
-            zone: .testResult,
-            chipLabel: chip,
-            title: test.name,
-            symbol: test.passed ? "checkmark.diamond" : "xmark.diamond",
-            highlightRectInWindow: highlightRect,
-            cornerRadius: 8,
-            view: testsHost,
-            window: window,
-            conversationKey: "loom-editor:\(title)",
-            metadata: metadata,
-            contextSummary: { [weak self] in
-                self?.buildTestContext(test)
-            }
-        )
+        return target(key, .testResult, chip: chip, title: test.name, symbol: test.passed ? "checkmark.diamond" : "xmark.diamond", rect: highlightRect, view: testsHost, metadata: metadata) {
+            $0.buildTestContext(test)
+        }
     }
 
     private func editorCodeContextTarget(atWindowPoint point: NSPoint?) -> AssistantDropTarget {
@@ -211,8 +163,6 @@ extension LoomEditorView: AssistantContextProviding {
         let rect = codeZone.convert(codeZone.bounds, to: nil)
         let key = "loom-editor:\(fileDisplayName):\(lineForChip)"
         var metadata: [String: String] = [
-            "document": title,
-            "file": fileDisplayName,
             "trust": config.trust.name,
             "line": lineForChip,
             "diagnosticsCount": "\(diagnostics.count)",
@@ -221,22 +171,9 @@ extension LoomEditorView: AssistantContextProviding {
             metadata["selectionRange"] = "\(sel.location)..<\(NSMaxRange(sel))"
             metadata["selection"] = String(selectedCode.prefix(400))
         }
-        return AssistantDropTarget(
-            id: key,
-            zone: .editor,
-            chipLabel: chip,
-            title: title,
-            symbol: AssistantContextZone.editor.defaultSymbol,
-            highlightRectInWindow: rect,
-            cornerRadius: 10,
-            view: codeZone,
-            window: window,
-            conversationKey: "loom-editor:\(title)",
-            metadata: metadata,
-            contextSummary: { [weak self] in
-                self?.buildEditorContext(dropLine: dropLine)
-            }
-        )
+        return target(key, .editor, chip: chip, title: title, rect: rect, radius: 10, view: codeZone, metadata: metadata) {
+            $0.buildEditorContext(dropLine: dropLine)
+        }
     }
 
     private func resolveSourceRange(for element: Element, elementName: String) -> Range<Int>? {

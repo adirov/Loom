@@ -884,12 +884,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         return false
     }
 
-    public func setSidebarState(visible: Bool, available: Bool) {
-        sidebarVisible = visible
-        sidebarAvailable = available
-        syncChromeBars()
-    }
-
     public func setBottomPanelVisible(_ visible: Bool, animated: Bool = false) {
         setBottomPanelVisible(visible, animated: animated, savePreference: !isFocusMode)
     }

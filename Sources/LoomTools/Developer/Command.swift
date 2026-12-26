@@ -4,44 +4,28 @@ import LoomCore
 import LoomUI
 
 public struct LoomDeveloperCommand {
-    public struct Result {
-        public let ok: Bool
-        public let message: String
-        public let payload: [String: Any]
-
-        public var json: Data {
-            (try? JSONSerialization.data(withJSONObject: payload.merging(["ok": ok]) { _, ok in ok }, options: [.sortedKeys])) ?? Data()
-        }
-    }
+    public typealias Result = LoomPortableCommandLine.CommandOutcome
 
     public static let commands: Set<String> = ["task", "contract-test", "previews", "ast", "record", "graph", "budget", "bench", "validate", "query", "diff", "new", "check", "test", "shot", "tree", "profile", "run", "find", "docs", "help", "--help", "-h"]
     public static func usage(_ program: String = "loomc") -> String {
+        LoomPortableCommandLine.usage(command: program) + """
+          \(program) test <file|dir|screen> [--filter text] [--scenario name]
+          \(program) shot <screen> [--scenario name] [--dark] [--rtl] <out.png>
+          \(program) shot <screen> --all <dir> [--rtl]  every scenario of the mock file, light and dark, into <dir>
+          \(program) task <screen> "<goal>" <budget> [--tokens n] [--element id] [--variants JSON]   dry run
+          \(program) previews <screen|@Contract> '<JSON variants>' <out.png>
+          \(program) record <screen> [--scenario name] [--width points] [--step n] [--element id] [--anonymize true]
+          \(program) budget <screen> [--scenario name]
+          \(program) bench <screen[@scenario]|dir>... [--runs n] [--fixture file.mock.json] [--snapshots dir] [--output report.json]   opens, settles, updates and scrolls each screen; needs LOOM_BENCH=1
+          \(program) validate <screen> [--width n] [--inset n]
+          \(program) query <screen> "kind=text and truncated" [--tokens n]
+          \(program) tree <screen> [--scenario name]   [--element id] [--question why] [--width points] [--tokens n]
+          \(program) profile <screen> [--scenario name]
+          \(program) run <screen> [--scenario name] --journal <out.json>
+        Every command accepts --json and --repo <path>. check --fix writes the repairs a check is certain about, --dry-run only shows them.
+        Check, test, shot, tree, profile and run accept repeatable --library <manifest.json>, --profile <dir> (a host profile written by
+        loomc export-profile) and --trust <untrusted|user|app> (default app; plugins and widgets are checked at the trust their host gives them).
         """
-    \(program) new <screen|component|plugin> [name]
-    \(program) check [screen|file|dir]
-    \(program) test <file|dir|screen> [--filter text] [--scenario name]
-    \(program) shot <screen> [--scenario name] [--dark] [--rtl] <out.png>
-    \(program) shot <screen> --all <dir> [--rtl]  every scenario of the mock file, light and dark, into <dir>
-    \(program) task <screen> "<goal>" <budget> [--tokens n] [--element id] [--variants JSON]   dry run
-    \(program) contract-test [component]
-    \(program) previews <screen|@Contract> '<JSON variants>' <out.png>
-    \(program) ast <screen> '<JSON edit array>' [--output path]
-    \(program) record <screen> [--scenario name] [--width points] [--step n] [--element id] [--anonymize true]
-    \(program) graph <screen|component|lib.fn> [--offset n] [--limit n]
-    \(program) budget <screen> [--scenario name]
-    \(program) bench <screen[@scenario]|dir>... [--runs n] [--fixture file.mock.json] [--snapshots dir] [--output report.json]   opens, settles, updates and scrolls each screen; needs LOOM_BENCH=1
-    \(program) validate <screen> [--width n] [--inset n]
-    \(program) query <screen> "kind=text and truncated" [--tokens n]
-    \(program) diff <before.json> <after.json> [--points n] [--color n]
-    \(program) tree <screen> [--scenario name]   [--element id] [--question why] [--width points] [--tokens n]
-    \(program) profile <screen> [--scenario name]
-    \(program) run <screen> [--scenario name] --journal <out.json>
-    \(program) find <visible text>
-    \(program) docs [topic [heading|part] | name | search <english words> | <section id> [part] | grep <words>]
-    Every command accepts --json and --repo <path>.
-    Check, test, shot, tree, profile and run accept repeatable --library <manifest.json>, --profile <dir> (a host profile written by
-    loomc export-profile) and --trust <untrusted|user|app> (default app; plugins and widgets are checked at the trust their host gives them).
-    """
     }
 
     private let currentDirectory: URL
@@ -57,7 +41,7 @@ public struct LoomDeveloperCommand {
             return try dispatch(input)
         } catch {
             let message = String(describing: error)
-            return Result(ok: false, message: message, payload: ["error": message])
+            return Result(ok: false, message: message, payload: ["error": message], isStderr: true)
         }
     }
 
@@ -73,11 +57,9 @@ public struct LoomDeveloperCommand {
             arguments: tail,
             host: .current,
             command: program,
-            currentDirectory: currentDirectory,
-            theme: { LoomDeveloperTools.themeVocabulary(root: $0.root, profile: $0.profile) },
-            contractHost: LoomContractTests.makeHost
+            currentDirectory: currentDirectory
         ) {
-            return Result(ok: outcome.ok, message: outcome.message, payload: outcome.payload)
+            return outcome
         }
         let optionsByCommand: [String: Set<String>] = [
             "task": ["--tokens", "--element", "--variants"],

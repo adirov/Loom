@@ -3,6 +3,7 @@ import LoomCore
 struct TimelinePlace {
     let node: Int32
     let source: (loc: Location, file: String?)?
+    let isOwn: Bool
 }
 
 indirect enum KnownPart {
@@ -44,6 +45,8 @@ private struct EndedTrack {
     let name: String, own: PropKey, rest: Double, tolerance: Double
     let fix: (String) -> String
 
+    var keys: [PropKey] { name == "x" || name == "y" ? [.offsetX, .offsetY] : name == "scale" ? [.scale, .scaleX, .scaleY] : [own] }
+
     static let all = [
         EndedTrack(name: "opacity", own: .opacity, rest: 1, tolerance: 0.02) { ".opacity(\($0))" },
         EndedTrack(name: "scale", own: .scale, rest: 1, tolerance: 0.02) { ".scale(\($0))" },
@@ -67,23 +70,32 @@ extension Codegen {
         guard let timeline = modifiers.last(where: { $0.name == "keyframes" }) else { return }
         let file = scope.module == 0 ? nil : modules?.sources[scope.module]
         let isInPrelude = timeline.loc.offset >= LoomCompiler.preludeBase && file == nil
-        timelines.append(TimelinePlace(node: node, source: isInPrelude ? nil : (timeline.loc, file)))
+        timelines.append(TimelinePlace(node: node, source: isInPrelude ? nil : (timeline.loc, file), isOwn: file == nil && !scope.inComponent))
     }
 
     mutating func warnAboutTimelineEnds(_ root: Int32) {
         var found: [(node: Int32, warning: CompileError)] = []
         let latest = Dictionary(timelines.indices.map { (timelines[$0].node, $0) }, uniquingKeysWith: { $1 })
         for (index, timeline) in timelines.enumerated() where latest[timeline.node] == index {
-            guard let source = timeline.source, let message = timelineEndProblem(nodes[Int(timeline.node)]) else { continue }
-            var warning = error(message, source.loc)
+            guard let source = timeline.source, let problem = timelineEndProblem(nodes[Int(timeline.node)]) else { continue }
+            var warning = error(problem.message, source.loc)
             warning.file = source.file
+            if timeline.isOwn, let modifiers = problem.modifiers {
+                warning.fix = LoomSourceFix([.init(offset: source.loc.offset, old: "keyframes", new: modifiers.dropFirst() + ".keyframes")])
+            }
             found.append((timeline.node, warning))
         }
         guard !found.isEmpty else { return }
         let shown = steadilyShownNodes(from: root)
-        var places: Set<String> = []
+        var places: [String: Int] = [:]
         for (node, warning) in found where shown.contains(node) {
-            if places.insert("\(warning.file ?? ""):\(warning.line):\(warning.column)").inserted { warnings.append(warning) }
+            let place = "\(warning.file ?? ""):\(warning.line):\(warning.column)"
+            if let first = places[place] {
+                if warnings[first].fix != warning.fix { warnings[first].fix = nil }
+                continue
+            }
+            places[place] = warnings.count
+            warnings.append(warning)
         }
     }
 
@@ -130,7 +142,7 @@ extension Codegen {
         }
     }
 
-    private func timelineEndProblem(_ node: Node) -> String? {
+    private func timelineEndProblem(_ node: Node) -> (message: String, modifiers: String?)? {
         guard !drawsNothing(node), !isHidden(node), !node.props.contains(where: { $0.key == .scrub || $0.key == .transform }),
               let opacity = ownNumber(.opacity, of: node, rest: 1),
               let timeline = node.props.last(where: { $0.key == .keyframes }), let fields = timelineFields(timeline.value) else { return nil }
@@ -147,6 +159,7 @@ extension Codegen {
             default: break
             }
         }
+        var message: String?, modifiers: String? = ""
         for track in EndedTrack.all {
             guard opacity > 0 || track.name == "opacity", let frames = fields.last(where: { $0.0 == track.name })?.1,
                   let own = ownNumber(track.own, of: node, rest: track.rest) else { continue }
@@ -154,14 +167,18 @@ extension Codegen {
             let choices = frames.choices
             for case let .list(values) in choices where values.count >= 2 {
                 guard let end = (backwards ? values.first : values.last)?.number, track.differs(end, own) else { continue }
-                return Codegen.timelineEndMessage(track, end: end, own: own, isConditional: choices.count > 1)
+                message = message ?? Codegen.timelineEndMessage(track, end: end, own: own, isConditional: choices.count > 1)
+                let isCertain = choices.count == 1 && !node.props.contains { track.keys.contains($0.key) }
+                modifiers = isCertain ? modifiers.map { $0 + track.fix(Codegen.text(track.name == "opacity" ? min(1, max(0, end)) : end)) } : nil
+                break
             }
         }
-        return nil
+        return message.map { ($0, modifiers) }
     }
 
+    private static func text(_ number: Double) -> String { Value.double((number * 1000).rounded() / 1000).text }
+
     private static func timelineEndMessage(_ track: EndedTrack, end: Double, own: Double, isConditional: Bool) -> String {
-        func text(_ number: Double) -> String { Value.double((number * 1000).rounded() / 1000).text }
         let (last, rest) = (text(end), text(own))
         let vanished = track.name == "opacity" && end <= track.tolerance
         let seen = vanished ? "the view is visible again as soon as they end" : "the view jumps as soon as they end"

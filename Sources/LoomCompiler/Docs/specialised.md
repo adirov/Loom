@@ -138,5 +138,5 @@ VStack {
 
 If the keyframes run only at times, use their condition: `.opacity(leaving ? 0 : 1).keyframes(opacity: leaving ? [1, 0] : [], duration: 0.2)`.
 
-`loomc check` warns about `opacity`, `scale`, `x`, `y`, `rotation` and `blur` tracks that end more than a little away from the view's own value (a rotation by full turns ends where it began). It reports only what it can prove.
+`loomc check` warns about `opacity`, `scale`, `x`, `y`, `rotation` and `blur` tracks that end more than a little away from the view's own value (a rotation by full turns ends where it began). It reports only what it can prove. `loomc check --fix` adds the modifier when the keyframes stand in the document itself, the view has no such modifier yet and the end is one number.
 There is no warning for a last frame or an own value that is computed, for `repeat: true`, `scrub`, `offset` or `settle`, for a view that is or may be hidden, for one inside a view that fades, and for one that shows nothing, such as an empty view whose keyframes a host plays on its own layer.

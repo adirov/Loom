@@ -31,43 +31,16 @@ public struct LoomCommandLine {
         command.run()
     }
 
-    private func option(_ name: String) -> String? {
-        LoomPortableCommandLine.option(name, in: args)
-    }
-
-    private var docsWords: [String] {
-        LoomPortableCommandLine.docsWords(in: args)
-    }
-
-    private var usage: String {
-        let command = host.command
-        let flags = host.preludeFlags.map { "[\($0)]" }.joined(separator: " ")
-        return """
-        usage:
-          \(command) input.loom [-o output.loomb] \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--dump] [--skip-modules]
-          \(command) export-profile <dir>         writes the host profile (prelude, prelude docs, library manifests, profile.json) as data
-          \(command) docs [topic|Name|search text|id]  embedded documentation: start, state, lists, overlays, testing, …; one view or modifier; a ranked search in English; one section by id
-          \(command) tools                        the agent tools as JSON schemas
-          \(command) tool <name> ['<json args>']  runs one agent tool, prints JSON (e.g. \(command) tool loom_render '{"id":"\(host.profile.tooling.exampleScreenID)"}')
-          \(command) lsp [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
-                                             a language server for .loom files over stdin and stdout
-          \(command) fuzz [--seconds N] [--seed S] [--targets decoder,compiler,vm,runtime,json,regex,date,modelPayload,audioPayload,gltf,shader,spelling,zstandard] [--out dir]
-                                             fuzzes in child processes; saves the input of every crash or hang, exits 1 on any
-        options for docs/tool: --repo <checkout root> --overrides <dir> --out <render dir>
-
-        """
-    }
-
     private func repositoryRoot() -> URL? {
-        if let r = option("--repo") { return URL(fileURLWithPath: r) }
+        if let r = LoomPortableCommandLine.option("--repo", in: args) { return URL(fileURLWithPath: r) }
         return host.profile.tooling.repositoryRoot(from: URL(fileURLWithPath: FileManager.default.currentDirectoryPath), levels: 8)
     }
 
     private func makeHost() -> LoomDirectoryHost {
         let root = repositoryRoot()
-        lazy var bundledScreens = root.map { LoomDirectoryHost.repositoryScreens(root: $0) } ?? [:]
-        let overrides = option("--overrides").map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(host.overridesFolderName)
-        let out = option("--out").map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory.appendingPathComponent("loom-renders")
+        lazy var bundledScreens = root.map { LoomPortableCheck.repositoryScreens(root: $0) } ?? [:]
+        let overrides = LoomPortableCommandLine.option("--overrides", in: args).map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(host.overridesFolderName)
+        let out = LoomPortableCommandLine.option("--out", in: args).map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory.appendingPathComponent("loom-renders")
         let themeDir = LoomDirectoryHost.themeDirectory(overrides: overrides, root: root, tooling: host.profile.tooling)
         let exported = themeDir.map { LoomTheme.importThemes(from: $0) } ?? []
         var themes: [(name: String, theme: LoomTheme)] = exported.isEmpty ? [("Light", .light), ("Dark", .dark)] : exported
@@ -75,7 +48,7 @@ public struct LoomCommandLine {
             for index in themes.indices { themes[index].theme.icons = icons }
         }
         let stringsPath = host.stringsPath
-        let strings = root.flatMap { root in stringsPath.map { LoomDirectoryHost.loadStrings(root.appendingPathComponent($0)) } } ?? [:]
+        let strings = root.flatMap { root in stringsPath.map { LoomPortableCheck.loadStrings(root.appendingPathComponent($0)) } } ?? [:]
         let first = themes[0].theme
         var context = LoomUIContext(theme: first, localize: { strings[$0] ?? $0 })
         context.libraries = host.profile.libraries()
@@ -98,12 +71,10 @@ public struct LoomCommandLine {
         return directoryHost
     }
 
-    private mutating func applyPreludeOptions() -> Bool {
+    private mutating func applyProfileOptions() {
         do {
-            let selection = try LoomPortableCommandLine.applyProfileOptions(args: args, base: host.profile, preludeFlags: host.preludeFlags)
-            host.profile = selection.profile
+            host.profile = try LoomPortableCommandLine.applyProfileOptions(args: args, base: host.profile, preludeFlags: host.preludeFlags).profile
             LoomHostProfile.current = host.profile
-            return selection.usesPrelude
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             exit(1)
@@ -114,29 +85,20 @@ public struct LoomCommandLine {
         LoomHostProfile.current = host.profile
         LoomCompilation.useInProcessCompiler()
         if args.count > 1, args[1] == "lsp" { exit(LoomLanguageServer.serve(Array(args.dropFirst(2)), host: host.profile, command: host.command)) }
+        let docsWords = LoomPortableCommandLine.docsWords(in: args)
         let developerCLI = ProcessInfo.processInfo.environment["LOOM_DEVELOPER_CLI"] == "1"
         let developerCommand = args.count > 1 && LoomDeveloperCommand.commands.contains(args[1]) &&
             (args[1] != "docs" || args.contains("--json") || docsWords.first == "cli")
         if developerCLI || developerCommand {
             let result = LoomDeveloperCommand(program: developerCLI ? "loom" : host.command).run(Array(args.dropFirst()))
-            if args.contains("--json") {
-                print(String(decoding: result.json, as: UTF8.self))
-            } else if result.ok || ["test", "check"].contains(args.dropFirst().first ?? "") {
-                print(result.message)
-            } else {
-                FileHandle.standardError.write(Data((result.message + "\n").utf8))
-            }
-            exit(result.ok ? 0 : 1)
+            LoomPortableCommandLine.exitWith(LoomPortableCommandLine.format(result, wantsJSON: args.contains("--json")))
         }
 
-        guard args.count >= 2 else {
-            FileHandle.standardError.write(usage.data(using: .utf8)!)
-            exit(2)
-        }
+        if let code = LoomFuzzCommand.run(args, repositoryRoot: repositoryRoot(), corpusDirectory: host.profile.tooling.fuzzCorpusDirectory, screens: LoomPortableCheck.repositoryScreens) { exit(code) }
 
-        switch args[1] {
+        switch args.dropFirst().first {
         case "docs":
-            _ = applyPreludeOptions()
+            applyProfileOptions()
             let directoryHost = makeHost()
             let topic = docsWords.isEmpty ? nil : docsWords.joined(separator: " ")
             LoomPortableCommandLine.exitWith(LoomPortableCommandLine.lookupDocs(
@@ -150,46 +112,13 @@ public struct LoomCommandLine {
         case "tools":
             print(LoomAgentTools.schemas)
             exit(0)
-        case "tool":
-            guard args.count >= 3 else {
-                FileHandle.standardError.write(usage.data(using: .utf8)!)
-                exit(2)
-            }
+        case "tool" where args.count >= 3:
             let json = args.count > 3 && !args[3].hasPrefix("--") ? args[3] : "{}"
             let output = LoomAgentTools(host: makeHost()).callJSON(args[2], json)
             print(output)
             exit(output.contains("\"ok\" : true") ? 0 : 1)
-        case "export-profile":
-            guard args.count >= 3 else {
-                FileHandle.standardError.write(usage.data(using: .utf8)!)
-                exit(2)
-            }
-            LoomPortableCommandLine.exitWith(LoomPortableCommandLine.exportProfile(to: args[2], profile: host.profile))
-        case "fuzz":
-            let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-            let result = LoomFuzzCommand.runFuzz(
-                args: args,
-                executable: executable,
-                repositoryRoot: repositoryRoot(),
-                screens: { LoomDirectoryHost.repositoryScreens(root: $0) },
-                log: { print($0); fflush(stdout) }
-            )
-            if !result.stderr.isEmpty { FileHandle.standardError.write(Data(result.stderr.utf8)) }
-            exit(result.exitCode)
-        case "fuzz-run":
-            let code = LoomFuzzCommand.runFuzzChild(
-                args: args,
-                repositoryRoot: repositoryRoot(),
-                fuzzCorpusDirectory: host.profile.tooling.fuzzCorpusDirectory,
-                screens: { LoomDirectoryHost.repositoryScreens(root: $0) }
-            )
-            exit(code)
         default:
-            break
+            LoomPortableCommandLine.exitWith(LoomPortableCommandLine.run(args, host: host.profile, command: host.command, preludeFlags: host.preludeFlags))
         }
-
-        let usesPrelude = applyPreludeOptions()
-        let theme = repositoryRoot() == nil && host.profile.name == LoomHostProfile.engine.name ? LoomDeveloperTools.standaloneTheme : nil
-        LoomPortableCommandLine.exitWith(LoomPortableCommandLine.compileDocument(args: args, profile: host.profile, usesPrelude: usesPrelude, theme: theme))
     }
 }

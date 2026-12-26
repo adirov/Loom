@@ -20,10 +20,10 @@ public struct LoomContractHost {
 }
 
 public enum LoomContractTests {
-    static func viewHost(_ document: Document, configure: (LoomView) -> Void = { _ in }) -> LoomContractHost {
+    public static func viewHost(_ document: Document) -> LoomContractHost {
         let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
                             frame: CGRect(x: 0, y: 0, width: 400, height: 640), trust: .user, startsSources: false, rendersInitially: false)
-        configure(view)
+        view.shapesOffMain = false
         return LoomContractHost(runtime: view.runtime, update: { view.updateNow() }, setOnEmit: { view.onEmit = $0 })
     }
 
@@ -56,7 +56,7 @@ public enum LoomContractTests {
         _ contract: LoomComponentContract,
         elements: [Element],
         compile: (String) throws -> Document,
-        makeHost: (Document) throws -> LoomContractHost
+        makeHost: (Document) throws -> LoomContractHost = viewHost
     ) throws -> [String] {
         guard !contract.sizes.isEmpty else { return [] }
         let rules = contract.sizes.sorted { $0.key < $1.key }.flatMap { id, values in
@@ -87,7 +87,7 @@ public enum LoomContractTests {
         _ contract: LoomComponentContract,
         reference: ((String) throws -> Document)?,
         compile: (String) throws -> Document,
-        makeHost: (Document) throws -> LoomContractHost
+        makeHost: (Document) throws -> LoomContractHost = viewHost
     ) throws -> Outcome {
         var result = try exercise(contract, compile: compile, makeHost: makeHost)
         guard let reference, !result.failures.isEmpty else { return result }
@@ -104,7 +104,7 @@ public enum LoomContractTests {
     public static func exercise(
         _ contract: LoomComponentContract,
         compile: (String) throws -> Document,
-        makeHost: (Document) throws -> LoomContractHost
+        makeHost: (Document) throws -> LoomContractHost = viewHost
     ) throws -> Outcome {
         var outcome = Outcome()
         for sample in [contract.sample] + contract.variants {
@@ -128,7 +128,7 @@ public enum LoomContractTests {
     public static func runSample(
         _ contract: LoomComponentContract,
         compile: (String) throws -> Document,
-        makeHost: (Document) throws -> LoomContractHost
+        makeHost: (Document) throws -> LoomContractHost = viewHost
     ) throws -> Outcome {
         let (probe, slots) = try LoomComponentContracts.probe(contract)
         let call = contract.name + "(" + contract.sample + ")"
@@ -188,7 +188,7 @@ public enum LoomContractTests {
         _ contracts: [String: LoomComponentContract],
         prelude: String,
         reference: String? = nil,
-        makeHost: (Document) throws -> LoomContractHost
+        makeHost: (Document) throws -> LoomContractHost = viewHost
     ) throws -> [String: Any] {
         guard !contracts.isEmpty else { throw LoomToolError("Empty contract catalog") }
         let prepared = try LoomCompiler.PreparedPrelude(prelude)

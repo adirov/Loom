@@ -229,7 +229,7 @@ A source keeps a slot in sync with live data while the screen is open. When an a
 
 ### A clock nothing reads
 
-`time.now` and `time.tick` run until the screen closes, unless their last argument, `running`, is false or a tick reaches a limit above 0. When nothing on the screen reads the value, every tick wakes the app for nothing and uses its battery. `loomc check` warns about it:
+`time.now` and `time.tick` run until the screen closes, unless their last argument, `running`, is false or a tick reaches a limit above 0. When nothing on the screen reads the value, every tick wakes the app for nothing and uses its battery. `loomc check` warns about it: `loomc check --fix` removes such a state when nothing else in the document names it.
 
 <!-- fragment -->
 ```loom

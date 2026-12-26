@@ -193,6 +193,21 @@ public enum LoomFuzzCommand {
         args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
     }
 
+    public static func run(_ args: [String], repositoryRoot: URL?, corpusDirectory: String?, screens: (URL) -> [String: URL]) -> Int32? {
+        switch args.dropFirst().first {
+        case "fuzz":
+            let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: args[0]).standardizedFileURL
+            let result = runFuzz(args: args, executable: executable, repositoryRoot: repositoryRoot, screens: screens) {
+                FileHandle.standardOutput.write(Data(($0 + "\n").utf8))
+            }
+            FileHandle.standardError.write(Data(result.stderr.utf8))
+            return result.exitCode
+        case "fuzz-run":
+            return runFuzzChild(args: args, repositoryRoot: repositoryRoot, fuzzCorpusDirectory: corpusDirectory, screens: screens)
+        default: return nil
+        }
+    }
+
     private static func loadCorpusScreens(at root: URL, screens: (URL) -> [String: URL]) -> [String] {
         screens(root).values.sorted { $0.path < $1.path }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
     }

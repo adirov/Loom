@@ -237,6 +237,7 @@ public enum LoomCompiler {
         gen.sourceID = sourceID
         gen.collectsWarnings = warnings != nil
         gen.checksTimelines = performanceChecks && warnings != nil
+        gen.repair = ownFile.map { _ in SourceRepair(source) }
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
@@ -263,7 +264,7 @@ public enum LoomCompiler {
             parser.warnings.forEach(warnings)
             gen.warnings.forEach(warnings)
             if let ownFile {
-                let found = RepeatedScans(file: ownFile, work: gen.work).warnings
+                let found = RepeatedScans(file: ownFile, work: gen.work, repair: gen.repair).warnings
                 if !found.isEmpty, !source.utf8.contains(1) { found.forEach(warnings) }
             }
         }
@@ -571,6 +572,7 @@ struct Codegen {
     var lintedPadding: Set<String> = []
     var lintedTransparent: Set<String> = []
     var checksTimelines = false
+    var repair: SourceRepair?
     var timelines: [TimelinePlace] = []
     var opaquePreludeScreens: Set<String> = []
     var preludeComponents: [String: ComponentAST] = [:]

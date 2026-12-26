@@ -5,7 +5,7 @@ struct RepeatedScans {
         var levels: UInt64 = 0
         var list: Int?
         var searched: Set<Int> = []
-        var repeats: [(search: String, call: Location)] = []
+        var repeats: [(search: String, call: Location, isShared: Bool)] = []
 
         static func + (a: Seen, b: Seen) -> Seen {
             let hasRoom = a.searched.count + b.searched.count <= RepeatedScans.limit && a.repeats.count + b.repeats.count <= RepeatedScans.limit
@@ -14,7 +14,7 @@ struct RepeatedScans {
         }
     }
 
-    private typealias Pass = (list: Int, level: UInt64, items: ExprAST, kind: String, loc: Location)
+    private typealias Pass = (list: Int, level: UInt64, items: ExprAST, kind: String, loc: Location, inner: Set<String>)
 
     private static let unknown: UInt64 = 1 << 63
     private static let limit = 32
@@ -38,8 +38,10 @@ struct RepeatedScans {
     private var lists: [String: Int] = [:]
     private var lastList = 0
     private(set) var warnings: [CompileError] = []
+    private var lambdas: Set<String> = []
+    private var shared: [Int: (search: String, call: Int, pass: Int, inner: Set<String>)] = [:]
 
-    init(file: FileAST, work: CompileWork) {
+    init(file: FileAST, work: CompileWork, repair: SourceRepair? = nil) {
         self.file = file
         self.work = work
         states = Set(file.state.map { $0.0 }).subtracting(file.constantNames)
@@ -53,6 +55,10 @@ struct RepeatedScans {
         scope = [:]
         show(file.roots)
         if work.isSpent { warnings = [] }
+        for (index, place) in shared.sorted(by: { $0.key < $1.key }) where warnings.indices.contains(index) {
+            let calls = shared.values.filter { $0.search == place.search }.map { (offset: $0.call, pass: $0.pass, inner: $0.inner) }.sorted { $0.offset < $1.offset }
+            warnings[index].fix = repair?.hoist(place.search, at: place.call, outOf: place.pass, among: calls)
+        }
         warnings.sort { ($0.line, $0.column) < ($1.line, $1.column) }
     }
 
@@ -70,13 +76,14 @@ struct RepeatedScans {
     }
 
     private mutating func inside(_ list: Int?, _ items: ExprAST, _ kind: String, _ loc: Location, binding names: [String], _ body: (inout Self) -> Void) {
-        let outer = (scope, pass)
+        let outer = (scope, pass, lambdas)
         level <<= 1
-        pass = list.flatMap { $0 < 0 ? nil : Pass(list: $0, level: level, items: items, kind: kind, loc: loc) }
+        if kind != "loop" { lambdas.formUnion(names) }
+        pass = list.flatMap { $0 < 0 ? nil : Pass(list: $0, level: level, items: items, kind: kind, loc: loc, inner: lambdas.union(names)) }
         for name in names { scope[name] = Seen(levels: level, list: self.list()) }
         body(&self)
         level >>= 1
-        (scope, pass) = outer
+        (scope, pass, lambdas) = outer
     }
 
     private mutating func summary(of function: PureFunction) -> Seen {
@@ -106,7 +113,9 @@ struct RepeatedScans {
         guard enter() else { return }
         for view in views {
             switch view {
-            case let .local(name, value, _, _): scope[name] = report(value)
+            case let .local(name, value, _, _):
+                scope[name] = report(value)
+                pass?.inner.insert(name)
             case let .conditional(condition, then, otherwise):
                 if readsRow(report(condition)) { pass = nil }
                 if case let .binary(operation, .call("count", _, _), .literal) = condition, operation == .lt || operation == .le {} else { show(then) }
@@ -134,7 +143,8 @@ struct RepeatedScans {
     private mutating func report(_ expression: ExprAST) -> Seen {
         let seen = value(expression)
         guard let pass, !seen.repeats.isEmpty, !work.isSpent, let list = name(of: pass.items) else { return seen }
-        for (search, call) in seen.repeats where warnings.count < 100 && search.utf8.count <= Self.textLimit {
+        for (search, call, isShared) in seen.repeats where warnings.count < 100 && search.utf8.count <= Self.textLimit {
+            if isShared { shared[warnings.count] = (search, call.offset, pass.loc.offset, pass.inner) }
             let message = "\(search) goes through the whole list \(list) again for every item of the \(pass.kind) at \(pass.loc.line):\(pass.loc.column). \(Self.advice)"
             warnings.append(CompileError(message: message, line: call.line, column: call.column))
         }
@@ -183,7 +193,7 @@ struct RepeatedScans {
         case let .index(base, position): return values([base, position])
         case let .call(name, args, loc):
             var seen = scope[name] == nil ? call(name, args, loc) : Seen(levels: Self.unknown) + values(args)
-            if let pass, seen.levels < pass.level, seen.searched.contains(pass.list), functions[name] != nil || seen.repeats.isEmpty { seen.repeats = [(name, loc)] }
+            if let pass, seen.levels < pass.level, seen.searched.contains(pass.list), functions[name] != nil || seen.repeats.isEmpty { seen.repeats = [(name, loc, true)] }
             return seen
         case .binding, .lambda, .awaitCall: return Seen(levels: Self.unknown)
         }
@@ -217,7 +227,7 @@ struct RepeatedScans {
             seen.searched.insert(lastList)
         }
         if let pass, Self.searches.contains(name), params.count == 1, seen.levels & Self.unknown == 0, list.list == pass.list, looksUp(body, params[0]) {
-            seen.repeats = [(name, loc)]
+            seen.repeats = [(name, loc, false)]
         }
         return seen
     }
