@@ -2600,8 +2600,8 @@ final class DesktopStageTests: XCTestCase {
             XCTAssertEqual(drops.drag(40, 40), ["page card true"])
             XCTAssertEqual(drops.drag(10, 10), ["page card false"])
             XCTAssertEqual(drops.leave(), ["page zone false 2"])
-            XCTAssertEqual(drops.drag(40, 40), ["page zone true 2"])
-            XCTAssertEqual(drops.drop(40, 40), ["page card true", "page drop [/tmp/a, /tmp/b]", "page card false", "page zone false 2"])
+            XCTAssertEqual(drops.drag(40, 40), ["page zone true 2", "page card true"])
+            XCTAssertEqual(drops.drop(40, 40), ["page drop [/tmp/a, /tmp/b]", "page card false", "page zone false 2"])
             XCTAssertEqual(drops.leave(), [])
             if hosted.contains("onTap") {
                 mouse(1, 40, 40, 0, 1, 0)

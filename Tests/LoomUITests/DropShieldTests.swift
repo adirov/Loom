@@ -107,6 +107,17 @@ final class DropShieldTests: LoomUITestCase {
         XCTAssertEqual(view.runtime.value(of: "count"), .int(-1))
     }
 
+    func testFilesComeFromTheirAddressesOrFromTheOldListOfNames() {
+        let board = NSPasteboard(name: NSPasteboard.Name("loom.test.names.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.writeObjects([URL(fileURLWithPath: "/tmp/a.png") as NSURL])
+        XCTAssertEqual(LoomDropContents(board).files, ["/tmp/a.png"])
+        board.declareTypes([LoomDropContents.filenames], owner: nil)
+        board.setPropertyList(["/tmp/old.png"], forType: LoomDropContents.filenames)
+        XCTAssertEqual(LoomDropContents(board).files, ["/tmp/old.png"])
+    }
+
     func testTheShieldGoesAwayWithItsDropTarget() throws {
         let view = try makeView(scene(raised: true))
         let shield = try XCTUnwrap(view.dropShield)

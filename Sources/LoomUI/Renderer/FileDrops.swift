@@ -38,14 +38,14 @@ extension Screen {
 
     private func shieldsDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
         guard runtime.dropTargets, document.uses(.aboveNatives) else { return false }
-        var targets: [Element] = []
+        var plan = LoomDropShieldPlan()
         func gather(_ e: Element) {
             if painter.look(e).hidden { return }
-            if e.style.aboveNatives, e.style.onDrop != nil || e.style.onDropHover != nil, !e.style.disabled, hostRaises(e) { targets.append(e) }
+            if e.style.aboveNatives, LoomDropShieldPlan.covers(e, isShown: hostRaises(e)) { plan.cover(window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), kinds: e.style.dropKinds) }
             for child in e.children where e.hostsChosenAlternative(child) { gather(child) }
         }
         gather(runtime.root)
-        return targets.contains(where: { LoomDropTargets.accepts($0, kinds: contents.kinds) }) && targets.reduce(CGRect.null) { $0.union(window($1).bounds(CGRect(origin: .zero, size: $1.frame.size))) }.contains(p)
+        return plan.kinds & contents.kinds != 0 && plan.area(in: CGRect(origin: .zero, size: size))?.contains(p) == true
     }
 
     private func raisedShield(at p: CGPoint, contents: LoomDropContents) -> Screen? {
@@ -148,7 +148,9 @@ extension Screen {
         }
         let takesField = !takesEditor && under == nil && !shielded && (p.map { acceptsFieldText(at: $0, contents: contents) && aimExternalField(at: $0) } ?? false)
         if !takesField { clearExternalFieldDrop() }
-        drops.move(over: takesEditor || takesField ? nil : p.flatMap { hit($0, drops.accepts)?.element }, in: runtime)
+        if let p, !takesEditor, !takesField {
+            _ = drops.hover(in: runtime, over: { hit(p, drops.accepts)?.element }, relayout: layoutChanges)
+        } else { drops.move(over: nil, in: runtime) }
         if p == nil { letGoOfFiles() }
         loom_host_redraw()
     }

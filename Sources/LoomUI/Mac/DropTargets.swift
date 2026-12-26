@@ -4,23 +4,15 @@ import LoomCore
 extension LoomDropContents {
     init(_ board: NSPasteboard) {
         let types = Set(board.types ?? [])
-        var fileURLPaths: [String] = []
+        var files: [String] = []
         if types.contains(.fileURL), let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
-            fileURLPaths = urls.map { $0.path }
+            files = urls.map { $0.path }
         }
-        var legacyFilenames: [String] = []
-        if fileURLPaths.isEmpty, types.contains(LoomDropContents.filenames), let list = board.propertyList(forType: LoomDropContents.filenames) as? [String] {
-            legacyFilenames = list
+        if files.isEmpty, types.contains(LoomDropContents.filenames), let list = board.propertyList(forType: LoomDropContents.filenames) as? [String] {
+            files = list
         }
-        let hasString = types.contains(.string)
-        self = LoomDropPlan.makeContents(
-            fileURLPaths: fileURLPaths,
-            legacyFilenames: legacyFilenames,
-            hasImageType: types.contains(.tiff) || types.contains(.png),
-            hasStringType: hasString,
-            stringValue: hasString ? board.string(forType: .string) : nil,
-            boardName: board.name.rawValue
-        )
+        self.init(files: files, hasImage: types.contains(.tiff) || types.contains(.png),
+                  text: types.contains(.string) ? board.string(forType: .string) ?? "" : nil, board: board.name.rawValue)
     }
 
     static let filenames = NSPasteboard.PasteboardType("NSFilenamesPboardType")
@@ -28,9 +20,9 @@ extension LoomDropContents {
 
     static func types(_ kinds: UInt8) -> [NSPasteboard.PasteboardType] {
         var types: [NSPasteboard.PasteboardType] = []
-        if LoomDropPlan.acceptsKind(kinds, DropKinds.files) { types += [.fileURL, filenames] }
-        if LoomDropPlan.acceptsKind(kinds, DropKinds.image) { types += [.tiff, .png] }
-        if LoomDropPlan.acceptsKind(kinds, DropKinds.text) { types.append(.string) }
+        if kinds & DropKinds.files != 0 { types += [.fileURL, filenames] }
+        if kinds & DropKinds.image != 0 { types += [.tiff, .png] }
+        if kinds & DropKinds.text != 0 { types.append(.string) }
         return types
     }
 }
@@ -67,7 +59,7 @@ extension LoomView {
     func syncDropShield() {
         var plan = LoomDropShieldPlan()
         for anchor in renderer.raised.values {
-            guard let e = anchor.element, LoomDropShieldPlan.covers(e) else { continue }
+            guard let e = anchor.element, LoomDropShieldPlan.covers(e, isShown: e.rendered) else { continue }
             plan.cover(rect(of: e), kinds: e.style.dropKinds)
         }
         guard let area = plan.area(in: bounds) else {

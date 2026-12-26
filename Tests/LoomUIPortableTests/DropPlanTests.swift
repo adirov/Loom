@@ -5,33 +5,17 @@ import LoomGeometry
 @testable import LoomUI
 
 final class DropPlanTests: XCTestCase {
-    func testMakeContentsPrefersFileURLsAndSetsKinds() {
-        let modern = LoomDropPlan.makeContents(
-            fileURLPaths: ["/tmp/a.png"],
-            legacyFilenames: ["/tmp/old.png"],
-            hasImageType: true,
-            hasStringType: true,
-            stringValue: "hello",
-            boardName: "drag"
-        )
+    func testContentsKeepTheirFilesAndSetTheirKinds() {
+        let modern = LoomDropContents(files: ["/tmp/a.png"], hasImage: true, text: "hello", board: "drag")
         XCTAssertEqual(modern.files, ["/tmp/a.png"])
         XCTAssertEqual(modern.text, "hello")
         XCTAssertEqual(modern.board, "drag")
-        XCTAssertTrue(LoomDropPlan.acceptsKind(modern.kinds, DropKinds.files))
-        XCTAssertTrue(LoomDropPlan.acceptsKind(modern.kinds, DropKinds.image))
-        XCTAssertTrue(LoomDropPlan.acceptsKind(modern.kinds, DropKinds.text))
+        XCTAssertEqual(modern.kinds, DropKinds.files | DropKinds.image | DropKinds.text)
 
-        let legacy = LoomDropPlan.makeContents(
-            fileURLPaths: [],
-            legacyFilenames: ["/tmp/legacy.txt"],
-            hasImageType: false,
-            hasStringType: false,
-            stringValue: "ignored",
-            boardName: "drag"
-        )
-        XCTAssertEqual(legacy.files, ["/tmp/legacy.txt"])
-        XCTAssertEqual(legacy.text, "")
-        XCTAssertEqual(legacy.kinds, DropKinds.files)
+        let plain = LoomDropContents(files: ["/tmp/legacy.txt"], hasImage: false, text: nil, board: "drag")
+        XCTAssertEqual(plain.files, ["/tmp/legacy.txt"])
+        XCTAssertEqual(plain.text, "")
+        XCTAssertEqual(plain.kinds, DropKinds.files)
     }
 
     private func elements(_ source: String) throws -> [String: Element] {
@@ -82,9 +66,7 @@ final class DropPlanTests: XCTestCase {
         }
         """)
         let ids = ["drop", "hover", "off", "hidden", "plain"]
-        for id in ids { try XCTUnwrap(e[id]).rendered = true }
-        XCTAssertEqual(try ids.filter { LoomDropShieldPlan.covers(try XCTUnwrap(e[$0])) }, ["drop", "hover"])
-        try XCTUnwrap(e["drop"]).rendered = false
-        XCTAssertFalse(LoomDropShieldPlan.covers(try XCTUnwrap(e["drop"])))
+        XCTAssertEqual(try ids.filter { LoomDropShieldPlan.covers(try XCTUnwrap(e[$0]), isShown: true) }, ["drop", "hover"])
+        XCTAssertFalse(LoomDropShieldPlan.covers(try XCTUnwrap(e["drop"]), isShown: false))
     }
 }

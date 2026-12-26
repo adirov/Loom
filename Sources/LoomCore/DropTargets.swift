@@ -1,3 +1,5 @@
+import Foundation
+
 public struct LoomDropContents: Equatable {
     public let kinds: UInt8
     public let files: [String]
@@ -104,5 +106,27 @@ public final class LoomDropSession {
         guard let element, lands(on: element), let action = element.style.onDrop else { return false }
         runtime.perform(action: action, on: element, arguments: contents.dropArguments)
         return true
+    }
+}
+
+public struct LoomDropShieldPlan {
+    public private(set) var kinds: UInt8 = 0
+    private var union = CGRect.null
+
+    public init() {}
+
+    public static func covers(_ element: Element, isShown: Bool) -> Bool {
+        let style = element.style
+        return isShown && (style.onDrop != nil || style.onDropHover != nil) && !style.disabled && !style.hidden
+    }
+
+    public mutating func cover(_ frame: CGRect, kinds: UInt8) {
+        union = union.union(frame)
+        self.kinds |= kinds
+    }
+
+    public func area(in bounds: CGRect) -> CGRect? {
+        let area = union.intersection(bounds)
+        return area.isNull || area.isEmpty ? nil : area
     }
 }
