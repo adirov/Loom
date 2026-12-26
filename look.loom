@@ -3,11 +3,15 @@ state tilt = 0.0
 state taps = 0
 state held = false
 
-VStack(spacing: 12) {
-    ZStack {
-        Rect(fill: "#203040", radius: 0).fillWidth().fillHeight()
-        Text("turn {turn} tilt {tilt} taps {taps} locked {held}").size(28).color("#FFFFFF")
-    }.fillWidth().fillHeight()
-     .onLook { turn = turn + dx  tilt = tilt + dy  held = locked }
-     .onTap { taps = taps + 1 }
+ZStack(align: "topLeading") {
+    Rect(fill: "#203040", radius: 0).fillWidth().fillHeight()
+        .onLook { turn = turn + dx  tilt = tilt + dy  held = locked }
+        .onTap { taps = taps + 1 }
+    VStack(spacing: 0, align: "leading") {
+        Rect(fill: "#FF0000", radius: 0).frame(width: 40 + turn / 10, height: 20)
+        Rect(fill: "#00FF00", radius: 0).frame(width: 140 + tilt, height: 20)
+        Rect(fill: "#0000FF", radius: 0).frame(width: 40 + taps * 20, height: 20)
+        Rect(fill: "#FF00FF", radius: 0).frame(width: held ? 200 : 100, height: 20)
+        Text("turn \(turn), tilt \(tilt), taps \(taps), locked \(held)").font(24).color("#FFFFFF")
+    }.frame(width: 700)
 }.fillWidth().fillHeight()
