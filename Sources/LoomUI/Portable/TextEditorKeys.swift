@@ -1,21 +1,7 @@
 import LoomCore
 
 enum TextEditorKeys {
-    #if os(macOS)
-    static let platform = Platform.mac
-    #elseif os(Windows)
-    static let platform = Platform.windows
-    #else
-    static let platform = Platform.linux
-    #endif
-
-    enum Platform {
-        case mac
-        case linux
-        case windows
-    }
-
-    static func command(for event: LoomInputEvent, on platform: Platform = platform) -> String? {
+    static func command(for event: LoomInputEvent, on platform: LoomSystem = .current) -> String? {
         let modifiers = event.eventModifiers, mac = platform == .mac
         let main = modifiers.contains(.command)
         let word = modifiers.contains(.option) || main && !mac

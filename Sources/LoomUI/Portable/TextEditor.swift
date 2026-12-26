@@ -325,42 +325,27 @@ public class LoomTextEditor: NSObject {
             return paste(rich: allowsRichPaste)
         case "pasteAsPlainText:":
             return paste(rich: false)
-        case "undo:":
+        case "undo:", "redo:":
             guard isEditable else { return false }
             unmark()
             closeUndoGroup()
-            guard history.canUndo else { return false }
-            history.undo()
-        case "redo:":
-            guard isEditable else { return false }
-            unmark()
-            closeUndoGroup()
-            guard history.canRedo else { return false }
-            history.redo()
+            let undoes = name == "undo:"
+            guard undoes ? history.canUndo : history.canRedo else { return false }
+            if undoes { history.undo() } else { history.redo() }
         case "insertNewline:", "insertLineBreak:", "insertParagraphSeparator:", "insertNewlineIgnoringFieldEditor:":
             insert("\n", replacing: NSRange(location: NSNotFound, length: 0))
         case "insertTab:", "insertTabIgnoringFieldEditor:":
             insert("\t", replacing: NSRange(location: NSNotFound, length: 0))
         case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
-            delete(forward: false) { caret in
+            delete { caret in
                 guard caret > 0 else { return nil }
                 let start = self.characters.rangeOfComposedCharacterSequence(at: caret - 1).location
                 return start + LoomTextEdit.unitsKept(erasing: self.characters.substring(with: NSRange(location: start, length: caret - start)))
             }
-        case "deleteForward:":
-            delete(forward: true) { $0 >= self.length ? nil : NSMaxRange(self.characters.rangeOfComposedCharacterSequence(at: $0)) }
-        case "deleteWordBackward:":
-            delete(forward: false) { $0 == 0 ? nil : self.lines.nextWord(from: $0, forward: false) }
-        case "deleteWordForward:":
-            delete(forward: true) { $0 >= self.length ? nil : self.lines.nextWord(from: $0, forward: true) }
-        case "deleteToBeginningOfLine:":
-            delete(forward: false) { self.lineRange(at: $0, upstream: self.isUpstream(at: $0)).location }
-        case "deleteToEndOfLine:":
-            delete(forward: true) { self.lineEnd(at: $0) }
-        case "deleteToBeginningOfParagraph:":
-            delete(forward: false) { self.paragraphRange(at: $0).location }
-        case "deleteToEndOfParagraph:":
-            delete(forward: true) { self.paragraphEnd(at: $0) }
+        case "deleteForward:", "deleteWordBackward:", "deleteWordForward:", "deleteToBeginningOfLine:", "deleteToEndOfLine:",
+             "deleteToBeginningOfParagraph:", "deleteToEndOfParagraph:":
+            let movement = movement(for: name.replacingOccurrences(of: "delete", with: "move"))
+            delete { _ in movement?.target(self) }
         default:
             return performTextAction(name) ?? performHostAction(name, sender: sender)
         }
@@ -377,12 +362,12 @@ public class LoomTextEditor: NSObject {
         typingAttributes = attributes
     }
 
-    func delete(forward: Bool, to boundary: (Int) -> Int?) {
+    func delete(to boundary: (Int) -> Int?) {
         guard isEditable, commitMarkedText(forDeletion: true) else { return }
         var range = selection
         if range.length == 0 {
             let caret = range.location
-            guard let edge = boundary(caret), forward ? edge > caret : edge < caret else { return }
+            guard let edge = boundary(caret), edge != caret else { return }
             range = NSRange(location: min(edge, caret), length: abs(edge - caret))
         }
         _ = deleteText(in: range, kind: .deleting)

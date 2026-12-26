@@ -81,7 +81,7 @@ final class PortableTextEditorTests: XCTestCase {
     }
 
     func testKeysTakeOneWordOfATextWithoutSpaces() {
-        let word: LoomModifierFlags = TextEditorKeys.platform == .mac ? .option : main
+        let word: LoomModifierFlags = LoomSystem.current == .mac ? .option : main
         editor.insert("我们周末去公园散步", replacing: NSRange(location: NSNotFound, length: 0))
         XCTAssertTrue(key("backspace", word))
         XCTAssertEqual(editor.string, "我们周末去公园")
@@ -100,6 +100,23 @@ final class PortableTextEditorTests: XCTestCase {
         pointer(.primaryDown, at: 5, clicks: 2)
         pointer(.primaryUp, at: 5, clicks: 2)
         XCTAssertEqual(editor.selection, NSRange(location: 5, length: 2))
+    }
+
+    func testAWordGoesWithTheSpaceBehindItOnWindowsOnly() {
+        let windows = LoomSystem.current == .windows, word: LoomModifierFlags = LoomSystem.current == .mac ? .option : main
+        editor.insert("one two three", replacing: NSRange(location: NSNotFound, length: 0))
+        editor.select(NSRange(location: 0, length: 0))
+        key("right", word)
+        XCTAssertEqual(editor.selection, NSRange(location: windows ? 4 : 3, length: 0))
+        key("right", word.union(.shift))
+        XCTAssertEqual(editor.selectedText, windows ? "two " : " two")
+        key("left", word.union(.shift))
+        XCTAssertEqual(editor.selection, NSRange(location: windows ? 4 : 3, length: windows ? 0 : 1))
+        editor.select(NSRange(location: 0, length: 0))
+        key("delete", word)
+        XCTAssertEqual(editor.string, windows ? "two three" : " two three")
+        key("z", main)
+        XCTAssertEqual(editor.string, "one two three")
     }
 
     func testAHandlerOfTheWindowComesBeforeTheEditor() {

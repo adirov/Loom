@@ -13,6 +13,7 @@ final class EditorWordsWithoutSpacesTests: XCTestCase {
         XCTAssertEqual(laid.word(at: 24), NSRange(location: 24, length: 2))
 
         var forward = [0], backward = [27]
+        laid.system = .linux
         while let last = forward.last, last < 27, forward.count < 30 { forward.append(laid.nextWord(from: last, forward: true)) }
         while let last = backward.last, last > 0, backward.count < 30 { backward.append(laid.nextWord(from: last, forward: false)) }
         XCTAssertEqual(forward, [0, 2, 4, 5, 12, 15, 18, 21, 24, 26, 27])

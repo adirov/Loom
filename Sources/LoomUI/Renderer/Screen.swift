@@ -947,11 +947,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     static func mask(_ flags: LoomModifierFlags) -> UInt32 {
-        #if os(macOS)
-        let command: UInt32 = 24
-        #else
-        let command: UInt32 = flags.contains(.control) ? 24 : 18
-        #endif
+        let command: UInt32 = LoomSystem.current == .mac || flags.contains(.control) ? 24 : 18
         return ([(.shift, 1), (.control, 2), (.option, 4), (.command, command)] as [(LoomModifierFlags, UInt32)]).reduce(0) { flags.contains($1.0) ? $0 | $1.1 : $0 }
     }
 
@@ -3755,11 +3751,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case "right": move(steps ? right() : selection.upperBound)
         case "home", "up", "end", "down":
             let back = name == "home" || name == "up"
-            #if os(Windows)
-            if command, edit.multiline, name == "up" || name == "down" {
+            if LoomSystem.current == .windows, command, edit.multiline, name == "up" || name == "down" {
                 return move(LoomFieldCaret.paragraphStep(in: edit.text as NSString, from: edit.caret, forward: !back))
             }
-            #endif
             guard !command else { return move(back ? 0 : edit.length) }
             if name == "up" || name == "down" { return step(back ? -1 : 1) }
             move(to: layout.edge(extending ? edit.caret : back ? selection.lowerBound : selection.upperBound, end: !back))

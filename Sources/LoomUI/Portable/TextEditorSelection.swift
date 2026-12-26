@@ -32,18 +32,12 @@ extension LoomTextEditor {
             let right = base == "moveWordRight:"
             return Movement(vertical: false) { editor in editor.wordTarget(forward: right != editor.isRightToLeftParagraph(at: editor.head)) }
         case "moveWordBackward:", "moveWordForward:":
-            let forward = base == "moveWordForward:"
-            return Movement(vertical: false) { editor in editor.wordTarget(forward: forward) }
-        case "moveToBeginningOfLine:":
-            return Movement(vertical: false) { editor in editor.lineRange(at: editor.head, upstream: editor.isUpstream(at: editor.head)).location }
-        case "moveToEndOfLine:":
-            return Movement(vertical: false) { editor in editor.lineEnd(at: editor.head) }
+            return Movement(vertical: false) { editor in editor.wordTarget(forward: base == "moveWordForward:") }
+        case "moveToBeginningOfLine:", "moveToEndOfLine:":
+            return Movement(vertical: false) { editor in editor.lineTarget(end: base == "moveToEndOfLine:") }
         case "moveToLeftEndOfLine:", "moveToRightEndOfLine:":
             let right = base == "moveToRightEndOfLine:"
-            return Movement(vertical: false) { editor in
-                if right != editor.isRightToLeftParagraph(at: editor.head) { return editor.lineEnd(at: editor.head) }
-                return editor.lineRange(at: editor.head, upstream: editor.isUpstream(at: editor.head)).location
-            }
+            return Movement(vertical: false) { editor in editor.lineTarget(end: right != editor.isRightToLeftParagraph(at: editor.head)) }
         case "moveToBeginningOfParagraph:":
             return Movement(vertical: false) { editor in editor.paragraphRange(at: editor.head).location }
         case "moveToEndOfParagraph:":
@@ -85,8 +79,11 @@ extension LoomTextEditor {
     }
 
     func wordTarget(forward: Bool) -> Int {
-        if forward { return head >= length ? length : lines.nextWord(from: head, forward: true) }
-        return head == 0 ? 0 : lines.nextWord(from: head, forward: false)
+        head == (forward ? length : 0) ? head : lines.nextWord(from: head, forward: forward)
+    }
+
+    private func lineTarget(end: Bool) -> Int {
+        end ? lineEnd(at: head) : lineRange(at: head, upstream: isUpstream(at: head)).location
     }
 
     func verticalTarget(down: Bool, page: Bool, extending: Bool) -> Int {

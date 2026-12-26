@@ -159,7 +159,10 @@ final class TextEditorTypesetterLayoutTests: XCTestCase {
     func testWordsStopAtParagraphs() {
         let laid = layout("one two\n\nthree")
         XCTAssertEqual(laid.word(at: 5), NSRange(location: 4, length: 3))
+        laid.system = .linux
         XCTAssertEqual([0, 3, 7, 8].map { laid.nextWord(from: $0, forward: true) }, [3, 7, 14, 14])
+        laid.system = .windows
+        XCTAssertEqual([0, 3, 4, 7, 8, 9, 14].map { laid.nextWord(from: $0, forward: true) }, [4, 4, 7, 8, 9, 14, 14])
         XCTAssertEqual([14, 9, 8, 4, 0].map { laid.nextWord(from: $0, forward: false) }, [9, 4, 4, 0, 0])
     }
 

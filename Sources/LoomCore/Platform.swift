@@ -1,5 +1,17 @@
 import Foundation
 
+public enum LoomSystem {
+    case mac, linux, windows
+
+    #if os(Windows)
+    public static let current = windows
+    #elseif canImport(Darwin)
+    public static let current = mac
+    #else
+    public static let current = linux
+    #endif
+}
+
 public enum LoomPlatform {
     public static let untrustedContentUnavailable = "plugins and widgets need macOS 10.15 or later"
 

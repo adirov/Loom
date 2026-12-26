@@ -982,9 +982,23 @@ final class FieldTests: ScreenTestCase {
         let (screen, field) = try directionScreen("שלום לכולם")
         field.edit.place(0)
         screen.key("left", modifiers: 18)
-        XCTAssertEqual(field.edit.caret, 4)
+        XCTAssertEqual(field.edit.caret, LoomSystem.current == .windows ? 5 : 4)
         screen.key("right", modifiers: 18)
         XCTAssertEqual(field.edit.caret, 0)
+    }
+
+    func testAWordGoesWithTheSpaceBehindItOnWindowsOnly() throws {
+        let windows = LoomSystem.current == .windows, (screen, field) = try noteScreen("one two three", kind: "SearchField")
+        field.edit.place(0)
+        screen.key("right", modifiers: 18)
+        XCTAssertEqual(field.edit.caret, windows ? 4 : 3)
+        screen.key("right", modifiers: 19)
+        XCTAssertEqual(field.edit.selected, windows ? "two " : " two")
+        field.edit.place(0)
+        screen.key("delete", modifiers: 18)
+        XCTAssertEqual(field.edit.text, windows ? "two three" : " two three")
+        screen.key("z", modifiers: 16)
+        XCTAssertEqual(field.edit.text, "one two three")
     }
 
     private func stepsStrayingFromWhatIsSeen(_ screen: Screen, _ field: Field) throws -> [String] {

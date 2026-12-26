@@ -5268,11 +5268,7 @@ final class DesktopStageTests: XCTestCase {
             let flags = LoomModifierFlags(all.enumerated().filter { chosen & 1 << $0.offset != 0 }.map(\.element))
             XCTAssertEqual(Screen.flags(Screen.mask(flags)), flags, "\(chosen)")
         }
-        #if os(macOS)
-        let shortcut: UInt32 = 8 | 16
-        #else
-        let shortcut: UInt32 = 2 | 16
-        #endif
+        let shortcut: UInt32 = LoomSystem.current == .mac ? 8 | 16 : 2 | 16
         for mask in [shortcut, shortcut | 1, shortcut | 4, 2, 5, 0] { XCTAssertEqual(Screen.mask(Screen.flags(mask)), mask) }
     }
 

@@ -105,10 +105,4 @@ extension Element {
     public func pinnedShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedRow } }
 
     public func headerShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedHeader } }
-
-    func isStickyRow(_ index: Int) -> Bool {
-        guard let headers = stickyRows else { return false }
-        let low = headers.prefixEnd { $0 < index }
-        return low < headers.count && headers[low] == index
-    }
 }

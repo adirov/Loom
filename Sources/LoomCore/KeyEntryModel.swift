@@ -49,13 +49,25 @@ public struct LoomKeyEntry: Equatable {
     }
 
     public static func action(for binding: String) -> Action {
-        switch binding {
+        let base = binding.replacingOccurrences(of: "AndModifySelection:", with: ":")
+        func command(_ name: String) -> Action { .command(name, shift: base != binding) }
+        switch base {
         case "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:": return .submit
         case "insertTab:", "insertTabIgnoringFieldEditor:": return .moveFocus(forward: true)
         case "insertBacktab:": return .moveFocus(forward: false)
         case "selectAll:": return .selectAll
         case "cancelOperation:": return .pass
-        default: return commands[binding].map { .command($0.name, shift: $0.shift) } ?? .ignore
+        case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:": return command("deleteBackward")
+        case "deleteForward:": return command("deleteForward")
+        case "deleteWordBackward:", "deleteToBeginningOfLine:", "deleteToBeginningOfParagraph:": return command("deleteToStart")
+        case "deleteWordForward:", "deleteToEndOfLine:", "deleteToEndOfParagraph:": return command("deleteToEnd")
+        case "moveLeft:", "moveBackward:": return command("left")
+        case "moveRight:", "moveForward:": return command("right")
+        case "moveUp:", "moveWordLeft:", "moveWordBackward:", "moveToBeginningOfLine:", "moveToLeftEndOfLine:", "moveToBeginningOfParagraph:",
+             "moveParagraphBackward:", "moveToBeginningOfDocument:", "scrollToBeginningOfDocument:": return command("home")
+        case "moveDown:", "moveWordRight:", "moveWordForward:", "moveToEndOfLine:", "moveToRightEndOfLine:", "moveToEndOfParagraph:",
+             "moveParagraphForward:", "moveToEndOfDocument:", "scrollToEndOfDocument:": return command("end")
+        default: return .ignore
         }
     }
 
@@ -70,54 +82,4 @@ public struct LoomKeyEntry: Equatable {
     public static func pointer(_ kind: String, at point: CGPoint, clicks: Int, shift: Bool, wasFocused: Bool) -> Value {
         ["kind": .string(kind), "x": .double(Double(point.x)), "y": .double(Double(point.y)), "clicks": .int(clicks), "shift": .bool(shift), "wasFocused": .bool(wasFocused)]
     }
-
-    private static let commands: [String: (name: String, shift: Bool)] = [
-        "deleteBackward:": ("deleteBackward", false),
-        "deleteBackwardByDecomposingPreviousCharacter:": ("deleteBackward", false),
-        "deleteForward:": ("deleteForward", false),
-        "deleteWordBackward:": ("deleteToStart", false),
-        "deleteToBeginningOfLine:": ("deleteToStart", false),
-        "deleteToBeginningOfParagraph:": ("deleteToStart", false),
-        "deleteWordForward:": ("deleteToEnd", false),
-        "deleteToEndOfLine:": ("deleteToEnd", false),
-        "deleteToEndOfParagraph:": ("deleteToEnd", false),
-        "moveLeft:": ("left", false),
-        "moveBackward:": ("left", false),
-        "moveRight:": ("right", false),
-        "moveForward:": ("right", false),
-        "moveLeftAndModifySelection:": ("left", true),
-        "moveBackwardAndModifySelection:": ("left", true),
-        "moveRightAndModifySelection:": ("right", true),
-        "moveForwardAndModifySelection:": ("right", true),
-        "moveUp:": ("home", false),
-        "moveWordLeft:": ("home", false),
-        "moveWordBackward:": ("home", false),
-        "moveToBeginningOfLine:": ("home", false),
-        "moveToLeftEndOfLine:": ("home", false),
-        "moveToBeginningOfParagraph:": ("home", false),
-        "moveToBeginningOfDocument:": ("home", false),
-        "scrollToBeginningOfDocument:": ("home", false),
-        "moveUpAndModifySelection:": ("home", true),
-        "moveWordLeftAndModifySelection:": ("home", true),
-        "moveWordBackwardAndModifySelection:": ("home", true),
-        "moveToBeginningOfLineAndModifySelection:": ("home", true),
-        "moveToLeftEndOfLineAndModifySelection:": ("home", true),
-        "moveParagraphBackwardAndModifySelection:": ("home", true),
-        "moveToBeginningOfDocumentAndModifySelection:": ("home", true),
-        "moveDown:": ("end", false),
-        "moveWordRight:": ("end", false),
-        "moveWordForward:": ("end", false),
-        "moveToEndOfLine:": ("end", false),
-        "moveToRightEndOfLine:": ("end", false),
-        "moveToEndOfParagraph:": ("end", false),
-        "moveToEndOfDocument:": ("end", false),
-        "scrollToEndOfDocument:": ("end", false),
-        "moveDownAndModifySelection:": ("end", true),
-        "moveWordRightAndModifySelection:": ("end", true),
-        "moveWordForwardAndModifySelection:": ("end", true),
-        "moveToEndOfLineAndModifySelection:": ("end", true),
-        "moveToRightEndOfLineAndModifySelection:": ("end", true),
-        "moveParagraphForwardAndModifySelection:": ("end", true),
-        "moveToEndOfDocumentAndModifySelection:": ("end", true),
-    ]
 }

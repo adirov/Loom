@@ -36,11 +36,11 @@ final class WordsWithoutSpacesTests: XCTestCase {
                                 "👍🏽", "👨‍👩‍👧", "🇫🇷", "❤️", "한국어", "안녕", "नमस्ते", "“", "$", "\u{ad}", "\u{2019}", "½", "\u{FFFC}", "・", "฿", "๑๒"]
     private static let wide = ["今天", "天气很好", "。", "，", "「", "」", "𠮷", "日本語", "を", "カタカナ", "ー", "ｶﾅ", "สวัสดี", "น้ำ", "์", "๑๒", "မြန်မာ", "ខ្មែរ", "ລາວ", "々", "・"]
 
-    private func forward(_ text: String) -> [String] {
+    private func forward(_ text: String, on system: LoomSystem = .linux) -> [String] {
         let edit = LoomTextEdit(text, multiline: true)
         var at = 0, steps: [String] = []
         while at < edit.length {
-            let next = edit.dictionaryWord(from: at, forward: true)
+            let next = edit.dictionaryWord(from: at, forward: true, on: system)
             guard next > at else { return steps + ["stuck"] }
             steps.append(edit[at..<next])
             at = next
@@ -74,7 +74,7 @@ final class WordsWithoutSpacesTests: XCTestCase {
     func testEachWordIsAStepAndAClick() {
         for words in Self.sentences {
             let text = words.joined()
-            XCTAssertEqual(forward(text), words)
+            for system in [LoomSystem.mac, .linux, .windows] { XCTAssertEqual(forward(text, on: system), words) }
             XCTAssertEqual(backward(text), words)
             XCTAssertEqual(clicked(text), words)
         }
@@ -87,6 +87,18 @@ final class WordsWithoutSpacesTests: XCTestCase {
         XCTAssertEqual(clicked(text), ["她", "说", "「", "明天", "见", "」，", "然后", "走了", "。"])
         XCTAssertEqual(forward("今天.明天"), ["今天", ".明天"])
         XCTAssertEqual(backward("今天.明天"), ["今天.", "明天"])
+    }
+
+    func testOnWindowsAStepForwardEndsWhereTheNextWordStarts() {
+        let steps: KeyValuePairs = [
+            "one two  three": ["one ", "two  ", "three"], "  one\tx  ": ["  ", "one\t", "x  "], "one, (two)": ["one", ", ", "(", "two", ")"], "wait... a.b": ["wait", "... ", "a.b"],
+            "one \n\n two\r\n": ["one ", "\n", "\n", " ", "two", "\r\n"], "ok 👍👍 \u{FFFC} yes": ["ok ", "👍👍 ", "\u{FFFC} ", "yes"], "one שלום עולם": ["one ", "שלום ", "עולם"],
+            "今天 明天散步。 ok": ["今天 ", "明天", "散步", "。 ", "ok"], "พรุ่งนี้ ok": ["พรุ่ง", "นี้ ", "ok"], "don't e\u{301}t": ["don't ", "e\u{301}t"],
+        ]
+        for (text, words) in steps { XCTAssertEqual(forward(text, on: .windows), words) }
+        XCTAssertEqual(forward("one two  three"), ["one", " two", "  three"])
+        let edit = LoomTextEdit("one   two")
+        XCTAssertEqual([1, 3, 4, 7, 9].map { edit.dictionaryWord(from: $0, forward: true, on: .windows) }, [6, 6, 6, 9, 9])
     }
 
     func testOtherWordsStayWholeNextToChinese() {
@@ -125,7 +137,7 @@ final class WordsWithoutSpacesTests: XCTestCase {
             let edit = LoomTextEdit(text, multiline: true)
             for at in 0...edit.length {
                 XCTAssertEqual(edit.dictionaryWord(at: at), edit.word(at: at), text)
-                for forward in [true, false] { XCTAssertEqual(edit.dictionaryWord(from: at, forward: forward), edit.word(from: at, forward: forward), text) }
+                for forward in [true, false] { XCTAssertEqual(edit.dictionaryWord(from: at, forward: forward, on: .linux), edit.word(from: at, forward: forward), text) }
             }
         }
     }
@@ -137,7 +149,7 @@ final class WordsWithoutSpacesTests: XCTestCase {
             let edit = LoomTextEdit(text, multiline: true)
             for at in 0...edit.length {
                 let run = edit.word(at: at), word = edit.dictionaryWord(at: at)
-                let next = edit.dictionaryWord(from: at, forward: true), last = edit.dictionaryWord(from: at, forward: false)
+                let next = edit.dictionaryWord(from: at, forward: true, on: .linux), last = edit.dictionaryWord(from: at, forward: false)
                 XCTAssertEqual(word.isEmpty, run.isEmpty, text)
                 XCTAssertTrue(run.lowerBound <= word.lowerBound && word.upperBound <= run.upperBound, text)
                 XCTAssertEqual(word.contains(at), run.contains(at), text)

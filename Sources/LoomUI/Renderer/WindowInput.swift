@@ -4,11 +4,7 @@ import LoomCore
 
 extension DocumentWindowInput {
     init?(button: UInt32, modifiers: UInt32) {
-        #if os(macOS)
-        let control = modifiers & 2 != 0
-        #else
-        let control = false
-        #endif
+        let control = LoomSystem.current == .mac && modifiers & 2 != 0
         switch button {
         case 0: self = .primary(control: control)
         case 1: self = .context

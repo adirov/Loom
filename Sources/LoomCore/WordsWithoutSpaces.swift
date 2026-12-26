@@ -10,11 +10,19 @@ extension LoomTextEdit {
         return pieces.first { offset < $0.upperBound } ?? pieces.last ?? run
     }
 
-    public func dictionaryWord(from offset: Int, forward: Bool) -> Int {
+    public func dictionaryWord(from offset: Int, forward: Bool, on system: LoomSystem = .current) -> Int {
+        if forward, system == .windows { return nextStart(from: offset) }
         let edge = word(from: offset, forward: forward)
         guard Self.isWrittenWithoutSpaces(self[min(offset, edge)..<max(offset, edge)]) else { return edge }
         let words = pieces(of: word(at: forward ? edge - 1 : edge)).filter(isWord)
         return (forward ? words.first { $0.upperBound > offset }?.upperBound : words.last { $0.lowerBound < offset }?.lowerBound) ?? edge
+    }
+
+    private func nextStart(from offset: Int) -> Int {
+        let next = after(offset)
+        guard !self[character(at: offset)..<next].allSatisfy(\.isNewline) else { return next }
+        let end = dictionaryWord(at: offset).upperBound, gap = word(at: end)
+        return self[gap].allSatisfy(\.isWhitespace) ? gap.upperBound : end
     }
 
     public func doubleClicked(at offset: Int) -> Range<Int>? {

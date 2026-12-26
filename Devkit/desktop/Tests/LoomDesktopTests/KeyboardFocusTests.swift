@@ -384,12 +384,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     """
 
     func testTheMenuKeyOpensTheMenuAtTheFocusedControl() throws {
-        #if os(macOS)
-        let keys = ["menu"]
-        #else
-        let keys = ["menu", "shift-f10"]
-        #endif
-        for key in keys {
+        for key in LoomSystem.current == .mac ? ["menu"] : ["menu", "shift-f10"] {
             events = []
             let screen = try run(menuRows, key, "tab", key, "tab", key)
             XCTAssertEqual(events, ["row 100 20 100 20", "two 100 30 100 70"], key)

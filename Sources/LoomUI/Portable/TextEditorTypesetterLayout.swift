@@ -11,6 +11,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     var onEdit: ((_ range: NSRange, _ delta: Int, _ characters: Bool, _ attributes: Bool) -> Void)?
     private(set) var underlines = TextEditorMarks<TextEditorUnderline>()
+    var system = LoomSystem.current
     let storage: NSMutableAttributedString
     private var changesItself = false
     private var spelling = TextEditorMarks<LoomTextCheckingSession.Mark>()
@@ -317,8 +318,8 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         while entries.indices.contains(paragraph) {
             let before = forward || paragraph == 0 ? 0 : 1
             let start = starts[paragraph] - before, end = starts[paragraph + 1]
-            let found = start + edit(start, end - start).dictionaryWord(from: index - start, forward: forward)
-            if forward ? found < end : found > start { return found }
+            let found = start + edit(start, end - start).dictionaryWord(from: index - start, forward: forward, on: system)
+            if forward ? found < end || system == .windows : found > start { return found }
             index = forward ? end : starts[paragraph]
             paragraph += forward ? 1 : -1
         }

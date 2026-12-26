@@ -3,7 +3,7 @@ import LoomCore
 import XCTest
 
 final class TextEditorKeysTests: XCTestCase {
-    private func command(_ name: String, _ modifiers: LoomModifierFlags = [], on platform: TextEditorKeys.Platform) -> String? {
+    private func command(_ name: String, _ modifiers: LoomModifierFlags = [], on platform: LoomSystem) -> String? {
         let event = InputEventStub()
         event.eventModifiers = modifiers
         event.keyCode = LoomKeyNames.code(of: name) ?? 0
@@ -12,7 +12,7 @@ final class TextEditorKeysTests: XCTestCase {
     }
 
     func testKeysNameTheirCommands() {
-        for platform in [TextEditorKeys.Platform.mac, .linux, .windows] {
+        for platform in [LoomSystem.mac, .linux, .windows] {
             let main = LoomModifierFlags.command, word: LoomModifierFlags = platform == .mac ? .option : .command
             XCTAssertEqual(command("left", on: platform), "moveLeft:")
             XCTAssertEqual(command("right", [.shift], on: platform), "moveRightAndModifySelection:")

@@ -94,11 +94,7 @@ final class HostTests: ScreenTestCase {
         screen.click(point)
         screen.click(point, modifiers: 2)
         screen.click(point, button: 1, modifiers: 2)
-        #if os(macOS)
-        XCTAssertEqual(events, ["tap false", "menu", "menu"])
-        #else
-        XCTAssertEqual(events, ["tap false", "tap true", "menu"])
-        #endif
+        XCTAssertEqual(events, ["tap false", LoomSystem.current == .mac ? "menu" : "tap true", "menu"])
     }
 
     func testSVGClipUsesTheObjectBoxBeforeTheHostTransform() throws {
