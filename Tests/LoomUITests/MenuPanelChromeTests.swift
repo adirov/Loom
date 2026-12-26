@@ -95,6 +95,14 @@ final class MenuPanelChromeTests: XCTestCase {
         }
     }
 
+    func testMenuNeverOpensBeneathItsParentWindow() {
+        let parent = makeWindow()
+        for (level, expected) in [(NSWindow.Level.normal, NSWindow.Level.popUpMenu), (.popUpMenu, .popUpMenu), (.screenSaver, .screenSaver)] {
+            parent.level = level
+            XCTAssertEqual(LoomMenuWindow(over: parent, dark: false).level, expected)
+        }
+    }
+
     func testGlassDismissalRestoresThePreviousMainOrTheEligibleKeyWindow() {
         final class MainWindow: NSWindow {
             var restorations = 0
@@ -186,14 +194,12 @@ final class MenuPanelChromeTests: XCTestCase {
         XCTAssertEqual(shadowLayers(panel).count, 1)
         let host = try XCTUnwrap(presenter.topPanelWindow)
         let topSuperview = try XCTUnwrap(topView.superview)
-        let extraScreenPoint = host.convertPoint(toScreen: topSuperview.convert(NSPoint(x: 130, y: 10), to: nil))
-        let extraPointInHost = host.convertPoint(fromScreen: extraScreenPoint)
+        let extraPointInHost = topSuperview.convert(NSPoint(x: 130, y: 10), to: nil)
         LoomMenuPresenter.keepOpenOnNextMouseUp(for: topView)
         let dragOffUp = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: extraPointInHost, modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
         _ = presenter.handle(dragOffUp)
         XCTAssertFalse(presenter.isClosed)
-        let topCenterScreen = host.convertPoint(toScreen: topView.convert(NSPoint(x: 130, y: 30), to: nil))
-        let topPointInHost = host.convertPoint(fromScreen: topCenterScreen)
+        let topPointInHost = topView.convert(NSPoint(x: 130, y: 30), to: nil)
         let clickOnTopUp = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: topPointInHost, modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
         let closed = expectation(description: "The top panel closes on the next click")
         presenter.onClose = { closed.fulfill() }
@@ -250,6 +256,19 @@ final class MenuPanelChromeTests: XCTestCase {
         let x = inset + 20, y = inset + 15
         let right = surfaceSize.width - x, bottom = surfaceSize.height - y
         let samplePoints = [(true, true, x, y), (true, false, right, y), (false, true, x, bottom), (false, false, right, bottom)]
+        func checkCorner(_ surface: LoomMenuSurface, _ style: String, _ item: Placement) throws {
+            let rep = try captureView(surface.slot.view)
+            saveShot(rep, named: "\(style)-\(item.name)")
+            for (isTop, isLeft, x, y) in samplePoints {
+                let alpha = alpha(rep, x: x, y: y)
+                if isTop == item.expectTop && isLeft == item.expectLeft {
+                    XCTAssertGreaterThan(alpha, 0.5, "\(style) \(item.name) should grow from expected corner")
+                } else {
+                    XCTAssertLessThan(alpha, 0.1, "\(style) \(item.name) should not cover opposite corner (\(isTop),\(isLeft))")
+                }
+            }
+            surface.slot.view.removeFromSuperview()
+        }
         let solidFill = CGColor(red: 0.1, green: 0.5, blue: 0.9, alpha: 1)
         let window = makeWindow(frame: NSRect(origin: .zero, size: NSSize(width: 300, height: 200)))
         let root = NSView(frame: NSRect(origin: .zero, size: NSSize(width: 300, height: 200)))
@@ -257,7 +276,7 @@ final class MenuPanelChromeTests: XCTestCase {
         window.contentView = root
 
         for item in cases {
-            var origin: NSPoint
+            let origin: NSPoint
             if let button = item.button {
                 if item.trailing {
                     origin = NSPoint(x: button.maxX - menuSize.width - inset, y: button.minY - surfaceSize.height + inset)
@@ -268,7 +287,6 @@ final class MenuPanelChromeTests: XCTestCase {
                 }
             } else {
                 origin = NSPoint(x: item.cursor.x - 18, y: item.cursor.y - surfaceSize.height + 20)
-                if item.bottomAnchor { origin.y += surfaceSize.height - 40 }
             }
             let placed = LoomMenuPlacement.adjusted(NSRect(origin: origin, size: surfaceSize), visible: visible, fullScreen: false, parent: nil, rtl: false)
             let anchor = LoomMenuPlacement.anchor(rect: placed, cursor: item.cursor, button: item.button)
@@ -284,17 +302,7 @@ final class MenuPanelChromeTests: XCTestCase {
             let firstTransform = try XCTUnwrap((bubbleAnim.values?.first as? NSValue)?.caTransform3DValue)
             bubblePanel.layer?.removeAllAnimations()
             bubblePanel.layer?.transform = firstTransform
-            let bubbleRep = try captureView(bubbleSurface.slot.view)
-            saveShot(bubbleRep, named: "builtin-\(item.name)")
-            for (isTop, isLeft, x, y) in samplePoints {
-                let alpha = alpha(bubbleRep, x: x, y: y)
-                if isTop == item.expectTop && isLeft == item.expectLeft {
-                    XCTAssertGreaterThan(alpha, 0.5, "builtin \(item.name) should start at expected corner")
-                } else {
-                    XCTAssertLessThan(alpha, 0.1, "builtin \(item.name) should not cover opposite corner (\(isTop),\(isLeft))")
-                }
-            }
-            bubbleSurface.slot.view.removeFromSuperview()
+            try checkCorner(bubbleSurface, "builtin", item)
 
             LoomMenuPanel.motion = LoomMenuMotion(show: 0.2, hide: 0.15, reveal: .record([
                 "band": .double(0.2),
@@ -323,17 +331,7 @@ final class MenuPanelChromeTests: XCTestCase {
                 sub.removeAllAnimations()
             }
             unfoldPanel.layer?.removeAllAnimations()
-            let unfoldRep = try captureView(unfoldSurface.slot.view)
-            saveShot(unfoldRep, named: "tdesktop-\(item.name)")
-            for (isTop, isLeft, x, y) in samplePoints {
-                let alpha = alpha(unfoldRep, x: x, y: y)
-                if isTop == item.expectTop && isLeft == item.expectLeft {
-                    XCTAssertGreaterThan(alpha, 0.5, "tdesktop \(item.name) should unfold from expected corner")
-                } else {
-                    XCTAssertLessThan(alpha, 0.1, "tdesktop \(item.name) should not cover opposite corner (\(isTop),\(isLeft))")
-                }
-            }
-            unfoldSurface.slot.view.removeFromSuperview()
+            try checkCorner(unfoldSurface, "tdesktop", item)
         }
 
         LoomMenuPanel.motion = nil

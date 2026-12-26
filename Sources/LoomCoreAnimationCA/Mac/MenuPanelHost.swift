@@ -329,7 +329,7 @@ public final class LoomMenuWindow: NSPanel {
     package convenience init(over parent: LoomHostWindow?, dark: Bool) {
         self.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        level = .popUpMenu
+        level = max(.popUpMenu, (parent as? NSWindow)?.level ?? .popUpMenu)
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false
