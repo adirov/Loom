@@ -812,12 +812,6 @@ Not there yet: Tab leaving the page after its last field, touch, files and pictu
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 
-## Text in pictures on Windows
-
-`HostTextReader` reads text with the recognition that is part of Windows (`Windows.Media.Ocr`), for the `WindowsTextReader` of `PlatformWindows`. It gets grey pixels that are already decoded and never opens a file. It knows only the languages whose recognition is installed in the settings of Windows, the one of the user first, and reads nothing without one. Windows sometimes takes a small l for a capital I, or misses a picture with a single word. The picture stays on the computer.
-
-`cargo test -p loom_win32_shell text` in `Devkit/gpui` draws words and reads them. `TextReaderTests` go the same way through `WindowsTextReader`. A language that is not installed is skipped.
-
 ## Windows Hello
 
 `Platform.current.userVerification` installs `WindowsUserVerification`, and `Platform.current.biometricsAvailable` reads its current biometry availability. The Rust host reads availability from WinRT `UserConsentVerifier` and reads installed and enrolled biometric factors from the Windows Biometric Framework (`winbio.dll`). Verification prompts attach to the app's own foreground window through `IUserConsentVerifierInterop`, cancel through the underlying `IAsyncOperation`, and refuse to show over another program's window. All callbacks arrive on the main thread.

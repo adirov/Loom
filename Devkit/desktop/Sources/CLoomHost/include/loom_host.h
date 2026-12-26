@@ -745,16 +745,6 @@ static inline void loom_web_respond_bytes(uint32_t id, uint64_t ticket, int32_t 
 }
 void loom_web_close(uint32_t id);
 void loom_web_clear_cache(const char *_Nonnull folder);
-typedef struct { float x, y, width, height; } LoomTextPlace;
-typedef struct { double angle; bool read; } LoomTextPage;
-void loom_text_languages(void (*_Nonnull found)(const char *_Nonnull language));
-uint32_t loom_text_side(void);
-LoomTextPage loom_text_read(uint32_t id, const char *_Nonnull language, LoomClipboardBytes gray, uint32_t width, uint32_t height,
-                            void (*_Nonnull word)(uint32_t id, uint32_t line, LoomTextPlace place, const char *_Nonnull text));
-static inline LoomTextPage loom_text_pixels(uint32_t id, const char *_Nonnull language, const uint8_t *_Nonnull data, size_t length, uint32_t width, uint32_t height,
-                                            void (*_Nonnull word)(uint32_t id, uint32_t line, LoomTextPlace place, const char *_Nonnull text)) {
-    return loom_text_read(id, language, (LoomClipboardBytes){data, length}, width, height, word);
-}
 bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
 bool loom_hello_verify(uint32_t id, uint64_t window, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
 void loom_hello_cancel(uint32_t id);

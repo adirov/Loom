@@ -13,7 +13,6 @@ pub mod screen_share;
 pub mod session;
 pub mod speech;
 pub mod spelling;
-pub mod text;
 pub mod web;
 pub mod webcam;
 
