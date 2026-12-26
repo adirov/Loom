@@ -47,6 +47,10 @@ while let line = readLine() {
         switch parts[0] {
         case "p": result = try LoomAudioPayload.decode(data, limits: limits)
         case "w": result = try LoomAudioPayload.decodeWave(data, limits: limits)
+        case "m":
+            guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
+            guard LoomAudioContainer.sniff(data) == .m4a else { throw LoomAudioPayloadError.badMagic }
+            result = try LoomAudioPayload.decodeFile(data, limits: limits)
         case "c":
             guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
             guard LoomAudioContainer.sniff(data) == .caf else { throw LoomAudioPayloadError.badMagic }
@@ -148,6 +152,12 @@ if not caf_alac:
     raise RuntimeError("Expected the CAF ALAC file from the sound corpus")
 for seed in caf_alac:
     add("c", seed)
+
+movie_alac = [seed for seed in alac_seeds if seed[4:8] == b"ftyp" and b"alac" in seed]
+if not movie_alac:
+    raise RuntimeError("Expected the M4A ALAC file from the sound corpus")
+for seed in movie_alac:
+    add("m",seed)
 
 fixtures = (crate.parents[1] / "Tests/LoomAudioPayloadTests/FLACTests.swift").read_text()
 encoded_flac = re.findall(r'private static let (?:stereoFile|deepFile) = decode\("""(.*?)"""\)', fixtures, re.S)

@@ -1,5 +1,5 @@
 use loom_audio_payload::{
-    Error, Limits, Pcm, decode_caf, decode_flac, decode_interchange, decode_wave,
+    Error, Limits, Pcm, decode_caf, decode_flac, decode_interchange, decode_movie, decode_wave,
 };
 use std::io::{self, BufRead, BufWriter, Write};
 
@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "w" => decode_wave(&input, limits),
             "f" => decode_flac(&input, limits),
             "c" => decode_caf(&input, limits),
+            "m" => decode_movie(&input, limits),
             "i" => decode_interchange(&input, limits),
             _ => return Err("mode".into()),
         }

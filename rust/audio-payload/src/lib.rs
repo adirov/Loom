@@ -6,6 +6,7 @@ mod caf;
 mod container;
 mod flac;
 mod interchange;
+mod movie;
 mod pcmfile;
 mod wave;
 
@@ -13,6 +14,7 @@ pub use caf::decode_caf;
 pub use container::Container;
 pub use flac::decode_flac;
 pub use interchange::decode_interchange;
+pub use movie::decode_movie;
 pub use wave::decode_wave;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

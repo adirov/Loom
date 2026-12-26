@@ -117,59 +117,10 @@ pub fn decode_caf(input: &[u8], limits: Limits) -> Result<Payload, Error> {
         packets.push(packet);
         remaining = tail;
     }
-    if valid_high >= 0x7fff_ffff
-        || skipped < 0
-        || valid == 0
-        || !limits.allows_format(rate, channels)
-    {
+    if valid_high >= 0x7fff_ffff || skipped < 0 {
         return Err(Error::BadFormat);
     }
-    let longest = ((limits.max_seconds * rate as f64) as i64)
-        .max(0)
-        .min(limits.max_payload_bytes.saturating_sub(16).max(0) / 4 / channels as i64)
-        as usize;
-    let mut unheard = skipped as usize;
-    if unheard > longest {
-        return Err(Error::LimitExceeded);
-    }
-    let mut planes = vec![Vec::new(); channels];
-    for packet in packets {
-        decoder.decode(packet, &mut planes)?;
-        let silent = unheard.min(planes[0].len());
-        if silent != 0 {
-            for plane in &mut planes {
-                plane.drain(..silent);
-            }
-            unheard -= silent;
-        }
-        if planes[0].len().min(valid) > longest {
-            return Err(Error::LimitExceeded);
-        }
-        if planes[0].len() >= valid {
-            break;
-        }
-    }
-    let frames = planes[0].len().min(valid);
-    if frames == 0 {
-        return Err(Error::BadFormat);
-    }
-    let mut iter = planes.into_iter();
-    let mut samples = iter.next().ok_or(Error::BadFormat)?;
-    samples.truncate(frames);
-    samples
-        .try_reserve_exact(
-            frames
-                .checked_mul(channels - 1)
-                .ok_or(Error::LimitExceeded)?,
-        )
-        .map_err(|_| Error::LimitExceeded)?;
-    for plane in iter {
-        samples.extend_from_slice(&plane[..frames]);
-    }
-    Ok(Payload {
-        rate,
-        channels: channels as i64,
-        frames: frames as i64,
-        samples,
-    })
+    let skipped = skipped as usize;
+    let end = skipped.checked_add(valid).ok_or(Error::BadFormat)?;
+    decoder.track(packets, skipped, end, input.len(), limits)
 }
