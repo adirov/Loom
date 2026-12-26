@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
+mod interchange;
 mod wave;
 
+pub use interchange::decode_interchange;
 pub use wave::decode_wave;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,16 +49,16 @@ impl Limits {
         ..Self::STANDARD
     };
 
-    fn allows_format(&self, rate: u32, channels: usize) -> bool {
+    fn allows_format(&self, rate: i64, channels: usize) -> bool {
         rate > 0
-            && i64::from(rate) >= self.min_sample_rate
-            && i64::from(rate) <= self.max_sample_rate
+            && rate >= self.min_sample_rate
+            && rate <= self.max_sample_rate
             && channels > 0
             && i64::try_from(channels).is_ok_and(|c| c <= self.max_channels)
     }
 
-    fn payload_size(&self, rate: u32, channels: usize, frames: usize) -> Result<usize, Error> {
-        let max_frames = (self.max_seconds * f64::from(rate)) as i64;
+    fn payload_size(&self, rate: i64, channels: usize, frames: usize) -> Result<usize, Error> {
+        let max_frames = (self.max_seconds * rate as f64) as i64;
         let length = frames
             .checked_mul(channels)
             .and_then(|n| n.checked_mul(4))
@@ -74,16 +76,16 @@ impl Limits {
 
 #[derive(Debug, PartialEq)]
 pub struct Payload {
-    pub rate: u32,
-    pub channels: u8,
-    pub frames: u32,
+    pub rate: i64,
+    pub channels: i64,
+    pub frames: i64,
     pub samples: Vec<f32>,
 }
 
 impl Payload {
     pub fn validate(&self, limits: Limits) -> Result<(), Error> {
-        let frames = self.frames as usize;
-        let channels = usize::from(self.channels);
+        let frames = usize::try_from(self.frames).map_err(|_| Error::BadFormat)?;
+        let channels = usize::try_from(self.channels).map_err(|_| Error::BadFormat)?;
         if !limits.allows_format(self.rate, channels)
             || frames == 0
             || frames.checked_mul(channels) != Some(self.samples.len())
@@ -113,9 +115,9 @@ impl Payload {
             .try_reserve_exact(size)
             .map_err(|_| Error::LimitExceeded)?;
         bytes.extend_from_slice(b"TGA1");
-        bytes.extend_from_slice(&[1, 0, self.channels, 0]);
-        bytes.extend_from_slice(&self.rate.to_le_bytes());
-        bytes.extend_from_slice(&self.frames.to_le_bytes());
+        bytes.extend_from_slice(&[1, 0, self.channels as u8, 0]);
+        bytes.extend_from_slice(&(self.rate as u32).to_le_bytes());
+        bytes.extend_from_slice(&(self.frames as u32).to_le_bytes());
         for sample in &self.samples {
             bytes.extend_from_slice(&sample.to_le_bytes());
         }
@@ -143,10 +145,10 @@ impl<'a> Pcm<'a> {
         let channels = header[6];
         let rate = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
         let frames = u32::from_le_bytes([header[12], header[13], header[14], header[15]]);
-        if header[7] != 0 || frames == 0 || !limits.allows_format(rate, channels.into()) {
+        if header[7] != 0 || frames == 0 || !limits.allows_format(rate.into(), channels.into()) {
             return Err(Error::BadFormat);
         }
-        let size = limits.payload_size(rate, channels.into(), frames as usize)?;
+        let size = limits.payload_size(rate.into(), channels.into(), frames as usize)?;
         match bytes.len().cmp(&size) {
             std::cmp::Ordering::Less => return Err(Error::Truncated),
             std::cmp::Ordering::Greater => return Err(Error::TrailingBytes),
@@ -200,9 +202,9 @@ impl<'a> Pcm<'a> {
             .map_err(|_| Error::LimitExceeded)?;
         samples.extend(words.iter().map(|word| f32::from_le_bytes(*word)));
         Ok(Payload {
-            rate: self.rate,
-            channels: self.channels,
-            frames: self.frames,
+            rate: self.rate.into(),
+            channels: self.channels.into(),
+            frames: self.frames.into(),
             samples,
         })
     }

@@ -52,7 +52,7 @@ impl Format {
         let bits = u16::from_le_bytes([header[14], header[15]]);
         let width = bits / 8;
         if !(1..=2).contains(&channels)
-            || !limits.allows_format(rate, channels.into())
+            || !limits.allows_format(rate.into(), channels.into())
             || channels * width != stride
             || rate.checked_mul(stride.into()) != Some(bandwidth)
         {
@@ -96,7 +96,7 @@ impl Format {
             return Err(Error::BadFormat);
         }
         let frames = audio.len() / stride;
-        limits.payload_size(self.rate, channels, frames)?;
+        limits.payload_size(self.rate.into(), channels, frames)?;
         let count = audio.len() / self.width;
         let mut samples = Vec::new();
         samples
@@ -112,9 +112,9 @@ impl Format {
             }
         }
         Ok(Payload {
-            rate: self.rate,
-            channels: self.channels,
-            frames: u32::try_from(frames).map_err(|_| Error::LimitExceeded)?,
+            rate: self.rate.into(),
+            channels: self.channels.into(),
+            frames: i64::try_from(frames).map_err(|_| Error::LimitExceeded)?,
             samples,
         })
     }
