@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 
 final class SearchTypingTests: XCTestCase {
-    static let source = """
+    static let searchPrelude = """
     state query = ""
     state chats = []
     state messages = []
@@ -15,6 +15,10 @@ final class SearchTypingTests: XCTestCase {
         ["text": substring(text, at(text, q), at(text, q) + count(q)), "color": "accent"],
         ["text": substring(text, at(text, q) + count(q))]
     ]
+    """
+
+    static let source = """
+    \(searchPrelude)
     state foundChats = []
     state foundMessages = []
     state marks = []

@@ -4,16 +4,7 @@ import XCTest
 
 final class SearchTypingViewportTests: XCTestCase {
     static let source = """
-    state query = ""
-    state chats = []
-    state messages = []
-    func matches(text, q) = q == "" || contains(lower(text), q)
-    func at(text, q) = q == "" ? -1 : indexOf(lower(text), q)
-    func marked(text, q) = at(text, q) < 0 ? [["text": text]] : [
-        ["text": substring(text, 0, at(text, q))],
-        ["text": substring(text, at(text, q), at(text, q) + count(q)), "color": "accent"],
-        ["text": substring(text, at(text, q) + count(q))]
-    ]
+    \(SearchTypingTests.searchPrelude)
     VStack(spacing: 0) {
         let q = lower(trim(query))
         let foundChats = filter(chats, c => matches(c.title, q) || matches(c.text, q))
