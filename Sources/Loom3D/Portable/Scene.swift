@@ -325,6 +325,20 @@ public final class Node3D {
     fileprivate func setUpdatedWorld(_ world: M4) { state.world = world }
     fileprivate func setUpdatedLocalMatrix(_ matrix: M4) { storedLocalMatrix = matrix }
 
+    @discardableResult
+    fileprivate func placeBounds() -> Bool {
+        guard shown, let box = state.mesh.map({ ($0.lo, $0.hi) }) ?? (kind == .model ? modelBounds : nil) else { return false }
+        var inst = world
+        inst.columns.0 *= size.x
+        inst.columns.1 *= size.y
+        inst.columns.2 *= size.z
+        instance = inst
+        (lo, hi) = M3D.transformBounds(inst, box.0, box.1)
+        hasBounds = true
+        if kind == .model, needsJointWorld { ensurePoseEvaluated() }
+        return true
+    }
+
     fileprivate func reuseRest(in nodes: [Node3D], structure: UInt64) -> Bool {
         guard let rest = state.rest, rest.structure == structure,
               let parentRevision = parentRest(in: nodes), rest.mesh == (state.mesh?.boundsRevision ?? 0) else { return false }
@@ -335,18 +349,7 @@ public final class Node3D {
         guard parent >= 0 else { return false }
         state.world = nodes[parent].world * storedLocalMatrix
         hasBounds = false
-        if let m = state.mesh, state.shown {
-            let s = size
-            var inst = state.world
-            inst.columns.0 *= s.x
-            inst.columns.1 *= s.y
-            inst.columns.2 *= s.z
-            instance = inst
-            let (lo, hi) = M3D.transformBounds(inst, m.lo, m.hi)
-            state.lo = lo
-            state.hi = hi
-            hasBounds = true
-        }
+        placeBounds()
         state.restRevision &+= 1
         state.rest = RestNode3D(structure: structure, parent: parentRevision, mesh: rest.mesh, ownBounds: hasBounds)
         return true
@@ -1396,27 +1399,7 @@ public final class Scene3DModel {
                     n.setUpdatedLocalMatrix(local)
                     n.setUpdatedWorld(local)
                     n.hasBounds = false
-                    if let m = n.mesh, n.shown {
-                        let s = n.size
-                        var inst = local
-                        inst.columns.0 *= s.x
-                        inst.columns.1 *= s.y
-                        inst.columns.2 *= s.z
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                        n.hasBounds = true
-                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                        var inst = local
-                        if n.size != F3(1, 1, 1) {
-                            inst.columns.0 *= n.size.x
-                            inst.columns.1 *= n.size.y
-                            inst.columns.2 *= n.size.z
-                        }
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                        n.hasBounds = true
-                        if n.needsJointWorld { n.ensurePoseEvaluated() }
-                    }
+                    n.placeBounds()
                     continue
                 }
                 var p = n.shownPos
@@ -1452,29 +1435,10 @@ public final class Scene3DModel {
                     n.setUpdatedWorld(local)
                 }
                 n.hasBounds = false
-                if let m = n.mesh, n.shown {
-                    let s = n.size
-                    var inst = n.world
-                    inst.columns.0 *= s.x
-                    inst.columns.1 *= s.y
-                    inst.columns.2 *= s.z
-                    n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                    n.hasBounds = true
-                } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                    var inst = n.world
-                    if n.size != F3(1, 1, 1) {
-                        inst.columns.0 *= n.size.x
-                        inst.columns.1 *= n.size.y
-                        inst.columns.2 *= n.size.z
-                    }
-                    n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                    n.hasBounds = true
-                    if n.needsJointWorld { n.ensurePoseEvaluated() }
-                } else if n.kind == .terrain, !hasCrossAttachments {
+                let isPlaced = n.placeBounds()
+                if !isPlaced, n.kind == .terrain, !hasCrossAttachments {
                     n.terrain?.updateBounds(of: n)
-                } else if n.kind == .grass, let grass = n.grass, n.shown, !grass.cards.isEmpty {
+                } else if !isPlaced, n.kind == .grass, let grass = n.grass, n.shown, !grass.cards.isEmpty {
                     n.instance = n.world
                     (n.lo, n.hi) = M3D.transformBounds(n.world, grass.lo, grass.hi)
                     n.hasBounds = true
@@ -1499,26 +1463,7 @@ public final class Scene3DModel {
                     } else {
                         continue
                     }
-                    if let m = n.mesh, n.shown {
-                        let s = n.size
-                        var inst = n.world
-                        inst.columns.0 *= s.x
-                        inst.columns.1 *= s.y
-                        inst.columns.2 *= s.z
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                        n.hasBounds = true
-                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                        var inst = n.world
-                        if n.size != F3(1, 1, 1) {
-                            inst.columns.0 *= n.size.x
-                            inst.columns.1 *= n.size.y
-                            inst.columns.2 *= n.size.z
-                        }
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                        n.hasBounds = true
-                    }
+                    n.placeBounds()
                 }
             }
             var i = count - 1
