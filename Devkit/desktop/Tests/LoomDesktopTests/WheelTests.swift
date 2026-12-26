@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
 import LoomCore
 import XCTest
 
@@ -22,10 +21,10 @@ final class WheelTests: ScreenTestCase {
     }
 
     func testOnScrollReceivesWheelLinesRatherThanScaledPixels() throws {
-        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
+        let point = CGPoint(x: 50, y: 50)
         let screen = try open("""
         Rect().frame(width: 100, height: 100).onScroll { emit("wheel", dy, precise) }
-        """, size: size)
+        """)
         screen.scroll(point, dx: 0, dy: -120, precise: false)
         screen.scroll(point, dx: 0, dy: -20, precise: true)
         XCTAssertEqual(events, ["wheel -3 false", "wheel -20 true"])
@@ -41,11 +40,8 @@ final class WheelTests: ScreenTestCase {
         }.frame(width: 100, height: 100)
         """
         func wheel(_ source: String, at y: CGFloat) throws -> (offset: CGFloat?, events: [String]) {
-            let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: y)
-            let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
-            var events: [String] = []
-            screen.hear { name, _ in events.append(name) }
-            screen.frame(size, scale: 1, time: 0)
+            let point = CGPoint(x: 50, y: y)
+            let screen = try open(source)
             screen.scroll(point, dx: 0, dy: -20, precise: true)
             return (screen.hit(point) { $0.kind == .scroll }?.element.scrollOffset.y, events)
         }
@@ -186,14 +182,14 @@ final class WheelTests: ScreenTestCase {
     }
 
     func testAViewMovedByOnScrollFollowsTheFingersInSpiteOfItsAnimation() throws {
-        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
+        let point = CGPoint(x: 50, y: 50)
         let screen = try make("""
         state pos = 0
         ZStack(alignment: .topLeading) {
             ZStack { Image("face").frame(width: 40, height: 40) }.frame(width: 40, height: 40)
                 .offset(y: pos).animation(duration: 1, curve: "linear")
         }.frame(width: 100, height: 100).onScroll { pos = pos + dy }
-        """, size: size)
+        """)
         var top: CGFloat?
         screen.draw { _, canvas, rect in
             top = canvas.t.bounds(rect).minY
@@ -209,14 +205,13 @@ final class WheelTests: ScreenTestCase {
     }
 
     func testATrackpadGestureBeginsAndEndsInItsView() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 100, height: 50).onScroll { emit("scroll", phase, dy, momentum) }
             ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 50)
         }
         """)
-        let size = CGSize(width: 100, height: 100), view = CGPoint(x: 50, y: 25), list = CGPoint(x: 50, y: 75)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        let view = CGPoint(x: 50, y: 25), list = CGPoint(x: 50, y: 75)
         var events: [String] = [], now = 0.0
         screen.clock.uptime = { now }
         screen.hear { _, args in events.append(args.map(\.text).joined(separator: " ")) }

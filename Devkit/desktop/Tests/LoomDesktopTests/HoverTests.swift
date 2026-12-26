@@ -281,6 +281,7 @@ final class HoverTests: ScreenTestCase {
         XCTAssertTrue(window.scroll(CGPoint(x: 20, y: 60), dx: 0, dy: -5, precise: true))
         XCTAssertEqual(events, ["window true 10 20", "window false 20 60", "child true 20 25"])
 
+        XCTAssertFalse(window.lift())
         events = []
         XCTAssertFalse(window.scroll(CGPoint(x: 10, y: 20), dx: 0, dy: 5, precise: true))
         XCTAssertEqual(events, ["child false 10 -15", "window true 10 20"])

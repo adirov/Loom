@@ -20,7 +20,7 @@ private struct CaseResult {
 private func checkAxisLockAndDiagonal() -> CaseResult {
     var r = CaseResult(name: "axis_lock_diagonal")
     var router = ScrollRouter()
-    let chain = [
+    var chain = [
         ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300),
         ScrollTarget(id: "feed", axis: .vertical, offset: 0, maxOffset: 1000),
     ]
@@ -32,17 +32,14 @@ private func checkAxisLockAndDiagonal() -> CaseResult {
     r.checkApprox(s1.steps.first?.newOffset ?? -1, 30, "tabs offset after first step")
 
     // Diagonal follow-up with larger |dy| must stay locked to horizontal
-    let chain2 = [
-        ScrollTarget(id: "tabs", axis: .horizontal, offset: 30, maxOffset: 300),
-        ScrollTarget(id: "feed", axis: .vertical, offset: 0, maxOffset: 1000),
-    ]
-    let s2 = router.route(chain: chain2, dx: -10, dy: -40, precise: true, time: 0.016)
+    chain[0].offset = 30
+    let s2 = router.route(chain: chain, dx: -10, dy: -40, precise: true, time: 0.016)
     r.check(s2.lockedAxis == .horizontal, "expected axis lock to stay horizontal during gesture")
     r.check(s2.steps.first?.targetID == "tabs", "expected tabs to remain owner")
     r.checkApprox(s2.steps.first?.newOffset ?? -1, 40, "tabs offset after locked diagonal step")
 
     // After timeout, a new vertical gesture switches cleanly to feed
-    let s3 = router.route(chain: chain2, dx: -2, dy: -50, precise: true, time: 0.5)
+    let s3 = router.route(chain: chain, dx: -2, dy: -50, precise: true, time: 0.5)
     r.check(s3.lockedAxis == .vertical, "expected vertical lock after gesture timeout")
     r.check(s3.steps.first?.targetID == "feed", "expected feed to scroll")
     return r
@@ -104,36 +101,41 @@ private func checkDefaultStripWheel() -> CaseResult {
     return r
 }
 
-private func checkRemovedWheelStripHandoff() -> CaseResult {
-    var r = CaseResult(name: "removed_wheel_strip_handoff")
+private func checkRemoval(_ axis: ScrollAxis) -> CaseResult {
+    let strip = axis == .horizontal
+    var r = CaseResult(name: strip ? "removed_wheel_strip_handoff" : "removed_child_and_reset")
     var router = ScrollRouter()
-    var child = ScrollTarget(id: "child", axis: .horizontal, offset: 0, maxOffset: 100)
-    child.mapsVerticalWheel = true
-    var parent = ScrollTarget(id: "parent", axis: .horizontal, offset: 10, maxOffset: 200)
-    parent.mapsVerticalWheel = true
-    let list = ScrollTarget(id: "list", axis: .vertical, offset: 0, maxOffset: 500)
-
-    let initial = router.route(chain: [child, parent, list], dx: 0, dy: -20, precise: true, time: 0)
+    var child = ScrollTarget(id: "child", axis: axis, offset: 0, maxOffset: strip ? 100 : 200)
+    var parent = ScrollTarget(id: "parent", axis: axis, offset: strip ? 10 : 0, maxOffset: strip ? 200 : 800)
+    child.mapsVerticalWheel = strip
+    parent.mapsVerticalWheel = strip
+    var rest = [parent]
+    if strip { rest.append(ScrollTarget(id: "list", axis: .vertical, offset: 0, maxOffset: 500)) }
+    let initial = router.route(chain: [child] + rest, dx: 0, dy: -20, precise: true, time: 0)
     r.check(initial.steps.first?.targetID == "child" && router.ownerID == "child", "child should capture the wheel")
-    let next = router.route(chain: [parent, list], dx: 0, dy: -30, precise: true, time: 0.016)
-    r.check(next.lockedAxis == .horizontal, "the gesture stays horizontal")
+    let next = router.route(chain: rest, dx: 0, dy: -30, precise: true, time: 0.016)
+    r.check(next.lockedAxis == axis, "the gesture keeps its axis")
     r.check(next.steps.count == 1 && next.steps.first?.targetID == "parent", "parent should receive the first wheel event after removal")
-    r.checkApprox(next.steps.first?.newOffset ?? -1, 40, "parent offset")
+    r.checkApprox(next.steps.first?.newOffset ?? -1, parent.offset + 30, "parent offset")
     r.checkApprox(next.steps.first?.consumed ?? -1, 30, "parent consumption")
     r.check(router.ownerID == "parent", "capture should transfer to parent")
+    router.reset()
+    r.check(router.lockedAxis == nil && router.ownerID == nil && router.lastEventTime == nil, "reset must clear capture state")
     return r
+}
+
+private func handoff(from offset: Double, outer: Double, dy: Double, precise: Bool) -> ScrollRouteResult {
+    var router = ScrollRouter()
+    let chain = [
+        ScrollTarget(id: "inner", axis: .vertical, offset: offset, maxOffset: 100),
+        ScrollTarget(id: "outer", axis: .vertical, offset: outer, maxOffset: 500),
+    ]
+    return router.route(chain: chain, dx: 0, dy: dy, precise: precise, time: 0)
 }
 
 private func checkParentHandoffNoDoubling() -> CaseResult {
     var r = CaseResult(name: "parent_handoff_no_doubling")
-    var router = ScrollRouter()
-    let chain = [
-        ScrollTarget(id: "inner", axis: .vertical, offset: 80, maxOffset: 100),
-        ScrollTarget(id: "outer", axis: .vertical, offset: 10, maxOffset: 500),
-    ]
-
-    // Delta of -50 scrolls +50 total: 20 consumed by inner (80->100), 30 handed to outer (10->40)
-    let res = router.route(chain: chain, dx: 0, dy: -50, precise: false, time: 0.0)
+    let res = handoff(from: 80, outer: 10, dy: -50, precise: false)
     r.check(res.steps.count == 2, "expected 2 handoff steps, got \(res.steps.count)")
     r.check(res.steps[0].targetID == "inner" && res.steps[0].newOffset == 100, "inner should clamp at 100")
     r.checkApprox(res.steps[0].consumed, 20, "inner consumed")
@@ -147,39 +149,12 @@ private func checkParentHandoffNoDoubling() -> CaseResult {
 
 private func checkShrunkTargetHandoff() -> CaseResult {
     var r = CaseResult(name: "shrunk_target_does_not_inflate_handoff")
-    var router = ScrollRouter()
-    let chain = [
-        ScrollTarget(id: "inner", axis: .vertical, offset: 120, maxOffset: 100),
-        ScrollTarget(id: "outer", axis: .vertical, offset: 0, maxOffset: 500),
-    ]
-    let res = router.route(chain: chain, dx: 0, dy: -10, precise: true, time: 0.0)
+    let res = handoff(from: 120, outer: 0, dy: -10, precise: true)
     r.check(res.steps.count == 1, "expected only outer step, got \(res.steps.count)")
     r.check(res.steps.first?.targetID == "outer", "expected outer target")
     r.checkApprox(res.steps.first?.newOffset ?? -1, 10, "outer should receive exactly 10")
     r.checkApprox(res.steps.first?.consumed ?? -1, 10, "outer consumed should be exactly 10")
     r.checkApprox(res.unconsumed, 0, "no unconsumed remainder expected")
-    return r
-}
-
-private func checkRemovedChildAndReset() -> CaseResult {
-    var r = CaseResult(name: "removed_child_and_reset")
-    var router = ScrollRouter()
-    let initial = [
-        ScrollTarget(id: "child", axis: .vertical, offset: 0, maxOffset: 200),
-        ScrollTarget(id: "parent", axis: .vertical, offset: 0, maxOffset: 800),
-    ]
-    let _ = router.route(chain: initial, dx: 0, dy: -20, precise: true, time: 0.0)
-    r.check(router.ownerID == "child", "child should own gesture")
-
-    // Child removed mid-gesture -> capture released, parent scrolls cleanly
-    let afterRemoval = [ScrollTarget(id: "parent", axis: .vertical, offset: 0, maxOffset: 800)]
-    let res = router.route(chain: afterRemoval, dx: 0, dy: -30, precise: true, time: 0.016)
-    r.check(res.steps.first?.targetID == "parent", "parent should take over after child removal")
-    r.check(router.ownerID == "parent", "owner should update to parent")
-
-    // Explicit reset (focus loss / cancel) clears lock and owner
-    router.reset()
-    r.check(router.lockedAxis == nil && router.ownerID == nil && router.lastEventTime == nil, "reset must clear capture state")
     return r
 }
 
@@ -333,10 +308,10 @@ private let results = [
     checkAxisLockAndDiagonal(),
     checkGestureStartsWithoutOverflow(),
     checkDefaultStripWheel(),
-    checkRemovedWheelStripHandoff(),
+    checkRemoval(.horizontal),
     checkParentHandoffNoDoubling(),
     checkShrunkTargetHandoff(),
-    checkRemovedChildAndReset(),
+    checkRemoval(.vertical),
     checkLostHorizontalOwner(),
     checkLostVerticalOwner(),
     checkReplayWithResizesAndRemovals(),

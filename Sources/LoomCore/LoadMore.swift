@@ -6,6 +6,8 @@ extension Element {
         return furthestScrollOffset - x
     }
 
+    package var mapsVerticalWheelToStrip: Bool { !style.stripWheel && !style.pager }
+
     public var mirrorsPlainWheel: Bool { kind == .hscroll && rightToLeft && !isPager }
 
     public func plainWheelDistance(_ dy: CGFloat) -> CGFloat { mirrorsPlainWheel ? dy : -dy }

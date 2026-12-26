@@ -48,8 +48,12 @@ struct WheelPath {
     private struct Step { weak var screen: Screen? }
 
     weak var taker: Screen?
+    weak var owner: Element?
+
     private var steps: [Step] = []
     private var last: (point: CGPoint, time: Double)?
+
+    var capturesScroll: Bool { owner != nil || taker?.wheelPath.capturesScroll == true }
 
     var screens: [Screen] {
         get { steps.compactMap(\.screen) }
@@ -57,7 +61,7 @@ struct WheelPath {
     }
 
     func continues(at p: CGPoint, _ time: Double, within timeout: Double) -> Bool {
-        last.map { $0.point == p && (0...timeout).contains(time - $0.time) } == true
+        last.map { ($0.point == p || capturesScroll) && (0...timeout).contains(time - $0.time) } == true
     }
 
     mutating func follow(_ p: CGPoint, _ time: Double, within timeout: Double) {
@@ -96,7 +100,8 @@ extension Screen {
 
     func liftScroll() -> Bool {
         let pending = titleWheel.finish()
-        if nested.values.contains(where: { $0.lift() }) { return true }
+        var lifted = false
+        for child in nested.values where child.lift() { lifted = true }
         if let pending {
             scroll(pending.point, dx: pending.dx, dy: pending.dy, precise: true, isHeldBack: true)
             endScrollGesture(.ended)
@@ -105,7 +110,7 @@ extension Screen {
         for id in pages { settlePage(id) }
         scrollRouter.reset()
         if still { glideOwner = nil }
-        return still || !pages.isEmpty
+        return lifted || still || !pages.isEmpty
     }
 
     public func glide(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
@@ -140,10 +145,12 @@ extension Screen {
         wheelPath.continues(at: p, clock.now, within: scrollRouter.gestureTimeout) && !wheelPath.screens.isEmpty
     }
 
-    func latchWheel(over under: Screen?) {
-        let path = wheelPath.screens.filter { screen in nested.values.contains { $0 === screen } }
-        let isHeld = under.map { sequence(first: $0) { $0.holdingScreen?() }.contains { screen in path.contains { $0 === screen } } } == true
+    func latchWheel(over under: Screen?, at p: CGPoint) {
+        let path = wheelPath.screens.filter(isNested)
+        let outside = wheelPath.taker.map { isNested($0) && $0.wheelPath.capturesScroll && !CGRect(origin: .zero, size: $0.size).contains($0.local(p)) } == true
+        let isHeld = outside || under.map { sequence(first: $0) { $0.holdingScreen?() }.contains { screen in path.contains { $0 === screen } } } == true
         wheelPath.screens = isHeld ? path : []
+        if !isHeld { wheelPath.taker = nil }
     }
 
     func passWheel(_ wheel: HostWheel, at p: CGPoint, below: ([Screen]) -> Screen?) -> Bool {
@@ -254,7 +261,7 @@ extension Screen {
             return painter.strip(e).offset != offset
         }
         guard e.kind == .hscroll || ScrollBar.scrolls(e) else { return false }
-        let vertical = e.kind != .hscroll, wheel = !vertical && !e.style.stripWheel && dy != 0, delta = vertical || wheel ? dy : dx
+        let vertical = e.kind != .hscroll, wheel = !vertical && e.mapsVerticalWheelToStrip && dy != 0, delta = vertical || wheel ? dy : dx
         func reach() -> (offset: Double, moves: Bool) { GlideOwner.step(Double(e.scrollPosition), Double(e.furthestScrollOffset), by: delta) }
         var step = reach()
         if !step.moves, runtime.hasPendingChanges {

@@ -32,7 +32,7 @@ final class GlideTests: ScreenTestCase {
         return steps
     }
 
-    private func offset(_ screen: Screen, _ id: String) -> CGFloat { screen.runtime.root.find(id)?.scrollOffset.y ?? -1 }
+    private func offset(_ screen: Screen, _ id: String) -> CGFloat { find(screen, id)?.scrollOffset.y ?? -1 }
 
     private let nested = """
     ScrollView { VStack(spacing: 0) {
@@ -129,7 +129,10 @@ final class GlideTests: ScreenTestCase {
         let child = try open("ScrollView { Rect().frame(width: 200, height: 250) }.id(\"inner\")")
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
-        XCTAssertFalse(flick(window, dy: -100))
+        window.scroll(point, dx: 0, dy: -50, precise: true)
+        window.scroll(CGPoint(x: 100, y: 102), dx: 0, dy: -50, precise: true)
+        XCTAssertEqual(offset(child, "inner"), 100)
+        XCTAssertFalse(window.lift())
         XCTAssertEqual(glide(window, dy: -20), 3)
         XCTAssertEqual(offset(child, "inner"), 150)
         XCTAssertEqual(offset(window, "outer"), 0)
@@ -169,10 +172,10 @@ final class GlideTests: ScreenTestCase {
         for (dy, way) in [(-8.0, 158.0), (-16, 397), (-32, 1000)] {
             let screen = try open(long), host = fling(screen, dy: dy)
             run(host, frames: 18)
-            XCTAssertTrue(glides(try XCTUnwrap(screen.runtime.root.find("list")), in: screen) || way < 200)
+            XCTAssertTrue(glides(try element(screen, "list"), in: screen) || way < 200)
             run(host)
             XCTAssertEqual(offset(screen, "list"), -12 * dy + way, accuracy: 2)
-            XCTAssertFalse(glides(try XCTUnwrap(screen.runtime.root.find("list")), in: screen))
+            XCTAssertFalse(glides(try element(screen, "list"), in: screen))
         }
     }
 
@@ -304,15 +307,10 @@ final class GlideTests: ScreenTestCase {
     }
 
     func testALiftStartsTheNextGestureOnItsOwnAxis() throws {
-        let screen = try open("""
-        ScrollView { VStack(spacing: 0) {
-            ScrollView(.horizontal, wheel: "horizontal") { Rect().frame(width: 600, height: 100) }.id("strip").frame(width: 200, height: 100)
-            Rect().frame(width: 200, height: 600)
-        } }
-        """)
+        let screen = try open(tabs)
         XCTAssertFalse(flick(screen, dy: -8))
         XCTAssertFalse(flick(screen, dx: -40))
-        XCTAssertEqual(screen.runtime.root.find("strip")?.scrollOffset.x, 40)
+        XCTAssertEqual(find(screen, "tabs")?.scrollOffset.x, 40)
     }
 
     private func drag(_ screen: Screen, dx: Double, dy: Double, steps: Int, size: CGSize, scale: CGFloat) {
@@ -331,16 +329,75 @@ final class GlideTests: ScreenTestCase {
     } }.id("list")
     """
 
+    func testTheStripKeepsBothTheMovementAndTheAxisAcrossItsEdge() throws {
+        let screen = try open(tabs), below = CGPoint(x: 100, y: 102)
+        screen.scroll(CGPoint(x: 100, y: 97), dx: -48, dy: 0, precise: true)
+        screen.scroll(below, dx: -48, dy: -32, precise: true)
+        XCTAssertEqual(find(screen, "tabs")?.scrollOffset.x, 96)
+        screen.scroll(below, dx: 0, dy: -48, precise: true)
+        XCTAssertEqual(offset(screen, "list"), 0)
+        XCTAssertFalse(screen.lift())
+        XCTAssertTrue(screen.glide(below, dx: -2, dy: 0))
+        XCTAssertEqual(find(screen, "tabs")?.scrollOffset.x, 98)
+    }
+
+    func testOneGestureAndItsGlideStayInOnePane() throws {
+        let pane = "ScrollView { Rect().frame(width: 100, height: 500) }.frame(width: 100, height: 200)"
+        let screen = try open("HStack(spacing: 0) { \(pane).id(\"left\"); \(pane).id(\"right\") }")
+        let left = CGPoint(x: 98, y: 50), right = CGPoint(x: 102, y: 50)
+        func offsets() -> [CGFloat] { [offset(screen, "left"), offset(screen, "right")] }
+        screen.scroll(left, dx: 0, dy: -48, precise: true)
+        screen.scroll(right, dx: 0, dy: -48, precise: true)
+        XCTAssertEqual(offsets(), [96, 0])
+        XCTAssertFalse(screen.lift())
+        XCTAssertTrue(screen.glide(right, dx: 0, dy: -10))
+        XCTAssertEqual(offsets(), [106, 0])
+        screen.scroll(right, dx: 0, dy: -20, precise: true)
+        XCTAssertEqual(offsets(), [106, 20])
+        screen.scroll(left, dx: 0, dy: -40, precise: false)
+        screen.scroll(right, dx: 0, dy: -40, precise: false)
+        XCTAssertEqual(offsets(), [146, 60])
+        screen.scroll(left, dx: 0, dy: -10, precise: true)
+        now += 0.3
+        screen.scroll(right, dx: 0, dy: -10, precise: true)
+        XCTAssertEqual(offsets(), [156, 70])
+    }
+
+    func testAListInAStripKeepsItsGestureOnlyWhileItOverflows() throws {
+        let source = """
+        state height = 400
+        ScrollView(.horizontal, wheel: "horizontal") { HStack(spacing: 0) {
+            ScrollView { Rect().frame(width: 100, height: height) }.frame(width: 100, height: 200).id("list")
+            Rect().frame(width: 400, height: 200)
+        } }.id("strip")
+        """
+        let first = try open(source), second = try open(source)
+        let inside = CGPoint(x: 98, y: 50), outside = CGPoint(x: 102, y: 50)
+        first.scroll(inside, dx: 0, dy: -20, precise: true)
+        second.scroll(outside, dx: -10, dy: 0, precise: true)
+        first.scroll(outside, dx: -30, dy: -5, precise: true)
+        XCTAssertEqual(offset(first, "list"), 25)
+        XCTAssertEqual(try element(first, "strip").scrollOffset.x, 0)
+        first.runtime.set("height", .int(80))
+        first.frame(size, scale: 1, time: now)
+        first.scroll(outside, dx: -30, dy: -5, precise: true)
+        XCTAssertEqual(try element(first, "strip").scrollOffset.x, 30)
+        second.scroll(inside, dx: -5, dy: -20, precise: true)
+        XCTAssertEqual(try element(second, "strip").scrollOffset.x, 15)
+    }
+
     func testTheListTakesAGestureWhenItsTabsGoAway() throws {
         for scale in [CGFloat(1), 2] {
             let screen = try open(tabs)
             drag(screen, dx: -8, dy: 0, steps: 2, size: size, scale: scale)
-            XCTAssertEqual(screen.runtime.root.find("tabs")?.scrollOffset.x, 16)
+            let removed = try element(screen, "tabs")
+            XCTAssertEqual(removed.scrollOffset.x, 16)
             screen.runtime.set("shown", .bool(false))
             screen.frame(size, scale: scale, time: now)
-            XCTAssertNil(screen.runtime.root.find("tabs"))
+            XCTAssertNil(find(screen, "tabs"))
             drag(screen, dx: -1, dy: -12, steps: 3, size: size, scale: scale)
             XCTAssertEqual(offset(screen, "list"), 36)
+            XCTAssertEqual(removed.scrollOffset.x, 16)
         }
     }
 
@@ -354,7 +411,7 @@ final class GlideTests: ScreenTestCase {
         for (dx, dy) in [(0, 30), (0, 30), (-2, -20), (-3, -20), (-3, -20), (-3, -2), (-4, -1), (-6, -1), (-20, -1), (-20, 0)] as [(Double, Double)] {
             drag(screen, dx: dx, dy: dy, steps: 1, size: size, scale: 1)
         }
-        XCTAssertEqual(screen.runtime.root.find("pages")?.scrollOffset.x, 0)
+        XCTAssertEqual(find(screen, "pages")?.scrollOffset.x, 0)
     }
 
     func testTheListTakesAGestureWhenItsTabsFitAfterAResize() throws {
@@ -367,8 +424,4 @@ final class GlideTests: ScreenTestCase {
             XCTAssertEqual(offset(screen, "list"), 36)
         }
     }
-}
-
-private extension Element {
-    func find(_ id: String) -> Element? { style.id == id ? self : children.lazy.compactMap { $0.find(id) }.first }
 }

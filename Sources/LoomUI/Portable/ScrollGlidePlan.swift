@@ -24,7 +24,7 @@ public enum LoomLayerScrolling {
             return distance * stripLineScroll
         }
         if let strip {
-            if strip.style.stripWheel || strip.style.pager || delta == 0 {
+            if !strip.mapsVerticalWheelToStrip || delta == 0 {
                 delta = event.scrollingDeltaX
             } else if !event.hasPreciseScrollingDeltas {
                 return strip.plainWheelDistance(delta) * stripLineScroll

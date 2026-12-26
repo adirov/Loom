@@ -77,14 +77,6 @@ public struct ScrollRouter: Equatable, Sendable {
         claimed = true
     }
 
-    private mutating func releaseLostAxis(_ chain: [ScrollTarget]) {
-        guard let axis = lockedAxis, !chain.contains(where: {
-            $0.axis == axis && (axis == .vertical ? $0.maxOffset > 0 || $0.id == ownerID : $0.maxOffset > 0 && (ownerID == nil || $0.id == ownerID))
-        }) else { return }
-        lockedAxis = nil
-        ownerID = nil
-    }
-
     public mutating func route(
         chain: [ScrollTarget],
         dx: Double,
@@ -94,63 +86,33 @@ public struct ScrollRouter: Equatable, Sendable {
     ) -> ScrollRouteResult {
         let safeDX = dx.isFinite ? dx : 0
         let safeDY = dy.isFinite ? dy : 0
-
-        let withinGesture = precise && continues(at: time)
+        if !precise || !continues(at: time) { reset() }
         claimed = false
-        if withinGesture { releaseLostAxis(chain) }
+        if time.isFinite { lastEventTime = time }
 
-        let captured = withinGesture ? ownerID : nil
-        let strip: ScrollTarget?
-        if let captured, let owner = chain.first(where: { $0.id == captured }) {
-            strip = owner.axis == .horizontal && owner.maxOffset > 0 ? owner : nil
-        } else {
-            strip = chain.first { $0.axis == .horizontal && $0.maxOffset > 0 }
-        }
-        let redirect = strip?.mapsVerticalWheel == true && !(withinGesture && lockedAxis == .vertical)
-        let axis: ScrollAxis
-        if withinGesture, let locked = lockedAxis {
-            axis = locked
-        } else {
-            axis = redirect || abs(safeDX) > abs(safeDY) ? .horizontal : .vertical
-            lockedAxis = precise && chain.contains(where: { $0.axis == axis && $0.maxOffset > 0 }) ? axis : nil
+        var start = ownerID.flatMap { id in chain.firstIndex { $0.id == id && ($0.axis == .vertical || $0.maxOffset > 0) } }
+        if start == nil {
+            if lockedAxis == .horizontal, ownerID != nil { lockedAxis = nil }
             ownerID = nil
+            start = lockedAxis.flatMap { axis in chain.firstIndex { $0.axis == axis && $0.maxOffset > 0 } }
         }
-
-        if time.isFinite {
-            lastEventTime = time
-        }
-
-        let matchingIndices = chain.indices.filter { redirect ? chain[$0].id == strip?.id : chain[$0].axis == axis }
-        guard !matchingIndices.isEmpty else {
-            if let currentOwner = ownerID, !chain.contains(where: { $0.id == currentOwner }) {
-                ownerID = nil
-            }
-            return ScrollRouteResult(lockedAxis: axis, steps: [], unconsumed: axis == .horizontal ? -safeDX : -safeDY)
-        }
-
-        // If the captured owner is still in the chain on the locked axis, start there;
-        // if it was removed (e.g. mid-gesture resize/unmount), release capture cleanly.
-        let startIdx: Int
-        if withinGesture,
-           let owner = ownerID,
-           let ownerPos = matchingIndices.first(where: { chain[$0].id == owner }) {
-            startIdx = ownerPos
+        let axis: ScrollAxis
+        if let lockedAxis, start != nil {
+            axis = lockedAxis
         } else {
-            if withinGesture { ownerID = nil }
-            startIdx = matchingIndices[0]
+            let strip = chain.firstIndex { $0.axis == .horizontal && $0.maxOffset > 0 }
+            axis = strip.map { chain[$0].mapsVerticalWheel } == true || abs(safeDX) > abs(safeDY) ? .horizontal : .vertical
+            start = axis == .horizontal ? strip : chain.firstIndex { $0.axis == .vertical && $0.maxOffset > 0 }
+            lockedAxis = precise && start != nil ? axis : nil
         }
 
-        let candidateIndices = matchingIndices.filter { $0 >= startIdx }
-        let horizontalDelta = redirect && safeDY != 0 ? strip?.mirrorsVerticalWheel == true ? -safeDY : safeDY : safeDX
-        var remaining = axis == .horizontal ? -horizontalDelta : -safeDY
+        var remaining = axis == .horizontal ? -safeDX : -safeDY
+        guard let start else { return ScrollRouteResult(lockedAxis: axis, steps: [], unconsumed: remaining) }
+        let redirect = chain[start].mapsVerticalWheel
+        if redirect, safeDY != 0 { remaining = chain[start].mirrorsVerticalWheel ? safeDY : -safeDY }
         var steps: [ScrollStep] = []
-
-        if abs(remaining) <= 1e-6 {
-            return ScrollRouteResult(lockedAxis: axis, steps: [], unconsumed: 0)
-        }
-
-        for idx in candidateIndices {
-            let target = chain[idx]
+        for target in chain[start...] where target.axis == axis {
+            if abs(remaining) <= 1e-6 { break }
             let startOffset = min(max(0, target.offset), target.maxOffset)
             let clamped = min(max(0, startOffset + remaining), target.maxOffset)
             let consumed = clamped - startOffset
@@ -161,13 +123,10 @@ public struct ScrollRouter: Equatable, Sendable {
                     ownerID = target.id
                 }
             }
-            if abs(remaining) <= 1e-6 {
-                remaining = 0
-                break
-            }
+            if redirect { break }
         }
 
-        return ScrollRouteResult(lockedAxis: axis, steps: steps, unconsumed: remaining)
+        return ScrollRouteResult(lockedAxis: axis, steps: steps, unconsumed: abs(remaining) <= 1e-6 ? 0 : remaining)
     }
 
     public static func pageOffset(
