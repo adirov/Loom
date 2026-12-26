@@ -10,7 +10,7 @@ final class SharpMaterialTests: XCTestCase {
         let driver: SceneDriver3D
         private let scene: Element
 
-        init(turns: Int, color: String = "surface.local.x * 0.5 + 0.5", options: String = "", rules: String = "", trust: LoomTrust = .user) throws {
+        init(turns: Int, color: String = "surface.local.x * 0.5 + 0.5", options: String = "", rules: String = "", nodes: String = "", trust: LoomTrust = .user) throws {
             let source = """
             shader made \"\"\"
             LOOM_MATERIAL(made) {
@@ -23,6 +23,7 @@ final class SharpMaterialTests: XCTestCase {
             \(rules)
             Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#000000"\(options)) {
                 Mesh(geometry: ["positions": [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], "indices": [0, 1, 2, 0, 2, 3]]).scale(side).material(.shader("made"))
+                \(nodes)
             }.frame(width: 100, height: 100)
             """
             let document = try LoomCompiler.compile(source, trust: trust)
@@ -43,8 +44,10 @@ final class SharpMaterialTests: XCTestCase {
             return draw()
         }
 
-        func change(_ side: Double) {
-            runtime.set("side", .double(side))
+        func change(_ side: Double) { set("side", .double(side)) }
+
+        func set(_ name: String, _ value: Value) {
+            runtime.set(name, value)
             _ = runtime.flush()
             driver.sync(scene)
         }
@@ -121,6 +124,55 @@ final class SharpMaterialTests: XCTestCase {
         XCTAssertTrue(zip(slow.driver.pixels, quick.driver.pixels).allSatisfy { abs(Int($0) - Int($1)) <= 1 })
     }
 
+    private func snowy(_ turns: Int) throws -> Stage {
+        let stage = try Stage(turns: turns, options: ", paused: held", rules: "state held = false",
+                              nodes: "Particles3D(count: 40, area: 2, life: 60, size: 0.3, velocity: [0, -1, 0], lit: false, color: \"#0000ff\", glyphs: \"o\")")
+        stage.driver.glyphMask = { _, width, height, _ in [UInt8](repeating: 255, count: width * height) }
+        return stage
+    }
+
+    private func flakes(_ stage: Stage) -> [Int: UInt8] {
+        let pixels = stage.driver.pixels
+        return Dictionary(uniqueKeysWithValues: (0..<100 * 100).compactMap { i in
+            pixels[i * 4] == 0 && pixels[i * 4 + 1] == 0 && pixels[i * 4 + 2] > 0 ? (i, pixels[i * 4 + 2]) : nil
+        })
+    }
+
+    func testParticlesFallOverAMaterialInBlocksAsOverASharpOne() throws {
+        let slow = try snowy(90), quick = try snowy(8)
+        var last: [Int: UInt8] = [:]
+        for _ in 0..<5 {
+            XCTAssertTrue(slow.frame())
+            XCTAssertTrue(quick.frame())
+            let shown = flakes(slow), materials = slow.driver.raster.materials
+            XCTAssertGreaterThan(shown.count, 100)
+            XCTAssertNotEqual(shown, last)
+            XCTAssertEqual(shown, flakes(quick))
+            XCTAssertLessThanOrEqual(Double(materials.runs) * materials.machines[0].cost, RasterMaterials3D.work)
+            last = shown
+        }
+    }
+
+    func testParticlesStandStillWhileTheMaterialBehindThemGetsSharp() throws {
+        let slow = try snowy(90), quick = try snowy(8)
+        for stage in [slow, quick] {
+            for _ in 0..<3 { XCTAssertTrue(stage.frame()) }
+            stage.set("held", .bool(true))
+            _ = stage.draw()
+        }
+        let shown = flakes(slow)
+        var frames = 0
+        while slow.driver.wantsClock, frames < 100 {
+            XCTAssertTrue(slow.frame())
+            XCTAssertEqual(flakes(slow), shown)
+            frames += 1
+        }
+        XCTAssertGreaterThan(frames, 1)
+        XCTAssertFalse(slow.driver.wantsClock)
+        XCTAssertFalse(quick.driver.wantsClock)
+        XCTAssertTrue(zip(slow.driver.pixels, quick.driver.pixels).allSatisfy { abs(Int($0) - Int($1)) <= 1 })
+    }
+
     func testAllBandsShowTheTimeOfTheFirstDrawThoughTheClockRuns() throws {
         let stage = try Stage(turns: 90, color: "u.time * 0.25", rules: "on tick(seconds) { }")
         stage.driver.advance(1)
@@ -161,5 +213,52 @@ final class SharpMaterialTests: XCTestCase {
         XCTAssertEqual(detail([still * 3], blocks(16)), blocks(2))
         XCTAssertEqual(detail([work * 9, .infinity, .nan], [plain, plain, plain]), [RasterDetail3D(), plain, plain])
         XCTAssertNil(detail([still * 300], blocks(16)))
+    }
+
+    func testNeighborsAreOnePixelApartInsideAFaceAndAtItsEdges() throws {
+        let slope = "float2(fwidth(surface.local.x), abs(dfdx(surface.local.y - surface.local.x * 0.5)) + dfdy(surface.local.y) * -1.0)"
+        for (turns, step) in [(10, 1), (90, 2)] {
+            let stage = try Stage(turns: turns, color: "dot(\(slope), float2(5, 2.5))")
+            XCTAssertTrue(stage.draw())
+            XCTAssertEqual(stage.driver.raster.isRough, step > 1)
+            var right = 0, flat = 0
+            for y in 26..<74 {
+                for x in 26..<74 {
+                    let red = stage.red(x, y)
+                    if abs(red - 89) <= 1 { right += 1 } else if red == 0 { flat += 1 }
+                }
+            }
+            XCTAssertEqual(right + flat, 48 * 48)
+            XCTAssertLessThanOrEqual(flat, step == 1 ? 0 : 48 * 5)
+        }
+    }
+
+    private final class Painter: SceneMaterialRunner3D {
+        let color: SIMD3<Float>
+        init(_ color: SIMD3<Float>) { self.color = color }
+        func bind(_ textures: [SceneMaterialTexture3D?]) -> Bool { true }
+        func colors(_ batch: SceneMaterialBatch3D) -> [SIMD3<Float>] { Array(repeating: color, count: batch.lanes) }
+    }
+
+    func testAMaterialOfTheHostGetsFinerBlocksInTheSameShareOfWork() throws {
+        let stage = try Stage(turns: 90)
+        XCTAssertTrue(stage.draw())
+        XCTAssertTrue(stage.driver.raster.isRough)
+        stage.driver.materialRunner = { _ in Painter(SIMD3(1, 0, 0)) }
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.raster.isRough)
+    }
+
+    func testARunnerOfTheHostShadesMaterialsAndTheMachineTheOthers() throws {
+        let stage = try Stage(turns: 10)
+        stage.driver.materialRunner = { $0.kind == .material ? Painter(SIMD3(1, 0, 0)) : nil }
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(Set((28..<72).map { stage.red($0, 50) }), [255])
+        stage.driver.release()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(Set((28..<72).map { stage.red($0, 50) }), [255])
+        stage.driver.materialRunner = { _ in nil }
+        XCTAssertTrue(stage.draw())
+        XCTAssertLessThanOrEqual(stage.roughest(), 1)
     }
 }

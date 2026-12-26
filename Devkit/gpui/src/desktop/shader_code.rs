@@ -1,11 +1,12 @@
 use super::{
     shade::Content,
     shader::{Arguments, Color},
-    shader_texture::Texture,
+    shader_texture::{Inputs, Texture},
 };
 use std::{array::from_fn, mem::take, sync::atomic::{AtomicU64, Ordering::Relaxed}};
 
 const VERSION: u32 = 1;
+const SURFACE_VERSION: u32 = 2;
 const MAX_WORDS: usize = 1 << 20;
 const MAX_REGISTERS: usize = 1 << 14;
 const MAX_FUNCTIONS: usize = 128;
@@ -13,6 +14,9 @@ const MAX_DEPTH: usize = 80;
 const MAX_LEVELS: usize = 256;
 const MAX_ITERATIONS: u32 = 1024;
 const INPUTS: usize = 44;
+const SETTINGS: usize = 53;
+const FIELDS: usize = 25;
+const SPREAD: usize = SETTINGS + FIELDS - 1;
 const ACROSS: usize = 8;
 const LANES: usize = 16;
 const ALL: u16 = u16::MAX;
@@ -100,6 +104,7 @@ struct Demand {
 
 struct Reader<'a> {
     words: &'a [u32],
+    inputs: usize,
     registers: usize,
     demands: Vec<Demand>,
 }
@@ -131,7 +136,7 @@ impl Reader<'_> {
             Op::Dot => self.holds(target, 1) && self.holds(from[0], count) && self.holds(from[1], count),
             _ => op.operands() > 0 && self.holds(target, count) && (0..op.operands()).all(|i| self.holds(from[i], span(i))),
         };
-        (fits && target >= INPUTS).then_some(step)
+        (fits && target >= self.inputs).then_some(step)
     }
 
     fn block(&mut self, depth: usize, loops: bool) -> Option<(Vec<Part>, Demand)> {
@@ -155,7 +160,7 @@ impl Reader<'_> {
                     let (body, once) = self.block(depth + 1, true)?;
                     cost = cost.saturating_add(once.cost.saturating_mul(u64::from(count)));
                     inner = inner.max(once.levels);
-                    let fits = slot >= INPUTS && self.holds(slot, 1) && count <= MAX_ITERATIONS;
+                    let fits = slot >= self.inputs && self.holds(slot, 1) && count <= MAX_ITERATIONS;
                     fits.then_some(Part::Loop { slot, start, count, step, body, once: once.cost })?
                 }
                 Op::Call => {
@@ -193,6 +198,7 @@ pub struct Grid {
 }
 
 pub struct Program {
+    pub is_surface: bool,
     registers: usize,
     result: usize,
     width: usize,
@@ -257,12 +263,14 @@ impl Program {
     pub fn new(words: &[u32]) -> Option<Self> {
         let [version, registers, result, width, functions, rest @ ..] = words else { return None };
         let (registers, result, width) = (*registers as usize, *result as usize, *width as usize);
-        let fits = *version == VERSION
+        let is_surface = *version == SURFACE_VERSION;
+        let inputs = if is_surface { SETTINGS + FIELDS } else { INPUTS };
+        let fits = (is_surface || *version == VERSION)
             && words.len() <= MAX_WORDS
-            && (INPUTS..=MAX_REGISTERS).contains(&registers)
+            && (inputs..=MAX_REGISTERS).contains(&registers)
             && (1..=MAX_FUNCTIONS).contains(&(*functions as usize))
             && matches!(width, 2 | 4);
-        let mut reader = Reader { words: rest, registers, demands: Vec::new() };
+        let mut reader = Reader { words: rest, inputs, registers, demands: Vec::new() };
         if !fits || !reader.holds(result, width) {
             return None;
         }
@@ -280,7 +288,7 @@ impl Program {
             reader.demands.push(demand);
         }
         let cost = reader.demands.last()?.cost;
-        reader.words.is_empty().then_some(Self { registers, result, width, setup, functions: made, cost, spared: AtomicU64::new(0) })
+        reader.words.is_empty().then_some(Self { is_surface, registers, result, width, setup, functions: made, cost, spared: AtomicU64::new(0) })
     }
 
     pub fn moves_pixels(&self) -> bool {
@@ -308,6 +316,29 @@ impl Program {
         }
         machine.block(&self.setup, ALL, &mut Loops::default());
         machine
+    }
+
+    pub fn surface(&self, inputs: &Inputs, settings: &[f32], values: &[f32], out: &mut [f32]) -> bool {
+        let points = out.len() / 3;
+        let fits = self.is_surface && self.width == 4 && settings.len() == SETTINGS && points.is_multiple_of(LANES) && out.len() == points * 3 && values.len() == points * FIELDS;
+        if !fits || points == 0 {
+            return false;
+        }
+        let mut machine = Machine { program: self, pictures: Pictures { inputs: inputs.each_ref().map(Option::as_ref), ..Pictures::default() }, registers: vec![[0; LANES]; self.registers], spared: 0 };
+        for (register, value) in machine.registers.iter_mut().zip(settings) {
+            *register = [value.to_bits(); LANES];
+        }
+        machine.block(&self.setup, ALL, &mut Loops::default());
+        for (group, out) in out.chunks_mut(LANES * 3).enumerate() {
+            for (field, register) in machine.registers[SETTINGS..SETTINGS + FIELDS].iter_mut().enumerate() {
+                *register = from_fn(|lane| values[field * points + group * LANES + lane].to_bits());
+            }
+            machine.call(self.functions.len() - 1, ALL);
+            for (lane, color) in out.chunks_mut(3).enumerate() {
+                color.copy_from_slice(&from_fn::<_, 3, _>(|i| f(machine.registers[self.result + i][lane])));
+            }
+        }
+        true
     }
 
     pub fn draw(&self, frame: &Frame, grid: &Grid, pictures: Pictures<'_>, each: impl Fn(Color) -> [u8; 4] + Sync) -> Vec<u8> {
@@ -498,6 +529,7 @@ impl Machine<'_> {
                 let change = |from: usize, to: usize| -> [f32; 2] { from_fn(|axis| place(to)[axis] - place(from)[axis]) };
                 let level = |lane: usize| match (reduced, c.checked_sub(1)) {
                     (None, _) => 0.,
+                    (Some(_), None) if self.program.is_surface => 0.,
                     (Some(_), Some(level)) => f(self.registers[level][lane]),
                     (Some(input), None) => input.level(change(lane & !1, lane | 1), change(lane % ACROSS, lane % ACROSS + ACROSS)),
                 };
@@ -593,9 +625,19 @@ impl Machine<'_> {
                 }
                 self.registers[target] = sum.map(f32::to_bits);
             }
+            Op::Dfdx if self.program.is_surface => self.beside(step, 1),
+            Op::Dfdy if self.program.is_surface => self.beside(step, 2),
             Op::Dfdx => self.across(step, |lane| (lane & !1, lane | 1)),
             Op::Dfdy => self.across(step, |lane| (lane % ACROSS, lane % ACROSS + ACROSS)),
             Op::Branch | Op::Loop | Op::Call | Op::Exit | Op::Skip | Op::Done | Op::End => {}
+        }
+    }
+
+    fn beside(&mut self, step: &Step, bit: usize) {
+        let spread = self.registers[SPREAD].map(f);
+        self.across(step, |lane| (lane & !bit, lane | bit));
+        for register in &mut self.registers[step.target..step.target + step.count] {
+            *register = from_fn(|lane| if spread[lane] == 0. { 0 } else { (f(register[lane]) * spread[lane]).to_bits() });
         }
     }
 
@@ -658,6 +700,34 @@ mod tests {
         ];
         let entry = vec![step(Op::Const, 1, 0, [limit, 0, 0, 0]), vec![Op::Loop as u32, slot, 0, 12, 1], body.concat(), vec![Op::End as u32], step(Op::Put, 2, 1, [FIRST + 1, POSITION, 0, 0])];
         words(&[constant(one, 1.)], &[entry])
+    }
+
+    #[test]
+    fn a_surface_takes_its_points_in_quads_and_a_lone_point_has_no_slope() {
+        let first = (SETTINGS + FIELDS) as u32;
+        let entry = vec![
+            step(Op::Copy, 1, 0, [first, SETTINGS as u32, 0, 0]),
+            step(Op::Dfdx, 1, 0, [first + 1, SETTINGS as u32, 0, 0]),
+            step(Op::Dfdy, 1, 0, [first + 2, SETTINGS as u32, 0, 0]),
+        ];
+        let mut code = words(&[], &[entry]);
+        code[..3].copy_from_slice(&[SURFACE_VERSION, first + 4, first]);
+        let program = Program::new(&code).unwrap();
+        let mut values = vec![0.; LANES * FIELDS];
+        for lane in 0..LANES {
+            values[lane] = (lane * lane) as f32;
+            values[(FIELDS - 1) * LANES + lane] = [0.5, 0.][lane / 8];
+        }
+        let mut shown = [0.; LANES * 3];
+        assert!(program.surface(&Inputs::default(), &[0.; SETTINGS], &values, &mut shown));
+        assert_eq!(shown[..12], [0., 0.5, 2., 1., 0.5, 4., 4., 2.5, 2., 9., 2.5, 4.]);
+        assert_eq!(shown[24..30], [64., 0., 0., 81., 0., 0.]);
+        assert!(!program.surface(&Inputs::default(), &[0.; SETTINGS - 1], &values, &mut shown));
+        assert!(!program.surface(&Inputs::default(), &[0.; SETTINGS], &values[1..], &mut shown));
+        assert!(!Program::new(&counting()).unwrap().surface(&Inputs::default(), &[0.; SETTINGS], &values, &mut shown));
+        code[2] = 0;
+        code[7] = 0;
+        assert!(Program::new(&code).is_none());
     }
 
     #[test]

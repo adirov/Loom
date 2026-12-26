@@ -119,6 +119,23 @@ impl Picture {
 }
 
 impl Texture {
+    pub fn add(held: &mut Option<Self>, wrap: u32, linear: bool, [columns, rows]: [usize; 2], rgba: &[u8], numbers: &[f32]) -> bool {
+        let Some(wrap) = Wrap::new(wrap).filter(|_| fits(columns, rows)) else { return false };
+        let texels = match (rgba.as_chunks::<4>(), numbers) {
+            ((colors, []), []) if colors.len() == columns * rows => Texels::Colors(colors.to_vec()),
+            (([], []), numbers) if numbers.len() == columns * rows => Texels::Numbers(numbers.to_vec()),
+            _ => return false,
+        };
+        let held = held.get_or_insert_with(|| Self { id: 0, picture: Arc::new(Picture(Vec::new())), wrap, linear });
+        Arc::get_mut(&mut held.picture).is_some_and(|picture| {
+            let fits = picture.0.last().is_none_or(|last| [last.columns, last.rows].map(|side| (side / 2).max(1)) == [columns, rows]);
+            if fits {
+                picture.0.push(Level { columns, rows, texels });
+            }
+            fits
+        })
+    }
+
     pub fn sign(&self) -> [u32; 3] {
         [self.id, self.wrap as u32, u32::from(self.linear)]
     }

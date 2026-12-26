@@ -11,6 +11,12 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
         private var sampler: RasterSampler3D?
         private var space: LoomTextureReservation?
         private var lacksSpace = false
+        private(set) var changes = 0
+
+        var picture: SceneMaterialTexture3D? {
+            guard values.isEmpty else { return SceneMaterialTexture3D(spec: spec, numbers: values, levels: [(width, height, [])]) }
+            return image.map { SceneMaterialTexture3D(spec: spec, numbers: [], levels: $0.levels.prefix(spec.mipmapped ? $0.levels.count : 1).map { ($0.width, $0.height, $0.texels) }) }
+        }
 
         init?(_ spec: LoomShaderTextureSpec) {
             self.spec = spec
@@ -29,6 +35,7 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
 
         func use(_ next: SceneSprite3D?, arrived: () -> Void = {}) {
             guard image !== next else { return }
+            changes += 1
             (image, sampler, space) = (nil, nil, nil)
             if case .element = spec.source, let picture = next?.levels.first {
                 space = LoomTextureReservation(width: picture.width, height: picture.height, mipmapped: spec.filter == .trilinear)
@@ -56,6 +63,9 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
     private var waiting: [Int: LoomShaderTextureSpec] = [:]
     private let changed: () -> Void
     let hasImages: Bool
+    private var arrivals = 0
+    var stamp: Int { slots.reduce(arrivals) { $0 + ($1?.changes ?? 0) } }
+    var pictures: [SceneMaterialTexture3D?] { slots.map { $0?.picture } }
 
     init?(_ value: Value, changed: @escaping () -> Void) {
         guard let specs = LoomShaderTextureSpec.list(value), !specs.isEmpty else { return nil }
@@ -79,6 +89,7 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
             if let texture = Texture(spec) {
                 slots[index] = texture
                 waiting[index] = nil
+                arrivals += 1
                 changed()
             }
         }

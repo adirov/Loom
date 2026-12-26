@@ -8,6 +8,7 @@ struct LoomShaderLanes {
     var active = all
     var skipped: UInt32 = 0
     var left: UInt32 = 0
+    var spread = SIMD4<Float>.zero
 
     @inline(__always)
     mutating func store(_ v: SIMD4<Float>, _ at: Int) { r[at] = active == started ? v : r[at].replacing(with: v, where: Self.mask(active)) }
@@ -34,6 +35,7 @@ public final class LoomShaderMachine {
 
     public let kind: LoomShaderKind
     public let cost: Double
+    public let readsNeighbors: Bool
     var lanes: LoomShaderLanes
     private let entry: Block
     private let result: Int
@@ -54,6 +56,7 @@ public final class LoomShaderMachine {
         entry = b.entry
         result = b.result
         cost = b.costs[b.costs.count - 1]
+        readsNeighbors = b.readsNeighbors
         inputs = LoomShaderInput.allCases.map { input in
             guard b.reads.contains(input), let at = b.inputs[input] else { return 0 ..< 0 }
             return at ..< at + input.type.components
@@ -104,12 +107,14 @@ public final class LoomShaderMachine {
     }
 
     public func run() -> SIMD4<Float> {
+        lanes.spread = .zero
         start(1)
         if kind == .distortion { return SIMD4(lanes.r[result].x, lanes.r[result + 1].x, 0, 0) }
         return SIMD4(lanes.r[result].x, lanes.r[result + 1].x, lanes.r[result + 2].x, lanes.r[result + 3].x)
     }
 
-    public func run(_ points: SIMDMask<SIMD4<Int32>>) -> (x: SIMD4<Float>, y: SIMD4<Float>, z: SIMD4<Float>, w: SIMD4<Float>) {
+    public func run(_ points: SIMDMask<SIMD4<Int32>>, spread: SIMD4<Float> = .zero) -> (x: SIMD4<Float>, y: SIMD4<Float>, z: SIMD4<Float>, w: SIMD4<Float>) {
+        lanes.spread = spread
         start(LoomShaderLanes.bits(points))
         if kind == .distortion { return (lanes.r[result], lanes.r[result + 1], .zero, .zero) }
         return (lanes.r[result], lanes.r[result + 1], lanes.r[result + 2], lanes.r[result + 3])
@@ -152,7 +157,6 @@ private protocol Two { static func of(_ a: F4, _ b: F4) -> F4 }
 private protocol Three { static func of(_ a: F4, _ b: F4, _ c: F4) -> F4 }
 
 private enum Copy: One { @inline(__always) static func of(_ a: F4) -> F4 { a } }
-private enum Zero: One { @inline(__always) static func of(_ a: F4) -> F4 { .zero } }
 private enum Negate: One { @inline(__always) static func of(_ a: F4) -> F4 { bits(uint(a) ^ 0x8000_0000) } }
 private enum NegateInt: One { @inline(__always) static func of(_ a: F4) -> F4 { bits(U4.zero &- uint(a)) } }
 private enum Not: One { @inline(__always) static func of(_ a: F4) -> F4 { flag(a .== 0) } }
@@ -255,6 +259,7 @@ struct LoomShaderMachineBuilder {
     var inputs: [LoomShaderInput: Int] = [:]
     var reads: Set<LoomShaderInput> = []
     var arguments = 0
+    var readsNeighbors = false
     var globals: [Int] = []
     var functions: [Function] = []
     var function: LoomShaderFunction?
@@ -872,7 +877,15 @@ struct LoomShaderMachineBuilder {
         case .saturate: return map(Saturate.self)
         case .radians: return map(Radians.self)
         case .degrees: return map(Degrees.self)
-        case .fwidth, .dfdx, .dfdy: return map(Zero.self)
+        case .fwidth, .dfdx, .dfdy:
+            readsNeighbors = true
+            return run { s in
+                for i in 0 ..< n {
+                    let v = s.r[a + i], isAlone = s.spread .== 0
+                    let across = F4(v.y - v.x, v.y - v.x, v.w - v.z, v.w - v.z) * s.spread, down = F4(v.z - v.x, v.w - v.y, v.z - v.x, v.w - v.y) * s.spread
+                    s.r[dst + i] = (k == .dfdx ? across : k == .dfdy ? down : Abs.of(across) + Abs.of(down)).replacing(with: 0, where: isAlone)
+                }
+            }
         case .pow: return call2 { Foundation.pow($0, $1) }
         case .atan2: return call2 { Foundation.atan2($0, $1) }
         case .fmod: return map(Remainder.self)
