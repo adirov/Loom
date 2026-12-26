@@ -146,5 +146,15 @@ final class TextRasterTests: XCTestCase {
         outer.setAccessibilitySubrole(nil)
         XCTAssertFalse(inner.isInSecureTextField)
     }
+
+    func testLastLineEllipsisKeepsBaseFontWithoutLeakingUnderlineAndHitsCharacters() throws {
+        let label = LoomCoreTextBackend.Label(spans: [.init("ab ", font: .systemFont(ofSize: 13), color: .black), .init("cdefghijkl", font: .systemFont(ofSize: 20), color: .white, underline: true)])
+        let layout = try XCTUnwrap(label.layout(width: 55, lineLimit: 1))
+        let mark = try XCTUnwrap(layout.pieces.last(where: \.isMark))
+        XCTAssertEqual(mark.style.font.pointSize, 13, accuracy: 0.01)
+        XCTAssertFalse(mark.style.underline)
+        XCTAssertEqual(layout.character(at: CGPoint(x: -5, y: layout.origins[0].y)).nearest, 0)
+        XCTAssertTrue(layout.character(at: CGPoint(x: 2, y: layout.origins[0].y - 2)).isInside)
+    }
 }
 #endif

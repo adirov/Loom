@@ -266,6 +266,10 @@ public final class LoomClusterLine: LoomLineGeometry {
         return isAfter ? NSMaxRange(hit.range) : hit.range.location
     }
 
+    package func glyphIndex(at x: CGFloat) -> Int? {
+        glyphs.first { !$0.isToken && x >= $0.x && x < $0.x + $0.advance }?.range.location
+    }
+
     public func pen(flush: CGFloat, width: CGFloat) -> CGFloat {
         max(0, (width - metrics.inkWidth) * flush)
     }

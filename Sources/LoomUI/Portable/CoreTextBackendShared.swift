@@ -198,6 +198,36 @@ public final class LoomCoreTextBackend {
                                   paragraph: shaped.paragraph)
     }
 
+    static func applyDecorations(_ key: TextKey, font: LoomFont, set: (NSAttributedString.Key, Any) -> Void) {
+        if key.kern != 0 { set(.kern, Double(key.kern)) }
+        if key.strike, key.legacyStrike {
+            set(legacyStrikeKey, LoomLegacyStrike.cap(font))
+        } else if key.strike {
+            set(.strikethroughStyle, 1)
+        }
+        if key.underline { set(underlineKey, true) }
+    }
+
+    static func shapeRequest(_ key: LayoutKey, attributed: LoomSpanShaper.Attributed, theme: LoomTheme) -> (shaped: Shaped, boxes: [TextQuote], hasParagraphEmojis: Bool)? {
+        let request = key.request, label = Self.label(from: attributed.source), lineLimit = request.lineLimit == 0 ? nil : request.lineLimit
+        if !request.text.rich.quotes.isEmpty { return shapeQuotes(key, label: label, theme: theme) }
+        let truncation = Self.truncation(request.truncation)
+        if request.lineMode == .textView {
+            let embedded = key.nativeFaces == nil ? [] : attributed.emojis.map(\.range)
+            guard let shaped = shapeTextView(label, width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment,
+                                             truncation: truncation, embedded: embedded, pixelScale: request.pixelScale) else { return nil }
+            return (shaped, [], shaped.paragraph != nil && key.nativeFaces != nil)
+        }
+        guard let shaped = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment, truncation: truncation,
+                                         mode: request.lineMode, wrapsBeforeTruncating: request.wrapsBeforeTruncating,
+                                         alignsToSystemBaseline: request.alignsToSystemBaseline) else { return nil }
+        return (shaped, [], false)
+    }
+
+    static func stacked(_ text: LoomSpanStorage, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> Shaped? {
+        Label.stacked(text, width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, alignsToSystemBaseline: alignsToSystemBaseline)
+    }
+
     static func shapeQuotes(_ key: LayoutKey, label: Label, theme: LoomTheme) -> (shaped: Shaped, boxes: [TextQuote], hasParagraphEmojis: Bool) {
         let request = key.request, font = key.nativeFont ?? LoomTextMetrics.font(request.font, theme: theme), height = LoomTextBaseline.lineHeight(font)
         let result = TextSystem.quotedLines(label.breaker, text: label, width: request.maxWidth, limit: request.lineLimit > 0 ? request.lineLimit : .max,
@@ -281,14 +311,44 @@ public final class LoomCoreTextBackend {
         var storage: NSAttributedString { snapshot.bridged }
         private var hostString: String { string }
         var paragraphSource: NSString { string as NSString }
+        var paragraphText: LoomClusterText { LoomTypesetter.clusters(source) }
         init(storage: NSAttributedString) { snapshot = LoomSpanSnapshot(storage: storage) }
         init(input: LoomSpanStorage) { snapshot = LoomSpanSnapshot(input) }
+        init(source: LoomSpanStorage) { snapshot = LoomSpanSnapshot(source) }
+
+        static func stacked(_ text: LoomSpanStorage, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> LoomCoreTextBackend.Shaped? {
+            LoomStackedLines(LoomTypesetter.clusters(text), maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, alignsToSystemBaseline: alignsToSystemBaseline).map {
+                LoomCoreTextBackend.Shaped(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, truncated: $0.truncated)
+            }
+        }
         #else
         let storage: NSAttributedString
         var source: NSAttributedString { storage }
         private var hostString: NSAttributedString { storage }
         var paragraphSource: NSAttributedString { storage }
+        var paragraphText: Self { self }
         init(storage: NSAttributedString) { self.storage = storage }
+        init(source: NSAttributedString) { self.storage = source }
+
+        static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> LoomCoreTextBackend.Shaped? {
+            guard let shaped = LoomTypesetter.lines(text, maxWidth: width, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, token: { site in
+                switch site {
+                case let .attributes(at):
+                    let fields = text.attributes(at: at, effectiveRange: nil).merging([LoomCoreTextBackend.truncationTokenKey: true]) { $1 }
+                    return LoomTypesetter.line(NSAttributedString(string: "…", attributes: fields))
+                case let .lastLine(start, breaker):
+                    let colorIndex = min(text.length - 1, breaker.clusterEnd(at: start, width: width))
+                    let color = text.attribute(LoomCoreTextBackend.storedColorKey, at: colorIndex, effectiveRange: nil) ?? LoomTextInk.value(.black)
+                    let font = LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) ?? .systemFont(ofSize: LoomFont.systemFontSize)
+                    return LoomTypesetter.line(NSAttributedString(string: "…", attributes: [.font: font, LoomCoreTextBackend.storedColorKey: color, LoomCoreTextBackend.truncationTokenKey: true]))
+                }
+            }) else { return nil }
+            let lift = LoomStackedLines.lift(for: shaped.font, mode: mode, alignsToSystemBaseline: alignsToSystemBaseline, height: shaped.lineHeight, spacing: shaped.spacing)
+            let origins = LoomStackedLines.origins(shaped.lines, width: shaped.width, height: shaped.lineHeight, spacing: shaped.spacing, alignment: alignment, mode: mode,
+                                                   lineLimit: lineLimit, wrapsBeforeTruncating: wrapsBeforeTruncating, lift: lift)
+            return LoomCoreTextBackend.Shaped(lines: shaped.lines, origins: origins, size: CGSize(width: shaped.width, height: CGFloat(shaped.lines.count) * (shaped.lineHeight + shaped.spacing)),
+                                              lineHeight: shaped.lineHeight, truncated: shaped.truncated)
+        }
         #endif
 
         public init(_ text: String, font: LoomFont, color: LoomColor? = nil, alignment: LoomLabelAlignment? = nil, lineBreak: LoomLabelLineBreak? = nil, kern: CGFloat? = nil) {
@@ -396,10 +456,6 @@ public final class LoomCoreTextBackend {
             host(stacked(width: maxWidth, alignment: .center, mode: .singleLine))
         }
 
-        func shapeLayout(lineLimit: Int, truncation: LoomLineTruncation, width: CGFloat, alignment: LoomTextAlignment) -> LoomCoreTextBackend.Shaped? {
-            stacked(width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, alignsToSystemBaseline: false)
-        }
-
         func stacked(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = LoomCoreTextBackend.truncation(.end), mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> LoomCoreTextBackend.Shaped? {
             LoomCoreTextBackend.stacked(source, width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, alignsToSystemBaseline: alignsToSystemBaseline)
         }
@@ -474,7 +530,7 @@ public final class LoomCoreTextBackend {
             self.truncation = truncation
             self.width = width
             self.alignment = alignment
-            let shaped = label.shapeLayout(lineLimit: lineLimit, truncation: truncation, width: width, alignment: alignment)
+            let shaped = label.stacked(width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, alignsToSystemBaseline: false)
             lines = shaped?.lines ?? []
             origins = shaped?.origins ?? []
             size = shaped?.size ?? .zero
@@ -521,6 +577,19 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
 }
 
 extension LoomCoreTextBackend.Label.Span {
+    func fields(fallback: LoomColor?, usesDefault: Bool) -> [NSAttributedString.Key: Any] {
+        var fields: [NSAttributedString.Key: Any] = [:]
+        fields[.font] = font
+        fields[.init("LoomSpanIdentity")] = identity
+        fields[.underlineStyle] = underline ? 1 : underlineStyle
+        fields[.strikethroughStyle] = strikethrough ? 1 : strikeStyle
+        fields[.baselineOffset] = baseline
+        fields[LoomTypesetter.spacerKey] = spacer.flatMap(LoomTypesetter.field)
+        fields[.kern] = kern.map(Double.init)
+        applyPlatformFields(into: &fields, fallback: fallback, usesDefault: usesDefault)
+        return fields
+    }
+
     public func replacingText(_ text: String, font: LoomFont? = nil) -> Self {
         var result = self
         result.text = text

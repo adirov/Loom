@@ -277,6 +277,8 @@ extension LoomTypesetter {
 
     public static func line(_ text: NSAttributedString) -> CTLine { CTLineCreateWithAttributedString(text) }
 
+    package static func breaker(_ text: NSAttributedString, offset: Double = 0) -> Breaker { Breaker(text, offset: offset) }
+
     private static let spacerLock = NSLock()
     private static var spacers: [LoomTextSpacer] = []
     private static var spacerIndices: [LoomTextSpacer: Int] = [:]
@@ -356,78 +358,30 @@ extension LoomTypesetter {
     }
 
     public static func lineHeight(_ font: LoomFont) -> (height: CGFloat, spacing: CGFloat) {
-        let height = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
-        return (height, floor(height * 0.12))
+        let height = LoomTextBaseline.lineHeight(font)
+        return (height, LoomTextBaseline.spacing(lineHeight: height))
     }
 
     public static func lines(_ text: NSAttributedString, maxWidth: CGFloat, lineLimit: Int?, truncation: CTLineTruncationType,
                              mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false, exact: Bool = false, endsAtHardBreak: Bool = true,
                              token: (TokenSite) -> CTLine) -> Lines? {
-        guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
-              let font = LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) else { return nil }
+        guard text.length > 0, let font = LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) else { return nil }
         let breaker = Breaker(text, offset: 100)
-        let metrics = lineHeight(font)
-        let string = text.string as NSString
-        let length = text.length
-        var lines: [CTLine] = []
-        var truncated = false
-        var width: CGFloat = 0
-        var index = 0
-
-        func fitted(_ rest: CTLine, _ ellipsis: CTLine) -> CTLine? {
-            guard var result = CTLineCreateTruncatedLine(rest, Double(maxWidth), truncation, ellipsis) else { return nil }
-            var limit = maxWidth
-            for _ in 0 ..< 4 {
-                let overflow = CGFloat(CTLineGetTypographicBounds(result, nil, nil, nil)) - maxWidth
-                guard overflow > 0, limit - overflow > 1, let narrower = CTLineCreateTruncatedLine(rest, Double(limit - overflow), truncation, ellipsis) else { break }
-                limit -= overflow
-                result = narrower
-            }
-            return result
-        }
-
-        while index < length {
-            let line: CTLine
-            guard let step = LoomStackedLines.Break.next(breaker, text: string, start: index, width: maxWidth, mode: mode,
-                                                         last: lines.count + 1 == lineLimit, wrapsFirst: wrapsBeforeTruncating) else { break }
-            switch step {
-            case .single:
-                let original = breaker.rest(at: 0, offset: 0)
-                truncated = lineWidth(original) > maxWidth
-                if truncated {
-                    let ellipsis = token(.attributes(at: 0))
-                    line = CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, ellipsis) ?? ellipsis
-                } else {
-                    line = original
-                }
-                index = length
-            case .last:
-                let start = index
+        guard let stacked = LoomStackedLines.stack(
+            breaker, text: text.string as NSString, font: font, maxWidth: maxWidth, lineLimit: lineLimit,
+            mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, exact: exact,
+            singleLine: { breaker.rest(at: 0, offset: 0) },
+            token: { token(.attributes(at: $0)) },
+            cut: { CTLineCreateTruncatedLine($0, Double($1), truncation, $2) },
+            last: { start in
                 func ellipsis() -> CTLine { token(.lastLine(start: start, breaker: breaker)) }
                 if endsAtHardBreak, let cut = paragraphEndLine(text, from: start, maxWidth: maxWidth, truncation: truncation, token: ellipsis) {
-                    line = cut
-                    truncated = true
-                } else {
-                    let result = truncate(breaker.rest(at: start, offset: 0), maxWidth: maxWidth, truncation: truncation, token: ellipsis)
-                    line = result.line
-                    truncated = result.truncated
+                    return (cut, true)
                 }
-                index = length
-            case let .fit(count):
-                let rest = breaker.rest(at: index)
-                guard let result = fitted(rest, token(.attributes(at: index + count - 1))) else { return nil }
-                line = result
-                truncated = true
-                index = length
-            case let .wrap(count):
-                line = breaker.line(at: index, count: count)
-                index += count
+                return truncate(breaker.rest(at: start, offset: 0), maxWidth: maxWidth, truncation: truncation, token: ellipsis)
             }
-            width = max(width, exact ? lineWidth(line) : ceil(lineWidth(line)))
-            lines.append(line)
-        }
-        guard !lines.isEmpty else { return nil }
-        return Lines(lines: lines, width: width, lineHeight: metrics.height, spacing: metrics.spacing, font: font, truncated: truncated)
+        ) else { return nil }
+        return Lines(lines: stacked.lines, width: stacked.width, lineHeight: stacked.lineHeight, spacing: stacked.spacing, font: font, truncated: stacked.truncated)
     }
 }
 
@@ -592,6 +546,10 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
     package func character(at point: CGPoint) -> Int {
         let index = CTLineGetStringIndexForPosition(self, point)
         return index == kCFNotFound ? index : index + textStart
+    }
+
+    package func glyphIndex(at x: CGFloat) -> Int? {
+        runs.lazy.filter { !$0.isToken }.flatMap(\.glyphs).first { x >= $0.x && x < $0.x + $0.advance }?.index
     }
 
     package func pen(flush: CGFloat, width: CGFloat) -> CGFloat {

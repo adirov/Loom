@@ -97,57 +97,57 @@ public struct LoomStackedLines {
         }
     }
 
-    public init?(_ text: LoomClusterText, maxWidth: CGFloat, alignment: LoomTextAlignment = .leading, lineLimit: Int? = nil,
-                 truncation: LoomTextTruncation = .end, mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false) {
-        guard text.length > 0, maxWidth.isFinite, maxWidth > 0, let font = text.firstFont else { return nil }
-        let breaker = text.breaker()
-        let height = LoomTextBaseline.lineHeight(font)
-        let spacing = LoomTextBaseline.spacing(lineHeight: height)
-        var lines: [LoomClusterLine] = []
-        var truncated = false
-        var start = 0
-        func ellipsis(at index: Int) -> LoomClusterLine {
-            var range = NSRange()
-            let style = text.style(at: index, effectiveRange: &range)
-            return text.mark("…", font: mode == .standard ? font : style?.font ?? font, color: style?.color ?? .black)
-        }
-        func styledEllipsis(at index: Int) -> LoomClusterLine {
-            var range = NSRange()
-            guard let style = text.style(at: index, effectiveRange: &range) else {
-                return text.mark("…", font: font, color: .black)
-            }
-            return text.mark("…", style: style)
-        }
-        func fitted(_ rest: LoomClusterLine, _ mark: LoomClusterLine) -> LoomClusterLine {
-            guard rest.metrics.width > maxWidth else { return rest }
-            var limit = maxWidth
-            var result = rest.cut(to: maxWidth, truncation: truncation, mark: mark)
-            for _ in 0 ..< 4 {
-                let overflow = result.metrics.width - maxWidth
-                guard overflow > 0, limit - overflow > 1 else { break }
-                limit -= overflow
-                result = rest.cut(to: limit, truncation: truncation, mark: mark)
-            }
-            return result
-        }
-        let string = text.string as NSString
-        while start < text.length {
-            guard let step = Break.next(breaker, text: string, start: start, width: maxWidth, mode: mode,
+    package struct Stacked<Line> {
+        package let lines: [Line]
+        package let width: CGFloat
+        package let lineHeight: CGFloat
+        package let spacing: CGFloat
+        package let truncated: Bool
+    }
+
+    package static func lift(for font: LoomFont, mode: LoomTextLineMode, alignsToSystemBaseline: Bool, height: CGFloat, spacing: CGFloat) -> CGFloat {
+        mode != .compact && alignsToSystemBaseline ? LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing) : 0
+    }
+
+    package static func stack<Breaker: LoomFlowBreaking>(
+        _ breaker: Breaker, text: NSString, font: LoomFont, maxWidth: CGFloat, lineLimit: Int?,
+        mode: LoomTextLineMode, wrapsBeforeTruncating: Bool, exact: Bool = false,
+        singleLine: () -> Breaker.Line,
+        token: (_ at: Int) -> Breaker.Line,
+        cut: (_ line: Breaker.Line, _ width: CGFloat, _ mark: Breaker.Line) -> Breaker.Line?,
+        last: (_ start: Int) -> (line: Breaker.Line, truncated: Bool)
+    ) -> Stacked<Breaker.Line>? where Breaker.Line: LoomLineGeometry {
+        guard breaker.length > 0, maxWidth.isFinite, maxWidth > 0 else { return nil }
+        let height = LoomTextBaseline.lineHeight(font), spacing = LoomTextBaseline.spacing(lineHeight: height)
+        var lines: [Breaker.Line] = [], truncated = false, start = 0
+        while start < breaker.length {
+            guard let step = Break.next(breaker, text: text, start: start, width: maxWidth, mode: mode,
                                         last: lines.count + 1 == lineLimit, wrapsFirst: wrapsBeforeTruncating) else { break }
             switch step {
             case .single:
-                let line = breaker.rest(at: 0)
-                truncated = line.metrics.inkWidth > maxWidth
-                lines.append(truncated ? line.cut(to: maxWidth, truncation: truncation, mark: ellipsis(at: 0)) : line)
-            case .last:
-                let count = LoomTypesetter.lineBreakLength(breaker.suggestedCount(at: start, width: maxWidth), in: string, at: start)
-                let last = breaker.lastLine(at: start, count: count, width: maxWidth, truncation: truncation) {
-                    ellipsis(at: min(text.length - 1, breaker.clusterEnd(at: start, width: maxWidth)))
+                let line = singleLine()
+                truncated = line.flowWidth > maxWidth
+                if truncated {
+                    let mark = token(0)
+                    lines.append(cut(line, maxWidth, mark) ?? mark)
+                } else {
+                    lines.append(line)
                 }
-                lines.append(last.line)
-                truncated = last.line !== last.source
+            case .last:
+                let result = last(start)
+                lines.append(result.line)
+                truncated = result.truncated
             case let .fit(count):
-                lines.append(fitted(breaker.rest(at: start), styledEllipsis(at: start + count - 1)))
+                let rest = breaker.rest(at: start), mark = token(start + count - 1)
+                guard var result = rest.metrics.width > maxWidth ? cut(rest, maxWidth, mark) : rest else { return nil }
+                var limit = maxWidth
+                for _ in 0 ..< 4 {
+                    let overflow = result.metrics.width - maxWidth
+                    guard overflow > 0, limit - overflow > 1, let narrower = cut(rest, limit - overflow, mark) else { break }
+                    limit -= overflow
+                    result = narrower
+                }
+                lines.append(result)
                 truncated = true
             case let .wrap(count):
                 lines.append(breaker.line(at: start, count: count))
@@ -156,18 +156,48 @@ public struct LoomStackedLines {
             }
             break
         }
-        var width = lines.reduce(0) { max($0, ceil($1.metrics.inkWidth)) }
+        guard !lines.isEmpty else { return nil }
+        let width = lines.reduce(0) { max($0, exact ? $1.flowWidth : ceil($1.flowWidth)) }
+        return Stacked(lines: lines, width: width, lineHeight: height, spacing: spacing, truncated: truncated)
+    }
+
+    public init?(_ text: LoomClusterText, maxWidth: CGFloat, alignment: LoomTextAlignment = .leading, lineLimit: Int? = nil,
+                 truncation: LoomTextTruncation = .end, mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false,
+                 alignsToSystemBaseline: Bool = true) {
+        guard let font = text.firstFont else { return nil }
+        let breaker = text.breaker(), string = text.string as NSString
+        func ellipsis(at index: Int, styled: Bool) -> LoomClusterLine {
+            var range = NSRange()
+            let style = text.style(at: index, effectiveRange: &range)
+            if styled, let style { return text.mark("…", style: style) }
+            return text.mark("…", font: mode == .standard ? font : style?.font ?? font, color: style?.color ?? .black)
+        }
+        guard let stacked = Self.stack(
+            breaker, text: string, font: font, maxWidth: maxWidth, lineLimit: lineLimit, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating,
+            singleLine: { breaker.rest(at: 0) },
+            token: { ellipsis(at: $0, styled: true) },
+            cut: { $0.cut(to: $1, truncation: truncation, mark: $2) },
+            last: { start in
+                let count = LoomTypesetter.lineBreakLength(breaker.suggestedCount(at: start, width: maxWidth), in: string, at: start)
+                let last = breaker.lastLine(at: start, count: count, width: maxWidth, truncation: truncation) {
+                    ellipsis(at: min(text.length - 1, breaker.clusterEnd(at: start, width: maxWidth)), styled: false)
+                }
+                return (last.line, last.line !== last.source)
+            }
+        ) else { return nil }
+        var width = stacked.width
         if mode != .singleLine, width > 0 {
-            width = breaker.size(width, width: maxWidth, keeping: lines.filter { $0.cut == nil }.map { line in
+            width = breaker.size(width, width: maxWidth, keeping: stacked.lines.filter { $0.cut == nil }.map { line in
                 (line.characterRange, 0, breaker.widths(keeping: [line.characterRange], at: maxWidth).map { min(maxWidth, ceil($0.lowerBound)) })
             })
         }
-        self.lines = lines
-        self.truncated = truncated
-        lineHeight = height
-        size = CGSize(width: width, height: CGFloat(lines.count) * (height + spacing))
-        origins = Self.origins(lines, width: width, height: height, spacing: spacing, alignment: alignment, mode: mode,
-                               lineLimit: lineLimit, wrapsBeforeTruncating: wrapsBeforeTruncating, lift: 0)
+        lines = stacked.lines
+        truncated = stacked.truncated
+        lineHeight = stacked.lineHeight
+        size = CGSize(width: width, height: CGFloat(stacked.lines.count) * (stacked.lineHeight + stacked.spacing))
+        let lift = Self.lift(for: font, mode: mode, alignsToSystemBaseline: alignsToSystemBaseline, height: stacked.lineHeight, spacing: stacked.spacing)
+        origins = Self.origins(stacked.lines, width: width, height: stacked.lineHeight, spacing: stacked.spacing, alignment: alignment, mode: mode,
+                               lineLimit: lineLimit, wrapsBeforeTruncating: wrapsBeforeTruncating, lift: lift)
     }
 
     package static func origins<Line: LoomLineGeometry>(_ lines: [Line], width: CGFloat, height: CGFloat, spacing: CGFloat,

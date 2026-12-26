@@ -13,43 +13,21 @@ extension LoomCoreTextBackend {
         }
         return result
     }
-
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> Shaped? {
-        let bounded = min(width, 1_000_000)
-        guard let shaped = LoomTypesetter.lines(text, maxWidth: bounded, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, token: { site in
-            let index: Int
-            switch site {
-            case let .attributes(at): index = at
-            case let .lastLine(start, breaker): index = min(text.length - 1, breaker.clusterEnd(at: start, width: bounded))
-            }
-            let fields = text.attributes(at: index, effectiveRange: nil).merging([truncationTokenKey: true]) { $1 }
-            return LoomTypesetter.line(NSAttributedString(string: "…", attributes: fields))
-        }) else { return nil }
-        let advance = shaped.lineHeight + shaped.spacing
-        let origins = LoomStackedLines.origins(shaped.lines, width: shaped.width, height: shaped.lineHeight, spacing: shaped.spacing, alignment: alignment, mode: mode,
-                                               lineLimit: lineLimit, wrapsBeforeTruncating: wrapsBeforeTruncating, lift: 0)
-        return Shaped(lines: shaped.lines, origins: origins, size: CGSize(width: shaped.width, height: CGFloat(shaped.lines.count) * advance),
-                      lineHeight: shaped.lineHeight, truncated: shaped.truncated)
-    }
 }
 #else
 extension LoomCoreTextBackend {
     static func shaped(_ input: NSAttributedString) -> NSAttributedString { input }
 
     static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> Shaped? {
-        stacked(LoomSpanStorage(text), width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating)
-    }
-
-    static func stacked(_ text: LoomSpanStorage, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> Shaped? {
-        LoomStackedLines(LoomTypesetter.clusters(text), maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating).map {
-            Shaped(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, truncated: $0.truncated)
-        }
+        stacked(LoomSpanStorage(text), width: width, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, alignsToSystemBaseline: alignsToSystemBaseline)
     }
 }
 
 extension LoomTypesetter {
     static func line(_ text: NSAttributedString) -> LoomShapedLine { line(LoomSpanStorage(text)) }
     static func line(_ text: LoomSpanStorage) -> LoomShapedLine { clusters(text).breaker().rest(at: 0) }
+    static func breaker(_ text: LoomSpanStorage) -> Breaker { clusters(text).breaker() }
+    static func breaker(_ text: NSAttributedString, offset: Double = 0) -> Breaker { clusters(text).breaker() }
 
     static func clusters(_ text: NSAttributedString) -> LoomClusterText { clusters(LoomSpanStorage(text)) }
 
@@ -92,13 +70,7 @@ extension LoomCoreTextBackend {
         mutating func apply(_ key: TextKey, font: LoomFont) {
             guard key.kern != 0 || key.strike || key.underline else { return }
             plain = false
-            if key.kern != 0 { fields[.kern] = Double(key.kern) }
-            if key.strike, key.legacyStrike {
-                fields[LoomCoreTextBackend.legacyStrikeKey] = LoomLegacyStrike.cap(font)
-            } else if key.strike {
-                fields[.strikethroughStyle] = 1
-            }
-            if key.underline { fields[LoomCoreTextBackend.underlineKey] = true }
+            LoomCoreTextBackend.applyDecorations(key, font: font) { fields[$0] = $1 }
         }
 
         mutating func setInk(_ index: Int?, color: LoomColor?) {
@@ -108,11 +80,7 @@ extension LoomCoreTextBackend {
         }
 
         func label(_ text: String) -> Label {
-            #if canImport(CoreText)
-            Label(storage: NSAttributedString(string: text, attributes: fields))
-            #else
-            Label(input: LoomSpanStorage(string: text, attributes: fields))
-            #endif
+            Label(source: LoomSpanStorage(string: text, attributes: fields))
         }
 
         func text(_ string: String) -> NSMutableAttributedString { NSMutableAttributedString(string: string, attributes: fields) }
@@ -126,11 +94,7 @@ extension LoomCoreTextBackend {
         var truncationToken: LoomShapedLine {
             var token = fields
             token[LoomCoreTextBackend.truncationTokenKey] = true
-            #if canImport(CoreText)
-            return LoomTypesetter.line(NSAttributedString(string: "…", attributes: token))
-            #else
             return LoomTypesetter.line(LoomSpanStorage(string: "…", attributes: token))
-            #endif
         }
     }
 
@@ -168,7 +132,7 @@ extension LoomCoreTextBackend.Label {
     func collectInks(_ used: inout Set<Int>, limit: Int) {
         var range = NSRange()
         while NSMaxRange(range) < length {
-            if let index = storage.attribute(LoomCoreTextBackend.inkKey, at: NSMaxRange(range), effectiveRange: &range) as? Int, index < limit { used.insert(index) }
+            if let index = source.attribute(LoomCoreTextBackend.inkKey, at: NSMaxRange(range), effectiveRange: &range) as? Int, index < limit { used.insert(index) }
         }
     }
 
@@ -186,22 +150,5 @@ extension LoomCoreTextBackend.Label {
         }
         return (marks(.strikethroughStyle), marks(.underlineStyle))
     }
-}
-
-extension LoomCoreTextBackend.Label {
-    #if canImport(CoreText)
-    var paragraphText: Self { self }
-    #else
-    var paragraphText: LoomClusterText { LoomTypesetter.clusters(source) }
-    #endif
-}
-
-extension LoomTypesetter {
-    #if canImport(CoreText)
-    static func breaker(_ text: NSAttributedString, offset: Double = 0) -> Breaker { Breaker(text, offset: offset) }
-    #else
-    static func breaker(_ text: LoomSpanStorage) -> Breaker { clusters(text).breaker() }
-    static func breaker(_ text: NSAttributedString, offset: Double = 0) -> Breaker { clusters(text).breaker() }
-    #endif
 }
 #endif

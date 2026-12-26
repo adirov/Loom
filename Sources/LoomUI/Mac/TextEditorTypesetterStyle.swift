@@ -45,6 +45,5 @@ extension TextEditorParagraphStyle {
 }
 
 extension LoomTypesetter {
-    static func breaker(_ text: NSAttributedString, offset: Double = 0) -> Breaker { Breaker(text, offset: offset) }
     static func color(_ value: Any?) -> LoomColor? { (value as? NSColor)?.cgColor }
 }

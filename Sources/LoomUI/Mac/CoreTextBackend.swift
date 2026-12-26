@@ -26,50 +26,7 @@ extension LoomCoreTextBackend {
         NSAttributedString(attributedString: input)
     }
 
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> Shaped? {
-        shape(text, maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode, alignsToSystemBaseline: alignsToSystemBaseline, wrapsBeforeTruncating: wrapsBeforeTruncating)
-    }
-
-    static func shapeRequest(_ key: LayoutKey, attributed: LoomSpanShaper.Attributed, theme: LoomTheme) -> (shaped: Shaped, boxes: [TextQuote], hasParagraphEmojis: Bool)? {
-        let request = key.request
-        if request.text.rich.quotes.isEmpty {
-            guard let result = Self.shape(attributed.text, maxWidth: request.maxWidth, alignment: request.alignment,
-                                          lineLimit: request.lineLimit == 0 ? nil : request.lineLimit,
-                                          truncation: Self.truncation(request.truncation), mode: request.lineMode, alignsToSystemBaseline: request.alignsToSystemBaseline,
-                                          wrapsBeforeTruncating: request.wrapsBeforeTruncating,
-                                          embedded: key.nativeFaces == nil ? [] : attributed.emojis.map(\.range), pixelScale: request.pixelScale) else { return nil }
-            return (result, [], result.paragraph != nil && key.nativeFaces != nil)
-        }
-        return shapeQuotes(key, label: Label(storage: attributed.text), theme: theme)
-    }
-
-    static func shape(_ text: NSAttributedString, maxWidth: CGFloat, alignment: LoomTextAlignment, lineLimit: Int?, truncation: CTLineTruncationType, mode: LoomTextLineMode = .standard,
-                      alignsToSystemBaseline: Bool = true, wrapsBeforeTruncating: Bool = false, embedded: [NSRange] = [], pixelScale: CGFloat? = nil) -> Shaped? {
-        guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
-              let font = LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) else { return nil }
-
-        if mode == .textView {
-            return shapeTextView(Label(storage: text), width: maxWidth, lineLimit: lineLimit, alignment: alignment,
-                                 truncation: truncation, embedded: embedded, pixelScale: pixelScale)
-        }
-        guard let shaped = LoomTypesetter.lines(text, maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, token: { site in
-            switch site {
-            case let .attributes(at):
-                return CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: text.attributes(at: at, effectiveRange: nil)))
-            case let .lastLine(start, breaker):
-                let colorIndex = min(text.length - 1, breaker.clusterEnd(at: start, width: maxWidth))
-                let color = text.attribute(.foregroundColor, at: colorIndex, effectiveRange: nil) ?? NSColor.black
-                return CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: [.font: font, .foregroundColor: color, LoomCoreTextBackend.truncationTokenKey: true]))
-            }
-        }) else { return nil }
-        let lines = shaped.lines, lineHeight = shaped.lineHeight, spacing = shaped.spacing, width = shaped.width, truncated = shaped.truncated
-        let lift = mode != .compact && alignsToSystemBaseline ? LoomTextBaseline.lift(font, lineHeight: lineHeight, spacing: spacing) : 0
-        let origins = LoomStackedLines.origins(lines, width: width, height: lineHeight, spacing: spacing, alignment: alignment, mode: mode,
-                                               lineLimit: lineLimit, wrapsBeforeTruncating: wrapsBeforeTruncating, lift: lift)
-        let size = CGSize(width: width, height: CGFloat(lines.count) * (lineHeight + spacing))
-        return Shaped(lines: lines, origins: origins, size: size, lineHeight: lineHeight, truncated: truncated)
-    }
-
+    static func label(from source: NSAttributedString) -> Label { Label(storage: source) }
 }
 
 extension TextSystem {
@@ -94,7 +51,11 @@ extension TextSystem {
     }
 
     public static func shapeAttributedText(_ text: NSAttributedString, maxWidth: CGFloat, alignment: AttributedTextAlignment, lineLimit: Int? = nil, truncation: CTLineTruncationType = .end, mode: LoomTextLineMode = .standard, vouchedKeys: Set<String> = []) -> LoomHostTextLayout? {
-        guard let shaped = LoomCoreTextBackend.shape(text, maxWidth: maxWidth, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode) else { return nil }
+        let shaped = mode == .textView
+            ? (text.length > 0 && maxWidth.isFinite && maxWidth > 0 && LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) != nil
+                ? LoomCoreTextBackend.shapeTextView(LoomCoreTextBackend.Label(storage: text), width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation) : nil)
+            : LoomCoreTextBackend.stacked(text, width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode)
+        guard let shaped else { return nil }
         return LoomHostTextLayout(lines: shaped.lines, origins: shaped.origins, size: shaped.size, lineHeight: shaped.lineHeight,
                                   string: text, paletteIdentity: 0, supported: true, vouchedKeys: vouchedKeys)
     }
@@ -295,30 +256,21 @@ extension LoomCoreTextBackend.Label {
 }
 
 extension LoomCoreTextBackend.Label.Span {
-    func fields(fallback: LoomColor?, usesDefault: Bool) -> [NSAttributedString.Key: Any] {
-        var fields: [NSAttributedString.Key: Any] = [:]
-        fields[.font] = font
+    func applyPlatformFields(into fields: inout [NSAttributedString.Key: Any], fallback: LoomColor?, usesDefault: Bool) {
         if inkFromContext {
             fields[.init(kCTForegroundColorFromContextAttributeName as String)] = true
         } else {
             fields[.foregroundColor] = color?.native ?? fallback?.native ?? (usesDefault ? NSColor.labelColor : nil)
         }
-        fields[.init("LoomSpanIdentity")] = identity
         if alignment != nil || lineBreak != nil {
             let paragraph = NSMutableParagraphStyle()
             if let alignment { paragraph.alignment = alignment }
             if let lineBreak { paragraph.lineBreakMode = lineBreak }
             fields[.paragraphStyle] = paragraph
         }
-        fields[.underlineStyle] = underline ? NSUnderlineStyle.single.rawValue : underlineStyle
-        fields[.strikethroughStyle] = strikethrough ? NSUnderlineStyle.single.rawValue : strikeStyle
         fields[.backgroundColor] = background?.native
-        fields[.baselineOffset] = baseline
         fields[.link] = linkValue ?? link
         fields[.attachment] = attachment
-        fields[LoomTypesetter.spacerKey] = spacer.flatMap(LoomTypesetter.field)
-        fields[.kern] = kern
-        return fields
     }
 }
 
@@ -391,13 +343,7 @@ extension LoomCoreTextBackend {
         mutating func apply(_ key: TextKey, font: LoomFont) {
             guard key.kern != 0 || key.strike || key.underline else { return }
             let next = NSMutableDictionary(dictionary: fields)
-            if key.kern != 0 { next[NSAttributedString.Key.kern] = key.kern }
-            if key.strike, key.legacyStrike {
-                next[LoomCoreTextBackend.legacyStrikeKey] = LoomLegacyStrike.cap(font)
-            } else if key.strike {
-                next[NSAttributedString.Key.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            }
-            if key.underline { next[LoomCoreTextBackend.underlineKey] = true }
+            LoomCoreTextBackend.applyDecorations(key, font: font) { next[$0] = $1 }
             fields = next
         }
 
@@ -450,8 +396,6 @@ extension LoomCoreTextBackend.Label {
 }
 
 extension LoomCoreTextBackend.Label {
-    var paragraphText: Self { self }
-
     var decorationFlags: (strikethrough: Bool, underline: Bool) {
         let strikethroughKey = NSAttributedString.Key.strikethroughStyle.rawValue as NSString
         let underlineKey = NSAttributedString.Key.underlineStyle.rawValue as NSString

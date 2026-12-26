@@ -180,6 +180,26 @@ final class PortableTextTests: XCTestCase {
         XCTAssertEqual(shaper.readingParts(of: string).filter { $0.level == 1 }.map(\.end), [15, 16, 17, 18])
     }
 
+    func testSingleLinePreservesTokenStyleBaselineLiftAndGlyphHit() throws {
+        let blue = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+        let styled = LoomClusterText([.init("abcdef", style: LoomClusterStyle(font: font, color: blue, kern: 2, strikethrough: true, underline: true))], shaper: PlainShaper())
+        let cut = try XCTUnwrap(LoomStackedLines(styled, maxWidth: 40, mode: .singleLine))
+        let token = try XCTUnwrap(cut.lines[0].glyphs.first(where: \.isToken))
+        XCTAssertTrue(cut.truncated && token.style.underline && token.style.strikethrough)
+        XCTAssertEqual(token.style.color, blue)
+        XCTAssertEqual(token.style.kern, 2)
+        XCTAssertEqual(cut.lines[0].glyphIndex(at: 5), 0)
+        XCTAssertNil(cut.lines[0].glyphIndex(at: cut.size.width + 5))
+        if let serif = LoomFont.named("Georgia", size: 14) {
+            let line = LoomClusterText([.init("Today", style: LoomClusterStyle(font: serif))], shaper: PlainShaper())
+            let aligned = try XCTUnwrap(LoomStackedLines(line, maxWidth: 200)), unaligned = try XCTUnwrap(LoomStackedLines(line, maxWidth: 200, alignsToSystemBaseline: false))
+            let compact = try XCTUnwrap(LoomStackedLines(line, maxWidth: 200, mode: .compact))
+            let lift = LoomTextBaseline.lift(serif, lineHeight: aligned.lineHeight, spacing: LoomTextBaseline.spacing(lineHeight: aligned.lineHeight))
+            XCTAssertEqual(aligned.origins[0].y - unaligned.origins[0].y, lift, accuracy: 0.01)
+            XCTAssertEqual(compact.origins[0].y, unaligned.origins[0].y, accuracy: 0.01)
+        }
+    }
+
     #if !canImport(CoreGraphics)
     private func ink(_ source: String, theme: LoomTheme = .light, labels: [String: LoomCoreTextBackend.Label] = [:]) throws -> LoomContextInk {
         let ink = LoomContextInk(document: try LoomCompiler.compile(source))

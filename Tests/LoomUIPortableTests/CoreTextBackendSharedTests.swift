@@ -237,4 +237,27 @@ final class CoreTextBackendSharedTests: XCTestCase {
         XCTAssertEqual(LoomSelectionShape.svgPoint(CGPoint(x: 3.25, y: 7.5), offset: CGPoint(x: 1, y: 2.5)), "4.25 10")
         XCTAssertEqual(LoomSelectionShape.svgCommand("C", [CGPoint(x: 1, y: 2), CGPoint(x: 3.5, y: 4)], offset: .zero), "C1 2 3.50 4")
     }
+
+    func testSharedRequestBaselineTextViewEmojiAndSingleLineToken() throws {
+        let backend = LoomCoreTextBackend()
+        if let serif = LoomFont.named("Georgia", size: 14) {
+            var request = LoomTextRequest("Today", font: FontSpec(size: 14), maxWidth: 200, lineLimit: 1, alignment: .leading)
+            let aligned = try XCTUnwrap(backend.coreLayout(request, theme: .light, nativeFont: serif))
+            request.alignsToSystemBaseline = false
+            let unaligned = try XCTUnwrap(backend.coreLayout(request, theme: .light, nativeFont: serif))
+            let lift = LoomTextBaseline.lift(serif, lineHeight: aligned.lineHeight, spacing: LoomTextBaseline.spacing(lineHeight: aligned.lineHeight))
+            XCTAssertEqual((aligned.host.origins.first?.y ?? 0) - (unaligned.host.origins.first?.y ?? 0), lift, accuracy: 0.01)
+        }
+        var emoji = LoomRun(location: 3, length: 2)
+        emoji.emoji = "7"
+        var textView = LoomTextRequest(LoomRichText(string: "hi 🙂 end", runs: [emoji]), font: FontSpec(size: 13), maxWidth: 200)
+        textView.lineMode = .textView
+        let shaped = try XCTUnwrap(backend.coreLayout(textView, theme: .light))
+        XCTAssertTrue(try XCTUnwrap(shaped.paragraph).embeddedItems.isEmpty)
+        XCTAssertEqual(shaped.host.emojis.map(\.id), ["7"])
+        var single = LoomTextRequest("one two three four five", font: FontSpec(size: 13), maxWidth: 40, lineLimit: 1)
+        single.lineMode = .singleLine
+        let cut = try XCTUnwrap(backend.coreLayout(single, theme: .light))
+        XCTAssertTrue(cut.truncated && cut.host.lines[0].directionRuns.contains(where: \.isToken))
+    }
 }

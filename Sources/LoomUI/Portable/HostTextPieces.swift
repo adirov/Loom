@@ -93,14 +93,6 @@ public extension LoomHostTextLayout {
         }
     }
 
-    func character(at point: CGPoint) -> (nearest: Int, under: Int, isInside: Bool) {
-        guard let index = lines.indices.first(where: { point.y <= origins[$0].y + lines[$0].metrics.descent }) ?? lines.indices.last else { return (0, 0, false) }
-        let line = lines[index], origin = origins[index], x = point.x - origin.x, metrics = line.metrics
-        let nearest = line.character(at: CGPoint(x: x, y: 0))
-        let glyph = line.glyphRuns.lazy.filter { !$0.isToken }.flatMap(\.glyphs).first { x >= $0.x && x < $0.x + $0.advance }
-        return (max(0, nearest), glyph?.index ?? max(0, nearest), glyph != nil && point.y >= origin.y - metrics.ascent && point.y <= origin.y + metrics.descent)
-    }
-
     var textStyles: [LoomSurfaceTextStyle] {
         lines.flatMap(\.glyphRuns).filter { !$0.isToken }.compactMap { run in
             Self.style(run.attributes, font: run.font).map { LoomSurfaceTextStyle(run.characterRange, font: $0.font, underline: $0.underline, strikethrough: $0.strikethrough) }
@@ -148,14 +140,6 @@ public extension LoomHostTextLayout {
         lines.flatMap(\.glyphs).filter { !$0.isToken }.map { LoomSurfaceTextStyle($0.range, font: $0.style.font, underline: $0.style.underline, strikethrough: $0.style.strikethrough) }
             + links.map { LoomSurfaceTextStyle($0.range, link: $0.target) }
     }
-
-    func character(at point: CGPoint) -> (nearest: Int, under: Int, isInside: Bool) {
-        guard let index = lines.indices.first(where: { point.y <= origins[$0].y + lines[$0].metrics.descent }) ?? lines.indices.last else { return (0, 0, false) }
-        let line = lines[index], origin = origins[index], x = point.x - origin.x
-        let nearest = line.character(at: CGPoint(x: x, y: 0))
-        let glyph = line.glyphs.first { !$0.isToken && x >= $0.x && x < $0.x + $0.advance }
-        return (nearest, glyph?.range.location ?? nearest, glyph != nil && point.y >= origin.y - line.metrics.ascent && point.y <= origin.y + line.metrics.descent)
-    }
 }
 
 private extension LoomClusterStyle {
@@ -166,6 +150,14 @@ private extension LoomClusterStyle {
 #endif
 
 public extension LoomHostTextLayout {
+    func character(at point: CGPoint) -> (nearest: Int, under: Int, isInside: Bool) {
+        guard let index = lines.indices.first(where: { point.y <= origins[$0].y + lines[$0].metrics.descent }) ?? lines.indices.last else { return (0, 0, false) }
+        let line = lines[index], origin = origins[index], x = point.x - origin.x, metrics = line.metrics
+        let nearest = max(0, line.character(at: CGPoint(x: x, y: 0)))
+        let under = line.glyphIndex(at: x)
+        return (nearest, under ?? nearest, under != nil && point.y >= origin.y - metrics.ascent && point.y <= origin.y + metrics.descent)
+    }
+
     func frames(of range: NSRange) -> [CGRect] {
         zip(lines, origins).compactMap { line, origin in
             guard NSIntersectionRange(line.characterRange, range).length > 0, let extent = line.glyphExtent(of: range) else { return nil }

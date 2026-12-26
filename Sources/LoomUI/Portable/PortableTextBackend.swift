@@ -38,20 +38,7 @@ extension LoomCoreTextBackend {
         Label(text, font: font ?? .systemFont(ofSize: 12), color: fromContext ? nil : ink, kern: kern).line
     }
 
-    static func shapeRequest(_ key: LayoutKey, attributed: LoomSpanShaper.Attributed, theme: LoomTheme) -> (shaped: Shaped, boxes: [TextQuote], hasParagraphEmojis: Bool)? {
-        let request = key.request, label = Label(input: attributed.source), lineLimit = request.lineLimit == 0 ? nil : request.lineLimit
-        if !request.text.rich.quotes.isEmpty { return shapeQuotes(key, label: label, theme: theme) }
-        if request.lineMode == .textView {
-            guard let shaped = shapeTextView(label, width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment,
-                                             truncation: Self.truncation(request.truncation),
-                                             embedded: attributed.emojis.map(\.range), pixelScale: request.pixelScale) else { return nil }
-            return (shaped, [], true)
-        }
-        guard let stacked = label.stacked(width: request.maxWidth, lineLimit: lineLimit, alignment: request.alignment,
-                                          truncation: Self.truncation(request.truncation), mode: request.lineMode,
-                                          wrapsBeforeTruncating: request.wrapsBeforeTruncating) else { return nil }
-        return (stacked, [], false)
-    }
+    static func label(from source: LoomSpanStorage) -> Label { Label(input: source) }
 }
 
 extension LoomCoreTextBackend.Label {
@@ -60,20 +47,11 @@ extension LoomCoreTextBackend.Label {
 }
 
 extension LoomCoreTextBackend.Label.Span {
-    func fields(fallback: LoomColor?, usesDefault: Bool) -> [NSAttributedString.Key: Any] {
-        var fields: [NSAttributedString.Key: Any] = [:]
-        fields[.font] = font
+    func applyPlatformFields(into fields: inout [NSAttributedString.Key: Any], fallback: LoomColor?, usesDefault: Bool) {
         fields[LoomCoreTextBackend.colorKey] = inkFromContext ? nil : color ?? fallback ?? (usesDefault ? .black : nil)
-        fields[.init("LoomSpanIdentity")] = identity
         fields[LoomCoreTextBackend.alignmentKey] = alignment?.rawValue
-        fields[.underlineStyle] = underline ? 1 : underlineStyle
-        fields[.strikethroughStyle] = strikethrough ? 1 : strikeStyle
         fields[.backgroundColor] = background
-        fields[.baselineOffset] = baseline
         fields[.link] = (linkValue ?? link).map(LoomAttributeValue.stored)
-        fields[LoomTypesetter.spacerKey] = spacer.flatMap(LoomTypesetter.field)
-        fields[.kern] = kern.map(Double.init)
-        return fields
     }
 }
 #endif

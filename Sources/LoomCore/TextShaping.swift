@@ -61,6 +61,7 @@ package protocol LoomLineGeometry: AnyObject {
     var contextColorStart: Int? { get }
     func caret(at index: Int) -> LoomLineCaret
     func character(at point: CGPoint) -> Int
+    func glyphIndex(at x: CGFloat) -> Int?
     func pen(flush: CGFloat, width: CGFloat) -> CGFloat
     func glyphExtent(of range: NSRange) -> LoomLineExtent?
     func glyphExtents(of ranges: [NSRange]) -> [LoomLineExtent?]
