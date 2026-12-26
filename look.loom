@@ -1,0 +1,13 @@
+state turn = 0.0
+state tilt = 0.0
+state taps = 0
+state held = false
+
+VStack(spacing: 12) {
+    ZStack {
+        Rect(fill: "#203040", radius: 0).fillWidth().fillHeight()
+        Text("turn {turn} tilt {tilt} taps {taps} locked {held}").size(28).color("#FFFFFF")
+    }.fillWidth().fillHeight()
+     .onLook { turn = turn + dx  tilt = tilt + dy  held = locked }
+     .onTap { taps = taps + 1 }
+}.fillWidth().fillHeight()
