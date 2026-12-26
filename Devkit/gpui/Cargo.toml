@@ -12,8 +12,8 @@ capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-
 
 [dependencies]
 futures = { version = "0.3", optional = true }
-gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "f517aadbdbef4d4682ed31220c9ced6a51f5f769", default-features = false }
-gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "f517aadbdbef4d4682ed31220c9ced6a51f5f769", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
+gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "559260d39ea0fef0a646caf9fd8c73be3f12078f", default-features = false }
+gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "559260d39ea0fef0a646caf9fd8c73be3f12078f", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
 icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
 image = { version = "0.25", default-features = false, features = ["ico", "png"], optional = true }
@@ -58,14 +58,14 @@ loom_win32_shell = { path = "windows_shell" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 anyhow = "1"
-gpui_renderer_metal = { git = "https://github.com/TelegramMessenger/gpui", rev = "f517aadbdbef4d4682ed31220c9ced6a51f5f769", features = ["headless-renderer"] }
+gpui_renderer_metal = { git = "https://github.com/TelegramMessenger/gpui", rev = "559260d39ea0fef0a646caf9fd8c73be3f12078f", features = ["headless-renderer"] }
 objc2 = "0.6"
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLCommandBuffer", "MTLResource", "MTLTexture"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CAMetalLayer"] }
 tiny-skia-path = "0.12"
 
 [dev-dependencies]
-gpui_renderer_cpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "f517aadbdbef4d4682ed31220c9ced6a51f5f769", features = ["headless-renderer"] }
+gpui_renderer_cpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "559260d39ea0fef0a646caf9fd8c73be3f12078f", features = ["headless-renderer"] }
 naga = { version = "31.0.1", features = ["wgsl-in"] }
 
 [lib]
