@@ -1090,8 +1090,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }, under passed: [Screen] = []) -> Screen? {
         guard !nested.isEmpty, painter.bar.target(at: p, in: self) == nil else { return nil }
-        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)]?.screen ?? lifted[Painter.source($0.element)] }
+        return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { screen(of: $0.element) }
     }
+
+    private func screen(of e: Element) -> Screen? { nested[Painter.source(e)] ?? raised[Painter.source(e)]?.screen ?? lifted[Painter.source(e)] }
 
     public func isBackground(at p: CGPoint) -> Bool {
         if let child = child(p) { return child.isBackground(at: child.local(p)) }
@@ -1111,11 +1113,17 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func screen(in e: Element, takes p: CGPoint, under passed: [Screen] = []) -> Bool {
         guard e.kind == .media else { return false }
         let source = Painter.source(e), layer = raised[source]
-        if layer?.presented == nil, let child = layer?.screen ?? lifted[source] ?? nested[source], child.isReached?(child.local(p)) == false { return false }
-        if let layer { return !passed.contains { $0 === layer.screen } && (layer.presented.map { $0.isForeground && $0.takes(p) } ?? layer.screen.takesRaised(layer.screen.local(p), in: layer.plane)) }
-        if let child = lifted[source] { return !passed.contains { $0 === child } && child.takesOverSunk(child.local(p)) }
-        guard let child = nested[source], !child.ignoresPointer, !passed.contains(where: { $0 === child }) else { return false }
-        return !child.passesThroughNonInteractive || child.hit(child.local(p), Self.interactive) != nil || child.child(child.local(p)) != nil
+        guard let child = layer?.screen ?? lifted[source] ?? nested[source], !passed.contains(where: { $0 === child }) else { return false }
+        if let presented = layer?.presented { return presented.isForeground && presented.takes(p) }
+        let local = child.local(p), takes: Bool
+        if let layer {
+            takes = child.takesRaised(local, in: layer.plane)
+        } else if lifted[source] != nil {
+            takes = child.takesOverSunk(local)
+        } else {
+            takes = !child.ignoresPointer && (!child.passesThroughNonInteractive || child.hit(local, Self.interactive) != nil || child.child(local) != nil)
+        }
+        return takes && child.isReached?(local) != false
     }
 
     public func local(_ p: CGPoint) -> CGPoint {
@@ -2412,15 +2420,21 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard e.kind == .tokenField, !inputIsCovered, !e.style.disabled, !isBusy(e), e.maxScrollOffset > 0, dy != 0, abs(dy) >= abs(dx) else { return nil }
             return swallower == nil || Self.chain(e).contains { $0 === swallower } ? e : nil
         }
-        let under = child(p)
+        var above: Element?
+        let under = child(p) { e in
+            if above == nil, e.scrollsContent || e === handler?.element { above = e }
+            return Self.interactive(e) || Self.draggable(e)
+        }
+        let taker = above.map { screen(of: $0) } ?? under, changes = [runtime.changeCount, under?.runtime.changeCount]
         let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
         latchWheel(over: under, at: p)
         if let child = under {
             enterChild(child, at: p)
             if pressedChild == nil { hoverAround(p) }
         }
+        let isSettled = !pointerChanged && changes == [runtime.changeCount, under?.runtime.changeCount]
         let isPassed = wheelPath.owner == nil && passWheel(HostWheel(dx: dx, dy: dy, precise: precise), at: p) { passed in
-            child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || $0.scrollsContent || $0 === handler?.element }, under: passed)
+            (passed.isEmpty && isSettled ? taker : child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || $0.scrollsContent || $0 === handler?.element }, under: passed))
                 .flatMap { child in swallower == nil || child.hostElement.map { painter.below(swallower, $0) } == true ? child : nil }
         }
         if isPassed { return true }

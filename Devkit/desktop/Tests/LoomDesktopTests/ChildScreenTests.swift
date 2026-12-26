@@ -421,6 +421,21 @@ final class ChildScreenTests: DesktopTextTestCase {
         XCTAssertFalse(page.scroll(CGPoint(x: 60, y: 20), dx: 0, dy: -30, precise: false))
     }
 
+    func testAWheelGoesToTheListOrTheScreenThatIsOnTop() throws {
+        let list = "ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()", media = "Media(\"child\").fillWidth().fillHeight()"
+        for (layers, expected) in [("\(media); \(list)", [60, 0]), ("\(list); \(media).onScroll { }", [0, 60]), ("\(list); if shown { \(media) }", [30, 30])] as [(String, [CGFloat?])] {
+            let page = try make("state shown = true\nZStack(alignment: .topLeading) { \(layers) }.fillWidth().fillHeight()"), child = try make(list)
+            page.embedded = { _ in child }
+            draw(page)
+            for precise in [false, true] {
+                page.scroll(CGPoint(x: 20, y: 20), dx: 0, dy: -30, precise: precise)
+                page.runtime.set("shown", .bool(false))
+                draw(page)
+            }
+            XCTAssertEqual([page, child].map { screen in screen.hit(CGPoint(x: 20, y: 20)) { $0.kind == .scroll }?.element.scrollOffset.y }, expected, layers)
+        }
+    }
+
     func testAPressReachesAScreenInsideAScreenThatLetsPressesThrough() throws {
         let page = try make("ZStack(alignment: .topLeading) { for name in [\"below\", \"layer\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
         let below = try make("Rect().fillWidth().fillHeight().onTap { emit(\"below\") }")

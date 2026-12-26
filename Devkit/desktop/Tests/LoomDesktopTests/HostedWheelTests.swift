@@ -419,6 +419,25 @@ final class HostedWheelTests: HostedStageTestCase {
         }
     }
 
+    func testAWheelAsksOnlyTheNativeViewsOfTheRowUnderIt() throws {
+        let view = try load("ZStack(alignment: .topLeading) { \(Self.list); Media(\"row\").fillWidth().fillHeight(); Media(\"cover\").fillWidth().fillHeight() }.fillWidth().fillHeight()", ["row": "Text(\"row\").onTap { emit(\"tap\") }.fillWidth().fillHeight()", "cover": "Text(\"cover\")"])
+        show(view)
+        hosted["cover"]?.passesThroughNonInteractive = true
+        draw(2)
+        for name in ["row", "cover"] {
+            let screen = try XCTUnwrap(hosted[name]?.surface as? Screen), isReached = try XCTUnwrap(screen.isReached)
+            screen.isReached = { [weak self] in
+                self?.heard.append(name)
+                return isReached($0)
+            }
+        }
+        wheel(-20, precise: false)
+        heard = []
+        wheel(-20, precise: false)
+        XCTAssertEqual(view.element(id: "list")?.scrollOffset.y, 40)
+        XCTAssertEqual(heard, ["row", "row"], "once to find the row and once for the page's own hover")
+    }
+
     func testTheHostHandlerOfAHolderTakesTheWheelBeforeThePage() throws {
         let page = try self.page(["*": "Media(\"text\").fillWidth().fillHeight()", "text": "Text(\"row\")"])
         var phases: [LoomEventPhase] = []
