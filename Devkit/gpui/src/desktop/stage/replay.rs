@@ -93,6 +93,11 @@ pub(super) fn moved(shape: &Shape, by: Point<Pixels>, stops: impl FnOnce(u32, u1
         }
         Shape::Image(draw) => Shape::Image(Draw { bounds: draw.bounds + by, image: draw.image + by, radii: draw.radii, opacity: draw.opacity, data: Arc::clone(&draw.data) }),
         Shape::Group(group, bounds) => Shape::Group(*group, *bounds + by),
+        Shape::Backdrop(drop) => {
+            let mut drop = drop.clone();
+            drop.place(drop.bounds + by, 1., 1.);
+            Shape::Backdrop(drop)
+        }
         _ => return None,
     })
 }
@@ -236,6 +241,22 @@ mod tests {
         let painted = frame(|| row(30.));
         assert_eq!(places(&replayed), places(&painted));
         assert_eq!(places(&replayed).len(), 3);
+        reset();
+    }
+
+    #[test]
+    fn a_backdrop_moves_with_its_page_and_keeps_its_look() {
+        use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
+        reset();
+        set_window_effects(true);
+        let look = LoomBackdrop { blur: 6., saturation: 1.8, edge: -40., opacity: 0.5, tone: 0x1e1e1e99, ..Default::default() };
+        let levels = [0.25; 32];
+        let paint = |x, y| frame(|| assert!(loom_backdrop(x, y, 100., 60., 1., 2., 3., 4., look, levels[..].into())));
+        let (first, second) = (paint(10., 50.), paint(17., 30.));
+        let [_, below] = first.items() else { panic!("a quad and a backdrop") };
+        let carried = moved(&below.shape, point(px(7.), px(-20.)), |start, _| start);
+        assert!(carried.as_ref() == Some(&second.items()[1].shape));
+        assert!(carried.as_ref() != Some(&below.shape));
         reset();
     }
 
