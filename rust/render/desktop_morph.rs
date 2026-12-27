@@ -1,5 +1,9 @@
+#[path = "desktop_stream.rs"]
+mod desktop_stream;
+
 use super::{
     Error, TableRange,
+    desktop_counter::{is_on, property},
     desktop_text_cache::Environment,
     resources::{Face, ShapedText, Span, TextPiece},
 };
@@ -12,9 +16,11 @@ use loom_render::{
         Change, Letter, MAX_LETTERS, Morph, Part, Pose, Shown, band_groups, changed_lines, is_same_offset,
     },
     page_text::{Decorations, TextBands, TextFastKey, TextOutput, TextPart, TextRequest},
+    runtime::Align,
     text::Value,
     text_pairs::{Edit, letters, pairs, trimmed},
 };
+use desktop_stream::Stream;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -79,6 +85,7 @@ impl MorphFast {
 struct Label {
     target: Run,
     moving: Option<Moving>,
+    stream: Option<Stream>,
     fast: Option<MorphFast>,
 }
 
@@ -104,7 +111,10 @@ struct Run {
     frame: Frame,
     local: Frame,
     splits: bool,
+    streams: bool,
+    starts: bool,
     has_marks: bool,
+    outset: f64,
     clip: Option<Frame>,
 }
 
@@ -155,7 +165,10 @@ impl Run {
             frame: next.frame,
             local: next.local,
             splits: true,
+            streams: next.streams,
+            starts: next.starts,
             has_marks: false,
+            outset: next.outset,
             clip: Some(Frame::default()),
         })
     }
@@ -363,14 +376,18 @@ fn kept_lines(old: &Run, new: &Run, changed: &[Range<usize>; 2], shift: [f64; 2]
     parts
 }
 
+fn resting(source: &Run, target: &Run, moves: bool) -> [f64; 2] {
+    let shift = [source.local.x - target.local.x, source.local.y - target.local.y];
+    let is_near = shift[0].abs() <= source.local.width.max(target.local.width)
+        && shift[1].abs() <= source.local.height.max(target.local.height);
+    if is_near && !moves { shift } else { [0.; 2] }
+}
+
 impl Moving {
     fn begin(last: Label, target: &Run, sample: TextMorph, moves: bool) -> Result<Self, Error> {
         let Label { target: source, moving, .. } = last;
-        let shift = [source.local.x - target.local.x, source.local.y - target.local.y];
-        let is_near = shift[0].abs() <= source.local.width.max(target.local.width)
-            && shift[1].abs() <= source.local.height.max(target.local.height);
         let change = Change {
-            shift: if is_near && !moves { shift } else { [0.; 2] },
+            shift: resting(&source, target, moves),
             curve: sample.curve,
             recolors: source.tint != target.tint,
         };
@@ -507,6 +524,10 @@ impl Label {
             output.set_clip(moving.clip(&self.target));
             return moving.draw(&self.target, sample.elapsed, output);
         }
+        self.stream = self.stream.take().filter(|stream| sample.is_some_and(|sample| sample.elapsed < stream.lasts()));
+        if let Some((stream, sample)) = self.stream.as_ref().zip(sample) {
+            return stream.draw(&self.target, sample.elapsed, output);
+        }
         output.set_clip(self.target.clip);
         self.target.write(0..self.target.lines.len(), [0.; 2], output)
     }
@@ -527,12 +548,11 @@ impl Labels {
     }
 
     pub(super) fn tracked(request: &TextRequest<'_>) -> bool {
-        let transition = request
-            .properties
-            .iter()
-            .rev()
-            .find(|p| p.key == 149 && p.action.is_none());
-        matches!(transition.map(|p| p.value), Some(Value::String(id)) if request.values.string(id) == Ok("textMorph"))
+        match request.content_transition() {
+            "textMorph" => true,
+            "stream" => matches!(is_on(request), Ok(false)),
+            _ => false,
+        }
     }
 
     pub(super) fn reuse_tick(
@@ -585,6 +605,9 @@ impl Labels {
         };
         let face = super::face(request)?;
         let (lines, headers) = output.take_lines().into_iter().partition(|line| line.block == block.handle());
+        let streams = request.content_transition() == "stream";
+        let only_letters = spans.iter().all(|span| span.attachment.is_none());
+        let is_streamed = streams && only_letters && !has_marks && output.written_quotes().is_empty() && property(request, 79) == Value::Null;
         let target = Run {
             value: request.text.clone(),
             _titles: titles,
@@ -596,17 +619,28 @@ impl Labels {
             looks: spans.iter().map(look).collect(),
             face: font(face, 0., 0.),
             tint: request.span_values.is_plain(request.spans).map_err(|_| Error::Resource)?.then_some(face.color),
-            splits: is_plain && spans.iter().all(|span| span.attachment.is_none()),
+            splits: is_plain && only_letters,
+            streams: is_streamed,
+            starts: matches!(request.alignment, Align::Start | Align::Stretch),
             block,
             frame,
             local,
             has_marks,
+            outset: output.outset(),
             clip: output.current_clip(),
         };
         let mut last = self.previous.remove(&key);
         if last.is_none() && sample.is_some_and(|sample| sample.was_blank && sample.elapsed == 0.) {
             let target = Run::blank(face, &target)?;
-            last = Some(Label { target, moving: None, fast: None });
+            last = Some(Label { target, moving: None, stream: None, fast: None });
+        }
+        if streams {
+            let stream = last.zip(sample).and_then(|(last, sample)| Stream::next(last, &target, sample, moves));
+            let lasts = stream.as_ref().map_or(0., Stream::lasts);
+            let mut label = Label { target, moving: None, stream, fast };
+            label.draw(sample, output)?;
+            self.current.insert(key, label);
+            return Ok(Some(lasts));
         }
         let moving = match (last, sample) {
             (Some(last), Some(sample)) if last.target.value != target.value => {
@@ -621,7 +655,7 @@ impl Labels {
             _ => None,
         };
         let lasts = moving.as_ref().map(|moving| moving.morph.duration());
-        let mut label = Label { target, moving, fast };
+        let mut label = Label { target, moving, stream: None, fast };
         label.draw(sample, output)?;
         self.current.insert(key, label);
         Ok(lasts)

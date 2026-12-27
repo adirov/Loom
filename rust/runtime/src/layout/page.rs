@@ -2006,18 +2006,26 @@ impl PageLayout {
                     self.repaint(e);
                 }
             }
-            if next.has_text_morph
-                && matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph")
-            {
+            let counts = self.layout.tree.style_by_id(next.style_id).has(flag::COUNTER);
+            let change = match last(props, &[149]) {
+                Some(Value::String(key)) if next.has_text_morph => session.values().string(key)?,
+                _ => "",
+            };
+            let streams = change == "stream" && !counts && !self.native_loops;
+            if streams || change == "textMorph" {
                 let (text, _) = content(session.values(), kind, props)?;
-                let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                self.text_morphs.update(e, text, curve);
+                if streams {
+                    self.text_morphs.stream(e, text);
+                } else {
+                    let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                    self.text_morphs.update(e, text, curve);
+                }
                 side |= side::TEXT_MORPH;
             } else if side & side::TEXT_MORPH != 0 {
                 self.text_morphs.forget(e);
                 side &= !side::TEXT_MORPH;
             }
-            if self.layout.tree.style_by_id(next.style_id).has(flag::COUNTER) {
+            if counts {
                 self.counters.update(e, &content(session.values(), kind, props)?.0);
                 side |= side::COUNTER;
             } else if side & side::COUNTER != 0 {

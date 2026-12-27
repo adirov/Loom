@@ -190,6 +190,13 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn content_transition(&self) -> &str {
+        match self.properties.iter().rev().find(|p| p.key == 149 && p.action.is_none()).map(|p| p.value) {
+            Some(Value::String(id)) => self.values.string(id).unwrap_or_default(),
+            _ => "",
+        }
+    }
+
     pub fn block_shift(&self, width: f64) -> f64 {
         block_shift((self.inner.width - width).max(0.), self.alignment, self.smooth_fonts)
     }
@@ -307,6 +314,7 @@ pub struct TextPart {
     pub clip: Option<Frame>,
     pub opacity: f64,
     pub uncovered: f64,
+    pub turned: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -341,26 +349,33 @@ pub struct TextOutput<'a> {
     view_of_field: &'a mut FieldView,
     shift: &'a mut f64,
     dissolved: &'a mut Option<f32>,
+    outset: f64,
+}
+
+pub const OUTSET: [f64; 2] = [2., 3.];
+
+fn text_outset(bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> f64 {
+    let figures = backgrounds.iter().map(|b| (b.frame.y, b.frame.y + b.frame.height));
+    lines.chain(figures).fold(OUTSET[1], |pad, (top, bottom)| {
+        pad.max(bounds.y - top).max(bottom - (bounds.y + bounds.height))
+    }).ceil()
 }
 
 fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
     if view.width <= 0. || view.height <= 0. {
         return Some(Frame::default());
     }
-    if bounds.x >= view.x - 2. && bounds.y >= view.y - 3.
-        && bounds.x + bounds.width <= view.x + view.width + 2.
-        && bounds.y + bounds.height <= view.y + view.height + 3.
+    if bounds.x >= view.x - OUTSET[0] && bounds.y >= view.y - OUTSET[1]
+        && bounds.x + bounds.width <= view.x + view.width + OUTSET[0]
+        && bounds.y + bounds.height <= view.y + view.height + OUTSET[1]
     {
         return None;
     }
-    let figures = backgrounds.iter().map(|b| (b.frame.y, b.frame.y + b.frame.height));
-    let pad = lines.chain(figures).fold(3_f64, |pad, (top, bottom)| {
-        pad.max(bounds.y - top).max(bottom - (bounds.y + bounds.height))
-    }).ceil();
+    let pad = text_outset(bounds, lines, backgrounds);
     Some(Frame {
-        x: view.x - 2.,
+        x: view.x - OUTSET[0],
         y: view.y - pad,
-        width: view.width + 4.,
+        width: view.width + 2. * OUTSET[0],
         height: view.height + 2. * pad,
     })
 }
@@ -413,6 +428,15 @@ impl<'a> TextOutput<'a> {
             start: before[table] as u32,
             count: (after[table] - before[table]) as u32,
         });
+        self.parts.push(TextPart { lines, quotes, backgrounds, spoilers, ..look });
+        Ok(())
+    }
+
+    pub fn same_part(&mut self, look: TextPart) -> Result<(), Error> {
+        let &TextPart { lines, quotes, backgrounds, spoilers, .. } = self.parts[self.first_part..].last().ok_or(Error::Index)?;
+        if self.parts.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
         self.parts.push(TextPart { lines, quotes, backgrounds, spoilers, ..look });
         Ok(())
     }
@@ -478,8 +502,16 @@ impl<'a> TextOutput<'a> {
         *self.clip = clip;
     }
 
-    pub fn fit(&mut self, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>) {
-        *self.clip = text_clip(self.view, bounds, lines, &self.backgrounds[self.first_background..]);
+    pub fn fit<L: Iterator<Item = (f64, f64)>>(&mut self, bounds: Frame, lines: impl Fn() -> L, streams: bool) {
+        let backgrounds = &self.backgrounds[self.first_background..];
+        if streams {
+            self.outset = text_outset(bounds, lines(), backgrounds);
+        }
+        *self.clip = text_clip(self.view, bounds, lines(), backgrounds);
+    }
+
+    pub fn outset(&self) -> f64 {
+        self.outset
     }
 
     pub fn quote(&mut self, quote: QuoteBox) -> Result<(), Error> {
@@ -762,6 +794,7 @@ impl PageText {
                     slides: &mut self.slides,
                     shift: &mut shift,
                     dissolved: &mut None,
+                    outset: OUTSET[1],
                     active: None,
                     view_of_field: &mut self.field,
                 };
@@ -907,6 +940,7 @@ impl PageText {
                     view_of_field: &mut self.field,
                     shift: &mut shift,
                     dissolved: &mut dissolved,
+                    outset: OUTSET[1],
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
@@ -1056,6 +1090,7 @@ impl PageText {
                             view_of_field: &mut self.field,
                             shift: &mut shift,
                             dissolved: &mut dissolved,
+                            outset: OUTSET[1],
                         },
                     )
                 })??;
@@ -1166,6 +1201,7 @@ impl PageText {
                         view_of_field: &mut FieldView::default(),
                         shift: &mut 0.,
                         dissolved: &mut None,
+                        outset: OUTSET[1],
                     })?;
                     let lines = appended(first, self.lines.len())?;
                     last = Some((text, lines, color));

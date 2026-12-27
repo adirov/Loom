@@ -2874,6 +2874,51 @@ fn a_hidden_word_stays_as_it_was_until_the_next_one_fades_in() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_streamed_text_comes_and_goes_as_in_swift() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let (mut frames, mut wrong) = (0, Vec::new());
+    for part in include_str!("tests/streamed_texts.txt").split("page ").skip(1) {
+        let mut lines = part.lines();
+        let [name, height, direction, motion, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let viewport = Size { width: 240., height: height.parse().unwrap() };
+        let mut surface = PageSurface { viewport, right_to_left: direction == "rtl", reduces_motion: motion == "calm", ..Default::default() };
+        let mut capture = Capture::open(240., viewport.height as f32, 1.).unwrap();
+        let mut measure = DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let mut last = 0;
+        for line in lines {
+            let (moment, swift) = line.split_once(' ').unwrap();
+            let (time, step) = moment.split_once(':').unwrap();
+            let step = step.parse().unwrap();
+            surface.now = time.parse().unwrap();
+            let change = [PageEvent::Set(SlotId(0), StateInput::Int(step))];
+            let events = if step == last { &[][..] } else { &change };
+            last = step;
+            let snapshot = page.step(events, &[], surface, &mut measure).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let mut ink = [0; 30];
+            for (x, _, pixel) in capture.expose().unwrap().enumerate_pixels() {
+                let [red, green, blue, _] = pixel.0.map(u32::from);
+                ink[x as usize / 8] += red + green + blue;
+            }
+            let mut swift = swift.split(' ').map(|part| part.parse::<u32>().unwrap());
+            frames += 1;
+            if ink.iter().any(|ink| ink.div_ceil(765).abs_diff(swift.next().unwrap_or(0)) > 1) {
+                wrong.push(format!("{name} {moment}"));
+            }
+        }
+    }
+    assert_eq!((frames, wrong), (293, Vec::new()));
+}
+
+#[test]
 fn a_legacy_strike_is_one_bar_over_the_text() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 

@@ -372,6 +372,7 @@ pub(super) fn draw(
                     })
                 });
                 let change = resources.text_parts(layer)?;
+                batch.spend(change.parts.len())?;
                 if change.parts.is_empty() {
                     boxed(batch, quotes, opacity)?;
                 }
@@ -546,9 +547,14 @@ pub(super) fn draw(
                         return Ok(());
                     }
                     let _band = look.band.map(|band| {
-                        let shape = BoxShape { frame: exact.map_or(band, |t| t.bounds(band)), ..Default::default() };
+                        let frame = exact.map_or(band, |t| t.bounds(band));
                         let scale = stage(|s| f64::from(s.scale));
-                        let [x, y, w, h] = placement(RoundedRect::pixels(shape, scale).points(scale).frame);
+                        let [x, y, w, h] = placement(if look.turned.is_some() {
+                            let [left, right] = [frame.x, frame.x + frame.width].map(|side| (side * scale).round() / scale);
+                            super::Frame { x: left, width: right - left, ..frame }
+                        } else {
+                            RoundedRect::pixels(BoxShape { frame, ..Default::default() }, scale).points(scale).frame
+                        });
                         host::loom_clip_push(x, y, w, h);
                         TextClip
                     });
@@ -570,7 +576,8 @@ pub(super) fn draw(
                         });
                     }
                     if !change.parts.is_empty() {
-                        return change.parts.iter().try_for_each(|look| {
+                        let turns = !exact.is_none_or(Affine::straight);
+                        return change.parts.iter().filter(|look| look.turned.is_none_or(|turned| turned == turns)).try_for_each(|look| {
                             clipped(batch, look, &|batch| part(batch, look, opacity * look.opacity))
                         });
                     }
