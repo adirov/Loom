@@ -335,14 +335,16 @@ final class NavigationHostTests: HeldMotionTestCase {
         XCTAssertFalse(navigation.isLocked)
     }
 
+    private func press(_ key: UInt16) -> Bool {
+        window.send(InputEventStub(.keyDown, in: window, key: key))
+    }
+
     func testEscapeGoesBackOnlyInTheKeyWindow() throws {
         _ = try open("keys")
-        let event = InputEventStub()
-        (event.eventKind, event.keyCode) = (.keyDown, 53)
         window.isKeyWindow = false
-        XCTAssertFalse(window.send(event))
+        XCTAssertFalse(press(53))
         window.isKeyWindow = true
-        XCTAssertTrue(window.send(event))
+        XCTAssertTrue(press(53))
         XCTAssertTrue(navigation.controller === root)
     }
 
@@ -395,6 +397,21 @@ final class NavigationHostTests: HeldMotionTestCase {
         XCTAssertTrue(navigation.controller === root)
         screen.readyOnce()
         XCTAssertTrue(navigation.controller === screen)
+    }
+
+    func testAWayBackDropsAPageThatIsStillWaiting() throws {
+        for key: UInt16 in [53, 65533] {
+            let screen = try Screen("slow", Self.detail)
+            navigation.push(screen)
+            XCTAssertTrue(press(key))
+            screen.readyOnce()
+            XCTAssertTrue(navigation.controller === root)
+            XCTAssertFalse(press(key), "nothing waits, so the window closes")
+        }
+        navigation.push(try Screen("late", Self.detail))
+        XCTAssertTrue(press(53))
+        _ = try open("next")
+        XCTAssertEqual(navigation.stack.count, 2)
     }
 
     func testANativeSlotHoldsAHostViewWhereItsElementIs() {

@@ -52,16 +52,11 @@ final class PortableTextEditorScrollTests: XCTestCase {
     private func shows(_ index: Int) -> Bool { scroll.bounds.insetBy(dx: -1, dy: -1).contains(view.convert(editor.caretRect(at: index), to: scroll)) }
 
     private func key(_ name: String, _ modifiers: LoomModifierFlags = []) {
-        let event = InputEventStub()
-        (event.eventKind, event.eventModifiers, event.keyCode, event.eventWindow) = (.keyDown, modifiers, LoomKeyNames.code(of: name) ?? 0, window)
-        XCTAssertTrue(window.send(event))
+        XCTAssertTrue(window.send(InputEventStub(.keyDown, in: window, key: LoomKeyNames.code(of: name) ?? 0, modifiers: modifiers)))
     }
 
     private func pointer(_ kind: LoomEventKind, atHeight y: CGFloat) {
-        let event = InputEventStub()
-        (event.eventKind, event.clickCount, event.eventWindow) = (kind, 1, window)
-        event.locationInWindow = scroll.convert(CGPoint(x: 150, y: y), to: nil)
-        XCTAssertTrue(window.send(event))
+        XCTAssertTrue(window.send(InputEventStub(kind, in: window, at: scroll.convert(CGPoint(x: 150, y: y), to: nil))))
     }
 
     private func wait(for condition: () -> Bool) {
@@ -208,10 +203,7 @@ final class PortableTextEditorScrollTests: XCTestCase {
         window.makeFirstResponder(view)
         type(lines())
         for (kind, y) in [(LoomEventKind.primaryDown, 5.0), (.primaryDragged, 90), (.primaryUp, 90)] {
-            let event = InputEventStub()
-            (event.eventKind, event.clickCount, event.eventWindow) = (kind, 1, window)
-            event.locationInWindow = view.convert(CGPoint(x: 10, y: y), to: nil)
-            XCTAssertTrue(window.send(event))
+            XCTAssertTrue(window.send(InputEventStub(kind, in: window, at: view.convert(CGPoint(x: 10, y: y), to: nil))))
         }
         XCTAssertGreaterThan(editor.selection.length, 0)
         XCTAssertEqual(view.frame, CGRect(x: 20, y: 10, width: 200, height: 60))

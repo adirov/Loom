@@ -366,9 +366,15 @@ open class LoomNavigationHost: LoomScreenHost {
                 }
                 self.show(page, plan.style)
             }
-            let showOnce = { let show = waiting; waiting = nil; show?() }
+            let showOnce = { [weak self] in
+                guard let show = waiting else { return }
+                waiting = nil
+                self?.cancelPendingPush = nil
+                show()
+            }
             let cancelWait = LoomController.waitUntilReady(page, showOnce)
-            if waiting != nil { delay(LoomNavigationHost.readinessGrace, closure: showOnce) }
+            guard waiting != nil else { return }
+            delay(LoomNavigationHost.readinessGrace, closure: showOnce)
             self.cancelPendingPush = { waiting = nil; cancelWait() }
         }
         if isMainStack { self.controller.ableToNextController(controller, present) }
@@ -466,6 +472,12 @@ open class LoomNavigationHost: LoomScreenHost {
         }
     }
 
+    public func dropWaitingPage() -> Bool {
+        defer { cancelPendingPush = nil }
+        cancelPendingPush?()
+        return cancelPendingPush != nil
+    }
+
     public func back(animated: Bool = true, forceAnimated: Bool = false, animationStyle: ViewControllerStyle = .pop, checkHandler: Bool = true) {
         guard !navigation.holdsBack, let last = stack.last, !checkHandler || last.invokeNavigationBack() else { return }
         guard let target = navigation.previous else {
@@ -556,7 +568,7 @@ open class LoomNavigationHost: LoomScreenHost {
                     guard let self else { return .rejected }
                     if main { return self.perform(key) }
                     guard self.acceptsNavigationKey else { return .rejected }
-                    return self.invokeEmbeddedBack(key == .pointerBack ? .rejected : self.controller.escapeKeyAction())
+                    return self.invokeEmbeddedBack(self.dropWaitingPage() ? .invoked : key == .pointerBack ? .rejected : self.controller.escapeKeyAction())
                 }
             }
         }
@@ -609,7 +621,7 @@ open class LoomNavigationHost: LoomScreenHost {
         case .submit: return returnKeyAction()
         case .back, .commandBack: return backKeyAction()
         case .next: return nextKeyAction()
-        case .pointerBack: return keyRoute.back({ .rejected }, goBack: { back() })
+        case .pointerBack: return keyRoute.back({ dropWaitingPage() ? .invoked : .rejected }, goBack: { back() })
         }
     }
 
@@ -639,7 +651,7 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     open override func escapeKeyAction() -> KeyHandlerResult {
-        isMainStack ? keyRoute.back({ controller.escapeKeyAction() }, goBack: { back() }) : super.escapeKeyAction()
+        isMainStack ? keyRoute.back({ dropWaitingPage() ? .invoked : controller.escapeKeyAction() }, goBack: { back() }) : super.escapeKeyAction()
     }
 
     open override func nextKeyAction() -> KeyHandlerResult {

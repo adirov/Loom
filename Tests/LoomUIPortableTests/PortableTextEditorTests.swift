@@ -35,11 +35,8 @@ final class PortableTextEditorTests: XCTestCase {
 
     @discardableResult
     private func key(_ name: String, _ modifiers: LoomModifierFlags = [], expecting result: EditorExpectation? = nil, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        let event = InputEventStub()
-        (event.eventKind, event.eventModifiers, event.keyCode, event.eventWindow) = (.keyDown, modifiers, LoomKeyNames.code(of: name) ?? 0, window)
-        if name.count == 1 { event.charactersIgnoringModifiers = name }
         defer { result?.check(editor, file: file, line: line) }
-        return window.send(event)
+        return window.send(InputEventStub(.keyDown, in: window, key: LoomKeyNames.code(of: name) ?? 0, characters: name.count == 1 ? name : nil, modifiers: modifiers))
     }
 
     @discardableResult

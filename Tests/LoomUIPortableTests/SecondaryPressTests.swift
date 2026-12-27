@@ -29,9 +29,7 @@ final class SecondaryPressTests: XCTestCase {
     }
 
     private func press(_ host: LoomHostView, _ x: CGFloat, _ y: CGFloat) {
-        let event = InputEventStub()
-        (event.eventKind, event.locationInWindow) = (.secondaryDown, CGPoint(x: x + 10, y: y + 20))
-        host.rightMouseDown(with: event)
+        host.rightMouseDown(with: InputEventStub(.secondaryDown, at: CGPoint(x: x + 10, y: y + 20)))
     }
 
     func testAPlainHostPassesTheSecondaryPressOn() {

@@ -4,11 +4,7 @@ import XCTest
 
 final class CodeFieldRulesTests: XCTestCase {
     private func key(_ code: UInt16, _ characters: String = "", _ modifiers: LoomModifierFlags = [], locked: Bool = false, busy: Bool = false) -> LoomCodeFieldKey {
-        let event = InputEventStub()
-        event.keyCode = code
-        event.characters = characters
-        event.eventModifiers = modifiers
-        return LoomCodeFieldKey(event, locked: locked, busy: busy)
+        LoomCodeFieldKey(InputEventStub(.keyDown, key: code, characters: characters, modifiers: modifiers), locked: locked, busy: busy)
     }
 
     func testBothDigitRowsTypeTheSameDigits() {

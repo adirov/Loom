@@ -24,10 +24,8 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
 
     @discardableResult
     private func send(_ kind: LoomEventKind, at point: CGPoint, change: (InputEventStub) -> Void = { _ in }) -> Bool {
-        let event = InputEventStub()
-        event.eventKind = kind
-        event.eventWindow = window
-        event.locationInWindow = point
+        let event = InputEventStub(kind, in: window, at: point)
+        event.isDirectionInvertedFromDevice = false
         change(event)
         return window.send(event)
     }

@@ -55,9 +55,7 @@ final class PortableGameInputTests: XCTestCase {
     }
 
     private func pointer(_ kind: LoomEventKind, _ y: CGFloat) -> InputEventStub {
-        let event = InputEventStub()
-        (event.eventKind, event.eventWindow, event.locationInWindow) = (kind, window, CGPoint(x: 10, y: y))
-        return event
+        InputEventStub(kind, in: window, at: CGPoint(x: 10, y: y))
     }
 
     func testKeysReachTheHandlersOfTheDocumentByTheNamesOfTheMac() throws {
