@@ -289,3 +289,40 @@ fn gradients_and_solid_boxes_cover_the_same_corners() {
         }
     }
 }
+
+#[test]
+fn gradient_pages_match_the_desktop_at_both_scales() {
+    let mut reference = include_bytes!("../proof/software/gradients.rgba").as_slice();
+    for row in include_str!("../proof/software/gradients.txt").lines() {
+        let [name, w, h, one, two, source]: [&str; 6] =
+            row.splitn(6, '|').collect::<Vec<_>>().try_into().unwrap();
+        for (scale, expected) in [(1., one), (2., two)] {
+            let surface = surface(w.parse().unwrap(), h.parse().unwrap(), scale);
+            let image = page(source, surface, 1.);
+            let (pixels, rest) = reference.split_at(image.bgra().len());
+            reference = rest;
+            let mut changed = 0;
+            let mut max = [0; 4];
+            for (&[b, g, r, a], &pixel) in image
+                .bgra()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(pixels.as_chunks::<4>().0)
+            {
+                let rgba = [r, g, b, a];
+                changed += usize::from(rgba != pixel);
+                for i in 0..4 {
+                    max[i] = max[i].max(rgba[i].abs_diff(pixel[i]));
+                }
+            }
+            let [r, g, b, a] = max;
+            assert_eq!(
+                format!("{changed}/{r},{g},{b},{a}"),
+                expected,
+                "{name} {scale}x"
+            );
+        }
+    }
+    assert!(reference.is_empty());
+}
