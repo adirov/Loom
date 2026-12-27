@@ -1749,6 +1749,8 @@ impl Traversal<'_> {
         let unseen = paint.opacity <= UNSEEN || side == Some(None);
         let transforms = scope.transforms && !is_alone;
         let entrance = if transforms { self.entrances.pose(e) } else { None };
+        let waits = !transparent && !unseen && entrance.is_some() && self.enters_unshown(e);
+        let entrance = entrance.filter(|_| !waits);
         if let Some(p) = entrance {
             paint.opacity *= p.opacity;
         }
@@ -1842,6 +1844,7 @@ impl Traversal<'_> {
             || shown.is_some()
             || side.is_some()
             || entrance.is_some()
+            || waits
             || arrival.is_some()
             || !transparent && self.is_fractional(e)
             || self.tabs.shows(e)
@@ -1903,7 +1906,7 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), unseen: false, into };
-        if returns {
+        if returns || waits {
             pen.into.exits.unseen.push(pen.into.commands.len());
             pen.open(Effect::Opacity(0.));
         }
@@ -2102,7 +2105,7 @@ impl Traversal<'_> {
         let inked = widened_clip(frame, spread - effects.map_or(0.0, |fx| fx.spread() - fx.ink_reach()));
         pen.unseen = empty(crossing(inked, clip)) && !(scope.presenting && self.layout.tree.ink_in_range(e, inked, clip))
             && kind != Kind::VoiceBlob && !effects.is_some_and(Effects::roams)
-            && !(scope.transforms && (self.poses.contains_key(&e) || entrance.is_some()
+            && !(scope.transforms && (self.poses.contains_key(&e) || entrance.is_some() || waits
                 || self.matching.transform(e).is_some() || self.row_flight(e).is_some()));
         if seen {
             if kind == Kind::HScroll && !empty(frame) && !empty(crossing(frame, clip)) {

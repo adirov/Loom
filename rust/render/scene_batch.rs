@@ -116,6 +116,7 @@ struct Painter<'a> {
     departing: Vec<bool>,
     image_blur: Option<(u32, Picture, f64)>,
     blurs: usize,
+    is_settling: bool,
 }
 
 pub(super) struct Trace {
@@ -478,6 +479,15 @@ fn blurred_bitmap(batch: &Batch<'_>, canvas: Canvas, picture: Picture, radius: f
     )
 }
 
+fn can_wait(step: Step) -> bool {
+    matches!(
+        step,
+        Step::Shadow { .. } | Step::Fill { .. } | Step::Shade { .. } | Step::Border { .. } | Step::Path { .. }
+            | Step::Pixels { .. } | Step::Content(_) | Step::Letters { .. }
+            | Step::Group { effect: Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Clip(_) | Effect::Mask { .. }, .. }
+    )
+}
+
 fn turned(
     [x, y]: [f64; 2],
     clip: Option<BoxShape>,
@@ -569,6 +579,7 @@ impl<'a> Painter<'a> {
             anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
             swap: 0,
             image_blur: None,
+            is_settling: false,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
         };
@@ -832,6 +843,21 @@ impl Painter<'_> {
         }
         if stage == 0 {
             return self.inner(batch, first, end, canvas);
+        }
+        if batch.hosted_depth == 0 && !self.is_settling && outer.alpha > 0.001
+            && look.mix.is_none() && look.deep.is_none() && look.blur == 0. && even(outer.t)
+            && let Some((opacity, turn)) = self.layout.and_then(|layout| layout.entering(own, look.origin))
+            && placed(turn) == turns
+            && scene.commands[at..end].iter().all(|command| can_wait(command.step))
+        {
+            let settled = Canvas { alpha: canvas.alpha / opacity, ..outer };
+            let look = Look { fades: settled.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own), ..look };
+            let departing = self.departing.clone();
+            self.is_settling = true;
+            let kept = super::exit_groups::keep_settled(batch, scene, first..end, outer.alpha, |batch| self.mixed(batch, at..end, settled, look));
+            self.is_settling = false;
+            self.departing = departing;
+            kept?;
         }
         if canvas.alpha <= 0.001 {
             if batch.hosted_depth == 0 && outer.alpha > 0.001 && !has_turn && look.mix.is_none() && stage == 4
