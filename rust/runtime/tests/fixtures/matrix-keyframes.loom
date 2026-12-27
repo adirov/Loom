@@ -1,0 +1,7 @@
+state frames = [[1, 0, 0, 1, 0, 0], [2, 0, 0, 2, 30, 40]]
+state own = []
+state across = []
+VStack {
+    Rectangle().frame(width: 30, height: 40).background(.red).transform(own).backface(false)
+        .keyframes(matrix: frames, x: across, duration: 2)
+}.frame(width: 80, height: 90)

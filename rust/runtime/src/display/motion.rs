@@ -7,6 +7,7 @@ use crate::layout::page::PageLayout;
 use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::Frame;
 use loom_motion::Curve;
+use loom_motion::transforms::Matrix;
 use std::sync::Arc;
 
 pub(crate) const FRAME: f64 = 1.0 / 60.0;
@@ -296,6 +297,7 @@ pub(crate) struct Motion {
     keyed_path: Option<Arc<str>>,
     mask_progress: Option<f64>,
     moves_mask: bool,
+    keyed_matrix: Option<Box<Matrix>>,
     letters: Option<Box<ShownLetters>>,
     path: Option<Box<path_motion::Outline>>,
     paint: u32,
@@ -344,6 +346,7 @@ impl Motion {
             mask_progress: None,
             moves_mask: false,
             followed: None,
+            keyed_matrix: None,
             letters: None,
             path: traits.path.as_ref().map(path_motion::Outline::new),
             paint: 0,
@@ -574,6 +577,10 @@ impl Movers {
         }
     }
 
+    pub fn keyed_matrix(&self, e: u32) -> Option<&Matrix> {
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.keyed_matrix.as_deref()
+    }
+
     pub fn letters(&self, e: u32) -> Option<&ShownLetters> {
         if !self.lettered {
             return None;
@@ -601,7 +608,7 @@ impl Movers {
         }
         let playing = motion.playing.as_ref();
         if playing.is_some_and(|track| {
-            track.source.is_sampled || track.source.follows_timeline()
+            track.source.is_sampled || track.source.follows_timeline() || track.source.turns()
                 || track.has(|channel| matches!(channel, Channel::Rotation | Channel::Width | Channel::Height))
         }) {
             return None;
@@ -729,7 +736,7 @@ fn play(playing: &Playing, traits: &Traits, shown: &mut Shown, theme: &Theme, bl
     let glides = |channel| playing.source.is_sampled && matches!(channel, Channel::Opacity | Channel::X | Channel::Y);
     let sees = |channel| traits.sees(channel, has_shadow) && !glides(channel);
     let has_colors = playing.has_colors(traits.is_shape);
-    if shown.window.is_none() && !has_colors && !playing.has(sees) {
+    if shown.window.is_none() && !has_colors && !playing.source.turns() && !playing.has(sees) {
         return false;
     }
     let sample = |channel| if sees(channel) { playing.value(channel, progress) } else { None };
@@ -754,6 +761,7 @@ fn play(playing: &Playing, traits: &Traits, shown: &mut Shown, theme: &Theme, bl
     }
     shown.shadow_opacity = sample(Channel::ShadowOpacity).map(|opacity| opacity.clamp(0.0, 1.0));
     keyframe_turn(&mut shown.turn, sample, traits.flips, traits.is_mirrored);
+    playing.slide_with_matrix(&mut shown.turn, progress);
     let (width, height) = (sample(Channel::Width), sample(Channel::Height));
     let Frame { x, y, .. } = shown.frame;
     let (x, across) = held(x, shown.frame.width, width, traits.anchor[0], traits.moves_anchor);
@@ -956,6 +964,7 @@ impl PageLayout {
         let mut wake = motion.runs().then_some(FRAME);
         motion.keyed_path = None;
         motion.mask_progress = None;
+        motion.keyed_matrix = None;
         if stage.reduces_motion {
             (motion.playing, motion.settling, motion.settled, motion.letters) = (None, None, false, None);
             motion.moves_mask = false;
@@ -1029,6 +1038,9 @@ impl PageLayout {
             {
                 motion.mask_progress = progress;
             }
+            motion.keyed_matrix = progress.and_then(|u| playing.matrix(u)).map(|keyed| {
+                Box::new(effects.matrix.as_deref().map_or(keyed, |own| keyed.concat(*own)))
+            });
             let has_shadow = shown.shadow.is_some();
             if let Some(progress) = progress
                 && (play(playing, &traits, &mut shown, theme, blur_limit, progress)

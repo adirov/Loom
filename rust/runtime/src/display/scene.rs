@@ -762,6 +762,13 @@ impl PageLayout {
         Turn { scale: [all * across, all * down], angle: pose.rotation, offset }
     }
 
+    fn shows_back(&self, e: u32, effects: &Effects) -> bool {
+        match self.movers.keyed_matrix(e).filter(|_| effects.hides_turned_back) {
+            Some(keyed) => keyed.faces_away(),
+            None => effects.one_sided,
+        }
+    }
+
     pub(super) fn pivot(&self, e: u32, frame: Frame) -> [f64; 2] {
         let is_mirrored = self.layout.tree.n(e).has(bit::RTL);
         let anchor = self.effects.get(&e).and_then(|effects| effects.anchor);
@@ -885,7 +892,7 @@ impl PageLayout {
         }
         let paint = &self.paints[e as usize];
         let effects = self.effects.get(&e);
-        if effects.is_some_and(|fx| fx.one_sided) {
+        if effects.is_some_and(|fx| self.shows_back(e, fx)) {
             return true;
         }
         let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
@@ -1388,7 +1395,7 @@ impl Traversal<'_> {
         let shown = self.moved(e, kind, layer, scope, &mut ignored);
         let opacity = shown.map_or(self.paints[e as usize].opacity, |s| s.opacity)
             * self.entrances.pose(e).map_or(1.0, |p| p.opacity);
-        if opacity <= UNSEEN || self.effects.get(&e).is_some_and(|fx| fx.one_sided) {
+        if opacity <= UNSEEN || self.effects.get(&e).is_some_and(|fx| self.shows_back(e, fx)) {
             return;
         }
         if leaf || kind == Kind::Scene3D {
@@ -1573,7 +1580,7 @@ impl Traversal<'_> {
         }
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
         let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
-        if !transparent && (paint.opacity <= UNSEEN || side == Some(None) || effects.is_some_and(|fx| fx.one_sided)) {
+        if !transparent && (paint.opacity <= UNSEEN || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
             if !unseen && entrance.is_some() && self.movers.lending {
                 let inner = Scope { cube: None, origin: [frame.x, frame.y], ..*scope };
                 self.move_inside(e, &inner, &mut into.wake);
@@ -1670,9 +1677,10 @@ impl Traversal<'_> {
         let mirrored = self.layout.tree.n(e).has(bit::RTL);
         let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
         let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
+        let keyed_matrix = if is_alone { None } else { self.movers.keyed_matrix(e).copied() };
         let own_matrix = match &face {
             Some(face) => face.matrix.as_ref(),
-            None => effects.and_then(|fx| fx.matrix.as_deref()),
+            None => keyed_matrix.as_ref().or(effects.and_then(|fx| fx.matrix.as_deref())),
         };
         let pose = leaning.iter().filter(|m| is_flat_matrix(m)).fold(pose, |pose, matrix| {
             let flat = flat_around(matrix, anchor);
@@ -2353,7 +2361,7 @@ impl PageLayout {
             let shown = self.movers.shown(child);
             let effects = self.effects.get(&child).map(|effects| &**effects);
             let paint = &self.paints[child as usize];
-            if shown.map_or(paint.opacity, |shown| shown.opacity) <= UNSEEN || effects.is_some_and(|fx| fx.one_sided) {
+            if shown.map_or(paint.opacity, |shown| shown.opacity) <= UNSEEN || effects.is_some_and(|fx| self.shows_back(child, fx)) {
                 continue;
             }
             let frame = shown.map_or_else(|| self.layer(child, node.frame), |shown| shown.frame);

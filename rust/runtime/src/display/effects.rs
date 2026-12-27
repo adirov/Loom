@@ -227,6 +227,7 @@ pub struct Effects {
     pub(crate) text_path: Option<Box<super::TextPath>>,
     pub(super) one_sided: bool,
     pub(super) cube: Option<Box<super::cube::Cube>>,
+    pub(super) hides_turned_back: bool,
     pub missing: u16,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
@@ -404,7 +405,6 @@ fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
 }
 
 fn surface_matrix(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
-    use loom_motion::transforms::{Affine, Matrix};
     let list = match fields.record {
         Value::List(range) => fields.values.list(range)?,
         Value::Record(_) => match fields.find("matrix")?.or(fields.find("value")?) {
@@ -414,11 +414,16 @@ fn surface_matrix(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms:
         _ => return Ok(None),
     };
     let number = |i| fields.values.double(list[i]).unwrap_or(0.);
-    Ok(match list.len() {
+    Ok(matrix_of(list.len(), number))
+}
+
+pub(super) fn matrix_of(count: usize, number: impl Fn(usize) -> f64) -> Option<loom_motion::transforms::Matrix> {
+    use loom_motion::transforms::{Affine, Matrix};
+    match count {
         6 => Some(Matrix::affine(Affine(std::array::from_fn(number)))),
         16 => Some(Matrix(std::array::from_fn(number))),
         _ => None,
-    })
+    }
 }
 
 fn rotation_3d(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
@@ -1137,6 +1142,8 @@ impl Effects {
             (Some(base), Some(rotation)) => Some(base.concat(rotation)),
             (matrix, spin) => matrix.or(spin),
         }.map(std::sync::Arc::new);
+        found.hides_turned_back = found.one_sided
+            && found.motions.as_ref().and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.turns());
         found.one_sided &= found.matrix.as_ref().is_some_and(|m| m.faces_away());
         found.plain_shadow = plain;
         if found.shadow.is_none() && plain > 0.0 {
@@ -1167,7 +1174,7 @@ impl Effects {
     }
 
     pub(crate) fn stand_alone(&mut self) {
-        (self.blur, self.mixing, self.one_sided) = (0., None, false);
+        (self.blur, self.mixing, self.one_sided, self.hides_turned_back) = (0., None, false, false);
         (self.matrix, self.tilt) = (None, None);
     }
 

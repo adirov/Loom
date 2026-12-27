@@ -75,7 +75,9 @@ impl PageLayout {
         let transparent = node.kind.transparent();
         let unbounded = effects.is_some_and(|fx| {
             fx.physics.is_some() || fx.matrix.is_some() || fx.cube.is_some() || fx.replicas.is_some_and(|copies| copies.count > 1)
-                || fx.original_size && fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()).is_some_and(|keys| keys.path.is_some())
+                || fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()).is_some_and(|keys| {
+                    keys.turns() || fx.original_size && keys.path.is_some()
+                })
         });
         let strays = self.poses.get(&e).is_some_and(|pose| {
             pose.rotation % 180.0 != 0.0 || self.layout.right_to_left && pose.offset[0] != 0.0

@@ -321,6 +321,65 @@ fn a_one_sided_element_is_drawn_only_from_its_front() {
 }
 
 #[test]
+fn matrix_keyframes_move_a_layer_through_its_own_matrix_and_hide_its_back() {
+    fn list(numbers: &[f64]) -> Vec<Input<'_>> {
+        numbers.iter().copied().map(Input::Double).collect()
+    }
+    let data = bytes(include_str!("fixtures/matrix-keyframes.txt").trim_end());
+    let shown = |frames: &[&[f64]], own: &[f64], across: &[f64], time: f64| {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let frames: Vec<_> = frames.iter().map(|frame| list(frame)).collect();
+        let frames: Vec<_> = frames.iter().map(|frame| Input::List(frame)).collect();
+        let (own, across) = (list(own), list(across));
+        session.step(&[
+            Event::Set(SlotId(0), Input::List(&frames)),
+            Event::Set(SlotId(1), Input::List(&own)),
+            Event::Set(SlotId(2), Input::List(&across)),
+        ]).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(1.0), VIEWPORT, Grid::default(), &mut scene);
+        page.scene_at(Stage::at(1.0 + time), VIEWPORT, Grid::default(), &mut scene);
+        assert!(scene.is_complete());
+        let moved = scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Transform(pose), .. } => Some(pose.tx),
+            _ => None,
+        });
+        let fills = scene.commands.iter().any(|command| matches!(command.step, Step::Fill { .. }));
+        let matrices: Vec<_> = scene.matrices.iter().map(|matrix| matrix.0).collect();
+        (matrices, moved, fills)
+    };
+    let still = [1., 0., 0., 1., 0., 0.];
+    let grown = [2., 0., 0., 2., 30., 40.];
+    let half = [1.5, 0., 0., 0., 0., 1.5, 0., 0., 0., 0., 1., 0., 15., 20., 0., 1.];
+    assert_eq!(shown(&[&still, &grown], &[], &[], 1.0), (vec![half], None, true));
+    assert_eq!(shown(&[&still, &grown], &[], &[], 2.5), (vec![], None, true));
+    assert_eq!(shown(&[&still, &grown], &[], &[0., 10.], 1.0), (vec![half], Some(5.), true));
+
+    let shifted = [1., 0., 0., 1., 7., 0.];
+    let mut turned = half;
+    turned[12] = 22.;
+    assert_eq!(shown(&[&still, &grown], &shifted, &[], 1.0).0, [turned]);
+    let base = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 7., 0., 0., 1.];
+    assert_eq!(shown(&[&still, &grown], &shifted, &[], 2.5).0, [base]);
+
+    let flat = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.];
+    let mut deep = half;
+    (deep[7], deep[11]) = (-0.002, -0.004);
+    let mut middle = deep;
+    (middle[0], middle[5], middle[12], middle[13]) = (1.25, 1.25, 7.5, 10.);
+    (middle[7], middle[11]) = (-0.001, -0.002);
+    assert_eq!(shown(&[&flat, &deep], &[], &[], 1.0).0, [middle]);
+
+    let away = [-1., 0., 0., 0., 0., 1., 0., 0., 0., 0., -1., 0., 0., 0., 0., 1.];
+    assert!(shown(&[&flat, &away], &[], &[], 0.5).2);
+    assert!(!shown(&[&flat, &away], &[], &[], 1.5).2);
+    assert!(shown(&[&flat, &away], &[], &[], 2.5).2);
+    assert!(!shown(&[&flat, &flat], &away, &[], 1.0).2);
+    assert!(shown(&[&away, &away], &away, &[], 1.0).2);
+}
+
+#[test]
 fn an_animated_insertion_moves_its_neighbours() {
     let data = bytes(include_str!("fixtures/animated-insert.txt").trim_end());
     let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
