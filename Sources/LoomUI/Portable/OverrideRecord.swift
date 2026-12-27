@@ -129,10 +129,6 @@ public struct LoomOverrideRecord: Equatable {
         sha256(Data(text.utf8))
     }
 
-    private static func stamp(_ date: Date) -> NSNumber {
-        NSNumber(value: (date.timeIntervalSince1970 * 1000).rounded() / 1000)
-    }
-
     public var json: [String: Any] {
         var object: [String: Any] = [
             "format": LoomOverrideRecord.format,
@@ -141,14 +137,14 @@ public struct LoomOverrideRecord: Equatable {
             "source": source,
             "request": request,
             "diff": diff,
-            "created": LoomOverrideRecord.stamp(created),
-            "updated": LoomOverrideRecord.stamp(updated),
+            "created": LoomOverrideHistory.stamp(created),
+            "updated": LoomOverrideHistory.stamp(updated),
             "state": state.rawValue,
             "reason": reason,
             "attempts": attempts,
         ]
         object["base"] = base?.json
-        object["redoRequested"] = redoRequested.map(LoomOverrideRecord.stamp)
+        object["redoRequested"] = redoRequested.map(LoomOverrideHistory.stamp)
         return object
     }
 
