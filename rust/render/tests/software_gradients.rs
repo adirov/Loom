@@ -62,7 +62,16 @@ fn a_gradient_replaces_the_fill_but_keeps_the_border() {
         ..DisplayList::default()
     };
     for (scale, red, blue) in [(1, 80, 48), (2, 88, 40)] {
-        let image = paint(surface(4., 4., scale as f32), list, &Display::default()).unwrap();
+        let screen = surface(4., 4., scale as f32);
+        let image = paint(screen, list, &Display::default()).unwrap();
+        let plain = Surface {
+            effects: false,
+            ..screen
+        };
+        assert_eq!(
+            paint(plain, list, &Display::default()).unwrap().bgra(),
+            image.bgra()
+        );
         let pixels = image.bgra().as_chunks::<4>().0;
         let side = 4 * scale;
         let at = |x: usize, y: usize| pixels[y * side + x];
@@ -75,12 +84,12 @@ fn a_gradient_replaces_the_fill_but_keeps_the_border() {
 
 #[test]
 fn gradient_pictures_use_the_box_coordinates_for_radius_and_turn() {
-    let draw = |radius| {
+    let draw = |radius, angle| {
         let list = DisplayList {
             commands: &[Command::GradientPicture(0)],
             gradients: &[GradientPicture {
                 shape: shape(5., 3.),
-                gradient: gradient(0.),
+                gradient: gradient(angle),
                 center: [0.5; 2],
                 radius,
             }],
@@ -89,16 +98,19 @@ fn gradient_pictures_use_the_box_coordinates_for_radius_and_turn() {
         };
         paint(surface(5., 3., 1.), list, &Display::default()).unwrap()
     };
-    let radial = draw(Some([0.5; 2]));
+    let radial = draw(Some([0.5; 2]), 0.);
     let pixels = radial.bgra().as_chunks::<4>().0;
     assert_eq!(pixels[7], [0, 0, 255, 255]);
     assert_eq!(pixels[8], [102, 0, 153, 255]);
     assert_eq!(pixels[12], [170, 0, 85, 255]);
-    let conic = draw(None);
+    let conic = draw(None, 0.);
     let pixels = conic.bgra().as_chunks::<4>().0;
     assert_eq!(pixels[8], [0, 0, 255, 255]);
     assert_eq!(pixels[12], [64, 0, 191, 255]);
     assert_eq!(pixels[2], [191, 0, 64, 255]);
+    for angle in [std::f32::consts::TAU, -std::f32::consts::TAU] {
+        assert_eq!(draw(None, angle).bgra(), conic.bgra());
+    }
 }
 
 #[test]

@@ -21,16 +21,8 @@ impl Painter<'_> {
             [first, .., last] if first.at >= last.at => quad.color = last.color,
             [first, .., last] => {
                 self.fill_gradient(image, quad.shape, clip, stops, |[width, height]| {
-                    let (dx, dy) = match gradient.angle.rem_euclid(360.) {
-                        0. => (0., -height),
-                        90. => (width, 0.),
-                        180. => (0., height),
-                        270. => (-width, 0.),
-                        angle => {
-                            let (sin, cos) = f64::from(angle).to_radians().sin_cos();
-                            (width * sin, -height * cos)
-                        }
-                    };
+                    let [cos, sin] = direction(f64::from(gradient.angle % 360.) / 360.);
+                    let (dx, dy) = (width * sin, -height * cos);
                     let scale = (dx.abs() + dy.abs()) / (dx * dx + dy * dy);
                     let at = |stop: f32| {
                         let t = (f64::from(stop) - 0.5) * scale;
@@ -69,8 +61,7 @@ impl Painter<'_> {
             (Spread::Radial, place.radius.map(f64::from))
         } else {
             let turns = picture.gradient.angle / std::f32::consts::TAU;
-            let (y, x) = (f64::from(turns) * std::f64::consts::TAU).sin_cos();
-            (Spread::Conic, [x, y])
+            (Spread::Conic, direction(f64::from(turns)))
         };
         let end = [start[0] + delta[0], start[1] + delta[1]];
         self.fill_gradient(image, picture.shape, clip, stops, |_| (spread, start, end))
@@ -228,5 +219,18 @@ impl Painter<'_> {
             paint(image)?;
         }
         Ok(())
+    }
+}
+
+fn direction(turns: f64) -> [f64; 2] {
+    match turns.rem_euclid(1.) {
+        0. => [1., 0.],
+        0.25 => [0., 1.],
+        0.5 => [-1., 0.],
+        0.75 => [0., -1.],
+        turn => {
+            let (sin, cos) = (turn * std::f64::consts::TAU).sin_cos();
+            [cos, sin]
+        }
     }
 }
