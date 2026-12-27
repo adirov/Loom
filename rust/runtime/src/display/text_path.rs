@@ -75,6 +75,14 @@ impl TextPaths {
         }
     }
 
+    pub(super) fn move_on(&mut self, by: f64, moves: impl Fn(u32) -> bool) {
+        for (&e, track) in &mut self.tracks {
+            if let Some(last) = track.last.as_mut().filter(|_| moves(e)) {
+                *last -= by;
+            }
+        }
+    }
+
     pub(super) fn tick(&mut self, stage: Stage) -> bool {
         let mut changed = false;
         self.moving = false;
@@ -125,6 +133,21 @@ mod tests {
         assert_eq!(paths.tracks[&3].travelled, 0.);
         paths.update(3, None);
         assert!(paths.tracks.is_empty());
+    }
+
+    #[test]
+    fn a_text_on_a_path_leaps_with_its_clock_and_never_goes_back() {
+        let mut paths = TextPaths::default();
+        paths.update(3, Some(&path(10.)));
+        paths.tick(Stage::at(1.));
+        paths.move_on(2., |element| element == 3);
+        paths.move_on(9., |element| element == 4);
+        paths.tick(Stage::at(1.5));
+        assert_eq!(paths.tracks[&3].travelled, 25.);
+        paths.move_on(-2., |_| true);
+        paths.tick(Stage::at(2.));
+        paths.tick(Stage::at(2.5));
+        assert_eq!(paths.tracks[&3].travelled, 30.);
     }
 
     #[test]

@@ -94,6 +94,14 @@ impl TextRolls {
         }
     }
 
+    pub(super) fn move_on(&mut self, by: f64, moves: impl Fn(u32) -> bool) {
+        for (&e, track) in &mut self.tracks {
+            if let Some(run) = track.run.as_mut().filter(|_| moves(e)) {
+                run.start -= by;
+            }
+        }
+    }
+
     pub(super) fn tick(&mut self, stage: Stage) -> bool {
         let mut changed = false;
         self.moving = false;
@@ -144,5 +152,22 @@ mod tests {
         assert_eq!(shown(Some(spec(100., 0., false)), 1.5, 99.), (Some((Some(100.), 0.25)), true, true));
         rolls.forget(3);
         assert!(!rolls.tick(Stage::at(1.6)) && !rolls.moving);
+    }
+
+    #[test]
+    fn a_roll_goes_on_from_where_its_clock_is_moved_to() {
+        let mut rolls = TextRolls::default();
+        for element in [3, 4] {
+            rolls.update(element, Some(&spec(10., 0., false)));
+        }
+        let mut progress = |now: f64, by: f64| {
+            rolls.move_on(by, |element| element == 3);
+            rolls.tick(Stage::at(now));
+            [3, 4].map(|element| rolls.tracks[&element].shown.map(|roll| roll.progress))
+        };
+        assert_eq!(progress(10.5, 0.), [Some(0.25), Some(0.25)]);
+        assert_eq!(progress(10.5, 1.), [Some(0.75), Some(0.25)]);
+        assert_eq!(progress(11., 0.), [None, Some(0.5)]);
+        assert_eq!(progress(11., -0.5), [Some(0.75), Some(0.5)]);
     }
 }

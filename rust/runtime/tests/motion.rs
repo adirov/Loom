@@ -105,6 +105,7 @@ fn replay(text: &str) -> usize {
             let stage = Stage::at(time);
             page.scene_at(stage, VIEWPORT, Grid::default(), &mut scene);
             assert!(scene.is_complete());
+            assert!(scene.missing.is_empty(), "{:?}", scene.missing);
             let mut elements = BTreeMap::new();
             visit(&page, &session, page.root(), &mut elements);
             loop {
@@ -159,6 +160,7 @@ fn moving_values_are_the_same_as_in_swift() {
     assert_eq!(replay(include_str!("fixtures/motion.txt")), 4 * 14 * 9);
     assert!(replay(include_str!("fixtures/motion-parts.txt")) > 700);
     assert!(replay(include_str!("fixtures/motion-updates.txt")) > 1200);
+    assert_eq!(replay(include_str!("fixtures/view-clock.txt")), 15 * 10);
     if let Ok(path) = std::env::var("MOTION") {
         println!("{} values", replay(&std::fs::read_to_string(path).unwrap()));
     }

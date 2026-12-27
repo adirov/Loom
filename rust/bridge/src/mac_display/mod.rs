@@ -2845,6 +2845,18 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
 }
 
 #[test]
+fn a_page_with_a_time_offset_is_shown() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let recorded = include_str!("../../../runtime/tests/fixtures/view-clock.txt");
+    let page = crate::page::host::tests::hosted(recorded.lines().next().unwrap().strip_prefix("page ").unwrap(), 1);
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
 fn the_layer_of_a_text_is_found_by_its_name() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true

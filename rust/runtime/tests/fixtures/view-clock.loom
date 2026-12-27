@@ -1,0 +1,23 @@
+state on = false
+state moment = 0.0
+state plays = true
+state late = false
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").id("plain")
+    Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").timeOffset(0.27).id("star")
+    Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: plays ? [0, 100] : [], duration: 2, curve: "linear", settle: 1).timeOffset(moment).id("moved")
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: on ? 50 : 10, height: 10).background(on ? "#0000ff" : "#ff0000").opacity(on ? 0.5 : 1).offset(x: on ? 40 : 0).cornerRadius(on ? 5 : 0).animation(duration: 1, curve: "linear").id("inside")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, curve: "linear").timeOffset(-moment).id("back")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, since: 1.2, delay: 0.1, curve: "linear").id("since")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, phase: "global", curve: "linear").id("global")
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: late ? [0, 100] : [], duration: 2, curve: "linear").id("late")
+        for row in [1, 2] key row {
+            Rect().frame(width: 10, height: 10).background("#ff0000").shadow(radius: on ? 6 : 2, opacity: on ? 0.8 : 0.2, x: on ? 4 : 0, y: 0, color: "#000000").blur(on ? 4 : 0).animation(duration: 1, curve: "linear").id("row\(row)")
+        }
+    }.timeOffset(moment * 2)
+}
+on turn(n) { on = n > 0 }
+on play(n) { plays = n > 0 }
+on shift(n) { moment = n / 100.0 }
+on start(n) { late = n > 0 }

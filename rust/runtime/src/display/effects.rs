@@ -236,6 +236,7 @@ pub struct Effects {
     pub(super) cube: Option<Box<super::cube::Cube>>,
     pub(super) hides_turned_back: bool,
     pub(crate) scroll_path: Option<Arc<super::scroll_path::ScrollPath>>,
+    pub time_offset: f64,
     pub missing: u16,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
@@ -857,6 +858,7 @@ impl Effects {
             key::SCRUB => false,
             key::SHADOW => or(value.finite(), 0.0) != 0.0,
             key::BLUR => or(value.finite(), 0.0) > 0.0,
+            key::TIME_OFFSET => or(value.finite(), 0.0) != 0.0,
             key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
             key::LOADING => kind == Kind::SearchField && value.truthy(),
             key::BENDS_BOTTOM => kind == Kind::Scroll && value.truthy(),
@@ -1130,10 +1132,8 @@ impl Effects {
                         found.dust = super::media_dust::MediaDust::read(&fields, (*limits == MotionLimits::UNTRUSTED).then_some(300.))?;
                     }
                 }
-                key::TRANSFORM
-                | key::SPEED
-                | key::TIME_OFFSET
-                | key::BEGIN_TIME => found.missing = prop.key,
+                key::TIME_OFFSET => found.time_offset = or(value.finite(), 0.0),
+                key::TRANSFORM | key::SPEED | key::BEGIN_TIME => found.missing = prop.key,
                 key::ALPHA_MORPHOLOGY if matches!(prop.value, Value::Record(_)) => {
                     let limit = limits.morphology.min(limits.blur);
                     let number = |key| -> Result<Option<f64>> { Ok(fields.find(key)?.and_then(|v| values.double(v))) };

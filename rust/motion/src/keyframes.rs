@@ -209,6 +209,10 @@ impl KeyframeClock {
         clock
     }
 
+    pub fn move_on(&mut self, by: f64) {
+        self.start -= by;
+    }
+
     pub fn duration(&self) -> f64 {
         self.duration
     }

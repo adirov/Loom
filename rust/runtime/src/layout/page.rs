@@ -1827,11 +1827,16 @@ impl PageLayout {
                     .get(&e)
                     .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &effects) && **old != *effects) =>
             {
+                self.follow_clock(e, effects.time_offset);
                 self.effects.insert(e, effects);
                 true
             }
             Some(_) => false,
-            None => !self.effects.is_empty() && self.effects.remove(&e).is_some(),
+            None if self.effects.is_empty() => false,
+            None => {
+                self.follow_clock(e, 0.0);
+                self.effects.remove(&e).is_some()
+            }
         };
         let tree = &mut self.layout.tree;
         tree.m(e).name = next.name;

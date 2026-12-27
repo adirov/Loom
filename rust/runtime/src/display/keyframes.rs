@@ -442,6 +442,10 @@ impl Playing {
         Self { source: source.clone(), clock, media_offset, is_over: false }
     }
 
+    pub fn move_on(&mut self, by: f64) {
+        self.clock.move_on(by);
+    }
+
     pub fn progress(&self, now: f64) -> Option<f64> {
         self.clock.progress(now)
     }
