@@ -242,6 +242,8 @@ pub(crate) fn accessibility_action(
             }
             (10, &[field, value]) => Some((AccessAction::SetField(integer(field)?, scalar(value)?), Tap::default())),
             (11, &[index]) => Some((AccessAction::Token(integer(index)?), Tap::default())),
+            (12, &[]) => Some((AccessAction::Reveal(None), Tap::default())),
+            (12, &[index]) => Some((AccessAction::Reveal(Some(integer(index)?)), Tap::default())),
             _ => None,
         })?;
         let handle = find::<PageHandle>(id)?;
@@ -272,6 +274,7 @@ pub(crate) fn accessibility_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use loom_runtime::model::Frame;
     use crate::page::{Output, accessibility, motion_tests::test_page, perform};
     use loom_runtime::access::Role;
 
@@ -316,14 +319,20 @@ mod tests {
     }
 
     fn act_on_one(id: u64, index: i64) -> bool {
-        let mut packet = b"LPI1\x06\x01\0\0\0\x03".to_vec();
-        packet.extend(index.to_le_bytes());
-        send(id, 11, &packet)
+        send(id, 11, &one(index))
+    }
+
+    fn one(index: i64) -> Vec<u8> {
+        [&b"LPI1\x06\x01\0\0\0\x03"[..], &index.to_le_bytes()].concat()
     }
 
     fn send(id: u64, action: u32, packet: &[u8]) -> bool {
+        send_to(id, 0, action, packet)
+    }
+
+    fn send_to(id: u64, row: u32, action: u32, packet: &[u8]) -> bool {
         let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
-        let answer = accessibility_action(id, revision, 0, action, Some(packet));
+        let answer = accessibility_action(id, revision, row, action, Some(packet));
         if answer.state == crate::REFUSED {
             return false;
         }
@@ -396,6 +405,30 @@ mod tests {
         assert!(!act(id, 1, &[0.; 4]));
         assert!(!act(id, 8, &[50.]));
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_row_or_a_part_of_it_scrolls_into_sight() {
+        for (index, y) in [(None, Some(60.)), (Some(1), Some(60.)), (Some(2), None), (Some(-1), None)] {
+            let id = open("state code = \"\"\nScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 500); CodeField(count: 2, code: $code).frame(width: 100, height: 40) } }.frame(width: 100, height: 100)");
+            let stands_at = || {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.lock().unwrap();
+                let page = &mut guard.as_mut().unwrap().page;
+                let view = page.snapshot().unwrap();
+                let instance = view.access[1].instance;
+                let identity = view.session.instances()[instance as usize].identity;
+                let window = Frame { x: 0., y: 0., width: 1000., height: 1000. };
+                let frame = page.spoken_frame(instance, identity, (u32::MAX, 0.), window, false).unwrap();
+                frame.map(|frame| frame.y)
+            };
+            assert_eq!(stands_at(), None);
+            let packet = index.map_or(b"LPI1\x06\0\0\0\0".to_vec(), one);
+            assert_eq!(send_to(id, 1, 12, &packet), y.is_some());
+            assert_eq!(stands_at(), y);
+            assert!(!act(id, 12, &[1., 2.]));
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

@@ -461,6 +461,20 @@ impl super::Scene {
         Some(strip.state.layout.slots(strip.state.scroll_offset).collect())
     }
 
+    pub(crate) fn reveal_segment(&mut self, page: &PageLayout, element: u32, index: usize) -> f64 {
+        let Some((titles, rtl)) = page.segment_titles(element) else { return 0. };
+        let view = page.view(element);
+        let is_drawn = self.strips.is_drawn(view.id);
+        let strip = self.strips.of(view);
+        let widths = page.segment_widths.get(&element).filter(|widths| widths.len() == titles.labels.len());
+        if !is_drawn && let Some(widths) = widths {
+            strip.place(titles, page.layout.tree.n(element).frame, rtl, widths);
+            strip.update(titles, None);
+        }
+        strip.state.reveal(index as f64);
+        strip.state.scroll_offset
+    }
+
     pub fn segment_offset(&self, page: &PageLayout, element: u32) -> f64 {
         if page.segment_titles(element).is_none() {
             return 0.;

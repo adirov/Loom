@@ -87,6 +87,7 @@ pub enum AccessAction {
     StepField(u32, bool),
     SetField(u32, f64),
     Token(u32),
+    Reveal(Option<u32>),
     MoveBack,
     MoveForward,
 }
@@ -805,6 +806,9 @@ impl<'doc> Page<'doc> {
         }
         let instance = node.instance;
         let result = catch_unwind(AssertUnwindSafe(|| {
+            if let AccessAction::Reveal(part) = action {
+                return self.reveal(row, part, host);
+            }
             let node = &self.access[row as usize];
             let link = match action {
                 AccessAction::Press => node.link.clone(),
@@ -878,7 +882,7 @@ impl<'doc> Page<'doc> {
                     instance,
                     index: index as usize,
                 }),
-                AccessAction::Link(_) | AccessAction::ScrollTo(_) | AccessAction::StepField(..) | AccessAction::SetField(..) => Ok(false),
+                AccessAction::Link(_) | AccessAction::ScrollTo(_) | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Reveal(_) => Ok(false),
                 AccessAction::Named(_)
                 | AccessAction::Swipe(_)
                 | AccessAction::MoveBack
@@ -900,6 +904,56 @@ impl<'doc> Page<'doc> {
             self.leave_unseen_focus(host)?;
         }
         result
+    }
+
+    fn reveal(&mut self, row: u32, part: Option<u32>, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+        self.sync_controls()?;
+        let node = &self.access[row as usize];
+        let (role, instance) = (node.role, node.instance);
+        let identity = self.session.instances()[instance as usize].identity;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        if state.view.targets().get(instance as usize).is_none_or(|target| target.control.busy) {
+            return Ok(false);
+        }
+        let index = part.map(|part| part as usize);
+        let frame = match (role, index) {
+            (access::Role::Tokens, None) => return Ok(false),
+            (access::Role::Tokens, Some(index)) if index >= crate::controls::token_input::token_keys(&self.session, instance)?.len() => return Ok(false),
+            (access::Role::CodeField, Some(index)) if index >= access::code_cells(&self.session, &self.layout, node)?.items.len() => return Ok(false),
+            (access::Role::TimePicker, Some(index)) if index >= access::time_fields(&self.session, &self.layout, node)?.items.len() => return Ok(false),
+            (access::Role::Tokens | access::Role::CodeField | access::Role::TimePicker, _) | (_, None) => None,
+            (_, Some(index)) if self.layout.has_segment(node.element, index) => {
+                let scene = self.display.drawing_mut();
+                let offset = scene.map_or(0., |scene| scene.reveal_segment(&self.layout, node.element, index));
+                self.layout.segment_layout(node.element).and_then(|layout| layout.slots(offset).nth(index))
+            }
+            (_, Some(index)) => {
+                let Some(frame) = self.link_frames(row, host)?.into_iter().nth(index) else { return Ok(false) };
+                frame
+            }
+        };
+        if self.layout.has_tokens(&self.session, instance) {
+            self.layout.measure_tokens(&self.session, host)?;
+            self.layout.reveal_token(&self.session, instance, index);
+        }
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let captured = state.controls.capture(&mut self.session);
+        if self.layout.awaits_rows() {
+            self.layout.open_rows(f64::INFINITY);
+            self.session.project(|session| session.show(&mut self.layout, host, self.surface.viewport))?;
+            state.view.sync(&self.session, &mut self.layout)?;
+        }
+        let instance = self.session.instances().iter().position(|node| node.identity == identity).ok_or(Error::InvalidReference)?;
+        for (scroll, distance) in state.view.reveal_steps(instance as u32, frame) {
+            let Some(e) = self.layout.element(scroll as usize) else { continue };
+            self.layout.cancel_scroll(e);
+            self.slides.stop(self.layout.identity(e));
+            self.layout.follow_scroll(e, distance);
+        }
+        self.layout.redraw();
+        self.pager_turns.clear();
+        self.present_with_field(self.surface, host, false, None, Some(captured))?;
+        Ok(true)
     }
 
     pub fn step_inputs(

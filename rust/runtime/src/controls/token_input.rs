@@ -270,7 +270,13 @@ impl PageLayout {
         })
     }
 
-    fn reveal_token(&mut self, field: InstanceId, e: u32, index: Option<usize>) {
+    pub(crate) fn has_tokens(&self, session: &Session<'_>, instance: u32) -> bool {
+        Kind::from_code(session.instances()[instance as usize].kind) == Some(Kind::TokenField)
+    }
+
+    pub(crate) fn reveal_token(&mut self, session: &Session<'_>, instance: u32, index: Option<usize>) {
+        let Some(e) = self.element(instance as usize) else { return };
+        let field = session.instances()[instance as usize].identity;
         let Some(places) = self.tokens.places.get(&field) else { return };
         let frame = index.and_then(|index| places.chips.get(index)).unwrap_or(&places.input);
         let (offset, overflow) = self.token_scroll(e, places.height);
@@ -292,9 +298,7 @@ impl PageLayout {
         if !self.place_token(instance, token) {
             self.tokens.waiting = token.map(|token| (field, token));
         }
-        if let Some(e) = self.element(instance as usize) {
-            self.reveal_token(field, e, index);
-        }
+        self.reveal_token(session, instance, index);
         self.redraw();
         changes.push(Change::ChooseToken { instance, token });
         Ok(())

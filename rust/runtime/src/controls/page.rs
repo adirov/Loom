@@ -1666,6 +1666,41 @@ impl ControlPage {
         Some(frame)
     }
 
+    pub(crate) fn reveal_steps(&self, instance: u32, part: Option<Frame>) -> Vec<(u32, f64)> {
+        let mut steps = Vec::new();
+        let Some(node) = self.nodes.get(instance as usize) else { return steps };
+        let own = part.map_or(node.frame, |part| Frame { x: node.frame.x + part.x, y: node.frame.y + part.y, ..part });
+        let mut frame = self.posed(node, own);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let Some(node) = self.nodes.get(parent as usize) else { break };
+            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
+            if !node.transparent {
+                let offset = node.scroll_offset.unwrap_or_default();
+                frame.x -= offset.x;
+                frame.y -= offset.y;
+                if let Some(target) = self.targets.get(parent as usize)
+                    && let Some(mut scroll) = target.scroll
+                {
+                    let before = scroll.value;
+                    scroll.move_by(scroll.step_to(frame, node.frame, target.insets));
+                    let distance = scroll.value - before;
+                    if scroll.horizontal {
+                        frame.x -= distance;
+                    } else {
+                        frame.y -= distance;
+                    }
+                    steps.push((parent, distance));
+                }
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
+                frame = self.posed(node, frame);
+            }
+            child = parent;
+        }
+        steps
+    }
+
     pub(crate) fn spoken_frame(
         &self,
         instance: u32,

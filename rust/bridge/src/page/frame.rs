@@ -357,7 +357,8 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 | AccessAction::Segment(_)
                 | AccessAction::StepField(..)
                 | AccessAction::SetField(..)
-                | AccessAction::Token(_) => return None,
+                | AccessAction::Token(_)
+                | AccessAction::Reveal(_) => return None,
             };
             w.byte(kind)?;
             w.u32(index)?;
