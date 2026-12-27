@@ -19,7 +19,7 @@ use loom_runtime::{
     page::{Page, Scroll, Snapshot, Surface},
     session::{Event, Input},
 };
-use std::fs;
+use std::{fs, time::Instant};
 use wire::Val;
 
 pub mod check {
@@ -470,19 +470,221 @@ fn compare(live: &Snapshot<'_, '_>, new: &Snapshot<'_, '_>, resources: &PageReso
     }
 }
 
+const METRICS: [&str; 9] = [
+    "nodes",
+    "layers",
+    "reused layers",
+    "motions",
+    "pictures",
+    "exit sources",
+    "exits",
+    "lines",
+    "buffer bytes",
+];
+type Counts = [usize; METRICS.len()];
+
+fn counts(s: &Snapshot<'_, '_>, resources: &PageResources) -> Counts {
+    fn bytes<T>(v: &Vec<T>) -> usize {
+        v.capacity() * size_of::<T>()
+    }
+    let tree = &s.layout.layout.tree;
+    let display = s.display;
+    let mut space =
+        bytes(&tree.nodes) + bytes(&tree.lists.ids) + bytes(&display.layers) + bytes(&display.ops);
+    let mut motions = (0..tree.nodes.len())
+        .filter(|&i| s.layout.moves(i as u32))
+        .count();
+    let (sources, exits) = display.drawing().map_or((0, 0), |scene| {
+        space += bytes(&scene.commands) + bytes(&scene.exits.sources) + bytes(&scene.exits.samples);
+        motions += scene.swaps().len();
+        (scene.exits.sources.len(), scene.exits.samples.len())
+    });
+    let mut pictures = resources.departing_pictures.len() + resources.departing_before.len();
+    let mut lines = 0;
+    for (i, layer) in display.layers.iter().enumerate() {
+        for op in display.ops(i) {
+            match op {
+                Op::Text { .. } => lines += resources.text.lines(layer).unwrap().len(),
+                Op::Picture { .. } => {
+                    pictures += resources
+                        .images
+                        .drawing(layer, s.into())
+                        .unwrap()
+                        .pictures
+                        .len()
+                }
+                _ => {}
+            }
+        }
+    }
+    [
+        tree.live_count(),
+        display.layers.len(),
+        display.kept_layers(),
+        motions,
+        pictures,
+        sources,
+        exits,
+        lines,
+        space,
+    ]
+}
+
+#[derive(Default)]
+struct Retention {
+    last: Option<Counts>,
+    increases: Counts,
+}
+
+impl Retention {
+    fn record(&mut self, now: Counts) -> Option<&'static str> {
+        let last = self.last.replace(now)?;
+        for i in 0..METRICS.len() {
+            if now[i] < last[i] {
+                self.increases[i] = 0;
+            } else if now[i] > last[i] {
+                self.increases[i] += 1;
+                if self.increases[i] == 3 {
+                    return Some(METRICS[i]);
+                }
+            }
+        }
+        None
+    }
+}
+
 #[test]
-fn the_same_page_survives_repeated_changes() {
+fn retaining_each_replaced_picture_is_detected() {
     let bytes = compile();
-    let (mut surface, changes) = cycle(1);
+    let mut surface = Surface {
+        viewport: VIEWPORT,
+        ..Surface::default()
+    };
     let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut CellsHost).unwrap();
     let mut resources = PageResources::default();
-    for round in 0..2 {
-        for change in &changes {
+    let mut retained = Retention::default();
+    for i in 0..4 {
+        let live = page.snapshot().unwrap();
+        prepare(&live, &mut resources);
+        let sample = counts(&live, &resources);
+        assert_eq!(
+            retained.record(sample),
+            (i == 3).then_some("pictures"),
+            "{sample:?}"
+        );
+        let old = picture(&live, &resources);
+        resources.departing_pictures.push((false, old));
+        step(
+            &mut page,
+            &mut surface,
+            &Change::Picture((i + 1) % PICTURES.len()),
+            0,
+        );
+    }
+}
+
+fn rss_kib() -> Option<usize> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .ok()?;
+    std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
+}
+
+fn run(bytes: &[u8], seed: u64, long: bool) {
+    let (mut surface, changes) = cycle(seed);
+    let mut page = Page::open_bytes(bytes, Trust::App, &[], &[], surface, &mut CellsHost).unwrap();
+    let mut resources = PageResources::default();
+    let rounds = if long { 200_000 / CYCLE } else { 6 };
+    let interval = if long { 5_000 / CYCLE } else { 3 };
+    let mut retained = Retention::default();
+    let mut scroll_ns = Vec::with_capacity(400);
+    let mut rss = Vec::with_capacity(rounds / interval);
+    let probe = changes.len() - 3;
+    assert!(matches!(changes[probe], Change::Scroll(OFFSET)));
+    for round in 0..rounds {
+        let timed = long && ((10..210).contains(&round) || round >= rounds - 200);
+        for (i, change) in changes.iter().enumerate() {
+            let start = (timed && i == probe).then(Instant::now);
             step(&mut page, &mut surface, change, round);
             prepare(&page.snapshot().unwrap(), &mut resources);
+            if let Some(start) = start {
+                scroll_ns.push(start.elapsed().as_nanos());
+            }
         }
         let live = page.snapshot().unwrap();
-        let other = fresh(&bytes, surface, &live);
-        compare(&live, &other.snapshot().unwrap(), &resources);
+        assert!(
+            !live.moves_on,
+            "seed {seed} round {round}: {}",
+            check::moves_on_reason(&live)
+        );
+        let kept = counts(&live, &resources);
+        if round >= 2
+            && let Some(metric) = retained.record(kept)
+        {
+            panic!(
+                "seed {seed} step {}: {metric} kept rising, {kept:?}",
+                (round + 1) * CYCLE
+            );
+        }
+        if (round + 1) % interval == 0 {
+            if long {
+                rss.extend(rss_kib());
+            }
+            eprintln!(
+                "seed {seed} step {}: {kept:?}, RSS KiB {:?}",
+                (round + 1) * CYCLE,
+                rss.last()
+            );
+            let other = fresh(bytes, surface, &live);
+            compare(&live, &other.snapshot().unwrap(), &resources);
+        }
     }
+    if long {
+        let quartiles = |times: &mut [u128]| {
+            times.sort_unstable();
+            [1, 2, 3].map(|q| times[times.len() * q / 4])
+        };
+        let early = quartiles(&mut scroll_ns[..200]);
+        let late = quartiles(&mut scroll_ns[200..]);
+        eprintln!("seed {seed}: scroll quartiles ns {early:?} -> {late:?}");
+        assert!(late[0] <= early[2], "seed {seed}: slower scroll");
+        if rss.len() == rounds / interval {
+            let medians: Vec<_> = rss[4..]
+                .chunks_exact_mut(9)
+                .map(|part| {
+                    part.sort_unstable();
+                    part[4]
+                })
+                .collect();
+            assert!(
+                !medians.windows(2).all(|p| p[0] < p[1]),
+                "seed {seed}: RSS grew across four windows {medians:?} KiB"
+            );
+        } else {
+            eprintln!("seed {seed}: RSS unavailable, checked buffer capacities");
+        }
+    }
+}
+
+#[test]
+fn the_same_page_survives_repeated_changes() {
+    let range = std::env::var("LOOM_LONG_RUN").ok();
+    let (start, end) = range
+        .as_deref()
+        .unwrap_or("1..=1")
+        .split_once("..=")
+        .expect("LOOM_LONG_RUN=1..=2");
+    let seeds = start.parse().unwrap()..=end.parse().unwrap();
+    assert!(!seeds.is_empty());
+    eprintln!("{METRICS:?}");
+    let bytes = compile();
+    let mut failures = Vec::new();
+    for seed in seeds {
+        eprintln!("seed {seed}");
+        if std::panic::catch_unwind(|| run(&bytes, seed, range.is_some())).is_err() {
+            failures.push(seed);
+        }
+    }
+    assert!(failures.is_empty(), "failed seeds: {failures:?}");
 }
