@@ -338,6 +338,21 @@ fn first_realization_does_not_animate_but_appending_to_visible_rows_does() {
 }
 
 #[test]
+fn what_appears_below_the_window_is_at_rest_when_it_scrolls_in() {
+    let bytes = page(FLIGHTS);
+    let groups = |by| {
+        let mut shown = Shown::open(&bytes);
+        shown.present(1.0);
+        shown.act(Act::Do("enter"));
+        shown.present(1.01);
+        shown.act(Act::Wheel(0, by));
+        shown.present(1.03);
+        shown.display.flight_groups().len()
+    };
+    assert_eq!([0.0, 400.0, 720.0].map(groups), [18, 8, 0]);
+}
+
+#[test]
 fn live_host_attachments_do_not_share_the_static_layer_cache() {
     let bytes = page(PAGE);
     let mut shown = Shown::open(&bytes);

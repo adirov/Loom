@@ -2,6 +2,7 @@ use super::box_model::Size;
 use super::page::{PageLayout, TextHost};
 use super::style::flag;
 use super::tree::{EMPTY_REVEAL, Kind, NIL, Tree, bit};
+use crate::hashing::Map;
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Event, Session};
@@ -596,6 +597,19 @@ impl PageLayout {
         let first = first_row(tree, rows, seen.top);
         let end = tree.rows(rows).offsets.partition_point(|&o| o < seen.top + seen.length);
         first as u32..end.max(first) as u32
+    }
+
+    pub(crate) fn shows_row(&self, row: u32, viewport: Size, shown: &mut Map<u32, Range<u32>>) -> bool {
+        let tree = &self.layout.tree;
+        let rows = tree.n(row).parent;
+        if rows == NIL || !tree.is_lazy(rows) {
+            return true;
+        }
+        let range = shown.entry(rows).or_insert_with(|| {
+            let seen = self.window(rows, viewport);
+            seen.map_or(0..0, |seen| self.shown_rows(rows, &seen))
+        });
+        range.contains(&tree.n(row).row)
     }
 
     pub(super) fn rows_within(&self, rows: u32, seen: &Window, ahead: f64) -> Range<u32> {
