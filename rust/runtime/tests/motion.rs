@@ -105,6 +105,7 @@ fn replay(text: &str) -> usize {
             let stage = Stage::at(time);
             page.scene_at(stage, VIEWPORT, Grid::default(), &mut scene);
             assert!(scene.is_complete());
+            assert!(scene.missing.is_empty(), "{:?}", scene.missing);
             let mut elements = BTreeMap::new();
             visit(&page, &session, page.root(), &mut elements);
             loop {

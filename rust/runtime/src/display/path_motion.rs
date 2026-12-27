@@ -160,6 +160,12 @@ impl Outline {
         })
     }
 
+    pub fn move_on(&mut self, by: f64) {
+        if let Some(run) = &mut self.run {
+            run.pace.move_on(by);
+        }
+    }
+
     pub fn running(&self) -> bool {
         self.run.is_some()
     }
@@ -281,6 +287,15 @@ mod tests {
         outline.aim(&start, false, frame, None, false, 1.5);
         assert!(!outline.running());
         assert!(outline.shown.is_none());
+    }
+
+    #[test]
+    fn a_path_whose_clock_is_moved_goes_on_from_there() {
+        let mut outline = Outline::new(&Arc::from("M0 0L10 0"));
+        outline.aim(&Arc::from("M0 0L20 0"), false, Frame::default(), linear(0.), false, 0.);
+        outline.move_on(0.5);
+        outline.look(0.25);
+        assert_eq!(parse(outline.shown.as_deref().unwrap()), parse("M0 0L17.5 0"));
     }
 
     #[test]

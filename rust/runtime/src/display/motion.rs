@@ -179,6 +179,10 @@ impl Pace {
         Self { curve, start }
     }
 
+    fn move_on(&mut self, by: f64) {
+        self.start -= by;
+    }
+
     fn is_over(&self, now: f64, tail: f64) -> bool {
         now - self.start >= self.curve.delay + self.curve.duration + tail
     }
@@ -231,6 +235,12 @@ impl<T: Blended> Track<T> {
         self.start.is_some()
     }
 
+    pub fn move_on(&mut self, by: f64) {
+        if let Some((_, pace)) = &mut self.start {
+            pace.move_on(by);
+        }
+    }
+
     pub fn settle(&mut self, now: f64) -> bool {
         self.aim(self.target, None, true, now);
         self.runs()
@@ -276,6 +286,12 @@ impl MovingShadow {
 
     fn runs(&self) -> bool {
         self.opacity.runs() || self.radius.runs() || self.offset.runs()
+    }
+
+    fn move_on(&mut self, by: f64) {
+        self.opacity.move_on(by);
+        self.radius.move_on(by);
+        self.offset.move_on(by);
     }
 
     fn value(&self, now: f64) -> Option<ShownShadow> {
@@ -446,6 +462,29 @@ impl Motion {
             || self.shadow.runs()
     }
 
+    fn move_on(&mut self, by: f64) {
+        self.center.move_on(by);
+        self.size.move_on(by);
+        self.opacity.move_on(by);
+        self.turn.move_on(by);
+        self.radii.move_on(by);
+        self.fill.move_on(by);
+        self.border.move_on(by);
+        self.edge.move_on(by);
+        self.blur.move_on(by);
+        self.trim.move_on(by);
+        self.shadow.move_on(by);
+        if let Some(path) = &mut self.path {
+            path.move_on(by);
+        }
+        if let Some(playing) = &mut self.playing {
+            playing.move_on(by);
+        }
+        if let Some(settling) = &mut self.settling {
+            settling.since -= by;
+        }
+    }
+
     pub(super) fn follow(&mut self, base: &Arc<super::Effects>, shown: &Shown) -> Arc<super::Effects> {
         if let Some((known, own)) = &mut self.followed
             && Arc::ptr_eq(known, base)
@@ -588,6 +627,15 @@ pub(crate) struct Movers {
 impl Movers {
     pub fn loops(&self) -> Option<f64> {
         self.time.filter(|_| !self.is_calm)
+    }
+
+    pub fn move_on(&mut self, by: f64, mut moves: impl FnMut(u32) -> bool) {
+        for (&e, motion) in &mut self.motions {
+            if moves(e) {
+                motion.move_on(by);
+            }
+        }
+        self.updates.move_on(by, moves);
     }
 
     pub fn begin(&mut self, size: [f64; 2], effects: &super::EffectTable, mut dropped: impl FnMut(u32)) {

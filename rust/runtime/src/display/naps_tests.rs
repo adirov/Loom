@@ -927,6 +927,32 @@ fn an_offset_row_sleeps_on_both_sides_of_the_window_and_is_seen_between_them() {
 }
 
 #[test]
+fn a_dot_that_sleeps_outside_moves_again_when_its_clock_goes_back() {
+    let mut rows = Rows::new(2);
+    let (root, dots) = (rows.root, rows.dots.clone());
+    let [outer, dot] = dots[..] else { panic!() };
+    let way = [Input::Double(-600.), Input::Double(0.)];
+    for page in &mut rows.pages {
+        page.layout.tree.set_children(root, &[outer]);
+        page.layout.tree.set_children(outer, &[dot]);
+        page.layout.tree.put(outer, Frame { x: 200., y: 150., width: 12., height: 12. });
+        page.layout.tree.put(dot, Frame { x: 0., y: 600., width: 12., height: 12. });
+        animate(page, dot, &[("y", Input::List(&way)), ("duration", Input::Double(0.2))]);
+    }
+    rows.show("the start");
+    assert!(rows.draws(dot));
+    (0..30).for_each(|_| _ = rows.show("the end"));
+    assert!(!rows.draws(dot) && rows.scenes[0].wake.is_none());
+    assert!(rows.show("the end") > 0);
+    for page in &mut rows.pages {
+        page.follow_clock(outer, -0.5);
+        page.effects.insert(outer, Effects { time_offset: -0.5, ..Default::default() }.into());
+    }
+    rows.show("its clock went back");
+    assert!(rows.draws(dot) && rows.scenes[0].wake.is_some());
+}
+
+#[test]
 fn a_dot_that_wakes_its_row_lets_the_others_sleep_on() {
     let mut rows = Rows::new(8);
     let (root, dots) = (rows.root, rows.dots.clone());
