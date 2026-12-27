@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Display, DisplayLayer, Grid, Scene, Stage, Step, Theme};
+use loom_runtime::display::{Display, DisplayLayer, Effect, Grid, Scene, Stage, Step, Theme};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -689,4 +689,22 @@ fn a_hosted_view_isnt_asked_for_while_its_entrance_is_unseen() {
         (fills, hosted)
     });
     assert_eq!(seen, [(1, 0), (1, 0), (1, 1)]);
+}
+
+#[test]
+fn what_loops_inside_an_entering_element_starts_when_it_is_first_seen() {
+    let bytes = page(include_str!("fixtures/display-entering-loop.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.session.step(&[Event::Handler("show", &[])]).unwrap();
+    let moved = [1.0, 1.1, 1.2, 1.3].map(|now| {
+        shown.present(now);
+        let commands = &shown.display.drawing().unwrap().commands;
+        let shifts = commands.iter().filter_map(|command| match command.step {
+            Step::Group { effect: Effect::Transform(by), .. } => Some(by.tx.abs().round()),
+            _ => None,
+        });
+        shifts.sum::<f64>()
+    });
+    assert_eq!(moved, [0.0, 0.0, 10.0, 20.0]);
 }

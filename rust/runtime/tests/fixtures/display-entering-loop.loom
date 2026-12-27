@@ -1,0 +1,10 @@
+state show = false
+ZStack(alignment: .topLeading) {
+  Rect().background("#000000").frame(width: 160, height: 96)
+  if show {
+    ZStack(alignment: .topLeading) {
+      Rect().background("#ffffff").frame(width: 10, height: 10).keyframes(x: [0, 100], duration: 1, repeat: true, curve: "linear")
+    }.frame(width: 120, height: 20).transition("fade")
+  }
+}.frame(width: 160, height: 96)
+on show() { show = true }

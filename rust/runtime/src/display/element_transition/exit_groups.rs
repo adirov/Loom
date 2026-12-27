@@ -57,6 +57,7 @@ pub struct Source {
     pub matched: Vec<(Range<usize>, u32)>,
     pub slides: Range<usize>,
     waves: Vec<u64>,
+    pub entered: Option<Pose>,
     pub id: u64,
     pub start: usize,
     pub end: usize,
@@ -397,6 +398,42 @@ impl PageLayout {
         }
         let parent = self.layout.tree.n(element).parent;
         self.exit_owner(parent, None).map(|_| moving)
+    }
+
+    pub fn entering(&self, element: u32, [x, y]: [f64; 2]) -> Option<(f64, Affine)> {
+        let pose = self.entrances.pose(element).filter(|pose| pose.opacity > 0. && self.leaves_whole(element))?;
+        if pose.scale == 1. && pose.offset.x == 0. && pose.offset.y == 0. {
+            return Some((pose.opacity, Affine::moved(0., 0.)));
+        }
+        let Frame { width, height, .. } = self.layer(element, self.layout.tree.n(element).frame);
+        let turn = Turn { scale: [pose.scale; 2], ..Turn::STILL };
+        let turned = self.turned(element, turn, Frame { x, y, width, height });
+        Some((pose.opacity, turned.then(Affine::moved(pose.offset.x, pose.offset.y))))
+    }
+
+    pub(in crate::display) fn enters_unshown(&self, element: u32) -> bool {
+        self.entrances.pose(element).is_some_and(|pose| pose.opacity == 0.)
+            && self.movers.channel_track(element, Channel::Opacity).is_none()
+            && self.leaves_whole(element)
+    }
+
+    pub(in crate::display) fn leave_unseen(&mut self, element: u32) {
+        let mut rest = self.layout.tree.children(element).to_vec();
+        while let Some(child) = rest.pop() {
+            self.movers.leave_unseen(child);
+            rest.extend_from_slice(self.layout.tree.children(child));
+        }
+    }
+
+    fn leaves_whole(&self, element: u32) -> bool {
+        (self.entrances.has_style(element) || self.leaves_alone(element))
+            && !(self.matching.matches_views && self.holds_matched(element))
+    }
+
+    fn holds_matched(&self, element: u32) -> bool {
+        let tree = &self.layout.tree;
+        tree.n(element).kind == Kind::Media || self.matching.named(element)
+            || tree.children(element).iter().any(|&child| self.holds_matched(child))
     }
 
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
@@ -1099,6 +1136,7 @@ impl ExitGroups {
             matched: Vec::new(),
             slides: 0..0,
             waves: Vec::new(),
+            entered: page.entrances.pose(element).filter(|pose| pose.opacity > 0. && pose.scale > 0.),
             id: departure.element.0,
             start: range.start,
             end: range.end,

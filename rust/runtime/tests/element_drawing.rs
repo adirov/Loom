@@ -61,7 +61,9 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
             .iter()
             .filter(|c| matches!(c.step, Step::Fill { .. }))
             .count();
-        assert_eq!(fills, if t == 1. { 1 } else { 2 });
+        assert_eq!(fills, 2);
+        let unshown = |c: &loom_runtime::display::Command| matches!(c.step, Step::Group { effect: Effect::Opacity(0.), .. });
+        assert_eq!(scene.commands.iter().any(unshown), t == 1.);
         if t == 1.5 {
             for effect in [Effect::Opacity(0.5), Effect::Blur(4.)] {
                 assert!(
