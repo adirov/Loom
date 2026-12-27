@@ -18,16 +18,33 @@ COLUMNS = [f"{direction if direction == 'rtl' else theme} {scale}x"
 
 def screens(swift, root):
     generated = root / "generated"
+    pages, other = [], []
     for path in local(swift, root):
         if path.parent.parent == generated / "gallery":
-            yield "gallery/" + path.parent.name, path
-        elif path.suffix == ".loom":
-            mock = any(path.with_suffix(suffix).is_file() for suffix in (".mock.json", ".mock.loom"))
-            if path.parent == generated:
-                if mock:
-                    yield "layout/" + path.stem, path
-            elif mock or DEMO in path.parents or path.parent == ROOT / "Devkit/desktop/demo":
-                yield path.relative_to(ROOT).with_suffix("").as_posix(), path
+            pages.append(("gallery/" + path.parent.name, path, "default"))
+            continue
+        if path.suffix != ".loom" or path.parent == generated and path.name.startswith("fuzz-"):
+            continue
+        name = ("layout/" + path.stem if path.parent == generated
+                else path.relative_to(ROOT).with_suffix("").as_posix())
+        mock = any(path.with_suffix(suffix).is_file() for suffix in (".mock.json", ".mock.loom"))
+        demo = DEMO in path.parents or path.parent == ROOT / "Devkit/desktop/demo"
+        target = pages if mock or demo else other
+        target.append((name, path, "default"))
+    return sorted(pages), sorted(other)
+
+
+def inputs(swift, root):
+    pages, other = screens(swift, root)
+    named = []
+    for name, path, _ in pages:
+        mock = path.with_suffix(".mock.json")
+        if mock.exists():
+            scenarios = json.loads(mock.read_bytes()).get("scenarios", {})
+            for scenario in sorted(scenarios.keys() - {"default"}):
+                named.append((f"{name}@{scenario}", path, scenario))
+    return {"Gallery, benchmarks and demos": pages, "Named opens before actions": named,
+            "Other tracked inputs, including modules": other}
 
 
 def prepare(swift, source, bundle):
@@ -39,7 +56,7 @@ def prepare(swift, source, bundle):
     (bundle / "steps").write_text("1")
 
 
-def configure(bundle, theme, direction):
+def configure(bundle, theme, direction, scenario="default"):
     loom = bundle / "page.mock.loom"
     if loom.exists():
         original = bundle / "original.mock.loom"
@@ -50,8 +67,10 @@ def configure(bundle, theme, direction):
         return
     mock = bundle / "page.mock.json"
     data = json.loads(mock.read_bytes()) if mock.exists() else {}
-    data.setdefault("scenarios", {})["software"] = dict(theme=theme, direction=direction)
-    mock.write_text(json.dumps(data))
+    variants = data.setdefault("scenarios", {})
+    overrides = variants[scenario] if scenario != "default" else {}
+    variants["software"] = dict(overrides, theme=theme, direction=direction)
+    mock.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -85,7 +104,7 @@ def failure(error, stage, bundle):
     return stage + " " + message[:160]
 
 
-def measure(swift, native, source, bundle, bench=False):
+def measure(swift, native, source, bundle, bench=False, scenario="default"):
     try:
         prepare(swift, source, bundle)
         env = host_environment(swift, bundle, bundle)
@@ -96,7 +115,7 @@ def measure(swift, native, source, bundle, bench=False):
     hosts = bundle / "hosts"
     results = []
     for theme, direction in LOOKS:
-        configure(bundle, theme, direction)
+        configure(bundle, theme, direction, scenario)
         hosts.write_bytes(b"")
         try:
             events = subprocess.run([swift, "project", bundle, hosts], capture_output=True,
@@ -199,11 +218,14 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         control(args.swift, args.native, root)
-        rows = {}
-        for name, source in sorted(screens(args.swift, root)):
-            with tempfile.TemporaryDirectory(dir=root) as scratch:
-                rows[name] = measure(args.swift, args.native, source, Path(scratch), name.startswith("layout/"))
-        report(rows)
+        for title, cases in inputs(args.swift, root).items():
+            rows = {}
+            for name, source, scenario in cases:
+                with tempfile.TemporaryDirectory(dir=root) as scratch:
+                    rows[name] = measure(args.swift, args.native, source, Path(scratch),
+                                         name.startswith("layout/"), scenario)
+            print(f"\n## {title}\n")
+            report(rows)
 
 
 if __name__ == "__main__":

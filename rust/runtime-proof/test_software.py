@@ -10,6 +10,28 @@ import check_software as check
 
 
 class SoftwareScreens(unittest.TestCase):
+    def test_scopes_keep_modules_and_named_scenarios_out_of_page_totals(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "screen.mock.json").write_text('{"scenarios":{"default":{},"large":{"width":800}}}')
+            paths = [root / "screen.loom", root / "other.loom", root / "generated/fuzz-1.loom"]
+            with patch.object(check, "ROOT", root), patch.object(check, "local", return_value=paths):
+                groups = check.inputs(None, root)
+            self.assertEqual([[name for name, _, _ in group] for group in groups.values()],
+                             [["screen"], ["screen@large"], ["other"]])
+
+    def test_scenario_preserves_named_inputs_across_looks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp)
+            mock = bundle / "page.mock.json"
+            original = dict(width=230, state={"count": 7}, direction="rtl", theme="dark")
+            mock.write_text(json.dumps(dict(scenarios=dict(large=original))))
+            for theme, direction in check.LOOKS:
+                check.configure(bundle, theme, direction, "large")
+                scenarios = json.loads(mock.read_bytes())["scenarios"]
+                self.assertEqual(scenarios["large"], original)
+                self.assertEqual(scenarios["software"], dict(original, theme=theme, direction=direction))
+
     def test_selects_generated_gallery_and_mocked_screens_only_once(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -21,8 +43,10 @@ class SoftwareScreens(unittest.TestCase):
                      generated / "chat.loom", generated / "kit.loom",
                      root / "screen.loom", root / "module.loom"]
             with patch.object(check, "ROOT", root), patch.object(check, "local", return_value=paths):
-                names = [name for name, _ in check.screens(None, root)]
+                pages, others = check.screens(None, root)
+                names = [name for name, _, _ in pages]
             self.assertEqual(names, ["gallery/layout", "layout/chat", "screen"])
+            self.assertEqual([name for name, _, _ in others], ["layout/kit", "module"])
 
     def test_keeps_default_state_and_dimensions(self):
         with tempfile.TemporaryDirectory() as temp:
