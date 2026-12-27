@@ -892,7 +892,7 @@ impl Report {
                             let prior = s.effects().len();
                             consumed = outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
                             if s.revision() != before || s.effects().len() != prior {
-                                host.collect(s, &reader)?;
+                                host.collect_from(s, &reader, prior)?;
                             }
                         }
                         match input.text(op)? {
