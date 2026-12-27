@@ -522,6 +522,25 @@ fn a_page_under_wayland_copies_through_the_app() {
 }
 
 #[test]
+fn a_page_does_not_copy_or_clear_an_existing_clipboard_without_selection() {
+    let mut other = Engine::start(json!({}));
+    other.load("app://other/clipboard");
+    other.click(50, 60);
+    other.wait(|event| event["body"] == "written");
+
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/clipboard");
+    engine.send(json!({"do": "copy", "cuts": false}));
+    engine.call("document.title", json!({}), false);
+    assert!(!engine.seen.iter().any(|event| event["event"] == "copied"));
+
+    engine.click(50, 20);
+    let asked = engine.until("paste");
+    engine.send(json!({"do": "answer", "question": asked["question"], "value": true}));
+    assert_eq!(engine.wait(|event| event["body"]["read"].is_string())["body"]["read"], "address");
+}
+
+#[test]
 fn a_list_offers_its_entries_and_takes_a_choice() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/form");

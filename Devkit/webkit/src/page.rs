@@ -67,6 +67,10 @@ fn clipboard() -> gtk::Clipboard {
     gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)
 }
 
+fn clipboard_owner() -> Option<usize> {
+    gdk::selection_owner_get(&gdk::SELECTION_CLIPBOARD).map(|owner| owner.as_ptr() as usize)
+}
+
 fn boxed() -> bool {
     let quiet = |program: &str, arguments: &[&str]| Command::new(program).args(arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success());
     std::env::var_os(UNBOXED).is_none() && quiet("bwrap", &["--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "true"]) && quiet("xdg-dbus-proxy", &["--version"])
@@ -265,8 +269,14 @@ impl Page {
             let with = with.clone();
             move |_, result| {
                 let Some(text) = result.js_value().map(|value| value.to_str()) else { return };
-                clipboard().clear();
-                with(&|page| page.tell("copied", json!({"text": text.as_str()})));
+                let text = text.to_string();
+                clipboard().request_text(move |clipboard, clipboard_text| {
+                    if clipboard_text != Some(text.as_str()) {
+                        return;
+                    }
+                    clipboard.clear();
+                    with(&|page| page.tell("copied", json!({"text": text})));
+                });
             }
         });
         for scheme in command["schemes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -710,16 +720,19 @@ impl Page {
             "commit" => input::commit(view, text(command, "text")),
             "choose" => self.choose(command["index"].as_u64().and_then(|index| u32::try_from(index).ok()), text(command, "text")),
             "copy" => {
-                let (page, cuts) = (Rc::downgrade(self), command["cuts"] == true);
-                view.evaluate_javascript(scripts::SELECTED, Some(scripts::WORLD), None, gio::Cancellable::NONE, move |result| {
-                    let (Some(page), Ok(value)) = (page.upgrade(), result) else { return };
-                    let selected = value.to_str();
-                    if !selected.is_empty() {
-                        page.tell("copied", json!({"text": selected.as_str()}));
-                        if cuts {
-                            page.view.execute_editing_command("Delete");
+                let (page, owner) = (Rc::downgrade(self), clipboard_owner());
+                view.execute_editing_command(if command["cuts"] == true { "Cut" } else { "Copy" });
+                view.evaluate_javascript("0", Some(scripts::WORLD), None, gio::Cancellable::NONE, move |_| {
+                    let Some(current) = clipboard_owner().filter(|current| Some(*current) != owner) else { return };
+                    clipboard().request_text(move |clipboard, text| {
+                        if clipboard_owner() != Some(current) {
+                            return;
                         }
-                    }
+                        clipboard.clear();
+                        if let (Some(page), Some(text)) = (page.upgrade(), text) {
+                            page.tell("copied", json!({"text": text}));
+                        }
+                    });
                 });
             }
             "background" => {

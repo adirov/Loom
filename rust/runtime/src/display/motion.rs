@@ -63,7 +63,7 @@ impl<const N: usize> Blended for [f64; N] {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Lengths<const N: usize>([f64; N]);
+pub(super) struct Lengths<const N: usize>(pub [f64; N]);
 
 impl<const N: usize> Blended for Lengths<N> {
     fn blended(self, to: Self, by: f64) -> Self {
@@ -177,7 +177,7 @@ pub(crate) struct Pace {
 }
 
 impl Pace {
-    fn new(mut curve: Curve, start: f64) -> Self {
+    pub fn new(mut curve: Curve, start: f64) -> Self {
         let playing = curve.playing_duration();
         if playing < f64::from(f32::MAX) {
             curve.duration = playing;

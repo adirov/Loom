@@ -123,7 +123,6 @@ final class RecordedDragTests: RecordedEventsTestCase {
     }
 
     func testARowSwipedOpenAndClosed() throws {
-        let known = ["2 swipe: row", "3 swipe: row", "4 swipe: delete, row", "5 swipe: delete, row", "6 swipe: delete, row", "7 lift: delete, pin, row", "8 touch: delete, pin, row", "9 swipe: delete, row", "10 swipe: row", "11 swipe: row"]
         try compare("""
         0.000 touch 200 30 0 0
         0.016 swipe 200 30 -8 0
@@ -137,7 +136,7 @@ final class RecordedDragTests: RecordedEventsTestCase {
         1.432 swipe 120 30 50 0
         1.448 swipe 120 30 60 0
         1.464 lift 120 30 0 0
-        """, on: swipeRow(), recording: "swipe", settles: true, known: known, because: "On a Rust page a swiped row stays in its place and shows no buttons (#4622)")
+        """, on: swipeRow(), recording: "swipe", settles: true)
     }
 
     private func longList() -> Page {

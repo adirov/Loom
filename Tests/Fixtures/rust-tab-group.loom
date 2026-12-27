@@ -1,0 +1,12 @@
+meta tabGroup = "tabs"
+meta tabGroupState = "group"
+state group = ["selected": 0, "reorder": false, "hidden": false]
+state picked = -1
+on tabSelect(index, dragged) { picked = index }
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        for i in range(2) key i {
+            Rect().fill(.accent).frame(width: 96, height: 40).margin(leading: 4 + i * 96, top: 4).id("tabs.item." + str(i))
+        }
+    }.id("tabs").frame(width: 200, height: 48).margin(leading: 20, top: 6)
+}

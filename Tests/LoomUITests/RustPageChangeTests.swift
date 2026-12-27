@@ -578,6 +578,22 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testATabGroupDrawnByRustKnowsItsAreaAndTakesThePress() throws {
+        LoomTabGroup.install()
+        try withRustUI {
+            let (view, window) = try makeHostedView(Self.fixture("rust-tab-group"), state: [:], size: CGSize(width: 240, height: 60))
+            XCTAssertTrue(view.rustPage?.isLive == true)
+            XCTAssertEqual(view.pageRect(id: "tabs"), CGRect(x: 20, y: 6, width: 200, height: 48))
+            view.allowsHitTest = { [weak view] in view?.pageRect(id: "tabs")?.contains($0) == true }
+            for (type, press) in [(NSEvent.EventType.leftMouseDown, view.mouseDown), (.leftMouseUp, view.mouseUp)] {
+                let point = view.convert(NSPoint(x: 170, y: 30), to: nil)
+                XCTAssertTrue(window.contentView?.superview?.hitTest(point) === view)
+                press(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            XCTAssertEqual(view.value(of: "picked"), .int(1))
+        }
+    }
+
     func testTheLivePagePlacesAndRetiresItsNamedMediaSlot() throws {
         let source = try Self.fixture("media-slot-placement")
         for mode in [false, true] {
@@ -1545,6 +1561,23 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testAFieldInAScrollAreaThatIsOpenFromTheStartTakesTheClick() throws {
+        let source = "state name = \"\"\nstate bio = \"\"\nZStack { Text(\"page\")\nZStack { Rect().fill(\"#00000040\").fillWidth().fillHeight()\nScrollView { VStack(spacing: 8) { TextField(\"Name\", text: $name).id(\"f\").frame(height: 32)\nTextField(\"Bio\", text: $bio).id(\"g\").frame(height: 32) }.padding(20) }.frame(width: 340, height: 200).background(\"#ffffff\") }.fillWidth().fillHeight() }.fillWidth().fillHeight()"
+        var frames: [[CGRect]] = []
+        try inBothDisplays { isRust in
+            let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 420, height: 500))
+            defer { window.close() }
+            let fields = view.fields.values.map { $0.convert($0.bounds, to: view) }.sorted { $0.minY < $1.minY }
+            XCTAssertEqual(fields.count, 2, "rust \(isRust)"); frames.append(fields)
+            for field in fields { XCTAssertTrue(view.hitTest(view.convert(CGPoint(x: field.midX, y: field.midY), to: view.superview)) is NSTextField, "rust \(isRust)") }
+        }
+        XCTAssertEqual(frames.count, 2)
+        for (swift, rust) in zip(frames[0], frames[1]) {
+            XCTAssertEqual(swift.minX, rust.minX, accuracy: 1); XCTAssertEqual(swift.minY, rust.minY, accuracy: 1)
+            XCTAssertEqual(swift.width, rust.width, accuracy: 1); XCTAssertEqual(swift.height, rust.height, accuracy: 1)
+        }
+    }
+
     private func redBox(in view: LoomView) throws -> CGRect {
         let width = Int(view.bounds.width), height = Int(view.bounds.height)
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -1621,11 +1654,32 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    private func sendWheel(_ view: LoomView, _ dy: Int32, dx: Int32 = 0, phase: Int64) throws {
+    private func sendWheel(_ view: LoomView, _ dy: Int32, dx: Int32 = 0, phase: Int64, at point: CGPoint = CGPoint(x: 100, y: 120)) throws {
         let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: event)), at: CGPoint(x: 100, y: 120)); flush(view)
+        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: event)), at: point); flush(view)
+    }
+
+    func testAListInASheetThatIsOpenFromTheStartTakesTheWheel() throws {
+        let row = "Text(\"row \\(i)\").frame(height: 40).fillWidth()"
+        let sheet = "VStack { Text(\"sheet\").frame(height: 40)\nScrollView { List(spacing: 0) { for j in range(100) key j { Text(\"person \\(j)\").frame(height: 30).fillWidth().background(\"#ffe0e0\").onTap { picked = j } } } }.frame(height: 160).id(\"people\") }.frame(width: 340).background(\"#ffffff\")"
+        let source = "state picked = -1\nstate open = true\nZStack { VStack(spacing: 0) { Text(\"page\").frame(height: 40)\nScrollView { List(spacing: 0) { for i in range(300) key i { \(row) } } }.grow() }.fillWidth().fillHeight()\nif open { ZStack { Rect().fill(\"#00000040\").fillWidth().fillHeight()\n\(sheet) }.fillWidth().fillHeight() } }.fillWidth().fillHeight()"
+        var picked: [Value?] = []
+        try inBothDisplays { isRust in
+            let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 420, height: 500))
+            defer { window.close() }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4)); flush(view)
+            for (dy, phase) in [(Int32(0), Int64(1))] + Array(repeating: (-30, 2), count: 10) + [(0, 4)] { try sendWheel(view, dy, phase: phase, at: CGPoint(x: 200, y: 270)) }
+            view.layerScrollMotion.stopGlide(touching: false); flush(view)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1)); flush(view)
+            try mouse(view, .leftMouseDown, 200, 270); flush(view)
+            try mouse(view, .leftMouseUp, 200, 270); flush(view)
+            XCTAssertEqual(try XCTUnwrap(view.element(id: "people")).scrollPosition, 300, accuracy: 1, "rust \(isRust)")
+            picked.append(view.runtime.value(of: "picked"))
+        }
+        XCTAssertEqual(picked.count, 2); XCTAssertEqual(picked.first, picked.last)
+        XCTAssertNotEqual(picked.first, .int(-1))
     }
 
     private func drag(_ view: LoomView, by dy: Int32) throws {

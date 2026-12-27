@@ -61,7 +61,8 @@ final class TypedLetterTests: WindowStageTestCase {
         draw()
     }
 
-    private func type(_ text: String) { text.forEach { typeText(0, session: 0, text: String($0)) } }
+    private func type(_ text: String) { text.forEach { $0 == " " ? press("space") : typeText(0, session: 0, text: String($0)) } }
+    private func press(_ name: String, _ modifiers: UInt32 = 0) { key(0, UInt32(Screen.keys.firstIndex(of: name)!), modifiers) }
     private var query: String? { view.runtime.value(of: "query")?.asString }
 
     func testALetterThatOpensASearchStandsInIt() {
@@ -81,19 +82,8 @@ final class TypedLetterTests: WindowStageTestCase {
         XCTAssertEqual(heard, ["L"])
     }
 
-    func testLettersOfEveryAlphabetReachTheKeysOfTheWindow() {
-        onLetterSearch()
-        for letter in ["п", "é", "ł", "ش", "語"] {
-            view.runtime.set("query", .string(""))
-            leaveTheField()
-            type(letter)
-            XCTAssertEqual(query, letter)
-        }
-        XCTAssertEqual(heard, ["п", "é", "ł", "ش", "語"])
-    }
-
-    func testSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
-        let signs = ["@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"]
+    func testLettersSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
+        let signs = ["п", "é", "ł", "ش", "語", "@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"]
         onLetterSearch()
         for sign in signs {
             view.runtime.set("query", .string(""))
@@ -135,8 +125,8 @@ final class TypedLetterTests: WindowStageTestCase {
         editor.attach(to: message)
         draw()
         onLetter { [unowned self] in XCTAssertTrue(window.makeFirstResponder(message)) }
-        type("Hey")
-        XCTAssertEqual(editor.string, "Hey")
+        type("Hey you")
+        XCTAssertEqual(editor.string, "Hey you")
         XCTAssertEqual(query, "")
         XCTAssertEqual(heard, ["H"])
     }
@@ -192,7 +182,8 @@ final class TypedLetterTests: WindowStageTestCase {
                 XCTAssertEqual(text(), part)
             }
             typeText(0, session: session, text: "日本")
-            XCTAssertEqual(text(), "日本")
+            type(" 2")
+            XCTAssertEqual(text(), "日本 2")
             XCTAssertEqual(asks, 1)
         }
     }
@@ -324,7 +315,7 @@ final class TypedLetterTests: WindowStageTestCase {
         let field = searchInput()
         window.router.setResponder(with: self, priority: .low, ignoring: LoomWindowRouter.movementKeys) { field }
         for (name, modifiers) in [("down", 0), ("escape", 0), ("space", 0), ("f", 2), ("f", 4), ("f", 2 | 16)] as [(String, UInt32)] {
-            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers)
+            press(name, modifiers)
             XCTAssertNil(window.focusTarget, name)
         }
         type(" \u{a0}")
@@ -356,7 +347,7 @@ final class TypedLetterTests: WindowStageTestCase {
 
     func testAShortcutThatOpensAFieldTypesNothing() throws {
         onLetterSearch()
-        key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "f"))), 2)
+        press("f", 2)
         draw()
         XCTAssertTrue(stage.screen.editing)
         XCTAssertEqual(query, "")

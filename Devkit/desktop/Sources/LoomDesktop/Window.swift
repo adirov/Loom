@@ -248,6 +248,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
         if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
+        if name == "space", modifiers & 30 == 0, isTyping || Desktop.screen?.editing == true { return typeText(0, session: 0, text: " ") }
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
         if name == "escape" {
             if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }

@@ -6076,6 +6076,35 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn a_press_on_a_movable_row_belongs_to_the_row_drag() {
+    use loom_runtime::{
+        controls::Point,
+        page::{Page, Surface},
+    };
+    let rows = |stack: &str, moved: &str| {
+        format!(
+            r##"ScrollView {{ {stack}(spacing: 0) {{ for i in range(40) key i {{ HStack {{ Text("Row") }}.frame(height: 40).fillWidth().background("#111111") }}{moved} }} }}"##
+        )
+    };
+    let surface = Surface {
+        viewport: Size { width: 120., height: 120. },
+        now: 0.,
+        ..Surface::default()
+    };
+    for stack in ["List", "VStack"] {
+        for (moved, belongs) in [(r#".onMove { emit("move", from, to) }"#, true), ("", false)] {
+            let bytes = compiled(&rows(stack, moved));
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            let _ = page.snapshot().unwrap();
+            for point in [Point { x: 10., y: 20. }, Point { x: 100., y: 60. }] {
+                assert_eq!(page.needs_platform_pointer(point, true).unwrap(), belongs, "{stack} {moved}");
+                assert!(!page.needs_platform_pointer(point, false).unwrap(), "{stack} {moved}");
+            }
+        }
+    }
+}
+
+#[test]
 fn cursor_property_aliases_dynamic_updates_and_busy_suppression() {
     use loom_runtime::{
         controls::Point,

@@ -774,7 +774,8 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
 
     private struct Place {
         weak var element: Element?, rows: Element?
-        let instance: Int, offset: CGPoint, row: Row?, count: Int
+        var instance: Int
+        let offset: CGPoint, row: Row?, count: Int
         var isSameList: Bool { rows.map { $0.rowCount == count } ?? false }
         var bounce: CGFloat { element.map { $0.rendered && $0.kind == .scroll ? $0.overscroll : 0 } ?? 0 }
 
@@ -2163,15 +2164,23 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         }
         guard loomRustControls ? loom_slide_due(isMoving, deadline, frameTime) : isMoving || (deadline.isFinite && deadline <= frameTime) else { return true }
         self.surface = nextSurface
-        guard step([], []), let page, readMotion() != nil else { return false }
+        guard step([], []), let page, let scrolls = readMotion(), renumber(scrolls) else { return false }
         switch display.present(page: page.id, scale: view.renderer.scale) {
         case .fallback: return false
         case .changed:
-            if let instance, distance != 0, !slide(instance, by: distance) { return false }
+            if let slid, distance != 0, !slide(slid, by: distance) { return false }
             forgetRemoved(); placeInputs()
         default: break
         }
         schedule(); return true
+    }
+
+    private func renumber(_ scrolls: [Scroll]) -> Bool {
+        guard scrolls.count == places.count, zip(scrolls, places).allSatisfy({ $0.node == $1.element?.node }) else { return places.isEmpty && scrolls.isEmpty }
+        let index = slid.flatMap { slid in places.firstIndex { $0.instance == slid } }
+        for (at, scroll) in scrolls.enumerated() { places[at].instance = scroll.instance }
+        if let index { slid = places[index].instance }
+        return true
     }
 
     private func rounded(_ distance: CGFloat) -> CGFloat { loomRustControls ? loom_slide_align(distance, view.renderer.scale) : (distance * view.renderer.scale).rounded() / view.renderer.scale }

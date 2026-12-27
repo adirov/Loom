@@ -1169,3 +1169,73 @@ ScrollView {
         long_report.json()
     );
 }
+
+#[test]
+fn fields_of_several_lines_grow_with_their_text() {
+    let dir = std::env::temp_dir().join(format!("loom-field-lines-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"import text
+meta width = 400
+state words = ""
+state none = ""
+func inner(id) = id == "padded" ? 84 : 80
+func high(source, width, limit) = max(28, text.measure(source, 13, width, limit)[1] + 12)
+VStack(alignment: .leading) {
+    TextField("Name", text: $words).frame(width: 100).id("single")
+    TextField("Name", text: $words).lineLimit(3).frame(width: 100).id("three")
+    TextField("Name", text: $words).lineLimit(3).padding(h: 12).frame(width: 100).id("padded")
+    TextField("Name", text: $words).lineLimit(9).frame(width: 100, minHeight: 40, maxHeight: 60).id("held")
+    TextField("one\ntwo\nthree", text: $none).lineLimit(9).frame(width: 100).id("hint")
+    TextField("one two three four five", text: $words).lineLimit(9).placeholderLines(0).frame(width: 100).id("wraps")
+    TextField("one two three four five", text: $words).placeholderLines(2).frame(width: 100).id("cut")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "empty" {
+    expect(element("single").frame.height == 28)
+    expect(element("three").frame.height == 28)
+    expect(element("held").frame.height == 40)
+    expect(element("hint").frame.height == 60)
+    expect(element("wraps").frame.height == high("one two three four five", inner("wraps"), 0))
+    expect(element("wraps").frame.height == 60)
+    expect(element("cut").frame.height == 44)
+}
+test "line breaks" {
+    set(words: "a\nb")
+    expect(element("single").frame.height == 28)
+    expect(element("three").frame.height == 44)
+    expect(element("held").frame.height == 44)
+    set(words: "a\nb\n")
+    expect(element("three").frame.height == 60)
+    set(words: "a\nb\nc\nd\ne")
+    expect(element("three").frame.height == 60)
+    expect(element("held").frame.height == 60)
+    expect(element("wraps").frame.height == 92)
+    expect(element("cut").frame.height == 44)
+    set(words: "")
+    expect(element("three").frame.height == 28)
+    expect(element("held").frame.height == 40)
+    expect(element("wraps").frame.height == 60)
+}
+test "long lines" {
+    set(words: "one two three four")
+    expect(element("three").frame.height == high(words, inner("three"), 3))
+    expect(element("three").frame.height == 44)
+    expect(element("padded").frame.height == high(words, inner("padded"), 3))
+    set(words: "one two three four one two three four one two three four")
+    expect(element("three").frame.height == high(words, inner("three"), 3))
+    expect(element("three").frame.height == 60)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed", "{}", report.json());
+}

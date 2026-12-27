@@ -10,7 +10,7 @@ use loom_runtime::{
         tree::Kind,
     },
     model::Frame,
-    session::Session,
+    session::{EvaluatedProperty, Session},
 };
 
 pub(super) fn rows(text: &str, max_width: f64) -> impl Iterator<Item = (usize, usize)> {
@@ -67,6 +67,15 @@ impl TextHost for Fallback {
     }
     fn image(&mut self, _: &str) -> Size {
         Size::default()
+    }
+    fn field_prompt(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        _: &Session<'_>,
+        _: &[EvaluatedProperty],
+    ) -> Option<TextAnswer> {
+        Some(self.text(item, width))
     }
 }
 

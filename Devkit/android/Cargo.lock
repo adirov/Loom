@@ -1983,6 +1983,7 @@ dependencies = [
  "loom-raster-3d",
  "loom-runtime",
  "loom-scene-3d",
+ "loom-text-tools",
  "loom-vectors",
 ]
 

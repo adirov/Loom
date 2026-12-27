@@ -1089,6 +1089,12 @@ impl<'doc> Page<'doc> {
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
         let values = self.session.values();
+        let instances = self.session.instances();
+        let moves_row = |instance| {
+            std::iter::successors(Some(instance), |&at| instances[at as usize].parent).any(|at| {
+                instances[at as usize].properties.slice(self.session.properties()).unwrap_or_default().iter().any(|p| p.key == 114 && p.action.is_some())
+            })
+        };
         let mut walk = HitWalk::default();
         if press && scene.bar_at(&mut walk, point).is_some() { return Ok(true) }
         Ok(walk.first(&scene.tree, scene.root, point, |hit| {
@@ -1096,11 +1102,11 @@ impl<'doc> Page<'doc> {
             let t = &scene.targets[at];
             if t.is_picker || t.on_text_action.is_some() || t.is_cursor_field || t.scrub_hover ||
                !matches!(t.control.kind, Kind::Other | Kind::Button) { return true }
+            if press && moves_row(hit.instance) { return true }
             if press && (t.on_drag.is_some() || t.control.long_press.is_some() || t.checks_window || t.on_magnify.is_some() || t.on_rotate.is_some()) { return true }
-            let instance = &self.session.instances()[at];
-            let props = instance.properties.slice(self.session.properties()).unwrap_or_default();
+            let props = instances[at].properties.slice(self.session.properties()).unwrap_or_default();
             if t.state_content || t.hover_color || press && t.control.interactive() && (t.press_feedback || !props.iter().any(|p| p.key == 116)) { return true }
-            if press && props.iter().any(|p| p.key == 114 && p.action.is_some() || p.key == 288 && (p.value == Value::Null || values.truth(p.value).unwrap_or(false))) { return true }
+            if press && props.iter().any(|p| p.key == 288 && (p.value == Value::Null || values.truth(p.value).unwrap_or(false))) { return true }
             if !t.is_text { return false }
             let rich = |attribute| ["link", "action", "spoiler"].iter().any(|key| values.lookup(attribute, key).ok().is_some_and(|v| values.truth(v).unwrap_or(false)));
             props.iter().any(|p| match p.key {
