@@ -139,18 +139,21 @@ def measure(swift, native, source, bundle, bench=False, scenario="default"):
 
 def control(swift, native, root):
     source = root / "red.loom"
-    source.write_text('Rect().frame(width: 32, height: 24).background("#ff0000")')
+    source.write_text('''ZStack(alignment: .topLeading) {
+    Rect().frame(width: 32, height: 12).background("#ff0000")
+}.frame(width: 32, height: 24)''')
     source.with_suffix(".mock.json").write_text('{"width":32,"height":24}')
     bundle = root / "control"
     results = measure(swift, native, source, bundle)
     for result, scale in zip(results, (1, 2) * len(LOOKS), strict=True):
         if not isinstance(result, Drawn) or (result.width, result.height, result.changed, result.peak) != (
                 32 * scale, 24 * scale, 0, 0):
-            raise ValueError(f"solid red control failed: {result}")
+            raise ValueError(f"red over black control failed: {result}")
     frame = bundle / "frame"
     data = bytearray(frame.read_bytes())
-    if data[20:] != b"\xff\x00\x00\xff" * (64 * 48):
-        raise ValueError("the Swift control is not red")
+    half = 64 * 24
+    if data[20:] != b"\xff\x00\x00\xff" * half + b"\x00\x00\x00\xff" * half:
+        raise ValueError("expected red over the top half of an opaque black host")
     data[20:24] = bytes([251, 3, 5, 255])
     data[-1] = 155
     frame.write_bytes(data)
@@ -158,7 +161,7 @@ def control(swift, native, root):
     projection.touch()
     events = subprocess.check_output([swift, "project", bundle, projection], timeout=120)
     changed = compare(native, bundle, 2, "light", os.environ, events)
-    if changed != Drawn(64, 48, 2, 100, 63, 47, "ff00009b", "ff0000ff"):
+    if changed != Drawn(64, 48, 2, 100, 63, 47, "0000009b", "000000ff"):
         raise ValueError(f"two-pixel control failed: {changed}")
 
 

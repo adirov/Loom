@@ -10,7 +10,7 @@ use loom_render::{
     list::{Command, DisplayList, Surface},
     picture_layer::PictureLayer,
     scene_drawing::SceneDrawing,
-    software::{PaintError, paint_with_pictures},
+    software::{PaintError, paint_on_background},
 };
 use std::{path::Path, process::ExitCode};
 
@@ -96,6 +96,7 @@ fn run() -> Result<(), String> {
                     scale: scale as f32,
                     effects: true,
                 };
+                let background = Some([0., 0., 0., 1.]);
                 let image = if let Some(scene) = snapshot.display.drawing() {
                     let viewport = Frame {
                         width: size.width,
@@ -105,12 +106,13 @@ fn run() -> Result<(), String> {
                     let drawing =
                         SceneDrawing::new(scene, viewport, runtime.resources, snapshot.display)
                             .map_err(|error| format!("scene: {error:?}"))?;
-                    paint_with_pictures(
+                    paint_on_background(
                         surface,
                         drawing.list(),
                         drawing.frame(runtime),
-                        Some(glyphs),
+                        glyphs,
                         &DesktopPictures,
+                        background,
                     )
                 } else {
                     let count = runtime.display.layers.len() as u32;
@@ -119,7 +121,14 @@ fn run() -> Result<(), String> {
                         commands: if count == 0 { &[] } else { &commands },
                         ..Default::default()
                     };
-                    paint_with_pictures(surface, list, runtime, Some(glyphs), &DesktopPictures)
+                    paint_on_background(
+                        surface,
+                        list,
+                        runtime,
+                        glyphs,
+                        &DesktopPictures,
+                        background,
+                    )
                 }
                 .map_err(|error| match error {
                     PaintError::Unsupported(reason) => format!("paint: {reason}"),
