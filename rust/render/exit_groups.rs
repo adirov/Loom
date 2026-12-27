@@ -653,10 +653,10 @@ impl Groups {
         {
             let posed = |source: &Source| source.entered.map_or(sample.pose, |drawn| sample.pose.since(drawn));
             if let Some(bending) = &mut batch.bending {
-                let rect = sample.frame;
+                let (rect, [across, down]) = (sample.frame, sample.anchor);
                 let place = |area: Frame, pose: Pose| Frame {
-                    x: area.x * pose.scale + pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5),
-                    y: area.y * pose.scale + pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5),
+                    x: area.x * pose.scale + pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * across),
+                    y: area.y * pose.scale + pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * down),
                     width: area.width * pose.scale,
                     height: area.height * pose.scale,
                 };
@@ -697,9 +697,9 @@ impl Groups {
                 {
                     continue;
                 }
-                let [dx, dy] = source.scroll_snap;
-                let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5) + (batch.scroll_snap[0] - pose.scale * dx);
-                let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5) + (batch.scroll_snap[1] - pose.scale * dy);
+                let ([dx, dy], [across, down]) = (source.scroll_snap, sample.anchor);
+                let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * across) + (batch.scroll_snap[0] - pose.scale * dx);
+                let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * down) + (batch.scroll_snap[1] - pose.scale * dy);
                 let blur = pose.blur_radius > 0.;
                 let transformed = x != 0. || y != 0. || pose.scale != 1.;
                 let lens = |index: usize| source.lenses.iter().find(|(at, _)| *at == index).map(|(_, lens)| lens);
@@ -1488,6 +1488,7 @@ mod tests {
             before: None,
             sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale: 1.,
@@ -1582,6 +1583,7 @@ mod tests {
             before: None,
             sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale,
@@ -1652,6 +1654,7 @@ mod tests {
             before: None,
             sinks: false,
             frame: position.bounds(frame),
+            anchor: [0.5; 2],
             pose: Pose { offset: Point { x: 0., y: 0. }, scale: 1., opacity: 1., blur_radius: 0., blur_own: 0. },
             zoom: None,
             geometry: Some(ExitPlacementSample {
@@ -1778,6 +1781,7 @@ mod tests {
             before: None,
             sinks: false,
             frame: pic_frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale: 1.,
