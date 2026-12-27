@@ -197,6 +197,11 @@ impl TextHost for DesktopMeasurer {
         self.label_width(label, size, 500.)
     }
 
+    fn line_size(&mut self, text: &str, size: f32, weight: f32) -> Option<Size> {
+        let label = super::desktop_steps::lines(&mut Vec::new(), &mut self.paragraphs)(text, size, weight, None).ok()?;
+        Some(Size { width: label.width, height: label.height })
+    }
+
     fn weighted_width(&mut self, label: &str, size: f32, weight: &str) -> Option<f64> {
         self.label_width(label, size, if weight == "semibold" { 600. } else { 400. })
     }

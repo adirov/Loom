@@ -232,6 +232,15 @@ pub(crate) fn accessibility_action(
                 Some((action, Tap::default()))
             }
             (8, &[percent]) => Some((AccessAction::ScrollTo(scalar(percent)?), Tap::default())),
+            (9, &[field, up]) => {
+                let is_up = match integer(up)? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                Some((AccessAction::StepField(integer(field)?, is_up), Tap::default()))
+            }
+            (10, &[field, value]) => Some((AccessAction::SetField(integer(field)?, scalar(value)?), Tap::default())),
             _ => None,
         })?;
         let handle = find::<PageHandle>(id)?;
@@ -279,14 +288,35 @@ mod tests {
     }
 
     fn act(id: u64, action: u32, values: &[f64]) -> bool {
-        let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
         let mut packet = b"LPI1\x06".to_vec();
         packet.extend((values.len() as u32).to_le_bytes());
         for value in values {
             packet.push(4);
             packet.extend(value.to_le_bytes());
         }
-        let answer = accessibility_action(id, revision, 0, action, Some(&packet));
+        send(id, action, &packet)
+    }
+
+    fn act_on(id: u64, action: u32, field: i64, value: Input<'_>) -> bool {
+        let mut packet = b"LPI1\x06\x02\0\0\0\x03".to_vec();
+        packet.extend(field.to_le_bytes());
+        match value {
+            Input::Int(n) => {
+                packet.push(3);
+                packet.extend(n.to_le_bytes());
+            }
+            Input::Double(n) => {
+                packet.push(4);
+                packet.extend(n.to_le_bytes());
+            }
+            _ => unreachable!(),
+        }
+        send(id, action, &packet)
+    }
+
+    fn send(id: u64, action: u32, packet: &[u8]) -> bool {
+        let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+        let answer = accessibility_action(id, revision, 0, action, Some(packet));
         if answer.state == crate::REFUSED {
             return false;
         }
@@ -379,6 +409,38 @@ mod tests {
         assert!(bytes.ends_with(&end), "{:?}", &bytes[36..]);
         assert!(crate::free(answer.id));
         assert!(!act(id, 0, &[0.; 4]));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_fields_of_a_time_picker_step_and_take_values() {
+        let id = open("state t = [\"hours\": 23, \"minutes\": 5]\nTimePicker(time: t).onChange { t = newValue }");
+        let told = |hours: f64, minutes: f64| {
+            let answer = accessibility(id);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(bytes[36], Role::TimePicker as u8);
+            let mut end = [0u32, 0, 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12, 2].map(u32::to_le_bytes).concat();
+            for (name, value, limit) in [("Hours", hours, 23f64), ("Minutes", minutes, 59.)] {
+                end.extend((name.len() as u32).to_le_bytes());
+                end.extend(name.as_bytes());
+                end.extend([value, limit].map(f64::to_le_bytes).concat());
+                end.push(0);
+            }
+            assert!(bytes.ends_with(&end), "{:?}", &bytes[36..]);
+            assert!(crate::free(answer.id));
+        };
+        told(23., 5.);
+        assert!(act_on(id, 9, 0, Input::Int(1)));
+        told(0., 5.);
+        assert!(act_on(id, 10, 1, Input::Double(80.)));
+        told(0., 59.);
+        for (field, up) in [(0, 2), (2, 1), (-1, 1)] {
+            assert!(!act_on(id, 9, field, Input::Int(up)));
+        }
+        for (field, value) in [(1, 59.), (0, f64::NAN), (2, 1.)] {
+            assert!(!act_on(id, 10, field, Input::Double(value)));
+        }
+        told(0., 59.);
         assert!(crate::free(id));
     }
 }

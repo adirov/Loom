@@ -18,6 +18,7 @@ pub enum Role {
     RadioGroup,
     ScrollBar,
     CodeField,
+    TimePicker,
 }
 
 impl Role {

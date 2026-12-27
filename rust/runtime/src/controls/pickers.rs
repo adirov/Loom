@@ -26,7 +26,7 @@ impl TimeValue {
     fn last(self) -> usize {
         1 + usize::from(self.seconds.is_some())
     }
-    fn limit(index: usize) -> i64 {
+    pub fn limit(index: usize) -> i64 {
         if index == 0 { 23 } else { 59 }
     }
 }
@@ -352,6 +352,7 @@ impl ColorPicker {
 use super::characters::{Characters, Clusters};
 use super::field::FieldError;
 use crate::{
+    layout::box_model::Size,
     model::Value,
     session::Input,
     values::{Result as ValueResult, Values},
@@ -456,6 +457,21 @@ pub struct TimeLayout {
     pub separators: [Frame; 2],
 }
 impl TimeLayout {
+    pub const FONT_SIZE: f32 = 13.;
+    pub const FONT_WEIGHT: f32 = 400.;
+
+    pub fn measured<E>(time: TimeValue, size: Point, mut line: impl FnMut(&str) -> Result<Size, E>) -> Result<Self, E> {
+        let mut fields = Vec::with_capacity(3);
+        for digits in time.digits() {
+            let text = line(&digits)?;
+            fields.push(Point { x: text.width.ceil() + 6., y: text.height + 4. });
+        }
+        let colon = line(":")?;
+        let mut layout = Self::default();
+        layout.update(size, &fields, Point { x: colon.width.ceil(), y: colon.height });
+        Ok(layout)
+    }
+
     pub fn update(&mut self, size: Point, fields: &[Point], separator: Point) -> bool {
         self.fields.clear();
         let [hours, minutes, seconds @ ..] = fields else {

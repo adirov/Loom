@@ -8,6 +8,7 @@ use crate::{
         drops::{DropContents, DropShield, DropTargets, accepts, lands},
         hover::{CursorName, cursor_kind},
         page::ControlPage,
+        pickers::TimeLayout,
     },
     display::{Display, Grid, Sign},
     document::decode,
@@ -76,6 +77,8 @@ pub enum AccessAction {
     Link(u32),
     Segment(u32),
     ScrollTo(f64),
+    StepField(u32, bool),
+    SetField(u32, f64),
     MoveBack,
     MoveForward,
 }
@@ -740,6 +743,7 @@ impl<'doc> Page<'doc> {
         let on_control = matches!(
             action,
             AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_) | AccessAction::Segment(_)
+                | AccessAction::StepField(..) | AccessAction::SetField(..)
         );
         if revision != self.revision || on_control && !node.enabled {
             return Ok(false);
@@ -784,6 +788,9 @@ impl<'doc> Page<'doc> {
                 _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
                     access::turn(&self.session, &mut self.layout, node.element, position, action)
                 })),
+                AccessAction::StepField(..) | AccessAction::SetField(..) if node.role == access::Role::TimePicker => {
+                    access::change_time(&mut self.session, instance, action)
+                }
                 _ if !node.has_actions() => Ok(false),
                 _ if let Some(target) = link => state.actions.follow_link(&mut self.session, instance, target).map(|()| true),
                 AccessAction::Press => dispatch(Change::Activate {
@@ -802,7 +809,7 @@ impl<'doc> Page<'doc> {
                     instance,
                     index: index as usize,
                 }),
-                AccessAction::Link(_) | AccessAction::ScrollTo(_) => Ok(false),
+                AccessAction::Link(_) | AccessAction::ScrollTo(_) | AccessAction::StepField(..) | AccessAction::SetField(..) => Ok(false),
                 AccessAction::Named(_)
                 | AccessAction::Swipe(_)
                 | AccessAction::MoveBack
@@ -1694,6 +1701,11 @@ impl<'doc> Page<'doc> {
             Some(spot) => Ok(host.link_frames(spot, &links, &self.session)),
             None => Ok(vec![None; links.len()]),
         }
+    }
+
+    pub fn time_frames(&self, row: u32, host: &mut impl TextHost) -> Result<Vec<Frame>> {
+        let Some(node) = self.access.get(row as usize) else { return Ok(Vec::new()) };
+        access::time_frames(&self.session, &self.layout, node, |text| host.line_size(text, TimeLayout::FONT_SIZE, TimeLayout::FONT_WEIGHT))
     }
 
     fn sync_controls(&mut self) -> Result<()> {

@@ -1,5 +1,5 @@
 use loom_runtime::{
-    access::{Role, allowed, code_cells, offered_actions, segments, text_links},
+    access::{Role, allowed, code_cells, offered_actions, segments, text_links, time_fields},
     page::AccessAction,
     display::Op,
     host::Effect,
@@ -354,7 +354,9 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 | AccessAction::Decrement
                 | AccessAction::ScrollTo(_)
                 | AccessAction::Link(_)
-                | AccessAction::Segment(_) => return None,
+                | AccessAction::Segment(_)
+                | AccessAction::StepField(..)
+                | AccessAction::SetField(..) => return None,
             };
             w.byte(kind)?;
             w.u32(index)?;
@@ -393,6 +395,16 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 w.string(&cell.value.map_or(String::new(), |digit| digit.to_string()))?;
                 w.byte(cell.is_focused as u8)?;
                 w.rect(cell.frame)?;
+            }
+        }
+        if node.role == Role::TimePicker {
+            let fields = time_fields(s.session, s.layout, node).ok()?;
+            w.u32(fields.allowed.0)?;
+            w.count(fields.items.len())?;
+            for field in fields.items {
+                w.string(&field.label)?;
+                w.floats(&[field.value as f64, field.limit as f64])?;
+                w.byte(field.is_focused as u8)?;
             }
         }
     }

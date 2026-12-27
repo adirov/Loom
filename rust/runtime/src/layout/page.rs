@@ -219,6 +219,7 @@ pub trait TextHost {
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
+    fn line_size(&mut self, _text: &str, _size: f32, _weight: f32) -> Option<Size> { None }
     fn weighted_width(&mut self, _label: &str, _size: f32, _weight: &str) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {

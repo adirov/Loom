@@ -37,6 +37,14 @@ fn optional_seconds() {
     });
 }
 #[test]
+fn clock_fields_keep_the_time_value_digit_format() {
+    let digits = |hours| time(hours, 0, None).digits().next().unwrap();
+    assert_eq!(digits(0), "00");
+    assert_eq!(digits(9), "09");
+    assert_eq!(digits(10), "10");
+    assert_eq!(digits(-1), "0-1");
+}
+#[test]
 fn two_digits_fill_and_move_on() {
     let mut s = edit(time(9, 5, None), 0);
     digits(&mut s, &[1, 7]);

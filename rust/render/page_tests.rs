@@ -1853,3 +1853,41 @@ fn a_secure_field_shows_its_caret_and_selection_between_the_dots() {
         assert!(ends[0].abs_diff(places[1]) <= 1 && ends[1].abs_diff(places[3]) <= 1, "{scale} {ends:?} {places:?}");
     }
 }
+
+#[test]
+fn the_fields_of_a_time_picker_are_told_where_they_are_drawn() {
+    use loom_render::runtime::{PageInput, TimedInput};
+    let hex = "4c4f4f4d06000500017405686f757273076d696e75746573077365636f6e6473010302030400010108000312030a030e00020101000102000101000001012700044201002403000a000398020b00033c00000000070000";
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(200., 60., 2.).unwrap();
+    let mut measure = DesktopMeasurer::new(2.);
+    let mut surface = PageSurface { viewport: Size { width: 200., height: 60. }, accessibility: true, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let told = page.time_frames(0, &mut measure).unwrap();
+    assert_eq!(told.len(), 3);
+    let mut native = NativePage::default();
+    for (index, field) in told.into_iter().enumerate() {
+        surface.now += 1.;
+        let event = if index == 0 { PageInput::Focus(Some(0)) } else { PageInput::Key("right") };
+        let inputs = [TimedInput { time: surface.now, event }];
+        let (snapshot, _) = page.step_inputs(&[], &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
+        let place = snapshot.display.layers.iter().find(|layer| layer.instance == snapshot.access[0].instance).unwrap().frame;
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let image = capture.expose().unwrap();
+        let accent = |x: u32, y: u32| {
+            let [r, _, b, _] = image[(x, y)].0;
+            b > 200 && r < 120
+        };
+        let marked: Vec<_> = (0..120).flat_map(|y| (0..400).map(move |x| (x, y))).filter(|&(x, y)| accent(x, y)).collect();
+        let edges = |axis: fn(&(u32, u32)) -> u32| {
+            let along = marked.iter().map(axis);
+            [along.clone().min().unwrap(), along.max().unwrap() + 1].map(|edge| f64::from(edge) / 2.)
+        };
+        let expected = [(place.x + field.x, field.width), (place.y + field.y, field.height)];
+        for (edges, (from, length)) in [edges(|p| p.0), edges(|p| p.1)].into_iter().zip(expected) {
+            assert!((edges[0] - from).abs() <= 0.5 && (edges[1] - from - length).abs() <= 0.5, "{index} {edges:?} {from} {length}");
+        }
+    }
+}

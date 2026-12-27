@@ -6,6 +6,7 @@ mod content;
 mod links;
 mod role;
 mod segments;
+mod time_fields;
 
 pub(crate) use actions::{perform, turn};
 pub use actions::{OfferedAction, offered_actions, visit_actions};
@@ -14,6 +15,8 @@ pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub use links::{TextLink, text_links};
 pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
+pub(crate) use time_fields::{change_time, time_frames};
+pub use time_fields::{TimeField, TimeFields, time_fields};
 
 use crate::controls::{page::scroll_position, scroll::ScrollPosition};
 use crate::layout::page::PageLayout;
@@ -33,6 +36,7 @@ mod key {
     pub const PLACEHOLDER: u16 = 33;
     pub const ON_TAP: u16 = 35;
     pub const ON_CHANGE: u16 = 36;
+    pub const MARKERS: u16 = 66;
     pub const BINDING: u16 = 37;
     pub const LABEL: u16 = 49;
     pub const DISABLED: u16 = 58;
@@ -107,7 +111,7 @@ impl AccessNode {
     }
 
     pub fn has_actions(&self) -> bool {
-        !matches!(self.role, Role::ScrollBar | Role::CodeField)
+        !matches!(self.role, Role::ScrollBar | Role::CodeField | Role::TimePicker)
     }
 }
 
@@ -680,19 +684,28 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(())
     }
 
-    fn code(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
+    fn split_control(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
         if self.nodes.len() >= MAX_NODES {
             return Err(Error::Limit("access nodes"));
         }
         let instance = self.page.instance_of(e);
-        let code = code_cells::entry(self.session, self.page, instance, e)?.code();
+        let mut label = self.string(e, key::LABEL)?;
+        let (role, value) = if self.kind(e) == Kind::CodeField {
+            (Role::CodeField, code_cells::entry(self.session, self.page, instance, e)?.code())
+        } else {
+            if label.is_empty() {
+                label = time_fields::word(self.session, "Time");
+            }
+            let digits: Vec<_> = time_fields::time(self.session, instance)?.digits().collect();
+            (Role::TimePicker, digits.join(":"))
+        };
         self.nodes.push(AccessNode {
             element: e,
             instance,
             parent,
-            role: Role::CodeField,
-            label: self.string(e, key::LABEL)?,
-            value: Some(code).filter(|code| !code.is_empty()),
+            role,
+            label,
+            value: Some(value).filter(|value| !value.is_empty()),
             number: None,
             on: None,
             help: self.string(e, key::HELP)?,
@@ -711,8 +724,8 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         if self.withheld(&traits.role) {
             return Ok(());
         }
-        if self.drawn_controls && self.kind(e) == Kind::CodeField {
-            return self.code(e, parent);
+        if self.drawn_controls && matches!(self.kind(e), Kind::CodeField | Kind::TimePicker) {
+            return self.split_control(e, parent);
         }
         if self.drawn_controls && traits.role.is_empty() && matches!(self.kind(e), Kind::Scroll | Kind::HScroll) {
             self.scrolling(e, parent)?;
@@ -806,7 +819,7 @@ impl PageLayout {
         for node in nodes.iter_mut() {
             node.focused = false;
         }
-        if nodes.iter().any(|node| node.role == Role::CodeField && node.element == current) {
+        if nodes.iter().any(|node| matches!(node.role, Role::CodeField | Role::TimePicker) && node.element == current) {
             return;
         }
         let parent = |&e: &u32| Some(self.layout.n(e).parent).filter(|&parent| parent != NIL);
