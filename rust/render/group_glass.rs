@@ -73,6 +73,7 @@ impl Painter<'_> {
             let (range, style) = self.scene.glass[i];
             if !style.lens
                 || style.baked
+                || style.clip
                 || !t.straight()
                 || t.a != t.d
                 || t.a <= 0.

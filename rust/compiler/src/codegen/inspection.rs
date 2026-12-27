@@ -17,14 +17,27 @@ pub struct ComponentCall {
     pub parent: Option<i32>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpressionSymbol {
+    pub name: String,
+    pub is_lambda: bool,
+    pub site: SourceSite,
+}
+
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct DebugSymbols {
+    pub expressions: BTreeMap<i32, ExpressionSymbol>,
     pub node_sites: BTreeMap<i32, SourceSite>,
     pub node_calls: BTreeMap<i32, i32>,
     pub calls: Vec<ComponentCall>,
 }
 
+fn shown(linked: &str) -> &str {
+    linked.strip_prefix('@').and_then(|name| name.split_once('.')).map_or(linked, |(_, name)| name)
+}
+
 pub(super) struct ViewSites {
+    pub(super) function: Option<String>,
     pub(super) caller: Option<u64>,
     pub(super) active_call: Option<i32>,
     pub(super) nodes: BTreeMap<i32, u64>,
@@ -37,6 +50,7 @@ pub(super) struct ViewSites {
 impl ViewSites {
     pub(super) fn new(options: &Options, modules: Option<&ModuleGraph>) -> Self {
         Self {
+            function: None,
             caller: None,
             active_call: None,
             nodes: BTreeMap::new(),
@@ -63,6 +77,19 @@ impl ViewSites {
         SourceSite { file, line: loc.line, column: loc.column }
     }
 
+    pub(super) fn note_function(&mut self, index: i32, linked: &str, loc: Location, module: i32) {
+        self.function = Some(shown(linked).to_owned());
+        let site = self.site(loc, module);
+        self.symbols.expressions.insert(index, ExpressionSymbol { name: shown(linked).to_owned(), is_lambda: false, site });
+    }
+
+    pub(super) fn note_lambda(&mut self, index: i32, what: std::fmt::Arguments<'_>, loc: Location, module: i32) {
+        let site = self.site(loc, module);
+        let within = self.function.as_deref().unwrap_or("view");
+        let name = format!("{what} in {within}");
+        self.symbols.expressions.entry(index).or_insert(ExpressionSymbol { name, is_lambda: true, site });
+    }
+
     pub(super) fn enter(
         &mut self,
         linked: &str,
@@ -71,7 +98,7 @@ impl ViewSites {
         caller: Option<u64>,
     ) -> (Option<u64>, Option<i32>) {
         let outer = (self.caller, self.active_call);
-        let shown = linked.strip_prefix('@').and_then(|name| name.split_once('.')).map_or(linked, |(_, name)| name);
+        let shown = shown(linked);
         let index = self.symbols.calls.len() as i32;
         self.symbols.calls.push(ComponentCall {
             name: shown.to_owned(),

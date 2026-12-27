@@ -10,25 +10,20 @@ public struct LoomBodyPose: Equatable {
 }
 
 public struct LoomChainLine {
-    public let points: [CGPoint]
-    public let width: CGFloat
-    public let color: Value?
+    public let points: [CGPoint], width: CGFloat, color: Value?
 }
 
 public class LoomPhysicsSimulation {
     typealias Config = P2Configuration
 
     struct Steering {
-        var target: V2
-        var speed: Float, acceleration: Float
+        var target: V2, speed: Float, acceleration: Float
     }
 
     struct Body {
         var id: Int32
         let element: Element
-        var spec: Value
-        var size: CGSize
-        var layoutCenter: CGPoint, layoutStart = CGPoint.zero
+        var spec: Value, size: CGSize, layoutCenter: CGPoint, layoutStart = CGPoint.zero
         var dynamic: Bool, drag: Bool, shown: Bool
         var joint: Value = .null, jointsBuilt = true, plain = true
         var drive: Drive?
@@ -37,26 +32,18 @@ public class LoomPhysicsSimulation {
         var awakeLast = true
         var brokenJoints: Set<Int> = []
         var steering: Steering?, facing: Float = 1, walking = false
-        var stamp: UInt32 = 0
-        var isMirrored = false
-        var syncedAt = 0
+        var stamp: UInt32 = 0, isMirrored = false, syncedAt = 0
     }
 
     struct Drive {
-        var destination: V2
-        var steps: Int
+        var destination: V2, steps: Int
     }
 
     struct JointRecord {
         var owner: Int32, target: Int32
-        var anchorId: String
-        var follows: Bool
-        var origin: V2
-        var joints: [Int32]
-        var links: [Int32] = []
-        var linkHalf: Float = 0, linkWidth: Float = 0
-        var color: Value?
-        var drawing: P2RopeDrawing?
+        var anchorId: String, follows: Bool, origin: V2
+        var joints: [Int32], links: [Int32] = [], linkHalf: Float = 0, linkWidth: Float = 0
+        var color: Value?, drawing: P2RopeDrawing?
         var localA: V2 = .zero, base: V2 = .zero
         var breakImpulse: Float = 0
         var coupling: P2Coupling?
@@ -126,16 +113,12 @@ public class LoomPhysicsSimulation {
 
     struct ContinuousRun {
         var active = false, seenActions: UInt64 = 0
-        var idleSeconds: Double = 0, windowSeconds: Double = 0, windowMilliseconds: Double = 0
-        var overSeconds = 0
+        var idleSeconds: Double = 0, windowSeconds: Double = 0, windowMilliseconds: Double = 0, overSeconds = 0
         var paused: ContinuousPause?, pausedActions: UInt64 = 0
     }
 
     struct BoundedRun {
-        var active = false, seconds: Double = 0
-        var frames = 0, steps = 0
-        var milliseconds: Double = 0
-        var slowFrames = 0
+        var active = false, seconds: Double = 0, frames = 0, steps = 0, milliseconds: Double = 0, slowFrames = 0
     }
 
     #if DEBUG

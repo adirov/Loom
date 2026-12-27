@@ -6,7 +6,7 @@ extension LoomView {
 
     package func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
 
-    public var hasBusyElement: Bool { runtime.hasBeenBusy && LoomBusyAnnouncement.containsBusy(runtime.root) }
+    public var hasBusyElement: Bool { rustDeferredLayout && rustPage?.isLive == true ? rustPage?.hasBusy == true : runtime.hasBeenBusy && LoomBusyAnnouncement.containsBusy(runtime.root) }
 
     func syncBusyAnnouncement() {
         switch busyAnnouncement.update(busy: hasBusyElement, generation: runtime.busyGeneration) {

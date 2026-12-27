@@ -5,7 +5,7 @@ use loom_render::{
     runtime::{Align, Size, Theme},
     text::{
         AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, TextAnswer, TextHost,
-        TextItem, TextSpot, Value, Values,
+        TextItem, TextLink, TextSpot, Value, Values,
     },
 };
 use std::collections::HashMap;
@@ -160,6 +160,32 @@ impl DesktopMeasurer {
         let clusters = self.paragraphs.clusters(label, face, 0., true).ok()?;
         Some(clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil())
     }
+
+    fn linked<T>(
+        &mut self,
+        spot: TextSpot,
+        session: &Session<'_>,
+        read: impl FnOnce(&desktop_rows::Laid<'_>, &TextRequest<'_>) -> Result<T, super::Error>,
+    ) -> Option<T> {
+        let item = session.instances().get(spot.instance as usize)?;
+        let place = TextPlace {
+            inner: spot.inner,
+            color: [0., 0., 0., 1.],
+            suffix: None,
+            alignment: spot.align,
+            natural: spot.natural,
+            indents_from_right: spot.indents_from_right,
+        };
+        let props = item.properties.slice(session.properties())?;
+        requested(session, spot.instance, props, spot.text, spot.spans, place, |request| {
+            if request.spans == Value::Null {
+                return None;
+            }
+            let laid = self.laid(&request, None)?;
+            read(&laid, &request).ok()
+        })
+        .ok()?
+    }
 }
 
 impl TextHost for DesktopMeasurer {
@@ -299,24 +325,13 @@ impl TextHost for DesktopMeasurer {
     }
 
     fn text_link(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<String> {
-        let item = session.instances().get(spot.instance as usize)?;
-        let place = TextPlace {
-            inner: spot.inner,
-            color: [0., 0., 0., 1.],
-            suffix: None,
-            alignment: spot.align,
-            natural: spot.natural,
-            indents_from_right: spot.indents_from_right,
-        };
-        let props = item.properties.slice(session.properties())?;
-        requested(session, spot.instance, props, spot.text, spot.spans, place, |request| {
-            if request.spans == Value::Null {
-                return None;
-            }
-            let laid = self.laid(&request, None)?;
-            laid.link_at(&request, [spot.point.x, spot.point.y]).ok()?.map(str::to_owned)
-        })
-        .ok()?
+        let at = [spot.point.x, spot.point.y];
+        self.linked(spot, session, |laid, request| Ok(laid.link_at(request, at)?.map(str::to_owned)))?
+    }
+
+    fn link_frames(&mut self, spot: TextSpot, links: &[TextLink], session: &Session<'_>) -> Vec<Option<Frame>> {
+        self.linked(spot, session, |laid, request| laid.link_frames(request, links))
+            .unwrap_or_else(|| vec![None; links.len()])
     }
 
     fn text_broke(&mut self, element: InstanceId) -> Option<bool> {

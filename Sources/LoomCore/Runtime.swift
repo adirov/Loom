@@ -4078,15 +4078,16 @@ public final class LoomRuntime {
     }
 
     private func performNow(action: Int32, on element: Element?, arguments: [Value]) {
-        let act = document.actions[Int(action)]
         var locals = element.map { Array($0.scope) } ?? []
         if !dropsArguments(action, on: element) { locals += arguments }
+        dispatchAction(action, on: element, locals: locals)
+    }
+
+    private func dispatchAction(_ action: Int32, on element: Element?, locals: [Value]) {
         if let pageSession { pageSession.send([.int(9), .int(Int(action)), .list(locals)]); return }
-        if act.isAsync {
-            performAsync(action: action, on: element, initialLocals: locals)
-            return
-        }
-        runTurn(act.ops, locals: locals)
+        let act = document.actions[Int(action)]
+        if act.isAsync { performAsync(action: action, on: element, initialLocals: locals) }
+        else { runTurn(act.ops, locals: locals) }
     }
 
     private func dropsArguments(_ action: Int32, on element: Element?) -> Bool {
@@ -4140,6 +4141,9 @@ public final class LoomRuntime {
 
     private func eval(_ e: Int32, _ locals: ValueBuffer) -> Value {
         if let pageSession { return pageSession.evaluate(e, Array(locals)) }
+        #if DEBUG
+        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.expression") }
+        #endif
         if let profiler { return profiledEval(e, locals, profiler) }
         stats.evaluations += 1
         if trust < .app {
@@ -4158,12 +4162,7 @@ public final class LoomRuntime {
             let i = Int(e)
             guard exprs.indices.contains(i) else { return .null }
             let before = work
-            if let value = runKernel(i, locals, allowance: VM.stepLimit) {
-                if running {
-                    guard actionCanProceed() else { return .null }
-                }
-                return value
-            }
+            if let value = runKernel(i, locals, allowance: VM.stepLimit) { return running && !actionCanProceed() ? .null : value }
             noteInterpreted(i)
             var spent = 0
             var stack = VMValues()
@@ -4204,19 +4203,11 @@ public final class LoomRuntime {
             fast = VM.binary(op, x, y)
         case .none: fast = nil
         }
-        if let v = fast {
-            work += steps
-            return v
-        }
-        if let value = search.eval(i, slots: slots, locals: locals, program: exprs, work: &work) {
-            return value
-        }
+        if let v = fast { work += steps; return v }
+        if let value = search.eval(i, slots: slots, locals: locals, program: exprs, work: &work) { return value }
         let isCostly = costlyCalls.contains(i)
         let key = isCostly ? costlyKey(costlyCalls.calls[i], locals) : nil
-        if let key, let known = prepared?.result(of: key) {
-            work += known.steps
-            return .string(known.text)
-        }
+        if let key, let known = prepared?.result(of: key) { work += known.steps; return .string(known.text) }
         let before = work
         if let value = runKernel(i, locals, allowance: LoomRuntimeLimits.appExpressionSteps) {
             if isCostly || work - before >= LoomCostlyCall.leastSteps { noteCost(i, locals, value, key, work - before) }
@@ -4403,9 +4394,7 @@ public final class LoomRuntime {
         }
         if case let .state(index) = target { set(slot: Int(index), handle) }
         target.storeLocally(handle, in: &locals)
-        if kind == .throttle, !handle.isNull {
-            run(ops, locals: &locals)
-        }
+        if kind == .throttle, !handle.isNull { run(ops, locals: &locals) }
     }
 
     @inline(__always)
@@ -4497,6 +4486,9 @@ public final class LoomRuntime {
     }
 
     private func run(_ ops: [ActionOp], locals: inout [Value]) {
+        #if DEBUG
+        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.action") }
+        #endif
         guard locals.count <= LoomRuntimeLimits.actionLocals else { return }
         let scope = locals.count
         defer { if locals.count > scope { locals.removeLast(locals.count - scope) } }
@@ -4539,6 +4531,9 @@ public final class LoomRuntime {
     }
 
     private func performAsync(action: Int32, on element: Element?, initialLocals: [Value]) {
+        #if DEBUG
+        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.async") }
+        #endif
         guard Int(action) < document.actions.count else { return }
         guard initialLocals.count <= LoomRuntimeLimits.actionLocals, asyncState?.closed != true, replacement == nil else { return }
         let act = document.actions[Int(action)]
@@ -4780,9 +4775,7 @@ public final class LoomRuntime {
                 }
             }
         }
-        if processed > 0 {
-            delegate?.loomRuntimeNeedsFlush(self)
-        }
+        if processed > 0 { delegate?.loomRuntimeNeedsFlush(self) }
         state.queueLock.lock()
         let more = !state.completed.isEmpty && !state.closed
         if more && !state.drainScheduled {
@@ -4826,17 +4819,13 @@ public final class LoomRuntime {
 
     public func writeChartRange(_ element: Element, _ range: ClosedRange<Double>) {
         let value: Value = .list([.double(range.lowerBound), .double(range.upperBound)])
-        if let slot = element.storedStyle.chartRangeBinding {
-            set(slot: Int(slot), value)
-        }
+        if let slot = element.storedStyle.chartRangeBinding { set(slot: Int(slot), value) }
         if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
     }
 
     public func writeChartVisible(_ element: Element, _ ids: [String]) {
         let value: Value = .list(ids.map { .string($0) })
-        if let slot = element.storedStyle.chartVisibleBinding {
-            set(slot: Int(slot), value)
-        }
+        if let slot = element.storedStyle.chartVisibleBinding { set(slot: Int(slot), value) }
         if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
     }
 
@@ -5264,9 +5253,7 @@ public final class LoomRuntime {
     private func registerScrollTarget(_ element: Element) {
         var parent = element.parent
         while let ancestor = parent {
-            if ancestor.kind == .conditional || ancestor.kind == .forEach {
-                scrollTargetBranches.insert(ancestor.node)
-            }
+            if ancestor.kind == .conditional || ancestor.kind == .forEach { scrollTargetBranches.insert(ancestor.node) }
             parent = ancestor.parent
         }
     }
@@ -5665,12 +5652,7 @@ public final class LoomRuntime {
         var locals = Array(e.locals.prefix(base))
         while locals.count < base { locals.append(.null) }
         locals += [.int(from), .int(to)]
-        if let pageSession { pageSession.send([.int(9), .int(Int(a)), .list(locals)]); return }
-        if document.actions[Int(a)].isAsync {
-            performAsync(action: a, on: e, initialLocals: locals)
-        } else {
-            runTurn(document.actions[Int(a)].ops, locals: locals)
-        }
+        dispatchAction(a, on: e, locals: locals)
     }
 
     private func rowLocals(_ e: Element, node: Node, item: Value, index: Int) -> [Value] {
@@ -5978,11 +5960,7 @@ public final class LoomRuntime {
     private func evaluateProps(_ e: Element, node: Node, changed: SlotSet?, localsChanged: Bool = false) {
         #if DEBUG || LOOM_DIAGNOSTICS
         let before = stats.evaluations
-        defer {
-            if let trace = diagnostics?.onEvaluation, stats.evaluations > before {
-                trace(LoomDiagnostics.label(e), stats.evaluations - before)
-            }
-        }
+        defer { if stats.evaluations > before { diagnostics?.onEvaluation?(LoomDiagnostics.label(e), stats.evaluations - before) } }
         #endif
         let initial = changed == nil
         let changed = changed ?? SlotSet()
@@ -6118,11 +6096,7 @@ public final class LoomRuntime {
     private func evaluateBind(_ e: Element, node: Node, outer: LocalScope?, changed: SlotSet?, localsChanged: Bool) -> Bool {
         #if DEBUG || LOOM_DIAGNOSTICS
         let before = stats.evaluations
-        defer {
-            if let trace = diagnostics?.onEvaluation, stats.evaluations > before {
-                trace(LoomDiagnostics.label(e), stats.evaluations - before)
-            }
-        }
+        defer { if stats.evaluations > before { diagnostics?.onEvaluation?(LoomDiagnostics.label(e), stats.evaluations - before) } }
         #endif
         let initial = changed == nil
         let base = Int(node.locals)

@@ -20,6 +20,7 @@ extension LoomAudio {
         LoomPlugins.register { view, document in
             guard LoomAudioPlugin.applies(to: document) else { return nil }
             let plugin = LoomAudioPlugin(view: view)
+            plugin.usesPageScene = view.presentsPageScenes
             plugin.pageAction = { [weak plugin, weak view] in plugin?.usesPageScene == true && view?.sceneCall($0, $1, true) == .bool(true) }
             return plugin
         }
@@ -35,7 +36,6 @@ private extension LoomRustReader {
 
 extension LoomAudioPlugin: LoomPageAudio {
     package var pageAudioAllowed: Bool { allowed }
-    package var usesPageScene: Bool { (view as? LoomView)?.presentsPageScenes == true && view?.audioPlugin === self && !needsSpatialElements }
 
     package func endPageAudio() {
         pageListener = nil; page3D = false
@@ -92,14 +92,12 @@ extension LoomAudioPlugin: LoomPageAudio {
         schedule()
     }
 
-    public static func attach(to view: LoomView, engine: LoomAudioEngine) -> LoomAudioPlugin {
-        LoomAudioPlugin(view: view, engine: engine)
-    }
+    public static func attach(to view: LoomView, engine: LoomAudioEngine) -> LoomAudioPlugin { LoomAudioPlugin(view: view, engine: engine) }
 
     public var renderOrder: Int { 1000 }
 
     public func didRender(_ view: LoomView) {
-        if !usesPageScene { pageListener = nil; page3D = false; didRender() }
+        if !usesPageScene || !view.presentsPageScenes { pageListener = nil; page3D = false; didRender() }
     }
     public func detach(_ view: LoomView) { detach() }
 }

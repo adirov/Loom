@@ -9,7 +9,7 @@ typedef NS_ENUM(uint32_t, LoomMacDisplayResult) {
 
 typedef NS_ENUM(uint32_t, LoomMacResource) {
     LoomMacResourceText = 9, LoomMacResourcePicture, LoomMacResourceMedia,
-    LoomMacResourceVector, LoomMacResourceControl, LoomMacResourceShader = 29, LoomMacResourceGlass = 40
+    LoomMacResourceVector, LoomMacResourceControl, LoomMacResourceShader = 29, LoomMacResourceGlass = 40, LoomMacResourceGlassGroup = 46
 };
 
 id LoomMacPaintImage(CGImageRef _Nullable image, CGFloat scale, CALayerContentsGravity gravity, BOOL clips, CGRect center, BOOL antialiased);
@@ -26,6 +26,7 @@ id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gra
 @property (nonatomic, copy, nullable) void (^wallpaperImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;
+@property (nonatomic, nullable) CGColorRef backgroundColor;
 @property (nonatomic, readonly) CALayer *lowerRoot;
 @property (nonatomic, readonly) CALayer *upperRoot;
 - (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground NS_SWIFT_NAME(root(route:isForeground:));

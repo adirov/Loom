@@ -57,26 +57,17 @@ class LoomGameRules2D {
 
     static let chunkTiles = P2TileLayout.chunkTiles
 
-    var clock = LoomFixedClock(hz: 120)
-    var tickEvery = Int.max
-    var fixedTicking = false
-    var declaredLayers: [String] = []
-    var layerNames: [String] = []
+    var clock = LoomFixedClock(hz: 120), tickEvery = Int.max, fixedTicking = false
+    var declaredLayers: [String] = [], layerNames: [String] = []
     var worldSize: CGSize?
     var controllers: [P2Controller] = []
     private var controllerIndices: [Int32: Int] = [:]
     var heldKeys: Set<String> = []
     var notes: [(String, [Value])] = []
-    var camera: P2Camera?
-    var rig = LoomCameraRig()
-    var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
-    var cameraZoomShown: CGFloat = 1
-    var cameraSizeShown = CGSize.zero
-    var sprites: [Sprite] = []
-    var spriteIndex: [ObjectIdentifier: Int] = [:]
-    var tilemaps: [Tilemap] = []
-    var tilemapIndex: [ObjectIdentifier: Int] = [:]
-    var tileBodies: [Int32: Int] = [:]
+    var camera: P2Camera?, rig = LoomCameraRig()
+    var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan), cameraZoomShown: CGFloat = 1, cameraSizeShown = CGSize.zero
+    var sprites: [Sprite] = [], spriteIndex: [ObjectIdentifier: Int] = [:]
+    var tilemaps: [Tilemap] = [], tilemapIndex: [ObjectIdentifier: Int] = [:], tileBodies: [Int32: Int] = [:]
     var arts: [String: LoomPixelArt] = [:]
     let pathfinder = LoomGridPathfinder()
     var pathScratch: [SIMD2<Int32>] = []

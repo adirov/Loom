@@ -1,0 +1,5 @@
+HStack(spacing: 20) {
+    ZStack { Rect().fill("#ff0000").frame(width: 10, height: 10) }.frame(width: 40, height: 40).glass(radius: 20, interactive: true).onTap { }.id("glass")
+    ZStack { Rect().fill("#00ff00").frame(width: 10, height: 10) }.frame(width: 40, height: 40).pressScale(0.9).onTap { }.id("scale")
+    ZStack { Rect().fill("#0000ff").frame(width: 10, height: 10) }.frame(width: 40, height: 40).pressOpacity(0.5).onTap { }.id("dim")
+}

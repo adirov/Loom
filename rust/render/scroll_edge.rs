@@ -68,7 +68,7 @@ impl Painter<'_> {
     ) -> Result<bool, Error> {
         let (sources, marks, swaps) = (batch.sources.len(), batch.marks.found.len(), batch.swapped.len());
         let (lenses, joined) = (batch.lenses.len(), batch.joined.len());
-        let (arrivals, waves) = (batch.arrivals.len(), batch.waves.len());
+        let (arrivals, waves, wholes) = (batch.arrivals.len(), batch.waves.len(), batch.wholes.len());
         let start = stage(|s| s.frame.items.len());
         let departing = self.departing.clone();
         push(bend.edge);
@@ -90,6 +90,7 @@ impl Painter<'_> {
         batch.joined.truncate(joined);
         batch.arrivals.truncate(arrivals);
         batch.waves.truncate(waves);
+        batch.wholes.truncate(wholes);
         batch.exit_drops.retain(|&at, _| at < start);
         batch.exit_shadows.retain(|&at, _| at < start);
         if !done {

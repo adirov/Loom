@@ -51,7 +51,7 @@ pub(super) fn cut(
     };
     if !output.written_backgrounds().is_empty()
         || !output.written_spoilers().is_empty()
-        || output.current_quote().is_some()
+        || !output.written_quotes().is_empty()
     {
         return Ok(());
     }

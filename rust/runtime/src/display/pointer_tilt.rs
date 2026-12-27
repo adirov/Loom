@@ -97,6 +97,24 @@ fn palette(fields: &Fields<'_>, colors: &[Value], theme: &mut Theme) -> Result<A
     Ok(inks.into())
 }
 
+fn straight(matrix: Matrix, size: [f64; 2], anchor: [f64; 2]) -> Matrix {
+    let m = matrix.0;
+    if m[3] != 0. || m[7] != 0. || m[15] != 1. {
+        return matrix;
+    }
+    let mut out = Matrix::IDENTITY;
+    if size[0] > 0. && size[1] > 0. {
+        let [across, down] = [size[0] / 2. - anchor[0], size[1] / 2. - anchor[1]];
+        out.0[0] = m[0];
+        out.0[5] = m[5];
+        out.0[12] = m[12] + m[4] * down;
+        out.0[13] = m[13] + m[1] * across;
+    } else {
+        (out.0[12], out.0[13]) = (m[12], m[13]);
+    }
+    out
+}
+
 impl Tilt {
     pub fn read(session: &Session<'_>, index: usize, record: Value, theme: &mut Theme) -> Result<Option<Self>> {
         if !matches!(record, Value::Record(_)) {
@@ -344,10 +362,11 @@ impl Tilts {
         tilt.color(self.states.get(&e).map_or([0.; 3], |state| state.pose.at))
     }
 
-    pub fn look(&self, e: u32, tilt: &Tilt, size: [f64; 2], scale: f64) -> Look {
+    pub fn look(&self, e: u32, tilt: &Tilt, size: [f64; 2], scale: f64, anchor: [f64; 2]) -> Look {
         let state = self.states.get(&e);
         let pose = state.map_or([0.; 3], |state| state.pose.at);
         let (matrix, is_visible) = tilt.matrix(pose, size, scale);
+        let matrix = if tilt.rotate == 0. { straight(matrix, size, [anchor[0] * size[0], anchor[1] * size[1]]) } else { matrix };
         let argument = state.and_then(|state| state.argument).unwrap_or_else(|| tilt.argument(pose));
         Look {
             matrix: (matrix != Matrix::IDENTITY).then_some(matrix),
@@ -376,20 +395,61 @@ mod tests {
         let place = Affine::moved(10., 0.);
         let mut tilts = Tilts::default();
         assert!(!tilts.follow(1, &tilt, Some(Stage::at(0.)), CARD, place));
-        assert!(tilts.look(1, &tilt, [100.; 2], 2.).matrix.is_none());
+        assert!(tilts.look(1, &tilt, [100.; 2], 2., [0.5; 2]).matrix.is_none());
         assert!(tilts.point_at(Some([85., 50.])) && !tilts.point_at(Some([85., 50.])));
         for frame in 1..200 {
             let moves = tilts.follow(1, &tilt, Some(Stage::at(f64::from(frame) / 60.)), CARD, place);
             assert!(moves || frame > 20);
         }
         assert_eq!(tilts.states.get(&1).unwrap().pose.at, [0.5, 0., 1.]);
-        let matrix = tilts.look(1, &tilt, [100.; 2], 2.).matrix.unwrap();
+        let matrix = tilts.look(1, &tilt, [100.; 2], 2., [0.5; 2]).matrix.unwrap();
         assert!((matrix.0[0] - 0.5_f64.cos()).abs() < 1e-9);
         assert!(tilts.point_at(None));
         for frame in 200..300 {
             tilts.follow(1, &tilt, Some(Stage::at(f64::from(frame) / 60.)), CARD, place);
         }
-        assert!(tilts.look(1, &tilt, [100.; 2], 2.).matrix.is_none());
+        assert!(tilts.look(1, &tilt, [100.; 2], 2., [0.5; 2]).matrix.is_none());
+    }
+
+    fn settled(tilt: &Tilt, point: [f64; 2]) -> Tilts {
+        let mut tilts = Tilts::default();
+        tilts.follow(1, tilt, Some(Stage::at(0.)), CARD, Affine::moved(0., 0.));
+        tilts.point_at(Some(point));
+        for frame in 1..200 {
+            tilts.follow(1, tilt, Some(Stage::at(f64::from(frame) / 60.)), CARD, Affine::moved(0., 0.));
+        }
+        tilts
+    }
+
+    #[test]
+    fn a_card_turned_without_perspective_only_scales_and_keeps_its_centre_where_the_turn_puts_it() {
+        let tilt = Tilt { pitch: 0.4, yaw: 0.5, parallax: [3., 2.], ..still() };
+        let tilts = settled(&tilt, [75., 75.]);
+        let pose = tilts.states.get(&1).unwrap().pose.at;
+        let raw = tilt.matrix(pose, [100.; 2], 2.).0.0;
+        assert!(raw[1] != 0. || raw[4] != 0.);
+        for anchor in [[0.5; 2], [0., 0.], [1., 0.25]] {
+            let m = tilts.look(1, &tilt, [100.; 2], 2., anchor).matrix.unwrap().0;
+            assert_eq!((m[1], m[4], m[3], m[7], m[15]), (0., 0., 0., 0., 1.));
+            assert_eq!((m[0], m[5]), (raw[0], raw[5]));
+            let [rx, ry] = [50. - anchor[0] * 100., 50. - anchor[1] * 100.];
+            let want = [raw[0] * rx + raw[4] * ry + raw[12], raw[1] * rx + raw[5] * ry + raw[13]];
+            assert!((m[0] * rx + m[12] - want[0]).abs() < 1e-9);
+            assert!((m[5] * ry + m[13] - want[1]).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_turned_card_with_a_rotation_or_a_perspective_keeps_its_whole_matrix() {
+        for tilt in [
+            Tilt { pitch: 0.4, yaw: 0.5, rotate: 0.3, ..still() },
+            Tilt { pitch: 0.4, yaw: 0.5, perspective: 300., ..still() },
+        ] {
+            let tilts = settled(&tilt, [75., 75.]);
+            let pose = tilts.states.get(&1).unwrap().pose.at;
+            let raw = tilt.matrix(pose, [100.; 2], 2.).0;
+            assert_eq!(tilts.look(1, &tilt, [100.; 2], 2., [0.; 2]).matrix, Some(raw));
+        }
     }
 
     #[test]
@@ -397,7 +457,7 @@ mod tests {
         let tilt = Tilt { yaw: 0.1, roll: 0.2, argument: Some(1), ..still() };
         let mut tilts = Tilts::default();
         assert!(!tilts.follow(1, &tilt, Some(Stage::at(0.)), CARD, Affine::moved(0., 0.)));
-        let look = tilts.look(1, &tilt, [100.; 2], 2.);
+        let look = tilts.look(1, &tilt, [100.; 2], 2., [0.5; 2]);
         assert!((look.matrix.unwrap().0[0] - 0.2_f64.cos()).abs() < 1e-9);
         assert_eq!(look.argument, Some((1, [0., 0., 0., 0.2])));
     }

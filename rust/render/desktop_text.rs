@@ -90,7 +90,7 @@ pub(super) fn spans<'a>(
     highlights: &mut Vec<super::desktop_highlights::Highlight>,
     spoilers: &mut Vec<TableRange>,
     links: &mut Vec<super::desktop_highlights::Link<'a>>,
-    quote: &mut Option<super::desktop_quotes::Quote<'a>>,
+    quotes: &mut Vec<super::desktop_quotes::Quoted<'a>>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.span_values;
@@ -115,7 +115,6 @@ pub(super) fn spans<'a>(
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
         .clamp(-100., 100.) as f32;
-    let mut quoted = 0u32;
     let mut append = |range: TableRange, attrs| {
         let mut face = base;
         let mut kern = base_kern;
@@ -188,11 +187,7 @@ pub(super) fn spans<'a>(
                                 theme,
                                 &mut missing,
                             )? {
-                                if quote.as_ref().is_some_and(|old| old != &style) {
-                                    missing("quote", "multiple styles")?;
-                                }
-                                *quote = Some(style);
-                                quoted = quoted.checked_add(range.count).ok_or(Error::Limit)?;
+                                super::desktop_quotes::Quoted::add(quotes, range, style);
                             }
                         }
                         "spoiler" => {
@@ -420,10 +415,6 @@ pub(super) fn spans<'a>(
             }
         }
         _ => return Err(Error::Resource),
-    }
-    if quote.is_some() && quoted != whole.count {
-        missing("quote", "partial paragraph")?;
-        *quote = None;
     }
     Ok(result)
 }

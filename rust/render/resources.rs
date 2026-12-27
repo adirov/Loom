@@ -356,3 +356,4 @@ pub use loom_render::text::{FirstLineIndent, LineGrid, TextAnswer, TextHost, Tex
 pub use measured::Measured;
 
 pub use media::named_pictures::NamedPictures;
+pub use media::media_players::MediaPlayers;

@@ -19,6 +19,31 @@ def frame(step, scale, width, height, pixels):
 
 class PixelComparison(unittest.TestCase):
 
+    def test_supplemental_scenario_keeps_existing_actions_and_runs_its_clock(self):
+        from unittest.mock import patch
+        import pixel_content
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bundle = root / "bundles/7"
+            bundle.mkdir(parents=True)
+            first = dict(name="opening", scenario="opening", steps=[dict(op="mock", index=0)])
+            (bundle / "script.json").write_text(json.dumps(dict(scripts=[first])))
+            mock = dict(scenarios=dict(opening=dict(actions=[dict(advance=0.5)])))
+            (bundle / "page.mock.json").write_text(json.dumps(mock))
+            row = dict(page=str(root / "stars.loom"), bundle=str(bundle), recorded=True)
+            extra = dict(state=dict(active=True), actions=[dict(advance=500), dict(advance=250)])
+            with patch.object(pixel_content, "prepare"):
+                self.assertTrue(pixel_content.populate(row, None, "swift", root, root / "out", scenario=extra))
+            result = root / "out/bundles/7"
+            self.assertEqual(json.loads((bundle / "page.mock.json").read_text()), mock)
+            mock["scenarios"]["pixelSample"] = extra
+            self.assertEqual(json.loads((result / "page.mock.json").read_text()), mock)
+            scripts = json.loads((result / "script.json").read_text())["scripts"]
+            self.assertEqual(scripts, [first, dict(name="pixelSample", scenario="pixelSample", steps=[
+                dict(op="mock", index=0), dict(op="mock", index=1), dict(op="frame"), dict(op="idle")])])
+            self.assertEqual((result / "steps").read_text(), "7")
+
     def test_tap_waits_for_a_revealed_tab_without_losing_any_checks(self):
         from unittest.mock import patch
         import pixel_content

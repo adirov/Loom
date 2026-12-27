@@ -299,3 +299,132 @@ mod selection_tests {
         assert_eq!(select_piece(empty, 0, (0, 5), (0, 4), (0, 1)), Some((1, 4)));
     }
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Clip {
+    scrolled: bool,
+    action: u8,
+}
+
+pub fn clip(
+    plain: bool,
+    root: bool,
+    clips: bool,
+    scroll: bool,
+    scrolled: bool,
+    viewport: bool,
+    radius: f64,
+) -> Clip {
+    let scrolled = scrolled || scroll;
+    let holds = !scroll && !(root && scrolled);
+    let cut = clips && (viewport || holds);
+    let action = if !plain || (cut && radius != 0.) {
+        0
+    } else if cut {
+        2
+    } else {
+        1
+    };
+    Clip { scrolled, action }
+}
+
+pub fn clipped(
+    mut rect: ControlRect,
+    clip: ControlRect,
+    x: f64,
+    y: f64,
+    glyph: bool,
+) -> ControlRect {
+    rect.x += x;
+    rect.y += y;
+    let empty = ControlRect {
+        width: -1.,
+        ..Default::default()
+    };
+    if glyph && rect.width == 0. {
+        let y = rect.y + rect.height * 0.5;
+        return if rect.x >= clip.x
+            && rect.x < clip.x + clip.width
+            && y >= clip.y
+            && y < clip.y + clip.height
+        {
+            rect
+        } else {
+            empty
+        };
+    }
+    let x = rect.x.max(clip.x);
+    let y = rect.y.max(clip.y);
+    let width = (rect.x + rect.width).min(clip.x + clip.width) - x;
+    let height = (rect.y + rect.height).min(clip.y + clip.height) - y;
+    if width > 0. && height > 0. {
+        ControlRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    } else {
+        empty
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Visit {
+    visit: bool,
+    missing: bool,
+    read: bool,
+}
+
+pub fn visit(
+    budget: isize,
+    hidden: bool,
+    opacity: f64,
+    lazy: bool,
+    children: isize,
+    rows: isize,
+    text: bool,
+) -> Visit {
+    let visit = budget >= 0 && !hidden && opacity > 0.;
+    Visit {
+        visit,
+        missing: visit && lazy && children < rows,
+        read: visit && text,
+    }
+}
+
+pub fn center(mid: f64, view: f64, content: f64, offset: f64) -> f64 {
+    loom_motion::clamped(mid - view / 2., (content - view).max(0.)) - offset
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::*;
+    #[test]
+    fn document_scope_ignores_scrolling_masks_but_highlights_obey_them() {
+        let document = clip(true, false, true, true, false, false, 0.);
+        assert!(document.scrolled);
+        assert_eq!(document.action, 1);
+        assert_eq!(
+            clip(true, true, true, false, document.scrolled, false, 0.).action,
+            1
+        );
+        assert_eq!(
+            clip(true, true, true, false, document.scrolled, true, 0.).action,
+            2
+        );
+        assert_eq!(clip(true, true, true, false, false, true, 4.).action, 0);
+        let limit = ControlRect {
+            x: 0.,
+            y: 0.,
+            width: 30.,
+            height: 20.,
+        };
+        let caret = ControlRect { width: 0., ..limit };
+        assert_eq!(clipped(caret, limit, 29., 0., true).width, 0.);
+        assert!(clipped(caret, limit, 30., 0., true).width < 0.);
+        assert_eq!(clipped(limit, limit, -5., 0., false).width, 25.);
+    }
+}

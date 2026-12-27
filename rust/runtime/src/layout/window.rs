@@ -33,15 +33,20 @@ impl Margins {
         };
         let (keys, fields) = values.record(meta)?;
         let mut margins = Self::default();
+        let mut suppress_row_motion = false;
         for (&key, &field) in keys.iter().zip(fields) {
             let margin = values.double(field).filter(|m| m.is_finite() && *m >= 0.0);
             match values.string(key)? {
                 "lazyMargin" => margins.list = margin,
                 "lazyGridMargin" => margins.grid = margin,
                 "structuralAnimation" => margins.structural = margin,
+                "table" => suppress_row_motion = values.truth(values.lookup(field, "suppressRowMotion")?)?,
                 "pixelSnap" => margins.fractional = true,
                 _ => {}
             }
+        }
+        if suppress_row_motion {
+            margins.structural = Some(0.0);
         }
         Ok(margins)
     }

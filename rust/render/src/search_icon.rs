@@ -197,16 +197,25 @@ impl IconMark {
         crate::list::frame_ok(self.frame)
     }
 
-    pub fn draw<R>(self, paint: impl FnOnce(DisplayList<'_>) -> R) -> R {
+    pub fn draw<R>(self, outer: Affine, paint: impl FnOnce(DisplayList<'_>) -> R) -> R {
         let outline = self.icon.outline();
-        let (Frame { x, y, .. }, fit) = (self.frame, self.frame.width / self.icon.side());
+        let fit = self.frame.width / self.icon.side();
+        let place = Affine {
+            a: fit,
+            d: fit,
+            tx: self.frame.x,
+            ty: self.frame.y,
+            ..Affine::IDENTITY
+        }
+        .then(outer);
         let points = outline.points.chunks_exact(2);
         let placed: Vec<_> = points
-            .flat_map(|point| [(point[0] * fit + x) as f32, (point[1] * fit + y) as f32])
+            .map(|point| place.apply(point[0], point[1]))
+            .flat_map(|(x, y)| [x as f32, y as f32])
             .collect();
         let style = match self.icon {
             SearchIcon::Magnifier => PathStyle::Stroke {
-                width: (LINE_WIDTH * fit) as f32,
+                width: (LINE_WIDTH * place.magnitude()) as f32,
                 miter: 4.,
                 cap: 1,
                 join: 1,
@@ -243,7 +252,7 @@ mod tests {
             frame,
             color: 0x112233ff,
         };
-        mark.draw(|list| {
+        mark.draw(Affine::IDENTITY, |list| {
             list.validate().unwrap();
             assert_eq!(list.commands.len(), list.paths.len());
             let mut edges = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
@@ -325,7 +334,7 @@ mod tests {
                 frame,
                 color: 0x112233ff,
             };
-            mark.draw(|list| {
+            mark.draw(Affine::IDENTITY, |list| {
                 let circle = list.paths[0].coordinates.slice(list.coordinates).unwrap();
                 let ends = circle[2..].chunks_exact(6).map(|cubic| [cubic[4], cubic[5]]);
                 assert_eq!(ends.len(), 8);

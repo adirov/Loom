@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -27,15 +28,26 @@ public extension Element {
     }
 
     func movableRange(around index: Int, reach: Int = .max) -> ClosedRange<Int>? {
+        if loomRustControls {
+            let lazy = lazyRows, count = lazy == nil ? children.count : rowCount, headers = sectionRows ?? []
+            guard index >= 0, index < count else { return nil }
+            var first = index, last = index
+            while first > 0, index - first <= reach, lazy == nil || lazy?[first - 1] != nil { first -= 1 }
+            while last < count - 1, last - index <= reach, lazy == nil || lazy?[last + 1] != nil { last += 1 }
+            let flags = (first...last).map { i -> UInt8 in
+                (lazy == nil ? children[i] : lazy?[i]).map { $0.isMovableRow ? 2 : 1 } ?? 0
+            }
+            let found = loom_row_range(index, count, reach, first, flags, flags.count, lazy != nil, headers, headers.count)
+            return found.low < 0 ? nil : found.low...found.high
+        }
         if let rows = lazyRows {
             guard index >= 0, index < rowCount, let row = rows[index], row.isMovableRow else { return nil }
             var start = 0, end = rowCount - 1
             if let headers = sectionRows, !headers.isEmpty {
                 let next = headers.prefixEnd { $0 <= index }
                 if next > 0 {
-                    let header = headers[next - 1]
-                    guard header != index else { return nil }
-                    start = header + 1
+                    guard headers[next - 1] != index else { return nil }
+                    start = headers[next - 1] + 1
                 }
                 if next < headers.count { end = headers[next] - 1 }
             }
@@ -71,8 +83,13 @@ public extension Element {
     }
 
     func reorderTarget(at point: CGPoint, moving row: Element, from hole: Int, slots: [CGRect], in container: Element, grid: Bool) -> Int? {
-        let horizontal = container.rowLineIsHorizontal
-        let mirrored = row.layoutChildren.first?.mirroredInParent == true
+        let horizontal = container.rowLineIsHorizontal, mirrored = row.layoutChildren.first?.mirroredInParent == true
+        if loomRustControls {
+            let hit = loom_row_target(point.x, point.y, mirrored ? LayoutEngine.mirrorWidth(container) : .nan,
+                container.style.logicalPadding.leading, container.style.padding.top, horizontal, grid, isLazy, hole, slots.map(LoomControlRect.init), slots.count)
+            if !isLazy { return hit.index < 0 ? nil : hit.index }
+            return grid ? gridIndex(at: CGPoint(x: hit.x, y: hit.y)) : lazyIndex(atMain: horizontal ? hit.x : hit.y)
+        }
         let p = CGPoint(x: mirrored ? LayoutEngine.mirrorWidth(container) - point.x : point.x, y: point.y)
         if isLazy {
             let inner = CGPoint(x: p.x - container.style.logicalPadding.leading, y: p.y - container.style.padding.top)

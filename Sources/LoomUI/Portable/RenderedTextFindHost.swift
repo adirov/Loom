@@ -1,9 +1,9 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 final class LoomRenderedTextState {
-    var registry = FindRegistry<LoomRenderedTextEntry>()
-    var highlights = LoomFindHighlightStore()
+    var registry = FindRegistry<LoomRenderedTextEntry>(), highlights = LoomFindHighlightStore()
     var generation: UUID { registry.generation }
     var entries: [LoomRenderedTextEntry] { registry.entries }
     var hasOldHighlights: Bool { highlights.hasOldHighlights }
@@ -18,14 +18,14 @@ extension LoomView {
         renderedTextState = state
         state.invalidate()
         state.clearHighlights()
-        var budget = min(max(0, maximumGlyphs), 1_048_576)
+        var budget = loomRustControls ? loom_find_budget(maximumGlyphs) : min(max(0, maximumGlyphs), 1_048_576)
         guard !hasPendingUpdate else { return LoomRenderedTextSnapshot(generation: state.generation, segments: [], omissions: [.pendingUpdate]) }
         return collectLiveText(state: state, budget: &budget)
     }
 
     public func isCurrent(_ snapshot: LoomRenderedTextSnapshot) -> Bool {
         precondition(Thread.isMainThread)
-        return !hasPendingUpdate && renderedTextState?.generation == snapshot.generation
+        return loomRustControls ? loom_find_current(hasPendingUpdate, renderedTextState?.generation == snapshot.generation) : !hasPendingUpdate && renderedTextState?.generation == snapshot.generation
     }
 
     public func clearFindHighlights() {
@@ -92,10 +92,11 @@ extension LoomView {
     ) -> LoomRenderedTextSnapshot {
         var segments: [LoomRenderedTextSegment] = [], omissions: Set<LoomRenderedTextSnapshot.Omission> = []
         func visit(_ element: Element, _ context: Context) {
-            guard budget >= 0, !element.style.hidden, opacity(element) > 0 else { return }
-            if element.isLazy, element.children.count < element.rowCount { omissions.insert(.unrealizedContent) }
+            let policy = loomRustControls ? loom_find_visit(budget, element.style.hidden, opacity(element), element.isLazy, element.children.count, element.rowCount, element.kind == .text) : nil
+            guard policy?.visit ?? (budget >= 0 && !element.style.hidden && opacity(element) > 0) else { return }
+            if policy?.missing ?? (element.isLazy && element.children.count < element.rowCount) { omissions.insert(.unrealizedContent) }
             let next = step(element, context)
-            if element.kind == .text, let found = read(element, next, &budget, &omissions) {
+            if policy?.read ?? (element.kind == .text), let found = read(element, next, &budget, &omissions) {
                 segments += state.registry.add(found.glyphs, of: found.string, entry: found.makeEntry)
             }
             for child in element.children where element.hostsChosenAlternative(child) { visit(child, next) }

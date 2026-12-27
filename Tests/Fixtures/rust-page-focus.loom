@@ -1,0 +1,6 @@
+state taps = 0
+state high = 0
+ScrollView { VStack(spacing: 12) {
+    Rect().fill("#ffffff00").frame(height: high)
+    for i in range(9) key i { HStack { Text("Button \(i)") }.frame(width: 120, height: 30).background("#dddddd").cornerRadius(6).onTap { taps += 1 }.focusable().id("b\(i)") }
+}.padding(10).fillWidth() }

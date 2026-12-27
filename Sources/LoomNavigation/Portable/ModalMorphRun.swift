@@ -1,29 +1,28 @@
+import CLoomBridge
+import LoomCore
 import Foundation
 import LoomCoreAnimation
 
 struct ModalMorphRun {
     struct Finish: Equatable {
-        let showsModal: Bool
-        let removesBubble: Bool
+        let showsModal: Bool, removesBubble: Bool
     }
 
-    let opening: Bool
-    let landsLive: Bool
+    let opening: Bool, landsLive: Bool
     private(set) var isFinished = false
     private var motion: ModalMotion?
     private var generation = 0
 
     init(opening: Bool, landsLive: Bool) {
-        self.opening = opening
-        self.landsLive = landsLive
+        (self.opening, self.landsLive) = (opening, landsLive)
     }
 
     static func movesContent(of size: CGSize) -> Bool {
-        size.width >= 1 && size.height >= 1
+        loomRustControls ? loom_nav_moves(size.width, size.height) : size.width >= 1 && size.height >= 1
     }
 
     static func canStart(reducesMotion: Bool, hasContent: Bool, control: CGRect, modal: CGRect) -> Bool {
-        !reducesMotion && hasContent && control.width >= 1 && control.height >= 1 && modal.width >= 1 && modal.height >= 1
+        loomRustControls ? loom_nav_morph(reducesMotion, hasContent, .init(control), .init(modal)) : !reducesMotion && hasContent && control.width >= 1 && control.height >= 1 && modal.width >= 1 && modal.height >= 1
     }
 
     var isOpening: Bool { opening && !isFinished }
@@ -40,13 +39,10 @@ struct ModalMorphRun {
         return motion.retargeted(to: modal, at: elapsed(), springs: springs)
     }
 
-    enum Stop {
-        case outdated
-        case waits
-        case finishes
-    }
+    enum Stop: UInt8 { case outdated, waits, finishes }
 
     func stopped(_ generation: Int) -> Stop {
+        if loomRustControls { return Stop(rawValue: loom_nav_stop(generation, self.generation, opening, landsLive)) ?? .outdated }
         guard generation == self.generation else { return .outdated }
         return finishesByItself ? .finishes : .waits
     }

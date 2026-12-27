@@ -331,6 +331,7 @@ impl Codegen<'_> {
         ctx: CpsContext,
     ) -> Result<Vec<ActionOp>> {
         let mut inner = ctx;
+        inner.mutation_checked = matches!(steps.last(), Some(Stmt::Assign(..) | Stmt::Append(..) | Stmt::Compound(..) | Stmt::SetIndex(..) | Stmt::SetField(..)));
         inner.next_action = self.compile_tail(tail, scope, ctx)?;
         self.compile_cps_raw(&steps, &scope.child(), inner)
     }
@@ -382,6 +383,9 @@ impl Codegen<'_> {
         let mut rest = statements;
         while let Some((s, tail)) = rest.split_first() {
             rest = tail;
+            if !ctx.mutation_checked {
+                self.check_mutation(s, &scope)?;
+            }
             match s {
                 Stmt::Local { value: Ast::Await { loc, .. }, .. } | Stmt::Await { loc, .. } if ctx.in_timer => {
                     return Err(error("await is not allowed in a timer", Some(*loc)));
@@ -393,6 +397,7 @@ impl Codegen<'_> {
                     loc,
                     declared,
                 } => {
+                    let declared = &self.linked_type(declared, &scope);
                     if let Some(declared) = declared {
                         self.validate_type(declared, Some(*loc), &Default::default())?;
                     }
@@ -496,6 +501,7 @@ impl Codegen<'_> {
                     return Ok(ops);
                 }
                 Stmt::Local { name, value, mutable, loc, declared } => {
+                    let declared = &self.linked_type(declared, &scope);
                     if let Some(declared) = declared {
                         self.validate_type(declared, Some(*loc), &Default::default())?;
                         if !contains_await(value) {
@@ -555,135 +561,89 @@ impl Codegen<'_> {
                         ops.push(op);
                     }
                 }
-                Stmt::CancelTimer(name, loc) => {
-                    ops.push(ActionOp::CancelTimer { expr: self.expr_ref(&Ast::Ident(name.clone(), *loc), &scope)? });
+                Stmt::Assign(name, e, loc) if contains_await(e) => {
+                    let (pre, e) = self.lower_expr(e)?;
+                    ops.extend(self.compile_lowered(
+                        stmts(pre, Stmt::Assign(name.clone(), e, *loc)),
+                        &scope,
+                        tail,
+                        ctx,
+                    )?);
+                    return Ok(ops);
                 }
-                Stmt::Assign(name, e, loc) => {
-                    if !scope.declares_let(name) && let Some(ty) = self.target_type(name, &scope) {
-                        self.require_type(e, ty, &scope, Some(*loc), 0)?;
-                    }
-                    if contains_await(e) {
-                        let (pre, e) = self.lower_expr(e)?;
-                        ops.extend(self.compile_lowered(
-                            stmts(pre, Stmt::Assign(name.clone(), e, *loc)),
-                            &scope,
-                            tail,
-                            ctx,
-                        )?);
-                        return Ok(ops);
-                    }
-                    self.note_parameter(e, name, false, &scope);
-                    ops.push(self.assignment(name, e, &scope, *loc)?);
+                Stmt::Compound(name, op, e, loc) if contains_await(e) => {
+                    let (pre, e) = self.lower_expr(e)?;
+                    ops.extend(self.compile_lowered(
+                        stmts(pre, Stmt::Compound(name.clone(), *op, e, *loc)),
+                        &scope,
+                        tail,
+                        ctx,
+                    )?);
+                    return Ok(ops);
                 }
-                Stmt::Compound(name, op, e, loc) => {
-                    let combined = Ast::Binary(*op, Box::new(Ast::Ident(name.clone(), *loc)), Box::new(e.clone()));
-                    if contains_await(e) {
-                        let (pre, e) = self.lower_expr(&combined)?;
-                        ops.extend(self.compile_lowered(
-                            stmts(pre, Stmt::Assign(name.clone(), e, *loc)),
-                            &scope,
-                            tail,
-                            ctx,
-                        )?);
-                        return Ok(ops);
-                    }
-                    ops.push(self.assignment(name, &combined, &scope, *loc)?);
+                Stmt::Append(name, e, loc) if contains_await(e) => {
+                    let (pre, e) = self.lower_expr(e)?;
+                    ops.extend(self.compile_lowered(
+                        stmts(pre, Stmt::Append(name.clone(), e, *loc)),
+                        &scope,
+                        tail,
+                        ctx,
+                    )?);
+                    return Ok(ops);
                 }
-                Stmt::Toggle(name, loc) => ops.push(ActionOp::Toggle { slot: self.changed_slot(name, *loc, &scope)? }),
-                Stmt::Append(name, e, loc) => {
-                    if contains_await(e) {
-                        let (pre, e) = self.lower_expr(e)?;
-                        ops.extend(self.compile_lowered(
-                            stmts(pre, Stmt::Append(name.clone(), e, *loc)),
-                            &scope,
-                            tail,
-                            ctx,
-                        )?);
-                        return Ok(ops);
-                    }
-                    self.note_parameter(e, name, true, &scope);
-                    let slot = self.changed_slot(name, *loc, &scope)?;
-                    ops.push(ActionOp::Append { slot, expr: self.expr_ref(e, &scope)? });
+                Stmt::Remove(name, e, loc) if contains_await(e) => {
+                    let (pre, e) = self.lower_expr(e)?;
+                    ops.extend(self.compile_lowered(
+                        stmts(pre, Stmt::Remove(name.clone(), e, *loc)),
+                        &scope,
+                        tail,
+                        ctx,
+                    )?);
+                    return Ok(ops);
                 }
-                Stmt::Remove(name, e, loc) => {
-                    if contains_await(e) {
-                        let (pre, e) = self.lower_expr(e)?;
-                        ops.extend(self.compile_lowered(
-                            stmts(pre, Stmt::Remove(name.clone(), e, *loc)),
-                            &scope,
-                            tail,
-                            ctx,
-                        )?);
-                        return Ok(ops);
-                    }
-                    let slot = self.changed_slot(name, *loc, &scope)?;
-                    ops.push(ActionOp::Remove { slot, index: self.expr_ref(e, &scope)? });
+                Stmt::SetIndex(name, i, e, loc) if contains_await(i) || contains_await(e) => {
+                    let (pre, mut v) = self.lower_operands(&[i.clone(), e.clone()])?;
+                    let e = v.pop().unwrap_or(Ast::Literal(Value::Null));
+                    let i = v.pop().unwrap_or(Ast::Literal(Value::Null));
+                    ops.extend(self.compile_lowered(
+                        stmts(pre, Stmt::SetIndex(name.clone(), i, e, *loc)),
+                        &scope,
+                        tail,
+                        ctx,
+                    )?);
+                    return Ok(ops);
                 }
-                Stmt::SetIndex(name, i, e, loc) => {
-                    if contains_await(i) || contains_await(e) {
-                        let (pre, mut v) = self.lower_operands(&[i.clone(), e.clone()])?;
-                        let e = v.pop().unwrap_or(Ast::Literal(Value::Null));
-                        let i = v.pop().unwrap_or(Ast::Literal(Value::Null));
-                        ops.extend(self.compile_lowered(
-                            stmts(pre, Stmt::SetIndex(name.clone(), i, e, *loc)),
-                            &scope,
-                            tail,
-                            ctx,
-                        )?);
-                        return Ok(ops);
-                    }
-                    let slot = self.changed_slot(name, *loc, &scope)?;
-                    let index = self.expr_ref(i, &scope)?;
-                    ops.push(ActionOp::SetIndex { slot, index, expr: self.expr_ref(e, &scope)? });
+                Stmt::SetField(name, i, f, e, loc) if i.as_ref().is_some_and(contains_await) || contains_await(e) => {
+                    let operands: Vec<_> = i.iter().chain(std::iter::once(e)).cloned().collect();
+                    let (pre, mut values) = self.lower_operands(&operands)?;
+                    let e = values.pop().expect("field value");
+                    let set = Stmt::SetField(name.clone(), values.pop(), f.clone(), e, *loc);
+                    ops.extend(self.compile_lowered(stmts(pre, set), &scope, tail, ctx)?);
+                    return Ok(ops);
                 }
-                Stmt::SetField(name, i, f, e, loc) => {
-                    if i.as_ref().is_some_and(contains_await) || contains_await(e) {
-                        let operands: Vec<_> = i.iter().chain(std::iter::once(e)).cloned().collect();
-                        let (pre, mut values) = self.lower_operands(&operands)?;
-                        let e = values.pop().expect("field value");
-                        let set = Stmt::SetField(name.clone(), values.pop(), f.clone(), e, *loc);
-                        ops.extend(self.compile_lowered(stmts(pre, set), &scope, tail, ctx)?);
-                        return Ok(ops);
-                    }
-                    let slot = self.changed_slot(name, *loc, &scope)?;
-                    let index = self.field_index_ref(i.as_ref(), &scope)?;
-                    ops.push(ActionOp::SetField {
-                        slot,
-                        index,
-                        field: f.as_str().into(),
-                        expr: self.expr_ref(e, &scope)?,
-                    });
+                Stmt::Emit(name, args, loc) if args.iter().any(contains_await) => {
+                    let (pre, args) = self.lower_operands(args)?;
+                    ops.extend(self.compile_lowered(
+                        stmts(pre, Stmt::Emit(name.clone(), args, *loc)),
+                        &scope,
+                        tail,
+                        ctx,
+                    )?);
+                    return Ok(ops);
                 }
-                Stmt::Emit(name, args, loc) => {
-                    if args.iter().any(contains_await) {
-                        let (pre, args) = self.lower_operands(args)?;
-                        ops.extend(self.compile_lowered(
-                            stmts(pre, Stmt::Emit(name.clone(), args, *loc)),
-                            &scope,
-                            tail,
-                            ctx,
-                        )?);
-                        return Ok(ops);
-                    }
-                    self.note_event(name, args, &scope, *loc);
-                    let args = args.iter().map(|a| self.expr_ref(a, &scope)).collect::<Result<Vec<_>>>()?;
-                    ops.push(ActionOp::Emit { name: name.as_str().into(), args });
+                Stmt::Host(name, args, loc) if args.iter().any(contains_await) => {
+                    let (pre, args) = self.lower_operands(args)?;
+                    ops.extend(self.compile_lowered(
+                        stmts(pre, Stmt::Host(name.clone(), args, *loc)),
+                        &scope,
+                        tail,
+                        ctx,
+                    )?);
+                    return Ok(ops);
                 }
-                Stmt::Host(name, args, loc) => {
-                    if args.iter().any(contains_await) {
-                        let (pre, args) = self.lower_operands(args)?;
-                        ops.extend(self.compile_lowered(
-                            stmts(pre, Stmt::Host(name.clone(), args, *loc)),
-                            &scope,
-                            tail,
-                            ctx,
-                        )?);
-                        return Ok(ops);
-                    }
-                    self.note_call(name, args, FunctionKind::Action, None, &scope, *loc);
-                    let function = self.host_function(name, args.len(), FunctionKind::Action, *loc, 0)?;
-                    let args = args.iter().map(|a| self.expr_ref(a, &scope)).collect::<Result<Vec<_>>>()?;
-                    ops.push(ActionOp::Host { function, args });
+                Stmt::Assign(..) | Stmt::Compound(..) | Stmt::Toggle(..) | Stmt::Append(..) | Stmt::Remove(..)
+                | Stmt::SetIndex(..) | Stmt::SetField(..) | Stmt::Emit(..) | Stmt::CancelTimer(..) | Stmt::Host(..) => {
+                    ops.extend(self.emit_action_ops(std::slice::from_ref(s), &scope, false)?);
                 }
                 Stmt::IfElse(cond, then, otherwise) => {
                     if contains_await(cond) {
@@ -778,17 +738,6 @@ impl Codegen<'_> {
             ops.push(ActionOp::Jump { action: ctx.next_action });
         }
         Ok(ops)
-    }
-
-    fn assignment(&mut self, name: &str, e: &Ast, scope: &Scope, loc: Location) -> Result<ActionOp> {
-        if let Some(local) = scope.lookup_mutable(name) {
-            return Ok(ActionOp::SetLocal { index: local, expr: self.expr_ref(e, scope)? });
-        }
-        if scope.lookup_local(name).is_some() && !self.slots.contains_key(name) {
-            return Err(error(format!("{name} is a let; declare it with var to change it"), Some(loc)));
-        }
-        let slot = self.slot(name, loc, scope)?;
-        Ok(ActionOp::Set { slot, expr: self.expr_ref(e, scope)? })
     }
 
     fn await_host(
@@ -950,6 +899,7 @@ impl Codegen<'_> {
             callee.mark_let(param);
         }
         let mut callee_ctx = ctx;
+        callee_ctx.mutation_checked = false;
         callee_ctx.next_action = after;
         callee_ctx.return_target = after;
         callee_ctx.return_local = result;

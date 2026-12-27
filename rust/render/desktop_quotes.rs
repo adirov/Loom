@@ -7,13 +7,15 @@ use loom_render::{
     inline::Band,
     list::TextLine,
     page_text::{QuoteBox, TextOutput, TextRequest},
-    runtime::{Rgba, Size, Theme, packed},
-    text::{Value, Values},
+    runtime::{Align, Rgba, Size, Theme, packed},
+    text::{MeasuredLine, Value, Values},
 };
 
+const GAP: f64 = 20.;
 const HEADER_BAR: f64 = 22.;
+const HEADER_SPACE: f64 = 20.;
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Quote<'a> {
     id: &'a str,
     color: Rgba,
@@ -75,11 +77,11 @@ impl<'a> Quote<'a> {
         Ok(Some(quote))
     }
 
-    pub(super) fn inset(&self) -> f64 {
-        self.space * 2. + 20.
+    fn header_space(&self) -> f64 {
+        if self.header.is_some() { HEADER_SPACE } else { 0. }
     }
 
-    fn title(&self, font: Face<'_>) -> Result<Option<ShapedText>, Error> {
+    fn title(&self, font: Face<'_>) -> Result<Option<Title>, Error> {
         let Some(header) = self.header.filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
@@ -100,91 +102,199 @@ impl<'a> Quote<'a> {
             gap: 0.,
             attachment: None,
         };
-        ShapedText::prepare(header, face, &[span], &[Row { bytes, cut: None }]).map(Some)
+        let block = ShapedText::prepare(header, face, &[span], &[Row { bytes, cut: None }])?;
+        let metrics = face.metrics()?;
+        let [ascent, descent] = [metrics.ascent, metrics.descent].map(f64::from);
+        let baseline = ((HEADER_BAR - (ascent + descent).ceil()) / 2.).floor() - 1. + ascent.ceil();
+        Ok(Some(Title { block, baseline }))
+    }
+}
+
+pub(super) struct Title {
+    pub block: ShapedText,
+    baseline: f64,
+}
+
+pub(super) struct Quoted<'a> {
+    pub bytes: TableRange,
+    pub quote: Quote<'a>,
+}
+
+impl<'a> Quoted<'a> {
+    pub(super) fn add(quotes: &mut Vec<Self>, bytes: TableRange, quote: Quote<'a>) {
+        match quotes.last_mut() {
+            Some(last) if last.quote == quote && last.end() == bytes.start => last.bytes.count += bytes.count,
+            _ => quotes.push(Self { bytes, quote }),
+        }
+    }
+
+    fn end(&self) -> u32 {
+        self.bytes.start + self.bytes.count
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Quotes<'q, 'a> {
+    pub ranges: &'q [Quoted<'a>],
+    pub length: u32,
+}
+
+impl<'a> Quotes<'_, 'a> {
+    fn at(&self, byte: u32) -> Option<usize> {
+        let byte = byte.min(self.length.checked_sub(1)?);
+        let index = self.ranges.partition_point(|part| part.end() <= byte);
+        self.ranges.get(index).filter(|part| part.bytes.start <= byte).map(|_| index)
+    }
+
+    fn last_in(&self, start: u32, end: u32) -> Option<usize> {
+        let index = self.ranges.partition_point(|part| part.bytes.start < end).checked_sub(1)?;
+        (self.ranges[index].end() > start).then_some(index)
+    }
+
+    pub(super) fn inset(&self, byte: u32) -> f64 {
+        self.at(byte).map_or(0., |index| self.ranges[index].quote.space * 2. + GAP)
     }
 
     pub(super) fn layout(
         &self,
         block: &ShapedText,
         font: Face<'_>,
-        line_height: f64,
-        spacing: f64,
+        ends: impl Iterator<Item = u32>,
+        [line_height, spacing]: [f64; 2],
+        limit: usize,
+        clips: bool,
     ) -> Result<Layout<'a>, Error> {
-        let header = self.title(font)?;
-        let header_height = if self.header.is_some() { 20. } else { 0. };
+        let mut titles = Vec::with_capacity(self.ranges.len());
+        for part in self.ranges {
+            let title = part.quote.title(font)?;
+            let width = title.as_ref().map(|title| title.block.measured_line(0, false)).transpose()?;
+            let room = part.quote.header.map_or(0., |_| part.quote.space * 2. + GAP);
+            titles.push((title, width.map_or(0., |line| line.width.ceil()) + room));
+        }
         let mut widths = Vec::new();
         let [ascent, descent] = block.measure_lines(&mut widths)?;
-        let mut width = 0_f64;
-        if let Some(title) = &header {
-            width = title.measured_line(0, false)?.width.ceil();
-        }
-        for row in &widths {
-            width = width.max(row.width.ceil());
-        }
-        width += self.inset();
-        let mut height = self.space + spacing + header_height;
         let mut bands = Vec::with_capacity(widths.len());
-        for _ in &widths {
+        let (mut width, mut height, mut start) = (0_f64, 0., 0);
+        let mut boxed: Vec<(usize, Frame)> = Vec::new();
+        let mut previous = None;
+        let mut goes_on = true;
+        for (index, (line, end)) in widths.iter().zip(ends).enumerate() {
+            if end == start {
+                break;
+            }
+            let current = self.at(start);
+            let opens = current != previous;
+            let is_last = index + 1 == limit;
+            let space = current.map(|index| self.ranges[index].quote.space);
+            let inset = space.map_or(0., |space| space * 2. + GAP);
+            if let Some(space) = space.filter(|_| opens) {
+                height += space + spacing + self.opening(current, is_last && !clips);
+            }
+            previous = current;
             let mut baseline = (height + line_height - spacing * 2.).floor();
-            if !bands.is_empty() {
+            if index > 0 {
                 height += spacing;
                 baseline += spacing;
             }
-            bands.push(Band {
-                origin: [self.space * 2., baseline],
-                ascent,
-                descent,
-            });
             height += line_height;
+            let ink = line.width.ceil();
+            width = width.max(ink + inset);
+            bands.push(Band { origin: [space.unwrap_or(0.) * 2., baseline], ascent, descent });
+            if is_last && !clips {
+                height += spacing;
+                goes_on = false;
+                break;
+            }
+            if let Some(part) = self.last_in(start, end) {
+                let quote = &self.ranges[part].quote;
+                let top = if opens { quote.header_space() } else { 0. };
+                let frame = Frame {
+                    x: 0.,
+                    y: baseline - line_height - top,
+                    width: (ink + (quote.space * 2. + GAP).max(inset)).max(titles[part].1),
+                    height: line_height + quote.space * 2. + top,
+                };
+                width = width.max(frame.width);
+                match boxed.last_mut() {
+                    Some((last, whole)) if *last == part => {
+                        whole.width = whole.width.max(frame.width);
+                        whole.height = whole.height.max(frame.y + frame.height - whole.y);
+                    }
+                    _ => boxed.push((part, frame)),
+                }
+            }
+            start = end;
+            if let Some(space) = space.filter(|_| start >= self.length || self.at(start) != current) {
+                height += space * 1.5;
+            }
+            goes_on = !is_last;
         }
-        height += self.space * 1.5 + spacing;
-        Ok(Layout {
-            size: Size {
-                width: width.ceil(),
-                height,
-            },
-            header,
-            bands,
-            width,
-            line_height,
-            header_height,
-            space: self.space,
-            color: self.color,
-            code: self.code,
-            link: self.link,
-        })
+        if start == 0 && goes_on {
+            let size = Size { width: 0., height: line_height + spacing };
+            return Ok(Layout { size, boxes: Vec::new(), bands: Vec::new(), widths: Vec::new() });
+        }
+        if goes_on {
+            let current = self.at(start);
+            if let Some(index) = current.filter(|_| current != previous) {
+                height += self.ranges[index].quote.space + spacing + self.opening(current, widths.len() + 1 == limit && !clips);
+            }
+            height += spacing;
+        }
+        let widest = boxed.iter().fold(0_f64, |widest, (_, frame)| widest.max(frame.width));
+        let boxes = boxed
+            .into_iter()
+            .map(|(part, frame)| QuoteFrame {
+                frame: Frame { width: widest, ..frame },
+                quote: self.ranges[part].quote,
+                title: titles[part].0.take(),
+            })
+            .collect();
+        Ok(Layout { size: Size { width: width.ceil(), height }, boxes, bands, widths })
     }
+
+    fn opening(&self, quote: Option<usize>, is_cut: bool) -> f64 {
+        quote.filter(|_| !is_cut).map_or(0., |index| self.ranges[index].quote.header_space())
+    }
+}
+
+pub(super) struct QuoteFrame<'a> {
+    frame: Frame,
+    quote: Quote<'a>,
+    pub title: Option<Title>,
 }
 
 pub(super) struct Layout<'a> {
     pub size: Size,
-    pub header: Option<ShapedText>,
+    pub boxes: Vec<QuoteFrame<'a>>,
     bands: Vec<Band>,
-    width: f64,
-    line_height: f64,
-    header_height: f64,
-    space: f64,
-    color: Rgba,
-    code: bool,
-    pub link: Option<&'a str>,
+    widths: Vec<MeasuredLine>,
 }
 
-impl Layout<'_> {
-    pub(super) fn bands(&self, [x, y]: [f64; 2]) -> Vec<Band> {
-        let moved = |band: &Band| Band { origin: [band.origin[0] + x, band.origin[1] + y], ..*band };
-        self.bands.iter().map(moved).collect()
+impl<'a> Layout<'a> {
+    pub(super) fn bands(&self, [x, y]: [f64; 2], request: &TextRequest<'_>) -> Vec<Band> {
+        let shift = |line: &MeasuredLine, left: f64| {
+            let free = self.size.width - line.width - left;
+            match request.alignment {
+                _ if !self.boxes.is_empty() || request.natural && !line.right_to_left => 0.,
+                Align::Center => free / 2.,
+                Align::End => free,
+                _ if request.natural => free,
+                _ => 0.,
+            }
+        };
+        let place = |(band, line): (&Band, &MeasuredLine)| {
+            let [left, baseline] = band.origin;
+            Band { origin: [left + x + shift(line, left), baseline + y], ..*band }
+        };
+        self.bands.iter().zip(&self.widths).map(place).collect()
     }
 
-    fn frame(&self, x: f64, bands: &[Band]) -> Option<Frame> {
-        let y = bands.first()?.origin[1] - self.line_height - self.header_height;
-        let height = bands.last()?.origin[1] + self.space * 2. - y;
-        Some(Frame { x, y, width: self.width, height })
-    }
-
-    pub(super) fn link_header(&self, request: &TextRequest<'_>, bands: &[Band]) -> Option<Frame> {
-        self.header.as_ref().and(self.link)?;
-        let frame = self.frame(request.block_origin(self.size)[0], bands)?;
-        Some(Frame { height: HEADER_BAR, ..frame })
+    pub(super) fn link_headers(&self, request: &TextRequest<'_>) -> impl Iterator<Item = (&'a str, Frame)> {
+        let [x, y] = request.block_origin(self.size);
+        self.boxes.iter().filter(|part| part.title.is_some()).filter_map(move |part| {
+            let frame = Frame { x: part.frame.x + x, y: part.frame.y + y, height: HEADER_BAR, ..part.frame };
+            Some((part.quote.link?, frame))
+        })
     }
 
     pub(super) fn place(
@@ -194,21 +304,19 @@ impl Layout<'_> {
         output: &mut TextOutput<'_>,
     ) -> Result<Vec<Band>, Error> {
         let [x, y] = request.block_origin(self.size);
-        let bands = self.bands([x, y]);
-        let Some(frame) = self.frame(x, &bands) else {
-            return Ok(bands);
-        };
-        output.quote(QuoteBox {
-            frame,
-            color: packed(self.color, 1.),
-            fill: packed(self.color, if self.code { 0.25 } else { 0.1 }),
-            header: self.header.as_ref().map(|_| packed(self.color, 0.2)),
-        })?;
-        if let Some(title) = &self.header {
-            let mut widths = Vec::new();
-            let [up, down] = title.measure_lines(&mut widths)?;
-            let baseline = ((HEADER_BAR - (up + down).ceil()) / 2.).floor() - 1. + up.ceil();
-            output.line(line(title.handle(), 0, [x + 8., frame.y + baseline]))?;
+        let bands = self.bands([x, y], request);
+        for part in &self.boxes {
+            let quote = &part.quote;
+            let frame = Frame { x: part.frame.x + x, y: part.frame.y + y, ..part.frame };
+            output.quote(QuoteBox {
+                frame,
+                color: packed(quote.color, 1.),
+                fill: packed(quote.color, if quote.code { 0.25 } else { 0.1 }),
+                header: part.title.as_ref().map(|_| packed(quote.color, 0.2)),
+            })?;
+            if let Some(title) = &part.title {
+                output.line(line(title.block.handle(), 0, [frame.x + 8., frame.y + title.baseline]))?;
+            }
         }
         for (index, band) in bands.iter().enumerate() {
             output.line(line(block.handle(), index as u32, band.origin))?;
@@ -242,37 +350,101 @@ fn line(block: u32, line: u32, [x, y]: [f64; 2]) -> TextLine {
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
-    use super::*;
+    use super::{super::desktop_rows, *};
+
+    const FACE: Face<'static> = Face { family: ".SystemUIFont", size: 14., weight: 400., flags: 0, color: 0xff };
+    const QUOTE: Quote<'static> =
+        Quote { id: "", color: [0., 0., 1., 1.], space: 4., code: false, header: None, link: None };
+
+    fn laid(parts: &[(&str, Option<Quote<'static>>)], limit: usize, cut: desktop_rows::Cut) -> Layout<'static> {
+        laid_in(200., parts, limit, cut)
+    }
+
+    fn laid_in(
+        width: f64,
+        parts: &[(&str, Option<Quote<'static>>)],
+        limit: usize,
+        cut: desktop_rows::Cut,
+    ) -> Layout<'static> {
+        crate::desktop::text::tests::install_bundled();
+        let mut text = String::new();
+        let mut ranges = Vec::new();
+        for (part, quote) in parts {
+            let bytes = TableRange { start: text.len() as u32, count: part.len() as u32 };
+            text.push_str(part);
+            if let Some(quote) = quote {
+                Quoted::add(&mut ranges, bytes, *quote);
+            }
+        }
+        let whole = TableRange { start: 0, count: text.len() as u32 };
+        let quotes = Quotes { ranges: &ranges, length: whole.count };
+        let spans = [Span { bytes: whole, face: FACE, kern: 0., gap: 0., attachment: None }];
+        let mut cache = super::super::resources::Paragraphs::default();
+        let inset = desktop_rows::Inset::Quotes(quotes);
+        let clips = cut == desktop_rows::Cut::Clip;
+        let (rows, _, _, _, end) =
+            desktop_rows::rows(&mut cache, &text, &spans, FACE, width, inset, limit, cut).unwrap();
+        let block = ShapedText::prepare(&text, FACE, &spans, &rows).unwrap();
+        let ends = rows[1..].iter().map(|row| row.bytes.start).chain([end]);
+        quotes.layout(&block, FACE, ends, [16., 2.], limit, clips).unwrap()
+    }
+
+    fn lefts(layout: &Layout<'_>) -> Vec<f64> {
+        layout.bands.iter().map(|band| band.origin[0]).collect()
+    }
 
     #[test]
     fn quoted_paragraph_reserves_header_and_closing_space() {
-        crate::desktop::text::tests::install_bundled();
-        let face = Face {
-            family: ".SystemUIFont",
-            size: 14.,
-            weight: 400.,
-            flags: 0,
-            color: 0xff,
-        };
-        let quote = Quote {
-            id: "q",
-            color: [0., 0., 1., 1.],
-            space: 4.,
-            code: true,
-            header: Some("Swift"),
-            link: None,
-        };
-        let text = Quote {
-            header: Some("i"),
-            ..quote
-        }
-        .title(face)
-        .unwrap()
-        .unwrap();
-        let layout = quote.layout(&text, face, 16., 2.).unwrap();
+        let quote = Quote { code: true, header: Some("Swift"), ..QUOTE };
+        let layout = laid(&[("i", Some(quote))], usize::MAX, desktop_rows::Cut::End);
         assert_eq!(layout.size.height, 50.);
-        let title = layout.header.unwrap().measured_line(0, false).unwrap();
+        let title = layout.boxes[0].title.as_ref().unwrap().block.measured_line(0, false).unwrap();
         assert_eq!(layout.size.width, title.width.ceil() + 28.);
         assert_eq!(layout.bands[0].origin, [8., 38.]);
+    }
+
+    #[test]
+    fn every_quote_keeps_its_own_box_of_the_same_width() {
+        let [a, b, c] = ["a", "b", "c"].map(|id| Some(Quote { id, ..QUOTE }));
+        let parts = [("one", a), ("\n", None), ("a longer line", b), ("\n\nplain\n", None), ("three\n\n", c)];
+        let layout = laid(&parts, usize::MAX, desktop_rows::Cut::End);
+        assert_eq!(lefts(&layout), [8., 8., 0., 0., 8., 8.]);
+        let frames: Vec<_> = layout.boxes.iter().map(|part| part.frame).collect();
+        assert_eq!(frames.iter().map(|frame| [frame.y, frame.height]).collect::<Vec<_>>(), [[2., 24.], [32., 24.], [98., 42.]]);
+        assert!(frames.iter().all(|frame| frame.x == 0. && frame.width == layout.size.width));
+        assert_eq!(layout.size.height, 144.);
+    }
+
+    #[test]
+    fn a_quote_that_goes_on_in_the_next_span_stays_one_box() {
+        let [a, b] = ["a", "b"].map(|id| Some(Quote { id, header: Some("Go"), ..QUOTE }));
+        let count = |second| laid(&[("one ", a), ("two\n", a), ("three", second)], usize::MAX, desktop_rows::Cut::End).boxes.len();
+        assert_eq!([count(a), count(b), count(None)], [1, 2, 1]);
+    }
+
+    #[test]
+    fn the_last_allowed_line_has_no_box() {
+        let quote = Some(Quote { header: Some("Go"), ..QUOTE });
+        let parts = [("before\n", None), ("one\ntwo\nthree", quote), ("\nafter", None)];
+        let shape = |limit, cut| {
+            let layout = laid(&parts, limit, cut);
+            [layout.bands.len(), layout.boxes.len()]
+        };
+        use desktop_rows::Cut::{Clip, End, Middle};
+        assert_eq!([1, 2, 3, 4, 5, 6].map(|limit| shape(limit, End)), [[1, 0], [2, 0], [3, 1], [4, 1], [5, 1], [5, 1]]);
+        assert_eq!([1, 2, 3].map(|limit| shape(limit, Middle)), [[1, 0], [2, 0], [3, 1]]);
+        assert_eq!([1, 2, 3].map(|limit| shape(limit, Clip)), [[1, 0], [2, 1], [3, 1]]);
+        assert_eq!(lefts(&laid(&parts, 2, End)), [0., 8.]);
+    }
+
+    #[test]
+    fn a_quote_without_room_for_its_space_has_no_lines() {
+        for limit in [1, 2, usize::MAX] {
+            let layout = laid_in(28., &[("one", Some(QUOTE))], limit, desktop_rows::Cut::End);
+            assert_eq!((layout.size.width, layout.size.height), (0., 18.));
+            assert!(layout.bands.is_empty() && layout.boxes.is_empty());
+        }
+        let layout = laid_in(28., &[("a\n", None), ("one", Some(QUOTE))], usize::MAX, desktop_rows::Cut::End);
+        assert_eq!((layout.size.height, lefts(&layout)), (24., vec![0.]));
     }
 }

@@ -97,6 +97,59 @@ impl ScrollPosition {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelRoll {
+    rest: f64,
+    hidden: f64,
+    speed: f64,
+    time: f64,
+}
+
+impl WheelRoll {
+    const PACE: f64 = 20.;
+
+    pub fn joined(self, distance: f64) -> Option<Self> {
+        (self.rest * distance > 0.).then_some(Self {
+            rest: distance + self.rest,
+            hidden: distance + self.hidden,
+            ..self
+        })
+    }
+
+    pub fn started(distance: f64, now: f64) -> Self {
+        Self {
+            rest: distance,
+            hidden: distance,
+            speed: 0.,
+            time: now - 1. / 60.,
+        }
+    }
+
+    pub fn advance(self, position: &mut ScrollPosition, now: f64, scale: f64) -> Option<Self> {
+        let past = now - self.time;
+        let bend = Self::PACE * self.rest - self.speed;
+        let fade = (-Self::PACE * past).exp();
+        let left = (self.rest + bend * past) * fade;
+        let part = if left.abs() < 1. {
+            self.hidden
+        } else {
+            self.hidden - (left * scale).round() / scale
+        };
+        let wanted = position.value + part;
+        let reached = position.clamp(wanted);
+        if part != 0. && position.value != reached {
+            position.settle(reached);
+        }
+        let stopped = left.abs() < 1. || part != 0. && (wanted - reached).abs() > 1e-6;
+        (!stopped).then_some(Self {
+            rest: left,
+            hidden: self.hidden - part,
+            speed: Self::PACE * left - bend * fade,
+            time: now,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Scroller {
     pub start: f64,
@@ -275,6 +328,31 @@ mod tests {
             ],
             [12., 3., 7., 2.]
         );
+    }
+    #[test]
+    fn a_notch_of_the_wheel_rolls_to_where_it_points() {
+        let mut position = ScrollPosition {
+            value: 0.,
+            furthest: 500.,
+            viewport: 100.,
+            page_length: 76.,
+            horizontal: false,
+            sticks_to_bottom: false,
+        };
+        let mut roll = Some(WheelRoll::started(40., 1.));
+        let mut shown = Vec::new();
+        let mut now = 1.;
+        while let Some(going) = roll {
+            roll = going.advance(&mut position, now, 1.);
+            shown.push(position.value);
+            now += 1. / 60.;
+        }
+        assert_eq!(shown[..5], [2., 6., 11., 15., 20.]);
+        assert_eq!(position.value, 40.);
+        assert!(shown.windows(2).all(|pair| pair[0] <= pair[1]));
+        let first = WheelRoll::started(40., 1.);
+        assert!(first.joined(-40.).is_none());
+        assert!(first.joined(40.).is_some());
     }
     #[test]
     fn bar_holds_and_fades() {

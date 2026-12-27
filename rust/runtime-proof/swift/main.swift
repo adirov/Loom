@@ -13,7 +13,7 @@ import CLoomHost
 #endif
 struct Step: Codable {
     var op: String
-    var index: Int? = nil, source: String? = nil, args: Int? = nil
+    var index: Int? = nil, source: String? = nil, args: Int? = nil, width: Double? = nil, height: Double? = nil
 }
 struct Script: Codable {
     var name: String, scenario: String
@@ -209,7 +209,6 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         if mode == "drawing-hosts" { screen.runtime.publishViewSize(screen.test.size(for: document)) }
         let frame = SceneFrames()
         try screen.execute(.record(["advance": .int(0)]))
-        frame.frame(screen)
         var snapshot = Snapshot()
         var (event, arguments) = ("open", Value.record(scenario.state))
         if core {
@@ -242,6 +241,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         defer { ProofSurface.input = nil }
         func sample(_ name: String, since start: UInt64) throws {
+            frame.frame(screen)
             if pixels {
                 #if LOOM_PIXEL_PROOF
                 try PixelCapture.write(step, runtime: screen.runtime, size: screen.test.size(for: document), time: screen.test.seconds)
@@ -249,14 +249,8 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 throw LoomToolError("pixel recorder was not built")
                 #endif
             } else if core {
-                var data = Data()
-                coreValue(.string(event), into: &data)
-                coreValue(event == "advance" ? .double(screen.test.seconds) : arguments, into: &data)
-                coreValue(.record(Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))), into: &data)
-                packet(data, to: .standardOutput)
-                if project {
-                    snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: { _ in nil }, framed: true)
-                }
+                let slots = Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))
+                packet(encoded(.string(event), event == "advance" ? .double(screen.test.seconds) : arguments, .record(slots)), to: .standardOutput)
             } else if bench {
                 let elapsed = DispatchTime.now().uptimeNanoseconds - start
                 #if os(macOS)
@@ -268,8 +262,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 let resident = UInt64(ProcessMemory.megabytes * 1_048_576)
                 #endif
                 print("\(step)\t\(name)\t\(elapsed)\t\(resident)")
-            } else {
-                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: frame.pixels)
+            }
+            if project || (!core && !bench && !pixels) {
+                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: project ? { _ in nil } : frame.pixels, framed: project)
             }
             step += 1
         }
@@ -292,7 +287,17 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     guard let block = blocks.first(where: { $0.name == command.source }), let i = command.index, block.steps.indices.contains(i) else { throw LoomToolError("invalid fixture command") }
                     let fixture = block.steps[i]
                     do {
-                        try screen.execute(fixture)
+                        if fixture.name == "hover" {
+                            let at = try fixture.arguments.map { try $0.expression.constant().asDouble }
+                            guard at.count == 2, let x = at[0], let y = at[1] else { throw LoomToolError("hover expects x and y") }
+                            #if LOOM_PIXEL_PROOF
+                            PixelCapture.hover(screen.runtime, x, y)
+                            #endif
+                            event = "hover"
+                            arguments = .list([.double(x), .double(y)])
+                        } else {
+                            try screen.execute(fixture)
+                        }
                     } catch where fixture.name == "expect" || fixture.name == "expectCall" || fixture.name == "expectEvent" {
                         let message = "\(script.name), step \(step), fixture line \(fixture.line): \(error)"
                         FileHandle.standardError.write(Data(("ASSERT " + message.replacingOccurrences(of: "\n", with: "\\n") + "\n").utf8))
@@ -306,10 +311,15 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     try screen.execute(.record(["advance": .double(1000.0 / 60)]))
                     LoomHostMotion.advance(to: now())
                     screen.update()
+                case "resize":
+                    guard let w = command.width, let h = command.height, (1...2048).contains(w), (1...2048).contains(h),
+                          !pixels, let view = screen.runtime.delegate as? LoomView else { throw LoomToolError("invalid or unsupported viewport resize") }
+                    view.setFrameSize(CGSize(width: w, height: h))
+                    screen.update()
+                    arguments = .list([.double(w), .double(h)])
                 case "idle": screen.update()
                 default: throw LoomToolError("unknown step \(command.op)")
                 }
-                frame.frame(screen)
             } catch { throw LoomToolError("\(script.name), step \(step) \(command.source ?? command.op): \(error)") }
             try sample(command.source.map { command.op + " " + $0 } ?? command.op, since: start)
             if let assertion, !bench && !core && !pixels {
@@ -336,12 +346,10 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 else { response = .null }
                 return .list([.string(name), .string(kind), .list(args), .bool(reply != nil), reply ?? .null, response])
             }
-            var header = Data()
             var fields: [Value] = [.int(1 + script.steps.count), .double(size.width), .double(size.height),
                              .bool(scenario.theme == "dark"), .list(calls + extraCalls), .bool(scenario.direction == "rtl")]
             if !scenario.strings.isEmpty { fields.append(.record(scenario.strings)) }
-            coreValue(.list(fields), into: &header)
-            packet(header, to: hosts)
+            packet(encoded(.list(fields)), to: hosts)
         }
         if !bench && !core && !pixels {
             FileHandle.standardOutput.write(Data("\(step - 1)\t-\tcomplete\tt\n".utf8))
@@ -377,9 +385,7 @@ do {
     switch (args[0], args.count) {
     case ("strings",2):
         let strings = LoomPortableCheck.loadStrings(URL(fileURLWithPath: args[1]))
-        var data = Data()
-        coreValue(.record(strings.mapValues(Value.string)), into: &data)
-        FileHandle.standardOutput.write(data)
+        FileHandle.standardOutput.write(encoded(.record(strings.mapValues(Value.string))))
     case ("clusters",2):
         let titles = try JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
         var data = Data()

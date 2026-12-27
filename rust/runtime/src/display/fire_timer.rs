@@ -2,28 +2,54 @@ use super::{
     Grid, Rgba, Shell, Step, Theme, effects::Fields, infinite::arc_path, motion::FRAME, scene::Pen,
 };
 use crate::{
+    identity::InstanceId,
     model::{Frame, Value},
     session::EvaluatedProperty,
     values::{Result, Values},
 };
 use loom_motion::{
-    FireTimer, FireTimerBlend, FireTimerGeometry, PaceInput, Size, fire_angle, fire_delay,
-    fire_share, spark_diameter, sparks,
+    FireTimer, FireTimerBlend, FireTimerGeometry, FireTimerSparksSimulation, PaceInput, Point,
+    Size, fire_angle, fire_delay, fire_share, spark_diameter, sparks,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TimerEvent {
+    pub instance: u32,
+    pub id: InstanceId,
+    pub event: &'static str,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Timer {
     deadline: f64,
     timeout: f64,
     paused: bool,
+    markers: bool,
+    has_change: bool,
     width: f64,
     disc: f64,
     colors: Vec<Rgba>,
 }
 
 #[derive(Default)]
+struct ParticleRandom(u64);
+
+impl ParticleRandom {
+    fn unit(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Motion {
     state: FireTimer,
+    overlay: Option<FireTimerSparksSimulation>,
+    startup_spark_time: Option<f64>,
+    random: ParticleRandom,
     pub drawn: bool,
 }
 
@@ -40,6 +66,7 @@ impl Timer {
                 .find(|p| p.key == key && p.action.is_none())
                 .map_or(Value::Null, |p| p.value)
         };
+        let has_change = props.iter().any(|p| p.key == 36 && p.action.is_some());
         let number = |key| values.double(get(key)).filter(|x| x.is_finite());
         let mut colors = Vec::new();
         if let Value::List(range) = get(65) {
@@ -57,25 +84,46 @@ impl Timer {
             }
         }
         Ok(Self {
-            deadline: number(30).unwrap_or_default(),
+            deadline: values.double(get(30)).filter(|x| !x.is_nan()).unwrap_or_default(),
             timeout: number(32).unwrap_or_default(),
             paused: values.truth(get(168))?,
+            markers: values.truth(get(66))?,
+            has_change,
             width: line_width(values.double(get(119))),
             disc: disc(number(124).unwrap_or_default()),
             colors,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
-        state: FireTimer,
+        motion: &mut Motion,
+        instance: u32,
+        id: InstanceId,
+        trusted: bool,
         frame: Frame,
+        now: f64,
         wall: f64,
         grid: Grid,
         fallback: Rgba,
         pen: &mut Pen<'_>,
     ) {
-        let blend = FireTimerBlend::new(self.colors.iter().copied().map(Some).collect());
+        let state = motion.sample(self, wall);
+        if self.has_change {
+            let events = motion.events(wall);
+            if events.half {
+                pen.into.timer_events.push(TimerEvent { instance, id, event: "half" });
+            }
+            if events.timeout {
+                pen.into.timer_events.push(TimerEvent { instance, id, event: "timeout" });
+            }
+        }
+        let blend = if self.colors.is_empty() {
+            FireTimerBlend::new(vec![Some(fallback)])
+        } else {
+            FireTimerBlend::new(self.colors.iter().copied().map(Some).collect())
+        };
         let color = FireTimerBlend::progress(self.deadline, self.timeout, wall)
             .and_then(|t| blend.at(t).1)
             .or_else(|| self.colors.first().copied())
@@ -84,6 +132,7 @@ impl Timer {
             circle(disc_frame(frame, self.disc), color, pen);
         }
         let Some((geometry, ring)) = ring_box(frame, self.width, state.is_timed()) else {
+            motion.stop_overlay();
             return;
         };
         let left = state.remaining(wall);
@@ -93,28 +142,47 @@ impl Timer {
             let arc = pen.trace(|tracer| arc_path(ring, geometry.radius, from, to, tracer));
             pen.round_stroke(ring, arc, self.width, color);
         }
-        let mut particles = Vec::new();
-        sparks(&geometry, self.timeout, left, &mut particles);
         let d = spark_diameter(self.width);
-        for spark in &particles {
+        let draw_spark = |position: Point, opacity: f64, pen: &mut Pen<'_>| {
             let mut ink = color;
-            ink[3] *= spark.opacity;
+            ink[3] *= opacity;
             circle(
                 Frame {
-                    x: ring.x + spark.position.x - d / 2.,
-                    y: ring.y + spark.position.y - d / 2.,
+                    x: ring.x + position.x - d / 2.,
+                    y: ring.y + position.y - d / 2.,
                     width: d,
                     height: d,
                 },
                 ink,
                 pen,
             );
-        }
-        if !self.paused {
-            if !particles.is_empty() {
+        };
+        if self.markers && trusted && state.is_counting() && left > 0. {
+            let spark_time = motion.advance(&geometry, share, now);
+            if let Some(overlay) = &motion.overlay {
+                for particle in &overlay.particles {
+                    draw_spark(particle.position, particle.opacity(spark_time), pen);
+                }
+            }
+            if share < 0.99 {
                 pen.again(FRAME);
             }
-            if let Some(delay) = fire_delay(&PaceInput {
+        } else {
+            motion.stop_overlay();
+            if state.is_counting() {
+                let mut particles = Vec::new();
+                sparks(&geometry, self.timeout, left, &mut particles);
+                for spark in &particles {
+                    draw_spark(spark.position, spark.opacity, pen);
+                }
+                if !self.paused && !particles.is_empty() {
+                    pen.again(FRAME);
+                }
+            }
+        }
+        if state.is_counting()
+            && !self.paused
+            && let Some(delay) = fire_delay(&PaceInput {
                 remaining: left,
                 timeout: self.timeout,
                 radius: geometry.radius,
@@ -122,9 +190,12 @@ impl Timer {
                 wall,
                 color_count: blend.count(),
                 per_second_step: blend.redraw_step(),
-            }) {
-                pen.again(delay);
-            }
+            })
+        {
+            pen.again(delay);
+        }
+        if self.has_change && let Some(due) = motion.due(wall) {
+            pen.again((due - wall).max(0.));
         }
     }
 }
@@ -135,6 +206,33 @@ impl Motion {
         self.state
             .set(timer.deadline, timer.timeout, timer.paused, false, wall);
         self.state
+    }
+
+    fn events(&mut self, wall: f64) -> loom_motion::FireTimerEvents {
+        self.state.events(wall, true)
+    }
+
+    fn due(&self, wall: f64) -> Option<f64> {
+        self.state.due(wall, true)
+    }
+
+    fn advance(&mut self, geometry: &FireTimerGeometry, share: f64, time: f64) -> f64 {
+        let at_startup_clamp = share == 0.99;
+        if at_startup_clamp && let Some(startup) = self.startup_spark_time {
+            return startup;
+        }
+        let angle = fire_angle(share);
+        let head = geometry.head(angle);
+        let random = &mut self.random;
+        let overlay = self.overlay.get_or_insert_with(FireTimerSparksSimulation::default);
+        overlay.advance_unit(time, head, angle, || random.unit());
+        self.startup_spark_time = at_startup_clamp.then_some(time);
+        time
+    }
+
+    fn stop_overlay(&mut self) {
+        self.overlay = None;
+        self.startup_spark_time = None;
     }
 }
 
@@ -267,5 +365,123 @@ mod tests {
                 height: 100.
             }
         );
+    }
+
+    fn base_timer() -> Timer {
+        Timer {
+            deadline: 110.,
+            timeout: 10.,
+            paused: false,
+            markers: false,
+            has_change: false,
+            width: 2.,
+            disc: 0.,
+            colors: vec![[1., 0.5, 0., 1.]],
+        }
+    }
+
+    #[test]
+    fn testInfiniteDeadlineDrawsRingWithoutSparksOrWake() {
+        let mut timer = base_timer();
+        timer.deadline = f64::INFINITY;
+        let mut motion = Motion::default();
+        let mut scene = super::super::Scene::default();
+        let frame = Frame { width: 40., height: 40., ..Frame::default() };
+        let mut pen = scene.pen(0, 0);
+        timer.draw(&mut motion, 0, InstanceId(1), true, frame, 0., 100., Grid::default(), [1., 1., 1., 1.], &mut pen);
+        let paths = scene.commands.iter().filter(|c| matches!(c.step, Step::Path { .. })).count();
+        let fills = scene.commands.iter().filter(|c| matches!(c.step, Step::Fill { .. })).count();
+        assert_eq!(paths, 1);
+        assert_eq!(fills, 0);
+        assert_eq!(scene.wake, None);
+    }
+
+    #[test]
+    fn testMarkersSparksSimulationClampsAtStartupAndClearsWhenDisabled() {
+        let mut timer = base_timer();
+        timer.markers = true;
+        let mut motion = Motion::default();
+        let frame = Frame { width: 40., height: 40., ..Frame::default() };
+
+        let mut scene = super::super::Scene::default();
+        {
+            let mut pen = scene.pen(0, 0);
+            timer.draw(&mut motion, 0, InstanceId(1), true, frame, 1.0, 100.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert_eq!(motion.startup_spark_time, Some(1.0));
+        assert_eq!(motion.overlay.as_ref().map(|o| o.particles.len()), Some(1));
+
+        let first_particles = motion.overlay.as_ref().unwrap().particles.clone();
+        let mut scene2 = super::super::Scene::default();
+        {
+            let mut pen = scene2.pen(0, 0);
+            timer.draw(&mut motion, 0, InstanceId(1), true, frame, 1.05, 100.05, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert_eq!(motion.startup_spark_time, Some(1.0));
+        assert_eq!(motion.overlay.as_ref().unwrap().particles, first_particles);
+
+        let mut scene3 = super::super::Scene::default();
+        {
+            let mut pen = scene3.pen(0, 0);
+            timer.draw(&mut motion, 0, InstanceId(1), true, frame, 5.0, 105.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert_eq!(motion.startup_spark_time, None);
+        assert!(motion.overlay.as_ref().unwrap().particles.len() > 1);
+        assert!(scene3.wake.is_some_and(|w| w <= FRAME + 1e-9));
+
+        let mut scene4 = super::super::Scene::default();
+        {
+            let mut pen = scene4.pen(0, 0);
+            timer.draw(&mut motion, 0, InstanceId(1), false, frame, 5.1, 105.1, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert!(motion.overlay.is_none());
+        assert_eq!(motion.startup_spark_time, None);
+        assert!(scene4.commands.iter().any(|c| matches!(c.step, Step::Fill { .. })));
+    }
+
+    #[test]
+    fn testOnChangeEmitsHalfAndTimeoutOnceAndSchedulesDue() {
+        let mut timer = base_timer();
+        timer.has_change = true;
+        timer.paused = true;
+        let mut motion = Motion::default();
+        let frame = Frame { width: 40., height: 40., ..Frame::default() };
+
+        let mut scene = super::super::Scene::default();
+        {
+            let mut pen = scene.pen(0, 3);
+            timer.draw(&mut motion, 3, InstanceId(9), true, frame, 0., 102.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert!(scene.timer_events.is_empty());
+        assert!(scene.wake.is_some_and(|w| (w - 3.0).abs() < 1e-9));
+
+        timer.paused = false;
+        let mut scene2 = super::super::Scene::default();
+        {
+            let mut pen = scene2.pen(0, 3);
+            timer.draw(&mut motion, 3, InstanceId(9), true, frame, 3., 105.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert_eq!(scene2.timer_events, vec![TimerEvent { instance: 3, id: InstanceId(9), event: "half" }]);
+
+        let mut scene3 = super::super::Scene::default();
+        {
+            let mut pen = scene3.pen(0, 3);
+            timer.draw(&mut motion, 3, InstanceId(9), true, frame, 4., 106.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert!(scene3.timer_events.is_empty());
+
+        let mut scene4 = super::super::Scene::default();
+        {
+            let mut pen = scene4.pen(0, 3);
+            timer.draw(&mut motion, 3, InstanceId(9), true, frame, 8., 113.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert_eq!(scene4.timer_events, vec![TimerEvent { instance: 3, id: InstanceId(9), event: "timeout" }]);
+
+        let mut scene5 = super::super::Scene::default();
+        {
+            let mut pen = scene5.pen(0, 3);
+            timer.draw(&mut motion, 3, InstanceId(9), true, frame, 9., 114.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
+        }
+        assert!(scene5.timer_events.is_empty());
     }
 }

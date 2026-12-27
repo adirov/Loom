@@ -631,6 +631,16 @@ impl World {
         self.live_shape(shape).map_or(-1, |s| s.body)
     }
 
+    pub fn enable_contact_events(&mut self, body: i32) {
+        if !self.is_valid(body) { return; }
+        let mut id = self.sims[body as usize].first_shape;
+        while id != -1 {
+            let shape = &mut self.shapes[id as usize];
+            shape.flags |= shape_flags::EVENTS;
+            id = shape.next;
+        }
+    }
+
     pub fn shape_count(&self, body: i32) -> usize {
         if !self.is_valid(body) {
             return 0;

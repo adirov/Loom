@@ -245,11 +245,7 @@ impl NamedPictures {
             return art;
         };
         if let Some(art) = art {
-            let side = art.width.max(art.height);
-            return (side > 0. && side.is_finite()).then(|| Size {
-                width: art.width * points / side,
-                height: art.height * points / side,
-            });
+            return Self::symbol_size(art, points);
         }
         let named = char_p::Box::try_from(name.to_owned()).ok().filter(|_| name.len() <= 128)?;
         let points = ((points * 2.).round() / 2.).max(1.) as f32;
@@ -341,7 +337,7 @@ impl NamedPictures {
         if request.name.is_empty() {
             return Ok(None);
         }
-        let frame = request.shape.frame;
+        let mut frame = request.shape.frame;
         let [width, height] = request.asked.unwrap_or([frame.width, frame.height]);
         let name = char_p::Box::try_from(request.name.to_string()).ok();
         let mode = char_p::Box::try_from(request.mode.to_string()).ok();
@@ -393,6 +389,9 @@ impl NamedPictures {
         {
             let element = source.and_then(|(page, instance)| instance.map(|i| (page, i)));
             image = self.symbol_fill(request, name.as_ref(), scale, element)?;
+        } else if let Some((page, _)) = source {
+            self.place_symbol(request, &mut image, hosted, scale, page);
+            frame = request.shape.frame;
         }
         if image.id == 0 {
             if request.optional {

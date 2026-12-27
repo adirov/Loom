@@ -55,6 +55,29 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
     }
 }
 
+final class LoomRustSpokenItem: NSAccessibilityElement {
+    weak var view: LoomView?
+    var identity: UInt64 = 0
+    var frame = CGRect.zero
+
+    override func accessibilityFrame() -> NSRect {
+        guard let view, let window = view.window else { return .zero }
+        return window.convertToScreen(view.convert(view.viewRect(fromProjection: frame.intersection(view.bounds)), to: nil))
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let view, isAccessibilityEnabled(), accessibilityRole() == .button,
+              let hit = view.rustPage?.tap(at: CGPoint(x: frame.midX, y: frame.midY)), hit.identity == identity else { return false }
+        view.activate(hit.element)
+        return true
+    }
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(accessibilityPerformPress) { return accessibilityRole() == .button }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+}
+
 final class LoomAccessibilityElement: NSAccessibilityElement {
     weak var view: LoomView?, element: Element?
     var prefix = "", rustInfo: LoomAccessibilityInfo?
@@ -468,6 +491,7 @@ extension LoomView {
 
     private func accessibilityChildren(registeringNative registerNative: ((NSView, Element) -> Void)?) -> [Any] {
         guard window != nil else { return [] }
+        if let list = rustPage?.spokenList() { return [list] }
         let groupContext = currentAccessibilityGroupContext
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]
         if loomRustControls, natives.isEmpty, accessibilityRowProxyPolicy == nil, let rows = rustPage?.spokenRows() {
@@ -574,7 +598,6 @@ extension LoomView {
     private func defaultAccessibilityHitTest(_ point: NSPoint) -> Any? {
         if usesAppKitAccessibility || documentTextInput != nil { return super.accessibilityHitTest(point) }
         guard let window else { return self }
-        wakeSwiftLayout()
         if let list = activeHostedAccessibilityList {
             for view in list.supplementaryViews().reversed() where !view.isHiddenOrHasHiddenAncestor && view.accessibilityFrame().contains(point) {
                 if let target = view.accessibilityHitTest(point) as? NSAccessibilityProtocol, target.isAccessibilityElement() {
@@ -596,6 +619,7 @@ extension LoomView {
 
         func hit(_ children: [Any]) -> Any? {
             for child in children.reversed() {
+                if let item = child as? LoomRustSpokenItem, item.accessibilityFrame().contains(point) { return item }
                 if let segment = child as? LoomSegmentAccessibilityItem, let element = segment.element,
                    accessibilityViewportContains(localPoint, element: element) {
                     let frame = rect(of: element)

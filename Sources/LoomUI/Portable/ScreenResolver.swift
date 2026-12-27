@@ -418,6 +418,14 @@ public struct LoomScreenResolver {
     }
 
     public func resolve(id: String, bundled: Document, opening: Bool = false) -> (Document, LoomScreenOrigin) {
+        var result = resolvePage(id: id, bundled: bundled, opening: opening)
+        #if DEBUG
+        if LoomSwiftTrial.enabled { result.0.pageID = id }
+        #endif
+        return result
+    }
+
+    private func resolvePage(id: String, bundled: Document, opening: Bool) -> (Document, LoomScreenOrigin) {
         if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true {
             preludeLookup?.refuse(id)
             return (bundled, .bundled)

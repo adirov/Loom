@@ -80,6 +80,9 @@ public final class LoomDebugSymbols: Hashable {
 
 struct LoomDebugSymbolSlot: Hashable {
     var symbols: LoomDebugSymbols?
+    #if DEBUG
+    var pageID: String?
+    #endif
 
     static func == (a: LoomDebugSymbolSlot, b: LoomDebugSymbolSlot) -> Bool { true }
     func hash(into h: inout Hasher) {}

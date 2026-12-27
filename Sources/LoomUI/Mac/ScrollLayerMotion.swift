@@ -22,14 +22,8 @@ extension LoomRowPins {
     }
 
     func hitTransform(for element: Element) -> LoomPluginTransform? { transform(for: element) }
-}
 
-struct LoomRowPinMotion {
-    private let follower = LoomGlideFollower(key: "loom.rowPin.glide")
-
-    func stopAll() { follower.stopAll() }
-
-    private func flightPath(of scroll: Element) -> LoomGlidePath? {
+    func flightPath(of scroll: Element) -> LoomGlidePath? {
         guard let layer = scroll.renderObject as? ScrollLayer, let flight = layer.activeNavigation else { return nil }
         return LoomRowMotion.verticalFlight(on: layer.content, key: flight.key) { from, begin, progress in
             let track = LoomScrollFlightTiming.pinTrack(from: from, begin: begin, end: flight.end, progress: progress)
@@ -37,23 +31,20 @@ struct LoomRowPinMotion {
         }
     }
 
-    func place(in view: LoomView, source: LoomView, scroll: Element, _ update: (CGFloat, LoomGlidePath?) -> Void) {
-        let glide = source.glidePath(of: scroll) ?? flightPath(of: scroll)
-        let scale = view.content.contentsScale
-        LoomLayerTransaction.still { update(scale, glide) }
-    }
-
-    func apply(to element: Element, in view: LoomView, shift: CGFloat, hop: CGFloat?, key: @autoclosure () -> String, glide: LoomGlidePath?,
+    func apply(_ step: LoomRowPinState.Step, in view: LoomView, direct: Bool, glide: LoomGlidePath?,
                frames: (LoomGlidePath) -> (times: [TimeInterval], values: [CGFloat])) {
-        guard let own = element.renderObject as? CALayer ?? view.rustPage?.pinnedLayer(of: element) else { return }
+        if step.moved { view.rustPage?.pinnedLayer(of: step.element)?.transform = CATransform3DMakeTranslation(0, step.shift, 0) }
         let track = glide.map(frames)
-        for layer in [own] + view.hostedLayers(in: element) {
-            if let hop {
+        for layer in view.rowPinLayers(step.element) {
+            if direct {
+                for key in layer.animationKeys() ?? [] where key.hasPrefix("loom.rowPin.") || key == "position" || key == "position.y" { layer.removeAnimation(forKey: key) }
+            }
+            if let hop = step.hop {
                 let animation = LoomRowMotion.slide(from: CGPoint(x: 0, y: hop), duration: LoomRowPinPlan.hopDuration, timing: LoomCurve.timingFunction(LoomView.scrollTiming))
-                layer.add(animation, forKey: key())
+                layer.add(animation, forKey: nextMotionKey())
             }
             if let glide, let track {
-                follower.follow(layer, times: track.times, values: track.values, base: shift, content: glide.content)
+                follower.follow(layer, times: track.times, values: track.values, base: step.shift, content: glide.content)
             } else {
                 follower.stop(layer)
             }
@@ -62,6 +53,10 @@ struct LoomRowPinMotion {
 }
 
 extension LoomView {
+    func rowPinLayers(_ element: Element) -> [CALayer] {
+        [element.renderObject as? CALayer, rustPage?.pinnedLayer(of: element)].compactMap { $0 } + hostedLayers(in: element)
+    }
+
     func hostedLayers(in element: Element) -> [CALayer] {
         guard !natives.isEmpty else { return [] }
         return natives.compactMap { id, control in

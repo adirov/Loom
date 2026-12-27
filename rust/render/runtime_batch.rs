@@ -309,12 +309,12 @@ pub(super) fn draw(
                 } else {
                     None
                 };
-                let quote = if let Some(entry) = cached {
-                    entry.quote
+                let quotes = if let Some(entry) = cached {
+                    entry.quotes
                 } else {
-                    resources.text_quote(layer)?
+                    resources.text_quotes(layer)?
                 };
-                if let Some(quote) = quote {
+                for quote in quotes {
                     batch.spend(3)?;
                     let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
                         quad(batch, Quad {
@@ -428,7 +428,8 @@ pub(super) fn draw(
                 }
                 for (at, icon) in icons.iter().enumerate() {
                     let _clip = clipped(images.len() + at);
-                    icon.draw(|list| drawing(batch, list, opacity, exact))?;
+                    let outer = exact.unwrap_or(Affine::IDENTITY);
+                    icon.draw(outer, |list| drawing(batch, list, opacity, None))?;
                 }
             }
             Op::Vector {

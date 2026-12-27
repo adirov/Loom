@@ -73,6 +73,7 @@ pub(super) struct Mark {
     pub unseen: usize,
     pub moving_masks: usize,
     pub sprite_notes: usize,
+    pub timer_events: usize,
     pub waves_shown: usize,
     pub scrubbers: usize,
     pub icons: usize,
@@ -152,6 +153,7 @@ impl Scene {
             unseen: self.exits.unseen.len(),
             moving_masks: self.moving_masks.len(),
             sprite_notes: self.sprite_notes.len(),
+            timer_events: self.timer_events.len(),
             waves_shown: self.waves_shown.len(),
             scrubbers: self.scrubbers.len(),
             icons: self.icons.len(),
@@ -192,6 +194,7 @@ impl Scene {
             && self.exits.unseen.len() == mark.unseen
             && self.moving_masks.len() == mark.moving_masks
             && self.sprite_notes.len() == mark.sprite_notes
+            && self.timer_events.len() == mark.timer_events
             && self.waves_shown.len() == mark.waves_shown
             && self.scrubbers.len() == mark.scrubbers
             && self.icons.len() == mark.icons

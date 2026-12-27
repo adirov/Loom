@@ -23,6 +23,7 @@ mod desktop_text;
 mod desktop_text_cache;
 #[path = "desktop_protection.rs"]
 mod protection;
+use crate::desktop::window::loom_host_active;
 use super::{Error, Presenter, Revision, Scene, Surface, TableRange, resources};
 use loom_render::{
     bindings::{HostedRevisions, PageResources, PageScene, Prepared},
@@ -57,6 +58,7 @@ pub struct NativePage {
     rolls: desktop_roll::Rolls,
     counters: desktop_counter::Counters,
     pictures: resources::NamedPictures,
+    players: resources::MediaPlayers,
     slots: Vec<(u32, super::Picture)>,
     exits: loom_render::hosted_exit::Exits,
 }
@@ -110,6 +112,7 @@ impl NativePage {
         leaving: &mut Vec<(bool, super::Picture)>,
         leaving_before: &mut Vec<(u32, super::Picture)>,
         pictures: &mut resources::NamedPictures,
+        players: &mut resources::MediaPlayers,
         snapshot: &Snapshot<'_, '_>,
         mut missing: impl FnMut(&str) -> Result<(), String>,
         bound: impl Fn(&str) -> bool,
@@ -119,6 +122,8 @@ impl NativePage {
         leaving.clear();
         leaving_before.clear();
         pictures.begin_slots();
+        let is_active = pictures.proof_appearance.is_some() || loom_host_active();
+        players.begin(snapshot.seconds, is_active, snapshot.session.instances().iter().map(|i| i.identity.0));
         exits.begin(snapshot).map_err(|e| format!("hosted exits: {e:?}"))?;
         let paint = PagePaint::new(snapshot.session);
         let scale = snapshot.layout.layout.scale;
@@ -163,9 +168,11 @@ impl NativePage {
                 .position(|&(inst, _)| inst == layer.instance)
                 .map(|at| order[at + 1..].iter().take(512).map(|&(_, id)| id).collect())
                 .unwrap_or_default();
+            let element = snapshot.session.instances().get(index).map_or(0, |i| i.identity.0);
             let mut remember = |picture| {
                 if let Some((departure, owner_parent)) = snapshot.layout.media_departure(index) {
                     let saved = loom_render::hosted_exit::MediaFrame {
+                        element,
                         source: slot.source.to_string(),
                         mode: mode.to_string(),
                         current,
@@ -194,6 +201,7 @@ impl NativePage {
                 missing(&slot.source)?;
                 continue;
             }
+            let time = players.time(element, &slot.source, image.id);
             let placement = Placement::parse(mode).unwrap_or(Placement::Fit);
             let mut picture = None;
             let mut count = 0;
@@ -221,7 +229,7 @@ impl NativePage {
                         shape.frame = clip;
                         picture = Some(super::Picture {
                             handle: image.id,
-                            time: 0.,
+                            time,
                             shape,
                             image: rect,
                             tint,
@@ -253,6 +261,7 @@ impl NativePage {
             }
             let Some(mut picture) = picture else { return Ok(()) };
             picture.handle = image.id;
+            picture.time = players.time(saved.element, &saved.source, image.id);
             if !saved.sinks
                 && let Some(&(before, _)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
             {
@@ -277,7 +286,7 @@ impl NativePage {
             self.exits = Default::default();
         }
         let visible = protection::snapshot(snapshot, self.public.as_ref());
-        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &visible, |_| Ok(()), bound)
+        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, &visible, |_| Ok(()), bound)
             .map_err(|_| Error::Resource)
     }
 
@@ -298,7 +307,7 @@ impl NativePage {
         if self.public.is_some() {
             return Err("protected capture".into());
         }
-        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, snapshot, missing, |_| false)?;
+        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_| false)?;
         Ok(self.resources.scene(
             snapshot,
             Prepared {
@@ -432,7 +441,7 @@ impl NativePage {
                         },
                     ) {
                         Ok((block, _)) if field_lines.is_none() && !used_inline && output.written_backgrounds().is_empty()
-                            && output.written_spoilers().is_empty() && output.current_quote().is_none()
+                            && output.written_spoilers().is_empty() && output.written_quotes().is_empty()
                             && snapshot.layout.text_path(layer.element).is_some() =>
                         {
                             if let Some((spec, travelled)) = snapshot.layout.text_path(layer.element) {
@@ -482,17 +491,10 @@ impl NativePage {
                                 && !used_inline
                                 && search.is_none()
                                 && output.written_pictures().is_empty()
-                                && self.blocks.len() <= blocks_before + 1
                             {
-                                let quote_header = (self.blocks.len() == blocks_before + 1)
-                                    .then(|| self.blocks.pop())
-                                    .flatten();
-                                if let Some((block, header)) =
-                                    text_cache.store(cache_key, output, block, quote_header)
-                                {
-                                    if let Some(header) = header {
-                                        self.blocks.push(header);
-                                    }
+                                let headers = self.blocks.split_off(blocks_before);
+                                if let Some((block, headers)) = text_cache.store(cache_key, output, block, headers) {
+                                    self.blocks.extend(headers);
                                     self.blocks.push(block);
                                 }
                             } else {
@@ -602,9 +604,11 @@ impl DesktopPage {
             let stamp = (surface, Revision::from(&snapshot));
             if self.last == Some(stamp)
                 && !self.root.scenes.refining()
+                && self.root.players.waits(loom_host_active())
                 && self.children.iter().enumerate().all(|(i, (_, id, page))| {
                     self.active_children & (1 << i) == 0
                         || (!page.scenes.refining()
+                            && page.players.waits(loom_host_active())
                             && loom_bridge::with_page_snapshot(*id, |s| {
                                 page.resources.text.revision() == Some((&s).into())
                             }) == Some(true))
@@ -755,6 +759,11 @@ impl DesktopPage {
             stage.frame.page_text.push(self.presenter.blocks.clone());
             Ok(())
         })
+    }
+
+    pub(crate) fn plays(&self) -> bool {
+        self.root.players.moves()
+            || self.children.iter().enumerate().any(|(i, (_, _, page))| self.active_children & (1 << i) != 0 && page.players.moves())
     }
 
     pub(crate) fn is_guarded(&self) -> bool {

@@ -116,7 +116,7 @@ pub fn place_lines(
 }
 
 pub use loom_runtime::{
-    access::AccessHost,
+    access::{AccessHost, TextLink, text_links},
     identity::InstanceId,
     session::{EvaluatedProperty, Session},
 };

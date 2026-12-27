@@ -303,6 +303,8 @@ struct Batch<'a> {
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
     stops: Vec<(usize, Frame, f64)>,
+    wholes: Vec<exit_groups::Whole>,
+    keeps_wholes: bool,
     marks: swap_groups::Marks,
     #[cfg(feature = "capture")]
     retrying: bool,
@@ -343,6 +345,8 @@ impl<'a> Batch<'a> {
             bending: None,
             has_edge: false,
             stops: Vec::new(),
+            wholes: Vec::new(),
+            keeps_wholes: false,
             marks: Default::default(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),

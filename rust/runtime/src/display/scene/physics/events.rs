@@ -7,7 +7,7 @@ use loom_physics_2d::types::ContactEvent;
 use std::sync::{Arc, Mutex};
 
 const PER_FRAME: usize = 16;
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 14] = [
     "fixedTick",
     "tick",
     "collide",
@@ -21,6 +21,7 @@ const NAMES: [&str; 13] = [
     "physicsWake",
     "physicsSleep",
     "settle",
+    "arrive",
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -83,6 +84,51 @@ struct Note {
     name: &'static str,
     ids: Vec<Arc<str>>,
     number: Option<f64>,
+}
+
+#[derive(Default)]
+pub(super) struct Host {
+    wanted: Heard,
+    queued: Vec<Note>,
+}
+
+impl Host {
+    pub(super) fn hearing(&self, native: Heard) -> Heard {
+        Heard(self.wanted.0 | native.0)
+    }
+
+    fn collect(&mut self, native: Heard, notes: &mut Vec<Note>) {
+        if self.wanted.0 == 0 { return; }
+        for note in notes.extract_if(.., |n| !native.has(n.name)) {
+            if self.queued.len() < 256 {
+                self.queued.push(note);
+            }
+        }
+    }
+}
+
+impl super::super::Scene {
+    pub fn physics_events(&self, handlers: &[Input<'_>]) -> Vec<(&'static str, Vec<Arc<str>>, Option<f64>)> {
+        let Ok(mut worlds) = self.simulations.lock() else { return vec![] };
+        let mut wanted = Heard::default();
+        for handler in handlers.iter().take(NAMES.len()) {
+            if let Input::Text(text) = handler
+                && let Some(i) = NAMES.iter().position(|name| name == text)
+                && i >= 2
+            {
+                wanted.0 |= 1 << i;
+            }
+        }
+        if wanted.contacts() && !worlds.host.wanted.contacts() {
+            for simulation in worlds.worlds.values_mut() {
+                for member in simulation.members.values().filter(|m| m.body.events) {
+                    simulation.world.enable_contact_events(member.id);
+                }
+            }
+        }
+        worlds.host.wanted = wanted;
+        worlds.host.queued.drain(..).map(|n| (n.name, n.ids, n.number)).collect()
+    }
 }
 
 #[derive(Default)]
@@ -190,6 +236,9 @@ impl Simulation {
     }
 
     fn close(&mut self, time: f64, trust: Trust, frame: &mut Frame, host_tick: bool) -> Option<f64> {
+        for label in self.arrivals.drain(..) {
+            frame.notes.push(Note { name: "arrive", ids: vec![label], number: None });
+        }
         let mut own = |name, number| frame.notes.push(Note { name, ids: Vec::new(), number });
         let interval = match trust {
             Trust::App => 1. / 60.,
@@ -234,9 +283,10 @@ pub(crate) fn advance(worlds: &Mutex<Simulations>, session: &mut Session<'_>, ti
     };
     for id in order {
         let mut sims = lock()?;
+        let combined = sims.host.hearing(heard);
         let Some(sim) = sims.worlds.get_mut(&id) else { continue };
         let Some((due, elapsed)) = sim.wind(time) else { continue };
-        sim.heard = heard;
+        sim.heard = combined;
         let ticks = heard.has("fixedTick").then_some(sim.tick_every);
         let interval = sim.tick_every as f64 / sim.clock.hz() as f64;
         let first = sim.clock.steps() - due;
@@ -258,6 +308,9 @@ pub(crate) fn advance(worlds: &Mutex<Simulations>, session: &mut Session<'_>, ti
             if let Some(dt) = sim.close(time, trust, &mut frame, host_tick) {
                 sims.pending_tick = Some(dt);
             }
+        }
+        for notes in [&mut frame.collisions, &mut frame.sensors, &mut frame.notes] {
+            sims.host.collect(heard, notes);
         }
         drop(sims);
         for notes in [&frame.collisions, &frame.sensors, &frame.notes] {

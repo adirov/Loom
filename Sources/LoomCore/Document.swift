@@ -878,6 +878,24 @@ struct LoomDocumentFactsBox: Hashable {
     func hash(into h: inout Hasher) {}
 }
 
+package enum LoomSwiftTrial {
+    #if DEBUG
+    package static var enabled = ProcessInfo.processInfo.environment["TG_LOOM_SWIFT_OFF"] == "1" && ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
+    #else
+    package static let enabled = false
+    #endif
+    private static let lock = NSLock()
+    package static func write(_ kind: String, _ page: String, _ caller: String, _ reason: String) -> String? {
+        let line = [kind, page, caller, reason].map { $0.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t") + "\n"
+        guard let path = ProcessInfo.processInfo.environment["TG_RUST_UI_LOG"] else { NSLog("[rust-ui] %@", line); return nil }
+        lock.lock(); defer { lock.unlock() }
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        guard let file = FileHandle(forWritingAtPath: path) else { return nil }
+        file.seekToEndOfFile(); file.write(Data(line.utf8)); file.closeFile()
+        return path
+    }
+}
+
 public struct Document: Hashable {
     public static let magic: [UInt8] = Array("LOOM".utf8)
     public static let formatVersion: UInt16 = 10
@@ -902,6 +920,13 @@ public struct Document: Hashable {
     public var meta: LoomRecord
     public var vectors: [LoomVector]
     private var symbolSlot = LoomDebugSymbolSlot()
+    #if DEBUG
+    package var pageID: String {
+        get { symbolSlot.pageID ?? rustSignature }
+        set { symbolSlot.pageID = newValue }
+    }
+    #endif
+    package var rustSignature: String { "\(nodes.count).\(exprs.count).\(actions.count).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") }
     public var symbols: LoomDebugSymbols? {
         get { symbolSlot.symbols }
         set { symbolSlot.symbols = newValue }

@@ -10,6 +10,9 @@ publish = false
 name = "proof-session"
 path = "../runtime-proof/session.rs"
 
+[features]
+probe = []
+
 [dependencies]
 loom-animation-clock = { path = "../animation-clock" }
 loom-charts = { path = "../charts" }

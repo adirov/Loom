@@ -185,6 +185,9 @@ fn may_exit(p: &Prop) -> bool {
 
 impl Codegen<'_> {
     pub(super) fn lint_pattern(&mut self, name: &str, expr: &Ast, scope: &Scope, loc: Location) {
+        if !self.lints {
+            return;
+        }
         let imported = self.imported_file(scope);
         if loc.offset >= PRELUDE_BASE && imported.is_none() {
             return;
@@ -239,6 +242,9 @@ impl Codegen<'_> {
     }
 
     pub(super) fn lint_titled_button_ink(&mut self, modifiers: &[Modifier], loc: Location, scope: &Scope) {
+        if !self.lints {
+            return;
+        }
         let imported = self.imported_file(scope);
         if loc.offset >= PRELUDE_BASE && imported.is_none() {
             return;
@@ -275,6 +281,9 @@ impl Codegen<'_> {
         titled: bool,
         scope: &Scope,
     ) {
+        if !self.lints {
+            return;
+        }
         if kind == NodeKind::Text {
             return;
         }
@@ -306,7 +315,21 @@ impl Codegen<'_> {
         }
     }
 
-    pub(super) fn lint_frame_padding(&mut self, modifiers: &[Modifier]) {
+    fn loss_warning(&mut self, message: &str, loc: Location, scope: &Scope) {
+        let mut warning = error(message, Some(loc));
+        if loc.offset >= PRELUDE_BASE {
+            warning.file = self.imported_file(scope).or_else(|| {
+                let index = ((loc.offset - PRELUDE_BASE) >> 32) as usize;
+                self.prelude_source?.section_names().nth(index).map(str::to_owned)
+            });
+        }
+        self.warnings.push(warning);
+    }
+
+    pub(super) fn lint_frame_padding(&mut self, modifiers: &[Modifier], scope: &Scope) {
+        if !self.lints {
+            return;
+        }
         let (mut fixed_width, mut fixed_height) = (false, false);
         for m in modifiers {
             if m.name == "frame" {
@@ -318,7 +341,7 @@ impl Codegen<'_> {
                         fixed_height = true;
                     }
                 }
-            } else if m.name == "padding" && (fixed_width || fixed_height) && m.loc.offset / PRELUDE_BASE != 1 {
+            } else if m.name == "padding" && (fixed_width || fixed_height) {
                 let hits = m.args.iter().any(|a| match a.label.as_deref() {
                     None => true,
                     Some(label) => {
@@ -326,10 +349,10 @@ impl Codegen<'_> {
                             || (fixed_height && VERTICAL_PADDING.contains(&label))
                     }
                 });
-                if !hits || !self.linted_padding.insert(m.loc.offset) {
+                if !hits || !self.linted_padding.insert((scope.module(), m.loc.offset)) {
                     continue;
                 }
-                self.warnings.push(self.placed(error("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", Some(m.loc))));
+                self.loss_warning("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", m.loc, scope);
                 return;
             }
         }
@@ -344,6 +367,9 @@ impl Codegen<'_> {
         scope: &Scope,
         loc: Location,
     ) {
+        if !self.lints {
+            return;
+        }
         let exits = all.iter().any(|p| p.key == PropKey::Transition && may_exit(p));
         let kept = |p: &Prop| {
             if KEPT_ON_TRANSPARENT.contains(&p.key) {
@@ -359,14 +385,6 @@ impl Codegen<'_> {
         if names.is_empty() {
             return;
         }
-        let file = if loc.offset < PRELUDE_BASE {
-            None
-        } else {
-            match self.imported_file(scope) {
-                Some(path) => Some(path),
-                None => return,
-            }
-        };
         if !self.linted_transparent.insert(format!("{}:{}", scope.module(), loc.offset)) {
             return;
         }
@@ -374,13 +392,12 @@ impl Codegen<'_> {
         let list = names.iter().map(|n| format!(".{n}")).collect::<Vec<_>>().join(", ");
         let note = if names.contains(&"transition") { " (.transition keeps only its exit side)" } else { "" };
         let verb = if names.len() == 1 { "is" } else { "are" };
-        let mut warning = error(
-            format!(
+        self.loss_warning(
+            &format!(
                 "{list} on {component} {verb} dropped{note}: its body is {root}, which has no layer or frame, so the renderer ignores them. Give {component} a ZStack root or move the modifiers into its branches"
             ),
-            Some(loc),
+            loc,
+            scope,
         );
-        warning.file = file;
-        self.warnings.push(warning);
     }
 }

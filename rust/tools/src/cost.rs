@@ -1,11 +1,24 @@
 use crate::docs::quote;
-use loom_compiler::{Document, Instr, NodeKind, PropKey, PropValue};
+use loom_compiler::{Document, Instr, NodeKind, PropKey, PropValue, SourceSite};
+use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
     pub file: String,
     pub line: u32,
     pub column: u32,
+}
+
+impl Site {
+    pub fn new(site: &SourceSite, file: &Path) -> Self {
+        let path = site.file.as_deref().map_or(file, Path::new);
+        let relative = file.parent().and_then(|dir| path.strip_prefix(dir).ok());
+        Self {
+            file: relative.unwrap_or(path).to_string_lossy().into_owned(),
+            line: site.line,
+            column: site.column,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

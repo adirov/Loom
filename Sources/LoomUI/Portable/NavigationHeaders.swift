@@ -7,9 +7,7 @@ public enum NavigationHeaderSlot: CaseIterable {
 
 struct NavigationHeaders<Surface: AnyObject> {
     struct Header {
-        let surface: Surface
-        let height: CGFloat
-        let realHeight: CGFloat
+        let surface: Surface, height: CGFloat, realHeight: CGFloat
     }
 
     enum Change {
@@ -40,9 +38,7 @@ struct NavigationHeaders<Surface: AnyObject> {
         return stays ? .resized : .entered(replacing: previous)
     }
 
-    mutating func hide(_ slot: NavigationHeaderSlot) -> Header? {
-        shown.removeValue(forKey: slot)
-    }
+    mutating func hide(_ slot: NavigationHeaderSlot) -> Header? { shown.removeValue(forKey: slot) }
 
     private func height(_ slot: NavigationHeaderSlot) -> Value {
         shown[slot].map { .double($0.height) } ?? .null

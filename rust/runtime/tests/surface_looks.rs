@@ -8,6 +8,7 @@ use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::model::{Frame, SlotId, Trust};
+use loom_runtime::page;
 use loom_runtime::session::{Event, Input, Session};
 
 const VIEWPORT: Size = Size { width: 200.0, height: 900.0 };
@@ -173,6 +174,27 @@ fn a_backdrop_that_cannot_blur_is_a_plate_in_the_color_of_the_theme() {
     page.set(1, Input::Text("variableBlur"));
     page.at(2.0);
     assert_eq!(fills(&page), covered - 1);
+}
+
+#[test]
+fn a_page_follows_the_host_when_it_reduces_transparency() {
+    let bytes = bytes();
+    let surface = |now, reduces_transparency| page::Surface { viewport: VIEWPORT, now, reduces_transparency, ..Default::default() };
+    let mut live = page::Page::open_owned(&bytes, Trust::App, &[], &[], surface(0.0, false), &mut Cells).unwrap();
+    let blurs = |shot: page::Snapshot<'_, '_>| {
+        let scene = shot.display.drawing().unwrap();
+        assert_eq!(scene.allows_lenses(), !shot.layout.reduces_transparency);
+        let shown = scene.commands.iter().filter(|c| matches!(c.step, Step::Backdrop { .. })).count();
+        let mut copy = Scene::default();
+        assert!(shot.layout.display_scene(shot.display, &mut copy));
+        assert_eq!(copy.commands.iter().filter(|c| matches!(c.step, Step::Backdrop { .. })).count(), shown);
+        (shown, shot.revision)
+    };
+    let (clear, first) = blurs(live.snapshot().unwrap());
+    let (reduced, second) = blurs(live.step(&[], &[], surface(0.0, true), &mut Cells).unwrap());
+    let (again, third) = blurs(live.step(&[], &[], surface(0.0, false), &mut Cells).unwrap());
+    assert_eq!((clear, reduced, again), (1, 0, 1));
+    assert!(first < second && second < third);
 }
 
 #[test]

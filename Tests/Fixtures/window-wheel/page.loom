@@ -1,0 +1,11 @@
+ScrollView { LazyVStack(spacing: 0) {
+    for i in range(60) key i {
+        if i == 2 {
+            ScrollView { VStack(spacing: 0) { for j in range(8) key j { Rect().frame(width: 200 + j, height: 30).background(.red) } } }.frame(width: 260, height: 90)
+        } else if i == 6 {
+            ScrollView(.horizontal) { HStack(spacing: 0) { for j in range(12) key j { Rect().frame(width: 60, height: 20 + j).background(.red) } } }.frame(width: 260, height: 50)
+        } else {
+            Rect().frame(width: 300, height: 40 + i % 5).background(.red)
+        }
+    }
+} }.frame(width: 300, height: 400)

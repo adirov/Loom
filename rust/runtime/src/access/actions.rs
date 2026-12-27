@@ -25,26 +25,26 @@ struct Move {
     range: RangeInclusive<usize>,
 }
 
-fn properties<'a>(session: &'a Session<'_>, instance: u32) -> Result<&'a [EvaluatedProperty]> {
+pub(super) fn properties<'a>(session: &'a Session<'_>, instance: u32) -> Result<&'a [EvaluatedProperty]> {
     let found = session.instances().get(instance as usize);
     found
         .and_then(|i| i.properties.slice(session.properties()))
         .ok_or(Error::InvalidReference)
 }
 
-fn last(properties: &[EvaluatedProperty], key: u16) -> Option<&EvaluatedProperty> {
+pub(super) fn last(properties: &[EvaluatedProperty], key: u16) -> Option<&EvaluatedProperty> {
     properties.iter().rev().find(|p| p.key == key)
 }
 
-fn holds(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
+pub(super) fn holds(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
     last(properties(session, instance)?, key).map_or(Ok(false), |p| session.values().truth(p.value))
 }
 
-fn acts(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
+pub(super) fn acts(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
     Ok(last(properties(session, instance)?, key).is_some_and(|p| p.action.is_some()))
 }
 
-fn waits(session: &Session<'_>, instance: u32) -> Result<bool> {
+pub(super) fn waits(session: &Session<'_>, instance: u32) -> Result<bool> {
     let mut at = Some(instance);
     while let Some(instance) = at {
         if holds(session, instance, key::BUSY)? {
@@ -201,7 +201,7 @@ pub(crate) fn perform(
         }
         AccessAction::MoveBack => return shift(session, layout, instance, -1),
         AccessAction::MoveForward => return shift(session, layout, instance, 1),
-        AccessAction::Press | AccessAction::Increment | AccessAction::Decrement => return Ok(false),
+        AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::Link(_) => return Ok(false),
     };
     session.step(&[Event::ActivateWith { instance, property, arguments: &[argument] }])?;
     Ok(true)

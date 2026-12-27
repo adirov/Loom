@@ -8,6 +8,8 @@ mod input;
 pub(crate) mod interaction;
 mod library;
 mod measurements;
+mod queries;
+mod scene_keys;
 use super::{LoomBridgeAnswer, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
@@ -31,12 +33,15 @@ use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct ScrollPlaces {
+    busy: bool,
+    watches_busy: Option<bool>,
     revision: u64,
     range: std::ops::Range<u32>,
 }
 
 struct LivePage {
     audio: audio::Audio,
+    scene_keys: [scene_keys::Keys; 2],
     scrolls: ScrollPlaces,
     element_scratch: Vec<u8>,
     metrics: Measurements,
@@ -72,7 +77,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         return None;
     };
     let flags: u8 = integer(flags)?;
-    if flags > 31 {
+    if flags > 63 {
         return None;
     }
     Some(Surface {
@@ -89,6 +94,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         right_to_left: flags & 2 != 0,
         reduces_motion: flags & 4 != 0,
         accessibility: flags & 8 != 0,
+        reduces_transparency: flags & 32 != 0,
         row_keep: match row_keep {
             Input::Null => None,
             value => Some(number(value)?),
@@ -974,6 +980,7 @@ fn configured(
                 (
                     LivePage {
                         audio: audio::Audio::default(),
+                        scene_keys: Default::default(),
                         scrolls: ScrollPlaces::default(),
                         element_scratch: Vec::new(),
                         page,
@@ -1155,6 +1162,7 @@ pub(crate) fn open_hosted(
                 );
                 Some(page.map(|page| LivePage {
                     audio: audio::Audio::default(),
+                    scene_keys: Default::default(),
                     scrolls: ScrollPlaces::default(),
                     element_scratch: Vec::new(),
                     page,
@@ -1216,6 +1224,31 @@ pub(crate) fn element_into(id: u64, instance: u32, dst: &mut [u8]) -> LoomBridge
     bytes(|| Some(scratch))
 }
 
+fn visible_busy(session: &Session<'_>) -> Option<bool> {
+    let instances = session.instances();
+    let flag = |i: usize, key| {
+        let props = instances.get(i)?.properties.slice(session.properties())?;
+        Some(match props.iter().rev().find(|p| p.key == key) {
+            Some(p) => session.values().truth(p.value).ok()?,
+            None => false,
+        })
+    };
+    'rows: for i in 0..instances.len() {
+        if !flag(i, 259)? {
+            continue;
+        }
+        let mut at = Some(i);
+        while let Some(parent) = at {
+            if flag(parent, 41)? {
+                continue 'rows;
+            }
+            at = instances[parent].parent.map(|p| p as usize);
+        }
+        return Some(true);
+    }
+    Some(false)
+}
+
 pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
     use loom_runtime::layout::tree::Kind as Element;
     bytes(|| {
@@ -1261,7 +1294,15 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 w.floats(&[place])?;
             }
         }
-        live.scrolls = ScrollPlaces { revision, range };
+        let watches_busy = *live.scrolls.watches_busy.get_or_insert_with(|| {
+            snapshot.session.document().tree.properties.iter().any(|p| p.key == 259)
+        });
+        if watches_busy && live.scrolls.revision != revision {
+            live.scrolls.busy = visible_busy(snapshot.session)?;
+        }
+        w.0[0] |= u8::from(live.scrolls.busy) << 1;
+        live.scrolls.revision = revision;
+        live.scrolls.range = range;
         Some(w.0)
     })
 }
@@ -1464,9 +1505,40 @@ pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAn
 pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| packet(data?, |request| {
         let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
+        if matches!(*name, "p2d.keys" | "g3d.keys") {
+            let handle = find::<PageHandle>(id)?;
+            let mut guard = handle.try_lock().ok()?;
+            let live = guard.as_mut()?;
+            let keys = &mut live.scene_keys[usize::from(*name == "g3d.keys")];
+            return keys.command(live.page.snapshot().ok()?, name, args);
+        }
+        if *action && name.starts_with("audio.") {
+            let handle = find::<PageHandle>(id)?;
+            let mut guard = handle.try_lock().ok()?;
+            let live = guard.as_mut()?;
+            return live.audio.command(&live.page.snapshot().ok()?, name, args);
+        }
         with_page_snapshot(id, |snapshot| {
-            if *action && name.starts_with("audio.") {
-                return audio::command(&snapshot, name, args);
+            if !*action && *name == "p2d.events" {
+                let events = snapshot.display.drawing()?.physics_events(args);
+                let mut writer = frame::Writer(Vec::new());
+                writer.byte(6)?;
+                writer.count(events.len())?;
+                for (name, ids, value) in events {
+                    writer.byte(6)?;
+                    writer.count(1 + ids.len() + usize::from(value.is_some()))?;
+                    writer.byte(5)?;
+                    writer.string(name)?;
+                    for id in ids {
+                        writer.byte(5)?;
+                        writer.string(&id)?;
+                    }
+                    if let Some(v) = value {
+                        writer.byte(4)?;
+                        writer.floats(&[v])?;
+                    }
+                }
+                return Some(writer.0);
             }
             snapshot.session.scene_call(name, args, *action, |values, value| {
                 let mut out = frame::Writer(Vec::new());
@@ -1497,8 +1569,9 @@ pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
 pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| {
         packet(request?, |input| {
-            let &[Input::Bool(metadata), slots] = list(input)? else {
-                return None;
+            let request = list(input)?;
+            let &[Input::Bool(metadata), slots] = request else {
+                return queries::query(id, request);
             };
             let slots = list(slots)?;
             with_page_snapshot(id, |snapshot| {
@@ -1879,6 +1952,19 @@ pub(crate) mod motion_tests {
     }
 
     #[test]
+    fn motion_reports_busy_content_except_below_hidden_ancestors() {
+        let id = test_page("state hide = false\nVStack { Rect().busy(true) }.hidden(hide)");
+        for hide in [false, true, false] {
+            assert_eq!(step(id, Some(&packet(Some(hide), None)), Output::Advance).state, crate::DONE);
+            let answer = motion(id);
+            let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(bytes[0] & 2 != 0, !hide);
+            assert!(crate::free(answer.id));
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn motion_finds_the_first_scroll_after_an_empty_frame() {
         let id = page("4c4f4f4d040002000573686f776e00010101000101010000051100020a0003500b0003904e000c00010b0003e802010013000001010f0001260100010200000001030400000700");
         let empty = check(id, 0);
@@ -1919,6 +2005,21 @@ pub(crate) mod motion_tests {
 #[cfg(test)]
 mod measurement_tests {
     use super::*;
+
+    #[test]
+    fn a_surface_reads_each_setting_of_the_system_from_its_own_flag() {
+        let read = |flags| {
+            let [one, zero] = [Input::Double(1.), Input::Double(0.)];
+            let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
+            surface(Input::List(&fields))
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency])
+        };
+        for (at, flag) in [1, 2, 4, 8, 32].into_iter().enumerate() {
+            assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
+        }
+        assert_eq!((read(0), read(16)), (Some([false; 5]), Some([false; 5])));
+        assert_eq!((read(63), read(64)), (Some([true; 5]), None));
+    }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {
         metrics.text(
@@ -2042,3 +2143,6 @@ mod measurement_tests {
         assert_eq!(cache.extra.len(), 4);
     }
 }
+
+#[cfg(test)]
+mod history_tests;

@@ -5,7 +5,7 @@ use loom_vectors::number::read_number;
 use loom_vectors::path::{self, ArcSegment, Path, PathSink};
 use loom_vectors::table::{self, Entry, Scaling, Table};
 use loom_vectors::text_path::{Cluster, Glyph, Pen, Place, TextBox, TextPath, layouts};
-use loom_vectors::vector::{Clip, Gradient, Limits, Node, Paint, Picture, digest};
+use loom_vectors::vector::{Clip, Gradient, Limits, Node, Paint, Picture};
 use loom_vectors::vector_effect::{VectorEffect, VectorShadow};
 use std::io::Write;
 
@@ -160,6 +160,15 @@ impl<'a> Input<'a> {
             nodes: self.list(Self::node).into(),
         }
     }
+}
+
+fn digest(bytes: &[u8]) -> u64 {
+    let (words, rest) = bytes.as_chunks();
+    let hash = words.iter().fold(0xcbf2_9ce4_8422_2325, |hash, word| {
+        let hash = (hash ^ u64::from_le_bytes(*word)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        hash ^ hash >> 32
+    });
+    rest.iter().fold(hash, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 struct Output(Vec<u8>);

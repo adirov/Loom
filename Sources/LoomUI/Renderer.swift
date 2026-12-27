@@ -1566,26 +1566,30 @@ final class Renderer {
         return fractional && LoomRuntimeLimits.isSane(frame) ? frame : snap(frame)
     }
 
-    func detachesInPlace(_ removed: [Element]) -> Bool {
-        removed.allSatisfy { transitionHost($0) == nil }
-    }
+    func detachesInPlace(_ removed: [Element]) -> Bool { removed.allSatisfy { transitionHost($0) == nil } }
 
-    func renderScroll(_ scroll: Element, host: CALayer, offset: CGPoint = .zero, removed: [Element] = [], asyncText: Bool) {
-        (hostView as? LoomView)?.invalidateRenderedText()
-        (hostView as? LoomView)?.dropStaleTextSelection()
-        scopedRenders &+= 1
+    private func startDrawing(_ asyncText: Bool, scroll: Bool, animation: Double, explicit: Bool, flushCurve: LoomCurve?, caller: StaticString = #function) {
+        let view = hostView as? LoomView
+        if view?.renderer === self { view?.traceSwift(scroll ? "draw.scroll" : initial ? "draw.open" : "draw.update", caller) }
+        view?.invalidateRenderedText()
+        view?.dropStaleTextSelection()
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
             swap(&layers, &shiftedLayers)
             layers.removeAll(keepingCapacity: true)
             swap(&layers, &shiftedLayers)
         }
-        animation = 0
-        flushCurve = nil
-        animatesEverything = false
+        self.animation = animation
+        self.flushCurve = flushCurve
+        animatesEverything = explicit
         activeCreateMargin = asyncText ? keepMargin : createMargin
         prefetchWanted = false
         TextRasterizer.shared.asyncEnabled = asyncText
+    }
+
+    func renderScroll(_ scroll: Element, host: CALayer, offset: CGPoint = .zero, removed: [Element] = [], asyncText: Bool) {
+        scopedRenders &+= 1
+        startDrawing(asyncText, scroll: true, animation: 0, explicit: false, flushCurve: nil)
         TextRasterizer.shared.drawsAhead = asyncText
         defer {
             TextRasterizer.shared.asyncEnabled = false
@@ -1594,22 +1598,28 @@ final class Renderer {
         LoomLayerTransaction.begin(animated: false)
         collectMatched(removed, retiring: false, exitsRetire: true)
         for e in removed { e.style.ownFade != nil || Renderer.hasExit(e) ? retire(e) : detach(e) }
+        drawTree(scroll, host: host, offset: offset, full: false)
+        endPass()
+    }
+
+    private func drawTree(_ element: Element, host: CALayer, offset: CGPoint, full: Bool) {
         TextRasterizer.shared.beginSync()
         FlatRasterizer.shared.beginSync()
         glassMotionPassStart = glassPlacementClock()
+        if full { presentationRoutesChanged = false }
         cachedRootPresentation = nil
         cachedHostInRoot = nil
         postponesImages = true
-        walk(scroll, host: host, offset: offset, forced: false, visible: nil)
+        walk(element, host: host, offset: offset, forced: false, visible: nil)
         cachedRootPresentation = nil
         cachedHostInRoot = nil
         postponesImages = false
         loadPostponedImages()
+        if full, !pendingSinks.isEmpty { sinkRetiringLayers() }
         FlatRasterizer.shared.endSync()
         TextRasterizer.shared.endSync()
         TextRasterizer.shared.flushBatch()
         FlatRasterizer.shared.flush()
-        endPass()
     }
 
     private func endPass() {
@@ -1646,21 +1656,8 @@ final class Renderer {
 
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
                 rootFrame: CGRect? = nil, crossfades: [LoomListRowCrossfade] = []) {
-        (hostView as? LoomView)?.invalidateRenderedText()
-        (hostView as? LoomView)?.dropStaleTextSelection()
         renders &+= 1
-        if !shiftedLayers.isEmpty {
-            var layers = Set<ObjectIdentifier>()
-            swap(&layers, &shiftedLayers)
-            layers.removeAll(keepingCapacity: true)
-            swap(&layers, &shiftedLayers)
-        }
-        self.animation = animation
-        self.flushCurve = flushCurve
-        animatesEverything = explicit
-        activeCreateMargin = asyncText ? keepMargin : createMargin
-        prefetchWanted = false
-        TextRasterizer.shared.asyncEnabled = asyncText
+        startDrawing(asyncText, scroll: false, animation: animation, explicit: explicit, flushCurve: flushCurve)
         defer { TextRasterizer.shared.asyncEnabled = false }
         LoomLayerTransaction.joinRunLoopCommit()
         LoomLayerTransaction.begin()
@@ -1704,23 +1701,7 @@ final class Renderer {
                 (animation > 0 || e.style.ownFade != nil || Renderer.hasExit(e)) && allowsTransitions && !leavesUnseen(e, cache: &unseenCache) ? retire(e) : detach(e)
             }
         }
-        TextRasterizer.shared.beginSync()
-        FlatRasterizer.shared.beginSync()
-        glassMotionPassStart = glassPlacementClock()
-        presentationRoutesChanged = false
-        cachedRootPresentation = nil
-        cachedHostInRoot = nil
-        postponesImages = true
-        walk(rootElement, host: root, offset: .zero, forced: false, visible: nil)
-        cachedRootPresentation = nil
-        cachedHostInRoot = nil
-        postponesImages = false
-        loadPostponedImages()
-        if !pendingSinks.isEmpty { sinkRetiringLayers() }
-        FlatRasterizer.shared.endSync()
-        TextRasterizer.shared.endSync()
-        TextRasterizer.shared.flushBatch()
-        FlatRasterizer.shared.flush()
+        drawTree(rootElement, host: root, offset: .zero, full: true)
         if LoomShaders.live > 0 { LoomShaders.refresh(after: self) }
         for (layer, transition) in swaps { layer.add(transition, forKey: kCATransition) }
         for (l, image) in flips {
@@ -1762,6 +1743,7 @@ final class Renderer {
         }
         (hostView as? LoomView)?.invalidateRenderedText()
         (hostView as? LoomView)?.dropStaleTextSelection()
+        (hostView as? LoomView)?.traceSwift("draw.motion")
         motionRenders &+= 1
         animation = 0
         animatesEverything = false
@@ -3231,9 +3213,7 @@ final class Renderer {
         return false
     }
 
-    func isSourceImage(_ e: Element) -> Bool {
-        e.kind == .image && images?.handles(e.style.image) == true
-    }
+    func isSourceImage(_ e: Element) -> Bool { e.kind == .image && images?.handles(e.style.image) == true }
 
     private func liftedLayers(_ e: Element) -> [CALayer?] {
         var out: [CALayer?] = []
@@ -3601,9 +3581,7 @@ final class Renderer {
         boundLayers.bind(l, bits, keeping: keeping)
     }
 
-    private func unbindTheme(_ l: LoomLayer) {
-        boundLayers.unbind(l)
-    }
+    private func unbindTheme(_ l: LoomLayer) { boundLayers.unbind(l) }
 
     func recolor() -> LoomRecolorResult {
         (hostView as? LoomView)?.invalidateRenderedText()
@@ -3755,9 +3733,7 @@ final class Renderer {
         return true
     }
 
-    @inline(__always) private func createsPage(_ c: Element) -> Bool {
-        pagerOwner != nil && !c.kind.isTransparent && !c.rendered
-    }
+    @inline(__always) private func createsPage(_ c: Element) -> Bool { pagerOwner != nil && !c.kind.isTransparent && !c.rendered }
 
     private func passesThrough(_ e: Element, host: CALayer) -> Bool {
         switch e.kind {

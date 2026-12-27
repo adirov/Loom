@@ -2,12 +2,11 @@ import CLoomBridge
 import Foundation
 
 public struct ReorderDrag {
-    public enum Phase { case waiting, dragging, landing }
+    public enum Phase: UInt8 { case waiting, dragging, landing }
     static let gridSlop: CGFloat = 4, holdSlop: CGFloat = 2
     public let from: Int, horizontal: Bool, grid: Bool, hold: Bool
     let range: ClosedRange<Int>, rowTop: CGFloat, rowBottom: CGFloat, lazy: Bool
-    public private(set) var phase = Phase.waiting
-    public private(set) var hole: Int
+    public private(set) var phase = Phase.waiting, hole: Int
     private(set) var down: CGPoint, pointer: CGPoint
     public private(set) var origin: CGPoint = .zero
     private var followed = false
@@ -28,10 +27,7 @@ public struct ReorderDrag {
             if hold { pointer = point }
             return loom_reorder_lift(drag, point.x, point.y)
         }
-        if hold {
-            pointer = point
-            return false
-        }
+        if hold { pointer = point; return false }
         if grid { return hypot(point.x - down.x, point.y - down.y) > Self.gridSlop }
         let main = horizontal ? point.x : point.y
         return main < rowTop || main >= rowBottom
@@ -44,10 +40,7 @@ public struct ReorderDrag {
         return true
     }
 
-    mutating func lift(at origin: CGPoint) {
-        self.origin = origin
-        phase = .dragging
-    }
+    mutating func lift(at origin: CGPoint) { (self.origin, phase) = (origin, .dragging) }
 
     mutating func land() { phase = .landing }
 
@@ -76,6 +69,15 @@ public struct ReorderDrag {
     }
 
     func destination(_ index: Int, isMovable: (Int) -> Bool) -> Int {
+        if loomRustControls {
+            var reached = hole
+            while true {
+                let next = loom_next_row(index, reached, range.lowerBound, range.upperBound, lazy)
+                if next >= 0 { return next }
+                guard isMovable(~next) else { return reached }
+                reached = ~next
+            }
+        }
         let target = min(max(index, range.lowerBound), range.upperBound)
         guard lazy else { return target }
         let step = target < hole ? -1 : 1
@@ -86,8 +88,7 @@ public struct ReorderDrag {
 }
 
 public enum ReorderMove: CaseIterable {
-    case back
-    case forward
+    case back, forward
 
     var offset: Int { self == .back ? -1 : 1 }
 
@@ -101,8 +102,7 @@ public enum ReorderMove: CaseIterable {
     }
 
     public struct Action {
-        public let name: String
-        public let offset: Int
+        public let name: String, offset: Int
     }
 
     public static func actions(from index: Int, in range: ClosedRange<Int>, horizontal: Bool, localize: (String) -> String?) -> [Action] {

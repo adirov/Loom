@@ -3,8 +3,7 @@ import LoomCore
 struct ScreenNavigation<Screen: AnyObject> {
     struct Turn {
         fileprivate let number: Int
-        let screen: Screen
-        let previous: Screen
+        let screen: Screen, previous: Screen
     }
 
     var stack: ScreenStack<Screen>

@@ -83,6 +83,8 @@ pub trait TextGeometry {
 pub struct Editing {
     pub windows: bool,
     pub mac: bool,
+    pub field: bool,
+    pub secure: bool,
     pub clipboard: Clipboard,
     words: WordMap,
     upstream: Option<usize>,
@@ -188,7 +190,8 @@ impl Editing {
                 0_f64.max(next.min(start - distance))
             };
         }
-        self.goal = Some(point);
+        let leaves = !(0. ..metrics.used_height).contains(&next);
+        self.goal = (!self.field || !leaves).then_some(point);
         geometry.closest(point)
     }
 
@@ -228,6 +231,8 @@ impl Editing {
                     edit.before(rules, at)?
                 }
             }
+            "WordLeft" | "WordBackward" if self.secure => 0,
+            "WordRight" | "WordForward" if self.secure => edit.length(),
             "WordLeft" | "WordRight" | "WordForward" | "WordBackward" => {
                 let visual = matches!(name, "WordLeft" | "WordRight");
                 let forward = matches!(name, "WordRight" | "WordForward")
@@ -241,7 +246,16 @@ impl Editing {
                     "ToEndOfLine" => true,
                     _ => (name == "ToRightEndOfLine") != geometry.right_to_left(at),
                 };
-                let line = geometry.line(caret);
+                let range = edit.selection();
+                let line = if self.field && !extending && !range.is_empty() {
+                    let index = if end { range.end } else { range.start };
+                    geometry.line(Caret {
+                        index,
+                        upstream: caret.upstream && caret.index == index,
+                    })
+                } else {
+                    geometry.line(caret)
+                };
                 if !end {
                     line.start
                 } else if line.is_empty() || line.end > edit.length() {
@@ -363,7 +377,9 @@ impl Editing {
                 if !permissions.editable {
                     return Ok(Answer::Pass);
                 }
-                edit.unmark(rules)?;
+                if !self.field {
+                    edit.unmark(rules)?;
+                }
                 edit.end_group();
                 match selector {
                     "undo:" if edit.revertible() => edit.undo(),
@@ -408,6 +424,12 @@ impl Editing {
                     });
                 }
                 let was_marked = edit.marked().is_some();
+                let backward = selector.contains("Backward") || selector.contains("ToBeginning");
+                if self.field && was_marked && backward {
+                    edit.cancel();
+                    self.reset_selection();
+                    return Ok(Answer::Handled);
+                }
                 edit.unmark(rules)?;
                 let mut range = edit.selection();
                 if range.is_empty() {
@@ -419,13 +441,15 @@ impl Editing {
                         });
                     }
                     let at = edit.caret();
-                    let edge = if selector.starts_with("deleteBackward") {
+                    let edge = if selector.starts_with("deleteBackward") && self.secure {
+                        edit.before(rules, at)?
+                    } else if selector.starts_with("deleteBackward") {
                         edit.erased_before(rules, at)?
                     } else {
                         let target = self
                             .target(edit, rules, ctx.geometry, &base[6..], false)?
                             .index;
-                        if selector.starts_with("deleteWord") && !self.mac {
+                        if selector.starts_with("deleteWord") && !self.mac && !self.secure {
                             self.words.deletion_edge(at, target)
                         } else {
                             target

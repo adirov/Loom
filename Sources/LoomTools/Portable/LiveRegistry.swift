@@ -7,6 +7,43 @@ import LoomUI
 public final class LoomLiveRegistry {
     public static var shared: LoomLiveRegistry?
 
+    public typealias CheckoutCompiler = ([UInt8]) -> [UInt8]?
+    private let checkoutCompiler: CheckoutCompiler?
+    private var compilerLibraries: (revision: Int, data: [UInt8])?
+
+    private func compileCheckout(_ compile: CheckoutCompiler, source: String, id: String, prelude: String, libraries: LoomLibraries, revision: Int, modules: LoomModuleResolver) throws -> Document {
+        var request = [UInt8]()
+        func append<Bytes: Collection>(_ bytes: Bytes) where Bytes.Element == UInt8 {
+            let size = UInt32(bytes.count)
+            for shift in [0, 8, 16, 24] { request.append(UInt8(truncatingIfNeeded: size >> shift)) }
+            request.append(contentsOf: bytes)
+        }
+        if let known = compilerLibraries, known.revision == revision {
+            request = known.data
+        } else {
+            for library in libraries.libraries.values { append(try LoomLibraryManifest.data(library)) }
+            append(Data())
+            compilerLibraries = (revision, request)
+        }
+        append(source.utf8)
+        append(id.utf8)
+        append(prelude.utf8)
+        for _ in 0 ... 256 {
+            guard let answer = compile(request), let status = answer.first else { break }
+            if status == 1 { return try Document(data: Data(answer.dropFirst()), limits: .bundled) }
+            if status == 0 { throw LoomOverrideError(String(decoding: answer.dropFirst(), as: UTF8.self)) }
+            let pair = answer.dropFirst().split(separator: 0, omittingEmptySubsequences: false)
+            guard status == 2, pair.count == 2 else { break }
+            let path = String(decoding: pair[0], as: UTF8.self), importer = String(decoding: pair[1], as: UTF8.self)
+            let module = try LoomBuiltinModules.text(path).map { LoomModuleSource(id: path, text: $0) } ?? modules(path, importer.isEmpty ? nil : importer)
+            append(path.utf8)
+            append(importer.utf8)
+            append(module.id.utf8)
+            append(module.text.utf8)
+        }
+        throw LoomOverrideError("Invalid checkout compiler response")
+    }
+
     public let revisions = LoomLiveRevisions()
     public let root: URL
     private let bundledPrelude: String
@@ -35,11 +72,7 @@ public final class LoomLiveRegistry {
     private var themeURL: URL? { tooling.themeOverridePath.map { root.appendingPathComponent($0) } }
     private let rules: LoomLiveRules
 
-    public var prelude: String {
-        lock.lock()
-        defer { lock.unlock() }
-        return currentPrelude
-    }
+    public var prelude: String { locked { currentPrelude } }
     private let bundledLibraries: LoomLibraries
     private var currentLibraries: LoomLibraries
     private var librariesRevision = 0
@@ -47,19 +80,16 @@ public final class LoomLiveRegistry {
     private var serviceRefused = false
     private let readLibraries: () -> LoomLibraries?
 
-    public var libraries: LoomLibraries {
-        lock.lock()
-        defer { lock.unlock() }
-        return currentLibraries
-    }
+    public var libraries: LoomLibraries { locked { currentLibraries } }
 
-    public var declarationsChanged: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return !librariesAreBundled
-    }
+    public var declarationsChanged: Bool { locked { !librariesAreBundled } }
     private let queue = DispatchQueue(label: "loom.checkout", qos: .userInitiated)
     private let lock = NSLock()
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
     private var registered: [String: URL] = [:]
     private var paths: [String: URL] = [:]
     private var previousInputs: [String: Input] = [:]
@@ -142,7 +172,8 @@ public final class LoomLiveRegistry {
     public init(root: URL, prelude: String, preludePath: String? = nil, preludeFamiliesPath: String? = nil, libraries: LoomLibraries, readPrelude: @escaping () -> String? = { nil },
                 librariesPath: String? = nil, readLibraries: @escaping () -> LoomLibraries? = { nil },
                 readStrings: @escaping () -> [String: [String: String]]? = { nil }, tooling: LoomHostTooling = LoomHostProfile.current.tooling,
-                debounce: TimeInterval = 0.15, longestDelay: TimeInterval = 1) {
+                debounce: TimeInterval = 0.15, longestDelay: TimeInterval = 1, checkoutCompiler: CheckoutCompiler? = nil) {
+        self.checkoutCompiler = ProcessInfo.processInfo.environment["LOOM_SWIFT_COMPILER"] == "1" ? nil : checkoutCompiler
         self.root = Self.canonicalURL(root)
         self.tooling = tooling
         self.debounce = debounce
@@ -175,11 +206,7 @@ public final class LoomLiveRegistry {
         }
     }
 
-    public func sourceURL(for id: String) -> URL? {
-        lock.lock()
-        defer { lock.unlock() }
-        return paths[id]
-    }
+    public func sourceURL(for id: String) -> URL? { locked { paths[id] } }
 
     public func checkoutSource(for id: String) -> String? {
         sourceURL(for: id).flatMap(readSource).map { String(decoding: $0, as: UTF8.self) }
@@ -193,9 +220,7 @@ public final class LoomLiveRegistry {
         revisions.subscribe(id: mocksId, handler)
     }
 
-    public var openScreenIDs: [String] {
-        revisions.observedIDs.filter { !$0.hasPrefix(".") }.sorted()
-    }
+    public var openScreenIDs: [String] { revisions.observedIDs.filter { !$0.hasPrefix(".") }.sorted() }
 
     public func mockURL(for id: String) -> URL? {
         guard let source = sourceURL(for: id) else { return nil }
@@ -203,46 +228,29 @@ public final class LoomLiveRegistry {
         return ["mock.json", "mock.loom"].map { stem.appendingPathExtension($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    private var registeredIDs: [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return Array(registered.keys)
-    }
+    private var registeredIDs: [String] { locked { Array(registered.keys) } }
 
     public func register(id: String, bundledSource: URL) {
-        lock.lock()
-        let wasRegistered = registered[id] != nil
-        if !wasRegistered { registered[id] = bundledSource }
-        lock.unlock()
-        if !wasRegistered {
-            queue.async { [weak self] in self?.reload([id]) }
+        let added = locked {
+            guard registered[id] == nil else { return false }
+            registered[id] = bundledSource
+            return true
         }
+        if added { queue.async { [weak self] in self?.reload([id]) } }
     }
 
-    public var liveAppearance: LoomUIContext.LiveAppearance {
-        .init(theme: theme, observe: observeAppearance)
-    }
+    public var liveAppearance: LoomUIContext.LiveAppearance { .init(theme: theme, observe: observeAppearance) }
 
     private func observeAppearance(_ handler: @escaping () -> Void) -> LoomLiveRevisions.Subscription {
         revisions.subscribe(id: appearanceId, handler)
     }
 
-    public func localizationKeys(language: String) -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return strings[language].map { Array($0.keys) } ?? []
-    }
+    public func localizationKeys(language: String) -> [String] { locked { strings[language].map { Array($0.keys) } ?? [] } }
 
-    public func localized(_ key: String, language: String) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return strings[language]?[key]
-    }
+    public func localized(_ key: String, language: String) -> String? { locked { strings[language]?[key] } }
 
     public func theme(_ base: LoomTheme) -> LoomTheme {
-        lock.lock()
-        let appearance = appearance
-        lock.unlock()
+        let appearance = locked { self.appearance }
         var theme = base
         if let colors = appearance.colors {
             let overrides = colors.compactMapValues { value -> LoomColor? in
@@ -299,9 +307,7 @@ public final class LoomLiveRegistry {
             }
         }
         for id in ambiguous { indexed[id] = nil }
-        lock.lock()
-        paths = indexed
-        lock.unlock()
+        locked { paths = indexed }
     }
 
     private func startPolling() {
@@ -324,9 +330,7 @@ public final class LoomLiveRegistry {
 
     private func poll(sharedPaths: [String]) {
         let watched = revisions.observedIDs.filter { $0.hasPrefix(sourcePrefix) }.map { String($0.dropFirst(sourcePrefix.count)) }
-        lock.lock()
-        let sources = Set(registered.keys).union(watched).compactMap { paths[$0] }
-        lock.unlock()
+        let sources = locked { Set(registered.keys).union(watched).compactMap { paths[$0] } }
         let directories = Set(sources.lazy.filter { path in
             self.previousInputs[path.deletingPathExtension().lastPathComponent].map { LoomCompilation.mayImportModules(String(decoding: $0.source, as: UTF8.self)) } == true
         }.map { $0.deletingLastPathComponent() })
@@ -403,10 +407,7 @@ public final class LoomLiveRegistry {
         if change.reloadsAppearance { reloadAppearance() }
         if change.reloadsMocks { revisions.notify(id: mocksId) }
 
-        lock.lock()
-        let registeredIDs = Set(registered.keys)
-        let indexed = paths
-        lock.unlock()
+        let (registeredIDs, indexed) = locked { (Set(registered.keys), paths) }
         let ids = registeredIDs.union(revisions.snapshotIDs)
         if change.needsIndex(Set(indexed.values.map(\.path))) { indexSources() }
         let location = { (id: String) in self.sourceURL(for: id) ?? indexed[id] }
@@ -440,17 +441,13 @@ public final class LoomLiveRegistry {
     private func reload(_ ids: Set<String>, retryingFailures: Set<String> = []) {
         guard !ids.isEmpty else { return }
         let prelude = self.prelude
-        lock.lock()
-        let libraries = currentLibraries
-        let librariesRevision = self.librariesRevision
-        let compilesInProcess = !librariesAreBundled || serviceRefused
-        lock.unlock()
+        let (libraries, librariesRevision, compilesInProcess) = locked {
+            (currentLibraries, self.librariesRevision, !librariesAreBundled || serviceRefused)
+        }
         let observed = revisions.observedIDs
         for id in ids.intersection(observed).sorted() + ids.subtracting(observed).sorted() {
             let path = sourceURL(for: id)
-            lock.lock()
-            let bundled = registered[id]
-            lock.unlock()
+            let bundled = locked { registered[id] }
             let hasSnapshot = revisions.snapshot(for: id)?.hasDocument == true
             guard let path, FileManager.default.fileExists(atPath: path.path) else {
                 previousInputs[id] = nil
@@ -477,15 +474,17 @@ public final class LoomLiveRegistry {
                     try Self.onCompileThread { try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: .app, modules: modules, sourceID: sourceID).document }
                 }
                 let document: Document
-                if compilesInProcess {
+                if let checkoutCompiler {
+                    document = try Self.onCompileThread {
+                        try self.compileCheckout(checkoutCompiler, source: source, id: sourceID, prelude: prelude, libraries: libraries, revision: librariesRevision, modules: modules)
+                    }
+                } else if compilesInProcess {
                     document = try inProcess()
                 } else {
                     do {
                         document = try Self.onCompileThread { try LoomCompilation.document(source, prelude: prelude, libraries: libraries, trust: .app, modules: modules, sourceID: sourceID) }
                     } catch let failure as LoomCompilation.Failure where failure.transient {
-                        lock.lock()
-                        serviceRefused = true
-                        lock.unlock()
+                        locked { serviceRefused = true }
                         NSLog("Loom checkout %@: compiling in-process, the compile service failed: %@", id, failure.message)
                         document = try inProcess()
                     }

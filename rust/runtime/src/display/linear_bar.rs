@@ -29,6 +29,7 @@ pub(super) struct Animation {
 #[derive(Default)]
 pub(super) struct Motion {
     pub drawn: bool,
+    scrubbed: Option<f64>,
     run: LinearPlayback,
     shown: Option<LinearParts>,
     end: Option<LinearParts>,
@@ -36,6 +37,14 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn preview(&mut self, fraction: Option<f64>) -> bool {
+        if self.scrubbed == fraction {
+            return false;
+        }
+        *self = Self { drawn: self.drawn, scrubbed: fraction, ..Self::default() };
+        true
+    }
+
     fn sample(
         &mut self,
         mut parts: LinearParts,
@@ -157,13 +166,20 @@ impl Bar {
                 ..Default::default()
             },
         };
+        let motion = animation.map(|a| {
+            let state = pen.bar(a.id);
+            (a, state)
+        });
+        let scrubbed = motion.as_ref().and_then(|(_, state)| state.scrubbed);
+        let fraction = scrubbed.unwrap_or(fraction);
         let layout =
             |f: Frame| geometry.parts(fraction, &Rect::new(0., 0., f.width, f.height), scale, None);
         let mut parts = layout(frame);
         let mut playback_center = None;
-        if let Some(animation) = animation {
-            let state = pen.bar(animation.id);
-            if let Some(playback) = self.playback {
+        if let Some((animation, state)) = motion {
+            if scrubbed.is_some() {
+                state.drawn = true;
+            } else if let Some(playback) = self.playback {
                 state.drawn = true;
                 let _ = state.run.apply(
                     &playback,

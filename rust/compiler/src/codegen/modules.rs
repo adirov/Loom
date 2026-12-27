@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::{PRELUDE_BASE, Resolver, Result, error, prelude::Selection};
 use crate::syntax::{
     Component, Expr as Ast, FileAst, FunctionTypes, Location, LoomType, PureBinding, PureFunction, TypeDeclaration,
-    TypeShape, View,
+    TypeShape, View, Modifier,
 };
 use crate::{CompileError, Lexer, Parser};
 
@@ -43,6 +43,7 @@ pub(crate) struct ModuleGraph {
     pub imports: HashMap<i32, BTreeSet<String>>,
     pub aliases: HashMap<i32, BTreeSet<String>>,
     pub constants: HashMap<String, (Ast, Location)>,
+    pub constant_types: HashMap<String, LoomType>,
     pub ordered_constants: Vec<String>,
     pub prelude: Selection,
 }
@@ -90,6 +91,7 @@ pub(crate) fn is_module(file: &FileAst) -> bool {
         && file.state.iter().all(|s| file.constant_names.contains(&s.0))
         && (!file.components.is_empty()
             || !file.functions.is_empty()
+            || file.action_functions.values().any(|f| f.is_single_call())
             || !file.state.is_empty()
             || !file.types.is_empty()
             || !file.module_imports.is_empty())
@@ -107,7 +109,7 @@ impl From<CompileError> for Failure {
 }
 
 fn parse_module(source: &str, id: i32, compact: bool) -> std::result::Result<FileAst, Failure> {
-    let tokens = Lexer::new(source, PRELUDE_BASE * (id as u64 + 1), 1).tokens()?;
+    let tokens = Lexer::new(source, PRELUDE_BASE * (id as u64 + 1), 1).read_tokens(true)?;
     let file = Parser::new(tokens, false).with_compact_lists(compact).file(false)?;
     if !is_module(&file) {
         return Err(Failure::Message(
@@ -178,6 +180,7 @@ pub(super) fn link(
             entry.types = linker.entry.types;
             entry.components.append(&mut linker.entry.components);
             entry.functions.append(&mut linker.entry.functions);
+            entry.action_functions.append(&mut linker.entry.action_functions);
             entry.function_types.append(&mut linker.entry.function_types);
             entry.func_bindings.append(&mut linker.entry.func_bindings);
             Ok((entry, linker.graph))
@@ -248,7 +251,9 @@ fn remap_view(view: &View, table: &BTreeMap<String, String>) -> View {
             args: args.clone(),
             children: children.as_deref().map(all),
             trailing_action: trailing_action.clone(),
-            modifiers: modifiers.clone(),
+            modifiers: modifiers.iter().map(|m| Modifier {
+                name: m.name.clone(), args: m.args.clone(), loc: m.loc, views: m.views.as_deref().map(all),
+            }).collect(),
             loc: *loc,
         },
         View::Slot(name, args, fallback, loc) => {
@@ -261,8 +266,10 @@ fn remap_view(view: &View, table: &BTreeMap<String, String>) -> View {
 impl Linker<'_> {
     fn connect(&mut self, file: &FileAst, id: i32, source_id: Option<&str>) -> std::result::Result<(), Failure> {
         let mut own: BTreeMap<String, String> = BTreeMap::new();
+        let single_calls = file.action_functions.iter().filter(|(_, action)| id != 0 && action.is_single_call());
         let mut declarations: Vec<_> = file.components.values().map(|c| (&c.name, c.loc))
             .chain(file.functions.iter().map(|f| (&f.name, f.loc)))
+            .chain(single_calls.clone().map(|(name, action)| (name, action.loc)))
             .chain(file.state.iter().map(|s| (&s.0, s.2)))
             .collect();
         declarations.sort_by_key(|&(name, loc)| (name, loc.offset));
@@ -332,7 +339,13 @@ impl Linker<'_> {
                 body: function.body.clone(),
                 loc: function.loc,
             });
-            let types = file.function_types.get(&function.name);
+        }
+        for (name, action) in single_calls.clone() {
+            self.entry.action_functions.insert(own[name].clone(), action.clone());
+        }
+        for name in file.functions.iter().map(|f| &f.name).chain(single_calls.map(|(name, _)| name)) {
+            let key = &own[name];
+            let types = file.function_types.get(name);
             let filtered;
             let table = match types {
                 Some(t) if !t.generics.is_empty() => {
@@ -355,7 +368,7 @@ impl Linker<'_> {
                     },
                 );
             }
-            if let Some(bindings) = file.func_bindings.get(&function.name) {
+            if let Some(bindings) = file.func_bindings.get(name) {
                 let remapped = if table.is_empty() {
                     bindings.clone()
                 } else {
@@ -375,6 +388,9 @@ impl Linker<'_> {
         for (name, expr, loc) in &file.state {
             if let Some(key) = own.get(name) {
                 self.graph.constants.insert(key.clone(), (expr.clone(), *loc));
+                if let Some(ty) = file.state_types.get(name) {
+                    self.graph.constant_types.insert(key.clone(), remap(ty, &visible_types));
+                }
                 self.graph.ordered_constants.push(key.clone());
             }
         }

@@ -4,17 +4,12 @@ import LoomCore
 import LoomCoreAnimation
 
 package final class ModalMorphPlayer: LoomHostMotionPlayer {
-    private let control: CGRect
-    private let style: ModalMorphStyle
-    private let landing: ModalMorphLanding?
+    private let control: CGRect, style: ModalMorphStyle, landing: ModalMorphLanding?
     private weak var host: LoomHostView?
     package var movesIn: LoomHostWindow? { host?.window }
-    private var run: ModalMorphRun
-    private var motion: ModalMotion
+    private var run: ModalMorphRun, motion: ModalMotion
     package private(set) var contentSize: CGSize
-    private var generation: Int
-    private var start: TimeInterval?
-    private var shown: CGRect
+    private var generation: Int, start: TimeInterval?, shown: CGRect
     private var show: ((ModalMorphFrame) -> Void)?
     private var finish: ((_ showsModal: Bool, _ removesBubble: Bool) -> Void)?
     private var completion: (() -> Void)?

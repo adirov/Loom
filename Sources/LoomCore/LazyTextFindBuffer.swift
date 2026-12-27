@@ -1,9 +1,7 @@
 import CLoomBridge
 import Foundation
 
-public enum LoomLazyTextFindStatus: Equatable, Sendable {
-    case searching, complete, incomplete, invalidated, cancelled
-}
+public enum LoomLazyTextFindStatus: Equatable, Sendable { case searching, complete, incomplete, invalidated, cancelled }
 
 public struct LoomLazyTextFindRecord: Equatable {
     public let key: Value, row: Int, path: [Int], location: Int, length: Int, text: String
@@ -13,11 +11,9 @@ public struct LoomLazyTextFindBuffer: Equatable {
     public static let initialGlyphBudget = 1_048_576, maximumResults = 16_384, maximumBatchRows = 64
 
     public let totalRows: Int
-    public private(set) var status: LoomLazyTextFindStatus
-    public private(set) var processedRows = 0
+    public private(set) var status: LoomLazyTextFindStatus, processedRows = 0
     public var remainingGlyphs: Int
-    public private(set) var omitted = false
-    public private(set) var records: [LoomLazyTextFindRecord] = []
+    public private(set) var omitted = false, records: [LoomLazyTextFindRecord] = []
 
     public init(totalRows: Int, emptyQuery: Bool, glyphBudget: Int = LoomLazyTextFindBuffer.initialGlyphBudget) {
         (self.totalRows, remainingGlyphs, status) = (totalRows, glyphBudget, emptyQuery ? .complete : .searching)
@@ -43,9 +39,7 @@ public struct LoomLazyTextFindBuffer: Equatable {
 
     public mutating func markOmitted() { omitted = true }
 
-    public mutating func markOmittedAndIncomplete() {
-        (omitted, status) = (true, .incomplete)
-    }
+    public mutating func markOmittedAndIncomplete() { (omitted, status) = (true, .incomplete) }
 
     public mutating func finishBatchIfComplete() {
         if loomRustControls {
@@ -66,7 +60,7 @@ public struct LoomLazyTextFindBuffer: Equatable {
     }
 
     public func record(at index: Int) -> LoomLazyTextFindRecord? {
-        records.indices.contains(index) ? records[index] : nil
+        (loomRustControls ? loom_find_record(index, records.count) : records.indices.contains(index)) ? records[index] : nil
     }
 
     public func matchIndex(key: Value, path: [Int], location: Int, length: Int, text: String) -> Int? {

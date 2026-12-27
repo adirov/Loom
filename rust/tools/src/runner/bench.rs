@@ -1,4 +1,4 @@
-use super::{Environment, Prepared, Screen, document, prepare};
+use super::{Environment, Prepared, Screen, compiled, prepare};
 use crate::{
     Record, Value,
     arguments::{Arguments, OPTIONS},
@@ -183,7 +183,8 @@ fn measure(
         }
         let source = fs::read_to_string(file).map_err(|e| e.to_string());
         let loaded = source.and_then(|source| {
-            let (document, libraries) = document(file, &source, env)?;
+            let (compiled, libraries) = compiled(file, &source, env, false)?;
+            let document = compiled.document;
             let scenarios = Scenarios::load(fixture.unwrap_or(file))?;
             let scenario = scenarios.resolve(name.unwrap_or("default"))?.clone();
             scenario.validate(&document, &libraries)?;
@@ -273,13 +274,10 @@ fn time(page: &Prepared<'_>, scenario: &Scenario) -> Result<Value, String> {
                 70.
             };
             scroll = frames(screen, 60, &mut |screen, _| {
-                let nodes = screen.runtime.instances();
-                if nodes.get(at).is_none_or(|node| node.identity != id) {
-                    let Some(moved) = nodes.iter().position(|node| node.identity == id) else {
-                        return Ok(());
-                    };
-                    at = moved;
-                }
+                let Some(now) = screen.follow(at, id) else {
+                    return Ok(());
+                };
+                at = now;
                 let next = screen.viewport.position(at) + step;
                 if next < 0. || next > screen.viewport.furthest(at) {
                     step = -step
@@ -310,6 +308,14 @@ fn time(page: &Prepared<'_>, scenario: &Scenario) -> Result<Value, String> {
     })
 }
 
+pub(super) fn can_scroll(screen: &Screen<'_>, i: usize) -> bool {
+    screen.viewport.scrollable(i)
+        && screen.viewport.furthest(i) > 0.
+        && screen.viewport.bounds(i).1
+        && screen.viewport.active(i)
+        && !screen.ancestors(i).any(|n| screen.hidden(n))
+}
+
 fn largest_scroll(screen: &Screen<'_>) -> Option<usize> {
     let area = |i: usize| {
         let (frame, _) = screen.viewport.bounds(i);
@@ -317,12 +323,7 @@ fn largest_scroll(screen: &Screen<'_>) -> Option<usize> {
     };
     (0..screen.runtime.instances().len())
         .filter(|&i| {
-            let kind = screen.runtime.instances()[i].kind;
-            (kind == NodeKind::Scroll as u8 || kind == NodeKind::List as u8)
-                && screen.viewport.furthest(i) > 0.
-                && screen.viewport.bounds(i).1
-                && screen.viewport.active(i)
-                && !screen.ancestors(i).any(|n| screen.hidden(n))
+            screen.runtime.instances()[i].kind == NodeKind::Scroll as u8 && can_scroll(screen, i)
         })
         .take(32)
         .reduce(|best, i| if area(i) > area(best) { i } else { best })
@@ -362,7 +363,7 @@ fn machine() -> (Option<String>, Option<String>) {
     )
 }
 
-fn resident() -> Option<f64> {
+pub(super) fn resident() -> Option<f64> {
     if cfg!(target_os = "macos") {
         let id = std::process::id().to_string();
         return said("/bin/ps", &["-o", "rss=", "-p", &id])?.parse().ok();

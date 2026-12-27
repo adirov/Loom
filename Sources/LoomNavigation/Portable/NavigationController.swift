@@ -29,9 +29,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
         insert(screen, at: 0)
     }
 
-    public func insert(_ screen: Screen, at index: Int) {
-        state.stack.insert(screen, at: index)
-    }
+    public func insert(_ screen: Screen, at index: Int) { state.stack.insert(screen, at: index) }
 
     @discardableResult
     public func remove(_ screen: Screen) -> Bool {
@@ -47,9 +45,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
         return removed
     }
 
-    public func push(_ screen: Screen) {
-        insert(screen, at: screens.count)
-    }
+    public func push(_ screen: Screen) { insert(screen, at: screens.count) }
 
     @discardableResult
     public func pop() -> Screen? {
@@ -136,9 +132,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
         focus.remember(LoomFocusReturn(window.focusTarget, host: window.focusedHost), for: screen, page: page)
     }
 
-    public func forgetFocus(for screen: Screen) {
-        focus.forget(screen)
-    }
+    public func forgetFocus(for screen: Screen) { focus.forget(screen) }
 
     public func restoreFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow, over usual: LoomFocusTarget?) {
         guard let field = focus.take(for: screen, page: page, in: window) else { return }

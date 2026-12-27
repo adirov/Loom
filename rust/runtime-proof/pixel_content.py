@@ -108,9 +108,10 @@ def reveal_tap(row, previous, corpus):
             return at
 
 
-def populate(row, state, recorder, corpus, output, tap=None):
+def populate(row, state, recorder, corpus, output, tap=None, scenario=None):
     source = Path(row["bundle"])
-    if tap is None and any((source / name).is_file() for name in ("page.mock.loom", "page.mock.json")):
+    if tap is None and ((source / "page.mock.loom").is_file() or
+                        scenario is None and (source / "page.mock.json").is_file()):
         return False
     bundle = output / "bundles" / source.name
     shutil.copytree(source, bundle)
@@ -118,9 +119,18 @@ def populate(row, state, recorder, corpus, output, tap=None):
     plan = json.loads(script.read_text())
     if tap is None:
         mock = bundle / "page.mock.json"
-        mock.write_text(json.dumps({"scenarios": {"pixelContent": {"state": state}}}))
-        steps = [{"op": "frame"}, {"op": "idle"}]
-        plan["scripts"].append({"name": "pixelContent", "scenario": "pixelContent", "steps": steps})
+        data = json.loads(mock.read_text(encoding="utf-8")) if mock.exists() else {}
+        name = "pixelContent" if scenario is None else "pixelSample"
+        if name in data.setdefault("scenarios", {}) or any(s.get("name") == name for s in plan["scripts"]):
+            raise ValueError(f"scenario {name} already exists")
+        sample = {"state": state} if scenario is None else scenario
+        data["scenarios"][name] = sample
+        mock.write_text(json.dumps(data))
+        steps = [dict(op="mock", index=i) for i in range(len(sample.get("actions", [])))]
+        if sample.get("update"):
+            steps.append({"op": "update"})
+        steps += [{"op": "frame"}, {"op": "idle"}]
+        plan["scripts"].append({"name": name, "scenario": name, "steps": steps})
     else:
         for entry in plan["scripts"]:
             steps = entry["steps"]
@@ -146,7 +156,9 @@ def main():
     parser = argparse.ArgumentParser()
     for name in ("manifest", "previous", "recorder", "output"):
         parser.add_argument(name, type=Path)
-    parser.add_argument("--reveal-taps", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reveal-taps", action="store_true")
+    mode.add_argument("--scenarios", type=Path, help="additional mock scenarios by relative page path")
     args = parser.parse_args()
     corpus = args.manifest.resolve().parent
     with args.manifest.open() as source:
@@ -158,12 +170,18 @@ def main():
     else:
         rows = select_pages(manifest, args.previous, ["uniform frames"], corpus)
     args.output.mkdir()
+    samples = json.loads(args.scenarios.read_text(encoding="utf-8")) if args.scenarios else {}
     added = {}
     for row in rows:
         if args.reveal_taps:
             tap = reveal_tap(row, previous.get(page_name(row["page"]), {}), corpus)
             if tap is not None and populate(row, None, args.recorder, corpus, args.output, tap):
                 added[Path(row["bundle"]).name] = {"tap": tap}
+            continue
+        if args.scenarios:
+            sample = samples.get(page_name(row["page"]))
+            if sample is not None and populate(row, None, args.recorder, corpus, args.output, scenario=sample):
+                added[Path(row["bundle"]).name] = sample
             continue
         page = Path(row["page"])
         if page.suffix != ".loom":

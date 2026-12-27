@@ -8,9 +8,9 @@ use loom_render::{drawing::Fade, runtime::Display};
 
 const BLUR: u32 = 0;
 const PLATE: [f64; 4] = [0.2, 0.4, 0.6, 1.];
+const SHELL: Shell = Shell { frame: Frame { x: 8., y: 8., width: 40., height: 30. }, radii: [0.; 4], smooth: false };
 
 fn shown(cover: Cover, t: Affine) -> Vec<u32> {
-    let frame = Frame { x: 8., y: 8., width: 40., height: 30. };
     let filter = BackdropFilter {
         blur: 6.,
         saturation: 1.,
@@ -21,14 +21,17 @@ fn shown(cover: Cover, t: Affine) -> Vec<u32> {
         cover,
         corner: 0.,
     };
-    let shell = Shell { frame, radii: [0.; 4], smooth: false };
     let mut scene = Scene::default();
-    scene.commands.push(drawing::Command { element: 0, instance: 0, step: Step::Backdrop { shell, filter } });
+    scene.commands.push(drawing::Command { element: 0, instance: 0, step: Step::Backdrop { shell: SHELL, filter } });
+    drawn(&scene, t)
+}
+
+fn drawn(scene: &Scene, t: Affine) -> Vec<u32> {
     let display = Display::default();
     let input = RuntimeFrame { display: &display, resources: &() };
     host::begin(super::super::rect(0., 0., 64., 64.), 1.);
     let mut batch = Batch::new(DisplayList::default(), true);
-    page(&mut batch, input, &scene, t, 1.).unwrap();
+    page(&mut batch, input, scene, t, 1.).unwrap();
     let color = |fill: &host::Fill| {
         let host::Fill::Solid(ink) = fill else { panic!("expected one color") };
         u32::from(gpui::Rgba::from(*ink))
@@ -65,4 +68,38 @@ fn a_backdrop_is_a_plate_where_it_cannot_blur() {
     assert_eq!(found[1], [blur.clone(), vec![thin], vec![thin]]);
     assert_eq!(found[2], [vec![thin], vec![thin], vec![thin]]);
     assert_eq!(found[3], [blur, vec![], vec![]]);
+}
+
+#[test]
+fn glass_is_a_plate_when_transparency_is_reduced() {
+    let _guard = exclusive();
+    let effects = loom_glass_supported();
+    set_window_effects(true);
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    let mut scene = Scene::default();
+    scene.commands.push(drawing::Command { element: 0, instance: 0, step: Step::Fill { shell: SHELL, color: PLATE } });
+    let style = GlassStyle {
+        lens: false,
+        baked: false,
+        dark: false,
+        follows_system: true,
+        radius: None,
+        tint: None,
+        strength: 0.3,
+        border: false,
+        shadow: false,
+        force_blur: true,
+        custom_tint: false,
+        clip: false,
+        clear: false,
+    };
+    scene.glass.push((TableRange { start: 0, count: 1 }, style));
+    let found = [false, true].map(|reduced| {
+        scene.set_reduced_transparency(reduced);
+        drawn(&scene, Affine::IDENTITY)
+    });
+    host::swap(&mut local);
+    set_window_effects(effects);
+    assert_eq!(found, [vec![BLUR], vec![packed(PLATE, 1.)]]);
 }

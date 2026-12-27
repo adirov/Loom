@@ -343,6 +343,7 @@ pub(super) use moving_sides::Sides;
 pub(crate) struct Motion {
     keyed_path: Option<Arc<str>>,
     mask_progress: Option<f64>,
+    shade_progress: Option<f64>,
     moves_mask: bool,
     keyed_matrix: Option<Box<Matrix>>,
     letters: Option<Box<ShownLetters>>,
@@ -523,6 +524,7 @@ impl Motion {
         Self {
             keyed_path: None,
             mask_progress: None,
+            shade_progress: None,
             moves_mask: false,
             followed: None,
             keyed_matrix: None,
@@ -832,6 +834,11 @@ impl Movers {
                 *stroke = width.max(0.);
             }
         }
+    }
+
+    pub fn keyed_stops(&self, e: u32, shades: &super::effects::Shades, theme: &Theme, into: &mut Vec<(f64, Rgba)>) -> Option<()> {
+        let motion = self.motions.get(&e).filter(|m| m.paint == self.paint)?;
+        motion.playing.as_ref()?.stops(motion.shade_progress?, shades, theme, into)
     }
 
     pub fn keyed_matrix(&self, e: u32) -> Option<&Matrix> {
@@ -1229,7 +1236,7 @@ impl PageLayout {
         let known = self.movers.motions.contains_key(&e);
         let left = if known { None } else { self.movers.updates.left.get(&e).copied() };
         let is_new = !known && left.is_none();
-        let limits = self.limits;
+        let (limits, native) = (self.limits, self.native_loops);
         let blur_limit = limits.blur;
         let fx_opt = self.effects.get(&e).map(Arc::as_ref);
         let effects = fx_opt.unwrap_or(Effects::empty());
@@ -1342,6 +1349,7 @@ impl PageLayout {
         }
         motion.keyed_path = None;
         motion.mask_progress = None;
+        motion.shade_progress = None;
         motion.keyed_matrix = None;
         if stage.reduces_motion {
             (motion.playing, motion.settling, motion.settled, motion.letters) = (None, None, false, None);
@@ -1416,13 +1424,15 @@ impl PageLayout {
             {
                 motion.mask_progress = progress;
             }
+            motion.shade_progress = progress.filter(|_| !native && effects.gradient.is_some() && playing.source.shades());
             motion.keyed_matrix = progress.and_then(|u| playing.matrix(u)).map(|keyed| {
                 Box::new(effects.matrix().map_or(keyed, |own| keyed.concat(**own)))
             });
             let has_shadow = shown.shadow.is_some();
             if let Some(progress) = progress
                 && (play(playing, &traits, &mut shown, theme, blur_limit, progress)
-                    || motion.keyed_path.is_some() || motion.mask_progress.is_some())
+                    || motion.keyed_path.is_some() || motion.mask_progress.is_some()
+                    || motion.shade_progress.is_some())
             {
                 is_scrubbed = motions.scrub.is_some();
                 if playing.is_still() {

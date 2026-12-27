@@ -18,7 +18,7 @@ pub(super) struct Confetti {
     particles: Particles,
     pending: Vec<Emission>,
     limit: usize,
-    seed: u64,
+    pub(super) seed: u64,
 }
 
 impl Confetti {

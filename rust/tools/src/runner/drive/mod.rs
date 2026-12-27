@@ -1,7 +1,7 @@
 mod command;
 mod report;
 pub(super) mod validation;
-use super::{Environment, Screen, document, prepare, values::export};
+use super::{Environment, Screen, compiled, prepare, values::export};
 use crate::{
     Record, Value, files, json,
     protocol::{Fields, encode, object},
@@ -51,10 +51,10 @@ fn with_prepared<T>(
 ) -> Result<T, String> {
     let source =
         String::from_utf8(files::bytes(file, 1 << 20, false)?).map_err(|_| "invalid UTF-8")?;
-    let (doc, libraries) = document(file, &source, env)?;
+    let (compiled, libraries) = compiled(file, &source, env, false)?;
     let root = files::module_root(file);
     let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
-    let mut prepared = prepare(doc, &libraries, env, Default::default())?;
+    let mut prepared = prepare(compiled.document, &libraries, env, Default::default())?;
     prepared.sites = crate::check::locations(
         file,
         source.trim_start_matches('\u{feff}'),

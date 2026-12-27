@@ -482,7 +482,7 @@ impl Codegen<'_> {
                 && let Some(decl) = decl
             {
                 if args.len() != 1 {
-                    return Err(error(format!("{enumeration}.from takes one string argument"), Some(l)));
+                    return Err(error(format!("{}.from takes one string argument", crate::syntax::display_name(&enumeration)), Some(l)));
                 }
                 let allowed = Value::list(decl.bare_cases().map(|c| Value::string(c)).collect());
                 let helper = vec![
@@ -806,6 +806,7 @@ impl Codegen<'_> {
         }
         inner.set_local_count(base + op.frame() as i32);
         let reference = self.expr_ref(&body, &inner)?;
+        self.note_lambda(reference, format_args!("{} lambda", op.name()), l, scope.module());
         Ok(Instr::Each(op, reference, base as u8))
     }
 
@@ -824,8 +825,9 @@ impl Codegen<'_> {
             return Err(usage());
         }
         let subject_type = self.type_of(&args[0], scope, 0).unwrapped().clone();
-        if subject_type != LoomType::Unknown && subject_type != LoomType::Named(name.clone()) {
-            return Err(error(format!("pattern expects {name}, got {subject_type}"), Some(loc)));
+        let pattern = LoomType::Named(name.clone());
+        if subject_type != LoomType::Unknown && self.canonical(&subject_type) != self.canonical(&pattern) {
+            return Err(error(format!("pattern expects {pattern}, got {}", subject_type.beside(&pattern)), Some(loc)));
         }
         if scope.local_count() + EachOp::Map.frame() as i32 > MAX_LOCALS {
             return Err(error("too many locals in match", Some(loc)));
@@ -860,7 +862,9 @@ impl Codegen<'_> {
         self.emit(&args[3], &frame, &mut branch)?;
         branch[jump] = Instr::Jump(branch.len() as i32);
         self.exprs.push(Expr::new(branch));
-        code.push(Instr::Each(EachOp::Map, self.exprs.len() as i32 - 1, local as u8));
+        let reference = self.exprs.len() as i32 - 1;
+        self.note_lambda(reference, format_args!("match"), loc, scope.module());
+        code.push(Instr::Each(EachOp::Map, reference, local as u8));
         code.push(Instr::Push(Value::Int(0)));
         code.push(Instr::Index);
         Ok(())
@@ -913,8 +917,9 @@ impl Codegen<'_> {
                             .filter(|c| !decl.payloads.contains_key(*c))
                             .map(|c| Value::string(c))
                             .collect();
+                        let linked = self.modules.as_ref().map_or_else(|| name.clone(), |m| m.type_symbol(name, 0));
                         let fields = vec![
-                            ("name".to_owned(), Value::string(name)),
+                            ("name".to_owned(), Value::string(&linked)),
                             ("bare".to_owned(), Value::list(bare)),
                             ("payloads".to_owned(), record(payloads)),
                         ];
@@ -1076,6 +1081,7 @@ impl Codegen<'_> {
                 self.emit_pure_bindings(lets, body, None, &BTreeSet::new(), &body_scope, loc, &mut frame)?;
                 self.intern(frame)
             };
+            self.note_lambda(reference, format_args!("closure call"), loc, caller.module());
             code.push(Instr::Each(EachOp::Map, reference, caller.local_count() as u8));
             code.push(Instr::Push(Value::Int(0)));
             code.push(Instr::Index);

@@ -317,3 +317,107 @@ impl Seed {
         ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 52) as f64 - 1.0
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FireTimerSpark {
+    pub position: Point,
+    pub velocity: Point,
+    pub birth: f64,
+    pub lifetime: f64,
+}
+
+impl FireTimerSpark {
+    pub fn opacity(self, time: f64) -> f64 {
+        let remaining = max(0.0, 1.0 - (time - self.birth) / self.lifetime);
+        remaining * remaining
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FireTimerSparksSimulation {
+    pub particles: Vec<FireTimerSpark>,
+    previous_time: Option<f64>,
+    birth_remainder: f64,
+}
+
+impl FireTimerSparksSimulation {
+    pub fn advance(
+        &mut self,
+        time: f64,
+        head: Point,
+        angle: f64,
+        mut random: impl FnMut(u32) -> u32,
+        mut speed_random: impl FnMut() -> u32,
+    ) {
+        let elapsed = self.previous_time.map_or(1.0 / 60.0, |previous| time - previous);
+        let step = min(1.0 / 20.0, max(0.0, elapsed));
+        self.previous_time = Some(time);
+        self.particles.retain(|particle| time - particle.birth <= particle.lifetime);
+        for particle in &mut self.particles {
+            particle.position.x += particle.velocity.x * step;
+            particle.position.y += particle.velocity.y * step;
+        }
+        self.birth_remainder += step * 60.0;
+        let births = self.birth_remainder as usize;
+        self.birth_remainder -= births as f64;
+        for _ in 0..births {
+            let offset = (f64::from(random(140)) - 40.0) * PI / 180.0;
+            let direction = angle - FRAC_PI_2 + offset;
+            let speed = (20.0 + f64::from(speed_random()) / f64::from(u32::MAX) * 4.0) * 0.3;
+            let lifetime = 0.4 + f64::from(random(100)) * 0.01;
+            let velocity = Point { x: direction.cos() * speed, y: direction.sin() * speed };
+            self.particles.push(FireTimerSpark { position: head, velocity, birth: time, lifetime });
+        }
+    }
+
+    pub fn advance_unit(&mut self, time: f64, head: Point, angle: f64, mut unit: impl FnMut() -> f64) {
+        let elapsed = self.previous_time.map_or(1.0 / 60.0, |previous| time - previous);
+        let step = min(1.0 / 20.0, max(0.0, elapsed));
+        self.previous_time = Some(time);
+        self.particles.retain(|particle| time - particle.birth <= particle.lifetime);
+        for particle in &mut self.particles {
+            particle.position.x += particle.velocity.x * step;
+            particle.position.y += particle.velocity.y * step;
+        }
+        self.birth_remainder += step * 60.0;
+        let births = self.birth_remainder as usize;
+        self.birth_remainder -= births as f64;
+        for _ in 0..births {
+            let offset = (f64::from((unit() * 140.0) as u32) - 40.0) * PI / 180.0;
+            let direction = angle - FRAC_PI_2 + offset;
+            let speed = (20.0 + f64::from((unit() * 4_294_967_296.0) as u32) / f64::from(u32::MAX) * 4.0) * 0.3;
+            let lifetime = 0.4 + f64::from((unit() * 100.0) as u32) * 0.01;
+            let velocity = Point { x: direction.cos() * speed, y: direction.sin() * speed };
+            self.particles.push(FireTimerSpark { position: head, velocity, birth: time, lifetime });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparks_simulation_advances_moves_fades_and_expires_like_swift() {
+        let mut sim = FireTimerSparksSimulation::default();
+        let head = Point { x: 10.0, y: 20.0 };
+        sim.advance(1.0, head, 0.5, |bound| bound / 2, || u32::MAX / 2);
+        assert_eq!(sim.particles.len(), 1);
+        let first = sim.particles[0];
+        assert_eq!(first.position, head);
+        assert_eq!(first.birth, 1.0);
+        assert!((first.lifetime - 0.9).abs() < 1e-12);
+        assert!((first.opacity(1.0) - 1.0).abs() < 1e-12);
+
+        sim.advance(1.05, head, 0.5, |bound| bound / 4, || 0);
+        assert_eq!(sim.particles.len(), 4);
+        assert!((sim.particles[0].position.x - (head.x + first.velocity.x * 0.05)).abs() < 1e-12);
+        assert!((sim.particles[0].position.y - (head.y + first.velocity.y * 0.05)).abs() < 1e-12);
+        let expected_opacity = (1.0 - 0.05 / first.lifetime).powi(2);
+        assert!((sim.particles[0].opacity(1.05) - expected_opacity).abs() < 1e-12);
+
+        sim.advance(2.5, head, 0.5, |_| 0, || 0);
+        assert!(sim.particles.iter().all(|particle| particle.birth == 2.5));
+        assert_eq!(sim.particles.len(), 3);
+    }
+}

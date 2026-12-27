@@ -207,6 +207,10 @@ impl Display {
         self.drawing.as_deref_mut()
     }
 
+    pub fn set_timer_wall(&mut self, wall: Option<f64>) {
+        self.drawing.get_or_insert_default().set_timer_wall(wall);
+    }
+
     pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, f64)>) -> bool {
         let changed = self.thumbs != thumbs;
         self.thumbs = thumbs;
@@ -548,7 +552,7 @@ impl PageLayout {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
-                    || (node.kind == Kind::Text && self.layout.tree.style(layer.element).has(flag::FRACTIONAL))
+                    || (node.kind == Kind::Text && (self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.
                         || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
@@ -558,6 +562,7 @@ impl PageLayout {
             }
         }
         let scene = drawing.get_or_insert_with(Default::default);
+        scene.set_reduced_transparency(self.reduces_transparency);
         let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, !into.skip_exits);
         into.drawing = drawing;
         changed || flat

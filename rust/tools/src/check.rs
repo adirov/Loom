@@ -508,13 +508,7 @@ impl Environment {
         report.nodes += compiled.document.nodes.len();
         let cost = Cost::estimate(&compiled.document, |i| {
             let site = compiled.symbols.as_ref()?.node_sites.get(&(i as i32))?;
-            let path = site.file.as_deref().map(Path::new).unwrap_or(file);
-            let relative = file.parent().and_then(|dir| path.strip_prefix(dir).ok());
-            Some(crate::cost::Site {
-                file: relative.unwrap_or(path).to_string_lossy().into_owned(),
-                line: site.line,
-                column: site.column,
-            })
+            Some(crate::cost::Site::new(site, file))
         });
         let presentation = compiled
             .document

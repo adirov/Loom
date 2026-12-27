@@ -233,7 +233,7 @@ pub struct Landing {
     pub viewport: Rect,
     pub area: f64,
 }
-pub(crate) fn intersection(a: Rect, b: Rect) -> Option<Rect> {
+pub fn intersection(a: Rect, b: Rect) -> Option<Rect> {
     if a.is_null() || b.is_null() {
         return None;
     }

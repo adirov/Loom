@@ -12,6 +12,7 @@ import struct
 
 MAX_PACKET = 64 << 20
 IMAGE = re.compile(rb"^\d+\t([^\t]+)\tdisplay\.\d+\t\[(?:saW1hZ2U=|image),\[((?:d[0-9a-f]{16},){3}d[0-9a-f]{16})\]", re.M)
+MEDIA = re.compile(rb"^\d+\t([^\t]+)\tdisplay\.\d+\t\[(?:sbWVkaWE=|media),\[((?:d[0-9a-f]{16},){3}d[0-9a-f]{16})\]", re.M)
 NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.(image|text|checkmark)\ts([A-Za-z0-9+/=]+)$", re.M)
 
 
@@ -28,7 +29,7 @@ def packet(stream):
     return data
 
 
-def frame_requests(frame):
+def frame_requests(frame, pattern=IMAGE):
     names = {}
     marks = {}
     for path, field, value in NAME.findall(frame):
@@ -36,7 +37,7 @@ def frame_requests(frame):
             marks[path] = value
         elif field == b"image" or path not in names:
             names[path] = value
-    for match in IMAGE.finditer(frame):
+    for match in pattern.finditer(frame):
         requested = [value for value in (names.get(match[1]), marks.get(match[1])) if value]
         if not requested:
             continue
@@ -63,13 +64,13 @@ def inline_names(frame):
             yield name
 
 
-def requests(projection, steps, inline=None):
+def requests(projection, steps, inline=None, pattern=IMAGE):
     entries = set()
     with gzip.open(projection, "rb") as stream:
         for _ in range(steps):
             packet(stream)
             frame = packet(stream)
-            entries.update(frame_requests(frame))
+            entries.update(frame_requests(frame, pattern))
             if inline is not None:
                 inline.update(inline_names(frame))
         if stream.read(1):

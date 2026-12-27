@@ -7,29 +7,21 @@ public struct LoomTextFindProjection {
     public var image: ((String) -> LoomPixelImage?)?
 
     public init(localize: ((String, [Value]) -> String?)? = nil, evaluate: ((String, [Value]) -> Value?)? = nil, image: ((String) -> LoomPixelImage?)? = nil) {
-        self.localize = localize
-        self.evaluate = evaluate
-        self.image = image
+        (self.localize, self.evaluate, self.image) = (localize, evaluate, image)
     }
 }
 
 struct LoomTextFindWord {
-    let key: String
-    let args: [Value]
-    let text: String
+    let key: String, args: [Value], text: String
 }
 
 final class LoomFindProjectionEnvironment: LoomEnvironment {
-    let functions: [String]
-    let projection: LoomTextFindProjection
-    let loomLocale: Locale
-    let loomTimeZone: TimeZone
+    let functions: [String], projection: LoomTextFindProjection, loomLocale: Locale, loomTimeZone: TimeZone
     var unsupported = false
     private(set) var words: [LoomTextFindWord] = []
 
     init(functions: [String], projection: LoomTextFindProjection, live: LoomEnvironment?) {
-        self.functions = functions
-        self.projection = projection
+        (self.functions, self.projection) = (functions, projection)
         loomLocale = live?.loomLocale ?? LoomEnvironmentDefaults.locale
         loomTimeZone = live?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
     }

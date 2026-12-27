@@ -46,9 +46,7 @@ public final class LoomScenePlugin: LoomPage3D {
     package let usesPageScene: Bool
     typealias Camera = SceneCamera3D
 
-    public static func applies(to document: Document) -> Bool {
-        document.uses(.scene3d)
-    }
+    public static func applies(to document: Document) -> Bool { document.uses(.scene3d) }
 
     weak var view: LoomView?
     private(set) var legacyScene: SceneRuntime3D?
@@ -112,9 +110,8 @@ public final class LoomScenePlugin: LoomPage3D {
         self.view = view
         self.index = index
         let doc = view.runtime.document
-        usesPageScene = view.presentsPageScenes && !doc.functions.contains("audio.playOn") && !doc.functions.contains("audio.start") && (view.trust == .app || !doc.uses(.panel3d)) &&
-            !doc.handlers.contains { ["key", "keyUp", "animationEvent"].contains($0.name) } &&
-            !doc.functions.contains("g3d.keys") &&
+        usesPageScene = view.presentsPageScenes && (view.trust == .app || !doc.uses(.panel3d)) &&
+            !doc.handlers.contains { $0.name == "animationEvent" } &&
             (view.models != nil || view.trust == .app && Loom3D.modelLoader != nil || !LoomSceneDocument.usesFiles(doc))
         usesPanels = !usesPageScene && index == 0 && doc.uses(.panel3d)
         hostsSeveralScenes = !usesPageScene && index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
@@ -490,6 +487,7 @@ public final class LoomScenePlugin: LoomPage3D {
 
     public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool {
         if usesPageScene && view.presentsPageScenes {
+            if view.runtime.hasHandler("key") { focusOnPress(view) }
             guard view.runtime.hasHandler("tap3d"), event.eventKind == .primaryDown, !event.eventModifiers.contains(.control), view.scenePointer(0, p) != nil else { return false }
             view.beginDragGesture(at: p)
             return true
@@ -583,6 +581,7 @@ public final class LoomScenePlugin: LoomPage3D {
     }
 
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
+        if usesPageScene && view.presentsPageScenes { return view.sceneKey("g3d.keys", event, down: true) }
         noteInteraction()
         guard let c = container, let root = view.runtime.root, SceneRuntime3D.isAttached(c, to: root) else { return false }
         let taken = gameKeys.press(String(event.keyCode), name: LoomScenePlugin.keyName(event), isRepeat: event.isARepeat) {
@@ -593,6 +592,7 @@ public final class LoomScenePlugin: LoomPage3D {
     }
 
     public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
+        if usesPageScene && view.presentsPageScenes { return view.sceneKey("g3d.keys", event, down: false) }
         guard let released = gameKeys.release(String(event.keyCode)) else { return false }
         for event in released.events { _ = view.handle(event.name, event.arguments) }
         schedule()

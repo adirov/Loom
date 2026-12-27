@@ -119,7 +119,7 @@ package struct LoomMenuReveal: Equatable {
     package func plan(anchor: CGPoint, shape: CGRect, duration: Double) -> Plan? {
         guard duration > 0, shape.width > 0, shape.height > 0 else { return nil }
         let corner = loomRustControls ? loom_menu_direction(anchor.x, anchor.y, .init(shape)) : nil
-        let leading = corner.map { $0 & 1 != 0 } ?? (anchor.x <= shape.midX), upper = corner.map { $0 & 2 != 0 } ?? (anchor.y <= shape.midY)
+        let leading: Bool = corner.map { $0 & 1 != 0 } ?? (anchor.x <= shape.midX), upper: Bool = corner.map { $0 & 2 != 0 } ?? (anchor.y <= shape.midY)
         let count = frameCount(duration: duration)
         let frames = (0 ..< count).map { frame(at: $0, count: count, shape: shape, leading: leading, upper: upper) }
         let fades = band > 0 ? (0 ..< count).map { fade(at: $0, upper: upper) } : []

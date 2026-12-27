@@ -931,7 +931,7 @@ impl Codegen<'_> {
             }
         }
         let split = modifiers.iter().position(|m| m.views.is_some()).unwrap_or(modifiers.len());
-        self.lint_frame_padding(&modifiers[..split]);
+        self.lint_frame_padding(&modifiers[..split], scope);
         let titled = kind == NodeKind::Button && plain.iter().any(|a| a.label.is_none());
         if titled {
             for m in titled_button_style(&modifiers[..split], loc) {
@@ -1214,7 +1214,7 @@ impl Codegen<'_> {
             let target_locals = self.modifier_target_locals(out[0], scope.local_count());
             let target = self.modifier_target(out[0]);
             let mut node = self.nodes[target as usize].clone();
-            self.lint_frame_padding(&modifiers[..split]);
+            self.lint_frame_padding(&modifiers[..split], scope);
             let mut added: Vec<(String, Vec<Prop>)> = Vec::new();
             let scoped = |count| {
                 if count <= scope.local_count() { return scope.clone() }

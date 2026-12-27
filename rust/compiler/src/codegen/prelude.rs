@@ -179,7 +179,6 @@ impl Section {
             .as_ref()
             .map_err(|e| {
                 let mut e = e.clone();
-                e.file = Some(self.name.clone());
                 e.in_prelude = true;
                 e
             })

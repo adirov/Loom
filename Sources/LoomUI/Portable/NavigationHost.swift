@@ -42,9 +42,7 @@ open class LoomNavigationHost: LoomScreenHost {
         }
     }
 
-    open override var agentScreen: LoomScreenReport {
-        controller === self ? super.agentScreen : controller.agentScreen
-    }
+    open override var agentScreen: LoomScreenReport { controller === self ? super.agentScreen : controller.agentScreen }
 
     open override var backdorColor: LoomColor { .clear }
     public typealias HeaderSlot = NavigationHeaderSlot
@@ -567,8 +565,7 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     private struct SwipeStage: NavigationSwipeStage {
-        let host: LoomNavigationHost
-        let window: LoomPlatformWindow
+        let host: LoomNavigationHost, window: LoomPlatformWindow
 
         var pageIsMoving: Bool { host.containerOf(host.controller).view.isInMotion }
         var isCovered: Bool { host.navigationIsCovered(in: window) }

@@ -2,6 +2,7 @@
 
 use crate::{LoomBridgeAnswer, bytes, find, keep};
 use loom_shader_program::{Input, Kind, Machine, Program, Sampler, Value};
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 type Shader = Arc<Prepared>;
@@ -275,6 +276,24 @@ fn set<const N: usize>(m: &mut Machine<N>, mut changes: u64, values: &[f32]) -> 
     true
 }
 
+fn recent_worker(id: u64) -> Option<Arc<Worker>> {
+    thread_local! {
+        static RECENT: RefCell<[(u64, Weak<Worker>); 8]> = const { RefCell::new([const { (0, Weak::new()) }; 8]) };
+    }
+    let slot = id as usize % 8;
+    let known = RECENT.try_with(|recent| {
+        let recent = recent.borrow();
+        let (known, worker) = &recent[slot];
+        (*known == id).then(|| worker.upgrade()).flatten()
+    });
+    if let Ok(Some(worker)) = known {
+        return Some(worker);
+    }
+    let worker = find::<Worker>(id)?;
+    let _ = RECENT.try_with(|recent| recent.borrow_mut()[slot] = (id, Arc::downgrade(&worker)));
+    Some(worker)
+}
+
 pub(crate) fn run(
     id: u64,
     changes: u64,
@@ -283,7 +302,7 @@ pub(crate) fn run(
     out: &mut [f32],
     sample: &mut Sampler<'_>,
 ) -> bool {
-    let Some(worker) = find::<Worker>(id) else {
+    let Some(worker) = recent_worker(id) else {
         return false;
     };
     let Ok(mut m) = worker.cpu.try_lock() else {
@@ -741,5 +760,66 @@ mod tests {
         assert!(weak.upgrade().is_some());
         assert!(free(worker.id));
         assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn each_thread_finds_its_machines_until_they_are_freed() {
+        let shader = Prepared {
+            program: material(),
+            work: OnceLock::new(),
+            machine: OnceLock::new(),
+        };
+        let shader = keep(|_| 0, || Some(Arc::new(shader)));
+        let workers: [u64; 40] = std::array::from_fn(|_| machine(shader.id).id);
+        let slots = vec![[0.5f32; 4]; 8 + Input::ALL.len() * 4 + 5];
+        let call = |id, y: f32, changes| {
+            let mut slots = slots.clone();
+            slots[8 + 4 * Input::SurfaceScreen as usize + 1] = [y; 4];
+            let mut out = [0.; 16];
+            run(
+                id,
+                changes,
+                slots.as_flattened(),
+                15,
+                &mut out,
+                &mut |_, _, _| [0.; 4],
+            )
+            .then(|| out.map(f32::to_bits))
+        };
+        let all = (1 << (8 + Input::ALL.len())) - 1;
+        let pass = |changes| {
+            std::thread::scope(|scope| {
+                let threads: Vec<_> = workers
+                    .chunks(10)
+                    .enumerate()
+                    .map(|(t, ids)| {
+                        scope.spawn(move || {
+                            ids.iter()
+                                .enumerate()
+                                .map(|(i, &id)| call(id, (t * 10 + i) as f32 / 64., changes))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                threads
+                    .into_iter()
+                    .flat_map(|t| t.join().unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let first = pass(all);
+        assert!(first.iter().all(Option::is_some));
+        assert!((1..first.len()).all(|i| first[i] != first[i - 1]));
+        assert_eq!(pass(0), first);
+        for (i, &id) in workers.iter().enumerate() {
+            assert_eq!(call(id, 0., 0), first[i]);
+            assert_eq!(call(id, 0., 0), first[i]);
+            let held = recent_worker(id).unwrap();
+            assert!(free(id));
+            assert_eq!(Arc::strong_count(&held), 1);
+            drop(held);
+            assert_eq!(call(id, 0., all), None);
+        }
+        assert!(free(shader.id));
     }
 }

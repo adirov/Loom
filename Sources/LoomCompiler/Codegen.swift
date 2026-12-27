@@ -156,6 +156,9 @@ public enum LoomCompiler {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
+        #if DEBUG
+        if LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", sourceID.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "anonymous", #function, "compiler.source") }
+        #endif
         var lexer = Lexer(source)
         let tokens = try lexer.documentTokens()
         var parser = Parser(tokens, recordsViewSpans: includesSourceMap)

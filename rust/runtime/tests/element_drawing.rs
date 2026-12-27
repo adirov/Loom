@@ -534,3 +534,23 @@ fn a_reveal_carries_an_exit_through_a_plain_stack_but_not_its_own_layer() {
         assert_eq!(sample.pose.offset.x, shift);
     }
 }
+
+#[test]
+fn a_leaving_element_fades_in_the_time_of_its_update_and_else_in_that_of_the_structure() {
+    let bytes = bytes("4c4f4f4d060007000573686f776e072366663838303004736c6f7705717569636b05706c61696e137374727563747572616c416e696d6174696f6e010106000101020002010100010001030106a00601000001010664010000010100000104110003110005020a0003280b0003140013000001000f0001260100010102000001020303030000040001050002000800049a9999999999c93f00");
+    let size = Size { width: 40., height: 40. };
+    for (handler, duration) in [("slow", 0.8), ("quick", 0.1), ("plain", 0.2)] {
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let mut scene = Scene::default();
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Handler(handler, &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        let opacities = [0., 0.5, 0.99, 1.01].map(|part| {
+            page.scene_at(Stage::at(1. + part * duration), size, Grid::default(), &mut scene);
+            scene.exits.samples.first().map(|exit| (exit.pose.opacity * 100.).round())
+        });
+        assert_eq!(opacities, [Some(100.), Some(50.), Some(1.), None], "{handler}");
+    }
+}

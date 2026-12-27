@@ -156,8 +156,8 @@ private struct Reader: LoomAccessibilityReader {
     func isReadable(_ e: Element) -> Bool { e.kind.isFieldInput }
     func offersTextActions(_ e: Element) -> Bool { false }
     func styledText(_ e: Element) -> LoomAccessibilityText? {
-        guard !e.style.spans.isNull else { return nil }
-        let text = LoomSpans.parse(e.style.spans)
+        guard e.kind == .text, !e.style.markdown.isEmpty || !e.style.spans.isNull else { return nil }
+        let text = e.textRuns.rich
         return (text.string as NSString, text.links)
     }
     func secretText(_ e: Element) -> String? { nil }
@@ -231,7 +231,7 @@ struct Snapshot {
             let next = e.style.clip || e.kind.isScroll ? overlap(clip, r) : clip
             if let next, !next.isEmpty { for c in paintChildren(e, lifted: lifted) { display(c, next) } }
         }
-        display(runtime.root, CGRect(origin: .zero, size: screen.test.size(for: runtime.document)))
+        display(runtime.root, (runtime.delegate as? LoomView)?.bounds ?? CGRect(origin: .zero, size: screen.test.size(for: runtime.document)))
         let reader = Reader(hasAdjustables: runtime.hasAdjustables)
         func access(_ e: Element, parent: String) {
             guard !e.style.hidden, !e.isInactiveAlternative, !LoomAccessibilityRole.isWithheld(e.style.accessibilityRole, readsSensitive: false) else { return }

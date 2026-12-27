@@ -19,7 +19,7 @@ fn moved(a: &Style, b: &Style) -> Point {
 
 impl Style {
     fn is_group(&self) -> bool {
-        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 25..=27 | 33 | 42)
+        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 23 | 25..=27 | 33 | 42)
     }
 
     pub(super) fn slides_inside(&self) -> bool {
@@ -70,7 +70,7 @@ pub(super) fn follow(old: &Tree, next: &mut Tree, index: &mut Map<u64, usize>) {
         let own = moved(&before.style, &node.style);
         let slides = node.style.slides_inside() && before.style.slides_inside();
         let mut inner = before.style.inner;
-        if slides || matches!(node.style.kind, 3 | 4 | 14 | 18 | 19 | 21) {
+        if slides || matches!(node.style.kind, 3 | 4 | 14 | 18 | 19 | 21 | 23) {
             deltas.clear();
             let mut total = 0;
             for child in &node.children {

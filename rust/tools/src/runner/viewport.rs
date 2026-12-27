@@ -113,9 +113,14 @@ impl Viewport {
             .is_some_and(|e| self.page.scroll_by(e, distance))
     }
     pub fn furthest(&self, i: usize) -> f64 {
-        self.page
-            .element(i)
-            .map_or(0., |e| self.page.layout.tree.max_offset(e))
+        let tree = &self.page.layout.tree;
+        self.page.element(i).map_or(0., |e| {
+            if tree.n(e).kind == Kind::HScroll {
+                (tree.content(e).width - tree.n(e).frame.width).max(0.)
+            } else {
+                tree.max_offset(e)
+            }
+        })
     }
     pub fn position(&self, i: usize) -> f64 {
         let Some(e) = self.page.element(i) else {

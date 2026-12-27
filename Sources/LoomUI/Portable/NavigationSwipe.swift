@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomCore
 import Foundation
 import LoomNavigation
 
@@ -18,8 +20,13 @@ protocol NavigationSwipeStage {
 
 extension LoomSwipeTracker {
     mutating func navigate(_ stage: NavigationSwipeStage, animated: Bool) -> Bool {
-        guard direction == .back else { return false }
-        if phase == .began, stage.pageIsMoving || stage.isCovered || stage.pointerIsClaimed { return false }
+        if loomRustControls {
+            let start = direction == .back && phase == .began, moving = start && stage.pageIsMoving, covered = start && !moving && stage.isCovered
+            guard loom_nav_swipe(direction == .back, phase.rawValue, moving, covered, start && !moving && !covered && stage.pointerIsClaimed) != 0 else { return false }
+        } else {
+            guard direction == .back else { return false }
+            if phase == .began, stage.pageIsMoving || stage.isCovered || stage.pointerIsClaimed { return false }
+        }
         stage.announce(self)
         switch phase {
         case .began:

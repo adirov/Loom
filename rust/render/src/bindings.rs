@@ -188,10 +188,10 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.spoilers(layer)
     }
-    fn text_quote(&self, layer: &DisplayLayer) -> Result<Option<crate::page_text::QuoteBox>, Error> {
-        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+    fn text_quotes(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::QuoteBox], Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
-        rows.quote(layer)
+        rows.quotes(layer)
     }
     fn search_shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(0.) };

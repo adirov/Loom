@@ -141,7 +141,7 @@ impl GameQueries {
         let values = call.values();
         if matches!(
             name,
-            "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+            "p2d.time" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
         ) {
             if let Some(sims) = self.simulations.upgrade()
                 && let Ok(mut sims) = sims.lock()

@@ -497,6 +497,47 @@ mod tests {
     }
 
     #[test]
+    fn a_palette_refresh_leaves_unseen_rows_on_the_host() {
+        use crate::binary::StateSlot;
+        use crate::document::Document;
+        use crate::environment::Environment;
+        use crate::model::{Node, NodeId, NodeTable, StringId, Trust};
+        use crate::session::{Session, StreamedSlots};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let doc = Document {
+            title: StringId(0),
+            slots: (0..4).map(|i| StateSlot { name: StringId(i), initial: Value::Null }).collect(),
+            functions: vec![],
+            constants: Constants::from_strings(vec!["id", "day", "other", "rows"]),
+            program: Default::default(),
+            tree: NodeTable {
+                nodes: vec![Node {
+                    kind: 1, locals: 0, properties: TableRange::default(), children: TableRange::default(),
+                }],
+                children: vec![],
+                properties: vec![],
+            },
+            root: NodeId(0),
+            handlers: vec![],
+            sources: vec![],
+            meta: None,
+        };
+        let streamed = StreamedSlots {
+            slots: &[(SlotId(3), 256)],
+            fetch: &mut |_, _, _, _| panic!(),
+        };
+        let env = Environment::default().with_snapshot(source(calls.clone(), 0));
+        let mut session = Session::open_with_environment_and_chunks(
+            doc, Trust::App, &[], Some(streamed), &[], env,
+        ).unwrap();
+        let palette = Environment::default().with_palette(vec![("text", [1., 0., 0., 1.])]).unwrap();
+        session.refresh_environment(palette).unwrap();
+        assert_eq!(calls.load(Relaxed), 0);
+        assert_eq!(session.values().snapshot_slot(session.state()[3]), Some(SlotId(3)));
+    }
+
+    #[test]
     fn snapshot_rejects_bad_bounds_columns_and_late_blocks() {
         for corrupt in 1..=8 {
             let mut arena = Arena::default();

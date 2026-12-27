@@ -127,6 +127,21 @@ fn number(s: &Session<'_>, props: &[EvaluatedProperty], key: u16) -> Option<f64>
         .filter(|v| !v.is_nan())
 }
 
+fn link_call(s: &Session<'_>, text: u32, link: usize) -> Result<Option<Call>> {
+    let mut around = Some(text);
+    while let Some(id) = around {
+        if action(properties(s, id)?, ON_LINK).is_some() {
+            return Ok(Some(Call::Link { instance: Some(id), link }));
+        }
+        around = s.instances()[id as usize].parent.filter(|parent| *parent < id);
+    }
+    Ok(s.has_handler(LINK_HANDLER).then_some(Call::Link { instance: None, link }))
+}
+
+pub(crate) fn answers_link(session: &Session<'_>, text: u32) -> Result<bool> {
+    Ok(link_call(session, text, 0)?.is_some())
+}
+
 impl Actions {
     fn call(&mut self, instance: u32, property: u16, args: &[Input<'static>]) {
         let from = self.arguments.len();
@@ -250,19 +265,17 @@ impl Actions {
     }
 
     fn open_link(&mut self, s: &Session<'_>, text: u32, link: usize) -> Result<()> {
-        let mut around = Some(text);
-        while let Some(id) = around {
-            if action(properties(s, id)?, ON_LINK).is_some() {
-                self.calls.push(Call::Link { instance: Some(id), link });
-                return Ok(());
-            }
-            around = s.instances()[id as usize].parent.filter(|parent| *parent < id);
+        match link_call(s, text, link)? {
+            Some(call) => self.calls.push(call),
+            None => self.unhandled_link = self.links.get(link).cloned(),
         }
-        if s.has_handler(LINK_HANDLER) {
-            self.calls.push(Call::Link { instance: None, link });
-        } else {
-            self.unhandled_link = self.links.get(link).cloned();
-        }
+        Ok(())
+    }
+
+    pub(crate) fn follow_link(&mut self, session: &mut Session<'_>, instance: u32, target: String) -> Result<()> {
+        self.links = vec![target];
+        let open = Change::OpenLink { instance, link: 0 };
+        self.dispatch(session, &[], &[open], |_, _, _| Tap::default())?;
         Ok(())
     }
 

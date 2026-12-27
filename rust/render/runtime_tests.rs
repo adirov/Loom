@@ -965,6 +965,51 @@ fn fractional_path_keeps_own_offset_after_transform() {
 }
 
 #[test]
+fn icons_of_a_moved_or_scaled_page_lie_where_an_unmoved_page_draws_them() {
+    use super::super::super as host;
+    use loom_render::search_icon::{IconMark, SearchIcon};
+    struct Icons([IconMark; 1]);
+    impl loom_render::runtime::Bindings for Icons {
+        fn text(&self, _: &DisplayLayer, _: Frame, _: Rgba, _: Align) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn text_icons(&self, _: &DisplayLayer) -> Result<&[IconMark], Error> {
+            Ok(&self.0)
+        }
+    }
+    let full = Frame { x: 0., y: 0., width: 400., height: 400. };
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer { instance: 0, element: 0, clip: full, frame: full, opacity: 1., ops: 0 });
+    display.ops.push(Op::Text { frame: full, color: [1.; 4], align: Align::Start });
+    let outlines = |icon, frame, outer| {
+        let resources = Icons([IconMark { icon, frame, color: 0x112233ff }]);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 400., 400.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        let page = RuntimeFrame { display: &display, resources: &resources };
+        runtime_batch::layers(&mut batch, page, TableRange { start: 0, count: 1 }, 1., outer).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let drawn = built.items().iter().filter_map(|item| match &item.shape {
+            Shape::Path(outline, _) => Some((outline.contours.style, outline.contours.steps.clone())),
+            _ => None,
+        });
+        drawn.collect::<Vec<_>>()
+    };
+    for icon in [SearchIcon::Magnifier, SearchIcon::Clear] {
+        for (zoom, step) in [1., 0.5].into_iter().flat_map(|zoom| (0..32).map(move |step| (zoom, f64::from(step)))) {
+            let (x, y, side) = (step * 3.7, step * 0.9, 13.);
+            let outer = Affine { a: zoom, d: zoom, tx: 20.3, ty: 6.7, ..Affine::IDENTITY };
+            let shown = Frame { x: x * zoom + 20.3, y: y * zoom + 6.7, width: side * zoom, height: side * zoom };
+            let moved = outlines(icon, Frame { x, y, width: side, height: side }, Some(outer));
+            assert_eq!(moved.len(), if icon == SearchIcon::Magnifier { 2 } else { 1 });
+            assert!(moved == outlines(icon, shown, None), "{icon:?} {zoom} {step}");
+        }
+    }
+}
+
+#[test]
 fn fractional_and_radial_blended_fills_mix_in_a_layer() {
     use super::super::super as host;
     use loom_render::drawing::{Command as SceneCommand, Effect, GradientShape, Mixing, Scene, SceneGradient, Shell, Step};

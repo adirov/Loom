@@ -127,11 +127,11 @@ struct CachedEntry {
     key: Box<[u8]>,
     origin: [f64; 2],
     _block: ShapedText,
-    _quote_header: Option<ShapedText>,
+    _headers: Vec<ShapedText>,
     lines: CachedLines,
     backgrounds: Box<[TextBackground]>,
     spoilers: Box<[Frame]>,
-    quote: Option<QuoteBox>,
+    quotes: Box<[QuoteBox]>,
     clip: Option<Frame>,
 }
 
@@ -149,7 +149,7 @@ impl CachedEntry {
             for &spoiler in self.spoilers.iter() {
                 output.spoiler(spoiler)?;
             }
-            if let Some(quote) = self.quote {
+            for &quote in self.quotes.iter() {
                 output.quote(quote)?;
             }
             if let Some(clip) = self.clip {
@@ -176,10 +176,11 @@ impl CachedEntry {
                 ..spoiler
             })?;
         }
-        if let Some(mut quote) = self.quote {
-            quote.frame.x += dx;
-            quote.frame.y += dy;
-            output.quote(quote)?;
+        for &quote in self.quotes.iter() {
+            let mut moved = quote;
+            moved.frame.x += dx;
+            moved.frame.y += dy;
+            output.quote(moved)?;
         }
         if let Some(mut clip) = self.clip {
             clip.x += dx;
@@ -266,19 +267,19 @@ impl PreparedTextCache {
         key: &TextLayerKey<'_>,
         output: &TextOutput<'_>,
         block: ShapedText,
-        quote_header: Option<ShapedText>,
-    ) -> Option<(ShapedText, Option<ShapedText>)> {
+        headers: Vec<ShapedText>,
+    ) -> Option<(ShapedText, Vec<ShapedText>)> {
         let id = key.fast.identity.0;
         if !self.scratch_valid || self.scratch_id != id {
-            return Some((block, quote_header));
+            return Some((block, headers));
         }
         if let Some(existing) = self.entries.get(&id)
             && existing.stamp == self.frame
         {
-            return Some((block, quote_header));
+            return Some((block, headers));
         }
         if self.entries.len() >= MAX_CACHED_ENTRIES && !self.entries.contains_key(&id) {
-            return Some((block, quote_header));
+            return Some((block, headers));
         }
         self.entries.insert(
             id,
@@ -288,11 +289,11 @@ impl PreparedTextCache {
                 key: self.scratch.as_slice().into(),
                 origin: [key.fast.frame.x, key.fast.frame.y],
                 _block: block,
-                _quote_header: quote_header,
+                _headers: headers,
                 lines: CachedLines::from_slice(output.written_lines()),
                 backgrounds: output.written_backgrounds().into(),
                 spoilers: output.written_spoilers().into(),
-                quote: output.current_quote(),
+                quotes: output.written_quotes().into(),
                 clip: output.current_clip(),
             },
         );

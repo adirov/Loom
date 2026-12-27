@@ -149,7 +149,7 @@ impl PageLayout {
         id.and_then(|id| session.values().text(id).ok()).unwrap_or_default()
     }
 
-    fn find(&self, session: &Session<'_>, id: &str) -> Result<Option<u32>> {
+    pub(crate) fn find(&self, session: &Session<'_>, id: &str) -> Result<Option<u32>> {
         for index in 0..session.instances().len() {
             let Some(e) = self.element(index) else { break };
             let transparent = self.layout.tree.n(e).kind.transparent();

@@ -457,6 +457,7 @@ impl Machine<'_, '_> {
         let mut stack_limit = base + 256;
         let mut frame = false;
         let mut returns = 0usize;
+        let mut tails = crate::probe::Tail::default();
         let mut pc = start;
         let mut slice = self.budget.slice();
         let mut left = slice;
@@ -718,6 +719,7 @@ impl Machine<'_, '_> {
                         self.stack.truncate(start);
                         Value::Null
                     } else if tail {
+                        tails.call(f);
                         code = program
                             .expressions
                             .get(f.0 as usize)
@@ -741,7 +743,10 @@ impl Machine<'_, '_> {
                         continue;
                     } else {
                         self.budget.consume(slice - left);
-                        let value = self.apply(f, start, depth + 1)?;
+                        let value = {
+                            let _probe = crate::probe::call(f);
+                            self.apply(f, start, depth + 1)?
+                        };
                         self.stack.truncate(start);
                         self.budget.instruction(1 + self.value_cost(value, true)?)?;
                         slice = self.budget.slice();
@@ -761,6 +766,7 @@ impl Machine<'_, '_> {
                         continue;
                     }
                     self.budget.consume(slice - left);
+                    let probe = crate::probe::call(f);
                     let value = self.each(
                         op,
                         f,
@@ -771,6 +777,7 @@ impl Machine<'_, '_> {
                         offset as usize,
                         depth + 1,
                     )?;
+                    drop(probe);
                     slice = self.budget.slice();
                     left = slice;
                     value

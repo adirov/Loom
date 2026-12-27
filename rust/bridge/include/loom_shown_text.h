@@ -30,4 +30,23 @@ intptr_t loom_selection_word(intptr_t index, intptr_t lower, intptr_t upper, int
 LoomShownRange loom_selection_union(intptr_t a, intptr_t b, intptr_t c, intptr_t d);
 LoomShownRange loom_selection_piece(LoomShownRange previous, intptr_t line, intptr_t lower, intptr_t upper, intptr_t a, intptr_t i, intptr_t b, intptr_t j);
 bool loom_selection_stale(bool hasBox, bool unchanged);
+typedef struct { bool scrolled; uint8_t action; } LoomFindClip;
+typedef struct { bool visit, missing, read; } LoomFindVisit;
+LoomFindClip loom_find_clip(bool plain, bool root, bool clips, bool scroll, bool scrolled, bool viewport, double radius);
+LoomControlRect loom_find_cut(LoomControlRect rect, LoomControlRect clip, double x, double y, bool glyph);
+bool loom_find_upright(double x, double y, double xy, double yx);
+LoomFindVisit loom_find_visit(intptr_t budget, bool hidden, double opacity, bool lazy, intptr_t children, intptr_t rows, bool text);
+intptr_t loom_find_budget(intptr_t maximum);
+bool loom_find_current(bool pending, bool same);
+bool loom_find_access(bool trusted, bool pending, bool hidden, bool blocked);
+bool loom_find_valid(bool same, intptr_t theme, intptr_t previous, uint64_t generation, uint64_t initial, double width, double height, double w, double h);
+bool loom_find_first_line(double height, double viewport, double bottom);
+double loom_find_center(double middle, double viewport, double content, double offset);
+bool loom_find_record(intptr_t index, intptr_t count);
+bool loom_find_scope(bool lazy, bool inactive, bool list, bool grid, bool resources);
+bool loom_find_visible(bool hidden, double opacity, bool pager);
+bool loom_find_moving(bool effects, double scale, double x, double y, double angle);
+bool loom_find_static(bool moves, bool clip, bool scroll);
+double loom_find_row_target(double row, double top, double position, double height);
+bool loom_find_cache(bool observed, bool evaluate, bool image);
 #endif

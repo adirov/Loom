@@ -14,7 +14,7 @@
     ],
     "width": 300, "height": 480
   },
-  "frames": 336,
+  "frames": 450,
   "events": [
     {"at": 0.0, "kind": "open", "about": "composition of japanese"},
     {"at": 0.1, "kind": "set", "state": "name", "to": "ab"},
@@ -71,6 +71,25 @@
     {"at": 5.2, "kind": "focus", "id": "name"},
     {"at": 5.3, "kind": "mark", "text": "ni"},
     {"at": 5.4, "kind": "set", "state": "name", "to": "xyz"},
-    {"at": 5.5, "kind": "insert", "text": "你"}
+    {"at": 5.5, "kind": "insert", "text": "你"},
+    {"at": 5.6, "kind": "open", "about": "redo during a composition"},
+    {"at": 5.7, "kind": "set", "state": "name", "to": "ab"},
+    {"at": 5.8, "kind": "focus", "id": "name"},
+    {"at": 5.9, "kind": "type", "text": "x"},
+    {"at": 6.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]},
+    {"at": 6.1, "kind": "mark", "text": "ni"},
+    {"at": 6.2, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]},
+    {"at": 6.3, "kind": "insert", "text": "你"},
+    {"at": 6.4, "kind": "key", "key": "z", "modifiers": ["ctrl"]},
+    {"at": 6.5, "kind": "open", "about": "a word erased during a composition"},
+    {"at": 6.6, "kind": "set", "state": "name", "to": "one two"},
+    {"at": 6.7, "kind": "focus", "id": "name"},
+    {"at": 6.8, "kind": "mark", "text": "ni"},
+    {"at": 6.9, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]},
+    {"at": 7.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]},
+    {"at": 7.1, "kind": "type", "text": "x"},
+    {"at": 7.2, "kind": "mark", "text": "ni"},
+    {"at": 7.3, "kind": "key", "key": "backspace"},
+    {"at": 7.4, "kind": "key", "key": "backspace"}
   ]
 }

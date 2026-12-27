@@ -19,6 +19,16 @@ extension Element {
         }
     }
 
+    package static func tapTarget(_ row: LoomElementRow, node: Int32, locals: [Value], action: Int32, frame: CGRect) -> Element {
+        let element = Element(node: node, kind: row.kind, scope: LocalScope.make(locals))
+        element.updateStyle { style in
+            for (key, value) in row.properties { style.apply(key, value) }
+            style.onTap = action
+        }
+        element.frame = frame
+        return element
+    }
+
     package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
         var chain: [Element] = []
         for (index, row) in rows.enumerated() {
@@ -47,9 +57,9 @@ extension Element {
 
     private static let glassKeys: Set<PropKey> = [.backdrop, .cornerRadius, .corners, .pathData]
 
-    package static func detachedGlass(_ rows: [LoomElementRow]) -> Element? {
+    package static func detachedGlass(_ rows: [LoomElementRow], group: Bool = false) -> Element? {
         guard let row = rows.first else { return nil }
-        return detached([LoomElementRow(kind: .zstack, properties: row.properties.filter { glassKeys.contains($0.0) })], vectors: [], contentOnly: false)?.element
+        return detached([LoomElementRow(kind: .zstack, properties: row.properties.filter { group ? $0.0 == .glassGroup : glassKeys.contains($0.0) })], vectors: [], contentOnly: false)?.element
     }
 
     package func place(_ size: CGSize) {

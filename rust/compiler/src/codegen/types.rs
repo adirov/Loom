@@ -339,7 +339,7 @@ impl Codegen<'_> {
                     if let LoomType::Named(ty) = expected
                         && self.file.types.get(ty).is_some_and(|t| t.payloads.contains_key(name))
                     {
-                        return Err(error(format!("{ty}.{name} requires a payload"), loc));
+                        return Err(error(format!("{expected}.{name} requires a payload"), loc));
                     }
                     return Ok(());
                 }
@@ -348,20 +348,32 @@ impl Codegen<'_> {
         }
         let actual = self.type_of(e, scope, 0);
         if !self.passes(&actual, expected) {
-            return Err(error(format!("expected {expected}, got {actual}"), loc));
+            return Err(error(format!("expected {expected}, got {}", actual.beside(expected)), loc));
         }
         Ok(())
     }
 
-    fn canonical(&self, ty: &LoomType) -> LoomType {
+    pub(super) fn canonical(&self, ty: &LoomType) -> LoomType {
+        self.canonical_in(ty, 0)
+    }
+
+    pub(super) fn linked_type(&self, declared: &Option<LoomType>, scope: &Scope) -> Option<LoomType> {
+        if scope.module() == 0 {
+            declared.clone()
+        } else {
+            declared.as_ref().map(|ty| self.canonical_in(ty, scope.module()))
+        }
+    }
+
+    fn canonical_in(&self, ty: &LoomType, module: i32) -> LoomType {
         let Some(modules) = &self.modules else { return ty.clone() };
         if !self.charge(1) { return ty.clone() }
         match ty {
-            LoomType::Named(name) => LoomType::Named(modules.type_symbol(name, 0)),
-            LoomType::List(a) => list(self.canonical(a)),
-            LoomType::Optional(a) => optional(self.canonical(a)),
+            LoomType::Named(name) => LoomType::Named(modules.type_symbol(name, module)),
+            LoomType::List(a) => list(self.canonical_in(a, module)),
+            LoomType::Optional(a) => optional(self.canonical_in(a, module)),
             LoomType::Dictionary(k, v) => {
-                LoomType::Dictionary(self.canonical(k).into(), self.canonical(v).into())
+                LoomType::Dictionary(self.canonical_in(k, module).into(), self.canonical_in(v, module).into())
             }
             LoomType::Null | LoomType::Unknown => ty.clone(),
         }
@@ -854,10 +866,10 @@ impl Codegen<'_> {
                 return Err(TypeCompletion::report(fields, true));
             }
             if !cases.contains(field) {
-                return Err(error(format!("unknown case {field} on {name}"), loc));
+                return Err(error(format!("unknown case {field} on {}", crate::syntax::display_name(&name)), loc));
             }
             if self.file.types.get(&name).is_some_and(|t| t.payloads.contains_key(field)) {
-                return Err(error(format!("{name}.{field} requires a payload"), loc));
+                return Err(error(format!("{}.{field} requires a payload", crate::syntax::display_name(&name)), loc));
             }
             return Ok(Some(field.to_owned()));
         }

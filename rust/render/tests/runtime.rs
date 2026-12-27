@@ -2356,6 +2356,52 @@ fn a_radial_progress_cuts_its_glyph_and_its_badge_out_of_its_own_group() {
 }
 
 #[test]
+fn what_moves_gets_an_even_beat_from_a_host_that_calls_with_every_refresh() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("VStack { Text(\"A\").keyframes(scale: [1, 1.5, 1], duration: 60) }");
+    let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
+    for opened in [10., 1_798_390_000.] {
+        for (rate, pictures, latest) in [(60, 60, 0.002), (75, 75, 0.0005), (90, 45, 0.002), (120, 60, 0.002), (144, 72, 0.001)] {
+            for late in [0., latest] {
+                let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(opened + late), &mut Room).unwrap();
+                page.set_native_loops();
+                let mut last = page.snapshot().unwrap().revision;
+                let mut shown = Vec::new();
+                for call in 1..=rate {
+                    let time = opened + f64::from(call) / f64::from(rate);
+                    let (immediate, due) = page.motion_schedule();
+                    if immediate || due <= time {
+                        let revision = page.step(&[], &[], surface(time + late), &mut Room).unwrap().revision;
+                        if revision != last { shown.push(call); }
+                        last = revision;
+                    }
+                }
+                let even: Vec<_> = (1..=pictures).map(|at| at * rate / pictures).collect();
+                assert_eq!(shown, even, "{rate} calls a second, {late} s late, opened at {opened}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wait_shorter_or_longer_than_a_frame_ends_exactly_when_it_is_over() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("Spinner().frame(width: 20, height: 20)");
+    let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(10.), &mut Room).unwrap();
+    let step = page.motion_schedule().1;
+    for wait in [0.002, 0.01, 0.03] {
+        let now = step - wait;
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(now), &mut Room).unwrap();
+        let (immediate, due) = page.motion_schedule();
+        assert!(!immediate && (due - step).abs() < 1e-9, "{wait}: {due} instead of {step}");
+    }
+    let revision = page.snapshot().unwrap().revision;
+    assert_eq!(page.step(&[], &[], surface(step - 0.001), &mut Room).unwrap().revision, revision);
+    assert!(page.step(&[], &[], surface(step + 0.001), &mut Room).unwrap().revision > revision);
+}
+
+#[test]
 fn delayed_keyframe_wake_reports_its_deadline_instead_of_immediate_motion() {
     use loom_runtime::page::{Page, Surface};
     let bytes = compiled("VStack { Text(\"A\").keyframes(scale: [1, 1.5, 1], duration: 0.45) }");
@@ -2601,7 +2647,7 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: true) {
 }
 
 #[test]
-fn glass_and_baked_glass_panels_do_not_clip_children_unless_glass_clip_is_set() {
+fn glass_and_baked_glass_panels_never_clip_children() {
     use loom_runtime::{
         display::{Effect, Scene, Step},
         page::{Page, Surface},
@@ -2624,8 +2670,35 @@ ZStack {{
     };
     assert!(!clipped(r##"radius: 12, tint: "#334455", tintAlpha: 0.7"##));
     assert!(!clipped(r#"radius: 12, look: "baked""#));
+    assert!(!clipped(r#"radius: 12, clip: true"#));
+    assert!(!clipped(r#"radius: 12, look: "baked", clip: true"#));
     assert!(clipped(r#"radius: 12, forceBlur: true"#));
-    assert!(clipped(r#"radius: 12, clip: true"#));
+}
+
+#[test]
+fn glass_shown_as_a_blur_clips_children_only_when_told_and_to_the_corners_of_the_view() {
+    use loom_runtime::{
+        display::{Effect, Scene, Step},
+        page::{Page, Surface},
+    };
+    let bytes = compiled(
+        r##"
+HStack {
+    ZStack { Rect().fill("#ff0000") }.frame(width: 40, height: 40).glass(radius: 4, forceBlur: true, clip: true).cornerRadius(12)
+    ZStack { Rect().fill("#ff0000") }.frame(width: 40, height: 40).glass(radius: 4, forceBlur: true, clip: true).cornerRadius(12).clip()
+}
+"##,
+    );
+    let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut scene = Scene::default();
+    let snap = page.snapshot().unwrap();
+    assert!(snap.layout.display_scene(snap.display, &mut scene));
+    let corners = scene.commands.iter().filter_map(|c| match c.step {
+        Step::Group { effect: Effect::Clip(shell), .. } => Some(shell.radii),
+        _ => None,
+    });
+    assert_eq!(corners.collect::<Vec<_>>(), [[12.; 4]]);
 }
 
 #[test]
@@ -3322,6 +3395,140 @@ StepSlider(value: step, steps: ["A", "B", "C"]).onChange { step = newValue }.fra
     assert!((held - first - 60.).abs() < 0.01, "{first} {held}");
 }
 
+fn seek_fill(frame: &loom_runtime::page::Snapshot<'_, '_>) -> f64 {
+    frame.display.drawing().unwrap().commands.iter().find_map(|command| match command.step {
+        loom_runtime::display::Step::Fill { shell, color } if color == [1., 0., 0., 1.] => Some(shell.frame.width),
+        _ => None,
+    }).unwrap_or(0.)
+}
+
+#[test]
+fn a_non_live_seek_bar_displays_the_drag_without_committing_it() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        model::Value,
+        page::{Page, Surface},
+        session::{Event, Input as State},
+    };
+    for backing in [1., 2.] {
+        for (playback, after_drag) in [
+            ("", None),
+            (r#".playback(["duration": 100, "begin": 1000, "speed": 0])"#, Some(0.)),
+            (r#".playback(["duration": 100, "begin": 1000, "speed": 1])"#, Some(25.)),
+            (r#".playback(["duration": 100, "speed": 1])"#, Some(0.)),
+        ] {
+            let bytes = compiled(&format!(r##"
+state at = 0.25
+state marker = false
+ZStack(alignment: .topLeading) {{
+    Slider(at, min: 0, max: 1, lineWidth: 4).linear(["live": false]){playback}.padding(h: 50)
+        .frame(width: 200, height: 40).tint("#ff0000")
+        .onChange {{ at = newValue; emit("seek", newValue) }}
+    if marker {{ Rect().fill("#0000ff").frame(width: 1, height: 1) }}
+}}"##));
+            for cancelled in [false, true] {
+                let surface = Surface { viewport: Size { width: 200., height: 40. }, grid: Grid { factor: 1., backing }, now: 1000., ..Default::default() };
+                let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+                let at = |x| Point { x, y: 20. };
+                let initial = if playback.is_empty() { 25. } else { 0. };
+                let end = if cancelled { 0.25 } else { 0.75 };
+                let end_width = after_drag.unwrap_or(end * 100.);
+                for (time, event, width, value, emits) in [
+                    (1000., None, initial, 0.25, 0),
+                    (1005., Some(Input::Press { point: at(100.) }), 50., 0.25, 0),
+                    (1010., Some(Input::MovePress { point: at(125.), threshold: 3. }), 75., 0.25, 0),
+                    (1020., None, 75., 0.25, 0),
+                    (1025., Some(Input::Release { point: at(125.), window_local: None, cancelled }), end_width, end, usize::from(!cancelled)),
+                ] {
+                    let surface = Surface { now: time, ..surface };
+                    let input = event.map(|event| TimedInput { time: surface.now, event });
+                    let redraw = (time == 1020.).then_some(Event::Set(SlotId(1), State::Bool(true)));
+                    let (frame, _) = page.step_inputs(redraw.as_slice(), input.as_slice(), surface, &mut Room, |_, _, _| Tap::default()).unwrap();
+                    assert_eq!(seek_fill(&frame), width, "scale={backing} playback={playback} cancel={cancelled}");
+                    assert_eq!(frame.session.state()[0], Value::Double(value));
+                    if time == 1020. {
+                        assert!(frame.display.drawing().unwrap().commands.iter().any(|command| matches!(command.step, loom_runtime::display::Step::Fill { color, .. } if color == [0., 0., 1., 1.])));
+                    }
+                    let effects = frame.session.effects();
+                    if emits == 0 {
+                        assert!(effects.is_empty());
+                    } else {
+                        assert!(matches!(effects, [loom_runtime::host::Effect::Emit { args, .. }] if args.as_slice() == [Value::Double(end)]));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_a_held_seek_bar_does_not_lend_its_preview_to_a_replacement() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        page::{Page, Surface},
+        session::{Event, Input as State},
+    };
+    let bytes = compiled(r##"
+state visible = true
+state at = 0.25
+VStack(spacing: 0) {
+    if visible {
+        Slider(at, lineWidth: 4).linear(["live": false]).frame(width: 100, height: 40)
+            .tint("#ff0000").onChange { at = newValue }
+    } else {
+        Slider(0.1, lineWidth: 4).linear(["live": false]).frame(width: 100, height: 40)
+            .tint("#ff0000")
+    }
+}"##);
+    let surface = Surface { viewport: Size { width: 100., height: 40. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let point = Point { x: 80., y: 20. };
+    let input = TimedInput { time: 0., event: Input::Press { point } };
+    let (pressed, _) = page.step_inputs(&[], &[input], surface, &mut Room, |_, _, _| Tap::default()).unwrap();
+    assert_eq!(seek_fill(&pressed), 80.);
+    for (visible, want) in [(false, 10.), (true, 25.)] {
+        let changed = page.step(&[Event::Set(SlotId(0), State::Bool(visible))], &[], surface, &mut Room).unwrap();
+        assert_eq!(seek_fill(&changed), want);
+    }
+}
+
+#[test]
+fn a_seek_bar_can_become_live_while_held_without_leaving_a_preview() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        page::{Page, Surface},
+        session::{Event, Input as State},
+    };
+    for live in [true, false] {
+        let bytes = compiled(&format!(r##"
+state streams = {live}
+state at = 0.25
+VStack(spacing: 0) {{
+    Slider(at, lineWidth: 4).linear(["live": streams]).padding(h: 50)
+        .frame(width: 200, height: 40).tint("#ff0000")
+        .onChange {{ at = newValue }}
+}}"##));
+        for backing in [1., 2.] {
+            let surface = Surface { viewport: Size { width: 200., height: 40. }, grid: Grid { factor: 1., backing }, ..Default::default() };
+            let pixel = |width: f64| (width * backing).floor() / backing;
+            let at = |x| Point { x, y: 20. };
+            for cancelled in [true, false] {
+                let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+                let send = |page: &mut Page<'_>, event| {
+                    let (frame, _) = page.step_inputs(&[], &[TimedInput { time: 0., event }], surface, &mut Room, |_, _, _| Tap::default()).unwrap();
+                    seek_fill(&frame)
+                };
+                assert_eq!(send(&mut page, Input::Press { point: at(100.75) }), if live { 25. } else { pixel(50.75) });
+                assert_eq!(send(&mut page, Input::MovePress { point: at(125.75), threshold: 3. }), pixel(75.75));
+                page.step(&[Event::Set(SlotId(0), State::Bool(true))], &[], surface, &mut Room).unwrap();
+                let finish = Input::Release { point: at(90.75), window_local: None, cancelled };
+                let width = if !cancelled { 40.75 } else if live { 75.75 } else { 25. };
+                assert_eq!(send(&mut page, finish), pixel(width), "initial live={live} cancelled={cancelled}");
+            }
+        }
+    }
+}
+
 #[test]
 fn hosted_media_exit_follows_ancestor_transition_when_ancestor_leaves() {
     let picture = loom_render::list::Picture {
@@ -3374,6 +3581,7 @@ ZStack {
     let (departure, owner_parent) = snap.layout.media_departure(media_instance).expect("ancestor departure");
     assert_ne!(departure.element, departure.owner);
     assert!(owner_parent.is_some());
+    let element = departure.element.0;
     let sinks = departure.sinks;
     let mut exits = Exits::default();
     exits.begin(&snap).unwrap();
@@ -3381,6 +3589,7 @@ ZStack {
         .remember(
             departure,
             MediaFrame {
+                element,
                 source: "anim".into(),
                 mode: "fill".into(),
                 current: 0xffffffff,
@@ -3451,7 +3660,9 @@ VStack(spacing: 0) {
                 20. => "direct",
                 _ => "named",
             };
+            let element = departure.element.0;
             exits.remember(departure, loom_render::hosted_exit::MediaFrame {
+                element,
                 source: source.into(),
                 mode: "fill".into(),
                 current: 0xffffffff,
@@ -4762,6 +4973,32 @@ fn area_chart_fades_to_the_plot_floor_before_stroking_the_series() {
 }
 
 #[test]
+fn page_motion_arrivals_go_once_to_the_host_when_the_document_has_no_handler() {
+    use loom_runtime::{page::{Page, Surface}, session::Input};
+    let bytes = compiled(r#"
+import p2d
+on launch() { p2d.glide("pawn", 60, 50, 0) }
+Physics(gravity: [0, 0]) {
+    Rect().frame(width: 10, height: 10).body(.kinematic).id("pawn")
+}.frame(width: 100, height: 100)
+"#);
+    let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let start = page.snapshot().unwrap();
+    let heard = [Input::Text("arrive")];
+    assert!(start.display.drawing().unwrap().physics_events(&heard).is_empty());
+    let args = [Input::Text("pawn"), Input::Int(60), Input::Int(50), Input::Int(0)];
+    start.session.scene_call("p2d.glide", &args, true, |_, _| ()).unwrap();
+    let frame = page.step(&[], &[], Surface { now: 0.03, resources: 1, ..surface }, &mut Room).unwrap();
+    let scene = frame.display.drawing().unwrap();
+    let events = scene.physics_events(&heard);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, "arrive");
+    assert_eq!(&*events[0].1[0], "pawn");
+    assert!(scene.physics_events(&heard).is_empty());
+}
+
+#[test]
 fn an_empty_physics_container_delivers_one_tick_per_host_frame() {
     use loom_runtime::page::{Page, Surface};
     let bytes = compiled("Physics(gravity: [0, 0]) { Spacer() }.frame(width: 1, height: 1)");
@@ -4905,4 +5142,352 @@ ZStack(alignment: .topLeading) {
     let grown = |width: f64| Slid { growth: [width, 0.], ..still };
     assert_eq!(slid(2), [still, by(20.), by(40.)]);
     assert_eq!(slid(0), [still, grown(20.), grown(40.)]);
+}
+
+#[test]
+fn fire_timer_markers_on_change_and_infinite_deadline_match_swift() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = compiled(
+        r##"
+state deadline = 0.0
+state sparks = true
+state events = ""
+FireTimer(deadline: deadline, timeout: 10.0, sparksWhilePaused: sparks)
+    .color("#ff6600")
+    .frame(width: 40, height: 40)
+    .onChange { events = events + (events == "" ? "" : ",") + newValue }
+"##,
+    );
+    let surface = Surface {
+        viewport: Size { width: 40., height: 40. },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let read_events = |page: &Page<'_>| -> String {
+        let snap = page.snapshot().unwrap();
+        let val = snap.session.state()[2];
+        snap.session.values().text(val).unwrap().to_owned()
+    };
+    let fills = |page: &Page<'_>| -> usize {
+        page.snapshot()
+            .unwrap()
+            .display
+            .drawing()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| matches!(c.step, Step::Fill { .. }))
+            .count()
+    };
+
+    let deadline_slot = SlotId(0);
+    page.set_timer_wall(Some(102.0));
+    page.step(
+        &[Event::Set(deadline_slot, Input::Double(110.0))],
+        &[],
+        Surface { now: 1.0, ..surface },
+        &mut Room,
+    )
+    .unwrap();
+    assert!(fills(&page) >= 1);
+    assert_eq!(read_events(&page), "");
+
+    page.set_timer_wall(Some(105.0));
+    page.step(&[], &[], Surface { now: 4.0, ..surface }, &mut Room).unwrap();
+    assert_eq!(read_events(&page), "half");
+
+    page.set_timer_wall(Some(106.0));
+    page.step(&[], &[], Surface { now: 5.0, ..surface }, &mut Room).unwrap();
+    assert_eq!(read_events(&page), "half");
+
+    page.set_timer_wall(Some(110.5));
+    page.step(&[], &[], Surface { now: 9.5, ..surface }, &mut Room).unwrap();
+    assert_eq!(read_events(&page), "half,timeout");
+
+    page.set_timer_wall(Some(111.0));
+    page.step(&[], &[], Surface { now: 10.0, ..surface }, &mut Room).unwrap();
+    assert_eq!(read_events(&page), "half,timeout");
+
+    page.step(
+        &[Event::Set(deadline_slot, Input::Double(f64::INFINITY))],
+        &[],
+        Surface { now: 11.0, ..surface },
+        &mut Room,
+    )
+    .unwrap();
+    assert_eq!(fills(&page), 0);
+    let paths = page
+        .snapshot()
+        .unwrap()
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .filter(|c| matches!(c.step, Step::Path { .. }))
+        .count();
+    assert_eq!(paths, 1);
+    assert!(!page.motion_schedule().0);
+    assert!(page.motion_schedule().1.is_infinite());
+}
+
+#[test]
+fn text_action_ancestor_lookup_disabled_hit_through_clip_zindex_and_transform() {
+    use loom_runtime::{
+        controls::{Point, text_actions::TextActionHit},
+        page::{Page, Surface},
+    };
+    let surface = Surface {
+        viewport: Size {
+            width: 300.,
+            height: 200.,
+        },
+        ..Surface::default()
+    };
+
+    let plain_bytes = compiled(r#"Text("no handler").frame(width: 100, height: 20)"#);
+    let mut plain = Page::open_bytes(&plain_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    assert!(!plain.has_text_action().unwrap());
+    assert_eq!(plain.text_action_target_at(Point { x: 10., y: 10. }).unwrap(), None);
+
+    let source = r##"
+state outerCount = 0
+state innerCount = 0
+ZStack(alignment: .topLeading) {
+    Text("outer").frame(width: 80, height: 20).offset(x: 10, y: 10)
+    Text("disabled").frame(width: 80, height: 20).offset(x: 10, y: 40).disabled(true)
+    ZStack(alignment: .topLeading) {
+        Text("inner").frame(width: 80, height: 20)
+    }.frame(width: 80, height: 20).offset(x: 10, y: 70).onTextAction { innerCount = innerCount + 1 }
+    Text("under").frame(width: 80, height: 20).offset(x: 110, y: 10).zIndex(1)
+    Text("top").frame(width: 80, height: 20).offset(x: 110, y: 10).zIndex(2).hitThrough(true)
+    Text("low").frame(width: 80, height: 20).offset(x: 110, y: 40).zIndex(1)
+    Text("high").frame(width: 80, height: 20).offset(x: 110, y: 40).zIndex(5)
+    ZStack(alignment: .topLeading) {
+        Text("clipped").frame(width: 60, height: 20).offset(x: 100, y: 0)
+    }.frame(width: 40, height: 20).offset(x: 10, y: 120).clip()
+    Text("outside").frame(width: 80, height: 20).offset(x: 10, y: 160)
+}.frame(width: 300, height: 200).onTextAction { outerCount = outerCount + 1 }
+"##;
+    let bytes = compiled(source);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    assert!(page.has_text_action().unwrap());
+
+    let outer = page.text_action_target_at(Point { x: 20., y: 20. }).unwrap().unwrap();
+    assert_eq!(page.text_action_target_at(Point { x: 2., y: 2. }).unwrap(), None);
+    let outer_handler = page.text_action_handler(outer.target).unwrap().unwrap();
+    assert_eq!(outer_handler.owner, outer.owner);
+    assert_eq!(outer_handler.action, outer.action);
+
+    assert_eq!(page.text_action_target_at(Point { x: 20., y: 50. }).unwrap(), None);
+    let disabled_id = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .zip(page.snapshot().unwrap().layout.layout.tree.nodes.iter())
+        .find(|(_, node)| node.frame.y == 0. && node.frame.width == 80.)
+        .map(|(inst, _)| inst.identity);
+    assert!(disabled_id.is_some());
+
+    let inner = page.text_action_target_at(Point { x: 20., y: 80. }).unwrap().unwrap();
+    assert_ne!(inner.owner, outer.owner);
+    let inner_handler = page.text_action_handler(inner.target).unwrap().unwrap();
+    assert_eq!(inner_handler.owner, inner.owner);
+
+    let through = page.text_action_target_at(Point { x: 120., y: 20. }).unwrap().unwrap();
+    assert_eq!(through.owner, outer.owner);
+    assert_ne!(through.target, outer.target);
+    let z_top = page.text_action_target_at(Point { x: 120., y: 50. }).unwrap().unwrap();
+    assert_ne!(z_top.target, through.target);
+
+    assert_eq!(page.text_action_target_at(Point { x: 120., y: 130. }).unwrap(), None);
+
+    let disabled_bytes = compiled(
+        r#"
+state count = 0
+VStack {
+    Text("off").frame(width: 80, height: 20).disabled(true)
+}.frame(width: 100, height: 40).onTextAction { count = count + 1 }
+"#,
+    );
+    let mut disabled_page =
+        Page::open_bytes(&disabled_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let off_id = disabled_page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .last()
+        .unwrap()
+        .identity;
+    assert_eq!(
+        disabled_page.text_action_target_at(Point { x: 10., y: 10. }).unwrap(),
+        None
+    );
+    let off_hit = TextActionHit::new(off_id, 0, "mention");
+    assert!(!disabled_page.perform_text_action(&off_hit, "tap", &mut Room).unwrap());
+    let snap = disabled_page.snapshot().unwrap();
+    assert_eq!(snap.session.values().double(snap.session.state()[0]), Some(0.));
+}
+
+#[test]
+fn text_action_perform_tap_menu_hover_sequence_and_reveal_spoiler() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            text_actions::{TextActionHit, TextActionValue},
+        },
+        model::Value,
+        page::{Page, Surface},
+    };
+    let source = r##"
+state count = 0
+state log = ""
+state lastPhase = ""
+state lastId = ""
+state lastPayload = 0
+state lastRect = []
+ZStack(alignment: .topLeading) {
+    Text("Ping @alex").frame(width: 200, height: 24).offset(x: 10, y: 10)
+}.frame(width: 240, height: 60).onTextAction {
+    count = count + 1
+    log = log + phase + ":" + id + ";"
+    lastPhase = phase
+    lastId = id
+    lastPayload = payload
+    lastRect = [x, y, width, height]
+}
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size {
+            width: 240.,
+            height: 60.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let hit_target = page
+        .text_action_target_at(Point { x: 20., y: 20. })
+        .unwrap()
+        .unwrap();
+
+    let mention = TextActionHit::new(hit_target.target, 0, "mention")
+        .with_payload(TextActionValue::Record(vec![(
+            "peer".into(),
+            TextActionValue::Int(42),
+        )]))
+        .with_frame(Frame {
+            x: 4.,
+            y: 8.,
+            width: 20.,
+            height: 12.,
+        });
+    let copy = TextActionHit::new(hit_target.target, 1, "copy")
+        .with_payload(TextActionValue::String("code".into()))
+        .with_cursor("crosshair")
+        .with_frame(Frame {
+            x: 100.,
+            y: 0.,
+            width: 40.,
+            height: 16.,
+        });
+    assert_eq!(mention.cursor_name(), "pointingHand");
+    assert_eq!(mention.cursor_kind(), 1);
+    assert_eq!(copy.cursor_name(), "crosshair");
+    assert_eq!(copy.cursor_kind(), 7);
+
+    let read_state = |page: &Page<'_>| {
+        let snap = page.snapshot().unwrap();
+        let vals = snap.session.values();
+        let st = snap.session.state();
+        let count = vals.double(st[0]).unwrap();
+        let log = vals.text(st[1]).unwrap().to_owned();
+        let phase = vals.text(st[2]).unwrap().to_owned();
+        let id = vals.text(st[3]).unwrap().to_owned();
+        let payload = st[4];
+        let rect = match st[5] {
+            Value::List(range) => vals
+                .list(range)
+                .unwrap()
+                .iter()
+                .map(|v| vals.double(*v).unwrap())
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        (count, log, phase, id, payload, rect)
+    };
+
+    assert!(page.perform_text_action(&mention, "tap", &mut Room).unwrap());
+    let (count, _, phase, id, payload, rect) = read_state(&page);
+    assert_eq!(count, 1.);
+    assert_eq!(phase, "tap");
+    assert_eq!(id, "mention");
+    assert_eq!(rect, vec![4., 8., 20., 12.]);
+    {
+        let snap = page.snapshot().unwrap();
+        let vals = snap.session.values();
+        let Value::Record(rec_id) = payload else {
+            panic!("expected record payload");
+        };
+        let (keys, items) = vals.record(rec_id).unwrap();
+        let peer = keys
+            .iter()
+            .zip(items.iter())
+            .find(|&(&k, _)| vals.string(k).unwrap() == "peer")
+            .map(|(_, &v)| v)
+            .unwrap();
+        assert_eq!(vals.double(peer), Some(42.));
+    }
+
+    assert!(page.perform_text_action(&copy, "menu", &mut Room).unwrap());
+    let (count, _, phase, id, payload, rect) = read_state(&page);
+    assert_eq!(count, 2.);
+    assert_eq!(phase, "menu");
+    assert_eq!(id, "copy");
+    assert_eq!(page.snapshot().unwrap().session.values().text(payload).unwrap(), "code");
+    assert_eq!(rect, vec![100., 0., 40., 16.]);
+
+    assert!(page.update_text_action_hover(Some(mention.clone()), &mut Room).unwrap());
+    let same_diff_frame = mention.clone().with_frame(Frame {
+        x: 6.,
+        y: 8.,
+        width: 22.,
+        height: 12.,
+    });
+    assert!(!page.update_text_action_hover(Some(same_diff_frame), &mut Room).unwrap());
+    assert!(page.update_text_action_hover(Some(copy.clone()), &mut Room).unwrap());
+    assert!(page.update_text_action_hover(None, &mut Room).unwrap());
+    assert!(!page.update_text_action_hover(None, &mut Room).unwrap());
+
+    let (count, log, phase, id, _, _) = read_state(&page);
+    assert_eq!(count, 6.);
+    assert_eq!(phase, "exit");
+    assert_eq!(id, "copy");
+    assert_eq!(
+        log,
+        "tap:mention;menu:copy;enter:mention;exit:mention;enter:copy;exit:copy;"
+    );
+
+    let spoiler_frame = Frame {
+        x: 1.5,
+        y: 2.5,
+        width: 120.,
+        height: 18.,
+    };
+    assert!(page.reveal_spoiler(hit_target.target, spoiler_frame, &mut Room).unwrap());
+    let (count, _, phase, id, payload, rect) = read_state(&page);
+    assert_eq!(count, 7.);
+    assert_eq!(phase, "reveal");
+    assert_eq!(id, "spoiler");
+    assert_eq!(payload, Value::Null);
+    assert_eq!(rect, vec![1.5, 2.5, 120., 18.]);
 }

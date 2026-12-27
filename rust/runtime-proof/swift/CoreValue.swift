@@ -32,6 +32,10 @@ func coreValue(_ value: Value, into data: inout Data) {
     }
 }
 
+func encoded(_ fields: Value...) -> Data {
+    fields.reduce(into: Data()) { coreValue($1, into: &$0) }
+}
+
 func packet(_ data: Data, to file: FileHandle) {
     var count = UInt32(data.count).littleEndian
     withUnsafeBytes(of: &count) { file.write(Data($0)) }

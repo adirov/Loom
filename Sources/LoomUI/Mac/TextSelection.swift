@@ -29,6 +29,10 @@ extension LoomView {
 
     func textPoint(_ e: Element, _ box: TextBox, root p: CGPoint) -> CGPoint {
         let local = drawnPoint(p, in: e) ?? CGPoint(x: -CGFloat.greatestFiniteMagnitude, y: -CGFloat.greatestFiniteMagnitude)
+        return textPoint(e, box, local: local)
+    }
+
+    private func textPoint(_ e: Element, _ box: TextBox, local: CGPoint) -> CGPoint {
         let inset = e.style.padding
         let content = CGRect(x: inset.leading, y: inset.top, width: e.frame.width - inset.horizontal, height: e.frame.height - inset.vertical)
         let origin = LoomTextSelectionRules.origin(of: box.size, in: content, align: e.style.textAlign)
@@ -36,8 +40,14 @@ extension LoomView {
     }
 
     func selectableText(at p: CGPoint) -> (Element, TextBox, CGPoint)? {
-        guard let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return nil }
-        let local = textPoint(e, box, root: p)
+        let e: Element, box: TextBox, local: CGPoint
+        if activeTextInteractionOccluder() == nil, hitTestDepthContainerID == nil, let hit = rustPage?.text(at: projectedPoint(fromView: p)),
+           hit.element.style.selectable, let layout = textBox(hit.element) {
+            (e, box, local) = (hit.element, layout, textPoint(hit.element, layout, local: hit.local))
+        } else {
+            guard let (target, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let layout = textBox(target) else { return nil }
+            (e, box, local) = (target, layout, textPoint(target, layout, root: p))
+        }
         guard loomRustControls ? loom_selection_hit(local.x, local.y, box.size.width, box.size.height)
             : (local.x >= 0 && local.y >= 0 && local.x <= box.size.width && local.y <= box.size.height) else { return nil }
         return (e, box, local)
@@ -351,7 +361,7 @@ extension LoomView {
     }
 
     @objc func copy(_ sender: Any?) {
-        wakeSwiftLayout()
+        prepareInput()
         if documentTextInput?.performCommand(#selector(copy(_:)), sender: sender) == true { return }
         guard !copySelectedText(), let text = selectedText else { return }
         LoomHostPasteboard.copy(text)

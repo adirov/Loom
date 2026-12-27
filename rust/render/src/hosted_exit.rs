@@ -9,6 +9,7 @@ use std::collections::HashSet;
 const MAX_EXITS: usize = 512;
 
 pub struct MediaFrame {
+    pub element: u64,
     pub source: String,
     pub mode: String,
     pub current: u32,

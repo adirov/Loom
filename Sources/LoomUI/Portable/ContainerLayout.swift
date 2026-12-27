@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomLayoutPlans
@@ -34,6 +35,7 @@ public enum ContainerLayout {
     }
 
     static func back(_ style: ViewControllerStyle, animated: Bool, empty: Bool = false, always: Bool = false, forced: Bool = false) -> ViewControllerStyle {
+        if loomRustControls { return loom_nav_back(animated, empty, always, forced) ? style : .none }
         let plan = evaluate("navigationBack", [.bool(animated), .bool(empty), .bool(always), .bool(forced)])
         return plan["animated"] == .bool(true) ? style : .none
     }
@@ -43,7 +45,5 @@ public enum ContainerLayout {
                                 .double(bar), .double(leading)]).frame("rect")
     }
 
-    public static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord {
-        planner.evaluate(name, arguments)
-    }
+    public static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord { planner.evaluate(name, arguments) }
 }

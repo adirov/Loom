@@ -495,6 +495,7 @@ impl Turn<'_, '_> {
             }
             FastExpr::ItemField(field, fallback) => {
                 if let Value::Record(rec_id) = row.item {
+                    let _probe = crate::probe::evaluation(fallback);
                     self.budget.charge(2)?;
                     return self.state.arena.lookup_record_field(
                         &self.doc.constants,
@@ -512,6 +513,7 @@ impl Turn<'_, '_> {
                 expr,
             } => {
                 if let Value::Record(rec_id) = row.item {
+                    let _probe = crate::probe::evaluation(expr);
                     let val =
                         self.state
                             .arena
@@ -538,6 +540,7 @@ impl Turn<'_, '_> {
                         .list(list_range)?
                         .get((row.index - 1) as usize)
                 {
+                    let _probe = crate::probe::evaluation(expr);
                     if let Some((eq, extra)) = self.state.arena.compare_lazy_field_eq(
                         &self.doc.constants,
                         cur_rec,

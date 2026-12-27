@@ -242,6 +242,24 @@ impl EachOp {
         })
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            EachOp::Map => "map",
+            EachOp::Filter => "filter",
+            EachOp::Sum => "sum",
+            EachOp::SortBy => "sortBy",
+            EachOp::Any => "any",
+            EachOp::All => "all",
+            EachOp::Count => "count",
+            EachOp::Find => "find",
+            EachOp::FindIndex => "findIndex",
+            EachOp::MinBy => "minBy",
+            EachOp::MaxBy => "maxBy",
+            EachOp::Reduce => "reduce",
+            EachOp::GroupBy => "groupBy",
+        }
+    }
+
     pub fn frame(self) -> usize {
         if self == EachOp::Reduce { 3 } else { 2 }
     }

@@ -4,9 +4,7 @@ import LoomCoreAnimation
 import LoomGeometry
 
 public struct LoomSectionMotion: Equatable {
-    public var duration: TimeInterval
-    public var timing: LoomStageTiming
-    public var shift: CGFloat?
+    public var duration: TimeInterval, timing: LoomStageTiming, shift: CGFloat?
 
     public init(duration: TimeInterval, timing: LoomStageTiming, shift: CGFloat? = nil) {
         self.duration = max(0, duration)
@@ -22,9 +20,7 @@ extension LoomNavigationStage {
     public static var headerMotion = standardHeaderMotion
 
     public struct Header<View> {
-        public let view: View
-        public let height: CGFloat
-        public let realHeight: CGFloat
+        public let view: View, height: CGFloat, realHeight: CGFloat
 
         public init(view: View, height: CGFloat, realHeight: CGFloat) {
             self.view = view
@@ -92,14 +88,11 @@ extension LoomSwipeTracker.Scroll {
 }
 
 public extension LoomNavigationStage {
-    static func installLayoutTokens(_ tokens: [String: Int]) {
-        NavigationLayout.install(tokens)
-    }
+    static func installLayoutTokens(_ tokens: [String: Int]) { NavigationLayout.install(tokens) }
 }
 
 public struct LoomPageMotion {
-    public var duration: TimeInterval
-    public var timing: LoomStageTiming?
+    public var duration: TimeInterval, timing: LoomStageTiming?
 }
 
 extension LoomStageGeometry {

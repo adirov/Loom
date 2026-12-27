@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sample_frames import sample_frames
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import swift_bridge
 
@@ -433,12 +435,7 @@ def pauses():
 
 def answers(program, lines):
     data = subprocess.run([program], input="\n".join(lines).encode(), stdout=subprocess.PIPE, check=True).stdout
-    found, place = [], 0
-    while place < len(data):
-        size = struct.unpack_from("<I", data, place)[0]
-        found.append(data[place + 4:place + 4 + size])
-        place += 4 + size
-    return found
+    return sample_frames(data, program)
 
 
 def compare(name, lines):

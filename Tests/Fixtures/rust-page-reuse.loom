@@ -1,0 +1,17 @@
+state step = 0
+VStack(spacing: 0) {
+    if step == 0 {
+        Rect().frame(width: 120, height: 40).background("#00ff00").cornerRadius(topLeading: 12, topTrailing: 12, bottomLeading: 12, bottomTrailing: 3).id("shape")
+    }
+    if step == 1 {
+        VStack(spacing: 0) { Rect().frame(width: 120, height: 40).background("#ff0000") }.cornerRadius(topLeading: 12, topTrailing: 12, bottomLeading: 12, bottomTrailing: 3).clip().id("clipped")
+    }
+    if step == 2 {
+        ZStack { Rect().frame(width: 120, height: 40).background("#0000ff") }.rowPin(id: "pin", from: 0, to: 1).id("pin")
+        VStack(spacing: 0) { Rect().frame(width: 60, height: 20).background("#ff00ff") }.opacity(0.5).id("row")
+    }
+    if step == 3 {
+        VStack(spacing: 0) { Rect().frame(width: 120, height: 40).background("#ff0000") }.opacity(0.5).id("first")
+        VStack(spacing: 0) { Rect().frame(width: 120, height: 40).background("#ff0000") }.opacity(0.5).id("second")
+    }
+}.align(.leading).fillWidth().fillHeight()

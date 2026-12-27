@@ -1,0 +1,9 @@
+state middle = true
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        ZStack { Rect().frame(width: 10, height: 10).fill(.accent) }.frame(width: 40, height: 40).glass(radius: 20, interactive: true).id("clip")
+        if middle { ZStack {}.frame(width: 120, height: 40).glass(radius: 20).margin(leading: 46) }
+        ZStack {}.frame(width: 40, height: 40).glass(radius: 20, interactive: true).margin(leading: 172)
+    }.frame(width: 212, height: 40).glassGroup(spacing: 5).margin(leading: 8, top: 12)
+    ZStack {}.frame(width: 16, height: 16).glass(radius: 8).margin(leading: 222, top: 40)
+}.fillWidth().fillHeight()

@@ -14,7 +14,7 @@
     ],
     "width": 300, "height": 480
   },
-  "frames": 630,
+  "frames": 696,
   "events": [
     {"at": 0.0, "kind": "open", "about": "up and down through wrapped lines"},
     {"at": 0.1, "kind": "set", "state": "note", "to": "aaaaaaaaaa bbbbbbbbbb cccccccccc dd"},
@@ -120,6 +120,17 @@
     {"at": 10.1, "kind": "set", "state": "note", "to": "one two\nthree"},
     {"at": 10.2, "kind": "focus", "id": "note"},
     {"at": 10.3, "kind": "select", "from": 8, "to": 8},
-    {"at": 10.4, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+    {"at": 10.4, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]},
+    {"at": 10.5, "kind": "open", "about": "home and end from a selection to the left"},
+    {"at": 10.6, "kind": "set", "state": "note", "to": "one\ntwo\nthree"},
+    {"at": 10.7, "kind": "focus", "id": "note"},
+    {"at": 10.8, "kind": "select", "from": 9, "to": 9},
+    {"at": 10.9, "kind": "key", "key": "up", "modifiers": ["shift"]},
+    {"at": 11.0, "kind": "key", "key": "up", "modifiers": ["shift"]},
+    {"at": 11.1, "kind": "key", "key": "end"},
+    {"at": 11.2, "kind": "select", "from": 9, "to": 9},
+    {"at": 11.3, "kind": "key", "key": "up", "modifiers": ["shift"]},
+    {"at": 11.4, "kind": "key", "key": "up", "modifiers": ["shift"]},
+    {"at": 11.5, "kind": "key", "key": "home"}
   ]
 }

@@ -333,7 +333,7 @@ impl Labels {
         let can_reuse = output.written_backgrounds().is_empty()
             && output.written_spoilers().is_empty()
             && output.written_pictures().is_empty()
-            && output.current_quote().is_none();
+            && output.written_quotes().is_empty();
         let fast = can_reuse
             .then(|| self.env.zip(fast_key).map(|(env, fk)| MorphFast::of(env, frame, fk)))
             .flatten();

@@ -1,13 +1,11 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
 
 package struct ModalMorphCorners<T> {
-    package var bottomLeft: T
-    package var bottomRight: T
-    package var topRight: T
-    package var topLeft: T
+    package var bottomLeft: T, bottomRight: T, topRight: T, topLeft: T
 }
 
 extension ModalMorphCorners: Equatable where T: Equatable {}
@@ -16,37 +14,34 @@ extension ModalMorphCorners where T == Bool {
     static var all: Self { Self(bottomLeft: true, bottomRight: true, topRight: true, topLeft: true) }
 
     func radii(rounded: CGFloat, square: CGFloat) -> ModalMorphCorners<CGFloat> {
-        .init(bottomLeft: bottomLeft ? rounded : square, bottomRight: bottomRight ? rounded : square,
+        if loomRustControls {
+            let r = loom_nav_corners(bottomLeft, bottomRight, topRight, topLeft, rounded, square)
+            return .init(bottomLeft: r.x, bottomRight: r.y, topRight: r.width, topLeft: r.height)
+        }
+        return .init(bottomLeft: bottomLeft ? rounded : square, bottomRight: bottomRight ? rounded : square,
               topRight: topRight ? rounded : square, topLeft: topLeft ? rounded : square)
     }
 }
 
 package struct ModalMorphStyle {
-    let cornerRadius: CGFloat
-    let controlCornerRadius: CGFloat
-    let controlCorners: ModalMorphCorners<Bool>
-    let borderWidth: CGFloat
-    let backgroundAlpha: CGFloat?
-    let hasControl: Bool
+    let cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: ModalMorphCorners<Bool>, borderWidth: CGFloat
+    let backgroundAlpha: CGFloat?, hasControl: Bool
 }
 
 struct ModalMorphLanding {
-    let frame: CGRect
-    let viewport: CGRect
-    let area: CGFloat
+    let frame: CGRect, viewport: CGRect, area: CGFloat
 
     init(frame: CGRect, viewport: CGRect) {
-        self.frame = frame
-        self.viewport = viewport
+        (self.frame, self.viewport) = (frame, viewport)
+        if loomRustControls { area = loom_nav_landing(.init(frame), .init(viewport), .nan, 0, 0); return }
         let visible = viewport.intersection(frame)
         area = visible.width * visible.height
     }
 
-    func offset(center: CGPoint) -> CGPoint {
-        CGPoint(x: center.x - frame.midX, y: center.y - frame.midY)
-    }
+    func offset(center: CGPoint) -> CGPoint { CGPoint(x: center.x - frame.midX, y: center.y - frame.midY) }
 
     func coverage(at offset: CGPoint) -> CGFloat {
+        if loomRustControls { return loom_nav_landing(.init(frame), .init(viewport), area, offset.x, offset.y) }
         guard area > 0 else { return 1 }
         let visible = viewport.intersection(frame.offsetBy(dx: offset.x, dy: offset.y))
         return visible.width * visible.height / area
@@ -55,18 +50,10 @@ struct ModalMorphLanding {
 
 package struct ModalMorphFrame {
     let fraction: Double
-    package let rect: CGRect
-    package let radius: CGFloat
-    package let radii: ModalMorphCorners<CGFloat>
-    package let shadowOpacity: CGFloat
-    package let borderWidth: CGFloat
-    package let backgroundOpacity: CGFloat
-    package let dimOpacity: CGFloat
+    package let rect: CGRect, radius: CGFloat, radii: ModalMorphCorners<CGFloat>, shadowOpacity: CGFloat
+    package let borderWidth: CGFloat, backgroundOpacity: CGFloat, dimOpacity: CGFloat
     let controlSize: CGSize
-    package let controlOpacity: CGFloat
-    package let contentPosition: CGPoint
-    package let contentScale: CGFloat
-    package let contentOpacity: CGFloat
+    package let controlOpacity: CGFloat, contentPosition: CGPoint, contentScale: CGFloat, contentOpacity: CGFloat
     package let landingOffset: CGPoint?
 
     var bounds: CGRect { CGRect(origin: .zero, size: rect.size) }
@@ -123,9 +110,7 @@ extension ModalMotion {
         }
     }
 
-    static func contentSize(_ size: CGSize) -> CGSize {
-        CGSize(width: max(1, size.width), height: max(1, size.height))
-    }
+    static func contentSize(_ size: CGSize) -> CGSize { CGSize(width: max(1, size.width), height: max(1, size.height)) }
 
     static func displayedBounds(_ bounds: CGRect, layerSize: CGSize, anchor: CGPoint, transform: CGAffineTransform) -> CGRect {
         let center = CGPoint(x: layerSize.width * (0.5 - anchor.x), y: layerSize.height * (0.5 - anchor.y))

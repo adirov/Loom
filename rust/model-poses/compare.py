@@ -280,6 +280,48 @@ class Maker:
         return "\n".join(lines)
 
 
+def check_replies(cases, lines, language):
+    seen = {name: set() for name in cases}
+    for line in lines:
+        fields = line.split()
+        if len(fields) == 2 and fields[1] == "refused":
+            name, label = fields
+        elif len(fields) >= 4 and fields[-2].isdigit() and 0 < len(fields[-1]) <= 16 and all(c in "0123456789abcdef" for c in fields[-1]):
+            name, label = fields[0], " ".join(fields[1:-2])
+            if label == "refused":
+                raise SystemExit(f"{language}: invalid refusal for {name}")
+        else:
+            raise SystemExit(f"{language}: invalid reply {line!r}")
+        if name not in seen:
+            raise SystemExit(f"{language}: unexpected model {name}")
+        if label in seen[name]:
+            raise SystemExit(f"{language}: duplicate reply {name} {label}")
+        seen[name].add(label)
+    for name, (payload, encoded_steps) in cases.items():
+        labels = seen[name]
+        if labels == {"refused"}:
+            continue
+        if "refused" in labels:
+            raise SystemExit(f"{language}: refusal mixed with replies for {name}")
+        mesh_count, joint_count = struct.unpack_from("<II", payload, 16)
+        required = {"bounds", "clips", *(f"submesh{i}" for i in range(mesh_count))}
+        optional = {f"part{i}" for i in range(joint_count)}
+        for at, step in enumerate(encoded_steps.decode().splitlines()):
+            operation = step.split()[0]
+            prefix = f"{at} {operation}"
+            required.add(f"{prefix} state")
+            if operation in ("pose", "bounds"):
+                required.add(prefix)
+            elif operation == "morph":
+                required.update(f"{prefix}{i}" for i in range(mesh_count))
+        missing = required - labels
+        if missing:
+            raise SystemExit(f"{language}: incomplete replies for {name}: missing {', '.join(sorted(missing))}")
+        extra = labels - required - optional
+        if extra:
+            raise SystemExit(f"{language}: unexpected replies for {name}: {', '.join(sorted(extra))}")
+
+
 def run(batch):
     path = out / f"batch{batch}.bin"
     first = args.first + batch * BATCH
@@ -290,7 +332,9 @@ def run(batch):
     for program, language in ((swift_program, "swift"), (rust_program, "rust")):
         subprocess.run([program, path], check=True)
         result = Path(f"{path}.{language}.txt")
-        results.append(result.read_text(encoding="utf-8").splitlines())
+        lines = result.read_text(encoding="utf-8").splitlines()
+        check_replies(cases, lines, language)
+        results.append(lines)
         result.unlink()
     swift, rust = results
     wrong = [pair for pair in zip(swift, rust) if pair[0] != pair[1]]

@@ -1,6 +1,6 @@
 use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::{
-    access::AccessHost,
+    access::{AccessHost, Allowed, Role, TextLink, allowed, text_links},
     controls::{
         Point,
         actions::Tap,
@@ -11,9 +11,9 @@ use loom_runtime::{
         engine::TextAnswer,
         page::{TextHost, TextItem, TextSpot},
     },
-    model::{Trust, Value},
-    page::{Page, Surface},
-    session::Session,
+    model::{Frame, SlotId, Trust, Value},
+    page::{AccessAction, Page, Surface},
+    session::{Event, Input as Set, Session},
 };
 
 const LETTER: f64 = 10.;
@@ -53,6 +53,13 @@ impl TextHost for Letters {
             left = right;
         }
         None
+    }
+    fn link_frames(&mut self, spot: TextSpot, links: &[TextLink], _: &Session<'_>) -> Vec<Option<Frame>> {
+        let frame = |link: &TextLink| {
+            let x = spot.inner.x + link.range.start as f64 * LETTER;
+            Frame { x, y: spot.inner.y, width: link.range.len() as f64 * LETTER, height: LINE }
+        };
+        links.iter().map(|link| Some(frame(link)).filter(|frame| frame.x < spot.inner.width)).collect()
     }
 }
 
@@ -265,4 +272,136 @@ fn only_a_press_and_its_release_ask_for_a_link() {
     assert_eq!(play(&page, &[&[(0., press(FIRST))][..], &moves].concat()).asked, 2);
     assert_eq!(play(&page, &[&[(0., press(PLAIN))][..], &moves].concat()).asked, 1);
     assert_eq!(play(&page, &click(at(100., 150.))).asked, 0);
+}
+
+struct Told {
+    page: Page<'static>,
+    surface: Surface,
+}
+
+impl Told {
+    fn open(document: &str) -> Self {
+        let bytes = compiled(&format!("state log = \"\"\nstate off = false\n{document}"));
+        let viewport = Size { width: 200., height: 200. };
+        let surface = Surface { viewport, accessibility: true, ..Surface::default() };
+        let page = Page::open_bytes(bytes.leak(), Trust::App, &[], &[], surface, &mut Letters::default()).unwrap();
+        Told { page, surface }
+    }
+
+    fn links(&self) -> Vec<Vec<(String, String)>> {
+        let view = self.page.snapshot().unwrap();
+        let told = |node| text_links(view.session, view.layout, node).unwrap();
+        view.access.iter().map(|node| told(node).into_iter().map(|link| (link.text, link.target)).collect()).collect()
+    }
+
+    fn act(&mut self, row: u32, action: AccessAction) -> bool {
+        let revision = self.page.snapshot().unwrap().revision;
+        self.page.accessibility_action(revision, row, action, Tap::default(), &mut Letters::default()).unwrap()
+    }
+
+    fn turn_off(&mut self) {
+        let off = [Event::Set(SlotId(1), Set::Bool(true))];
+        self.page.step(&off, &[], self.surface, &mut Letters::default()).unwrap();
+    }
+
+    fn log(&self) -> String {
+        let session = self.page.snapshot().unwrap().session;
+        session.values().text(session.state()[0]).unwrap()
+    }
+}
+
+fn pairs(links: &[(&str, &str)]) -> Vec<(String, String)> {
+    links.iter().map(|&(text, target)| (text.to_owned(), target.to_owned())).collect()
+}
+
+const RULES: &str = r#"VStack(spacing: 0) {
+    Text("[Read the **full** rules](rules)").markdown()
+    Text("See [the **full** rules](rules) or [help](help)").markdown()
+    Text("[One](one)[Two](two)").markdown()
+    Text("plain")
+}"#;
+
+#[test]
+fn a_partly_styled_link_is_told_as_one_link_and_opens() {
+    let mut told = Told::open(&format!(r#"{RULES}.onLink {{ log = log + url + " " }}"#));
+    assert_eq!(told.links(), [
+        pairs(&[("Read the full rules", "rules")]),
+        pairs(&[("the full rules", "rules"), ("help", "help")]),
+        pairs(&[("One", "one"), ("Two", "two")]),
+        Vec::new(),
+    ]);
+    let view = told.page.snapshot().unwrap();
+    assert_eq!(view.access.iter().map(|node| node.link.as_deref()).collect::<Vec<_>>(), [Some("rules"), None, None, None]);
+    assert_eq!(view.access[0].role, Role::Link);
+    let opened = [(0, AccessAction::Press), (1, AccessAction::Link(0)), (1, AccessAction::Link(1))];
+    for (row, action) in opened.into_iter().chain([(2, AccessAction::Link(0)), (2, AccessAction::Link(1))]) {
+        assert!(told.act(row, action));
+    }
+    assert_eq!(told.log(), "rules rules help one two ");
+    assert!(!told.act(2, AccessAction::Link(2)) && !told.act(3, AccessAction::Link(0)));
+    assert_eq!(told.page.take_unhandled_link(), None);
+}
+
+#[test]
+fn a_link_without_an_address_counts_in_markdown_only() {
+    let told = Told::open(r#"VStack { Text("Lost it? [Reset]()").markdown("links") Text(spans: [["text": "Reset", "link": ""]]) }"#);
+    assert_eq!(told.links(), [pairs(&[("Reset", "")]), Vec::new()]);
+}
+
+#[test]
+fn a_link_nobody_answers_is_left_for_the_app() {
+    let mut told = Told::open(RULES);
+    let answered = |told: &Told, row: usize| {
+        let view = told.page.snapshot().unwrap();
+        text_links(view.session, view.layout, &view.access[row]).unwrap()[0].is_answered
+    };
+    assert!(!answered(&told, 0) && !answered(&told, 1));
+    assert!(told.act(1, AccessAction::Link(1)));
+    assert_eq!(told.page.take_unhandled_link().as_deref(), Some("help"));
+    assert!(told.act(0, AccessAction::Press));
+    assert_eq!(told.page.take_unhandled_link().as_deref(), Some("rules"));
+    let told = Told::open(&format!("on link(url) {{ log = url }}\n{RULES}"));
+    assert!(answered(&told, 0) && answered(&told, 1));
+}
+
+#[test]
+fn a_disabled_or_waiting_text_opens_no_link() {
+    for modifier in ["disabled", "busy"] {
+        let words = text(&format!(".{modifier}(off).onLink {{ log = log + url }}"));
+        let mut told = Told::open(&stack(&words));
+        assert!(told.act(0, AccessAction::Link(1)));
+        told.turn_off();
+        assert!(!told.act(0, AccessAction::Link(1)));
+        assert_eq!(told.log(), "b");
+    }
+}
+
+#[test]
+fn a_link_with_a_press_of_its_own_still_opens() {
+    let page = r#"Text("[Rules](rules)").markdown().onAccessibilityPress { log = log + "press" }.onLink { log = log + url }"#;
+    let mut told = Told::open(page);
+    let view = told.page.snapshot().unwrap();
+    let node = &view.access[0];
+    assert_eq!((node.role, node.link.as_deref()), (Role::Button, Some("rules")));
+    assert!(allowed(view.session, node).unwrap().has(Allowed::PRESS));
+    assert!(told.act(0, AccessAction::Press));
+    assert_eq!(told.log(), "rules");
+}
+
+#[test]
+fn the_header_of_a_quote_is_told_before_the_links_in_it() {
+    let quote = r#""quote": ["id": "c", "header": "Swift", "link": "copy"]"#;
+    let page = format!(r#"Text(spans: [["text": "let ", {quote}], ["text": "site", "link": "site", {quote}]])"#);
+    let told = Told::open(&stack(&page));
+    assert_eq!(told.links()[0], pairs(&[("Swift", "copy"), ("site", "site")]));
+}
+
+#[test]
+fn each_link_is_told_with_the_place_the_host_gives_it() {
+    let mut told = Told::open(&stack(&format!("{} {}", text(".padding(leading: 5)"), text("").replace("170", "100"))));
+    let frames = |told: &mut Told, row| told.page.link_frames(row, &mut Letters::default()).unwrap();
+    let frame = |x, width| Some(Frame { x, y: 0., width, height: LINE });
+    assert_eq!(frames(&mut told, 0).len(), 2);
+    assert_eq!(frames(&mut told, 1), [frame(40., 40.), None]);
+    assert_eq!(frames(&mut told, 9), []);
 }

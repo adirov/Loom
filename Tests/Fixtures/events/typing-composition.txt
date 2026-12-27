@@ -325,3 +325,118 @@
   reads.name "ab你"
   reads.last "Last: ab你"
   marked -
+
+== redo during a composition
+> {"at": 5.6, "kind": "open", "about": "redo during a composition"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 5.7, "kind": "set", "state": "name", "to": "ab"}
+  reads.name "ab"
+> {"at": 5.8, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 5.9, "kind": "type", "text": "x"}
+  ! change "name" "abx"
+  text "abx"
+  selection 3 3
+  undo 1
+  reads.name "abx"
+  reads.last "Last: abx"
+> {"at": 6.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 0
+  redo true
+  reads.name "ab"
+  reads.last "Last: ab"
+> {"at": 6.1, "kind": "mark", "text": "ni"}
+  ! change "name" "abni"
+  text "abni"
+  selection 4 4
+  marked 2 4
+  redo false
+  reads.name "abni"
+  reads.last "Last: abni"
+> {"at": 6.2, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+> {"at": 6.3, "kind": "insert", "text": "你"}
+  ! change "name" "ab你"
+  text "ab你"
+  selection 3 3
+  undo 1
+  reads.name "ab你"
+  reads.last "Last: ab你"
+  marked -
+> {"at": 6.4, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 0
+  redo true
+  reads.name "ab"
+  reads.last "Last: ab"
+
+== a word erased during a composition
+> {"at": 6.5, "kind": "open", "about": "a word erased during a composition"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 6.6, "kind": "set", "state": "name", "to": "one two"}
+  reads.name "one two"
+> {"at": 6.7, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one two"
+  selection 7 7
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 6.8, "kind": "mark", "text": "ni"}
+  ! change "name" "one twoni"
+  text "one twoni"
+  selection 9 9
+  marked 7 9
+  reads.name "one twoni"
+  reads.last "Last: one twoni"
+> {"at": 6.9, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" "one two"
+  text "one two"
+  selection 7 7
+  reads.name "one two"
+  reads.last "Last: one two"
+  marked -
+> {"at": 7.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+> {"at": 7.1, "kind": "type", "text": "x"}
+  ! change "name" "one twox"
+  text "one twox"
+  selection 8 8
+  undo 1
+  reads.name "one twox"
+  reads.last "Last: one twox"
+> {"at": 7.2, "kind": "mark", "text": "ni"}
+  ! change "name" "one twoxni"
+  text "one twoxni"
+  selection 10 10
+  marked 8 10
+  reads.name "one twoxni"
+  reads.last "Last: one twoxni"
+> {"at": 7.3, "kind": "key", "key": "backspace"}
+  ! change "name" "one twox"
+  text "one twox"
+  selection 8 8
+  reads.name "one twox"
+  reads.last "Last: one twox"
+  marked -
+> {"at": 7.4, "kind": "key", "key": "backspace"}
+  ! change "name" "one two"
+  text "one two"
+  selection 7 7
+  undo 2
+  reads.name "one two"
+  reads.last "Last: one two"

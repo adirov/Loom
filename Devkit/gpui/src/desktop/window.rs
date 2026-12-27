@@ -275,10 +275,13 @@ pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool
 #[ffi_export]
 pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
-    let result = RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).map(|()| page.is_guarded()));
+    let result = RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).map(|()| (page.is_guarded(), page.plays())));
     match result {
-        Ok(guarded) => {
+        Ok((guarded, plays)) => {
             note_rust_page_shield(guarded);
+            if plays {
+                loom_host_pace(1. / 60.);
+            }
             true
         }
         Err(_) => false,

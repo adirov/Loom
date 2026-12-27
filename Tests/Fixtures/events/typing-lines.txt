@@ -449,3 +449,46 @@
   ? line.0 -
   ? line.1 -
   caret -
+
+== home and end from a selection to the left
+> {"at": 10.5, "kind": "open", "about": "home and end from a selection to the left"}
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 10.6, "kind": "set", "state": "note", "to": "one\ntwo\nthree"}
+  reads.note "one\ntwo\nthree"
+> {"at": 10.7, "kind": "focus", "id": "note"}
+  focus note
+  text "one\ntwo\nthree"
+  selection 13 13
+  undo 0
+  redo false
+  caret 2 5
+  reads.focused "Focus: note"
+  ? line.0 0>3
+  ? line.1 4>7
+  ? line.2 8>13
+> {"at": 10.8, "kind": "select", "from": 9, "to": 9}
+  selection 9 9
+  caret 2 1
+> {"at": 10.9, "kind": "key", "key": "up", "modifiers": ["shift"]}
+  selection 9 5
+  caret 1 1
+> {"at": 11.0, "kind": "key", "key": "up", "modifiers": ["shift"]}
+  selection 9 1
+  caret 0 1
+> {"at": 11.1, "kind": "key", "key": "end"}
+  selection 13 13
+  caret 2 5
+> {"at": 11.2, "kind": "select", "from": 9, "to": 9}
+  selection 9 9
+  caret 2 1
+> {"at": 11.3, "kind": "key", "key": "up", "modifiers": ["shift"]}
+  selection 9 5
+  caret 1 1
+> {"at": 11.4, "kind": "key", "key": "up", "modifiers": ["shift"]}
+  selection 9 1
+  caret 0 1
+> {"at": 11.5, "kind": "key", "key": "home"}
+  selection 0 0
+  caret 0 0

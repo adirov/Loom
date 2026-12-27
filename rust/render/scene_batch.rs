@@ -1059,7 +1059,7 @@ impl Painter<'_> {
         let [Draw::Picture(index)] = list.commands else { return Ok(None) };
         list.validate()?;
         let picture = list.pictures[*index as usize];
-        Ok((picture.shape.frame == layer.frame && picture.shape.radii == [0.; 4]).then_some(picture))
+        Ok((picture.shape.radii == [0.; 4]).then_some(picture))
     }
 
     fn softened(
@@ -1635,7 +1635,8 @@ impl Painter<'_> {
                 if stencil.is_empty() {
                     return Ok(());
                 }
-                let inner = Edges::frame(self.bounds(stencil.clone()));
+                let mask = self.layout.and_then(|layout| layout.mask_frame(owner));
+                let inner = Edges::frame(mask.map_or(bounds, |mask| moved(bounds.x, bounds.y).bounds(mask)));
                 let whole = Edges::frame(bounds);
                 canvas.t.bounds(
                     Edges {
@@ -2577,7 +2578,7 @@ impl Painter<'_> {
                     let covers = style.force_blur
                         && style.custom_tint
                         && style.tint.is_some_and(|tint| tint[3] >= 1.);
-                    if !covers && self.frosted(batch, canvas, shell, self.frost(style)) {
+                    if !covers && self.scene.allows_lenses() && self.frosted(batch, canvas, shell, self.frost(style)) {
                         panel.color = 0;
                     }
                 }

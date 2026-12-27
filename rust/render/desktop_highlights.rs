@@ -197,14 +197,22 @@ impl Lines<'_> {
         Ok(())
     }
 
-    pub fn link(&self, bytes: TableRange, mut add: impl FnMut(Frame)) -> Result<(), Error> {
+    pub fn link(&self, bytes: TableRange, add: impl FnMut(Frame)) -> Result<(), Error> {
+        self.grown(bytes, LINK_SLOP, add)
+    }
+
+    pub fn text(&self, bytes: TableRange, add: impl FnMut(Frame)) -> Result<(), Error> {
+        self.grown(bytes, 0., add)
+    }
+
+    fn grown(&self, bytes: TableRange, by: f64, mut add: impl FnMut(Frame)) -> Result<(), Error> {
         self.pieces(bytes, |index, x, width| {
             let (ascent, descent) = self.metrics[index];
             add(Frame {
                 x,
-                y: self.bands[index].origin[1] - ascent - LINK_SLOP,
+                y: self.bands[index].origin[1] - ascent - by,
                 width,
-                height: ascent + descent + LINK_SLOP * 2.,
+                height: ascent + descent + by * 2.,
             });
             Ok(())
         })

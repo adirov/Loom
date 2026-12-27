@@ -57,44 +57,44 @@ struct LoomTransitionStaging: Equatable {
     enum Page { case incoming, outgoing }
 
     struct Fade: Equatable {
-        let page: Page
-        let opacity: Float
-        let duration: TimeInterval
+        let page: Page, opacity: Float, duration: TimeInterval
     }
 
-    let incomingBackdrop: Float?
-    let outgoingBackdrop: Float?
-    let fade: Fade
+    let incomingBackdrop: Float?, outgoingBackdrop: Float?, fade: Fade
     private let isPush: Bool
 
     init(isPush: Bool, interactive: Bool, duration: TimeInterval) {
         self.isPush = isPush
+        if loomRustControls {
+            let plan = loom_nav_stage(isPush, interactive, duration)
+            incomingBackdrop = plan.incoming < 0 ? nil : plan.incoming
+            outgoingBackdrop = plan.outgoing < 0 ? nil : plan.outgoing
+            fade = Fade(page: plan.enter ? .incoming : .outgoing, opacity: plan.alpha, duration: plan.duration)
+            return
+        }
         incomingBackdrop = interactive ? nil : isPush ? 0 : 1
         outgoingBackdrop = interactive ? nil : 1
         fade = Fade(page: isPush ? .incoming : .outgoing, opacity: isPush ? 1 : 0, duration: duration / 3)
     }
 
-    func parksBeforeAttach(isAttached: Bool) -> Bool { isPush && !isAttached }
+    func parksBeforeAttach(isAttached: Bool) -> Bool { loomRustControls ? loom_nav_park(isPush, isAttached) : isPush && !isAttached }
 }
 
 struct LoomPageFrameChange: Equatable {
-    enum Step: Equatable {
-        case keep
-        case place
-        case animate
-    }
+    enum Step: UInt8, Equatable { case keep, place, animate }
 
-    let slidesFrom: CGFloat?
-    let growsFrom: CGRect?
+    let slidesFrom: CGFloat?, growsFrom: CGRect?
 
     static func step(from current: CGRect, to target: CGRect, animated: Bool, hasLayer: Bool) -> Step {
+        if loomRustControls { return Step(rawValue: loom_nav_step(.init(current), .init(target), animated, hasLayer)) ?? .keep }
         guard current != target else { return .keep }
         return animated && hasLayer ? .animate : .place
     }
 
     init(shownY: CGFloat, shownBounds: CGRect, placedY: CGFloat, placedBounds: CGRect) {
-        slidesFrom = shownY == placedY ? nil : shownY
-        growsFrom = shownBounds.size == placedBounds.size ? nil : shownBounds
+        let change = loomRustControls ? loom_nav_resize(shownY, .init(shownBounds), placedY, .init(placedBounds)) : nil
+        slidesFrom = (change.map { $0 & 1 == 0 } ?? (shownY == placedY)) ? nil : shownY
+        growsFrom = (change.map { $0 & 2 == 0 } ?? (shownBounds.size == placedBounds.size)) ? nil : shownBounds
     }
 }
 
@@ -127,16 +127,18 @@ struct LoomSwipeBackPlan {
         let activeX: CGFloat, previousX: CGFloat, activeOpacity: Float, travelled: CGFloat
     }
 
-    let activeRestX: CGFloat
-    let coversPrevious: Bool
+    let activeRestX: CGFloat, coversPrevious: Bool
     var previousRestX: CGFloat { previousStart + previousInset }
     private let width: CGFloat, previousStart: CGFloat, previousInset: CGFloat, fullSlide: Bool
 
     init(geometry: LoomStageGeometry, active: LoomPageMetrics, previous: LoomPageMetrics, shift: CGFloat?) {
+        (width, fullSlide, previousInset) = (geometry.width, active.fullSlide, previous.insetLeft)
+        if loomRustControls {
+            let plan = loom_nav_back_plan(geometry.stage, active.route, previous.route, Double(shift ?? .nan))
+            (activeRestX, previousStart, coversPrevious) = (CGFloat(plan.active), CGFloat(plan.previous), plan.covers)
+            return
+        }
         let keptLeft = active.keptLeft(in: geometry.width)
-        width = geometry.width
-        fullSlide = active.fullSlide
-        previousInset = previous.insetLeft
         activeRestX = keptLeft + active.insetLeft
         coversPrevious = keptLeft == 0
         previousStart = keptLeft > 0 ? 0 : NavigationLayout.retreat(width: geometry.slotWidth, fullSlide: active.fullSlide, shift: shift)

@@ -269,6 +269,7 @@ impl SliderInput {
         Some(Slide {
             id: element.id,
             grab,
+            previewed: matches!(self.track, Track::Seek { live: false, .. }),
         })
     }
 
@@ -298,6 +299,7 @@ impl SliderInput {
 pub struct Slide {
     id: InstanceId,
     grab: Option<f64>,
+    previewed: bool,
 }
 
 impl Slide {
@@ -317,6 +319,7 @@ impl Slide {
                 slider.nudge(std::mem::replace(last, point.y) - point.y, out);
             }
         } else {
+            self.previewed |= matches!(slider.track, Track::Seek { live: false, .. });
             slider.drag(slider.local(point), scrub, out);
         }
     }
@@ -329,7 +332,7 @@ impl Slide {
         out: &mut Vec<Change>,
     ) {
         let e = slider.scrubber;
-        if matches!(slider.track, Track::Seek { live: false, .. }) {
+        if self.previewed || matches!(slider.track, Track::Seek { live: false, .. }) {
             out.push(Change::Preview {
                 instance: slider.instance,
                 fraction: None,

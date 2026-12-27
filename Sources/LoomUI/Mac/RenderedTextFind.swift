@@ -2,13 +2,9 @@ import LoomCore
 import LoomCoreAnimationCA
 
 struct LoomRenderedTextEntry: FindEntry {
-    weak var element: Element?
-    weak var layer: CALayer?
-    weak var box: TextBox?
-    let sourceRange: NSRange
-    let glyphs: LoomFindGlyphGroup
-    let flatGeneration: Int?
-    let revealed: Bool
+    weak var element: Element?, layer: CALayer?, box: TextBox?
+    let sourceRange: NSRange, glyphs: LoomFindGlyphGroup, flatGeneration: Int?, revealed: Bool
+    var rust = false
     var text: NSString? { box?.string }
 }
 
@@ -25,34 +21,38 @@ extension LoomView {
     typealias FindHighlightTarget = CALayer
 
     func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot {
-        wakeSwiftLayout()
-        return Self.collectRenderedText(runtime.root, rootLayer: layer, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor, theme: theme)
+        let laid = rustPage?.findLayers()
+        if laid == nil { wakeSwiftLayout() }
+        return Self.collectRenderedText(runtime.root, rootLayer: layer, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor, theme: theme, letters: laid ?? (loomRustControls ? rustPage?.displayedText() : nil))
     }
 
-    static func collectRenderedText(_ root: Element, rootLayer: CALayer?, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, theme: LoomTheme) -> LoomRenderedTextSnapshot {
+    static func collectRenderedText(_ root: Element, rootLayer: CALayer?, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, theme: LoomTheme, letters: [ObjectIdentifier: CALayer]? = nil) -> LoomRenderedTextSnapshot {
         collectRenderedText(root, state: state, budget: &budget, hidden: hidden, initial: (flat: Optional<FlatLayer>.none, offset: CGPoint.zero)) { element, context in
+            if letters != nil { return context }
             let ownFlat = element.renderObject as? FlatLayer, flat = ownFlat ?? context.flat
             let offset = flat == nil || ownFlat != nil ? CGPoint.zero : (element.kind.isTransparent ? context.offset : CGPoint(x: context.offset.x + element.frame.minX, y: context.offset.y + element.frame.minY))
             return (flat, offset)
         } read: { element, context, budget, omissions in
             let box = element.textLayout as? TextBox
             guard box != nil || element.textLayout == nil else { return nil }
-            let textLayer = element.renderObject as? TextLayer, layer: CALayer? = textLayer ?? context.flat
+            let shown = letters?[ObjectIdentifier(element)]
+            let textLayer = letters == nil ? element.renderObject as? TextLayer : nil, layer: CALayer? = shown ?? textLayer ?? context.flat
             let painted = context.flat?.displayedGeneration == context.flat?.generation && context.flat?.paintedContents != nil
             let facts = FindTextFacts(isLaidOut: box != nil, isSecret: box?.key.secret ?? !element.style.secretText.isEmpty, isEmpty: box?.string.length == 0,
-                                      isDisplayed: textLayer.map { $0.displayedBox === box } == true || painted,
+                                      isDisplayed: shown != nil || textLayer.map { $0.displayedBox === box } == true || painted,
                                       isPlain: box?.key.host == nil && textLayer?.roll == nil && textLayer?.letters == nil && textLayer?.morph == nil && textLayer?.shader == nil)
             let (omitted, clip) = facts.omission { layer.flatMap { findClip(in: $0, root: rootLayer, viewport: false) } }
             if let omitted { omissions.insert(omitted) }
             guard let box, let clip else { return nil }
             let revealed = textLayer?.revealed == true
-            let origin = TextLayer.origin(box, bounds: textLayer?.bounds ?? CGRect(origin: .zero, size: element.frame.size), inset: element.style.padding, align: element.style.textAlign)
+            let origin = TextLayer.origin(box, bounds: shown?.bounds ?? textLayer?.bounds ?? CGRect(origin: .zero, size: element.frame.size),
+                                          inset: shown == nil ? element.style.padding : Insets(), align: element.style.textAlign)
             let shift = textLayer == nil ? CGPoint(x: origin.x + context.offset.x, y: origin.y + context.offset.y) : origin
             var group = LoomFindGlyphGroup()
             box.forEachFindGlyph(revealed: revealed, color: textLayer?.color ?? theme.color(element.effectiveForeground, default: "text"), budget: &budget) { glyph in
                 if let glyph = glyph.moved(by: shift, visibleIn: clip) { group.append(glyph) }
             }
-            return (box.string, group, { LoomRenderedTextEntry(element: element, layer: layer, box: box, sourceRange: $0, glyphs: $1, flatGeneration: textLayer == nil ? context.flat?.generation : nil, revealed: revealed) })
+            return (box.string, group, { LoomRenderedTextEntry(element: element, layer: layer, box: box, sourceRange: $0, glyphs: $1, flatGeneration: textLayer == nil ? context.flat?.generation : nil, revealed: revealed, rust: shown != nil) })
         }
     }
 
@@ -64,7 +64,7 @@ extension LoomView {
         return row
     }
 
-    func revealsText(of element: Element) -> Bool { (element.renderObject as? TextLayer)?.revealed == true }
+    func revealsText(of element: Element) -> Bool { rustPage?.isLive != true && (element.renderObject as? TextLayer)?.revealed == true }
 
     func readProjectedRow(_ projected: (runtime: LoomRuntime, row: Element), like live: Element?, width: CGFloat, image: ((String) -> LoomPixelImage?)?,
                           budget: inout Int) -> (LoomRenderedTextSnapshot, LoomRenderedTextState)? {
@@ -96,7 +96,13 @@ extension LoomView {
     }
 
     func findScrollConverter(for entry: LoomRenderedTextEntry, in scroll: Element) -> ((CGRect) -> CGRect)? {
-        guard let layer = entry.layer, let content = (scroll.renderObject as? ScrollLayer)?.content else { return nil }
+        guard let layer = entry.layer else { return nil }
+        if entry.rust, let root = self.layer {
+            let frame = rect(of: scroll), position = scroll.scrollPosition
+            let dx = (scroll.kind == .hscroll ? position : 0) - frame.minX, dy = (scroll.kind == .scroll ? position : 0) - frame.minY
+            return { layer.convert($0, to: root).offsetBy(dx: dx, dy: dy) }
+        }
+        guard let content = (scroll.renderObject as? ScrollLayer)?.content else { return nil }
         return { layer.convert($0, to: content) }
     }
 
@@ -126,6 +132,7 @@ extension LoomView {
 
     func validateFindEntry(_ entry: LoomRenderedTextEntry, element: Element) -> Bool {
         guard let layer = entry.layer, let box = entry.box, element.textLayout as? TextBox === box else { return false }
+        if entry.rust { return rustPage?.isLive == true && findClip(in: layer, viewport: false) != nil }
         if let text = layer as? TextLayer {
             guard text.owner === element, text.displayedBox === box, text.revealed == entry.revealed else { return false }
         } else if let flat = layer as? FlatLayer {

@@ -11,7 +11,7 @@ const DAY: f64 = 86_400.;
 const STREAM: u64 = 3;
 const REVEAL: f64 = 0.3;
 const HIDE: f64 = 0.4;
-pub(super) const WAKE: f64 = 1. / 30.;
+const WAKE: f64 = 1. / 30.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct MediaDust {
@@ -44,6 +44,10 @@ impl Clock {
             self.now = time - self.delay;
         }
         self.stopped = !runs;
+    }
+
+    pub fn wake(&self) -> Option<f64> {
+        (!self.stopped).then_some(WAKE)
     }
 }
 

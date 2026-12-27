@@ -11,6 +11,7 @@ pub fn clusters(source: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn source_columns(source: &str) -> Vec<(u32, u32)> {
     let mut columns = Vec::with_capacity(source.len());
     let mut start = 0;
@@ -20,6 +21,17 @@ pub(crate) fn source_columns(source: &str) -> Vec<(u32, u32)> {
         start = end;
     }
     columns
+}
+
+pub(crate) fn columns(mut source: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if source.is_empty() {
+            return None;
+        }
+        let column = first_column(source);
+        source = &source[column.len()..];
+        Some(column)
+    })
 }
 
 pub(crate) fn first_column(source: &str) -> &str {
@@ -99,7 +111,8 @@ mod tests {
     #[test]
     fn quotes_and_brackets_are_columns_of_their_own() {
         let source = "\"\u{301}\u{302}x)\u{200d}👩e\u{301}\r\n\u{600}\"";
-        let columns: Vec<_> = source_columns(source).into_iter().map(|(s, e)| &source[s as usize..e as usize]).collect();
+        let columns: Vec<_> =
+            source_columns(source).into_iter().map(|(s, e)| &source[s as usize..e as usize]).collect();
         assert_eq!(columns, ["\"", "\u{301}\u{302}", "x", ")", "\u{200d}", "👩", "e\u{301}", "\r\n", "\u{600}\""]);
     }
 
@@ -132,7 +145,8 @@ mod tests {
             "\u{600}1",
         ];
         for text in texts {
-            let edges: Vec<usize> = clusters(text).iter().map(|&(start, _)| start as usize).chain([text.len()]).collect();
+            let edges: Vec<usize> =
+                clusters(text).iter().map(|&(start, _)| start as usize).chain([text.len()]).collect();
             for at in (0..=text.len()).filter(|&at| text.is_char_boundary(at)) {
                 assert!(!surely_splits(text, at) || edges.contains(&at), "{text:?} {at}");
             }
@@ -152,8 +166,7 @@ mod tests {
 }
 
 pub fn utf16_column(line: &str, column: u32) -> usize {
-    let before = source_columns(line).into_iter().take(column.saturating_sub(1) as usize);
-    before.map(|(start, end)| line[start as usize..end as usize].encode_utf16().count()).sum()
+    columns(line).take(column.saturating_sub(1) as usize).map(|c| c.encode_utf16().count()).sum()
 }
 
 pub(crate) fn is_letter(text: &str) -> bool {

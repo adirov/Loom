@@ -9,7 +9,5 @@ public enum LoomLazyTextFindPlan {
         loomRustControls ? loom_find_pause(processed, first, now, deadline) : processed > first && now >= deadline
     }
 
-    public static func matchesSearch(searchID: UUID, requestedID: UUID) -> Bool {
-        searchID == requestedID
-    }
+    public static func matchesSearch(searchID: UUID, requestedID: UUID) -> Bool { searchID == requestedID }
 }

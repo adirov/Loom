@@ -477,6 +477,96 @@ fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     page.layout.tree.forget_reach(e);
 }
 
+fn shaded(stops: &[(f64, &str)], fields: &[(&str, Input<'_>)]) -> (PageLayout, u32) {
+    use crate::display::effects::{Shades, Shape};
+
+    let mut page = repeaters(1);
+    let dot = page.layout.tree.children(page.root())[0];
+    animate(&mut page, dot, fields);
+    let given: Vec<_> = stops.iter().map(|&(at, name)| (at, page.theme.ink(name, true))).collect();
+    let mut sorted = given.clone();
+    crate::display::effects::in_order(&mut sorted);
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).gradient = Some(Shades {
+        shape: Shape::Conic { center: [0.5; 2], angle: 0. }, stops: sorted, given: Some(given.into()),
+    });
+    page.effects.insert(dot, fx);
+    (page, dot)
+}
+
+fn shown_stops(page: &mut PageLayout, scene: &mut Scene, time: f64) -> Vec<(f64, [f64; 4])> {
+    page.scene_at(Stage::at(time), Size { width: 420., height: 300. }, Grid::default(), scene);
+    let [gradient] = scene.gradients[..] else { panic!("one gradient") };
+    let stops = gradient.stops.slice(&scene.stops).unwrap();
+    stops.iter().map(|&(at, color)| (at, color.map(|part| (part * 1000.).round() / 1000.))).collect()
+}
+
+const RED: [f64; 4] = [1., 0., 0., 1.];
+const BLUE: [f64; 4] = [0., 0., 1., 1.];
+const CLEAR_GREEN: [f64; 4] = [0., 1., 0., 0.];
+
+#[test]
+fn keyframes_mix_the_straight_colors_of_a_gradient_and_give_them_back() {
+    let [first, second] = [["#ff0000", "#0000ff"], ["#00ff0000", "#ff0000"]].map(|row| row.map(Input::Text));
+    let frames = [Input::List(&first), Input::List(&second)];
+    let (mut page, _) = shaded(&[(0., "#0000ff"), (1., "#0000ff")], &[
+        ("gradientColors", Input::List(&frames)), ("duration", Input::Double(1.)), ("curve", Input::Text("linear")),
+    ]);
+    let mut scene = Scene::default();
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.), [(0., RED), (1., BLUE)]);
+    assert!(scene.missing.is_empty());
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.5), [(0., [0.5, 0.5, 0., 0.5]), (1., [0.5, 0., 0.5, 1.])]);
+    assert!(scene.wake.is_some_and(|wake| wake <= FRAME));
+    assert_eq!(shown_stops(&mut page, &mut scene, 1.), [(0., BLUE), (1., BLUE)]);
+    assert_eq!(scene.wake, None);
+}
+
+#[test]
+fn moving_gradient_stops_keep_their_own_colors_when_they_pass_each_other() {
+    let rows = [[0., 1.], [1., 0.]].map(|row| row.map(Input::Double));
+    let frames = [Input::List(&rows[0]), Input::List(&rows[1])];
+    let (mut page, _) = shaded(&[(0.8, "#ff0000"), (0.2, "#0000ff")], &[
+        ("gradientStops", Input::List(&frames)), ("duration", Input::Double(1.)), ("curve", Input::Text("linear")),
+    ]);
+    let mut scene = Scene::default();
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.), [(0., RED), (1., BLUE)]);
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.75), [(0.25, BLUE), (0.75, RED)]);
+    assert_eq!(shown_stops(&mut page, &mut scene, 2.), [(0.2, BLUE), (0.8, RED)]);
+}
+
+#[test]
+fn gradient_frames_that_do_not_fit_the_gradient_change_nothing() {
+    let colors = ["#ff0000", "#0000ff", "#ff0000"].map(Input::Text);
+    let uneven = [Input::List(&colors[..2]), Input::List(&colors)];
+    let longer = [Input::List(&colors), Input::List(&colors)];
+    for frames in [&uneven, &longer] {
+        let (mut page, _) = shaded(&[(0., "#ff0000"), (1., "#0000ff")], &[
+            ("gradientColors", Input::List(frames)), ("duration", Input::Double(1.)),
+        ]);
+        assert_eq!(shown_stops(&mut page, &mut Scene::default(), 0.5), [(0., RED), (1., BLUE)]);
+    }
+}
+
+#[test]
+fn a_still_repeating_gradient_requests_no_frames_and_the_mac_plays_its_own() {
+    let colors = ["#00ff0000", "#ff0000"].map(Input::Text);
+    let other = ["#ff0000", "#ff0000"].map(Input::Text);
+    let still = [Input::List(&colors), Input::List(&colors)];
+    let moving = [Input::List(&colors), Input::List(&other)];
+    let page = |frames: &[Input<'_>]| shaded(&[(0., "#ff0000"), (1., "#0000ff")], &[
+        ("gradientColors", Input::List(frames)), ("duration", Input::Double(1.)), ("repeat", Input::Bool(true)),
+    ]);
+    let mut scene = Scene::default();
+    let (mut quiet, _) = page(&still);
+    assert_eq!(shown_stops(&mut quiet, &mut scene, 0.5), [(0., CLEAR_GREEN), (1., RED)]);
+    assert_eq!(scene.wake, None);
+    let (mut native, dot) = page(&moving);
+    native.set_native_loops(true);
+    let mut scene = Scene::default();
+    assert_eq!(shown_stops(&mut native, &mut scene, 0.5), [(0., RED), (1., BLUE)]);
+    assert_eq!((scene.wake, &scene.missing[..]), (None, &[(dot, crate::display::effects::key::KEYFRAMES)][..]));
+}
+
 #[test]
 fn keyframes_drive_the_stroke_of_a_mask_without_drawing_a_border() {
     use crate::display::{Cap, Join, MaskOperand};

@@ -3,6 +3,7 @@ mod confetti;
 mod grab;
 pub(crate) mod events;
 mod layers;
+mod movement;
 pub(in crate::display) mod links;
 mod platformer;
 pub(in crate::display) mod soft;
@@ -223,6 +224,7 @@ pub(crate) struct Simulations {
     first: Option<InstanceId>,
     primary: Option<InstanceId>,
     pub heard: events::Heard,
+    host: events::Host,
     host_tick: bool,
     pending_tick: Option<f64>,
 }
@@ -238,6 +240,28 @@ impl super::Scene {
     pub(crate) fn physics_worlds(&self) -> Option<Arc<std::sync::Mutex<Simulations>>> {
         let held = self.simulations.lock().is_ok_and(|sims| !sims.worlds.is_empty());
         held.then(|| self.simulations.clone())
+    }
+
+    pub fn physics_keys(&self, keys: &std::collections::BTreeSet<String>) -> bool {
+        let Ok(mut sims) = self.simulations.lock() else { return false };
+        let input = loom_scene_2d::held_input(keys);
+        let mut drives = false;
+        for sim in sims.worlds.values_mut() {
+            if sim.controllers.iter_mut().any(|controller| controller.keys) {
+                sim.held = input;
+                drives = true;
+            }
+        }
+        drives
+    }
+
+    pub fn body_displacement(&self, id: InstanceId) -> Option<[f64; 2]> {
+        let sims = self.simulations.lock().ok()?;
+        sims.worlds.values().find_map(|sim| {
+            let member = sim.members.get(&id)?;
+            let delta = sim.world.position(member.id) * sim.config.scale - member.start;
+            (delta.x.is_finite() && delta.y.is_finite()).then_some([delta.x.into(), delta.y.into()])
+        })
     }
 
     pub fn take_physics_tick(&self) -> Option<f64> {
@@ -266,6 +290,7 @@ struct Simulation {
     names: LayerNames,
     world: World,
     controllers: loom_scene_2d::Controllers,
+    held: loom_game::PlatformerInput,
     clock: FixedClock,
     tick_every: i64,
     time: f64,
@@ -286,6 +311,8 @@ struct Simulation {
     heard: events::Heard,
     was_awake: bool,
     last_tick: f64,
+    drives: std::collections::BTreeMap<i32, movement::Drive>,
+    arrivals: Vec<Arc<str>>,
     grab: Option<grab::Grab>,
     confetti: confetti::Confetti,
     shown_alpha: f32,
@@ -336,7 +363,7 @@ impl Simulations {
             **sim = Simulation::new(config, size, trust, time);
         }
         sim.drawn = true;
-        sim.heard = self.heard;
+        sim.heard = self.host.hearing(self.heard);
         if let Some((due, elapsed)) = sim.wind(time) {
             for _ in 0..due {
                 sim.step();
@@ -439,7 +466,7 @@ impl Simulations {
                 soft.drawn = false;
             }
             let active = !sim.config.paused
-                && (sim.world.awake_body_count() > 0 || sim.softs_move() || sim.heard.keeps_time() || sim.confetti.active());
+                && (sim.world.awake_body_count() > 0 || sim.softs_move() || sim.heard.keeps_time() || sim.held != Default::default() || !sim.drives.is_empty() || sim.confetti.active());
             if active {
                 sim.started = true;
             }
@@ -463,9 +490,11 @@ impl Simulation {
 
     fn step(&mut self) {
         self.confetti.step(self.clock.dt() as f32, &self.config, self.size[1]);
+        self.drive(false);
         self.step_controllers();
         self.couple(self.clock.dt() as f32);
         self.world.step(self.clock.dt() as f32, self.config.substeps);
+        self.drive(true);
         self.break_ties();
     }
 
@@ -539,6 +568,7 @@ impl Simulation {
             size,
             world,
             controllers: Default::default(),
+            held: Default::default(),
             tick_every: FixedClock::ticks_every(
                 config.hz,
                 config.tick_hz.min(match trust {
@@ -563,6 +593,8 @@ impl Simulation {
             soft_limit: if trust == Trust::Untrusted { 96 } else { 384 },
             soft_time: 0.,
             soft_alpha: 1.,
+            drives: Default::default(),
+            arrivals: Vec::new(),
             grab: None,
             confetti: confetti::Confetti::new(trust, config.seed),
             shown_alpha: 1.,
@@ -587,6 +619,7 @@ impl Simulation {
             self.release_grab();
         }
         if let Some(m) = self.members.remove(&id) {
+            self.drives.remove(&m.id);
             self.controllers.remove(m.id);
             self.untie(|owner, target| owner == m.id || target == Some(m.id));
             self.world.destroy_body(m.id);
@@ -736,6 +769,47 @@ mod tests {
         worlds
             .place(WORLD, ITEM, item(None), V2::ZERO, 0.)
             .unwrap()
+    }
+
+    #[test]
+    fn positional_audio_follows_the_body_relative_to_its_original_offset() {
+        let mut sims = Simulations::default();
+        sims.begin(WORLD, FRAME, config(), Trust::App, 0.);
+        sims.place(WORLD, ITEM, item(None), V2::new(0.5, 0.25), 0.).unwrap();
+        let sim = sims.worlds.get_mut(&WORLD).unwrap();
+        sim.world.set_transform(sim.members[&ITEM].id, V2::new(1.25, 0.), 0.);
+        let scene = super::super::Scene {
+            simulations: Arc::new(std::sync::Mutex::new(sims)),
+            ..Default::default()
+        };
+        assert_eq!(scene.body_displacement(ITEM), Some([37.5, -12.5]));
+        assert_eq!(scene.body_displacement(WORLD), None);
+    }
+
+    #[test]
+    fn glides_land_on_the_fixed_step_and_steering_brakes_at_the_destination() {
+        let mut sims = Simulations::default();
+        let mut body = item(None);
+        body.body.kind = BodyType::Kinematic;
+        body.body.velocity = V2::ZERO;
+        body.body.spin = 0.;
+        sims.begin(WORLD, FRAME, config(), Trust::App, 0.);
+        sims.place(WORLD, ITEM, body, V2::ZERO, 0.).unwrap();
+        let sim = sims.worlds.get_mut(&WORLD).unwrap();
+        let id = sim.members[&ITEM].id;
+        sim.glide(id, 100., 50., 0.5);
+        for _ in 0..59 { sim.step(); }
+        assert!(sim.world.position(id).x < 2.);
+        sim.step();
+        assert_eq!(sim.world.position(id), V2::new(2., 1.));
+        assert_eq!(sim.world.linear_velocity(id), V2::ZERO);
+        sim.steer(id, 40., None, 100., 400.);
+        for _ in 0..240 { sim.step(); }
+        assert!(sim.drives.is_empty());
+        assert!((sim.world.position(id).x * 50. - 40.).abs() <= 1.5);
+        assert_eq!(sim.world.position(id).y, 1.);
+        sim.fling(id, true, 0., 0.);
+        assert!((-22. ..= -14.).contains(&sim.world.linear_velocity(id).y));
     }
 
     #[test]

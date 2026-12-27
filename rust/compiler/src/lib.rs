@@ -45,7 +45,7 @@ pub mod shader;
 pub mod syntax;
 mod text;
 
-pub use codegen::{Compiled, ComponentCall, DebugSymbols, DocumentFunction, ModuleSource, Prelude, Resolver, SourceSite};
+pub use codegen::{Compiled, ComponentCall, DebugSymbols, DocumentFunction, ExpressionSymbol, ModuleSource, Prelude, Resolver, SourceSite};
 pub use error::{CompileError, Edit, Fix, TypeCompletion, excerpt};
 pub use lexer::{Lexer, Token, TokenKind};
 pub use parser::{Parser, parse, syntax_errors};
@@ -97,6 +97,17 @@ pub fn compile_with_source_map(
     let mut map = SourceMap::new();
     let compiled = codegen::compile(source, options, performance_checks, None, resources, None, codegen::Capture::SourceMap(&mut map))?;
     Ok((compiled, map))
+}
+
+pub fn compile_with_symbols(
+    source: &str,
+    options: &Options,
+    resources: Resources<'_>,
+    binary_assets: BinaryAssets<'_>,
+) -> Result<Compiled, CompileError> {
+    let mut map = SourceMap::new();
+    let capture = codegen::Capture::SourceMap(&mut map);
+    codegen::compile(source, options, false, None, Some(resources), Some(binary_assets), capture)
 }
 
 pub fn compile_with_performance_checks(source: &str, options: &Options) -> Result<Compiled, CompileError> {

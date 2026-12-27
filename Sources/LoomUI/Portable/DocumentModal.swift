@@ -481,7 +481,7 @@ public final class LoomDocumentModal: NSObject {
     }
 
     private var morphBorder: (width: CGFloat, color: LoomColor?) {
-        guard let style = rootView.loomView.element(id: "modal.container")?.style, let ref = style.borderColor else { return (0, nil) }
+        guard let style = rootView.loomView.visualStyle(ofElement: "modal.container"), let ref = style.borderColor else { return (0, nil) }
         let color = rootView.loomView.theme.color(ref, default: "clear")
         guard let width = Self.morphBorder(borderWidth: style.borderWidth, alpha: color.alpha) else { return (0, nil) }
         return (width, color)

@@ -5,11 +5,9 @@ import LoomCoreAnimationCA
 final class LoomRowPins: LoomViewPlugin {
     private weak var view: LoomView?
     private let state = LoomRowPinState()
-    private var held = false
-    private var motionSerial = 0
-    private var announcing = false
+    private var motionSerial = 0, held = false, announcing = false
     private var movedAt: TimeInterval = 0
-    private let motion = LoomRowPinMotion()
+    let follower = LoomGlideFollower(key: "loom.rowPin.glide")
 
     init(view: LoomView) { self.view = view }
 
@@ -17,16 +15,10 @@ final class LoomRowPins: LoomViewPlugin {
     var blocksScrollFastPath: Bool { false }
     private var reducesMotion: Bool { LoomStandardLibrary.reduceMotionOverride ?? LoomMotionPreferences.reduceMotion }
 
-    func detach(_ view: LoomView) { motion.stopAll() }
+    func detach(_ view: LoomView) { follower.stopAll() }
 
-    func shift(for element: Element) -> CGFloat? {
-        state.shift(for: element, following: view?.rowPinSource != nil)
-    }
-
-    func nextMotionKey() -> String {
-        motionSerial &+= 1
-        return "loom.rowPin.move.\(motionSerial)"
-    }
+    func shift(for element: Element) -> CGFloat? { state.shift(for: element, following: view?.rowPinSource != nil) }
+    func nextMotionKey() -> String { motionSerial &+= 1; return "loom.rowPin.move.\(motionSerial)" }
 
     func didRender(_ view: LoomView) {
         state.collect(in: view.runtime.root)
@@ -34,14 +26,8 @@ final class LoomRowPins: LoomViewPlugin {
     }
 
     func sourceChanged() {
-        let elements = state.elements
         state.resetSource()
-        for (element, _, _) in elements { view?.refreshTransform(element) }
-        place()
-    }
-
-    func rowsChanged() {
-        state.rowCache.reset()
+        for (element, _, _) in state.elements { view?.refreshTransform(element) }
         place()
     }
 
@@ -52,16 +38,22 @@ final class LoomRowPins: LoomViewPlugin {
         state.hold(scroll: scroll, rows: source.flatMap { source in scroll.flatMap { state.rowCache.rows(of: $0, in: source.runtime) } })
     }
 
-    func release(duration: Double, animate: (Element, [CGFloat], [CGFloat]) -> Void) {
+    func release(duration: Double, timing: CAMediaTimingFunction) {
         held = false
         place()
         let motions = state.release(animated: duration > 0 && view?.window != nil && !reducesMotion)
-        guard !motions.isEmpty else { return }
-        for motion in motions { animate(motion.element, motion.values, motion.progress) }
-        view?.pluginMovedLayers()
+        guard let view, !motions.isEmpty else { return }
+        for move in motions {
+            let key = nextMotionKey()
+            for layer in view.rowPinLayers(move.element) {
+                LoomRowMotion.installVerticalKeyframes(on: layer, values: move.values, progress: move.progress, duration: duration, timing: timing, key: key)
+            }
+        }
+        view.pluginMovedLayers()
     }
 
-    func place() {
+    func place(rowsChanged: Bool = false) {
+        if rowsChanged { state.rowCache.reset() }
         guard !held, let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = state.rowCache.rows(of: scroll, in: source.runtime) else { return }
         let offset = scroll.scrollOffset.y
         if !announcing, state.updateWindow(rows: rows, at: offset, viewport: scroll.frame.height, in: view.runtime) != nil {
@@ -70,32 +62,18 @@ final class LoomRowPins: LoomViewPlugin {
             announcing = false
         }
         var result: (moved: Bool, changes: [LoomRowPinHeldChange]) = (false, [])
-        let allowHop = view.window != nil && !reducesMotion
-        motion.place(in: view, source: source, scroll: scroll) { scale, glide in
-            result = state.place(scroll: scroll, rows: rows, scale: scale, heldAlong: [offset] + (glide?.offsets ?? []).map { offset + $0 }, awayAt: offset, allowHop: allowHop) { plan, step in
+        let live = source.rustPage?.isLive == true
+        let glide = (live ? nil : source.glidePath(of: scroll)) ?? flightPath(of: scroll)
+        LoomLayerTransaction.still {
+            result = state.place(scroll: scroll, rows: rows, scale: view.content.contentsScale, heldAlong: [offset] + (glide?.offsets ?? []).map { offset + $0 }, awayAt: offset, allowHop: !live && view.window != nil && !reducesMotion) { plan, step in
                 if step.moved { view.refreshTransform(step.element) }
-                motion.apply(to: step.element, in: view, shift: step.shift, hop: step.hop, key: nextMotionKey(), glide: glide) { path in
+                apply(step, in: view, direct: live && glide == nil, glide: glide) { path in
                     plan.glide(step.item, times: path.times, offsets: path.offsets, from: offset)
                 }
             }
         }
-        mirrorAll()
         if result.moved { view.pluginMovedLayers() }
         if LoomRowPinHeldState.report(result.changes, to: view.runtime) { view.updateIfPending() }
-    }
-
-    func mirrorAll() {
-        guard let page = view?.rustPage else { return }
-        LoomLayerTransaction.still {
-            for entry in state.elements {
-                guard let layer = page.pinnedLayer(of: entry.element) else { continue }
-                layer.transform = CATransform3DMakeTranslation(0, shift(for: entry.element) ?? 0, 0)
-                guard let own = entry.element.renderObject as? CALayer else { continue }
-                let moves = (own.animationKeys() ?? []).filter { $0.hasPrefix("loom.rowPin.") }
-                for key in layer.animationKeys() ?? [] where !moves.contains(key) { layer.removeAnimation(forKey: key) }
-                for key in moves { own.animation(forKey: key).map { layer.add($0, forKey: key) } }
-            }
-        }
     }
 
     func scrolled() {
@@ -125,9 +103,7 @@ final class LoomRowPins: LoomViewPlugin {
     }
 }
 
-struct LoomRowPinFollower {
-    weak var view: LoomView?
-}
+struct LoomRowPinFollower { weak var view: LoomView? }
 
 extension LoomView {
     private var rowPins: LoomRowPins? { plugin(LoomRowPins.self) }
@@ -147,11 +123,6 @@ extension LoomView {
 
     public func holdRowPins() { rowPins?.hold() }
 
-    func notePinnedRowsRendered() {
-        for follower in rowPinFollowers { follower.view?.rowPins?.rowsChanged() }
-    }
-
-    func notePinnedRowsGlide() {
-        for follower in rowPinFollowers { follower.view?.rowPins?.place() }
-    }
+    func notePinnedRowsRendered() { rowPinFollowers.forEach { $0.view?.rowPins?.place(rowsChanged: true) } }
+    func notePinnedRowsGlide() { rowPinFollowers.forEach { $0.view?.rowPins?.place() } }
 }

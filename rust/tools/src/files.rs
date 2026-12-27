@@ -139,12 +139,38 @@ pub fn compile_file(
             loom_compiler::compile(source, options)
         };
     };
+    with_assets(file, |resource, binary| {
+        loom_compiler::compile_with_assets(
+            source,
+            options,
+            resource,
+            binary,
+            None,
+            performance_checks,
+        )
+    })
+}
+
+pub fn compile_symbols(
+    file: &Path,
+    source: &str,
+    options: &loom_compiler::Options<'_>,
+) -> Result<loom_compiler::Compiled, loom_compiler::CompileError> {
+    with_assets(file, |resource, binary| {
+        loom_compiler::compile_with_symbols(source, options, resource, binary)
+    })
+}
+
+fn with_assets<T>(
+    file: &Path,
+    compile: impl FnOnce(loom_compiler::Resources<'_>, loom_compiler::BinaryAssets<'_>) -> T,
+) -> T {
     let root = module_root(file);
     let resource = |name: &str| text_resource(file, name);
     let binary = |name: &str, importer: Option<&str>| {
         module_file(root, name, importer).map(|(_, bytes)| bytes)
     };
-    loom_compiler::compile_with_assets(source, options, &resource, &binary, None, performance_checks)
+    compile(&resource, &binary)
 }
 
 pub fn is_module(source: &str) -> bool {

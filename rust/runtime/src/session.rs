@@ -400,10 +400,16 @@ impl Tables {
     }
 }
 
-struct RowBuffers {
+#[derive(Default)]
+struct RowTables {
     instances: WindowTable<Instance>,
     properties: WindowTable<EvaluatedProperty>,
     locals: WindowTable<Value>,
+}
+
+struct RowBuffers {
+    current: RowTables,
+    spare: RowTables,
     items: Vec<Value>,
 }
 
@@ -411,23 +417,36 @@ thread_local! {
     static ROW_BUFFERS: std::cell::Cell<Option<RowBuffers>> = const { std::cell::Cell::new(None) };
 }
 
-impl RowBuffers {
-    fn take(frame: &mut FrameState) -> Option<Self> {
-        let bytes = frame.instances.capacity_bytes()
-            + frame.properties.capacity_bytes()
-            + frame.locals.capacity_bytes();
-        if bytes > 256 * 1024 {
-            return None;
-        }
-        frame.instances.clear();
-        frame.properties.clear();
-        frame.locals.clear();
+impl RowTables {
+    fn take(
+        instances: &mut WindowTable<Instance>,
+        properties: &mut WindowTable<EvaluatedProperty>,
+        locals: &mut WindowTable<Value>,
+        remaining: &mut usize,
+    ) -> Option<Self> {
+        let bytes = instances.capacity_bytes() + properties.capacity_bytes() + locals.capacity_bytes();
+        *remaining = remaining.checked_sub(bytes)?;
+        instances.clear();
+        properties.clear();
+        locals.clear();
         Some(Self {
-            instances: std::mem::take(&mut frame.instances),
-            properties: std::mem::take(&mut frame.properties),
-            locals: std::mem::take(&mut frame.locals),
-            items: frame.arena.release_row_items(),
+            instances: std::mem::take(instances),
+            properties: std::mem::take(properties),
+            locals: std::mem::take(locals),
         })
+    }
+}
+
+impl RowBuffers {
+    fn take(frame: &mut FrameState, spare: &mut Tables) -> Option<Self> {
+        let mut remaining = 256 * 1024;
+        let current = RowTables::take(
+            &mut frame.instances, &mut frame.properties, &mut frame.locals, &mut remaining,
+        )?;
+        let spare = RowTables::take(
+            &mut spare.instances, &mut spare.properties, &mut spare.locals, &mut remaining,
+        ).unwrap_or_default();
+        Some(Self { current, spare, items: frame.arena.release_row_items() })
     }
 }
 
@@ -437,7 +456,7 @@ impl Session<'_> {
     }
 
     pub(crate) fn release_row_buffers(&mut self) {
-        if let Some(buffers) = RowBuffers::take(&mut self.frame) {
+        if let Some(buffers) = RowBuffers::take(&mut self.frame, &mut self.spare) {
             let _ = ROW_BUFFERS.try_with(|slot| slot.set(Some(buffers)));
         }
     }
@@ -537,6 +556,7 @@ impl<'a> Turn<'a, '_> {
                 .ok_or(Error::InvalidReference)?,
             _ => locals,
         };
+        let _probe = crate::probe::evaluation(expr);
         if let Some(plan) = self.doc.program.expr_plan(expr)
             && let Some(value) = crate::vm::try_eval::<false>(
                 self.doc,
@@ -575,6 +595,7 @@ impl<'a> Turn<'a, '_> {
         stop: usize,
         held: &mut [Value; 4],
     ) -> Result<usize> {
+        let _probe = crate::probe::evaluation(expr);
         let mut machine = Machine {
             hosts: self.hosts,
             document: self.doc,
@@ -599,6 +620,7 @@ impl<'a> Turn<'a, '_> {
         start: usize,
         held: &[Value],
     ) -> Result<Value> {
+        let _probe = crate::probe::resumed(expr);
         Machine {
             hosts: self.hosts,
             document: self.doc,
@@ -1332,11 +1354,13 @@ impl<'a> Session<'a> {
 
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
         self.calls.clear();
+        let keep_rows = self.has_lazy_rows() && environment.forms.is_none();
         let previous = self.hosts.environment.replace(Box::new(environment));
-        if let Err(e) = self.step(&[Event::Refresh]) {
+        if let Err(e) = self.run(&[Event::Refresh], &[], keep_rows) {
             self.hosts.environment = previous;
             return Err(e);
         }
+        self.settle();
         self.environment_revision = self.revision;
         Ok(())
     }
@@ -1391,12 +1415,16 @@ impl<'a> Session<'a> {
             slots: document.slots.iter().map(|s| s.initial).collect(),
             ..Default::default()
         };
+        let mut spare = Tables::default();
         if trust == Trust::App && streamed.is_some()
             && let Ok(Some(buffers)) = ROW_BUFFERS.try_with(std::cell::Cell::take)
         {
-            frame.instances = buffers.instances;
-            frame.properties = buffers.properties;
-            frame.locals = buffers.locals;
+            frame.instances = buffers.current.instances;
+            spare.instances = buffers.spare.instances;
+            frame.properties = buffers.current.properties;
+            spare.properties = buffers.spare.properties;
+            frame.locals = buffers.current.locals;
+            spare.locals = buffers.spare.locals;
             frame.arena = Arena::with_row_items(buffers.items);
         }
         frame.arena.app = trust == Trust::App;
@@ -1495,7 +1523,7 @@ impl<'a> Session<'a> {
             document,
             trust,
             frame,
-            spare: Tables::default(),
+            spare,
             identities: Default::default(),
             places: HashMap::new(),
             revision: 1,
@@ -1673,6 +1701,9 @@ impl<'a> Session<'a> {
     pub fn instances(&self) -> &[Instance] {
         &self.frame.instances
     }
+    pub fn instance_locals(&self, at: u32) -> Option<&[Value]> {
+        self.instances().get(at as usize)?.locals.slice(&self.frame.locals)
+    }
     pub fn properties(&self) -> &[EvaluatedProperty] {
         &self.frame.properties
     }
@@ -1848,14 +1879,14 @@ impl<'a> Session<'a> {
 
     fn dispatch(&mut self, events: &[Event<'_>], leaving: &[&appearance::View]) -> Result<()> {
         let revision = self.revision;
-        self.run(events, leaving)?;
+        self.run(events, leaving, false)?;
         if self.revision != revision {
             self.settle();
         }
         Ok(())
     }
 
-    fn run(&mut self, events: &[Event<'_>], leaving: &[&appearance::View]) -> Result<()> {
+    fn run(&mut self, events: &[Event<'_>], leaving: &[&appearance::View], keep_rows: bool) -> Result<()> {
         let idle = match events {
             [] => true,
             [Event::Clock(time)] => {
@@ -1972,7 +2003,7 @@ impl<'a> Session<'a> {
             .ok_or(Error::Limit("revision"))?;
         let mut reuse = self.trust == Trust::App
             && self.frame.arena.used_bytes() < self.compact_at
-            && !events.iter().any(|event| matches!(event, Event::Refresh));
+            && (keep_rows || !events.iter().any(|event| matches!(event, Event::Refresh)));
         loop {
             let mut next = if reuse {
                 let mut next = FrameState {
@@ -2161,7 +2192,7 @@ impl<'a> Session<'a> {
         };
         let outcome = match plays {
             true => self.play(&mut turn, events, leaving, prior),
-            false => self.build_tree(&mut turn, prior),
+            false => self.build_tree(&mut turn, prior, true),
         };
         turn.budget.swap_calls_with(calls);
         outcome
@@ -2375,14 +2406,19 @@ impl<'a> Session<'a> {
         if prior.is_none() && leaving.is_empty() && events.iter().all(Event::keeps_tree) && turn.state.orders.is_empty() {
             return Ok(Rebuilt::Due);
         }
-        self.build_tree(turn, prior)
+        self.build_tree(turn, prior, !matches!(events, [Event::Refresh]))
     }
 
-    fn build_tree<'t>(&'t self, turn: &mut Turn<'t, '_>, prior: Option<Values<'t>>) -> Result<Rebuilt> {
+    fn build_tree<'t>(
+        &'t self,
+        turn: &mut Turn<'t, '_>,
+        prior: Option<Values<'t>>,
+        keep_elements: bool,
+    ) -> Result<Rebuilt> {
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values, self.identities.take())?;
         turn.state.reads.clear();
-        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then(|| {
+        turn.before = (keep_elements && prior.is_none() && turn.state.orders.is_empty()).then(|| {
             let written = &turn.state.written;
             self.plans.before(&self.document, &self.frame, written)
         });
@@ -2410,11 +2446,14 @@ mod reclaim_tests {
         let mut frame = FrameState::default();
         frame.locals.push(Value::Int(123));
         frame.arena.list(&[Value::Int(456)]).unwrap();
-        let buffers = RowBuffers::take(&mut frame).unwrap();
-        assert!(buffers.locals.is_empty() && buffers.items.is_empty());
-        assert!(buffers.locals.capacity_bytes() > 0 && buffers.items.capacity() > 0);
+        let mut spare = Tables::default();
+        spare.locals.push(Value::Int(123));
+        let buffers = RowBuffers::take(&mut frame, &mut spare).unwrap();
+        assert!(buffers.spare.locals.is_empty() && buffers.spare.locals.capacity_bytes() > 0);
+        assert!(buffers.current.locals.is_empty() && buffers.items.is_empty());
+        assert!(buffers.current.locals.capacity_bytes() > 0 && buffers.items.capacity() > 0);
         frame.instances.reserve(256 * 1024 / size_of::<Instance>() + 1);
-        assert!(RowBuffers::take(&mut frame).is_none());
+        assert!(RowBuffers::take(&mut frame, &mut spare).is_none());
     }
 
     #[test]
