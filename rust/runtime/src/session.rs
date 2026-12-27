@@ -2,6 +2,8 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+mod kept;
+pub(crate) use kept::Before;
 mod list_ops;
 mod locals;
 mod row_edit;
@@ -372,6 +374,7 @@ pub struct Session<'a> {
     trust: Trust,
     frame: FrameState,
     spare: Tables,
+    reads: std::cell::OnceCell<kept::Reads>,
     revision: u64,
     next_identity: u64,
 }
@@ -388,7 +391,7 @@ enum ActionStep {
 }
 
 struct Turn<'a, 'd> {
-    ids: Identities,
+    ids: Identities<'a>,
     windows: HashMap<InstanceId, rows::Window>,
     animation_ms: u32,
     action_steps: usize,
@@ -741,6 +744,9 @@ impl Turn<'_, '_> {
             locals.to_mut().resize(node.locals as usize, Value::Null);
         }
         let id = self.add(index, node.kind, parent, scope, None)?;
+        if self.keep(index, id, scope)? {
+            return Ok(());
+        }
         let start = self.state.properties.len() as u32;
         let props = node
             .properties
@@ -1208,6 +1214,7 @@ impl<'a> Session<'a> {
             trust,
             frame,
             spare: Tables::default(),
+            reads: Default::default(),
             revision: 1,
         })
     }
@@ -1903,6 +1910,10 @@ impl<'a> Session<'a> {
         }
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
+        if prior.is_none() && self.frame.orders.is_empty() && turn.state.orders.is_empty() {
+            let before = Before::new(&self.frame, &self.document, &self.reads, turn.state);
+            turn.ids.before = Some(before);
+        }
         turn.state.reads.clear();
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;

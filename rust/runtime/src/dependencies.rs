@@ -1,5 +1,6 @@
 use crate::model::{PropertyValue, SlotId};
 use std::borrow::Cow;
+use std::ops::Range;
 
 pub(crate) enum Reads {
     One(SlotId),
@@ -148,6 +149,20 @@ impl Dependencies {
             reads: Reads::new(reads),
         });
     }
+
+    pub(crate) fn copy(
+        &mut self,
+        old: &Self,
+        instances: &Range<u32>,
+        place: impl Fn(u32, usize) -> (u32, usize),
+    ) {
+        let from = old.consumers.partition_point(|c| c.instance < instances.start);
+        for consumer in old.consumers[from..].iter().take_while(|c| c.instance < instances.end) {
+            let (instance, property) = place(consumer.instance, consumer.property);
+            self.insert(instance, property, consumer.source, consumer.reads.slots());
+        }
+    }
+
     pub(crate) fn affected_by(&self, slots: &[SlotId]) -> Cow<'_, [usize]> {
         let affected = |slot: &SlotId| {
             self.by_slot

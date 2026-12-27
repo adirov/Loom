@@ -1,6 +1,6 @@
 use crate::{
     model::{NodeId, Value},
-    session::Instance,
+    session::{Before, Instance},
     values::{Error, Result, STATE_BYTES, Values},
 };
 use std::collections::{HashMap, VecDeque};
@@ -93,19 +93,19 @@ fn encode(
 
 #[derive(Default)]
 struct Occurrences {
-    first: Option<InstanceId>,
-    duplicates: VecDeque<InstanceId>,
+    first: Option<usize>,
+    duplicates: VecDeque<usize>,
 }
 
 impl Occurrences {
-    fn push(&mut self, id: InstanceId) {
+    fn push(&mut self, at: usize) {
         if self.first.is_none() {
-            self.first = Some(id);
+            self.first = Some(at);
         } else {
-            self.duplicates.push_back(id);
+            self.duplicates.push_back(at);
         }
     }
-    fn pop(&mut self) -> Option<InstanceId> {
+    fn pop(&mut self) -> Option<usize> {
         self.first.take().or_else(|| self.duplicates.pop_front())
     }
 }
@@ -122,22 +122,26 @@ pub(crate) struct Waiting {
     moved: Option<(InstanceId, NodeId)>,
 }
 
-pub(crate) struct Identities {
+pub(crate) struct Identities<'a> {
+    pub(crate) before: Option<Before<'a>>,
     known: Vec<Known>,
     keys: Vec<u8>,
     matched: usize,
     moved: Option<HashMap<Address, Occurrences>>,
+    place: Option<usize>,
     next: u64,
     left: usize,
 }
 
-impl Identities {
+impl Identities<'_> {
     pub(crate) fn new(next: u64) -> Self {
         Self {
+            before: None,
             known: Vec::new(),
             keys: Vec::new(),
             matched: 0,
             moved: None,
+            place: None,
             next,
             left: STATE_BYTES,
         }
@@ -170,6 +174,14 @@ impl Identities {
         self.next
     }
 
+    pub(crate) fn place(&self) -> Option<usize> {
+        self.place
+    }
+
+    pub(crate) fn pass(&mut self, count: usize) {
+        self.matched += count;
+    }
+
     fn row(&self, known: &Known) -> Option<&[u8]> {
         known
             .row
@@ -178,15 +190,15 @@ impl Identities {
 
     fn moved(&mut self) -> &mut HashMap<Address, Occurrences> {
         if self.moved.is_none() {
-            let rest = &self.known[self.matched..];
+            let rest = self.known.iter().enumerate().skip(self.matched);
             let mut moved = HashMap::<_, Occurrences>::with_capacity(rest.len());
-            for known in rest {
+            for (at, known) in rest {
                 let address = Address {
                     parent: known.parent.map(|p| p.1),
                     node: known.node,
                     row: self.row(known).map(<[u8]>::to_vec),
                 };
-                moved.entry(address).or_default().push(known.identity);
+                moved.entry(address).or_default().push(at);
             }
             self.moved = Some(moved);
         }
@@ -242,7 +254,7 @@ impl Identities {
                 && self.row(known) == row
             {
                 self.matched += 1;
-                Some(known.identity)
+                Some(self.matched - 1)
             } else {
                 let address = Address {
                     parent,
@@ -252,8 +264,9 @@ impl Identities {
                 self.moved().get_mut(&address).and_then(Occurrences::pop)
             };
             self.keys.truncate(start);
-            if let Some(id) = found {
-                return Ok(id);
+            self.place = found;
+            if let Some(at) = found {
+                return Ok(self.known[at].identity);
             }
         }
         let id = InstanceId(self.next);
@@ -266,7 +279,7 @@ impl Identities {
 }
 
 impl Waiting {
-    pub(crate) fn claims(&mut self, ids: &Identities, key: Value, values: Values<'_>) -> bool {
+    pub(crate) fn claims(&mut self, ids: &Identities<'_>, key: Value, values: Values<'_>) -> bool {
         let (mut row, mut left) = (Vec::new(), STATE_BYTES);
         if self.moved.is_none() && self.rows.is_empty()
             || encode(values, key, &mut row, &mut left, 0).is_err()

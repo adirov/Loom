@@ -1,0 +1,105 @@
+state people = [
+    ["id": 1, "name": "Ann", "level": 1.5, "tags": ["a", "b"], "about": ["city": "Oslo"]],
+    ["id": 2, "name": "Bo", "level": 0.0, "tags": [], "about": ["city": "Rome"]],
+    ["id": 3, "name": "Cy", "level": 2.5, "tags": ["c"], "about": ["city": "Lima"]],
+    ["id": 4, "name": "Di", "level": 3.5, "tags": ["a", "d", "e"], "about": nil],
+    ["id": 4, "name": "Di again", "level": 3.5, "tags": ["a"], "about": nil]
+]
+state groups = [
+    ["id": 1, "title": "One", "items": [["id": 1, "text": "x"], ["id": 2, "text": "y"]]],
+    ["id": 2, "title": "Two", "items": [["id": 1, "text": "x"], ["id": 3, "text": "z"], ["id": 4, "text": "w"]]]
+]
+state pictures = ["one", "two"]
+state chosen = 1
+state side = "leftToRight"
+state theme = "accent"
+state wide = false
+state scale = 1.0
+state prefix = "k"
+state seen = 0
+state log = []
+state order = 0
+state limit = 3
+state live = [["id": 1, "at": 0.0], ["id": 2, "at": 0.5]]
+func isChosen(id) = chosen == id
+func stars(left, id) = left > 0 ? "*" + stars(left - 1, id) : isChosen(id) ? theme : ""
+func label(p, at) = "\(at). \(p.name) \(stars(2, p.id))"
+VStack {
+    let gap = wide ? 12 : 4
+    let shown = order == 0 ? people : order == 1 ? reverse(people) : sortBy(people, p => p.name)
+    VStack(spacing: gap) {
+        for p in shown key prefix + p.id {
+            HStack {
+                Text(label(p, 0))
+                Text(join(["a", "b"].map(t => t + p.name + theme), " "))
+                Text(p.name).foreground(isChosen(p.id) ? theme : "primary")
+                for t in slice(p.tags, 0, limit) { Text(t).padding(gap) }
+                if p.about != nil { Text(p.about.city) } else { Text("nowhere") }
+            }
+            .onTap { chosen = p.id; seen = seen + 1 }
+        }
+    }
+    VStack {
+        for p, i in shown key p.id {
+            let half = p.level / 2
+            HStack {
+                Text("\(p.name) \(half)").frame(width: half * 10)
+                if p.level > 1 { Text("\(gap)").offset(x: gap).animation(0.3) }
+            }
+            .onTap { log = slice(log + [i], -4) }
+        }
+    }
+    VStack {
+        for p, i in shown key p.id {
+            Text("\(i): \(p.name)").onTap { chosen = i }
+        }
+    }
+    VStack {
+        for g in groups key g.id {
+            Text(g.title)
+            for t, i in g.items key t.id {
+                HStack {
+                    Text(t.text)
+                    if i == count(g.items) - 1 { Text("last") }
+                    Rect().frame(width: 10, height: scale).onTap { log = slice(log + [g.title + t.text], -4) }
+                }
+                .onChange(of: t.text) { seen = seen + 1 }
+            }
+            for t in g.items key t.id { Text(t.text).transition(.pop) }
+        }
+    }
+    List {
+        for p in shown key p.id {
+            VStack {
+                Text(p.name)
+                if p.level > 2 { List { for t in p.tags { Text(t) } } }
+            }
+        }
+    }
+    VStack { for l in live key l.id { Rect().frame(width: l.at * 100, height: 2).opacity(l.at) } }
+    VStack { for p in pictures key p { Text("\(p) \(imageSize(p))") } }
+    Toggle($wide)
+    Text("\(seen)")
+}
+.layoutDirection(side)
+.onChange(of: seen) { log = slice(log + ["seen \(seen)"], -4) }
+on chooses(n) { chosen = n }
+on turns(n) { side = n % 2 == 0 ? "leftToRight" : "rightToLeft" }
+on paints(n) { theme = n % 2 == 0 ? "accent" : "red" }
+on widens(n) { wide = n % 2 == 0; animate(200) { scale = 1.0 + n } }
+on keys(n) { prefix = n % 2 == 0 ? "k" : "l" }
+on orders(n) { order = n % 3 }
+on renames(n) { people[n % 5].name = "n\(n)" }
+on levels(n) { people[n % 5].level = n / 2.0; pictures = n % 2 == 0 ? ["one", "two"] : ["two", "one", "three"] }
+on moves(n) { people = slice(people, n % 5) + slice(people, 0, n % 5) }
+on drops(n) { people = slice(people, 0, n % 5) + slice(people, n % 5 + 1); if count(people) < 2 { people = people + [["id": 7 + n, "name": "new \(n)", "level": n * 0.7, "tags": ["n"], "about": nil]] } }
+on adds(n) { people = [["id": 5 + n, "name": "old \(n)", "level": n * 0.5, "tags": ["n", "m"], "about": ["city": "Bern"]]] + slice(people, 0, 8) }
+on edits(n) { groups[n % 2].items = groups[n % 2].items.map(t => ["id": t.id, "text": t.id == n ? "e\(n)" : t.text]) }
+on titles(n) { groups[n % 2].title = "t\(n)" }
+on grows(n) { groups[n % 2].items = slice([["id": 10 + n, "text": "g\(n)"]] + groups[n % 2].items, 0, 5) }
+on limits(n) { limit = n % 4 }
+on swaps(n) { groups = reverse(groups) }
+on ticks(n) { live = live.map(l => ["id": l.id, "at": l.id == n % 3 ? n / 9.0 : l.at]) }
+on copies(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.level, "tags": p.tags, "about": p.about]) }
+on signs(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.level * -1.0, "tags": p.tags, "about": p.about]) }
+on after(n) { after(0.3) { chosen = n; people = reverse(people) } }

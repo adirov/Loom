@@ -7,6 +7,7 @@ use crate::operations::binary;
 use crate::values::{Arena, Error, Result, Values};
 
 pub(crate) const IMAGE_SIZE: u8 = 107;
+pub(crate) const RELATIVE_DATE: u8 = 58;
 const CALL_DEPTH: usize = 32;
 const TAIL_DEPTH: usize = 96;
 const DEPTH_UNIT: usize = 128;
