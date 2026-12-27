@@ -16,6 +16,7 @@ pub use swaps::{Edge, Motion as SwapMotion, Swap, SwapMove, SwapPart, SwapPose};
 pub(crate) use swaps::{Swaps, Watched};
 mod text_morph;
 pub use text_morph::TextMorph;
+pub use crate::builtins::text::contains_right_to_left;
 pub(crate) use text_morph::TextMorphs;
 mod text_path;
 pub use text_path::TextPath;

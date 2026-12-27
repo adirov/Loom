@@ -1,7 +1,7 @@
 use super::Stage;
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
-use loom_motion::{Curve, letter_morph};
+use loom_motion::{Curve, letter_morph, text_stream};
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -11,6 +11,7 @@ pub struct TextMorph {
     pub curve: Option<Curve>,
     pub was_blank: bool,
     pub only_fades: bool,
+    pub streams: bool,
 }
 
 struct Active {
@@ -20,14 +21,24 @@ struct Active {
 
 impl Active {
     fn end(&self) -> f64 {
-        self.lasts.get().unwrap_or_else(|| letter_morph::one_line(self.morph.curve))
+        self.lasts.get().unwrap_or_else(|| if self.morph.streams { text_stream::LONGEST } else { letter_morph::one_line(self.morph.curve) })
     }
+
+    fn is_running(&self, elapsed: f64) -> bool {
+        elapsed >= 0. && elapsed < self.end()
+    }
+}
+
+struct Change {
+    shown: String,
+    curve: Option<Curve>,
+    streams: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct TextMorphs {
     labels: Map<u32, String>,
-    pending: Map<u32, (Option<Curve>, String)>,
+    pending: Map<u32, Change>,
     active: Map<u32, Active>,
 }
 
@@ -49,11 +60,20 @@ impl TextMorphs {
     }
 
     pub(crate) fn update(&mut self, element: u32, text: String, curve: Option<Curve>) {
+        self.follow(element, text, curve, false);
+    }
+
+    pub(crate) fn stream(&mut self, element: u32, text: String) {
+        self.follow(element, text, None, true);
+    }
+
+    fn follow(&mut self, element: u32, text: String, curve: Option<Curve>, streams: bool) {
         if self.labels.get(&element) == Some(&text) {
             return;
         }
         if let Some(shown) = self.labels.insert(element, text) {
-            self.pending.entry(element).and_modify(|p| p.0 = curve).or_insert((curve, shown));
+            let change = self.pending.entry(element).or_insert(Change { shown, curve, streams });
+            (change.curve, change.streams) = (curve, streams);
         }
     }
 
@@ -66,19 +86,24 @@ impl TextMorphs {
             self.pending.clear();
             return changed;
         }
-        for (element, (curve, shown)) in self.pending.drain() {
+        for (element, Change { shown, curve, streams }) in self.pending.drain() {
             let next = self.labels.get(&element).map_or("", String::as_str);
-            if shown != next {
-                let was_blank = shown.chars().all(char::is_whitespace);
-                let morph = TextMorph { start: stage.time, elapsed: 0., curve, was_blank, only_fades: stage.reduces_motion };
-                self.active.insert(element, Active { morph, lasts: Cell::new(None) });
+            if shown == next {
+                continue;
             }
+            let running = self.active.remove(&element).filter(|active| active.morph.streams && active.is_running(stage.time - active.morph.start));
+            if streams && (stage.reduces_motion || running.is_none() && text_stream::is_numeric_update(&shown, next)) {
+                continue;
+            }
+            let was_blank = shown.chars().all(char::is_whitespace);
+            let morph = TextMorph { start: stage.time, elapsed: 0., curve, was_blank, only_fades: stage.reduces_motion, streams };
+            self.active.insert(element, Active { morph, lasts: Cell::new(None) });
         }
         self.active.retain(|_, active| {
             let elapsed = stage.time - active.morph.start;
             changed |= elapsed != active.morph.elapsed;
             active.morph.elapsed = elapsed;
-            elapsed >= 0. && elapsed < active.end()
+            active.is_running(elapsed)
         });
         changed
     }
@@ -165,6 +190,24 @@ mod tests {
         assert!(labels.tick(Stage::at(1.33)));
         assert!(labels.active.is_empty());
         assert!(!labels.tick(Stage::at(2.)));
+    }
+
+    #[test]
+    fn a_stream_leaves_numbers_to_a_fade_until_it_runs() {
+        let mut labels = TextMorphs::default();
+        let mut show = |text: &str, stage: Stage| {
+            labels.stream(4, text.into());
+            labels.tick(stage);
+            labels.active.get(&4).map(|active| active.morph.start)
+        };
+        assert_eq!(show("5 files", Stage::at(0.)), None);
+        assert_eq!(show("6 files", Stage::at(1.)), None);
+        assert_eq!(show("6 pages", Stage::at(2.)), Some(2.));
+        assert_eq!(show("7 pages", Stage::at(2.5)), Some(2.5));
+        assert_eq!(show("8 pages", Stage::at(3.2)), None);
+        assert_eq!(show("one", Stage::at(4.)), Some(4.));
+        assert_eq!(show("one", Stage { reduces_motion: true, ..Stage::at(4.1) }), None);
+        assert_eq!(show("two", Stage { reduces_motion: true, ..Stage::at(4.2) }), None);
     }
 
     #[test]
