@@ -1,6 +1,6 @@
 use super::{
-    Affine, Area, BoxShape, Edges, Error, PaintError, Painter, PictureLayer, Place, Quad, Round,
-    RoundedRect,
+    Affine, Area, BoxShape, CornerClip, Edges, Error, Frame, PaintError, Painter, PictureLayer,
+    Place, Quad, Round, RoundedRect, integral,
 };
 use crate::list::{ColorStop, Gradient, GradientPicture, frame_ok};
 use loom_pixels::{Gradient as Ramp, Spread};
@@ -140,23 +140,74 @@ impl Painter<'_> {
             colors: &colors[..stops.len()],
             places: Some(&places[..stops.len()]),
         };
+        let texture = if spread != Spread::Axial {
+            let source = Edges::frame(bounds.frame).device(1., false);
+            if !source.positive() {
+                return Ok(());
+            }
+            let source = source.points(1.);
+            let scale = (2048. / source.width.max(source.height))
+                .min((1_048_576. / (source.width * source.height)).sqrt())
+                .min(1.);
+            let pixels = [source.width, source.height].map(|n| (n * scale).floor().max(1.));
+            if size != pixels {
+                let frame = Frame {
+                    width: pixels[0],
+                    height: pixels[1],
+                    ..Frame::default()
+                };
+                let mut layer = PictureLayer::covering(frame)?;
+                layer.draw_gradient(
+                    &Ramp {
+                        size: pixels,
+                        ..gradient
+                    },
+                    CornerClip {
+                        frame,
+                        radius: 0.,
+                        corners: [false; 4],
+                        smooth: false,
+                    },
+                    Affine::IDENTITY,
+                )?;
+                Some(layer)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let [tl, tr, br, bl] = shape.radii;
         let radii = [tl, tr, bl, br];
         let radius = radii.into_iter().fold(0., f64::max);
-        let masked = bounds.needs_contour() || radii.iter().any(|&r| r != radius && r != 0.);
+        let fractional = !integral(part);
+        let masked = fractional
+            || bounds.needs_contour()
+            || radii.iter().any(|&r| r != radius && r != 0.)
+            || texture.is_some() && radius > 0.;
+        let coverage = if fractional {
+            [frame.width, frame.height].map(|v| v + 2.)
+        } else {
+            size
+        };
         let round = Round {
             middle: gradient.size.map(|v| v / 2.),
-            size: gradient.size,
+            size: coverage,
             radius,
             corners: radii.map(|r| !masked && r == radius),
             continuous: shape.smooth,
             unit: 1.,
         };
-        let paint = |layer: &mut PictureLayer| {
-            layer
-                .ink()
-                .canvas_mut()
-                .draw_gradient(&gradient, &area, &inverse, &round);
+        let paint = |layer: &mut PictureLayer| -> Result<(), PaintError> {
+            let canvas = layer.ink().canvas_mut();
+            if let Some(texture) = &texture {
+                let rect = shape.rect;
+                let place = [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32);
+                canvas.draw_bilinear(texture.image().ok_or(Error::Geometry)?, &area, place, 1.);
+            } else {
+                canvas.draw_gradient(&gradient, &area, &inverse, &round);
+            }
+            Ok(())
         };
         if masked {
             let mut layer = PictureLayer::covering(part.points(1.))?;
@@ -170,11 +221,11 @@ impl Painter<'_> {
                 },
                 part,
             )?;
-            paint(&mut layer);
+            paint(&mut layer)?;
             layer.keep_alpha(&mask)?;
             image.composite(&layer, 1.)?;
         } else {
-            paint(image);
+            paint(image)?;
         }
         Ok(())
     }
