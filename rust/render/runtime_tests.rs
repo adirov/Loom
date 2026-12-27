@@ -1142,3 +1142,60 @@ fn fractional_picture_content_draws_through_a_turned_layer() {
     assert!(!uses_turn(false));
     assert!(uses_turn(true));
 }
+
+#[test]
+fn a_scene_between_pixels_is_drawn_where_it_stands() {
+    use super::super::super as host;
+    use loom_render::drawing::{self, Command as SceneCommand, Effect, Scene, Step};
+    use loom_render::list::BoxShape;
+    use loom_render::{Kind, runtime::PageLayout};
+    struct Shown {
+        layout: PageLayout,
+        handle: u32,
+    }
+    impl loom_render::runtime::Bindings for Shown {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(&self.layout)
+        }
+        fn scene_picture(&self, _instance: u32) -> Option<u32> {
+            Some(self.handle)
+        }
+        fn scene_shape(&self, _instance: u32, _element: u32, frame: Frame) -> Result<BoxShape, Error> {
+            Ok(BoxShape { frame, ..Default::default() })
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let decoded = resources::DecodedPicture::rgba(2, 2, &[255; 16]).unwrap();
+    let handle = decoded.handle().unwrap();
+    let is_turned = |is_fractional: bool, down: f64| {
+        let mut layout = PageLayout::default();
+        let element = layout.layout.tree.create_default(Kind::Scene3D);
+        let frame = Frame { x: 4., y: 4., width: 20., height: 20. };
+        layout.layout.tree.nodes[element as usize].frame = frame;
+        let mut style = layout.layout.tree.style(element).clone();
+        style.set_flag(1 << 2, is_fractional);
+        layout.layout.tree.set_style(element, style);
+        let command = |step| SceneCommand { element, instance: 0, step };
+        let mut scene = Scene::default();
+        scene.commands.push(command(Step::Group {
+            effect: Effect::Transform(drawing::Affine::moved(0., down)),
+            end: 2,
+        }));
+        scene.commands.push(command(Step::Control { kind: Kind::Scene3D, frame }));
+        let resources = Shown { layout, handle };
+        let display = Display::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        let frame = RuntimeFrame { display: &display, resources: &resources };
+        scene_batch::page(&mut batch, frame, &scene, Affine::IDENTITY, 1.).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        assert_eq!(built.items().len(), 1);
+        built.items().iter().any(|item| matches!(item.shape, Shape::Turned(..)))
+    };
+    assert!(is_turned(true, 0.3));
+    assert!(!is_turned(true, 1.));
+    assert!(!is_turned(false, 0.3));
+}

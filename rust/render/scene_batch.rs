@@ -1831,62 +1831,13 @@ impl Painter<'_> {
                 self.content(batch, command.element, command.instance, &[op], canvas)
             }
             Step::Control { kind, frame } => {
-                if kind == Kind::GlassWave && let Some(wave) = self.scene.wave(command.instance) { return glass_wave::draw(batch, canvas, frame, wave); }
-                if self.frame.has_hosted_content(command.instance) {
-                    let layer = self.layer(command.element, command.instance, frame);
-                    if self.between(command.element, frame, canvas) {
-                        let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.draw(batch, &layer, &[], inner);
-                        if turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
-                            return Ok(());
-                        }
-                    }
-                    return self.draw(batch, &layer, &[], canvas);
-                }
-                #[cfg(feature = "capture")]
-                if kind == Kind::Media && frame.width > 0. && frame.height > 0. {
-                    let layer = self.layer(command.element, command.instance, frame);
-                    if batch.retrying {
-                        batch.retried_media.push(layer);
-                    } else if batch.swap_depth > 0
-                        && let Some(source) = self.frame.resources.media_source(&layer)
-                    {
-                        batch.swap_media.push(source);
+                if self.between(command.element, frame, canvas) {
+                    let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.control(batch, command, kind, frame, inner);
+                    if turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
+                        return Ok(());
                     }
                 }
-                if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
-                    return list(batch, canvas, fills, canvas.alpha);
-                }
-                if kind == Kind::Scene3D
-                    && let Some(handle) = self.frame.resources.scene_picture(command.instance)
-                {
-                    let picture = Picture {
-                        handle,
-                        time: 0.,
-                        shape: self.frame.resources.scene_shape(command.instance, command.element, frame)?,
-                        image: frame,
-                        tint: None,
-                        opacity: canvas.alpha as f32,
-                        grows: 0.,
-                    };
-                    return list(
-                        batch,
-                        canvas,
-                        DisplayList {
-                            commands: &[Draw::Picture(0)],
-                            pictures: &[picture],
-                            ..Default::default()
-                        },
-                        1.,
-                    );
-                }
-                if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
-                match self.fields.at(command.instance, frame) {
-                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
-                        let layer = self.layer(command.element, command.instance, frame);
-                        self.draw(batch, &layer, &[label], canvas)
-                    }
-                    _ => Ok(()),
-                }
+                self.control(batch, command, kind, frame, canvas)
             }
             Step::Backdrop { shell, filter } => self.backdrop(batch, canvas, shell, filter),
             Step::Pixels {
@@ -1938,6 +1889,66 @@ impl Painter<'_> {
                 super::desktop_dust::media(batch, specks, canvas.t, canvas.alpha * opacity)
             }
             Step::Spark { art, spot, scale, side, tint, color } => self.spark(batch, canvas, art, spot, scale, side, tint, color),
+        }
+    }
+
+    fn control(
+        &mut self,
+        batch: &mut Batch<'_>,
+        command: drawing::Command,
+        kind: Kind,
+        frame: Frame,
+        canvas: Canvas,
+    ) -> Result<(), Error> {
+        if kind == Kind::GlassWave && let Some(wave) = self.scene.wave(command.instance) { return glass_wave::draw(batch, canvas, frame, wave); }
+        if self.frame.has_hosted_content(command.instance) {
+            let layer = self.layer(command.element, command.instance, frame);
+            return self.draw(batch, &layer, &[], canvas);
+        }
+        #[cfg(feature = "capture")]
+        if kind == Kind::Media && frame.width > 0. && frame.height > 0. {
+            let layer = self.layer(command.element, command.instance, frame);
+            if batch.retrying {
+                batch.retried_media.push(layer);
+            } else if batch.swap_depth > 0
+                && let Some(source) = self.frame.resources.media_source(&layer)
+            {
+                batch.swap_media.push(source);
+            }
+        }
+        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
+            return list(batch, canvas, fills, canvas.alpha);
+        }
+        if kind == Kind::Scene3D
+            && let Some(handle) = self.frame.resources.scene_picture(command.instance)
+        {
+            let picture = Picture {
+                handle,
+                time: 0.,
+                shape: self.frame.resources.scene_shape(command.instance, command.element, frame)?,
+                image: frame,
+                tint: None,
+                opacity: canvas.alpha as f32,
+                grows: 0.,
+            };
+            return list(
+                batch,
+                canvas,
+                DisplayList {
+                    commands: &[Draw::Picture(0)],
+                    pictures: &[picture],
+                    ..Default::default()
+                },
+                1.,
+            );
+        }
+        if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
+        match self.fields.at(command.instance, frame) {
+            Some(label) if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
+                let layer = self.layer(command.element, command.instance, frame);
+                self.draw(batch, &layer, &[label], canvas)
+            }
+            _ => Ok(()),
         }
     }
 
