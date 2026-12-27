@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 
 enum LoomScrollFlightTiming {
-    static let minSpringDuration: Double = 0.05
     static let counterKeyPruneThreshold = 32
     static let glidePinHoldDuration: TimeInterval = 3600
 
