@@ -39,6 +39,7 @@ const TRAIL_MAX_COPIES: usize = 18;
 const TRAIL_FALLOFF: f64 = 0.55;
 const TRAIL_CUTOFF: f64 = 0.008;
 const MAX_ATLAS_GLYPHS: usize = 256;
+const MAX_TEXTURE_NAME: usize = 200;
 
 pub type ShaderArguments = [[f32; 4]; SLOTS];
 
@@ -69,13 +70,24 @@ pub enum TextureWrap {
     Zero,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureFilter {
+    Nearest,
+    Linear,
+    Trilinear,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextureSource {
+    Numbers { width: u32, height: u32, values: Arc<[f32]> },
+    Element(Arc<str>),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaderTexture {
-    pub width: u32,
-    pub height: u32,
+    pub source: TextureSource,
     pub wrap: TextureWrap,
-    pub linear: bool,
-    pub values: Arc<[f32]>,
+    pub filter: TextureFilter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -415,7 +427,7 @@ fn exact_usize(values: Values<'_>, value: Value) -> Option<usize> {
     Some(n as usize)
 }
 
-fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTexture, bool)>> {
+fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<ShaderTexture>> {
     let Value::Record(_) = item else {
         return Ok(None);
     };
@@ -432,18 +444,35 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTextur
         _ => return Ok(None),
     };
     let filter = match fields.find("filter")? {
-        None => "linear",
+        None => TextureFilter::Linear,
         Some(Value::String(id)) => match values.string(id)? {
-            "linear" => "linear",
-            "nearest" => "nearest",
+            "linear" => TextureFilter::Linear,
+            "nearest" => TextureFilter::Nearest,
+            "trilinear" => TextureFilter::Trilinear,
             _ => return Ok(None),
         },
         _ => return Ok(None),
     };
-    for forbidden in ["asset", "element", "glyphs"] {
+    for forbidden in ["asset", "glyphs"] {
         if fields.find(forbidden)?.is_some() {
             return Ok(None);
         }
+    }
+    if let Some(element) = fields.find("element")? {
+        let Value::String(id) = element else {
+            return Ok(None);
+        };
+        let id = values.string(id)?;
+        for forbidden in ["values", "noise", "grid"] {
+            if fields.find(forbidden)?.is_some() {
+                return Ok(None);
+            }
+        }
+        let is_named = !id.is_empty() && id.len() <= MAX_TEXTURE_NAME;
+        return Ok(is_named.then(|| ShaderTexture { source: TextureSource::Element(id.into()), wrap, filter }));
+    }
+    if filter == TextureFilter::Trilinear {
+        return Ok(None);
     }
     if let Some(list) = fields.list("values")? {
         if fields.find("noise")?.is_some() || fields.find("grid")?.is_some() {
@@ -475,16 +504,11 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTextur
             }
             numbers.push(f);
         }
-        return Ok(Some((
-            ShaderTexture {
-                width: width as u32,
-                height: height as u32,
-                wrap,
-                linear: false,
-                values: Arc::from(numbers),
-            },
-            true,
-        )));
+        return Ok(Some(ShaderTexture {
+            source: TextureSource::Numbers { width: width as u32, height: height as u32, values: numbers.into() },
+            wrap,
+            filter: TextureFilter::Nearest,
+        }));
     }
     if let Some(seed_value) = fields.find("noise")? {
         let Some(seed_n) = values.double(seed_value) else {
@@ -514,16 +538,11 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTextur
             rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             numbers.push((rng >> 24) as f32 / 255.0);
         }
-        return Ok(Some((
-            ShaderTexture {
-                width: width as u32,
-                height: height as u32,
-                wrap,
-                linear: filter != "nearest",
-                values: Arc::from(numbers),
-            },
-            false,
-        )));
+        return Ok(Some(ShaderTexture {
+            source: TextureSource::Numbers { width: width as u32, height: height as u32, values: numbers.into() },
+            wrap,
+            filter,
+        }));
     }
     Ok(None)
 }
@@ -944,10 +963,10 @@ fn read_textures(
             }
             continue;
         }
-        if let Some((tex, _)) = parse_texture(values, item)? {
-            out[index] = Some(tex);
-        } else {
-            partial = true;
+        match parse_texture(values, item)? {
+            Some(ShaderTexture { source: TextureSource::Element(_), .. }) if !trusted => {}
+            Some(texture) => out[index] = Some(texture),
+            None => partial = true,
         }
     }
     Ok((out, atlas, partial))
@@ -964,13 +983,13 @@ fn mosaic_values(values: Values<'_>, value: Value, trusted: bool) -> Result<Opti
     if items.is_empty() || items.len() > 2 {
         return Ok(None);
     }
-    let Some((tex, is_values)) = parse_texture(values, items[0])? else {
-        return Ok(None);
-    };
-    if !is_values {
+    if (Fields { values, record: items[0] }).find("values")?.is_none() {
         return Ok(None);
     }
-    Ok(Some((tex.values, tex.width)))
+    let Some(ShaderTexture { source: TextureSource::Numbers { width, values, .. }, .. }) = parse_texture(values, items[0])? else {
+        return Ok(None);
+    };
+    Ok(Some((values, width)))
 }
 
 fn scatter_grid(
@@ -1326,6 +1345,35 @@ mod tests {
         assert!(anchor.has_pending_transition(11.0));
         assert!((anchor.time(13.5) - 4.5).abs() < 1e-9);
         assert!(!anchor.has_pending_transition(13.5));
+    }
+
+    #[test]
+    fn a_texture_names_another_element_with_its_wrap_and_filter() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mut read = |fields: &[(&str, Input<'_>)], trusted| {
+            let list = Input::List(&[Input::Record(fields)]).value(&constants, &mut arena).unwrap();
+            let ([first, _], _, partial) = read_textures(Values { constants: &constants, arena: &arena }, list, trusted).unwrap();
+            (first, partial)
+        };
+        let base = ("element", Input::Text("base"));
+        let made = |wrap, filter| ShaderTexture { source: TextureSource::Element("base".into()), wrap, filter };
+        assert_eq!(read(&[base], true), (Some(made(TextureWrap::Clamp, TextureFilter::Linear)), false));
+        let full = [base, ("wrap", Input::Text("zero")), ("filter", Input::Text("trilinear"))];
+        assert_eq!(read(&full, true), (Some(made(TextureWrap::Zero, TextureFilter::Trilinear)), false));
+        assert_eq!(read(&full, false), (None, false));
+        let long = "e".repeat(201);
+        for wrong in [
+            vec![("element", Input::Text(""))],
+            vec![("element", Input::Text(&long))],
+            vec![("element", Input::Int(1))],
+            vec![base, ("noise", Input::Int(1))],
+            vec![base, ("asset", Input::Text("photo"))],
+            vec![base, ("filter", Input::Text("smooth"))],
+            vec![("noise", Input::Int(1)), ("width", Input::Int(2)), ("height", Input::Int(2)), ("filter", Input::Text("trilinear"))],
+        ] {
+            assert_eq!(read(&wrong, true), (None, true));
+        }
     }
 
     #[test]

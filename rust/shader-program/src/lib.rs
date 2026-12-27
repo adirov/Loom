@@ -3,7 +3,7 @@
 mod coding;
 mod cpu;
 mod emit;
-pub use cpu::{Coverage, Machine, PlacedLayer, Placement, Quad, Sampler, Target};
+pub use cpu::{Coverage, Detail, Machine, PlacedLayer, Placement, Quad, Sampler, Target};
 mod validate;
 mod wire;
 mod words;

@@ -85,23 +85,48 @@ fn branch_masks_and_texture_reads() {
     let mut m = Machine::<8>::new(&p).unwrap();
     m.set_lanes(Input::Position, &[[1., 4., 2., 5., 0., 1., 3., 4.], [0.; 8]]);
     let mut read = vec![];
-    let v = m.run_with(0b11110111, &mut |image, uv, lod| {
+    let v = m.run_with(0b11110111, &mut |image, uv, detail| {
         assert_eq!(image, Image::Input1);
-        assert!(lod.is_none());
+        assert!(matches!(detail, Detail::Step { .. }));
         read.push(uv[0]);
         [uv[0]; 4]
     });
     assert_eq!(read, [1., 2., 0., 1.]);
     assert_eq!(v[0], [1., -1., 2., 0., 0., 1., -1., -1.]);
     read.clear();
-    let v = m.run_with(0b11111111, &mut |image, uv, lod| {
+    let v = m.run_with(0b11111111, &mut |image, uv, detail| {
         assert_eq!(image, Image::Input1);
-        assert!(lod.is_none());
+        assert!(matches!(detail, Detail::Step { .. }));
         read.push(uv[0]);
         [uv[0]; 4]
     });
     assert_eq!(read, [1., 2., 0., 1.]);
     assert_eq!(v[0], [1., -1., 2., -1., 0., 1., -1., -1.]);
+}
+
+#[test]
+fn a_texture_read_knows_the_step_to_its_neighbours_and_an_explicit_level() {
+    let part = |k| Expr::Swizzle(Box::new(Expr::Input(Input::Position)), vec![k]);
+    let bent = Expr::Construct(Type::FLOAT2, vec![op(Binary::Multiply, part(0), part(0)), part(1)]);
+    let read = |level| {
+        let body = Stmt::Result(Some(Expr::Sample(Image::Input0, Box::new(bent.clone()), level)));
+        let mut m = Machine::<8>::new(&program(vec![], vec![body])).unwrap();
+        m.set_lanes(Input::Position, &[[0., 1., 2., 3., 0., 1., 2., 3.], [0., 0., 0., 0., 2., 2., 2., 2.]]);
+        let mut found = vec![];
+        m.run_with(0b10000100, &mut |_, _, detail| {
+            found.push(detail);
+            [0.; 4]
+        });
+        found
+    };
+    assert_eq!(
+        read(None),
+        [
+            Detail::Step { across: [5., 0.], down: [0., 2.] },
+            Detail::Step { across: [5., 0.], down: [0., 2.] },
+        ]
+    );
+    assert_eq!(read(Some(Box::new(part(0)))), [Detail::Level(2.), Detail::Level(3.)]);
 }
 
 #[test]

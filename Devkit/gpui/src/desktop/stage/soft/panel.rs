@@ -108,6 +108,30 @@ pub(in crate::desktop::stage) fn finish_texture(resolution: f32) -> Option<(usiz
     (result.state == DRAWN).then_some((panel.size[0] as usize, panel.size[1] as usize, panel.pixels))
 }
 
+#[derive(Default)]
+pub(in crate::desktop::stage) struct KeptPanel(Option<Panel>);
+
+pub(in crate::desktop::stage) enum PanelPicture {
+    Unchanged,
+    Drawn(usize, usize, Vec<u8>),
+}
+
+impl KeptPanel {
+    pub(in crate::desktop::stage) fn finish(&mut self, resolution: f32) -> Option<PanelPicture> {
+        if let Some(known) = self.0.take() {
+            stage(|s| s.layers.panels.0.insert(0, known));
+        }
+        let result = loom_panel_end(0, resolution);
+        let panel = self.0.insert(stage(|s| s.layers.panels.0.remove(&0))?);
+        let pixels = std::mem::take(&mut panel.pixels);
+        Some(if result.state == DRAWN {
+            PanelPicture::Drawn(panel.size[0] as usize, panel.size[1] as usize, pixels)
+        } else {
+            PanelPicture::Unchanged
+        })
+    }
+}
+
 #[ffi_export]
 pub fn loom_panel_read(id: u32, mut rgba: c_slice::Mut<'_, u8>) -> bool {
     stage(|s| {

@@ -1,4 +1,5 @@
 pub(crate) mod fills;
+pub(crate) mod pictures;
 use super::*;
 use loom_raster_3d::SpriteLayer;
 use loom_shader_program::{Kind, Machine, PlacedLayer, Placement, Program, Target, Value as Input};

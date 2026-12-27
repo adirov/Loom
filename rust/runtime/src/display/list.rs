@@ -186,6 +186,14 @@ impl Display {
         })
     }
 
+    pub fn show_texture(&mut self, layout: &PageLayout, source: u32, grid: Grid) -> Option<Size> {
+        let mut drawing = self.drawing.take().unwrap_or_default();
+        let size = layout.texture_scene(source, grid, &mut drawing);
+        self.shown = size.map(|size| ([0; 5], size, grid));
+        self.drawing = Some(drawing);
+        size
+    }
+
     pub fn drawing(&self) -> Option<&super::Scene> {
         self.drawing.as_deref()
     }

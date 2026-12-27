@@ -1,11 +1,11 @@
-use super::{Kind, Machine, Programs};
+use super::{Kind, Machine, Programs, pictures::{FillPicture, FillPictures, sample}};
 use loom_runtime::{
-    display::{SceneShader, ShaderInstance, ShaderTexture, TextureWrap},
+    display::{SceneShader, ShaderInstance},
     identity::InstanceId,
     session::Session,
 };
 use loom_shader_program::{
-    Binary, Expr, Image, Input, Intrinsic, PathStep, Placement, Program, Quad, Scalar, Stmt, Type,
+    Binary, Detail, Expr, Image, Input, Intrinsic, PathStep, Placement, Program, Quad, Scalar, Stmt, Type,
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -359,59 +359,9 @@ impl<'a> Coster<'a> {
     }
 }
 
-fn wrap_turn(wrap: TextureWrap, v: f32) -> f32 {
-    match wrap {
-        TextureWrap::Clamp | TextureWrap::Zero => v.clamp(-1., 2.),
-        TextureWrap::Repeat => v - v.floor(),
-        TextureWrap::Mirror => v - 2. * (v / 2.).floor(),
-    }
-}
-
-fn wrap_place(wrap: TextureWrap, at: i32, side: i32) -> Option<usize> {
-    let at = match wrap {
-        TextureWrap::Clamp => at.clamp(0, side - 1),
-        TextureWrap::Repeat => at.rem_euclid(side),
-        TextureWrap::Mirror => {
-            let at = at.rem_euclid(2 * side);
-            at.min(2 * side - 1 - at)
-        }
-        TextureWrap::Zero => (0..side).contains(&at).then_some(at)?,
-    };
-    Some(at as usize)
-}
-
-fn texel(tex: &ShaderTexture, x: i32, y: i32) -> [f32; 4] {
-    let cols = tex.width as i32;
-    let rows = tex.height as i32;
-    let value = wrap_place(tex.wrap, x, cols)
-        .zip(wrap_place(tex.wrap, y, rows))
-        .and_then(|(x, y)| tex.values.get(y * tex.width as usize + x).copied())
-        .unwrap_or(0.);
-    [value, 0., 0., 1.]
-}
-
-fn sample_texture(tex: &ShaderTexture, uv: [f32; 2]) -> [f32; 4] {
-    if !uv.iter().all(|v| v.is_finite()) || tex.width == 0 || tex.height == 0 {
-        return [0.; 4];
-    }
-    let x = wrap_turn(tex.wrap, uv[0]) * tex.width as f32;
-    let y = wrap_turn(tex.wrap, uv[1]) * tex.height as f32;
-    if !tex.linear {
-        return texel(tex, x.floor() as i32, y.floor() as i32);
-    }
-    let (x, y) = (x - 0.5, y - 0.5);
-    let (left, top) = (x.floor(), y.floor());
-    let (right, below) = (x - left, y - top);
-    let row = |ry: i32| -> [f32; 4] {
-        let (a, b) = (texel(tex, left as i32, ry), texel(tex, left as i32 + 1, ry));
-        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * right)
-    };
-    let (a, b) = (row(top as i32), row(top as i32 + 1));
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * below)
-}
-
 struct Kept {
     shader: SceneShader,
+    pictures: FillPictures,
     size: [f64; 2],
     image: FillImage,
     shown: bool,
@@ -531,6 +481,15 @@ fn blend_premultiplied(src: [f32; 4], dst: &mut [f32; 4]) {
     }
 }
 
+fn sampled(shader: &SceneShader, pictures: &FillPictures, image: Image, uv: [f32; 2], detail: Detail) -> [f32; 4] {
+    let slot = match image {
+        Image::Input0 => 0,
+        Image::Input1 => 1,
+        _ => return [0.; 4],
+    };
+    sample(shader.textures[slot].as_ref(), pictures.shown[slot].as_ref(), uv, detail)
+}
+
 impl DocumentFills {
     pub fn begin(&mut self, session: &Session<'_>) {
         self.programs
@@ -548,10 +507,11 @@ impl DocumentFills {
         size: [f64; 2],
         scale: f64,
     ) -> Option<FillImage> {
-        self.render_with_atlas(session, None, shader, size, scale, None)
+        self.render_with_pictures(session, None, shader, size, scale, None, &FillPictures::default())
     }
 
-    pub fn render_with_atlas(
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_pictures(
         &mut self,
         session: &Session<'_>,
         element: Option<InstanceId>,
@@ -559,17 +519,19 @@ impl DocumentFills {
         size: [f64; 2],
         scale: f64,
         atlas: Option<&GlyphAtlas>,
+        pictures: &FillPictures,
     ) -> Option<FillImage> {
         if let Some(instances) = shader.instances.as_deref() {
-            return self.render_instances(session, shader, instances, size, scale, atlas);
+            return self.render_instances(session, shader, instances, size, scale, atlas, pictures);
         }
         let program = self
             .programs
             .lookup(session.values(), &shader.name, Kind::Fill)?;
         let cost = Coster::cost(&program);
-        self.keep(element, cost, shader, size, scale, || Machine::with_slopes(&program).ok())
+        self.keep(element, cost, shader, size, scale, pictures, || Machine::with_slopes(&program).ok())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn keep(
         &mut self,
         element: Option<InstanceId>,
@@ -577,20 +539,24 @@ impl DocumentFills {
         shader: &SceneShader,
         size: [f64; 2],
         scale: f64,
+        pictures: &FillPictures,
         machine: impl FnOnce() -> Option<Machine<16>>,
     ) -> Option<FillImage> {
-        let sides = self.sides(cost, shader, size, scale)?;
+        let is_moving = shader.moving || pictures.is_moving;
+        let sides = self.sides(cost, is_moving, size, scale)?;
         if let Some(kept) = element.and_then(|element| self.kept.get_mut(&element))
             && kept.size == size
             && [kept.image.width, kept.image.height] == sides
             && kept.shader == *shader
+            && kept.pictures.shown == pictures.shown
         {
             kept.shown = true;
             return Some(kept.image.clone());
         }
-        let image = self.draw(machine()?, cost, shader, size, scale)?;
+        let image = self.draw(machine()?, cost, shader, size, scale, pictures)?;
         if let Some(element) = element {
-            self.kept.insert(element, Kept { shader: shader.clone(), size, image: image.clone(), shown: true });
+            let kept = Kept { shader: shader.clone(), pictures: pictures.clone(), size, image: image.clone(), shown: true };
+            self.kept.insert(element, kept);
         }
         Some(image)
     }
@@ -602,6 +568,7 @@ impl DocumentFills {
         Some((program.words().ok()?, program.kind != Kind::Color))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_instances(
         &mut self,
         session: &Session<'_>,
@@ -610,7 +577,9 @@ impl DocumentFills {
         size: [f64; 2],
         scale: f64,
         atlas: Option<&GlyphAtlas>,
+        pictures: &FillPictures,
     ) -> Option<FillImage> {
+        let is_moving = shader.moving || pictures.is_moving;
         if instances.is_empty()
             || !size.iter().all(|v| v.is_finite() && *v > 0.)
             || !scale.is_finite()
@@ -647,7 +616,7 @@ impl DocumentFills {
         let whole = scale.min((if atlas.is_some() { GLYPH_SIDE } else { RECORD_SIDE }) / max_side);
         let least = LEAST_SIDE / max_side;
         let side = |length: f64, fit: f64| (length * fit).round().max(1.) as usize;
-        let limit = if !shader.moving {
+        let limit = if !is_moving {
             RECORD_BUDGET
         } else {
             MOVING_BUDGET.min((MOVING_BUDGET - self.recorded).max(MOVING_BUDGET / 16.))
@@ -676,22 +645,22 @@ impl DocumentFills {
             return None;
         }
         self.remaining = self.remaining.checked_sub(width * height)?;
-        if shader.moving {
+        if is_moving {
             self.recorded += spending;
         }
         let mut color = vec![[0_f32; 4]; width * height];
         let size32 = [size[0] as f32, size[1] as f32];
         if let Some(mut machine) = machine {
             if !quads.is_empty() {
-                let mut sampler = |image: Image, uv: [f32; 2], _: Option<f32>| match image {
-                    Image::Input0 => atlas
-                        .map(|a| a.sample(uv))
-                        .or_else(|| shader.textures[0].as_ref().map(|t| sample_texture(t, uv)))
-                        .unwrap_or([0.; 4]),
-                    Image::Input1 => shader.textures[1]
-                        .as_ref()
-                        .map_or([0.; 4], |t| sample_texture(t, uv)),
-                    _ => [0.; 4],
+                let mut sampler = |image: Image, uv: [f32; 2], detail: Detail| {
+                    let level = match detail {
+                        Detail::Step { .. } => Detail::Level(0.),
+                        level => level,
+                    };
+                    match (image, atlas) {
+                        (Image::Input0, Some(atlas)) => atlas.sample(uv),
+                        _ => sampled(shader, pictures, image, uv, level),
+                    }
                 };
                 let placement = Placement {
                     width,
@@ -758,8 +727,9 @@ impl DocumentFills {
             pixels: pixels.into(),
         })
     }
-    fn sides(&self, cost: u64, shader: &SceneShader, size: [f64; 2], scale: f64) -> Option<[usize; 2]> {
-        let work = if shader.moving {
+
+    fn sides(&self, cost: u64, is_moving: bool, size: [f64; 2], scale: f64) -> Option<[usize; 2]> {
+        let work = if is_moving {
             (2e6 - self.spent).max(2e6 / 32.)
         } else {
             2e7
@@ -774,9 +744,11 @@ impl DocumentFills {
         shader: &SceneShader,
         size: [f64; 2],
         scale: f64,
+        pictures: &FillPictures,
     ) -> Option<FillImage> {
-        let [width, height] = self.sides(raw_cost, shader, size, scale)?;
-        if shader.moving {
+        let is_moving = shader.moving || pictures.is_moving;
+        let [width, height] = self.sides(raw_cost, is_moving, size, scale)?;
+        if is_moving {
             self.spent += f64::from(raw_cost as f32 / 16.) * (width * height) as f64;
         }
         self.remaining = self.remaining.checked_sub(width * height)?;
@@ -795,12 +767,9 @@ impl DocumentFills {
         for (i, &arg) in shader.arguments.iter().enumerate() {
             machine.set_argument(i, arg);
         }
-        let mut sampler = |image: Image, uv: [f32; 2], _: Option<f32>| match image {
-            Image::Input0 => shader.textures[0].as_ref().map_or([0.; 4], |t| sample_texture(t, uv)),
-            Image::Input1 => shader.textures[1].as_ref().map_or([0.; 4], |t| sample_texture(t, uv)),
-            _ => [0.; 4],
-        };
-        let (across, down) = if machine.has_slopes() { (8, 2) } else { (16, 1) };
+        let mut sampler = |image: Image, uv: [f32; 2], detail: Detail| sampled(shader, pictures, image, uv, detail);
+        let is_reduced = pictures.shown.iter().flatten().any(FillPicture::is_reduced);
+        let (across, down) = if machine.has_slopes() || is_reduced { (8, 2) } else { (16, 1) };
         let mut pixels = vec![0; width * height * 4];
         for top in (0..height).step_by(down) {
             for start in (0..width).step_by(across) {
@@ -873,7 +842,7 @@ mod tests {
             glyph_atlas: None,
         };
         let image = fills
-            .draw(Machine::new(&program).unwrap(), Coster::cost(&program), &shader, [17., 1.], 1.)
+            .draw(Machine::new(&program).unwrap(), Coster::cost(&program), &shader, [17., 1.], 1., &FillPictures::default())
             .unwrap();
         assert_eq!(image.pixels.len(), 17 * 4);
         assert_eq!(&image.pixels[..4], &[128, 64, 191, 191]);
@@ -911,7 +880,8 @@ mod tests {
             (fills.spent, fills.remaining) = (0., 4 * 1024 * 1024);
             [0, 1].map(|at| {
                 let machine = || Machine::with_slopes(&program).ok();
-                fills.keep(Some(InstanceId(at as u64)), 16 * 1000, &shader(times[at]), [100., 100.], 1., machine).unwrap().width
+                let still = FillPictures::default();
+                fills.keep(Some(InstanceId(at as u64)), 16 * 1000, &shader(times[at]), [100., 100.], 1., &still, machine).unwrap().width
             })
         };
         assert_eq!(frame([0., 0.]), [45, 8]);
@@ -959,7 +929,7 @@ mod tests {
             glyph_atlas: None,
         };
         let machine = Machine::with_slopes(&program).unwrap();
-        let image = fills.draw(machine, Coster::cost(&program), &shader, [9., 3.], 1.).unwrap();
+        let image = fills.draw(machine, Coster::cost(&program), &shader, [9., 3.], 1., &FillPictures::default()).unwrap();
         let at = |x: usize, y: usize| <[u8; 4]>::try_from(&image.pixels[(y * 9 + x) * 4..][..4]).unwrap();
         assert_eq!(at(0, 0), [10, 10, 20, 255]);
         assert_eq!(at(1, 1), [10, 10, 20, 255]);
@@ -985,6 +955,7 @@ mod tests {
     }
     #[test]
     fn fills_sample_value_textures_through_input_zero() {
+        use loom_runtime::display::{ShaderTexture, TextureFilter, TextureSource, TextureWrap};
         use loom_shader_program::{Expr, Function, Program, Stmt, Type};
         let program = Program {
             kind: Kind::Fill,
@@ -1018,11 +989,9 @@ mod tests {
             columns: 0,
             textures: [
                 Some(ShaderTexture {
-                    width: 2,
-                    height: 1,
+                    source: TextureSource::Numbers { width: 2, height: 1, values: Arc::from([0.25_f32, 0.5]) },
                     wrap: TextureWrap::Clamp,
-                    linear: false,
-                    values: Arc::from([0.25_f32, 0.5]),
+                    filter: TextureFilter::Nearest,
                 }),
                 None,
             ],
@@ -1030,10 +999,57 @@ mod tests {
             glyph_atlas: None,
         };
         let image = fills
-            .draw(Machine::new(&program).unwrap(), Coster::cost(&program), &shader, [2., 1.], 1.)
+            .draw(Machine::new(&program).unwrap(), Coster::cost(&program), &shader, [2., 1.], 1., &FillPictures::default())
             .unwrap();
         assert_eq!(&image.pixels[..4], &[128, 0, 0, 255]);
     }
+    #[test]
+    fn a_fill_reads_the_picture_of_an_element_at_the_level_of_its_pixels() {
+        use loom_runtime::display::{ShaderTexture, TextureFilter, TextureSource, TextureWrap};
+        use loom_shader_program::{Function, Program, Stmt, Type};
+        let place = Expr::Binary(Binary::Divide, Box::new(Expr::Input(Input::Position)), Box::new(Expr::Input(Input::Size)));
+        let program = Program {
+            kind: Kind::Fill,
+            globals: vec![],
+            global_values: vec![],
+            functions: vec![Function {
+                parameters: 0,
+                locals: vec![],
+                returns: Type::FLOAT4,
+                body: vec![Stmt::Result(Some(Expr::Sample(Image::Input1, Box::new(place), None)))],
+            }],
+        };
+        let element = |filter| ShaderTexture { source: TextureSource::Element("base".into()), wrap: TextureWrap::Zero, filter };
+        let shader = |filter| SceneShader {
+            name: "test".into(),
+            arguments: Default::default(),
+            seconds: 0.,
+            moving: false,
+            blurs: Vec::new(),
+            starts: Vec::new(),
+            columns: 0,
+            textures: [None, Some(element(filter))],
+            instances: None,
+            glyph_atlas: None,
+        };
+        let stripes: Vec<u8> = (0..64).flat_map(|at| if at % 2 == 0 { [255; 4] } else { [0; 4] }).collect();
+        let given = |is_reduced| FillPictures { shown: [None, FillPicture::new(8, 8, &stripes, is_reduced)], is_moving: false };
+        let mut fills = DocumentFills { remaining: 1 << 20, ..Default::default() };
+        let mut drawn = |filter, pictures: &FillPictures, side: f64| {
+            let machine = || Machine::new(&program).ok();
+            fills.keep(Some(InstanceId(1)), 16, &shader(filter), [side; 2], 1., pictures, machine).unwrap()
+        };
+        let sharp = drawn(TextureFilter::Linear, &given(false), 8.);
+        assert_eq!(sharp.pixels[..8], [255, 255, 255, 255, 0, 0, 0, 0]);
+        let reduced = given(true);
+        let soft = drawn(TextureFilter::Trilinear, &reduced, 4.);
+        assert!(soft.pixels.iter().all(|&v| v == 128));
+        assert!(Arc::ptr_eq(&soft.pixels, &drawn(TextureFilter::Trilinear, &reduced, 4.).pixels));
+        assert!(!Arc::ptr_eq(&soft.pixels, &drawn(TextureFilter::Trilinear, &given(true), 4.).pixels));
+        let missing = drawn(TextureFilter::Trilinear, &FillPictures::default(), 4.);
+        assert!(missing.pixels.iter().all(|&v| v == 0));
+    }
+
     #[test]
     fn document_fill_dimensions_obey_the_side_and_work_limits() {
         assert_eq!(dimensions([336., 212.], 2., 10., 2e7), Some([672, 424]));

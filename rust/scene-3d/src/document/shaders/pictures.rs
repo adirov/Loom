@@ -1,0 +1,215 @@
+use loom_runtime::display::{ShaderTexture, TextureFilter, TextureSource, TextureWrap};
+use loom_shader_program::Detail;
+use std::{array::from_fn, sync::Arc};
+
+const MAX_SIDE: usize = 2048;
+const MAX_PIXELS: usize = 1 << 20;
+
+type Color = [f32; 4];
+
+#[derive(Debug)]
+struct Level {
+    columns: usize,
+    rows: usize,
+    colors: Vec<[u8; 4]>,
+}
+
+impl Level {
+    fn smaller(&self) -> Option<Self> {
+        if self.columns.max(self.rows) == 1 {
+            return None;
+        }
+        let [columns, rows] = [self.columns, self.rows].map(|side| (side / 2).max(1));
+        let across = halves(self.columns, columns);
+        let mut lines: Vec<Color> = Vec::with_capacity(columns * self.rows);
+        for row in self.colors.chunks_exact(self.columns) {
+            lines.extend(across.iter().map(|(first, weights)| -> Color {
+                from_fn(|i| weights.iter().zip(&row[*first..]).map(|(weight, color)| weight * f32::from(color[i])).sum())
+            }));
+        }
+        let mut colors = Vec::with_capacity(columns * rows);
+        for (first, weights) in halves(self.rows, rows) {
+            let lines = &lines[first * columns..];
+            colors.extend((0..columns).map(|x| -> [u8; 4] {
+                from_fn(|i| {
+                    let column = lines[x..].iter().step_by(columns);
+                    let value: f32 = weights.iter().zip(column).map(|(weight, line)| weight * line[i]).sum();
+                    if value < 0.5 { 0 } else { (value + 0.5) as u8 }
+                })
+            }));
+        }
+        Some(Self { columns, rows, colors })
+    }
+}
+
+fn halves(from: usize, to: usize) -> Vec<(usize, Vec<f32>)> {
+    if from == to {
+        return (0..to).map(|at| (at, vec![1.])).collect();
+    }
+    let step = from as f32 / to as f32;
+    (0..to)
+        .map(|at| {
+            let (start, end) = (at as f32 * step, (at + 1) as f32 * step);
+            let first = (start as usize).min(from - 1);
+            let last = (end.ceil() as usize).clamp(first + 1, from);
+            let covered = (first..last).map(|i| (end.min((i + 1) as f32) - start.max(i as f32)).max(0.));
+            let sum: f32 = covered.clone().sum();
+            (first, covered.map(|part| part / sum).collect())
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct FillPicture(Arc<[Level]>);
+
+impl PartialEq for FillPicture {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl FillPicture {
+    pub fn fits(columns: usize, rows: usize) -> bool {
+        let sides = 1..=MAX_SIDE;
+        sides.contains(&columns) && sides.contains(&rows) && columns * rows <= MAX_PIXELS
+    }
+
+    pub fn new(columns: usize, rows: usize, rgba: &[u8], is_reduced: bool) -> Option<Self> {
+        if !Self::fits(columns, rows) || rgba.len() != columns * rows * 4 {
+            return None;
+        }
+        let mut levels = vec![Level { columns, rows, colors: rgba.as_chunks::<4>().0.to_vec() }];
+        while is_reduced && let Some(next) = levels.last().and_then(Level::smaller) {
+            levels.push(next);
+        }
+        Some(Self(levels.into()))
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.0.iter().map(|level| level.colors.len() * 4).sum()
+    }
+
+    pub(super) fn is_reduced(&self) -> bool {
+        self.0.len() > 1
+    }
+
+    fn level(&self, detail: Detail) -> f32 {
+        let level = match detail {
+            _ if !self.is_reduced() => 0.,
+            Detail::Level(level) => level,
+            Detail::Step { across, down } => {
+                let sides = [self.0[0].columns as f32, self.0[0].rows as f32];
+                let length = |step: [f32; 2]| (step[0] * sides[0]).powi(2) + (step[1] * sides[1]).powi(2);
+                0.5 * length(across).max(length(down)).log2()
+            }
+        };
+        level.max(0.).min((self.0.len() - 1) as f32)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FillPictures {
+    pub shown: [Option<FillPicture>; 2],
+    pub is_moving: bool,
+}
+
+fn turn(wrap: TextureWrap, v: f32) -> f32 {
+    match wrap {
+        TextureWrap::Clamp | TextureWrap::Zero => v.clamp(-1., 2.),
+        TextureWrap::Repeat => v - v.floor(),
+        TextureWrap::Mirror => v - 2. * (v / 2.).floor(),
+    }
+}
+
+fn place(wrap: TextureWrap, at: i32, side: i32) -> Option<usize> {
+    let at = match wrap {
+        TextureWrap::Clamp => at.clamp(0, side - 1),
+        TextureWrap::Repeat => at.rem_euclid(side),
+        TextureWrap::Mirror => {
+            let at = at.rem_euclid(2 * side);
+            at.min(2 * side - 1 - at)
+        }
+        TextureWrap::Zero => (0..side).contains(&at).then_some(at)?,
+    };
+    Some(at as usize)
+}
+
+fn filtered(texture: &ShaderTexture, [columns, rows]: [usize; 2], uv: [f32; 2], texel: impl Fn(Option<usize>) -> Color) -> Color {
+    let at = |x: i32, y: i32| {
+        let place = place(texture.wrap, x, columns as i32).zip(place(texture.wrap, y, rows as i32));
+        texel(place.map(|(x, y)| y * columns + x))
+    };
+    let [x, y] = [turn(texture.wrap, uv[0]) * columns as f32, turn(texture.wrap, uv[1]) * rows as f32];
+    if texture.filter == TextureFilter::Nearest {
+        return at(x.floor() as i32, y.floor() as i32);
+    }
+    let (x, y) = (x - 0.5, y - 0.5);
+    let (left, top) = (x.floor(), y.floor());
+    let row = |y: i32| blended(at(left as i32, y), at(left as i32 + 1, y), x - left);
+    blended(row(top as i32), row(top as i32 + 1), y - top)
+}
+
+fn blended(a: Color, b: Color, part: f32) -> Color {
+    from_fn(|i| a[i] + (b[i] - a[i]) * part)
+}
+
+pub(super) fn sample(texture: Option<&ShaderTexture>, picture: Option<&FillPicture>, uv: [f32; 2], detail: Detail) -> Color {
+    let Some(texture) = texture.filter(|_| uv.iter().all(|v| v.is_finite())) else { return [0.; 4] };
+    match &texture.source {
+        TextureSource::Numbers { width, height, values } if *width > 0 && *height > 0 => {
+            let number = |at: Option<usize>| at.and_then(|at| values.get(at).copied()).unwrap_or(0.);
+            filtered(texture, [*width as usize, *height as usize], uv, |at| [number(at), 0., 0., 1.])
+        }
+        TextureSource::Numbers { .. } => [0.; 4],
+        TextureSource::Element(_) => {
+            let Some(picture) = picture else { return [0.; 4] };
+            let sampled = |level: &Level| {
+                let color = |at: Option<usize>| at.map_or([0.; 4], |at| level.colors[at].map(|v| f32::from(v) / 255.));
+                filtered(texture, [level.columns, level.rows], uv, color)
+            };
+            let level = picture.level(detail);
+            let (whole, part) = (level as usize, level.fract());
+            let near = sampled(&picture.0[whole]);
+            if part == 0. { near } else { blended(near, sampled(&picture.0[whole + 1]), part) }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn element(wrap: TextureWrap, filter: TextureFilter) -> ShaderTexture {
+        ShaderTexture { source: TextureSource::Element("base".into()), wrap, filter }
+    }
+
+    #[test]
+    fn a_reduced_picture_halves_its_sides_and_blends_two_levels() {
+        let rgba: Vec<u8> = [[255, 0, 0, 255], [0, 0, 0, 0], [0, 255, 0, 255]].concat();
+        let picture = FillPicture::new(3, 1, &rgba, true).unwrap();
+        assert_eq!(picture.0.iter().map(|level| [level.columns, level.rows]).collect::<Vec<_>>(), [[3, 1], [1, 1]]);
+        assert_eq!(picture.0[1].colors, [[85, 85, 0, 170]]);
+        assert_eq!(picture.bytes(), 16);
+        let texture = element(TextureWrap::Clamp, TextureFilter::Trilinear);
+        let at = |detail| sample(Some(&texture), Some(&picture), [0., 0.5], detail);
+        assert_eq!(at(Detail::Level(0.)), [1., 0., 0., 1.]);
+        assert_eq!(at(Detail::Level(0.5))[0], (255. + 85.) / 510.);
+        assert_eq!(at(Detail::Level(9.)), [85, 85, 0, 170].map(|v: u8| f32::from(v) / 255.));
+        assert_eq!(at(Detail::Step { across: [2. / 3., 0.], down: [0.; 2] }), at(Detail::Level(1.)));
+        assert_eq!(at(Detail::Step { across: [0.1, 0.], down: [0.; 2] }), at(Detail::Level(0.)));
+    }
+
+    #[test]
+    fn a_picture_is_clear_outside_its_edges_only_with_a_zero_wrap() {
+        let picture = FillPicture::new(1, 1, &[255, 255, 255, 255], false).unwrap();
+        let at = |wrap, uv| sample(Some(&element(wrap, TextureFilter::Linear)), Some(&picture), uv, Detail::Level(3.));
+        assert_eq!(at(TextureWrap::Zero, [0.5, 0.5]), [1.; 4]);
+        assert_eq!(at(TextureWrap::Zero, [1., 0.5]), [0.5; 4]);
+        assert_eq!(at(TextureWrap::Zero, [2., 0.5]), [0.; 4]);
+        assert_eq!(at(TextureWrap::Clamp, [2., 0.5]), [1.; 4]);
+        assert_eq!(at(TextureWrap::Clamp, [f32::NAN, 0.5]), [0.; 4]);
+        assert_eq!(sample(Some(&element(TextureWrap::Clamp, TextureFilter::Linear)), None, [0.5; 2], Detail::Level(0.)), [0.; 4]);
+        assert!(FillPicture::new(2049, 1, &[0; 2049 * 4], false).is_none());
+        assert!(FillPicture::new(2, 1, &[0; 4], false).is_none());
+    }
+}

@@ -1,4 +1,4 @@
-use loom_shader_program::{Input, Kind, Machine, Program};
+use loom_shader_program::{Detail, Input, Kind, Machine, Program};
 use std::io::{self, BufRead, BufWriter, Write};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -136,9 +136,10 @@ fn cpu(p: &Program, rounds: usize) -> Result<String, String> {
             _ => 15,
         };
         let lanes = mask | (mask.reverse_bits() >> 24);
-        let v = machine.run_with(lanes, &mut |tex, uv, lod| {
+        let v = machine.run_with(lanes, &mut |tex, uv, detail| {
             samples += 1;
-            [uv[0], uv[1] * 0.5, lod.unwrap_or(0.25), tex as u8 as f32 + 1.]
+            let level = if let Detail::Level(level) = detail { level } else { 0.25 };
+            [uv[0], uv[1] * 0.5, level, tex as u8 as f32 + 1.]
         });
         for i in 0..4 {
             if mask & (1 << i) != 0 {

@@ -3016,10 +3016,14 @@ type Sample = extern "C" fn(u64, u32, f32, f32, bool, f32) -> ShaderColor;
 fn sampler(
     sample: Option<Sample>,
     context: u64,
-) -> impl FnMut(loom_shader_program::Image, [f32; 2], Option<f32>) -> [f32; 4] {
-    move |image, uv, level| {
+) -> impl FnMut(loom_shader_program::Image, [f32; 2], loom_shader_program::Detail) -> [f32; 4] {
+    move |image, uv, detail| {
         let Some(sample) = sample else {
             return [0.; 4];
+        };
+        let level = match detail {
+            loom_shader_program::Detail::Level(level) => Some(level),
+            loom_shader_program::Detail::Step { .. } => None,
         };
         let ShaderColor(r, g, b, a) = sample(
             context,

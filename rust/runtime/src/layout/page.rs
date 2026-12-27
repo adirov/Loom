@@ -953,7 +953,7 @@ impl PageLayout {
         self.keys.get(&list).is_some_and(|(_, keys)| keys.contains(&key))
     }
 
-    pub(crate) fn identity(&self, element: u32) -> InstanceId {
+    pub fn identity(&self, element: u32) -> InstanceId {
         self.bound[element as usize].identity
     }
 

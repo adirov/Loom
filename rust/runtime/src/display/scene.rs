@@ -1077,6 +1077,63 @@ impl PageLayout {
         drawing.is_complete().then_some((size, drawing))
     }
 
+    pub fn texture_source(&self, consumer: u32, id: &str) -> Option<u32> {
+        let (name, root) = (crate::layout::page::label(id)?, self.root());
+        let source = if root == NIL { None } else { self.named_within(root, name, 0) }?;
+        let is_open = |e: u32| {
+            e != consumer && !self.layout.tree.style(e).has(flag::HIDDEN)
+                && !self.effects.get(&e).is_some_and(|effects| effects.guarded)
+        };
+        let mut e = source;
+        while e != NIL {
+            if !is_open(e) {
+                return None;
+            }
+            e = self.layout.tree.n(e).parent;
+        }
+        (!self.layout.tree.n(source).kind.transparent() && self.shows_all(source, consumer, 0)).then_some(source)
+    }
+
+    fn named_within(&self, e: u32, name: u32, depth: usize) -> Option<u32> {
+        let tree = &self.layout.tree;
+        if tree.n(e).name == name {
+            return Some(e);
+        }
+        if depth >= MAX_DEPTH {
+            return None;
+        }
+        let chosen = (tree.n(e).kind == Kind::Fits).then(|| tree.chosen(e));
+        let children = tree.children(e).iter().filter(|&&child| chosen.is_none_or(|chosen| self.holds(child, chosen)));
+        children.copied().find_map(|child| self.named_within(child, name, depth + 1))
+    }
+
+    fn shows_all(&self, e: u32, consumer: u32, depth: usize) -> bool {
+        depth < MAX_DEPTH && e != consumer && !self.effects.get(&e).is_some_and(|effects| effects.guarded)
+            && self.layout.tree.children(e).iter().all(|&child| self.shows_all(child, consumer, depth + 1))
+    }
+
+    pub(super) fn texture_scene(&self, source: u32, grid: Grid, into: &mut Scene) -> Option<Size> {
+        let frame = self.layer(source, self.layout.tree.n(source).frame);
+        let size = Size { width: frame.width, height: frame.height };
+        into.clear();
+        into.exits = Default::default();
+        into.shown = None;
+        let scope = Scope {
+            pinned: &[],
+            physics: None,
+            clip: Frame { x: 0., y: 0., ..frame },
+            ink: self.inherited_ink(source, NIL, Ink::NONE),
+            chosen: None,
+            origin: [-frame.x, -frame.y],
+            shift: None,
+            stage: None,
+            presenting: false,
+            transforms: true,
+        };
+        Traversal::Displayed(self).compose_layer(source, &scope, true, grid, into);
+        into.is_complete().then_some(size)
+    }
+
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
@@ -1366,6 +1423,10 @@ impl Traversal<'_> {
     }
 
     fn compose_effects(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        self.compose_layer(e, scope, false, grid, into);
+    }
+
+    fn compose_layer(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, grid: Grid, into: &mut Scene) {
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
         let mut clip = scope.clip;
@@ -1373,7 +1434,10 @@ impl Traversal<'_> {
         let mut paint = self.paints[e as usize];
         let mut owned_effects: Option<Arc<Effects>> = None;
         let layer = self.layer(e, own);
-        let shown = if transparent { None } else { self.moved(e, kind, layer, scope, &mut into.wake) };
+        let mut shown = if transparent { None } else { self.moved(e, kind, layer, scope, &mut into.wake) };
+        if let Some(shown) = shown.as_mut().filter(|_| is_alone) {
+            (shown.frame, shown.opacity, shown.turn) = (layer, 1., Turn::STILL);
+        }
         if let Some(shown) = &shown {
             (paint.opacity, paint.border) = (shown.opacity, shown.border);
             if let Some(base) = self.effects.get(&e)
@@ -1385,14 +1449,21 @@ impl Traversal<'_> {
                 owned_effects = Some(cloned);
             }
         }
+        if is_alone {
+            paint.opacity = 1.;
+            if let Some(base) = self.effects.get(&e) {
+                Arc::make_mut(owned_effects.get_or_insert_with(|| Arc::clone(base))).stand_alone();
+            }
+        }
         let unseen = paint.opacity <= UNSEEN;
-        let entrance = if scope.transforms { self.entrances.pose(e) } else { None };
+        let transforms = scope.transforms && !is_alone;
+        let entrance = if transforms { self.entrances.pose(e) } else { None };
         if let Some(p) = entrance {
             paint.opacity *= p.opacity;
         }
         let [x, y] = scope.origin;
         let around = |frame: Frame| Frame { x: frame.x + x, y: frame.y + y, ..frame };
-        let arrival = if scope.transforms { self.matching.arriving_frame(e) } else { None };
+        let arrival = if transforms { self.matching.arriving_frame(e) } else { None };
         let mut content = arrival.unwrap_or_else(|| around(match shown {
             Some(Shown { frame, .. }) => Frame {
                 x: own.x + frame.x - layer.x,
@@ -1479,7 +1550,7 @@ impl Traversal<'_> {
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
         let swap = self.open_swap(e, scope, frame, &mut pen);
-        let row_flight = if scope.transforms && !self.row_flights.is_empty() {
+        let row_flight = if transforms && !self.row_flights.is_empty() {
             self.row_flight(e)
         } else {
             None
@@ -1501,7 +1572,7 @@ impl Traversal<'_> {
         let turn = shown.map(|shown| shown.turn).filter(|&turn| turn != Turn::STILL);
         let pose = match shown {
             Some(_) => turn.map(|turn| self.turned(e, turn, frame)),
-            None if transparent || !scope.transforms => None,
+            None if transparent || !transforms => None,
             None => self.posed(e, frame),
         };
         if let Some((world, _)) = scope.physics

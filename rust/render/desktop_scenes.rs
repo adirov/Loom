@@ -7,11 +7,13 @@ use loom_render::{
     bindings::SceneEffect,
     drawing::Step,
     runtime::{Display, Grid},
-    scene_pictures::{AtlasCell, GlyphAtlas, PanelTexture, ShaderGlyphAtlas},
+    scene_pictures::{AtlasCell, ElementTexture, FillPicture, GlyphAtlas, PanelTexture, ShaderGlyphAtlas, ShownTexture},
 };
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
 
 const MOST_EFFECT_WORK: f32 = 2e7;
+const MOST_TEXTURE_BYTES: usize = 32 << 20;
+const MOST_NESTED_TEXTURES: usize = 4;
 
 struct Program {
     id: u32,
@@ -24,8 +26,27 @@ impl Drop for Program {
     }
 }
 
+struct HeldTexture {
+    source: u64,
+    is_reduced: bool,
+    display: Display,
+    page: NativePage,
+    panel: panel::KeptPanel,
+    picture: Option<FillPicture>,
+    turn: u64,
+    changed: Option<u64>,
+}
+
+#[derive(Default)]
+struct ElementTextures {
+    held: Vec<HeldTexture>,
+    turn: u64,
+    depth: usize,
+}
+
 #[derive(Default)]
 pub(super) struct DesktopScenes {
+    elements: ElementTextures,
     programs: Vec<Program>,
     frames: ScenePictures,
     textures: Vec<DecodedPicture>,
@@ -54,6 +75,9 @@ impl DesktopScenes {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.backing;
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
+        let missing = std::cell::RefCell::new(missing);
+        let elements = &mut self.elements;
+        elements.turn += 1;
         let updated =
             self.frames
                 .prepare_with_sprites(
@@ -61,17 +85,28 @@ impl DesktopScenes {
                     scale,
                     capture,
                     |instance, backing| {
-                        texture(snapshot, instance, [scale, backing], capture, missing).map(Some)
+                        texture(snapshot, instance, [scale, backing], capture, &mut missing.borrow_mut()).map(Some)
                     },
                     |name| {
                         pictures
                             .sprite(name)
                             .and_then(|(w, h, rgba)| PanelTexture::sprite(w, h, rgba).ok())
                     },
+                    |asked| match elements.texture(snapshot, asked, scale, capture) {
+                        Err((name, error)) if capture => {
+                            **missing.borrow_mut() = Some(name);
+                            Err(error)
+                        }
+                        found => Ok(found.unwrap_or_default()),
+                    },
                 )?;
-        if !updated && self.uploaded {
-            return Ok(());
+        if !updated {
+            elements.turn -= 1;
+            if self.uploaded {
+                return Ok(());
+            }
         }
+        elements.close();
         self.uploaded = false;
         effects.clear();
         for (index, effect) in self.frames.effects().iter().enumerate() {
@@ -115,6 +150,106 @@ impl Drop for PanelStage {
     }
 }
 
+impl HeldTexture {
+    fn draw(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        element: u32,
+        scale: f64,
+        capture: bool,
+        depth: usize,
+    ) -> Result<Option<panel::PanelPicture>, (String, Error)> {
+        let failed = |error| ("element texture".to_owned(), error);
+        let Some(size) = self.display.show_texture(snapshot.layout, element, Grid { factor: 1., backing: scale }) else {
+            return Err(failed(Error::Limit));
+        };
+        let [width, height] = [size.width, size.height].map(|side| (side * scale).ceil());
+        if !(width >= 1. && height >= 1.) || !FillPicture::fits(width as usize, height as usize) {
+            return Ok(None);
+        }
+        if holds_scene(&self.display) {
+            return Err(failed(Error::Resource));
+        }
+        if self.page.empty_secret_host != capture {
+            self.page = NativePage { empty_secret_host: capture, ..NativePage::default() };
+        }
+        self.page.scenes.elements.depth = depth + 1;
+        let inner = Snapshot { display: &self.display, ..*snapshot };
+        self.page.prepare_resources(&inner, capture)?;
+        let prepared = self.page.resources.scene(&inner, Prepared::default());
+        let mut stage = PanelStage(Stage { scale: scale as f32, ..Stage::default() });
+        swap(&mut stage.0);
+        panel::loom_panel_begin((width / scale) as f32, (height / scale) as f32);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        runtime_batch::submit(prepared.frame(), &mut batch, None).map_err(failed)?;
+        Ok(self.panel.finish(scale as f32))
+    }
+}
+
+impl ElementTextures {
+    fn texture(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        asked: ElementTexture<'_>,
+        scale: f64,
+        capture: bool,
+    ) -> Result<Option<ShownTexture>, (String, Error)> {
+        let Some(element) = snapshot.layout.texture_source(asked.consumer, asked.id).filter(|_| self.depth < MOST_NESTED_TEXTURES)
+        else {
+            return Ok(None);
+        };
+        let source = snapshot.layout.identity(element).0;
+        let known = self.held.iter().position(|held| held.source == source && held.is_reduced == asked.is_reduced);
+        let at = known.unwrap_or_else(|| {
+            self.held.push(HeldTexture {
+                source,
+                is_reduced: asked.is_reduced,
+                display: Display::default(),
+                page: NativePage::default(),
+                panel: panel::KeptPanel::default(),
+                picture: None,
+                turn: 0,
+                changed: None,
+            });
+            self.held.len() - 1
+        });
+        let held = &mut self.held[at];
+        let mut is_moving = false;
+        if held.turn != self.turn {
+            held.turn = self.turn;
+            match held.draw(snapshot, element, scale, capture, self.depth) {
+                Ok(Some(panel::PanelPicture::Unchanged)) => {}
+                Ok(Some(panel::PanelPicture::Drawn(width, height, rgba))) => {
+                    held.picture = FillPicture::new(width, height, &rgba, asked.is_reduced);
+                    is_moving = held.changed.is_some_and(|changed| changed + 1 >= self.turn);
+                    held.changed = Some(self.turn);
+                }
+                failed => {
+                    (held.picture, held.panel) = Default::default();
+                    failed?;
+                }
+            }
+            let mut bytes = 0;
+            for held in &mut self.held {
+                bytes += held.picture.as_ref().map_or(0, FillPicture::bytes);
+                if bytes > MOST_TEXTURE_BYTES {
+                    (held.picture, held.panel) = Default::default();
+                }
+            }
+        }
+        Ok(self.held[at].picture.clone().map(|picture| ShownTexture { picture, is_moving }))
+    }
+
+    fn close(&mut self) {
+        self.held.retain(|held| held.turn == self.turn);
+    }
+}
+
+fn holds_scene(display: &Display) -> bool {
+    let is_scene = |step| matches!(step, Step::Control { kind: Kind::Scene3D, .. });
+    display.drawing().is_some_and(|drawing| drawing.commands.iter().any(|command| is_scene(command.step)))
+}
+
 fn texture(
     snapshot: &Snapshot<'_, '_>,
     instance: usize,
@@ -127,16 +262,7 @@ fn texture(
         backing,
     };
     let display = Display::panel(snapshot.layout, instance, grid).ok_or(Error::Resource)?;
-    let drawing = display.drawing().ok_or(Error::Resource)?;
-    if drawing.commands.iter().any(|cmd| {
-        matches!(
-            cmd.step,
-            Step::Control {
-                kind: Kind::Scene3D,
-                ..
-            }
-        )
-    }) {
+    if holds_scene(&display) {
         return Err(Error::Resource);
     }
     let (size, _) = display.surface().ok_or(Error::Surface)?;

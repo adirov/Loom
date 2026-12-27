@@ -10,7 +10,24 @@ use std::ops::Range;
 use std::sync::Arc;
 
 type Lanes<const N: usize> = [f32; N];
-pub type Sampler<'a> = dyn FnMut(Image, [f32; 2], Option<f32>) -> [f32; 4] + 'a;
+pub type Sampler<'a> = dyn FnMut(Image, [f32; 2], Detail) -> [f32; 4] + 'a;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Detail {
+    Level(f32),
+    Step { across: [f32; 2], down: [f32; 2] },
+}
+
+impl Detail {
+    #[inline]
+    fn between<const N: usize>(uv: [&Lanes<N>; 2], lane: usize) -> Self {
+        if N % 4 != 0 {
+            return Self::Step { across: [0.; 2], down: [0.; 2] };
+        }
+        let (half, column) = (N / 2, lane % (N / 2));
+        Self::Step { across: uv.map(|v| v[lane | 1] - v[lane & !1]), down: uv.map(|v| v[column + half] - v[column]) }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Index {
@@ -309,11 +326,13 @@ fn run<const N: usize>(
                 }
             }
             Op::Sample(tex, dst, uv, lod) => {
+                let (x, y, level) = (r[uv], r[uv + 1], lod.map(|at| r[at]));
                 let mut mask = flow.active;
                 while mask != 0 {
                     let i = mask.trailing_zeros() as usize;
                     mask &= mask - 1;
-                    let v = sample(tex, [r[uv][i], r[uv + 1][i]], lod.map(|at| r[at][i]));
+                    let detail = level.map_or_else(|| Detail::between([&x, &y], i), |level| Detail::Level(level[i]));
+                    let v = sample(tex, [x[i], y[i]], detail);
                     for (j, x) in v.into_iter().enumerate() {
                         r[dst + j][i] = x
                     }

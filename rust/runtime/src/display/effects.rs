@@ -1151,6 +1151,11 @@ impl Effects {
         Ok((found != Self::default()).then_some(found))
     }
 
+    pub(crate) fn stand_alone(&mut self) {
+        (self.blur, self.mixing, self.one_sided) = (0., None, false);
+        (self.matrix, self.tilt) = (None, None);
+    }
+
     pub(crate) fn spread(&self) -> f64 {
         60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
     }
