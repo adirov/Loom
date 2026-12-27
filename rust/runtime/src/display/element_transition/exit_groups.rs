@@ -57,6 +57,7 @@ pub struct Source {
     pub end: usize,
     element: u32,
     frame: Frame,
+    anchor: [f64; 2],
     departure: Arc<Departure>,
     row: Option<Row>,
 }
@@ -144,6 +145,7 @@ pub struct Sample {
     pub time: f64,
     pub id: u64,
     pub frame: Frame,
+    pub anchor: [f64; 2],
     pub pose: Pose,
     pub sinks: bool,
     pub before: Option<usize>,
@@ -164,6 +166,7 @@ impl Sample {
 struct Active {
     element: u32,
     frame: Frame,
+    anchor: [f64; 2],
     sinks: bool,
     host: Host,
     scale: Option<ExitScale>,
@@ -243,13 +246,11 @@ impl PageLayout {
         {
             return None;
         }
-        let [x, y] = if let Some(frame) = fill {
-            self.pivot(element, frame)
-        } else {
+        let [x, y] = self.pivot(element, fill.unwrap_or_else(|| {
             let node = self.layout.tree.n(element);
-            let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, false));
-            [x + frame.x + frame.width / 2., y + frame.y + frame.height / 2.]
-        };
+            let [x, y] = self.content_origin(node.parent, false);
+            Frame { x: x + node.frame.x, y: y + node.frame.y, ..node.frame }
+        }));
         let center = before.iter().rev().fold(Affine::moved(x, y).then(t), |center, outer| match outer.step {
             Step::Group { effect: Effect::Transform(t), end } if end as usize > before.len() => center.then(t),
             _ => center,
@@ -474,9 +475,9 @@ impl PageLayout {
         if turn == Turn::STILL || self.matching.arriving_frame(element).is_some() {
             return frame;
         }
-        let center = Frame { x: frame.x + frame.width / 2., y: frame.y + frame.height / 2., width: 0., height: 0. };
-        let placed = self.turned(element, turn, frame).bounds(center);
-        Frame { x: frame.x + placed.x - center.x, y: frame.y + placed.y - center.y, ..frame }
+        let [x, y] = self.pivot(element, frame);
+        let placed = self.turned(element, turn, frame).bounds(Frame { x, y, width: 0., height: 0. });
+        Frame { x: frame.x + placed.x - x, y: frame.y + placed.y - y, ..frame }
     }
 
     fn shown_frame_at(&self, element: u32, origin: [f64; 2]) -> Frame {
@@ -641,6 +642,7 @@ impl ExitGroups {
             let data = Active {
                 element: source.element,
                 frame: source.frame,
+                anchor: source.anchor,
                 sinks: source.departure.sinks,
                 host: source.host,
                 scale: source.scale.take(),
@@ -713,6 +715,7 @@ impl ExitGroups {
                             time: now,
                             id,
                             frame: active.frame,
+                            anchor: active.anchor,
                             pose,
                             sinks: active.sinks,
                             before: None,
@@ -971,6 +974,7 @@ impl ExitGroups {
             end: range.end,
             element,
             frame: page.turned_frame(element, frame),
+            anchor: page.pivot(element, Frame { x: 0., y: 0., width: 1., height: 1. }),
             row: page.row_around(element),
             departure,
         });
