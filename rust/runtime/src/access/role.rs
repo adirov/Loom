@@ -17,6 +17,7 @@ pub enum Role {
     TextField,
     RadioGroup,
     ScrollBar,
+    CodeField,
 }
 
 impl Role {

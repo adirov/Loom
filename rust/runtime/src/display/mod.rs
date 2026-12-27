@@ -29,6 +29,7 @@ pub mod glass_wave;
 mod fire_timer;
 mod code_digits;
 pub use code_digits::{CodeFieldDigit, CodeFieldSample};
+pub(crate) use code_digits::DecimalCharacters;
 mod color_picker;
 mod radial;
 pub use radial::PlacedIcon;

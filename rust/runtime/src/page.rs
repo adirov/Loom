@@ -607,9 +607,9 @@ impl<'doc> Page<'doc> {
         self.access_rows(host, false)
     }
 
-    fn access_rows(&mut self, host: &impl AccessHost, scroll_bars: bool) -> Result<Vec<AccessNode>> {
+    fn access_rows(&mut self, host: &impl AccessHost, drawn_controls: bool) -> Result<Vec<AccessNode>> {
         let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
-        let mut nodes = self.layout.access_rows(&self.session, host, focus, scroll_bars)?;
+        let mut nodes = self.layout.access_rows(&self.session, host, focus, drawn_controls)?;
         self.layout.mark_focus(&mut nodes, focus, host.spoken());
         Ok(nodes)
     }
@@ -784,6 +784,7 @@ impl<'doc> Page<'doc> {
                 _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
                     access::turn(&self.session, &mut self.layout, node.element, position, action)
                 })),
+                _ if !node.has_actions() => Ok(false),
                 _ if let Some(target) = link => state.actions.follow_link(&mut self.session, instance, target).map(|()| true),
                 AccessAction::Press => dispatch(Change::Activate {
                     instance,

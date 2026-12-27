@@ -1,6 +1,7 @@
 mod actions;
 mod allowed;
 mod charts;
+mod code_cells;
 mod content;
 mod links;
 mod role;
@@ -9,6 +10,7 @@ mod segments;
 pub(crate) use actions::{perform, turn};
 pub use actions::{OfferedAction, offered_actions, visit_actions};
 pub use allowed::{Allowed, allowed};
+pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub use links::{TextLink, text_links};
 pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
@@ -103,6 +105,10 @@ impl AccessNode {
     pub fn scroll_bar(&self, page: &PageLayout) -> Option<ScrollPosition> {
         (self.role == Role::ScrollBar).then(|| scroll_position(&page.layout.tree, self.element).0)
     }
+
+    pub fn has_actions(&self) -> bool {
+        !matches!(self.role, Role::ScrollBar | Role::CodeField)
+    }
 }
 
 #[derive(Default)]
@@ -132,7 +138,7 @@ struct Reader<'a, 'd, H> {
     session: &'a Session<'d>,
     host: &'a H,
     focus: Option<u32>,
-    scroll_bars: bool,
+    drawn_controls: bool,
     around_focus: Vec<u32>,
     nodes: Vec<AccessNode>,
 }
@@ -674,6 +680,29 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(())
     }
 
+    fn code(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
+        if self.nodes.len() >= MAX_NODES {
+            return Err(Error::Limit("access nodes"));
+        }
+        let instance = self.page.instance_of(e);
+        let code = code_cells::entry(self.session, self.page, instance, e)?.code();
+        self.nodes.push(AccessNode {
+            element: e,
+            instance,
+            parent,
+            role: Role::CodeField,
+            label: self.string(e, key::LABEL)?,
+            value: Some(code).filter(|code| !code.is_empty()),
+            number: None,
+            on: None,
+            help: self.string(e, key::HELP)?,
+            enabled: !self.truth(e, key::DISABLED)? && !actions::waits(self.session, instance)?,
+            focused: false,
+            link: None,
+        });
+        Ok(())
+    }
+
     fn visit(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
         if self.hidden(e) {
             return Ok(());
@@ -682,7 +711,10 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         if self.withheld(&traits.role) {
             return Ok(());
         }
-        if self.scroll_bars && traits.role.is_empty() && matches!(self.kind(e), Kind::Scroll | Kind::HScroll) {
+        if self.drawn_controls && self.kind(e) == Kind::CodeField {
+            return self.code(e, parent);
+        }
+        if self.drawn_controls && traits.role.is_empty() && matches!(self.kind(e), Kind::Scroll | Kind::HScroll) {
             self.scrolling(e, parent)?;
         }
         let mut parent = parent;
@@ -747,7 +779,7 @@ impl PageLayout {
         session: &Session<'_>,
         host: &impl AccessHost,
         focus: Option<u32>,
-        scroll_bars: bool,
+        drawn_controls: bool,
     ) -> Result<Vec<AccessNode>> {
         let root = self.root();
         let focus = focus.and_then(|instance| self.element(instance as usize));
@@ -756,7 +788,7 @@ impl PageLayout {
             session,
             host,
             focus,
-            scroll_bars,
+            drawn_controls,
             around_focus: Vec::new(),
             nodes: Vec::new(),
         };
@@ -774,10 +806,13 @@ impl PageLayout {
         for node in nodes.iter_mut() {
             node.focused = false;
         }
+        if nodes.iter().any(|node| node.role == Role::CodeField && node.element == current) {
+            return;
+        }
         let parent = |&e: &u32| Some(self.layout.n(e).parent).filter(|&parent| parent != NIL);
         for e in std::iter::successors(Some(current), parent) {
             let is_held = |node: &AccessNode| {
-                if node.role == Role::ScrollBar {
+                if !node.has_actions() {
                     return false;
                 }
                 if Some(e) == spoken {

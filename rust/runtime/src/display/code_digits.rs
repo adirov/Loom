@@ -30,7 +30,7 @@ pub(crate) struct CodeDigits {
     pub(crate) sample: CodeFieldSample,
 }
 
-struct DecimalCharacters;
+pub(crate) struct DecimalCharacters;
 
 fn decimal_value(ch: char) -> Option<u8> {
     if let Some(d) = ch.to_digit(10) {

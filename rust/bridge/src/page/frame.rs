@@ -1,5 +1,5 @@
 use loom_runtime::{
-    access::{allowed, offered_actions, segments, text_links},
+    access::{Role, allowed, code_cells, offered_actions, segments, text_links},
     page::AccessAction,
     display::Op,
     host::Effect,
@@ -337,10 +337,10 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
         w.byte(node.focused as u8)?;
         w.u32(allowed(s.session, node).ok()?.0)?;
         let bar = node.scroll_bar(s.layout);
-        let actions = if bar.is_some() {
-            Vec::new()
-        } else {
+        let actions = if node.has_actions() {
             offered_actions(s.session, s.layout, node.instance).ok()?
+        } else {
+            Vec::new()
         };
         w.count(actions.len())?;
         for action in actions {
@@ -383,6 +383,17 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
         if let Some(position) = bar {
             w.floats(&[position.page_percent()])?;
             w.byte(position.horizontal as u8)?;
+        }
+        if node.role == Role::CodeField {
+            let cells = code_cells(s.session, s.layout, node).ok()?;
+            w.u32(cells.allowed.0)?;
+            w.count(cells.items.len())?;
+            for cell in cells.items {
+                w.string(&cell.label)?;
+                w.string(&cell.value.map_or(String::new(), |digit| digit.to_string()))?;
+                w.byte(cell.is_focused as u8)?;
+                w.rect(cell.frame)?;
+            }
         }
     }
     Some(w.0)

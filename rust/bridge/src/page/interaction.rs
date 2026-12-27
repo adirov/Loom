@@ -360,4 +360,25 @@ mod tests {
         assert!(!act(id, 8, &[50.]));
         assert!(crate::free(id));
     }
+
+    #[test]
+    fn the_cells_of_a_code_field_follow_its_segments() {
+        let id = open("state code = \"5\"\nCodeField(count: 2, code: $code)");
+        let answer = accessibility(id);
+        let bytes = find::<Vec<u8>>(answer.id).unwrap();
+        assert_eq!(bytes[36], Role::CodeField as u8);
+        let mut end = [0u32, 0, 1 << 9 | 1 << 12, 2].map(u32::to_le_bytes).concat();
+        for (name, digit, x) in [("Digit 1 of 2", "5", 56f64), ("Digit 2 of 2", "", 104.)] {
+            for text in [name, digit] {
+                end.extend((text.len() as u32).to_le_bytes());
+                end.extend(text.as_bytes());
+            }
+            end.push(0);
+            end.extend([x, 30., 40., 40.].map(f64::to_le_bytes).concat());
+        }
+        assert!(bytes.ends_with(&end), "{:?}", &bytes[36..]);
+        assert!(crate::free(answer.id));
+        assert!(!act(id, 0, &[0.; 4]));
+        assert!(crate::free(id));
+    }
 }
