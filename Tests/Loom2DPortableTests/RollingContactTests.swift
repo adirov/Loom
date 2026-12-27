@@ -56,32 +56,6 @@ final class RollingContactTests: XCTestCase {
         }
     }
 
-    func testSpinningNormalLeverArmsDoNotCreateSeparation() {
-        let zero = FW(), one = FW(repeating: 1)
-        for movingA in [false, true] {
-            for sine: Float in [-0.8, 0, 0.8] {
-                var point = P2PointW()
-                point.ay = movingA ? FW(repeating: 0.1) : zero
-                point.by = movingA ? zero : FW(repeating: -0.1)
-                point.base = FW(repeating: 0.1)
-                point.nMass = one
-                var a = P2VelW(vx: zero, vy: movingA ? one : zero, w: zero, flags: zero)
-                var b = P2VelW(vx: zero, vy: movingA ? zero : -one, w: zero, flags: zero)
-                let fixed = P2DeltaW(dpx: zero, dpy: zero, dqc: one, dqs: zero)
-                let spinning = P2DeltaW(dpx: zero, dpy: zero, dqc: FW(repeating: (1 - sine * sine).squareRoot()), dqs: FW(repeating: sine))
-                let masses = P2Masses(mA: movingA ? one : zero, iA: one, mB: movingA ? zero : one, iB: one)
-                var total = zero
-                solveNormal(&point, &a, &b, movingA ? spinning : fixed, movingA ? fixed : spinning,
-                    zero, zero, zero, one, zero, one, zero, FW(repeating: -3), FW(repeating: 60), masses, &total)
-                for lane in 0..<p2Lanes {
-                    XCTAssertEqual(point.nImp[lane], 1, accuracy: 1e-5)
-                    XCTAssertEqual(a.vy[lane], 0, accuracy: 1e-5)
-                    XCTAssertEqual(b.vy[lane], 0, accuracy: 1e-5)
-                }
-            }
-        }
-    }
-
     func testOffCentreCompoundCirclesStillSupportTheBody() {
         var definition = P2WorldDef()
         definition.workers = 1

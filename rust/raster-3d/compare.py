@@ -38,9 +38,6 @@ def build_reference():
     sources = root / "Sources"
     modules = out / "modules"
     modules.mkdir(exist_ok=True)
-    clang = modules / "module.modulemap"
-    header = sources / "Loom2DAtomics" / "include" / "Loom2DAtomics.h"
-    write_changed(clang, 'module Loom2DAtomics { header "' + header.as_posix() + '" export * }\n')
     bridge = root / "rust" / "bridge" / "include"
     subprocess.run(["cargo", "build", "--release", "-p", "loom-bridge", "--target-dir", out / "target"],
                    cwd=crate, check=True)
@@ -56,7 +53,7 @@ def build_reference():
     def compile_module(name, files, destination=modules):
         module = destination / (name + ".swiftmodule")
         obj = destination / (name + ".o")
-        dependencies = [*files, *objects, clang, header]
+        dependencies = [*files, *objects]
         if name in ("LoomDeformables", "Loom3DPhysics"):
             dependencies.append(bridge / "module.modulemap")
             dependencies.extend(bridge.glob("*.h"))
@@ -69,7 +66,7 @@ def build_reference():
         return obj
 
     for name in ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes",
-                 "LoomCore", "LoomWorkers", "LoomDeformables", "LoomModelPayload", "Loom3DPhysics"):
+                 "LoomCore", "LoomDeformables", "LoomModelPayload", "Loom3DPhysics"):
         files = sorted((sources / name).rglob("*.swift"))
         if name == "LoomSIMD":
             exported = modules / "LoomSIMD.swift"

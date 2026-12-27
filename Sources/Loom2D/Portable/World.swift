@@ -1,5 +1,5 @@
-import LoomWorkers
-import Foundation
+import CLoomBridge
+import LoomBridge
 
 public enum P2BodyType: UInt8 {
     case `static` = 0
@@ -63,110 +63,6 @@ public struct P2RayHit: Equatable {
     public var fraction: Float
 }
 
-struct P2BodyState: IslandState {
-    var v: V2 = .zero
-    var w: Float = 0
-    var flags: UInt32 = 0
-    var dp: V2 = .zero
-    var dq: V2 = V2(1, 0)
-
-    var isMoving: Bool { lengthSquared(v) > 0 || w != 0 }
-
-    mutating func stop() {
-        flags &= ~BodyFlags.awake
-        v = .zero
-        w = 0
-    }
-
-    var velocity: FW {
-        get { FW(v.x, v.y, w, Float(bitPattern: flags)) }
-        set { v = newValue.lowHalf; w = newValue.z; flags = newValue.w.bitPattern }
-    }
-    var delta: FW { FW(lowHalf: dp, highHalf: dq) }
-}
-
-struct P2BodySim: PhysicsSim {
-    var c: V2 = .zero
-    var q: V2 = V2(1, 0)
-    var c0: V2 = .zero
-    var q0: V2 = V2(1, 0)
-    var localCenter: V2 = .zero
-    var force: V2 = .zero
-    var torque: Float = 0
-    var mass: Float = 0
-    var invMass: Float = 0
-    var inertia: Float = 0
-    var invI: Float = 0
-    var linearDamping: Float = 0
-    var angularDamping: Float = 0
-    var gravityScale: Float = 1
-    var sleepTime: Float = 0
-    var minExtent: Float = 0
-    var maxExtent: Float = 0
-    var type: P2BodyType = .static
-    var firstShape: Int32 = -1
-    var firstJoint: Int32 = -1
-    var userData: Int32 = 0
-    var generation: UInt32 = 0
-    @inline(__always) var isStatic: Bool { type == .static }
-    @inline(__always) var isKinematic: Bool { type == .kinematic }
-    @inline(__always) var isDynamic: Bool { type == .dynamic }
-    @inline(__always) var origin: V2 { c - rotate(q, localCenter) }
-    @inline(__always) var transform: P2Transform { P2Transform(p: c - rotate(q, localCenter), q: q) }
-}
-
-typealias ShapeFlags = PhysicsShapeFlags
-
-extension ShapeFlags {
-    static let oneWay: UInt8 = 16
-}
-
-struct P2ShapeData: PhysicsShape {
-    var body: Int32
-    var next: Int32
-    var count: Int32
-    var radius: Float
-    var density: Float
-    var friction: Float
-    var restitution: Float
-    var rollingResistance: Float
-    var category: UInt32
-    var mask: UInt32
-    var flags: UInt8
-    var tree: UInt8
-    var proxy: Int32
-    var fat: P2AABB
-    var centroid: V2
-    var userData: Int32
-}
-
-typealias CollideResult = PhysicsCollideResult
-
-extension CollideResult {
-    static let approaching: UInt8 = 8
-    static let covered: UInt8 = 16
-    static let onStatic: UInt8 = 32
-}
-
-typealias ContactFlags = PhysicsContactFlags
-
-extension ContactFlags {
-    static let leftOut: UInt8 = 8
-}
-
-struct P2Contact: PhysicsContact {
-    var shapeA: Int32
-    var shapeB: Int32
-    var bodyA: Int32
-    var bodyB: Int32
-    var flags: UInt8
-    var color: UInt8 = 0
-    var friction: Float
-    var restitution: Float
-    var rollingResistance: Float
-    var manifold: P2Manifold
-}
-
 public struct P2WorldDef {
     public var gravity = V2(0, -10)
     public var contactHertz: Float = 30
@@ -198,1272 +94,494 @@ public struct P2Profile {
     }
 }
 
-let p2Workers = WorkerPool(name: "Loom2D")
-
 public final class P2World {
+    static let start = P2Count.allCases.count
+    private static let row = 16, rows = 32
+    private static let alive: UInt32 = 1, awake: UInt32 = 2, isPushed: UInt32 = 1 << 31
+
+    private enum Place {
+        static let center = 0, turn = 2, centerBefore = 4, turnBefore = 6, localCenter = 8
+        static let velocity = 10, spin = 12, mass = 13, inertia = 14, flags = 15
+    }
+
+    private struct Page {
+        var words = [UInt32](repeating: 0, count: P2World.start + P2World.rows * P2World.row)
+        var change: UInt32 = 0
+    }
+
+    private let kept = try? LoomBridgeObject(loom_physics_2d_open())
+    private var hasFailed = false
+    var commands: [UInt32] = []
+    private(set) var answer = [UInt32](repeating: 0, count: 32)
+    private var counts = [UInt32](repeating: 0, count: P2World.start)
+    private var isCounted = false
+    private var change: UInt32 = 1
+    private var pages: [Page] = []
+    private var types: [P2BodyType] = []
+    private var ground: Int32?
+    private var events = [(change: UInt32, list: [P2ContactEvent])](repeating: (0, []), count: 4)
+
     public var def: P2WorldDef {
-        didSet { def = def.validated }
+        didSet { def = configured(def) }
     }
     public var gravity: V2 { get { def.gravity } set { def.gravity = newValue } }
-
-    var states = P2Buffer<P2BodyState>(capacity: 64)
-    var sims = P2Buffer<P2BodySim>(capacity: 64)
-    var freeBodies = P2Buffer<Int32>(capacity: 16)
-    var shapes = P2Buffer<P2ShapeData>(capacity: 64)
-    var freeShapes = P2Buffer<Int32>(capacity: 16)
-    private var polygons: [P2Poly] = []
-    private(set) var geometryRows = 0
-    var contacts = P2Buffer<P2Contact>(capacity: 256)
-    var pairs = P2PairMap(capacity: 256)
-    var staticTree = P2Tree()
-    var dynamicTree = P2Tree()
-    var moveBuffer = P2Buffer<Int32>(capacity: 64)
-    var queryResults = P2Buffer<Int32>(capacity: 64)
-    struct VelocityStep {
-        var linear: V2
-        var angular: Float
-        var linearDamping: Float
-        var angularDamping: Float
-    }
-    var velocitySteps: [VelocityStep] = []
-    var awake = P2Buffer<Int32>(capacity: 64)
-    var fast = P2Buffer<Int32>(capacity: 16)
-    var bundles = P2Buffer<P2Bundle>(capacity: 64)
-    var bundlePoints = P2Buffer<P2PointW>(capacity: 64)
-    var coloring = ContactColoring(mostPoints: 2)
-    var collideResults = P2Buffer<UInt8>(capacity: 256)
-    struct StaticContact {
-        let contact: Int32
-        var previous: Int32 = -1
-    }
-    var staticContacts = P2Buffer<StaticContact>(capacity: 64)
-    var lastStaticContact = P2Buffer<Int32>(capacity: 64)
-    var finalizeResults = P2Buffer<UInt8>(capacity: 64)
-    var sweepResults = P2Buffer<Float>(capacity: 16)
-
-    struct Buffers {
-        let states: P2Buffer<P2BodyState>
-        let sims: P2Buffer<P2BodySim>
-        let shapes: P2Buffer<P2ShapeData>
-        let polygons: [P2Poly]
-        let contacts: P2Buffer<P2Contact>
-    }
-
-    var buffers: Buffers { Buffers(states: states, sims: sims, shapes: shapes, polygons: polygons, contacts: contacts) }
-
-    private let broadPhase = (0..<p2Workers.maxWorkers).map { _ in PairScratch() }
-    var joints = P2Buffer<P2Joint>(capacity: 16)
-    var freeJoints = P2Buffer<Int32>(capacity: 4)
-    var activeJoints = P2Buffer<Int32>(capacity: 16)
-    var islandParent = BodyIslands()
-    var solvedContacts = P2Buffer<Int32>(capacity: 64)
-    var beginEvents = [P2ContactEvent]()
-    var endEvents = [P2ContactEvent]()
-    var sensorBeginEvents = [P2ContactEvent]()
-    var sensorEndEvents = [P2ContactEvent]()
-    public private(set) var lastAdmissionError: String?
-    public private(set) var bodyCount = 0
-    public private(set) var awakeBodyCount = 0
-    public private(set) var stepCount = 0
     public var profile = P2Profile()
-    public var profiling = false
-    var groundBodyIndex: Int32?
+    public var profiling = false {
+        didSet {
+            commands.add(.setProfiling)
+            commands.append(profiling ? 1 : 0)
+        }
+    }
 
     public init(_ def: P2WorldDef = P2WorldDef()) {
-        self.def = def.validated
+        self.def = def
+        self.def = configured(def)
     }
 
-    deinit {
-        states.free(); sims.free(); freeBodies.free(); shapes.free(); freeShapes.free()
-        contacts.free(); moveBuffer.free(); queryResults.free()
-        awake.free(); fast.free(); bundles.free(); bundlePoints.free(); collideResults.free(); staticContacts.free(); lastStaticContact.free(); finalizeResults.free(); sweepResults.free(); joints.free(); freeJoints.free(); activeJoints.free()
-        solvedContacts.free()
+    private func configured(_ def: P2WorldDef) -> P2WorldDef {
+        commands.add(.configure)
+        def.write(to: &commands)
+        ask(14)
+        return hasFailed ? def : P2WorldDef(answer, at: Self.start)
+    }
+
+    // MARK: border
+
+    private func run(_ room: inout [UInt32], _ length: Int) {
+        let isDone = !hasFailed && kept.map { loom_physics_2d_run($0.id, commands, commands.count, &room, Self.start + length) } == LOOM_BRIDGE_DONE
+        commands.removeAll(keepingCapacity: true)
+        if !isDone {
+            hasFailed = true
+            room = [UInt32](repeating: 0, count: room.count)
+        }
+        for i in counts.indices { counts[i] = room[i] }
+        isCounted = true
+    }
+
+    func ask(_ length: Int = 0) {
+        if answer.count < Self.start + length { answer = [UInt32](repeating: 0, count: Self.start + length) }
+        run(&answer, length)
+    }
+
+    func askOnce(_ length: Int) -> [UInt32] {
+        var room = [UInt32](repeating: 0, count: Self.start + length)
+        run(&room, length)
+        return room
+    }
+
+    func listed(_ what: P2Listing) -> LoomBridgeAnswer? {
+        if !commands.isEmpty { ask() }
+        return hasFailed ? nil : kept.map { loom_physics_2d_list($0.id, what.rawValue) }
+    }
+
+    private func count(_ what: P2Count) -> Int {
+        if what != .slots && !isCounted { ask() }
+        return Int(counts[what.rawValue])
+    }
+
+    private func tell(_ command: P2Command, _ id: Int32) {
+        if commands.count > 4096 { ask() }
+        commands.add(command)
+        commands.add(id)
+    }
+
+    private func changed(_ body: Int32) {
+        isCounted = false
+        let page = Int(body) / Self.rows
+        if body >= 0 && page < pages.count { pages[page].words[Self.place(body) + Place.flags] |= Self.isPushed }
+    }
+
+    func changedAll() {
+        isCounted = false
+        change &+= 1
+    }
+
+    @inline(__always) private static func place(_ body: Int32) -> Int { start + Int(body) % rows * row }
+
+    private func created() -> Int32 {
+        ask(1)
+        return hasFailed ? -1 : answer.id(Self.start)
+    }
+
+    private func added(_ body: Int32, _ type: P2BodyType) {
+        while types.count < count(.slots) { types.append(.static) }
+        types[Int(body)] = type
+        let page = Int(body) / Self.rows
+        if page < pages.count { pages[page].change = change &- 1 }
+    }
+
+    @inline(__always) private func isKnown(_ body: Int32) -> Bool { body >= 0 && Int(body) < count(.slots) }
+
+    @inline(__always) private func read<T>(_ body: Int32, _ none: T, moving: Bool = false, _ take: ([UInt32], Int) -> T) -> T {
+        guard isKnown(body) else { return none }
+        let page = Int(body) / Self.rows, place = Self.place(body)
+        if page < pages.count && pages[page].change == change {
+            let words = pages[page].words
+            if !moving || words[place + Place.flags] & Self.isPushed == 0 { return take(words, place) }
+        }
+        load(page)
+        return hasFailed ? none : take(pages[page].words, place)
+    }
+
+    private func load(_ page: Int) {
+        while pages.count <= page { pages.append(Page()) }
+        commands.add(.bodies)
+        commands.append(UInt32(page * Self.rows))
+        run(&pages[page].words, Self.rows * Self.row)
+        pages[page].change = change
+    }
+
+    // MARK: counts
+
+    public var lastAdmissionError: String? {
+        guard !hasFailed else { return "The physics world has failed" }
+        guard let text = try? listed(.refusal)?.bytes(), !text.isEmpty else { return nil }
+        return String(decoding: text, as: UTF8.self)
+    }
+
+    public var bodyCount: Int { count(.bodies) }
+    public var awakeBodyCount: Int { count(.awake) }
+    public var isSleeping: Bool { count(.sleeping) != 0 || hasFailed }
+    public var stepCount: Int { count(.steps) }
+    public var contactCount: Int { count(.contacts) }
+    public var jointCount: Int { count(.joints) }
+    public var touchingContactCount: Int { solverStats.touching }
+
+    public var solverStats: (touching: Int, onePoint: Int, bundles: Int, bundleLanes: Int) {
+        let counts = statistics
+        return (counts[0], counts[1], counts[2], counts[3])
+    }
+
+    var geometryRows: Int { statistics[4] }
+
+    private var statistics: [Int] {
+        commands.add(.counts)
+        ask(5)
+        return (0..<5).map { Int(answer[Self.start + $0]) }
     }
 
     public var memoryReport: [(String, Int)] {
-        [
-            ("states", states.bytes),
-            ("sims", sims.bytes),
-            ("freeBodies", freeBodies.bytes),
-            ("shapes", shapes.bytes),
-            ("freeShapes", freeShapes.bytes),
-            ("polygons", polygons.capacity * MemoryLayout<P2Poly>.stride),
-            ("contacts", contacts.bytes),
-            ("pairs", pairs.bytes),
-            ("staticTree", staticTree.bytes),
-            ("dynamicTree", dynamicTree.bytes),
-            ("moveBuffer", moveBuffer.bytes),
-            ("pairOut", broadPhase.reduce(0) { $0 + $1.pairs.capacity * MemoryLayout<SIMD2<Int32>>.stride }),
-            ("queryResults", queryResults.bytes),
-            ("awake", awake.bytes),
-            ("velocitySteps", velocitySteps.capacity * MemoryLayout<VelocityStep>.stride),
-            ("fast", fast.bytes),
-            ("bundles", bundles.bytes),
-            ("bundlePoints", bundlePoints.bytes),
-            ("coloring", coloring.bytes),
-            ("collideResults", collideResults.bytes),
-            ("staticContacts", staticContacts.bytes + lastStaticContact.bytes),
-            ("finalizeResults", finalizeResults.bytes),
-            ("sweepResults", sweepResults.bytes),
-            ("joints", joints.bytes),
-            ("activeJoints", activeJoints.bytes),
-            ("islandParent", islandParent.bytes),
-            ("solvedContacts", solvedContacts.bytes),
-            ("beginEvents", beginEvents.capacity * MemoryLayout<P2ContactEvent>.stride),
-            ("endEvents", endEvents.capacity * MemoryLayout<P2ContactEvent>.stride),
-            ("sensorBeginEvents", sensorBeginEvents.capacity * MemoryLayout<P2ContactEvent>.stride),
-            ("sensorEndEvents", sensorEndEvents.capacity * MemoryLayout<P2ContactEvent>.stride)
-        ]
+        let text = (try? listed(.memory)?.bytes()) ?? []
+        let rows = String(decoding: text, as: UTF8.self).split(separator: "\n").compactMap { line -> (String, Int)? in
+            let parts = line.split(separator: " ")
+            return parts.count == 2 ? Int(parts[1]).map { (String(parts[0]), $0) } : nil
+        }
+        let words = pages.reduce(commands.capacity + answer.capacity) { $0 + $1.words.capacity }
+        let events = events.reduce(0) { $0 + $1.list.capacity * MemoryLayout<P2ContactEvent>.stride }
+        return rows + [("border", words * 4 + types.capacity + events)]
     }
 
     public var memoryBytes: Int { memoryReport.reduce(0) { $0 + $1.1 } }
-
-    public var contactCount: Int { contacts.count }
-    public var solverStats: (touching: Int, onePoint: Int, bundles: Int, bundleLanes: Int) {
-        var touching = 0, one = 0
-        for i in 0..<contacts.count where contacts[i].flags & (ContactFlags.touching | ContactFlags.sensor) == ContactFlags.touching {
-            touching += 1
-            if contacts[i].manifold.count == 1 { one += 1 }
-        }
-        var lanes = 0
-        for slot in coloring.slots where slot >= 0 { lanes += 1 }
-        return (touching, one, bundles.count, lanes)
-    }
-    public var touchingContactCount: Int {
-        var n = 0
-        for i in 0..<contacts.count where contacts[i].flags & ContactFlags.touching != 0 && contacts[i].flags & ContactFlags.sensor == 0 { n += 1 }
-        return n
-    }
-
-    @inline(never) func rejectAdmission(_ description: String) -> Int32 {
-        lastAdmissionError = description
-        return -1
-    }
 
     // MARK: bodies
 
     @discardableResult
     public func createBody(_ d: P2BodyDef) -> Int32 {
-        insertBody(d, isGround: false)
-    }
-
-    func insertBody(_ d: P2BodyDef, isGround: Bool) -> Int32 {
-        let occupied = bodyCount - (groundBodyIndex == nil ? 0 : 1)
-        guard isGround || occupied < def.maxBodies, p2Valid(d.position), p2Valid(d.angle),
-              p2Valid(d.linearVelocity), p2Valid(d.angularVelocity), p2Valid(d.linearDamping),
-              p2Valid(d.angularDamping), p2Valid(d.gravityScale) else { return rejectAdmission("Invalid body definition or body limit reached") }
-        var flags = BodyFlags.alive
-        if d.type == .dynamic { flags |= BodyFlags.dynamic }
-        if d.type == .kinematic { flags |= BodyFlags.kinematic }
-        if d.type != .static && d.awake { flags |= BodyFlags.awake }
-        if d.bullet { flags |= BodyFlags.bullet }
-        if d.fixedRotation { flags |= BodyFlags.fixedRotation }
-        if d.sleepEnabled { flags |= BodyFlags.sleepEnabled }
-        let q = rotation(d.angle)
-        let p = d.position
-        var sim = P2BodySim()
-        sim.c = p; sim.q = q; sim.c0 = p; sim.q0 = q
-        sim.linearDamping = max(0, d.linearDamping)
-        sim.angularDamping = max(0, d.angularDamping)
-        sim.gravityScale = d.gravityScale
-        sim.type = d.type
-        sim.userData = d.userData
-        var st = P2BodyState()
-        st.flags = flags
-        if d.type != .static {
-            st.v = d.linearVelocity
-            st.w = d.fixedRotation ? 0 : d.angularVelocity
-        }
-        let id: Int32
-        if let recycled = freeBodies.popSlot() {
-            id = recycled
-            sim.generation = sims[id].generation &+ 1
-            sims[id] = sim
-            states[id] = st
-        } else {
-            id = Int32(sims.count)
-            sims.append(sim)
-            states.append(st)
-        }
-        bodyCount += 1
-        if st.flags & BodyFlags.awake != 0 { awakeBodyCount += 1 }
+        commands.add(.createBody)
+        d.write(to: &commands)
+        let id = created()
+        if id >= 0 { added(id, d.type) }
         return id
     }
 
-    public func isValid(_ body: Int32) -> Bool { body >= 0 && Int(body) < sims.count && states[body].flags & BodyFlags.alive != 0 }
+    public func isValid(_ body: Int32) -> Bool { read(body, false) { $0[$1 + Place.flags] & Self.alive != 0 } }
 
     public func destroyBody(_ body: Int32) {
-        guard isValid(body), body != groundBodyIndex else { return }
-        destroyBodyJoints(of: body, sims: sims, joints: joints, destroy: destroyJoint)
-        destroyBodyContacts(of: body, contacts: contacts, wake: wake) { destroyContact($0, report: true) }
-        var s = sims[body].firstShape
-        while s != -1 {
-            let next = shapes[s].next
-            if shapes[s].tree == 0 { staticTree.remove(shapes[s].proxy) } else { dynamicTree.remove(shapes[s].proxy) }
-            geometryRows -= Int(shapes[s].count)
-            shapes[s].flags &= ShapeFlags.moved
-            freeShapes.append(s)
-            s = next
-        }
-        sims[body].firstShape = -1
-        if states[body].flags & BodyFlags.awake != 0 { awakeBodyCount = max(0, awakeBodyCount - 1) }
-        states[body].flags = 0
-        freeBodies.append(body)
-        bodyCount -= 1
+        tell(.destroyBody, body)
+        changedAll()
     }
 
-    @inline(__always) func inRange(_ body: Int32) -> Bool { UInt32(bitPattern: body) < UInt32(truncatingIfNeeded: sims.count) }
+    public func bodyType(_ body: Int32) -> P2BodyType { isKnown(body) ? types[Int(body)] : .static }
 
-    public func bodyType(_ body: Int32) -> P2BodyType { inRange(body) ? sims[body].type : .static }
-    public func userData(_ body: Int32) -> Int32 { inRange(body) ? sims[body].userData : 0 }
-    public func transform(_ body: Int32) -> P2Transform { inRange(body) ? sims[body].transform : P2Transform() }
-    public func position(_ body: Int32) -> V2 { inRange(body) ? sims[body].origin : .zero }
-    public func center(_ body: Int32) -> V2 { inRange(body) ? sims[body].c : .zero }
-    public func angle(_ body: Int32) -> Float { inRange(body) ? atan2(sims[body].q.y, sims[body].q.x) : 0 }
-    public func mass(_ body: Int32) -> Float { inRange(body) ? sims[body].mass : 0 }
-    public func inertia(_ body: Int32) -> Float { inRange(body) ? sims[body].inertia : 0 }
-    public func linearVelocity(_ body: Int32) -> V2 { inRange(body) ? states[body].v : .zero }
-    public func angularVelocity(_ body: Int32) -> Float { inRange(body) ? states[body].w : 0 }
-    public func isAwake(_ body: Int32) -> Bool { inRange(body) && states[body].flags & BodyFlags.awake != 0 }
+    public func userData(_ body: Int32) -> Int32 {
+        tell(.body, body)
+        ask(2)
+        return answer.id(Self.start)
+    }
+
+    public func shapeCount(_ body: Int32) -> Int {
+        tell(.body, body)
+        ask(2)
+        return Int(answer[Self.start + 1])
+    }
+
+    @inline(__always) private static func pose(_ words: [UInt32], _ at: Int) -> P2Transform {
+        let q = words.vector(at + Place.turn)
+        return P2Transform(p: words.vector(at + Place.center) - rotate(q, words.vector(at + Place.localCenter)), q: q)
+    }
+
+    public func transform(_ body: Int32) -> P2Transform { read(body, P2Transform()) { Self.pose($0, $1) } }
+    public func position(_ body: Int32) -> V2 { transform(body).p }
+    public func center(_ body: Int32) -> V2 { read(body, .zero) { $0.vector($1 + Place.center) } }
+    public func angle(_ body: Int32) -> Float { isKnown(body) ? transform(body).angle : 0 }
+    public func linearVelocity(_ body: Int32) -> V2 { read(body, .zero, moving: true) { $0.vector($1 + Place.velocity) } }
+    public func angularVelocity(_ body: Int32) -> Float { read(body, 0, moving: true) { $0.number($1 + Place.spin) } }
+    public func mass(_ body: Int32) -> Float { read(body, 0) { $0.number($1 + Place.mass) } }
+    public func inertia(_ body: Int32) -> Float { read(body, 0) { $0.number($1 + Place.inertia) } }
+    public func isAwake(_ body: Int32) -> Bool { read(body, false, moving: true) { $0[$1 + Place.flags] & Self.awake != 0 } }
 
     public func interpolatedTransform(_ body: Int32, alpha: Float) -> P2Transform {
-        guard inRange(body) else { return P2Transform() }
-        let s = sims[body]
-        if states[body].flags & BodyFlags.awake == 0 || !(alpha < 1) { return s.transform }
-        let alpha = max(0, alpha)
-        let q = nlerpRotation(s.q0, s.q, alpha)
-        let c = s.c0 + (s.c - s.c0) * alpha
-        return P2Transform(p: c - rotate(q, s.localCenter), q: q)
+        read(body, P2Transform(), moving: true) { words, at in
+            guard words[at + Place.flags] & Self.awake != 0, alpha < 1 else { return Self.pose(words, at) }
+            let alpha = max(0, alpha)
+            let q = nlerpRotation(words.vector(at + Place.turnBefore), words.vector(at + Place.turn), alpha)
+            let before = words.vector(at + Place.centerBefore)
+            let c = before + (words.vector(at + Place.center) - before) * alpha
+            return P2Transform(p: c - rotate(q, words.vector(at + Place.localCenter)), q: q)
+        }
     }
 
     public func setLinearVelocity(_ body: Int32, _ v: V2) {
-        guard isValid(body), sims[body].type != .static, p2Valid(v) else { return }
-        wakeOnMotion(body, moving: lengthSquared(v) > 0)
-        states[body].v = v
-        if lengthSquared(v) > 0 { wake(body) }
+        tell(.setLinearVelocity, body)
+        commands.add(v)
+        if bodyType(body) == .kinematic { changedAll() } else { changed(body) }
     }
 
     public func setAngularVelocity(_ body: Int32, _ w: Float) {
-        guard isValid(body), sims[body].type != .static, p2Valid(w), states[body].flags & BodyFlags.fixedRotation == 0 else { return }
-        wakeOnMotion(body, moving: w != 0)
-        states[body].w = w
-        if w != 0 { wake(body) }
+        tell(.setAngularVelocity, body)
+        commands.add(w)
+        if bodyType(body) == .kinematic { changedAll() } else { changed(body) }
     }
 
     public func applyLinearImpulse(_ body: Int32, _ impulse: V2, at point: V2? = nil) {
-        guard isValid(body), sims[body].type == .dynamic, p2Valid(impulse), point.map({ p2Valid($0) }) ?? true else { return }
-        let s = sims[body]
-        states[body].v += s.invMass * impulse
-        if let p = point { states[body].w += s.invI * cross(p - s.c, impulse) }
-        wake(body)
+        tell(.applyImpulse, body)
+        commands.add(impulse)
+        commands.add(point)
+        changed(body)
     }
 
     public func applyAngularImpulse(_ body: Int32, _ impulse: Float) {
-        guard isValid(body), sims[body].type == .dynamic, p2Valid(impulse) else { return }
-        states[body].w += sims[body].invI * impulse
-        wake(body)
+        tell(.applyAngularImpulse, body)
+        commands.add(impulse)
+        changed(body)
     }
 
     public func applyForce(_ body: Int32, _ force: V2, at point: V2? = nil) {
-        guard isValid(body), sims[body].type == .dynamic, p2Valid(force), point.map({ p2Valid($0) }) ?? true else { return }
-        sims[body].force += force
-        if let p = point { sims[body].torque += cross(p - sims[body].c, force) }
-        wake(body)
+        tell(.applyForce, body)
+        commands.add(force)
+        commands.add(point)
+        changed(body)
     }
 
     public func applyTorque(_ body: Int32, _ torque: Float) {
-        guard isValid(body), sims[body].type == .dynamic, p2Valid(torque) else { return }
-        sims[body].torque += torque
-        wake(body)
+        tell(.applyTorque, body)
+        commands.add(torque)
+        changed(body)
     }
 
     public func setTransform(_ body: Int32, position: V2, angle: Float) {
-        guard isValid(body), p2Valid(position), p2Valid(angle) else { return }
-        let q = rotation(angle)
-        let c = position + rotate(q, sims[body].localCenter)
-        let moved = sims[body].c != c || sims[body].q != q
-        if moved { wakeDependents(of: body) }
-        sims[body].q = q
-        sims[body].c = c
-        sims[body].c0 = c
-        sims[body].q0 = q
-        let xf = sims[body].transform
-        let margin: Float = sims[body].type == .static ? 0 : p2AABBMargin
-        var s = sims[body].firstShape
-        while s != -1 {
-            let box = shapeAABB(s, xf)
-            shapes[s].fat = box.inflated(margin)
-            if shapes[s].tree == 0 { staticTree.move(shapes[s].proxy, shapes[s].fat) } else { dynamicTree.move(shapes[s].proxy, shapes[s].fat) }
-            markMoved(s)
-            s = shapes[s].next
-        }
-        if moved { wakeDependents(of: body) }
-        if sims[body].type != .static { wake(body) }
-    }
-
-    private func wakeOnMotion(_ body: Int32, moving: Bool) {
-        guard moving, sims[body].type == .kinematic, states[body].v == .zero, states[body].w == 0 else { return }
-        wakeDependents(of: body)
-    }
-
-    private func wakeDependents(of body: Int32) {
-        var joint = sims[body].firstJoint
-        while joint != -1 {
-            let link = joints[joint]
-            wake(link.bodyA == body ? link.bodyB : link.bodyA)
-            joint = link.bodyA == body ? link.nextA : link.nextB
-        }
-        let xf = sims[body].transform
-        var shape = sims[body].firstShape
-        while shape != -1 {
-            if shapes[shape].flags & ShapeFlags.sensor == 0 {
-                let box = shapeAABB(shape, xf).inflated(p2SpeculativeDistance)
-                dynamicTree.visit(box) { id in
-                    let other = shapes[id]
-                    guard other.flags & ShapeFlags.sensor == 0, shouldCollide(shape, id),
-                          box.overlaps(shapeAABB(id, sims[other.body].transform)) else { return }
-                    wake(other.body)
-                }
-            } else if sims[body].type == .static {
-                wakeOverlaps(of: shape)
-            }
-            shape = shapes[shape].next
-        }
+        tell(.setTransform, body)
+        commands.add(position)
+        commands.add(angle)
+        changedAll()
     }
 
     public func wake(_ body: Int32) {
-        guard isValid(body) else { return }
-        wakeWorldBody(body, states: states, sims: sims, awakeBodyCount: &awakeBodyCount)
+        tell(.wake, body)
+        changed(body)
     }
 
     public func sleep(_ body: Int32) {
-        guard isValid(body) else { return }
-        _ = sleepWorldBody(body, states: states, sims: sims, awakeBodyCount: &awakeBodyCount)
+        tell(.sleep, body)
+        changed(body)
     }
 
     // MARK: shapes
 
     @discardableResult
     public func addShape(_ body: Int32, _ geometry: P2Geometry, _ d: P2ShapeDef = P2ShapeDef()) -> Int32 {
-        guard isValid(body), freeShapes.count > 0 || shapes.count < p2MaxShapes,
-              geometryRows <= p2MaxGeometryRows - p2MaxPolygonVertices,
-              p2Valid(d.density), p2Valid(d.friction), p2Valid(d.restitution), p2Valid(d.rollingResistance),
-              let hull = P2GeometryBuilder.hull(geometry) else { return rejectAdmission("Invalid shape geometry, reference or capacity") }
-        var polygon = P2Poly(count: hull.points.count, radius: hull.radius)
-        for i in hull.points.indices {
-            polygon.v[i] = hull.points[i]
-            polygon.n[i] = hull.normals[i]
-        }
-        geometryRows += polygon.count
-        var flags = ShapeFlags.alive
-        if d.sensor { flags |= ShapeFlags.sensor }
-        if d.oneWay { flags |= ShapeFlags.oneWay }
-        if d.events { flags |= ShapeFlags.events }
-        var data = P2ShapeData(body: body, next: sims[body].firstShape, count: Int32(hull.points.count), radius: hull.radius, density: max(0, d.density.isFinite ? d.density : 0), friction: max(0, d.friction), restitution: max(0, d.restitution), rollingResistance: max(0, d.rollingResistance), category: d.categoryBits, mask: d.maskBits, flags: flags, tree: sims[body].type == .static ? 0 : 1, proxy: -1, fat: P2AABB(lower: .zero, upper: .zero), centroid: hull.centroid, userData: d.userData)
-        let id: Int32
-        if let recycled = freeShapes.popSlot() {
-            id = recycled
-            data.flags |= shapes[id].flags & ShapeFlags.moved
-            shapes[id] = data
-            polygons[Int(id)] = polygon
-        } else {
-            id = Int32(shapes.count)
-            shapes.append(data)
-            polygons.append(polygon)
-        }
-        sims[body].firstShape = id
-        let xf = sims[body].transform
-        let margin: Float = sims[body].type == .static ? 0 : p2AABBMargin
-        shapes[id].fat = shapeAABB(id, xf).inflated(margin)
-        shapes[id].proxy = data.tree == 0 ? staticTree.insert(shapes[id].fat, data: id) : dynamicTree.insert(shapes[id].fat, data: id)
-        markMoved(id)
-        if sims[body].type == .static || d.sensor { wakeOverlaps(of: id) }
-        if sims[body].type != .static { updateMass(body) }
+        tell(.addShape, body)
+        d.write(to: &commands)
+        geometry.write(to: &commands)
+        changedAll()
+        return created()
+    }
+
+    private func shape(_ shape: Int32, _ at: Int) -> Int32 {
+        tell(.shape, shape)
+        ask(3)
+        return answer.id(Self.start + at)
+    }
+
+    public func shapeBody(_ shape: Int32) -> Int32 { self.shape(shape, 0) }
+    public func shapeUserData(_ shape: Int32) -> Int32 { self.shape(shape, 1) }
+    public func isSensor(_ shape: Int32) -> Bool { self.shape(shape, 2) != 0 }
+
+    func outline(of geometry: P2Geometry) -> (points: [V2], radius: Float)? {
+        commands.add(.outline)
+        geometry.write(to: &commands)
+        ask(2 + 2 * p2MaxPolygonVertices)
+        let count = Int(answer[Self.start])
+        guard count > 0 else { return nil }
+        return ((0..<count).map { answer.vector(Self.start + 2 + 2 * $0) }, answer.number(Self.start + 1))
+    }
+
+    // MARK: joints
+
+    public var groundBody: Int32 {
+        if let ground { return ground }
+        commands.add(.ground)
+        let id = created()
+        guard id >= 0 else { return id }
+        added(id, .static)
+        ground = id
         return id
     }
 
-    private func wakeOverlaps(of shape: Int32) {
-        let box = shapeAABB(shape, sims[shapes[shape].body].transform)
-        dynamicTree.visit(box) { id in
-            let other = shapes[id]
-            guard shouldCollide(shape, id), box.overlaps(shapeAABB(id, sims[other.body].transform)) else { return }
-            wake(other.body)
-        }
+    @discardableResult
+    public func createJoint(_ d: P2JointDef) -> Int32 {
+        let bodies = d.type == .mouse && ground == nil ? bodyCount : nil
+        commands.add(.createJoint)
+        d.write(to: &commands)
+        changedAll()
+        let id = created()
+        if let bodies, bodyCount != bodies { _ = groundBody }
+        return id
     }
 
-    @inline(__always) func isLiveShape(_ shape: Int32) -> Bool {
-        shape >= 0 && Int(shape) < shapes.count && shapes[shape].flags & ShapeFlags.alive != 0
+    public func destroyJoint(_ joint: Int32) {
+        tell(.destroyJoint, joint)
+        changedAll()
     }
 
-    public func shapeUserData(_ shape: Int32) -> Int32 { isLiveShape(shape) ? shapes[shape].userData : 0 }
-    public func isSensor(_ shape: Int32) -> Bool { isLiveShape(shape) && shapes[shape].flags & ShapeFlags.sensor != 0 }
-    public func shapeBody(_ shape: Int32) -> Int32 { isLiveShape(shape) ? shapes[shape].body : -1 }
-
-    func markMoved(_ s: Int32) { markShapeMoved(s, shapes: shapes, moves: &moveBuffer) }
-
-    func updateMass(_ body: Int32) {
-        var mass: Float = 0, inertia: Float = 0, center = V2.zero
-        var s = sims[body].firstShape
-        var hulls: [(P2Hull)] = []
-        while s != -1 {
-            let sh = shapes[s]
-            let h = hull(of: s)
-            hulls.append(h)
-            if sh.density > 0 {
-                let m = P2GeometryBuilder.mass(h, density: sh.density)
-                mass += m.mass
-                center += m.mass * m.center
-                inertia += m.inertia
-            }
-            s = sh.next
-        }
-        var sim = sims[body]
-        let oldCenter = sim.c
-        if sim.type == .dynamic && mass.isFinite && mass >= Float.leastNormalMagnitude {
-            center /= mass
-            sim.mass = mass
-            sim.invMass = 1 / mass
-            let iC = inertia - mass * dot(center, center)
-            if iC.isFinite && iC >= Float.leastNormalMagnitude && states[body].flags & BodyFlags.fixedRotation == 0 {
-                sim.inertia = iC
-                sim.invI = 1 / iC
-            } else {
-                sim.inertia = 0
-                sim.invI = 0
-            }
-        } else {
-            center = .zero
-            if sim.type == .dynamic {
-                sim.mass = 1
-                sim.invMass = 1
-            } else {
-                sim.mass = 0
-                sim.invMass = 0
-            }
-            sim.inertia = 0
-            sim.invI = 0
-        }
-        let origin = sim.origin
-        sim.localCenter = center
-        sim.c = origin + rotate(sim.q, center)
-        sim.c0 = sim.c
-        states[body].v += cross(states[body].w, sim.c - oldCenter)
-        var minE = Float.infinity, maxE: Float = 0
-        for h in hulls {
-            let e = P2GeometryBuilder.extents(h, localCenter: center)
-            minE = min(minE, e.min)
-            maxE = max(maxE, e.max)
-        }
-        sim.minExtent = minE.isFinite ? minE : 0
-        sim.maxExtent = maxE
-        sims[body] = sim
+    public func setJointTarget(_ joint: Int32, _ target: V2) {
+        tell(.setTarget, joint)
+        commands.add(target)
+        changedAll()
     }
 
-    func hull(of s: Int32) -> P2Hull {
-        let sh = shapes[s]
-        var h = P2Hull()
-        for i in 0..<Int(sh.count) {
-            h.points.append(polygons[Int(s)].v[i])
-            h.normals.append(polygons[Int(s)].n[i])
-        }
-        h.radius = sh.radius
-        h.centroid = sh.centroid
-        return h
+    public func setJointAnchorA(_ joint: Int32, _ local: V2) {
+        tell(.setAnchor, joint)
+        commands.add(local)
+        changedAll()
     }
 
-    @inline(__always) func shapeAABB(_ s: Int32, _ xf: P2Transform) -> P2AABB {
-        Self.shapeAABB(shapes[s], xf, polygons, Int(s))
+    public func setMotorSpeed(_ joint: Int32, _ speed: Float) {
+        tell(.setMotorSpeed, joint)
+        commands.add(speed)
+        changedAll()
     }
 
-    @inline(__always) private static func shapeAABB(_ sh: P2ShapeData, _ xf: P2Transform, _ polygons: [P2Poly], _ index: Int) -> P2AABB {
-        if sh.count == 1 {
-            let c = xf.apply(sh.centroid)
-            let r = V2(repeating: sh.radius)
-            return P2AABB(lower: c - r, upper: c + r)
-        }
-        let v = polygons[index].v
-        if sh.count == 2 {
-            let a = xf.apply(v[0]), b = xf.apply(v[1])
-            let r = V2(repeating: sh.radius)
-            return P2AABB(lower: vmin(a, b) - r, upper: vmax(a, b) + r)
-        }
-        if sh.count == 4 {
-            let x = v.x.lowHalf, y = v.y.lowHalf
-            let px = xf.p.x + (xf.q.x * x - xf.q.y * y)
-            let py = xf.p.y + (xf.q.y * x + xf.q.x * y)
-            let r = V2(repeating: sh.radius)
-            return P2AABB(lower: V2(px.min(), py.min()) - r, upper: V2(px.max(), py.max()) + r)
-        }
-        var lo = xf.apply(v[0]), hi = lo
-        for i in 1..<Int(max(sh.count, 1)) where i < Int(sh.count) {
-            let p = xf.apply(v[i])
-            lo = vmin(lo, p)
-            hi = vmax(hi, p)
-        }
-        let r = V2(sh.radius, sh.radius)
-        return P2AABB(lower: lo - r, upper: hi + r)
+    func restartTurns(of body: Int32, at given: Float) {
+        tell(.restartTurns, body)
+        commands.add(given)
     }
 
-    public func shapeCount(_ body: Int32) -> Int {
-        guard isValid(body) else { return 0 }
-        var n = 0
-        var s = sims[body].firstShape
-        while s != -1 { n += 1; s = shapes[s].next }
-        return n
+    private func askJoint(_ joint: Int32) {
+        tell(.joint, joint)
+        ask(4)
+    }
+
+    public func jointType(_ joint: Int32) -> P2JointType? {
+        askJoint(joint)
+        return hasFailed ? nil : UInt8(exactly: answer.id(Self.start)).flatMap(P2JointType.init)
+    }
+
+    public func isJointAlive(_ joint: Int32) -> Bool { jointType(joint) != nil }
+
+    public func jointImpulse(_ id: Int32) -> Float {
+        askJoint(id)
+        return answer.number(Self.start + 1)
+    }
+
+    public func jointReactionForce(_ joint: Int32) -> V2 {
+        askJoint(joint)
+        return answer.vector(Self.start + 2)
+    }
+
+    // MARK: step
+
+    public func step(_ dt: Float, substeps: Int = 4) {
+        commands.add(.step)
+        commands.add(dt)
+        commands.add(Int32(clamping: substeps))
+        change &+= 1
+        guard profiling else { return ask() }
+        commands.add(.profile)
+        ask(7)
+        let times = (0..<7).map { Double(answer.number(Self.start + $0)) }
+        profile = P2Profile(pairs: times[0], collide: times[1], solve: times[2], finalize: times[3], continuous: times[4],
+                            sleep: times[5], total: times[6])
     }
 
     // MARK: events
 
-    public var contactBeginEvents: [P2ContactEvent] { beginEvents }
+    private func events(_ kind: Int) -> [P2ContactEvent] {
+        let count = count([.begun, .ended, .sensorBegun, .sensorEnded][kind])
+        guard count > 0 else { return [] }
+        if events[kind].change != change {
+            commands.add(.events)
+            commands.append(UInt32(kind))
+            let words = askOnce(count * P2ContactEvent.words)
+            let list = hasFailed ? [] : (0..<count).map { P2ContactEvent(words, at: Self.start + $0 * P2ContactEvent.words) }
+            events[kind] = (change, list)
+        }
+        return events[kind].list
+    }
+
+    public var contactBeginEvents: [P2ContactEvent] { events(0) }
+    public var contactEndEvents: [P2ContactEvent] { events(1) }
+    public var sensorBeginEventsList: [P2ContactEvent] { events(2) }
+    public var sensorEndEventsList: [P2ContactEvent] { events(3) }
+
     public func contactImpulse(_ event: P2ContactEvent) -> Float {
-        guard isLiveShape(event.shapeA), isLiveShape(event.shapeB) else { return 0 }
-        let index = pairs.find(pairKey(event.shapeA, event.shapeB))
-        guard index >= 0, Int(index) < contacts.count else { return 0 }
-        let m = contacts[Int(index)].manifold
-        return (m.count > 0 ? m.p0.maxNormalImpulse : 0) + (m.count > 1 ? m.p1.maxNormalImpulse : 0)
+        tell(.contactImpulse, event.shapeA)
+        commands.add(event.shapeB)
+        ask(1)
+        return answer.number(Self.start)
     }
 
     public func visitContactImpulses(_ visit: (Int32, Int32, Float) -> Void) {
-        var i = 0
-        while i < contacts.count {
-            let c = contacts[i]
-            i += 1
-            guard c.flags & (ContactFlags.touching | ContactFlags.sensor) == ContactFlags.touching else { continue }
-            guard isAwake(c.bodyA) || isAwake(c.bodyB) else { continue }
-            let m = c.manifold
-            let impulse = (m.count > 0 ? m.p0.maxNormalImpulse : 0) + (m.count > 1 ? m.p1.maxNormalImpulse : 0)
-            if impulse > 0 { visit(c.bodyA, c.bodyB, impulse) }
+        guard contactCount > 0 else { return }
+        commands.add(.contactImpulses)
+        let words = askOnce(1 + 3 * contactCount)
+        for row in 0..<Int(words[Self.start]) {
+            let at = Self.start + 1 + 3 * row
+            visit(words.id(at), words.id(at + 1), words.number(at + 2))
         }
     }
-
-    public func region(_ lower: V2, _ upper: V2, limit: Int = 64) -> [Int32] {
-        guard p2Valid(lower), p2Valid(upper), limit > 0 else { return [] }
-        queryResults.removeAll()
-        let box = P2AABB(lower: vmin(lower, upper), upper: vmax(lower, upper))
-        dynamicTree.query(box, into: &queryResults)
-        staticTree.query(box, into: &queryResults)
-        var result: [Int32] = []
-        for i in 0..<queryResults.count {
-            let s = queryResults[i], body = shapes[s].body
-            if shapeAABB(s, sims[body].transform).overlaps(box), !result.contains(body) {
-                result.append(body)
-                if result.count == limit { break }
-            }
-        }
-        return result.sorted()
-    }
-
-    public var contactEndEvents: [P2ContactEvent] { endEvents }
-    public var sensorBeginEventsList: [P2ContactEvent] { sensorBeginEvents }
-    public var sensorEndEventsList: [P2ContactEvent] { sensorEndEvents }
-
-    // MARK: step
-
-    @inline(__always) func now() -> UInt64 { profiling ? DispatchTime.now().uptimeNanoseconds : 0 }
-
-    public func step(_ dt: Float, substeps: Int = 4) {
-        beginEvents.removeAll(keepingCapacity: true)
-        endEvents.removeAll(keepingCapacity: true)
-        sensorBeginEvents.removeAll(keepingCapacity: true)
-        sensorEndEvents.removeAll(keepingCapacity: true)
-        guard dt >= 1e-7, dt <= 1 else { return }
-        stepCount += 1
-        let t0 = now()
-        updatePairs()
-        let t1 = now()
-        collide(dt)
-        let t2 = now()
-        let states = states
-        awake.list(sims.count) { states[$0].flags & (BodyFlags.awake | BodyFlags.alive) == (BodyFlags.awake | BodyFlags.alive) }
-        awakeBodyCount = awake.count
-        guard awake.count > 0 else {
-            if profiling { profile = P2Profile(pairs: Double(t1 - t0) / 1e6, collide: Double(t2 - t1) / 1e6, total: Double(t2 - t0) / 1e6) }
-            return
-        }
-        solve(dt, max(1, min(substeps, 16)))
-        let t3 = now()
-        finalize(dt)
-        let t4 = now()
-        if fast.count > 0 { continuous() }
-        let t5 = now()
-        if def.enableSleep { sleepIslands(dt) }
-        let t6 = now()
-        if profiling {
-            profile = P2Profile(pairs: Double(t1 - t0) / 1e6, collide: Double(t2 - t1) / 1e6, solve: Double(t3 - t2) / 1e6, finalize: Double(t4 - t3) / 1e6, continuous: Double(t5 - t4) / 1e6, sleep: Double(t6 - t5) / 1e6, total: Double(t6 - t0) / 1e6)
-        }
-    }
-
-    @inline(__always) func shouldCollide(_ a: Int32, _ b: Int32) -> Bool {
-        shouldShapesCollide(a, b, shapes: shapes, sims: sims, joints: joints)
-    }
-
-    @inline(__always) private func shouldCollide(_ a: Int32, _ b: Int32, _ sh: P2Buffer<P2ShapeData>, _ sm: P2Buffer<P2BodySim>) -> Bool {
-        shouldShapesCollide(a, b, shapes: sh, sims: sm, joints: joints)
-    }
-
-    func updatePairs() {
-        updateContactPairs(
-            moves: &moveBuffer, shapes: shapes, sims: sims, joints: joints,
-            existing: pairs, staticTree: staticTree, dynamicTree: dynamicTree,
-            pool: p2Workers, requestedWorkers: def.workers, maxContacts: p2MaxContacts, scratch: broadPhase,
-            skipMovedTwins: false, create: createContact
-        )
-    }
-
-    func createContact(_ s: Int32, _ t: Int32, _ key: UInt64) {
-        guard pairs.find(key) == -1, contacts.count < p2MaxContacts else { return }
-        var a = s, b = t
-        if shapes[a].count == 1 && shapes[b].count > 1 { swap(&a, &b) }
-        let sa = shapes[a], sb = shapes[b]
-        var flags: UInt8 = 0
-        if sa.flags & ShapeFlags.sensor != 0 || sb.flags & ShapeFlags.sensor != 0 { flags |= ContactFlags.sensor }
-        if sa.flags & ShapeFlags.events != 0 || sb.flags & ShapeFlags.events != 0 { flags |= ContactFlags.events }
-        let c = P2Contact(shapeA: a, shapeB: b, bodyA: sa.body, bodyB: sb.body, flags: flags, color: 0, friction: (sa.friction * sb.friction).squareRoot(), restitution: max(sa.restitution, sb.restitution), rollingResistance: max(sa.rollingResistance, sb.rollingResistance), manifold: P2Manifold())
-        pairs.insert(key, Int32(contacts.count))
-        contacts.append(c)
-    }
-
-    func destroyContact(_ i: Int, report: Bool) {
-        let c = contacts[i]
-        if report && c.flags & ContactFlags.touching != 0 && c.flags & ContactFlags.events != 0 {
-            let e = P2ContactEvent(shapeA: c.shapeA, shapeB: c.shapeB, bodyA: c.bodyA, bodyB: c.bodyB, point: sims[c.bodyA].c + c.manifold.p0.anchorA, speed: 0)
-            if c.flags & ContactFlags.sensor != 0 { sensorEndEvents.append(e) } else { endEvents.append(e) }
-        }
-        removeContactPair(at: i, contacts: &contacts, pairs: &pairs)
-    }
-
-    func updateContact(_ i: Int, _ world: Buffers) -> UInt8 {
-        let st = world.states, sm = world.sims, sh = world.shapes, contacts = world.contacts
-        let c = contacts[i]
-        if (st[Int(c.bodyA)].flags | st[Int(c.bodyB)].flags) & BodyFlags.awake == 0 { return 0 }
-        if !sh[Int(c.shapeA)].fat.overlaps(sh[Int(c.shapeB)].fat) { return CollideResult.processed | CollideResult.disjoint }
-        let xfA = sm[Int(c.bodyA)].transform, xfB = sm[Int(c.bodyB)].transform
-        if c.flags & ContactFlags.sensor != 0 {
-            return CollideResult.processed | (sensorOverlap(c.shapeA, xfA, c.shapeB, xfB) ? CollideResult.touching : 0)
-        }
-        if (sh[Int(c.shapeA)].flags | sh[Int(c.shapeB)].flags) & ShapeFlags.oneWay != 0 {
-            let first = sh[Int(c.shapeA)].flags & ShapeFlags.oneWay != 0
-            let platform = first ? c.shapeA : c.shapeB
-            let other = first ? c.shapeB : c.shapeA
-            let otherBody = first ? c.bodyB : c.bodyA
-            let top = shapeAABB(platform, first ? xfA : xfB).lower.y
-            let previous = sm[otherBody]
-            let oldTransform = P2Transform(p: previous.c0 - rotate(previous.q0, previous.localCenter), q: previous.q0)
-            if c.flags & ContactFlags.touching == 0,
-               shapeAABB(other, oldTransform).upper.y > top + 2 * p2LinearSlop {
-                contacts[i].manifold = P2Manifold()
-                return CollideResult.processed
-            }
-        }
-        let pa = world.polygons[Int(c.shapeA)], pb = world.polygons[Int(c.shapeB)]
-        var m: P2Manifold
-        if pa.count == 1 && pb.count == 1 {
-            m = P2Collide.circles(pa, xfA, pb, xfB)
-        } else if pb.count == 1 {
-            m = P2Collide.polygonCircle(pa, xfA, pb, xfB)
-        } else {
-            m = P2Collide.polygons(pa, xfA, pb, xfB)
-        }
-        let cA = sm[Int(c.bodyA)].c, cB = sm[Int(c.bodyB)].c
-        let old = c.manifold
-        if m.count > 0 {
-            m.p0.anchorB = m.p0.worldPoint - cB
-            m.p0.anchorA = m.p0.worldPoint - cA
-            matchImpulse(&m.p0, old)
-            if m.count > 1 {
-                m.p1.anchorB = m.p1.worldPoint - cB
-                m.p1.anchorA = m.p1.worldPoint - cA
-                matchImpulse(&m.p1, old)
-            }
-        }
-        contacts[i].manifold = m
-        if m.count == 0 { return CollideResult.processed }
-        guard sm[Int(c.bodyA)].type == .static || sm[Int(c.bodyB)].type == .static else { return CollideResult.processed | CollideResult.touching }
-        contacts[i].flags = c.flags & ~ContactFlags.leftOut
-        let gap = m.count > 1 ? min(m.p0.separation, m.p1.separation) : m.p0.separation
-        let approaching = gap > 0 || c.flags & (ContactFlags.touching | ContactFlags.leftOut) != ContactFlags.touching
-        return CollideResult.processed | CollideResult.touching | CollideResult.onStatic | (approaching ? CollideResult.approaching : 0)
-    }
-
-    func dropContactsBehindOthers(_ count: Int, _ world: Buffers, for dt: Float) {
-        let results = collideResults, found = staticContacts
-        guard (0..<count).contains(where: { results[found[$0].contact] & CollideResult.approaching != 0 }) else { return }
-        lastStaticContact.resize(shapes.count, -1)
-        let last = lastStaticContact
-        for k in 0..<count {
-            let shape = world.movingShape(found[k].contact)
-            found[k].previous = last[shape]
-            last[shape] = Int32(k)
-        }
-        for k in 0..<count {
-            let i = found[k].contact
-            if results[i] & CollideResult.approaching != 0 && world.isBehindAnotherContact(i, found, last, results, for: dt, ignoring: 0) { results[Int(i)] |= CollideResult.covered }
-        }
-        for k in 0..<count {
-            let i = found[k].contact
-            if results[i] & CollideResult.covered != 0 && world.isBehindAnotherContact(i, found, last, results, for: dt, ignoring: CollideResult.covered) {
-                contacts[Int(i)].flags |= ContactFlags.leftOut
-                contacts[Int(i)].manifold.count = 0
-            }
-        }
-        for k in 0..<count { last[world.movingShape(found[k].contact)] = -1 }
-    }
-
-    func collide(_ dt: Float) {
-        let count = contacts.count
-        collideResults.resize(count, 0)
-        let results = collideResults
-        let world = buffers
-        staticContacts.resize(count, StaticContact(contact: -1))
-        let found = staticContacts
-        p2Workers.distribute(count, threshold: 2048, requested: def.workers, block: 64, before: { self.dynamicTree.rebuild() }) { _, lo, hi in
-            for i in lo..<hi { results[i] = self.updateContact(i, world) }
-        }
-        var foundCount = 0
-        for i in 0..<count where results[i] & CollideResult.onStatic != 0 {
-            found[foundCount] = StaticContact(contact: Int32(i))
-            foundCount += 1
-        }
-        dropContactsBehindOthers(foundCount, world, for: dt)
-        finishCollidePass(
-            count: count, results: results, contacts: contacts, states: states,
-            clearMask: ContactFlags.touching | ContactFlags.leftOut,
-            destroy: { destroyContact($0, report: true) }, wake: wake
-        ) { i, touching in
-            let c = contacts[i]
-            let m = c.manifold
-            var speed: Float = 0
-            if touching && c.flags & (ContactFlags.sensor | ContactFlags.leftOut) == 0 {
-                let rA = m.p0.anchorA, rB = m.p0.anchorB
-                let dv = states[c.bodyB].v + cross(states[c.bodyB].w, rB) - states[c.bodyA].v - cross(states[c.bodyA].w, rA)
-                speed = -dot(dv, m.normal)
-            }
-            let e = P2ContactEvent(shapeA: c.shapeA, shapeB: c.shapeB, bodyA: c.bodyA, bodyB: c.bodyB, point: sims[c.bodyA].c + m.p0.anchorA, speed: speed)
-            if c.flags & ContactFlags.sensor != 0 {
-                if touching { sensorBeginEvents.append(e) } else { sensorEndEvents.append(e) }
-            } else {
-                if touching { beginEvents.append(e) } else { endEvents.append(e) }
-            }
-        }
-    }
-
-    @inline(__always) func matchImpulse(_ p: inout P2ManifoldPoint, _ old: P2Manifold) {
-        if old.count > 0 && old.p0.id == p.id {
-            p.normalImpulse = old.p0.normalImpulse
-            p.tangentImpulse = old.p0.tangentImpulse
-        } else if old.count > 1 && old.p1.id == p.id {
-            p.normalImpulse = old.p1.normalImpulse
-            p.tangentImpulse = old.p1.tangentImpulse
-        }
-    }
-
-    func worldPoly(_ s: Int32, _ xf: P2Transform) -> P2Vertices {
-        polygons[Int(s)].v.transformed(xf)
-    }
-
-    func shapeDistance(_ a: Int32, _ xfA: P2Transform, _ b: Int32, _ xfB: P2Transform) -> (pA: V2, pB: V2, distance: Float) {
-        P2Distance.distance(worldPoly(a, xfA), Int(shapes[a].count), worldPoly(b, xfB), Int(shapes[b].count))
-    }
-
-    func sensorOverlap(_ a: Int32, _ xfA: P2Transform, _ b: Int32, _ xfB: P2Transform) -> Bool {
-        shapeDistance(a, xfA, b, xfB).distance <= shapes[a].radius + shapes[b].radius
-    }
-
-    // MARK: solver
-
-    func solve(_ dt: Float, _ substeps: Int) {
-        let h = dt / Float(substeps)
-        let invH = 1 / h
-        let contactHertz = min(def.contactHertz, 0.25 * Float(substeps) / dt)
-        let soft = P2Softness(hertz: contactHertz, zeta: def.contactDampingRatio, h: h)
-        let staticSoft = P2Softness(hertz: 2 * contactHertz, zeta: def.contactDampingRatio, h: h)
-        let jointSoft = P2Softness(hertz: 2 * def.contactHertz, zeta: def.jointDampingRatio, h: h)
-
-        let st = states
-        let sm = sims
-        let g = def.gravity
-        var steps: [VelocityStep] = []
-        swap(&steps, &velocitySteps)
-        steps.removeAll(keepingCapacity: true)
-        steps.reserveCapacity(awake.count)
-        for k in 0..<awake.count {
-            let i = Int(awake[k])
-            let s = sm[i]
-            steps.append(VelocityStep(linear: h * s.invMass * (s.mass * s.gravityScale * g + s.force),
-                                      angular: h * s.invI * s.torque, linearDamping: 1 / (1 + h * s.linearDamping),
-                                      angularDamping: 1 / (1 + h * s.angularDamping)))
-            sm[i].c0 = sm[i].c
-            sm[i].q0 = sm[i].q
-            st[i].dp = .zero
-            st[i].dq = V2(1, 0)
-        }
-
-        prepareJoints(dt: dt, h: h, soft: jointSoft)
-        colorContacts()
-        let bundleCount = bundles.count
-        let awakeCount = awake.count
-        let workers = bundleCount >= 512 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
-        let kernels = P2ContactKernels(st: states, bundles: bundles, points: bundlePoints)
-        let awakeList = awake
-        let maxAngular = 0.25 * Float.pi * invH
-        let maxLinear = def.maxLinearSpeed
-        let maxBias = def.contactPushMaxVelocity
-        let threshold = def.restitutionThreshold
-        let coloring = self.coloring
-        p2Workers.run(workers: workers) { worker, sync in
-            var r = StageRunner(sync: sync, worker: worker, workers: workers)
-            r.parallel(bundleCount, block: max(32, (bundleCount + workers - 1) / workers)) { lo, hi in
-                self.prepareBundles(lo..<hi, soft: soft, staticSoft: staticSoft)
-            }
-            for _ in 0..<substeps {
-                r.parallel(awakeCount, block: max(256, (awakeCount + workers - 1) / workers)) { lo, hi in
-                    for k in lo..<hi {
-                        let i = Int(awakeList[k])
-                        guard st[i].flags & BodyFlags.dynamic != 0 else { continue }
-                        let step = steps[k]
-                        var v = st[i].v * step.linearDamping + step.linear
-                        var w = st[i].w * step.angularDamping + step.angular
-                        if w * w > maxAngular * maxAngular { w = w > 0 ? maxAngular : -maxAngular }
-                        let vv = lengthSquared(v)
-                        if vv > maxLinear * maxLinear { v *= maxLinear / vv.squareRoot() }
-                        st[i].v = v
-                        st[i].w = w
-                    }
-                }
-                r.colors(coloring, blocksPerWorker: 1, { self.warmStartJoints() }) { kernels.warmStart($0) }
-                r.colors(coloring, blocksPerWorker: 1, { self.solveJoints(useBias: true) }) { kernels.solve($0, invH: invH, maxBias: maxBias, useBias: true) }
-                r.parallel(awakeCount, block: max(256, (awakeCount + workers - 1) / workers)) { lo, hi in
-                    for k in lo..<hi {
-                        let i = Int(awakeList[k])
-                        st[i].dq = integrateRotation(st[i].dq, h * st[i].w)
-                        st[i].dp += h * st[i].v
-                    }
-                }
-                r.colors(coloring, blocksPerWorker: 1, { self.solveJoints(useBias: false) }) { kernels.solve($0, invH: invH, maxBias: maxBias, useBias: false) }
-            }
-            r.colors(coloring, blocksPerWorker: 1, {}) { kernels.restitution($0, threshold: threshold) }
-            r.parallel(bundleCount, block: max(64, (bundleCount + workers - 1) / workers)) { lo, hi in
-                self.storeBundles(lo..<hi)
-            }
-        }
-        velocitySteps = steps
-        storeJointImpulses()
-    }
-
-    // MARK: finalize, continuous, sleep
-
-    func finalize(_ dt: Float) {
-        let st = states
-        let sm = sims
-        let sh = shapes
-        let threshold = def.sleepThreshold
-        let continuousOn = def.enableContinuous
-        let awakeList = awake
-        let count = awake.count
-        finalizeResults.resize(count, 0)
-        let results = finalizeResults
-        let polygons = self.polygons
-        p2Workers.distribute(count, threshold: 1024, requested: def.workers, block: 256) { _, lo, hi in
-            for k in lo..<hi {
-                let i = Int(awakeList[k])
-                let state = st[i]
-                sm[i].c = sm[i].c0 + state.dp
-                sm[i].q = normalize(mulRot(state.dq, sm[i].q0))
-                sm[i].force = .zero
-                sm[i].torque = 0
-                let v = state.v, w = state.w
-                let maxExtent = sm[i].maxExtent
-                let travels = state.flags & BodyFlags.kinematic != 0
-                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != 0 && sm[i].q != normalize(sm[i].q0)))
-                if travels || state.flags & BodyFlags.sleepEnabled == 0 || lengthSquared(v) > threshold * threshold || w * w * maxExtent * maxExtent > threshold * threshold {
-                    sm[i].sleepTime = 0
-                } else {
-                    sm[i].sleepTime += dt
-                }
-                if continuousOn && state.flags & BodyFlags.dynamic != 0 {
-                    let maxVelocity = length(v) * dt + abs(w) * dt * maxExtent
-                    if sm[i].minExtent * 0.5 < maxVelocity || (state.flags & BodyFlags.bullet != 0 && sm[i].minExtent < maxVelocity) {
-                        results[k] = 2
-                        continue
-                    }
-                }
-                let xf = sm[i].transform
-                var moved: UInt8 = 0
-                var s = sm[i].firstShape
-                while s != -1 {
-                    let shape = sh[s]
-                    if !shape.fat.contains(Self.shapeAABB(shape, xf, polygons, Int(s)).inflated(p2SpeculativeDistance)) { moved = 1; break }
-                    s = shape.next
-                }
-                results[k] = moved
-            }
-        }
-        var fast = self.fast
-        fast.removeAll()
-        let world = buffers
-        var tree = P2Tree()
-        swap(&tree, &dynamicTree)
-        for k in 0..<count {
-            let result = results[k]
-            if result == 2 {
-                fast.append(awakeList[k])
-            } else if result == 1 {
-                updateBodyAABBs(awakeList[k], world, &tree, dt: dt)
-            }
-        }
-        swap(&tree, &dynamicTree)
-        self.fast = fast
-    }
-
-    @inline(__always) func updateBodyAABBs(_ body: Int32, _ world: Buffers, _ tree: inout P2Tree, dt: Float = 0) {
-        let xf = world.sims[body].transform
-        let d = 2 * dt * world.states[Int(body)].v
-        let shapes = world.shapes
-        var s = world.sims[body].firstShape
-        while s != -1 {
-            let box = Self.shapeAABB(shapes[s], xf, world.polygons, Int(s))
-            if !shapes[s].fat.contains(box.inflated(p2SpeculativeDistance)) {
-                var fat = box.inflated(p2AABBMargin)
-                fat.lower += vmin(d, .zero)
-                fat.upper += vmax(d, .zero)
-                shapes[Int(s)].fat = fat
-                tree.enlarge(shapes[s].proxy, fat)
-                markMoved(s)
-            }
-            s = shapes[s].next
-        }
-    }
-
-    func isBehindTouchedFace(_ obstacle: Int32, _ shape: Int32, _ world: Buffers, _ staticTree: P2Tree, since start: P2Transform) -> Bool {
-        let origin = world.sims[world.shapes[shape].body].c
-        var behind = false
-        staticTree.visit(world.shapes[shape].fat) { neighbour in
-            guard !behind, neighbour != obstacle, case let j = pairs.find(pairKey(shape, neighbour)), j != -1,
-                  world.contacts[j].flags & (ContactFlags.touching | ContactFlags.sensor | ContactFlags.leftOut) == ContactFlags.touching,
-                  let (up, level) = world.support(from: neighbour, contact: j, against: obstacle, from: origin) else { return }
-            behind = max(world.reach(shape, along: -up, from: origin), world.reach(shape, along: -up, from: origin, at: start)) <= p2SinkingInOneStep - level
-        }
-        return behind
-    }
-
-    func sweep(_ body: Int32, _ world: Buffers, _ staticTree: P2Tree, _ dynamicTree: P2Tree) -> Float {
-        let st = world.states, sm = world.sims, sh = world.shapes, polygons = world.polygons
-        let isBullet = st[Int(body)].flags & BodyFlags.bullet != 0
-        let s0 = sm[body]
-        let xf1 = P2Transform(p: s0.c0 - rotate(s0.q0, s0.localCenter), q: s0.q0)
-        let xf2 = s0.transform
-        var box: P2AABB?
-        var s = s0.firstShape
-        while s != -1 {
-            if sh[s].flags & ShapeFlags.sensor == 0 {
-                let b = Self.shapeAABB(sh[s], xf1, polygons, Int(s)).union(Self.shapeAABB(sh[s], xf2, polygons, Int(s)))
-                box = box.map { $0.union(b) } ?? b
-            }
-            s = sh[s].next
-        }
-        guard let sweepBox = box else { return 1 }
-        var tMin: Float = 1
-        @inline(__always) func visit(_ other: Int32) {
-            let ob = sh[other].body
-            if ob == body || sh[other].flags & ShapeFlags.sensor != 0 { return }
-            if sm[ob].type == .dynamic && (st[Int(ob)].flags & BodyFlags.bullet != 0) { return }
-            let oxf = sm[ob].transform
-            var s = s0.firstShape
-            while s != -1 {
-                if sh[s].flags & ShapeFlags.sensor == 0 && shouldCollide(s, other, sh, sm) {
-                    if sh[other].flags & ShapeFlags.oneWay != 0,
-                       xf2.p.y < xf1.p.y || Self.shapeAABB(sh[s], xf1, polygons, Int(s)).upper.y > Self.shapeAABB(sh[other], oxf, polygons, Int(other)).lower.y + 2 * p2LinearSlop {
-                        s = sh[s].next
-                        continue
-                    }
-                    let t = Self.timeOfImpact(sh[s], polygons[Int(s)].v, s0, sh[other], polygons[Int(other)].v.transformed(oxf), tMax: tMin)
-                    if t < tMin && !(sm[ob].type == .static && isBehindTouchedFace(other, s, world, staticTree, since: xf1)) { tMin = t }
-                }
-                s = sh[s].next
-            }
-        }
-        staticTree.visit(sweepBox) { visit($0) }
-        if isBullet { dynamicTree.visit(sweepBox) { visit($0) } }
-        return tMin
-    }
-
-    func continuous() {
-        let count = fast.count
-        sweepResults.resize(count, 0)
-        let results = sweepResults
-        let list = fast
-        let world = buffers
-        let staticTree = self.staticTree, dynamicTree = self.dynamicTree
-        p2Workers.distribute(count, threshold: 64, requested: def.workers, block: 16) { _, lo, hi in
-            for k in lo..<hi { results[k] = self.sweep(list[k], world, staticTree, dynamicTree) }
-        }
-        var tree = P2Tree()
-        swap(&tree, &self.dynamicTree)
-        for k in 0..<count {
-            let body = list[k]
-            let tMin = results[k]
-            if tMin < 1 {
-                let s0 = world.sims[body]
-                world.sims[Int(body)].q = evenRotation(s0.q0, s0.q, tMin)
-                world.sims[Int(body)].c = s0.c0 + (s0.c - s0.c0) * tMin
-            }
-            updateBodyAABBs(body, world, &tree)
-        }
-        swap(&tree, &self.dynamicTree)
-    }
-
-    private static func timeOfImpact(_ shape: P2ShapeData, _ v: P2Vertices, _ sim: P2BodySim, _ other: P2ShapeData, _ obstacle: P2Vertices, tMax: Float) -> Float {
-        let rA = shape.radius, rB = other.radius
-        let target = max(p2LinearSlop, 0)
-        let tolerance = 0.25 * p2LinearSlop
-        let dAngle = abs(relativeAngle(sim.q, sim.q0))
-        let dCenter = length(sim.c - sim.c0)
-        var extent: Float = 0
-        for i in 0..<Int(shape.count) { extent = max(extent, length(v[i] - sim.localCenter)) }
-        let turning = dAngle * (extent + rA), bound = dCenter + turning
-        guard bound > 1e-9 else { return 1 }
-        var t: Float = 0, size: Float = 1, core = v
-        for _ in 0..<30 {
-            let q = evenRotation(sim.q0, sim.q, t)
-            let c = sim.c0 + (sim.c - sim.c0) * t
-            let xf = P2Transform(p: c - rotate(q, sim.localCenter), q: q)
-            let near = P2Distance.distance(core.transformed(xf), Int(shape.count), obstacle, Int(other.count))
-            let d = near.distance - rA * size - rB
-            if d <= target + tolerance {
-                if t > 0 { return t }
-                if size < 0.02 { return 1 }
-                size *= 0.7
-                core = v.shrunk(to: size, count: Int(shape.count))
-                continue
-            }
-            let approach = size == 1 ? bound : max(0, dot(sim.c - sim.c0, near.pB - near.pA)) / near.distance + turning
-            t += (d - target) / approach
-            if t >= tMax { return 1 }
-        }
-        return t
-    }
-
-    func sleepIslands(_ dt: Float) {
-        let states = states, sims = sims, joints = joints
-        awakeBodyCount = islandParent.sleepWorld(
-            awake: &awake, states: states, sims: sims,
-            contacts: contacts, solvedContacts: &solvedContacts, contactMask: ContactFlags.touching | ContactFlags.sensor,
-            joints: joints, activeJoints: &activeJoints,
-            after: def.timeToSleep, platform: sleep
-        ) {
-            let joint = joints[$0]
-            if joint.type == .mouse || joint.type == .motor || joint.isDriven, joint.bodyB >= 0 { sims[joint.bodyB].sleepTime = 0 }
-            if joint.isDriven, states[joint.bodyA].flags & BodyFlags.dynamic != 0 { sims[joint.bodyA].sleepTime = 0 }
-            return (joint.bodyA, joint.bodyB)
-        }
-    }
-
-    public var isSleeping: Bool { awakeBodyCount == 0 && moveBuffer.count == 0 }
 
     // MARK: queries
 
     public func rayCastClosest(from p1: V2, to p2: V2, mask: UInt32 = 0xFFFF_FFFF) -> P2RayHit? {
-        guard p2Valid(p1), p2Valid(p2) else { return nil }
-        var best: P2RayHit?
-        let shapes = self.shapes, sims = self.sims, polygons = self.polygons
-        @inline(__always) func visit(_ s: Int32, _ maxF: Float) -> Float {
-            let shape = shapes[s]
-            guard shape.flags & ShapeFlags.sensor == 0, shape.category & mask != 0 else { return -1 }
-            guard let hit = Self.rayCastShape(s, shape, sims[shape.body].transform, polygons[Int(s)], p1, p2, maxF) else { return -1 }
-            best = hit
-            return hit.fraction
-        }
-        var maxF: Float = 1
-        staticTree.rayCast(from: p1, to: p2, maxFraction: maxF) { s, m in visit(s, m) }
-        if let b = best { maxF = b.fraction }
-        dynamicTree.rayCast(from: p1, to: p2, maxFraction: maxF) { s, m in visit(s, m) }
-        return best
-    }
-
-    private static func rayCastShape(_ s: Int32, _ sh: P2ShapeData, _ xf: P2Transform, _ poly: P2Poly, _ p1: V2, _ p2: V2, _ maxF: Float) -> P2RayHit? {
-        let a = xf.invApply(p1), b = xf.invApply(p2)
-        let d = b - a
-        let v = poly.v, nrm = poly.n
-        let r = sh.radius
-        if sh.count > 1 && r > 0 {
-            let c = Int(sh.count)
-            var inside = c > 2
-            for i in 0..<c {
-                let edge = v[(i + 1) % c] - v[i]
-                let toStart = a - v[i]
-                if dot(nrm[i], toStart) > 0 { inside = false }
-                let offset = toStart - max(0, min(1, dot(toStart, edge) / dot(edge, edge))) * edge
-                if dot(offset, offset) < r * r { return nil }
-            }
-            if inside { return nil }
-        }
-        var bestT = maxF
-        var bestN = V2.zero
-        var hit = false
-        @inline(__always) func circle(_ c: V2, _ radius: Float) {
-            let m = a - c
-            let bq = dot(m, d)
-            let cq = dot(m, m) - radius * radius
-            let dd = dot(d, d)
-            guard dd > 0 else { return }
-            let disc = bq * bq - dd * cq
-            guard disc >= 0 else { return }
-            let t = (-bq - disc.squareRoot()) / dd
-            if t >= 0 && t < bestT {
-                bestT = t
-                bestN = normalize(a + t * d - c)
-                hit = true
-            }
-        }
-        if sh.count == 1 {
-            circle(v[0], r)
-        } else if r == 0 && sh.count >= 3 {
-            var lower = -Float.infinity, upper = maxF
-            var index = -1
-            for i in 0..<Int(sh.count) {
-                let num = dot(nrm[i], v[i] - a)
-                let den = dot(nrm[i], d)
-                if den == 0 {
-                    if num < 0 { return nil }
-                } else if den < 0 && num < lower * den {
-                    lower = num / den
-                    index = i
-                } else if den > 0 && num < upper * den {
-                    upper = num / den
-                }
-                if upper < lower { return nil }
-            }
-            if lower >= 0 && upper > 0 && lower < bestT {
-                bestT = lower
-                bestN = nrm[index]
-                hit = true
-            }
-        } else {
-            let c = Int(sh.count)
-            for i in 0..<c { circle(v[i], r) }
-            let edges = c == 2 ? 2 : c
-            for i in 0..<edges {
-                let n = nrm[i]
-                let e1 = v[i] + r * n, e2 = v[(i + 1) % c] + r * n
-                let den = dot(n, d)
-                guard den < 0 else { continue }
-                let t = dot(n, e1 - a) / den
-                guard t >= 0 && t < bestT else { continue }
-                let p = a + t * d
-                let ed = e2 - e1
-                let u = dot(p - e1, ed)
-                if u >= 0 && u <= dot(ed, ed) {
-                    bestT = t
-                    bestN = n
-                    hit = true
-                }
-            }
-        }
-        guard hit else { return nil }
-        return P2RayHit(shape: s, body: sh.body, point: p1 + bestT * (p2 - p1), normal: rotate(xf.q, bestN), fraction: bestT)
+        commands.add(.ray)
+        commands.add(p1)
+        commands.add(p2)
+        commands.append(mask)
+        ask(8)
+        let at = Self.start
+        guard answer[at] != 0 else { return nil }
+        return P2RayHit(shape: answer.id(at + 1), body: answer.id(at + 2), point: answer.vector(at + 3),
+                        normal: answer.vector(at + 5), fraction: answer.number(at + 7))
     }
 
     public func queryPoint(_ p: V2, mask: UInt32 = 0xFFFF_FFFF) -> Int32? {
-        guard p2Valid(p) else { return nil }
-        queryResults.removeAll()
-        let box = P2AABB(lower: p, upper: p)
-        dynamicTree.query(box, into: &queryResults)
-        staticTree.query(box, into: &queryResults)
-        var best: Int32?
-        for k in 0..<queryResults.count {
-            let s = queryResults[k]
-            guard shapes[s].category & mask != 0 else { continue }
-            let sh = shapes[s]
-            let xf = sims[sh.body].transform
-            var pt = P2Vertices()
-            pt[0] = p
-            let poly = worldPoly(s, xf)
-            let count = Int(sh.count)
-            if poly.encloses(p, count: count) || P2Distance.distance(poly, count, pt, 1).distance <= sh.radius {
-                if best == nil || sims[sh.body].type == .dynamic { best = sh.body }
-            }
-        }
-        return best
+        commands.add(.point)
+        commands.add(p)
+        commands.append(mask)
+        let body = created()
+        return body >= 0 ? body : nil
     }
 
-    func castHit(_ cast: P2ShapeCast, against shape: Int32, limit: Float) -> (fraction: Float, normal: V2)? {
-        cast.hit(polygons[Int(shape)], at: sims[shapes[shape].body].transform, limit: limit)
+    public func region(_ lower: V2, _ upper: V2, limit: Int = 64) -> [Int32] {
+        let limit = min(limit, count(.slots))
+        guard limit > 0 else { return [] }
+        commands.add(.region)
+        commands.add(lower)
+        commands.add(upper)
+        commands.add(Int32(limit))
+        let words = askOnce(1 + limit)
+        return (0..<Int(words[Self.start])).map { words.id(Self.start + 1 + $0) }
     }
 
     public func shapeCast(_ geometry: P2Geometry, from xf: P2Transform, translation: V2, mask: UInt32 = 0xFFFF_FFFF) -> (body: Int32, fraction: Float)? {
-        guard p2Valid(xf.p), p2Valid(xf.q), p2Valid(translation), let hull = P2GeometryBuilder.hull(geometry) else { return nil }
-        guard lengthSquared(translation) > 0 else { return nil }
-        var vertices = P2Vertices()
-        var lo = V2(Float.infinity, Float.infinity), hi = -lo
-        for i in hull.points.indices {
-            let vertex = rotate(xf.q, hull.points[i])
-            vertices[i] = vertex
-            lo = vmin(lo, vertex)
-            hi = vmax(hi, vertex)
-        }
-        let cast = P2ShapeCast(vertices, count: hull.points.count, radius: hull.radius, from: xf.p, translation: translation)
-        let box = P2AABB(lower: xf.p + lo + vmin(.zero, translation), upper: xf.p + hi + vmax(.zero, translation)).inflated(hull.radius)
-        queryResults.removeAll()
-        staticTree.query(box, into: &queryResults)
-        dynamicTree.query(box, into: &queryResults)
-        var best: (Int32, Float)?
-        for k in 0..<queryResults.count {
-            let s = queryResults[k]
-            guard shapes[s].category & mask != 0, shapes[s].flags & ShapeFlags.sensor == 0 else { continue }
-            let body = shapes[s].body
-            if let hit = castHit(cast, against: s, limit: best?.1 ?? 1) {
-                best = (body, hit.fraction)
-                if hit.fraction == 0 { break }
-            }
-        }
-        return best.map { (body: $0.0, fraction: $0.1) }
-    }
-}
-
-extension P2World.Buffers {
-    func reach(_ shape: Int32, along n: V2, from origin: V2, at pose: P2Transform? = nil, after dt: Float = 0) -> Float {
-        let s = shapes[shape], sim = sims[s.body], xf = pose ?? sim.transform, v = polygons[Int(shape)].v, direction = invRotate(xf.q, n), turn = states[s.body].w * dt
-        let x = v.x - turn * (v.y - sim.localCenter.y), y = v.y + turn * (v.x - sim.localCenter.x), along = x * direction.x + y * direction.y
-        var top = along[0]
-        for i in 1..<Int(s.count) { top = max(top, along[i]) }
-        return top + s.radius + dot(xf.p - origin + dt * states[s.body].v, n)
-    }
-
-    func face(_ shape: Int32, toward n: V2) -> V2 {
-        let s = shapes[shape], xf = sims[s.body].transform, normals = polygons[Int(shape)].n, direction = invRotate(xf.q, n)
-        guard s.count > 1 else { return n }
-        var best = normals[0]
-        for i in 1..<Int(s.count) where dot(normals[i], direction) > dot(best, direction) { best = normals[i] }
-        return rotate(xf.q, best)
-    }
-
-    func support(from neighbour: Int32, contact j: Int32, against obstacle: Int32, from origin: V2) -> (up: V2, level: Float)? {
-        let c = contacts[j]
-        let up = face(neighbour, toward: c.shapeA == neighbour ? c.manifold.normal : -c.manifold.normal)
-        let top = reach(neighbour, along: up, from: origin)
-        guard reach(obstacle, along: up, from: origin) <= top + p2FlushTolerance else { return nil }
-        return (up, top + min(0, c.manifold.p0.separation, c.manifold.p1.separation))
-    }
-
-    func movingShape(_ i: Int32) -> Int32 {
-        sims[contacts[i].bodyA].type == .static ? contacts[i].shapeB : contacts[i].shapeA
-    }
-
-    func isBehindAnotherContact(_ i: Int32, _ found: P2Buffer<P2World.StaticContact>, _ last: P2Buffer<Int32>, _ results: P2Buffer<UInt8>, for dt: Float, ignoring ignored: UInt8) -> Bool {
-        let c = contacts[i], first = sims[c.bodyA].type == .static
-        let obstacle = first ? c.shapeA : c.shapeB, shape = first ? c.shapeB : c.shapeA
-        let normal = first ? c.manifold.normal : -c.manifold.normal, origin = sims[first ? c.bodyB : c.bodyA].c
-        var k = last[shape]
-        while k != -1 {
-            let j = found[k].contact
-            k = found[k].previous
-            guard j != i, results[j] & ignored == 0 else { continue }
-            let neighbour = contacts[j].shapeA == shape ? contacts[j].shapeB : contacts[j].shapeA
-            guard reach(neighbour, along: normal, from: origin) > reach(obstacle, along: normal, from: origin) + p2FlushTolerance,
-                  let (up, level) = support(from: neighbour, contact: j, against: obstacle, from: origin) else { continue }
-            if -reach(shape, along: -up, from: origin) >= level - p2FlushTolerance
-                && -reach(shape, along: -up, from: origin, after: dt) >= level - p2SinkingInOneStep { return true }
-        }
-        return false
+        commands.add(.shapeCast)
+        commands.add(xf.p)
+        commands.add(xf.q)
+        commands.add(translation)
+        commands.append(mask)
+        geometry.write(to: &commands)
+        ask(3)
+        return answer[Self.start] != 0 ? (answer.id(Self.start + 1), answer.number(Self.start + 2)) : nil
     }
 }

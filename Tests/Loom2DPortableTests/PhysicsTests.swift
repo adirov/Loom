@@ -546,42 +546,6 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(w.position(crate).x, w.position(hook).x - 4, accuracy: 0.05)
     }
 
-    func testEnlargedTreeRebuildFindsEveryOverlap() {
-        var tree = P2Tree()
-        var boxes: [P2AABB] = []
-        var proxies: [Int32] = []
-        var seed: UInt32 = 7
-        func next() -> Float {
-            seed = seed &* 1664525 &+ 1013904223
-            return Float(seed >> 8) / Float(1 << 24)
-        }
-        for i in 0..<400 {
-            let c = V2(next() * 50, next() * 50)
-            let box = P2AABB(lower: c, upper: c + V2(0.5 + next(), 0.5 + next()))
-            boxes.append(box)
-            proxies.append(tree.insert(box, data: Int32(i)))
-        }
-        for round in 0..<20 {
-            for i in 0..<boxes.count where (i + round) % 3 == 0 {
-                let d = V2(next() * 4 - 2, next() * 4 - 2)
-                boxes[i] = P2AABB(lower: boxes[i].lower + d, upper: boxes[i].upper + d)
-                tree.enlarge(proxies[i], boxes[i])
-            }
-            if round % 2 == 0 { tree.rebuild() }
-            for _ in 0..<20 {
-                let c = V2(next() * 50, next() * 50)
-                let q = P2AABB(lower: c, upper: c + V2(3, 3))
-                var found = Set<Int32>()
-                tree.visit(q) { found.insert($0) }
-                let expected = Set(boxes.indices.filter { boxes[$0].overlaps(q) }.map { Int32($0) })
-                XCTAssertTrue(expected.isSubset(of: found), "round \(round)")
-            }
-        }
-        tree.rebuild()
-        XCTAssertEqual(tree.leafCount, 400)
-        XCTAssertFalse(tree.nodes[Int(tree.root)].enlarged)
-    }
-
     #if canImport(Darwin)
     func testNoAllocationsPerStep() {
         let w = P2World()

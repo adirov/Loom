@@ -11,13 +11,13 @@ struct P2ParticleInstance {
 final class P2Particles {
     private(set) var count = 0
     private(set) var capacity = 0
-    var px = P2Buffer<Float>(capacity: 4), py = P2Buffer<Float>(capacity: 4)
-    var vx = P2Buffer<Float>(capacity: 4), vy = P2Buffer<Float>(capacity: 4)
-    var angle = P2Buffer<Float>(capacity: 4), spin = P2Buffer<Float>(capacity: 4)
-    var phase = P2Buffer<Float>(capacity: 4), flipSpeed = P2Buffer<Float>(capacity: 4)
-    var life = P2Buffer<Float>(capacity: 4), maxLife = P2Buffer<Float>(capacity: 4)
-    var halfW = P2Buffer<Float>(capacity: 4), halfH = P2Buffer<Float>(capacity: 4)
-    var color = P2Buffer<UInt32>(capacity: 4), shape = P2Buffer<UInt32>(capacity: 4)
+    var px: [Float] = [], py: [Float] = []
+    var vx: [Float] = [], vy: [Float] = []
+    var angle: [Float] = [], spin: [Float] = []
+    var phase: [Float] = [], flipSpeed: [Float] = []
+    var life: [Float] = [], maxLife: [Float] = []
+    var halfW: [Float] = [], halfH: [Float] = []
+    var color: [UInt32] = [], shape: [UInt32] = []
     let limit: Int
 
     static let palette: [UInt32] = [0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x007AFF, 0xAF52DE, 0xFF2D55, 0x5AC8FA]
@@ -26,28 +26,24 @@ final class P2Particles {
         self.limit = limit
     }
 
-    deinit {
-        for b in [px, py, vx, vy, angle, spin, phase, flipSpeed, life, maxLife, halfW, halfH] { b.free() }
-        color.free(); shape.free()
-    }
-
     private func reserve(_ n: Int) {
         guard n > capacity else { return }
         let c = max(n, capacity * 2, 64)
-        px.resize(c, 0)
-        py.resize(c, 0)
-        vx.resize(c, 0)
-        vy.resize(c, 0)
-        angle.resize(c, 0)
-        spin.resize(c, 0)
-        phase.resize(c, 0)
-        flipSpeed.resize(c, 0)
-        life.resize(c, 0)
-        maxLife.resize(c, 0)
-        halfW.resize(c, 0)
-        halfH.resize(c, 0)
-        color.resize(c, 0)
-        shape.resize(c, 0)
+        let more = repeatElement(Float(0), count: c - capacity)
+        px += more
+        py += more
+        vx += more
+        vy += more
+        angle += more
+        spin += more
+        phase += more
+        flipSpeed += more
+        life += more
+        maxLife += more
+        halfW += more
+        halfH += more
+        color += repeatElement(0, count: c - capacity)
+        shape += repeatElement(0, count: c - capacity)
         capacity = c
     }
 

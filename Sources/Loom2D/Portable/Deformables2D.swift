@@ -180,7 +180,7 @@ extension LoomPhysicsSimulation {
             switch geometry {
             case let .circle(_, radius): rounded = radius * config.scale
             default:
-                guard let hull = P2GeometryBuilder.hull(geometry) else { continue }
+                guard let hull = world.outline(of: geometry) else { continue }
                 for vertex in hull.points {
                     half.x = max(half.x, abs(vertex.x * config.scale))
                     half.y = max(half.y, abs(vertex.y * config.scale))

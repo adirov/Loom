@@ -15,7 +15,7 @@ Untrusted input is anything the host did not build itself:
 
 The property this page is about is **memory safety**: untrusted input must not cause an out-of-bounds read or write, a use after free or a type confusion in the host process. Resource limits (time, memory, element counts) are in [security.md](security.md#runtime-limits). A Swift runtime trap (a failed precondition, an integer overflow, an invalid numeric conversion) ends the process. That is a crash, not memory corruption: the admission checks on this page reject most malformed input before it reaches a trap, but availability is not part of the guarantee.
 
-Outside the engine's guarantee: the implementations of host library functions; Metal shader code (custom shaders need app trust, [shaders.md](shaders.md)); system frameworks that parse data themselves (Core Text, ImageIO, AVFoundation, the Security framework, Foundation's JSON and property-list parsers); the C atomics in `LoomAtomic` and `Loom2DAtomics`, which operate only on engine-owned words; and the Objective-C in `CLoomMacDisplay`, the display step of the Mac.
+Outside the engine's guarantee: the implementations of host library functions; Metal shader code (custom shaders need app trust, [shaders.md](shaders.md)); system frameworks that parse data themselves (Core Text, ImageIO, AVFoundation, the Security framework, Foundation's JSON and property-list parsers); the C atomics in `LoomAtomic`, which operate only on engine-owned words; and the Objective-C in `CLoomMacDisplay`, the display step of the Mac.
 
 ## Guarantees
 
@@ -33,11 +33,10 @@ Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address,
 |---|---:|---|
 | `Loom3D` | 6 | Mapped instances, uniforms and bone matrices, RGBA model texture uploads and locked IOSurface panel rasterization |
 | `LoomUI` | 3 | The synchronous window capture bridge ([below](#loomui)) |
-| `LoomWorkers` | 3 | World storage of both physics engines ([below](#physics-2d-game-and-3d)) |
 | `LoomTools` | 1 | FSEvents path array. The queue owns the weak registry context. |
 | `LoomBenchSupport` | 2 | Debug and benchmark builds only: the thread instruction and cycle counters ([below](#benchmark-counters)) |
 
-All other Swift modules in `Sources/` have zero matches. The scan covers Swift; the only C in `Sources/` is the atomics in `LoomAtomic` and `Loom2DAtomics` and the display step of the Mac in `CLoomMacDisplay`, and `UnsafeInventoryTests` fails when another module adds C, C++ or Objective-C sources.
+All other Swift modules in `Sources/` have zero matches. The scan covers Swift; the only C in `Sources/` is the atomics in `LoomAtomic` and the display step of the Mac in `CLoomMacDisplay`, and `UnsafeInventoryTests` fails when another module adds C, C++ or Objective-C sources.
 
 `CLoomMacDisplay` puts the commands of a page that `rust/runtime` has already drawn onto Core Animation layers. It reads no document, picture file or other bytes of a stranger: pictures arrive decoded, with sizes the Rust side has checked, and paths, colors and matrices arrive as numbers. It must stay that way. Parsing, layout and rules belong in Rust.
 
@@ -61,7 +60,7 @@ The keyframe parse memo is protected by a lock. Chart extrema and decimation use
 
 ## Physics, 2D, game and 3D
 
-`PhysicsBuffer` (`P2Buffer` and `P3Buffer`) still allocates raw storage for the world and its workers. Its Swift subscripts check the index against the current count before reading or modifying an element. The worker pools distribute independent blocks with a shared counter. Solver workers process disjoint blocks within each colour and synchronize between stages. The counters use Swift atomics on macOS 15 and later and locks on earlier systems. The solvers address bodies by index and gather SIMD values from named fields. Geometry, clipping scratch, tree traversal stacks, contact events and pair maps use checked arrays or SIMD values.
+The worlds of 2D and 3D are Rust crates (`rust/physics-2d`, `rust/physics`). The 2D crate forbids `unsafe`: indices are checked, the threads share the bodies through atomics, and its storage is plain vectors. Swift reaches both through `rust/bridge`, where every pointer is checked in `src/border.rs` ([README](../rust/bridge/README.md)). `P2World` keeps its copy of the bodies in checked arrays.
 
 `LoomGame` uses checked arrays for the A* heap, cell records, tile colliders and blocked grids. `LoomTiledImport` supplies sized byte arrays to zlib and checks both the compressed byte count consumed and the decompressed length. It reads zstd layers with `LoomZstandard`, which unpacks in `rust/wire-bytes` without `unsafe` and never gives back more than the size the caller expects. The renderers still write directly to mapped Metal buffers for instances, uniforms and bones. Particle instances are copied by Metal from a checked array.
 
@@ -148,4 +147,4 @@ scripts/unsafe-inventory.sh
 swift test --filter UnsafeInventoryTests
 ```
 
-The script counts every line that matches `Unsafe*Pointer`, `withUnsafe`, `unsafeBitCast`, `unsafeDowncast`, `Unmanaged`, memory rebinding, `unsafeAddress`, `unsafelyUnwrapped`, `.allocate(`, `ManagedBuffer`, `nonisolated(unsafe)`, `@exclusivity(unchecked)`, `loadUnaligned`, `storeBytes`, `copyMemory`, `withContiguous(Mutable)StorageIfAvailable` and `.baseAddress`, then checks that no module uses unchecked exclusivity, `unsafeFlags` or `-Ounchecked`, and prints the line counts of C, C++ and Objective-C sources, which only `LoomAtomic`, `Loom2DAtomics` and `CLoomMacDisplay` may have.
+The script counts every line that matches `Unsafe*Pointer`, `withUnsafe`, `unsafeBitCast`, `unsafeDowncast`, `Unmanaged`, memory rebinding, `unsafeAddress`, `unsafelyUnwrapped`, `.allocate(`, `ManagedBuffer`, `nonisolated(unsafe)`, `@exclusivity(unchecked)`, `loadUnaligned`, `storeBytes`, `copyMemory`, `withContiguous(Mutable)StorageIfAvailable` and `.baseAddress`, then checks that no module uses unchecked exclusivity, `unsafeFlags` or `-Ounchecked`, and prints the line counts of C, C++ and Objective-C sources, which only `LoomAtomic` and `CLoomMacDisplay` may have.

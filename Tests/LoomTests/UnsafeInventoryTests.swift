@@ -59,6 +59,6 @@ final class UnsafeInventoryTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(modules, ["CLoomMacDisplay", "Loom2DAtomics", "LoomAtomic"], "Only the atomics and the display step of the Mac are written in C. Moving unsafe Swift into C, C++ or Objective-C does not remove it: see docs/unsafe.md")
+        XCTAssertEqual(modules, ["CLoomMacDisplay", "LoomAtomic"], "Only the atomics and the display step of the Mac are written in C. Moving unsafe Swift into C, C++ or Objective-C does not remove it: see docs/unsafe.md")
     }
 }
