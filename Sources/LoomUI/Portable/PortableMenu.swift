@@ -252,6 +252,7 @@ package struct LoomMenuScreen {
     package let visibleFrame: CGRect
     package let scale: CGFloat
     package var menuHeight: CGFloat { visibleFrame.height + LoomMenuSizing.screenMargin - 2 * LoomMenuPlacement.inset }
+    package var menuWidth: CGFloat { visibleFrame.width + LoomMenuSizing.screenMargin - 2 * LoomMenuPlacement.inset }
 
     package static var main: LoomMenuScreen? { nil }
     package static var pointer: CGPoint { flipped(LoomPortableInput.shared.pointer) }

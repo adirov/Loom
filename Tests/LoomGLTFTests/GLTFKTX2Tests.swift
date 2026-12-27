@@ -30,30 +30,6 @@ final class GLTFKTX2Tests: XCTestCase {
 
     private func opened(_ name: String) throws -> [UInt8] { try bytes(sample(name)) }
 
-    private func onASmallStack(_ body: @escaping () -> Void) {
-        let done = expectation(description: "thread"), thread = Thread {
-            body()
-            done.fulfill()
-        }
-        thread.stackSize = 512 << 10
-        thread.start()
-        wait(for: [done], timeout: 120)
-    }
-
-    private struct Word {
-        let place: Int
-        let value: UInt64
-        var count = 4
-    }
-
-    private func changed(_ ktx: [UInt8], _ words: [Word]) -> [UInt8] {
-        var bytes = ktx
-        for word in words {
-            for index in 0..<word.count { bytes[word.place + index] = UInt8(truncatingIfNeeded: word.value >> UInt64(index * 8)) }
-        }
-        return bytes
-    }
-
     private func model(_ texture: [String: Any], images: [Data], required: Bool) throws -> ModelPreviewPayload {
         let json: [String: Any] = [
             "asset": ["version": "2.0"], "extensionsUsed": ["KHR_texture_basisu"], "extensionsRequired": required ? ["KHR_texture_basisu"] : [],

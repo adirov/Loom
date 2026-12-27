@@ -5,13 +5,19 @@ package struct LoomMenuSizing {
     package let scrolls: Bool
     package let size: CGSize
 
-    package init(natural: CGSize, minWidth: CGFloat, maxHeight: CGFloat, screenHeight: CGFloat, entries: [LoomMenuEntry]) {
-        let limit = entries.reduce(min(maxHeight, screenHeight - Self.screenMargin)) { limit, entry in
+    package static func widthLimit(screenWidth: CGFloat, minWidth: CGFloat) -> CGFloat? {
+        guard screenWidth.isFinite, screenWidth > 0 else { return nil }
+        return max(minWidth, screenWidth - screenMargin)
+    }
+
+    package init(natural: CGSize, minWidth: CGFloat, maxHeight: CGFloat, screenHeight: CGFloat, screenWidth: CGFloat, entries: [LoomMenuEntry]) {
+        let heightLimit = entries.reduce(min(maxHeight, screenHeight - Self.screenMargin)) { limit, entry in
             guard let cap = entry.menuHeightLimit, cap > 0 else { return limit }
             return min(limit, cap)
         }
-        scrolls = natural.height > limit
-        size = CGSize(width: max(minWidth, natural.width), height: min(natural.height, limit))
+        let width = Self.widthLimit(screenWidth: screenWidth, minWidth: minWidth).map { min(max(minWidth, natural.width), $0) } ?? max(minWidth, natural.width)
+        scrolls = natural.height > heightLimit
+        size = CGSize(width: width, height: min(natural.height, heightLimit))
     }
 }
 

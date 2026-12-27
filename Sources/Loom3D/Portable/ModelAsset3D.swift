@@ -1234,8 +1234,7 @@ public final class AnimationPlayer3D {
             return
         }
         evaluateLocalPose()
-        composeGlobals()
-        if let rig { rig.apply(to: self) }
+        if rig?.apply(to: self) != true { composeGlobals() }
         Self.skin(skel, globalPose, into: &skinMatrices)
         poseDirty = false
     }
@@ -1243,6 +1242,14 @@ public final class AnimationPlayer3D {
     private static func skin(_ skel: Skeleton3D, _ globals: [M4], into matrices: inout [M4]) {
         let joints = skel.joints
         for j in joints.indices { matrices[j] = globals[j] * joints[j].inverseBindMatrix }
+    }
+
+    func readGlobals(_ matrices: [LoomRigMatrix]) -> Bool {
+        guard matrices.count == globalPose.count else { return false }
+        for (j, m) in matrices.enumerated() {
+            globalPose[j] = M4(columns: (m.columns.0.vector, m.columns.1.vector, m.columns.2.vector, m.columns.3.vector))
+        }
+        return true
     }
 
     func composeGlobals(from joint: Int) { composeGlobals(asset.subtree(of: joint)) }

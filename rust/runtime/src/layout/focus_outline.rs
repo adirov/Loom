@@ -1,4 +1,4 @@
-use super::{page::PageLayout, tree::Kind as Element};
+use super::{page::PageLayout, style::flag, tree::Kind as Element};
 use crate::controls::{
     field::TextEdit,
     field_display::{ActiveField, Blink, FieldUpdate},
@@ -6,6 +6,7 @@ use crate::controls::{
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
     display::{Command, Scene, Shell, Step, Stroke},
+    identity::InstanceId,
     session::Session,
     values::Result,
 };
@@ -54,6 +55,44 @@ impl PageLayout {
         }
     }
 
+    pub fn search_is_open(&self, instance: u32, identity: InstanceId) -> bool {
+        self.active_field(instance).is_some() || self.open_searches.contains(&identity)
+    }
+
+    pub fn search_is_loading(&self, e: u32) -> bool {
+        self.effects.get(&e).is_some_and(|effects| effects.loading)
+            && !self.layout.tree.style(e).has(flag::BARE_SEARCH)
+            && self.instance(e).is_some_and(|index| self.search_is_open(index, self.identity(e)))
+    }
+
+    fn follow_searches(&mut self, session: &Session<'_>, focus: Option<u32>) -> Result<()> {
+        let focused = focus.and_then(|index| session.instances().get(index as usize)).map(|node| node.identity);
+        let left = match &self.outline {
+            Some(FocusOutline::Field { active, .. }) if focused != Some(active.identity) => Some(active.identity),
+            _ => None,
+        };
+        if left.is_none() && self.open_searches.is_empty() {
+            return Ok(());
+        }
+        let mut open = Vec::new();
+        for id in self.open_searches.iter().copied().chain(left.filter(|id| !self.open_searches.contains(id))) {
+            if let Some(e) = self.live(id)
+                && focused != Some(id)
+                && self.layout.tree.n(e).kind == Element::SearchField
+                && !self.is_hidden(e)
+                && let Some(instance) = self.instance(e)
+                && !self.content(session, instance)?.0.is_empty()
+            {
+                open.push(id);
+            }
+        }
+        if open != self.open_searches {
+            self.open_searches = open;
+            self.redraw();
+        }
+        Ok(())
+    }
+
     pub(crate) fn focus_outline_at(
         &mut self,
         session: &Session<'_>,
@@ -63,6 +102,7 @@ impl PageLayout {
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
     ) -> Result<()> {
+        self.follow_searches(session, focus)?;
         let mut next = None;
         if let Some(instance) = focus
             && let Some(element) = self.element(instance as usize)

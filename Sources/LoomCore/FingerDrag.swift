@@ -21,7 +21,39 @@ public enum LoomFingerReach {
             self = .scrolls
             return
         }
-        self = !isInScroll && hit { $0.style.onMenu != nil && !$0.style.disabled || $0.scrollsContent } == nil ? .dragsAtOnce : .dragsAfterHold
+        let waits = hit { element in
+            guard !element.style.disabled else { return false }
+            if element.scrollsContent { return true }
+            return element.style.onMenu != nil && element.style.onLongPress == nil
+        }
+        self = !isInScroll && waits == nil ? .dragsAtOnce : .dragsAfterHold
+    }
+}
+
+public enum LoomHostPointerButtons {
+    public private(set) static var pressed = 0
+
+    public static func followMouse(kind: UInt32, button: UInt32) {
+        switch kind {
+        case 1:
+            switch button {
+            case 0: pressed |= 1
+            case 1: pressed |= 2
+            case 2: pressed |= 4
+            default: break
+            }
+        case 2:
+            switch button {
+            case 0: pressed &= ~1
+            case 1: pressed &= ~2
+            case 2: pressed &= ~4
+            default: break
+            }
+        case 0 where button == 0, 4:
+            pressed = 0
+        default:
+            break
+        }
     }
 }
 
@@ -65,7 +97,9 @@ public struct LoomFingerDrag {
         case (.down, _):
             phase = reach(point) == .dragsAtOnce ? .drags(point) : .free
             return isClaimed ? [.press(point, lifts: false)] : []
-        case (.held, _):
+        case (.held, .drags), (.held, .holds):
+            return []
+        case (.held, .free):
             phase = reach(point) == .dragsAfterHold ? .holds(point) : .free
             return []
         case let (.moved, .holds(start)):

@@ -2187,9 +2187,7 @@ impl<'a> Session<'a> {
                         None => locals.to_vec(),
                     };
                     if let Event::ActivateWith { arguments, .. } = event {
-                        let plain_tap = props
-                            .iter()
-                            .any(|p| p.key == 35 && p.action == Some(action))
+                        let plain_tap = property == 35
                             && !props.iter().any(|p| {
                                 (p.key == 36 && p.action == Some(action))
                                     || (p.key == 231 && p.value == Value::Bool(true))

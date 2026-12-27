@@ -8,11 +8,12 @@ import statistics
 import struct
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import swift_bridge
+from bench_time import measure_bytes
 
 here = Path(__file__).resolve().parent
 crate = here.parent
@@ -129,17 +130,13 @@ def compare():
 def measure(program, name):
     times, peaks, checks = [], [], []
     for _ in range(5):
-        start = time.perf_counter()
-        with subprocess.Popen([program, name], stdout=subprocess.PIPE) as child:
-            output = child.stdout.read()
-            _, status, usage = os.wait4(child.pid, 0)
-            child.returncode = os.waitstatus_to_exitcode(status)
-            if child.returncode:
-                sys.exit(child.returncode)
-        times.append(round((time.perf_counter()-start)*1000, 3))
-        peaks.append(usage.ru_maxrss)
+        output, _, seconds, peak = measure_bytes(program, name, high_resolution=True)
+        if not output.strip() or (checks and output != checks[0]):
+            sys.exit(f"{name}: missing or inconsistent checksum from {program}")
+        times.append(round(float(seconds) * 1000, 3))
+        peaks.append(peak)
         checks.append(output)
-    print(name, program.name, "ms", times, "peak RSS", peaks, flush=True)
+    print(name, program.name, "ms", times, "peak RSS bytes", peaks, flush=True)
     return checks, statistics.median(times), statistics.median(peaks)
 
 compare()

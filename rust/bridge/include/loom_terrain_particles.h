@@ -284,7 +284,6 @@ typedef struct {
     float spring_clock;
     uint8_t active;
     LoomRigLeg legs[4];
-    LoomRigChain chains[8];
 } LoomRigResult;
 
 LoomBridgeAnswer loom_rig_make(LoomRigBinding binding, const LoomRigJoint *_Nonnull joints, size_t joint_count,
@@ -302,6 +301,8 @@ LoomRigResult loom_rig_finish(uint64_t id, const LoomRigHit *_Nonnull hits, size
                               LoomRigPose *_Nonnull output, size_t count);
 LoomRigResult loom_rig_apply(uint64_t id, LoomRigFrame frame, const LoomRigPose *_Nonnull animated, size_t animated_count,
                              LoomRigPose *_Nonnull output, size_t count);
+uint32_t loom_rig_globals(uint64_t id, LoomRigMatrix *_Nonnull output, size_t count);
+uint32_t loom_rig_chains(uint64_t id, LoomRigChain *_Nonnull output, size_t count);
 LoomRigQuaternion loom_rig_from_to(LoomRigVector from, LoomRigVector to);
 
 #endif

@@ -243,11 +243,11 @@ extension LoomLayerScrollMotion {
         guard let e = element, e.rendered, let layer = e.renderObject as? ScrollLayer else { return }
         let s = state(e)
         let now = sampleTime ?? glide.now?() ?? LoomHostClock.now
-        let y = layer.glideTrack?.offset(at: layer.content.convertTime(now, from: nil)) ?? e.scrollOffset.y
+        let y = layer.glideTrack.map { $0.offset(at: layer.content.convertTime(now, from: nil)) + shift } ?? e.scrollOffset.y
         let maxY = e.maxScrollOffset
         LoomFrameCommit.frame(bracket: true) {
             layer.dropGlide()
-            _ = setGlideModel(e, y + shift, maxY: maxY)
+            _ = setGlideModel(e, y, maxY: maxY)
         }
         latched = nil
         endLive(s, e)

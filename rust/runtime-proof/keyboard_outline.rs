@@ -120,7 +120,6 @@ impl KeyboardOutline {
                     .map(|n| n.identity);
                 return Ok(op_name == "handle" && taken);
             }
-            "tap" | "type" => self.focused = None,
             _ => {}
         }
         Ok(false)
@@ -138,5 +137,58 @@ impl KeyboardOutline {
         }
         page.focus_outline_in_window(session, focus, &mut self.controls, false)
             .map_err(|e| format!("focus outline: {e:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_runtime::{
+        binary::DecodeProfile,
+        display::{Display, Grid, Stage, Step},
+        document::decode,
+        layout::{
+            box_model::Size,
+            engine::TextAnswer,
+            page::{TextHost, TextItem},
+        },
+        model::Trust,
+    };
+
+    struct Cells;
+
+    impl TextHost for Cells {
+        fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size { width: item.text.len() as f64 * 8., height: 16. }, reusable: true }
+        }
+
+        fn image(&mut self, _: &str) -> Size { Size { width: 16., height: 16. } }
+    }
+
+    #[test]
+    fn a_recorded_tap_keeps_the_keyboard_focus() {
+        let bytes = include_bytes!("../../Tests/Fixtures/format/format.v6.loomb");
+        let document = decode(bytes, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open(document, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 400., height: 700. };
+        let mut display = Display::default();
+        let mut outline = KeyboardOutline::default();
+        let mut rings = Vec::new();
+        for (op, args) in [("observe", &["key", "tab"][..]), ("tap", &["row"]), ("type", &["row", "text"])] {
+            let text = |text: &str| [&[5][..], &(text.len() as u32).to_le_bytes(), text.as_bytes()].concat();
+            let mut command = [text(op), vec![6], (args.len() as u32 + 1).to_le_bytes().to_vec()].concat();
+            command.extend(args.iter().flat_map(|arg| text(arg)));
+            command.extend([6, 0, 0, 0, 0]);
+            let mut input = Reader { bytes: &command, nodes: vec![] };
+            let at = input.parse(0).unwrap();
+            page.layout(&session, &mut Cells, size).unwrap();
+            outline.record(&mut session, &mut page, &mut input, at, 0.).unwrap();
+            outline.update(&mut page, &session).unwrap();
+            page.display_at(Stage::at(0.), size, Grid::default(), &mut display);
+            let last = display.drawing().and_then(|scene| scene.commands.last());
+            rings.push(last.is_some_and(|last| matches!(&last.step, Step::Border { stroke, .. } if stroke.width == 2.)));
+        }
+        assert_eq!(rings, [true; 3]);
     }
 }

@@ -10,6 +10,7 @@ use crate::session::{Event, Input, Session};
 
 const NAPS_PAGE: &str = include_str!("../../../tests/fixtures/scene-naps.txt");
 const EXITS_PAGE: &str = include_str!("../../../tests/fixtures/scene-exits.txt");
+const CUTS_PAGE: &str = include_str!("../../../tests/fixtures/scene-cuts.txt");
 const FRAME: f64 = 1.0 / 60.0;
 const EPS: f64 = 1e-9;
 
@@ -180,7 +181,7 @@ impl<'a> Shown<'a> {
 
 #[test]
 fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
-    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE)] {
+    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE), ("cuts", CUTS_PAGE)] {
         let bytes = hex_bytes(raw);
         let mut kept = Shown::open(&bytes, false);
         let mut fresh = Shown::open(&bytes, true);
@@ -236,5 +237,68 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
             total_cmds += kept.scene.commands.len();
         }
         assert!(total_kept > 0, "{name}: expected kept commands > 0 (total_cmds={total_cmds})");
+    }
+}
+
+#[test]
+fn delayed_path_replicas_match_slow_path_and_share_path_entry() {
+    use crate::display::effects::{Effects, Replicas};
+    use std::sync::Arc;
+
+    let bytes = hex_bytes(include_str!("../../../tests/fixtures/display-effects.txt"));
+    let make = || {
+        let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 420.0, height: 420.0 };
+        session.show(&mut page, &mut FractionalLines, size).unwrap();
+        let count = session.instances().len();
+        let elements: Vec<u32> = (0..count).filter_map(|i| page.element(i)).collect();
+        let keys = elements
+            .iter()
+            .find_map(|&e| page.effects.get(&e)?.motions.as_ref()?.keyframes.clone())
+            .unwrap();
+        let child = *elements.iter().find(|&&e| page.layout.n(e).kind == Kind::Circle).unwrap();
+        let root = page.root();
+        let mut parent_fx = Effects::default();
+        parent_fx.replicas = Some(Replicas {
+            count: 30,
+            offset: [0.0, 0.0],
+            rotation: 12.0,
+            scale: 1.0,
+            opacity_step: 0.0,
+            delay: 0.025,
+        });
+        let mut child_fx = Effects::default();
+        child_fx.path = Some(Arc::from("M30 1A29 29 0 1 1 30 59A29 29 0 1 1 30 1"));
+        child_fx.original_size = true;
+        child_fx.line.trim = Some([0.0, 0.0333]);
+        child_fx.motions = Some(crate::display::motion::Motions {
+            keyframes: Some(keys),
+            ..Default::default()
+        });
+        page.layout.tree.set_children(root, &[child]);
+        page.layout.tree.put(root, Frame { x: 0.0, y: 0.0, width: 60.0, height: 60.0 });
+        page.layout.tree.put(child, Frame { x: 0.0, y: 0.0, width: 60.0, height: 60.0 });
+        page.paints[child as usize].border = 2.0;
+        page.effects.insert(root, Arc::new(parent_fx));
+        page.effects.insert(child, Arc::new(child_fx));
+        page.layout.tree.forget_reach(child);
+        page.layout.tree.forget_reach(root);
+        page
+    };
+    let mut fast_page = make();
+    let mut slow_page = make();
+    let mut fast = Scene::default();
+    let mut slow = Scene::default();
+    slow.skip_fast_replica = true;
+    let size = Size { width: 420.0, height: 420.0 };
+    for step in 0..30 {
+        let t = step as f64 * FRAME;
+        fast_page.scene_at(Stage::at(t), size, Grid::default(), &mut fast);
+        slow_page.scene_at(Stage::at(t), size, Grid::default(), &mut slow);
+        assert_scenes_match(&fast, &slow, &format!("replica step {step}"));
+        assert_eq!(fast.paths.len(), 1);
+        assert_eq!(slow.paths.len(), 30);
     }
 }

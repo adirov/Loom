@@ -19,9 +19,11 @@ pub fn field_clip(
     icons: &[IconMark],
 ) -> Option<Frame> {
     use loom_runtime::layout::tree::{Kind, bit};
+    let shows_prompt = layout.active_field(layer.instance).is_some_and(|field| field.edit.text().is_empty());
     match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
+        Kind::SearchField if shows_prompt => Some(layer.frame),
         Kind::SearchField if images.len() + icons.len() > 0 => Some(crate::search_field::SearchField::clip(
-            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images, icons,
+            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), layout.search_is_loading(layer.element), images, icons,
         )),
         Kind::TextField | Kind::SearchField | Kind::TokenField => Some(frame),
         _ => None,

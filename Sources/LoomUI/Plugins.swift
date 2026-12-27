@@ -3,6 +3,8 @@ import LoomCore
 extension LoomView {
     public var contentLayer: LoomPluginLayer { content }
 
+    public func shownLayer(of element: Element) -> LoomPluginLayer? { rustPage?.place(of: element) ?? element.renderObject as? LoomPluginLayer }
+
     func attachPlugins() {
         if !plugins.isEmpty {
             for p in plugins { p.detach(self) }

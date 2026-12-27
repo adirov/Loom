@@ -60,6 +60,7 @@ pub struct ControlPage {
     ready: bool,
     read: Option<(u64, [u64; 3])>,
     scrolls: Vec<Scrolled>,
+    paths: Vec<Ridden>,
     pub(crate) reduces_motion: bool,
     pub(crate) row_dirty: bool,
 }
@@ -69,6 +70,12 @@ struct Scrolled {
     instance: u32,
     element: u32,
     page: Option<[f64; 2]>,
+}
+
+struct Ridden {
+    slot: u32,
+    element: u32,
+    own: Option<ProjectivePose>,
 }
 
 fn attached(tree: &Tree, e: u32) -> Option<[f64; 2]> {
@@ -166,8 +173,12 @@ fn read_properties(
             }
             74 => target.on_drag = p.action,
             59 | 288 => target.press_feedback |= color(v)?,
-            75 | 76 | 78 | 82 | 83 | 84 | 85 | 87 | 88 | 89 | 96 | 109 | 110 | 135 | 183 | 249
+            75 | 76 | 78 | 82 | 83 | 84 | 85 | 88 | 89 | 96 | 109 | 110 | 135 | 183 | 249
             | 250 => has_effects |= v != Value::Null,
+            87 => {
+                has_effects |= v != Value::Null;
+                target.covers |= v != Value::Null;
+            }
             77 => has_effects |= values.double(v).is_some_and(|n| n.is_finite() && n > 0.),
             79 => {
                 has_effects |= v != Value::Null
@@ -268,8 +279,10 @@ fn read_properties(
             233 => target.on_rotate = p.action,
             234 => target.on_press = p.action,
             235 => target.on_scroll = p.action,
+            236 => target.hides_indicators = v != Value::Null && !values.truth(v)?,
             243 => target.swallows_scroll = values.truth(v)?,
             238 => target.yields_to_controls = values.truth(v)?,
+            246 => target.scroller_insets = crate::layout::page::insets(values, v)?,
             253 => {
                 target.drag_threshold = values
                     .double(v)
@@ -299,6 +312,7 @@ fn read_properties(
     focus.disabled = control.disabled;
     focus.interactive = control.interactive();
     focus.hidden = node.hidden;
+    target.covers |= has_background;
     node.paints_itself = match kind {
         Element::Spacer => false,
         Element::VStack
@@ -327,9 +341,11 @@ fn read_properties(
 
 impl ControlPage {
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
+        page.follow_page();
         if (self.keeps(session, page) || self.is_untouched(session, page))
             && self.follow_scrolls(&page.layout.tree)
         {
+            self.follow_paths(page);
             self.follow_values(session)?;
             self.revision = session.revision();
             self.read = Some((self.revision, page.shape()));
@@ -343,6 +359,7 @@ impl ControlPage {
         self.by_element.resize(page.layout.tree.nodes.len(), NIL);
         self.nodes.clear();
         self.poses.clear();
+        self.paths.clear();
         self.focus.clear();
         self.targets.clear();
         self.cursors.clear();
@@ -399,6 +416,14 @@ impl ControlPage {
                 is_cursor_field: matches!(
                     n.kind,
                     Element::TextField | Element::SearchField | Element::TokenField | Element::KeyEntry
+                ),
+                covers: matches!(
+                    n.kind,
+                    Element::Media
+                        | Element::ColorPicker
+                        | Element::TimePicker
+                        | Element::CodeField
+                        | Element::KeyEntry
                 ),
                 ..Default::default()
             };
@@ -462,6 +487,13 @@ impl ControlPage {
                     own_matrix,
                     leaning,
                 )?);
+            }
+            if effects.is_some_and(|fx| fx.scroll_path.is_some()) {
+                let own = node.pose.and_then(|at| self.poses.get(at as usize).copied());
+                let slot = self.poses.len() as u32;
+                node.pose = Some(slot);
+                self.paths.push(Ridden { slot, element: e, own });
+                self.poses.push(super::pose::on_path(page.path_shift(e), n.frame, own));
             }
             if let Some(face) = page.resting_cube_side(e) {
                 node.pose = Some(self.poses.len() as u32);
@@ -613,6 +645,13 @@ impl ControlPage {
             *current = super::tracking::current(session, props);
         }
         Ok(())
+    }
+
+    fn follow_paths(&mut self, page: &PageLayout) {
+        for path in &self.paths {
+            let frame = page.layout.tree.n(path.element).frame;
+            self.poses[path.slot as usize] = super::pose::on_path(page.path_shift(path.element), frame, path.own);
+        }
     }
 
     fn follow_scrolls(&mut self, tree: &Tree) -> bool {

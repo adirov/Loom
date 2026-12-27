@@ -44,7 +44,7 @@ impl HasDisplayHandle for Surface {
 }
 
 pub fn appearance() -> WindowAppearance {
-    if activity::surroundings().dark { WindowAppearance::Dark } else { WindowAppearance::Light }
+    if activity::surroundings().chrome_dark { WindowAppearance::Dark } else { WindowAppearance::Light }
 }
 
 struct State {

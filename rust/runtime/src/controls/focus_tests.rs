@@ -686,3 +686,60 @@ fn swipe_drag_reports_start_relative_moves_and_cancellation_in_row_coordinates()
         ]
     );
 }
+
+#[test]
+fn pressing_a_scroll_bar_stops_the_glide_and_leaves_the_row_behind_it() {
+    use super::{scroll::ScrollPosition, stretch::Motion};
+    let mut f = Fixture::default();
+    f.targets[0].scroll = Some(ScrollPosition {
+        value: 0.,
+        furthest: 90.,
+        viewport: 30.,
+        page_length: 6.,
+        horizontal: false,
+        sticks_to_bottom: false,
+    });
+    f.targets[3].on_press = Some(ActionId(4));
+    f.targets[3].on_double_tap = Some(ActionId(5));
+    let mut scene = f.scene();
+    let mut c = Controls::default();
+    let point = Point { x: 110., y: 10. };
+    let hover = Input::Hover {
+        point,
+        leave_local: None,
+        content_changed: false,
+    };
+    let left = Change::Hover {
+        instance: 3,
+        action: ActionId(3),
+        inside: false,
+        local: None,
+    };
+    let glide = Input::ScrollMotion {
+        instance: 0,
+        motion: Motion::Glide(300.),
+        bounces: true,
+    };
+    let mut run = |event| {
+        let changes = c.batch(&mut scene, &[TimedInput { time: 1., event }]).to_vec();
+        (changes, c.settling().count())
+    };
+    assert_eq!(run(hover).0.len(), 1);
+    assert_eq!(run(glide).1, 1);
+    let (changes, gliding) = run(Input::Press { point });
+    assert!(matches!(changes[..], [Change::Scroll { offset: 0., .. }, last] if last == left));
+    assert_eq!(gliding, 0);
+    let begin = Input::PressHandlerBegin {
+        point,
+        replacing: false,
+    };
+    let release = Input::Release {
+        point,
+        window_local: None,
+        cancelled: false,
+    };
+    let twice = Input::DoubleTap { point, clicks: 2 };
+    for event in [begin, hover, twice, release, twice] {
+        assert!(run(event).0.is_empty());
+    }
+}

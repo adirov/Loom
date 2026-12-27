@@ -45,6 +45,16 @@ thread_local! {
     static COLOR: Cell<u32> = const { Cell::new(0) };
     static HOVER: Cell<Option<Part>> = const { Cell::new(None) };
     static HELD: Cell<Option<(Part, Point<Pixels>)>> = const { Cell::new(None) };
+    static CONTENT_BOTTOM: Cell<f32> = const { Cell::new(0.) };
+}
+
+pub fn set_content_inset_bottom(bottom: f32) {
+    CONTENT_BOTTOM.set(bottom);
+}
+
+#[ffi_export]
+pub fn loom_host_content_inset_bottom() -> f32 {
+    CONTENT_BOTTOM.get()
 }
 
 pub fn swap(kept: &mut Kept) {
@@ -210,7 +220,10 @@ fn ink(color: u32) -> (Hsla, Hsla) {
     (background.into(), text.into())
 }
 
-pub fn fill_below(content: Bounds<Pixels>, window: &mut Window) {
+pub fn fill_below(content: Bounds<Pixels>, window: &mut Window, covered: Pixels) {
+    if covered > px(0.) {
+        return;
+    }
     let below = Bounds::from_corners(content.bottom_left(), window.viewport_size().into());
     if !below.is_empty() {
         window.paint_quad(fill(below, ink(COLOR.get()).0));

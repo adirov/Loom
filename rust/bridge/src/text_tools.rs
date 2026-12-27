@@ -98,6 +98,99 @@ pub(crate) fn pairs(
     true
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct LoomTextEditMark {
+    offset: i64,
+    length: i64,
+    replacement_start: usize,
+    replacement_end: usize,
+}
+
+fn number(output: &mut Vec<u8>, value: usize) -> Option<()> {
+    output.extend(u32::try_from(value).ok()?.to_le_bytes());
+    Some(())
+}
+
+pub(crate) fn edits(
+    text: &[u8],
+    marks: &[LoomTextEditMark],
+    replacements: &[u8],
+) -> Option<Vec<u8>> {
+    use loom_text_tools::{TextEdits, TextMark};
+    if text.len() > TextEdits::MAX_BYTES || marks.len() > TextEdits::MAX_MARKS {
+        return None;
+    }
+    let text = std::str::from_utf8(text).ok()?;
+    let replacements = std::str::from_utf8(replacements).ok()?;
+    let marks = marks
+        .iter()
+        .map(|mark| {
+            let replacement = if mark.replacement_end < mark.replacement_start {
+                None
+            } else {
+                Some(replacements.get(mark.replacement_start..mark.replacement_end)?)
+            };
+            Some(TextMark {
+                offset: mark.offset,
+                length: mark.length,
+                replacement,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let edits = TextEdits::new(text, &marks)?;
+    let mut output = Vec::with_capacity(4 * (1 + edits.units.len() + 2 * edits.ranges.len()));
+    number(&mut output, edits.units.len())?;
+    for unit in edits.units {
+        number(&mut output, unit.into())?;
+    }
+    for range in edits.ranges {
+        match range {
+            Some(range) => {
+                number(&mut output, range.start)?;
+                number(&mut output, range.end)?;
+            }
+            None => output.extend([255; 8]),
+        }
+    }
+    Some(output)
+}
+
+pub(crate) fn field_runs(
+    text: &[u8],
+    starts: &[i64],
+    backwards: impl FnMut(usize, std::ops::Range<usize>) -> bool,
+) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(text).ok()?;
+    // Negative starts are already reached at byte zero in Swift.
+    let starts: Vec<_> = starts
+        .iter()
+        .map(|&start| usize::try_from(start.max(0)).unwrap_or(usize::MAX))
+        .collect();
+    let runs = loom_text_tools::FieldTextRuns::new(text, &starts, backwards);
+    let mut output = Vec::new();
+    for (index, run) in runs.runs().enumerate() {
+        let (offset, units) = runs.run_units(index)?;
+        for value in [
+            run.line,
+            run.bytes.start,
+            run.bytes.end,
+            offset,
+            usize::from(run.joins_previous)
+                | (usize::from(run.is_backwards) << 1)
+                | (usize::from(run.ends_with_break) << 2),
+            run.characters.len(),
+            run.words.len(),
+        ] {
+            number(&mut output, value)?;
+        }
+        output.extend(run.characters);
+        output.extend(units);
+        output.extend(run.words);
+    }
+    Some(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

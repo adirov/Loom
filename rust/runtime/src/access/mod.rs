@@ -113,6 +113,8 @@ struct Reader<'a, 'd, H> {
     page: &'a mut PageLayout,
     session: &'a Session<'d>,
     host: &'a H,
+    focus: Option<u32>,
+    around_focus: Vec<u32>,
     nodes: Vec<AccessNode>,
 }
 
@@ -314,7 +316,12 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 if let Some(owner) = self.page.layout.host(e)
                     && (self.kind(owner) == Kind::Button || self.acts(owner, key::ON_TAP)?)
                 {
-                    return Ok(None);
+                    if self.focus != Some(e) {
+                        return Ok(None);
+                    }
+                    if traits.tap {
+                        return Ok(Some(Role::Button));
+                    }
                 }
                 if traits.press {
                     return Ok(Some(Role::Button));
@@ -648,6 +655,36 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(())
     }
 
+    fn enclose_focus(&mut self) -> Result<()> {
+        let Some(mut e) = self.focus else { return Ok(()) };
+        while !self.hidden(e) && !self.withheld(&self.string(e, key::ROLE)?) {
+            let above = self.page.layout.n(e).parent;
+            if above == NIL {
+                break;
+            }
+            let chosen = self.chosen(above);
+            if !self.speaks(e, chosen) {
+                break;
+            }
+            self.around_focus.push(above);
+            e = above;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn visit_inside(&mut self, focus: u32) -> Result<()> {
+        let at = self.nodes.len();
+        self.visit(focus, Some(at as u32 - 1))?;
+        let (above, inside) = self.nodes.split_at_mut(at);
+        for node in inside {
+            if node.label.is_empty() && node.role != Role::Button {
+                node.label.clone_from(&above[at - 1].label);
+            }
+        }
+        Ok(())
+    }
+
     fn visit(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
         if self.hidden(e) {
             return Ok(());
@@ -679,7 +716,10 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 focused: false,
             });
             if !Role::exposes_children(&traits.role) {
-                return Ok(());
+                return match self.focus {
+                    Some(focus) if self.around_focus.contains(&e) => self.visit_inside(focus),
+                    _ => Ok(()),
+                };
             }
             parent = Some(self.nodes.len() as u32 - 1);
         }
@@ -699,15 +739,20 @@ impl PageLayout {
         &mut self,
         session: &Session<'_>,
         host: &impl AccessHost,
+        focus: Option<u32>,
     ) -> Result<Vec<AccessNode>> {
         let root = self.root();
+        let focus = focus.and_then(|instance| self.element(instance as usize));
         let mut reader = Reader {
             page: self,
             session,
             host,
+            focus,
+            around_focus: Vec::new(),
             nodes: Vec::new(),
         };
         if root != NIL {
+            reader.enclose_focus()?;
             reader.visit(root, None)?;
         }
         Ok(reader.nodes)

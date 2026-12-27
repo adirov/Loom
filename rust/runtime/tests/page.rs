@@ -125,6 +125,142 @@ fn accessibility_press_prefers_the_app_action_and_falls_back_to_tap() {
 }
 
 #[test]
+fn an_accessibility_adjust_handler_receives_the_direction_before_the_default_step() {
+    use loom_runtime::{
+        access::Role, controls::actions::Tap, model::SlotId, page::AccessAction, session::Input,
+    };
+
+    let hex = concat!(
+        "4c4f4f4d09000e0006726573756c740576616c756505706c61696e0473746570036f6666",
+        "0777616974696e6706437573746f6d0f417574686f72656420736c696465720c506c6169",
+        "6e20736c69646572034f6e650354776f0554687265650e417574686f7265642073746570",
+        "730000060103000204000000000000e03f0304000000000000e03f04030205010601000a",
+        "010200030100000302060003010000030406010101040101050301000003140600030100",
+        "00032806010101030301000003c801060003010000039003060103010700010000010100",
+        "000201070001000005010000060107000100000801000009051100060a0003280b000328",
+        "31000507ff03003a0103030504000a00062502011f000300200003028000040000000000",
+        "00d03f31000508ff0301000a00052502021f00030020000302800004000000000000d03f",
+        "31000509001600041e010741000603050a050b050c3100050dff03020000000004000102",
+        "03040000070000",
+    );
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let surface = surface();
+    let row = |page: &Page<'_>, label: &str| {
+        let view = page.snapshot().unwrap();
+        let (index, node) = view
+            .access
+            .iter()
+            .enumerate()
+            .find(|(_, node)| node.label == label)
+            .unwrap();
+        assert_eq!(node.role, Role::Slider);
+        (view.revision, u32::try_from(index).unwrap())
+    };
+    let adjust = |page: &mut Page<'_>, host: &mut Host, (revision, row), direction| {
+        page.accessibility_action(revision, row, direction, Tap::default(), host)
+            .unwrap()
+    };
+    let (up, down) = (AccessAction::Increment, AccessAction::Decrement);
+    for trust in [Trust::App, Trust::User, Trust::Untrusted] {
+        let mut page = Page::open_bytes(&data, trust, &[], &[], surface, &mut host).unwrap();
+        for (label, increment, decrement) in [
+            ("Custom", 1, -1),
+            ("Authored slider", 9, -11),
+            ("Authored steps", 89, -111),
+        ] {
+            let first = row(&page, label);
+            assert!(adjust(&mut page, &mut host, first, up), "increment {label}");
+            assert!(!adjust(&mut page, &mut host, first, down), "stale {label}");
+            assert_eq!(
+                page.snapshot().unwrap().session.state()[0],
+                Value::Int(increment)
+            );
+            let current = row(&page, label);
+            assert!(
+                adjust(&mut page, &mut host, current, down),
+                "decrement {label}"
+            );
+            assert_eq!(
+                page.snapshot().unwrap().session.state()[0],
+                Value::Int(decrement)
+            );
+        }
+        let normal = row(&page, "Plain slider");
+        assert!(adjust(&mut page, &mut host, normal, up));
+        assert_eq!(
+            page.snapshot().unwrap().session.state()[..4],
+            [
+                Value::Int(-111),
+                Value::Double(0.5),
+                Value::Double(0.75),
+                Value::Int(1)
+            ]
+        );
+        for slot in [SlotId(4), SlotId(5)] {
+            page.step(
+                &[Event::Set(slot, Input::Bool(true))],
+                &[],
+                surface,
+                &mut host,
+            )
+            .unwrap();
+            let disabled = row(&page, "Custom");
+            assert!(!adjust(&mut page, &mut host, disabled, up));
+            assert_eq!(
+                page.snapshot().unwrap().session.state()[0],
+                Value::Int(-111)
+            );
+            page.step(
+                &[Event::Set(slot, Input::Bool(false))],
+                &[],
+                surface,
+                &mut host,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn accessibility_adjust_keeps_its_direction_when_the_tap_shares_the_action() {
+    use loom_runtime::{controls::actions::Tap, page::AccessAction};
+
+    let hex = concat!(
+        "4c4f4f4d0400060003696e630364656303746170054c6576656c06736c69646572000000",
+        "010102000201070001040100010402000104030001030005000005043100050445000505",
+        "ff0300230300000000000700",
+    );
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let at = page.snapshot().unwrap();
+    assert_eq!(at.access[0].label, "Level");
+    let revision = at.revision;
+    assert!(
+        page.accessibility_action(
+            revision,
+            0,
+            AccessAction::Increment,
+            Tap::default(),
+            &mut host
+        )
+        .unwrap()
+    );
+    let at = page.snapshot().unwrap();
+    let [Effect::Emit { name, .. }] = at.session.effects() else {
+        panic!("expected one direction-specific event");
+    };
+    assert_eq!(at.session.values().string(*name).unwrap(), "inc");
+}
+
+#[test]
 fn rows_preserve_emitted_values_and_idle_reuses_the_snapshot() {
     let data = document();
     let mut host = Host::default();

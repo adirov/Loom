@@ -157,6 +157,10 @@ impl Keyframes {
         self.letters = None;
     }
 
+    pub(super) fn is_only_numbers(&self) -> bool {
+        self.only_numbers
+    }
+
     pub(super) fn is_constant(&self) -> bool {
         !self.is_partial
             && self.letters.is_none()
@@ -669,7 +673,8 @@ impl ExitOpacity {
     }
 }
 
-pub(super) struct ExitScale {
+#[derive(Clone)]
+pub struct ExitScale {
     track: Playing,
     initial: f64,
     center: [f64; 2],
@@ -684,7 +689,7 @@ impl ExitScale {
         (initial > 0.).then_some(Self { track, initial, center })
     }
 
-    pub(super) fn sample(&self, time: f64) -> Option<(f64, [f64; 2])> {
+    pub fn sample(&self, time: f64) -> Option<(f64, [f64; 2])> {
         let scale = self.track.value(Channel::Scale, self.track.progress(time)?)?;
         let factor = scale / self.initial;
         (factor.is_finite() && factor >= 0.).then_some((factor, self.center))

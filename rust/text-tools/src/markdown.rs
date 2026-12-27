@@ -304,7 +304,15 @@ pub fn marks<U: Unit>(units: &[U], code: &[Range<usize>]) -> Vec<Mark> {
     found
 }
 
-fn each_mark<U: Unit>(units: &[U], code: &[Range<usize>], mut found: impl FnMut(Mark)) {
+pub fn each_mark_with_edges<U: Unit>(units: &[U], code: &[[usize; 2]], found: impl FnMut(Mark)) {
+    scan_marks(units, code, found);
+}
+
+fn each_mark<U: Unit>(units: &[U], code: &[Range<usize>], found: impl FnMut(Mark)) {
+    scan_marks(units, code, found);
+}
+
+fn scan_marks<U: Unit, C: CodeSpan>(units: &[U], code: &[C], mut found: impl FnMut(Mark)) {
     let source = Source { units, code };
     let mut parentheses = Parentheses::default();
     let (mut from, mut start) = (0, 0);
@@ -331,12 +339,28 @@ fn each_mark<U: Unit>(units: &[U], code: &[Range<usize>], mut found: impl FnMut(
     }
 }
 
-struct Source<'a, U> {
-    units: &'a [U],
-    code: &'a [Range<usize>],
+trait CodeSpan {
+    fn edges(&self) -> [usize; 2];
 }
 
-impl<U: Unit> Source<'_, U> {
+impl CodeSpan for Range<usize> {
+    fn edges(&self) -> [usize; 2] {
+        [self.start, self.end]
+    }
+}
+
+impl CodeSpan for [usize; 2] {
+    fn edges(&self) -> [usize; 2] {
+        *self
+    }
+}
+
+struct Source<'a, U, C> {
+    units: &'a [U],
+    code: &'a [C],
+}
+
+impl<U: Unit, C: CodeSpan> Source<'_, U, C> {
     fn open(&self, start: usize, close: usize) -> Option<usize> {
         let mut depth = 0;
         for at in (start..close).rev() {
@@ -368,8 +392,8 @@ impl<U: Unit> Source<'_, U> {
     }
 
     fn is_code(&self, at: usize) -> bool {
-        let next = self.code.partition_point(|span| span.end <= at);
-        self.code.get(next).is_some_and(|span| span.start <= at)
+        let next = self.code.partition_point(|span| span.edges()[1] <= at);
+        self.code.get(next).is_some_and(|span| span.edges()[0] <= at)
     }
 
     fn is_escaped(&self, at: usize) -> bool {
@@ -461,7 +485,7 @@ struct Parentheses {
 }
 
 impl Parentheses {
-    fn end<U: Unit>(&mut self, source: &Source<U>, open: usize, first: usize) -> usize {
+    fn end<U: Unit>(&mut self, source: &Source<U, impl CodeSpan>, open: usize, first: usize) -> usize {
         if !source.units[open + 1..first].contains(&b'('.into()) {
             return first;
         }
@@ -471,7 +495,7 @@ impl Parentheses {
         self.pairs.binary_search_by_key(&open, |pair| pair.start).map_or(first, |found| self.pairs[found].end)
     }
 
-    fn pair<U: Unit>(&mut self, source: &Source<U>, open: usize) {
+    fn pair<U: Unit>(&mut self, source: &Source<U, impl CodeSpan>, open: usize) {
         self.pairs.clear();
         self.opens.clear();
         self.read = source.units.len();

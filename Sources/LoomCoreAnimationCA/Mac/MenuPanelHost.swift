@@ -422,6 +422,7 @@ package struct LoomMenuScreen {
     package let visibleFrame: CGRect
     package let scale: CGFloat
     package var menuHeight: CGFloat { visibleFrame.height }
+    package var menuWidth: CGFloat { visibleFrame.width }
 
     init(_ screen: NSScreen) {
         visibleFrame = screen.visibleFrame

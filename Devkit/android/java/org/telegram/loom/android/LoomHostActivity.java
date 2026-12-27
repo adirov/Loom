@@ -58,13 +58,13 @@ public class LoomHostActivity extends LoomActivity {
             return insets;
         });
         addContentView(frame, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        showAppearance();
+        noteSystemAppearance();
     }
 
     @Override
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        showAppearance();
+        noteSystemAppearance();
     }
 
     @Override
@@ -96,10 +96,27 @@ public class LoomHostActivity extends LoomActivity {
         publish(left, top, right, bottom, state[4]);
     }
 
-    @SuppressWarnings("deprecation")
-    private void showAppearance() {
+    private void noteSystemAppearance() {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        frame.setBackgroundColor(dark ? DARK_BACKGROUND : LIGHT_BACKGROUND);
+        int[] last = state;
+        publish(last[0], last[1], last[2], last[3], dark ? 1 : 0);
+        if (!hasChrome) {
+            applyChrome(dark ? DARK_BACKGROUND : LIGHT_BACKGROUND);
+        }
+    }
+
+    private boolean hasChrome = false;
+
+    public void setChromeColor(int color) {
+        runOnUiThread(() -> applyChrome(color));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyChrome(int color) {
+        hasChrome = true;
+        int opaque = 0xFF000000 | (color >>> 8);
+        frame.setBackgroundColor(opaque);
+        boolean dark = Color.red(opaque) * 0.299f + Color.green(opaque) * 0.587f + Color.blue(opaque) * 0.114f <= 128;
         View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
             int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -109,8 +126,6 @@ public class LoomHostActivity extends LoomActivity {
             int bars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             decor.setSystemUiVisibility(dark ? layout : layout | bars);
         }
-        int[] last = state;
-        publish(last[0], last[1], last[2], last[3], dark ? 1 : 0);
     }
 
     @SuppressWarnings("deprecation")

@@ -191,6 +191,7 @@ pub struct DocumentEffect {
 pub struct ScenePictures {
     pub glyph_mask: Option<GlyphMask>,
     pub glyph_atlas: Option<GlyphAtlasBuilder>,
+    pub leaves_files: bool,
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
     has_scene3d: bool,
@@ -361,6 +362,9 @@ impl ScenePictures {
                 else {
                     continue;
                 };
+                if self.leaves_files && DocumentScene::needs_files(snapshot.session, cmd.instance as usize) {
+                    continue;
+                }
                 let magnitude = turns.scale(scene, snapshot.layout, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;

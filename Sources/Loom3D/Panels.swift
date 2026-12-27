@@ -59,7 +59,7 @@ extension LoomScenePlugin {
     }
 
     func updateBackdrop() {
-        guard let c = container, let host = c.renderObject as? CALayer else { return }
+        guard let c = container, let host = view?.shownLayer(of: c) else { return }
         guard panelsBehind, (config.background >> 24) & 255 > 0 else {
             hostStorage.backdrop?.removeFromSuperlayer()
             hostStorage.backdrop = nil
@@ -168,7 +168,7 @@ extension LoomScenePlugin {
     }
 
     func attachLayer(_ c: Element) {
-        guard let host = c.renderObject as? CALayer else { return }
+        guard let host = view?.shownLayer(of: c) else { return }
         if !triedMetal {
             triedMetal = true
             renderer = Loom3D.headless ? nil : SceneRenderer()

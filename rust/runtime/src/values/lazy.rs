@@ -15,18 +15,19 @@ pub(crate) const MAX_LOCAL: usize = 65_000;
 const SMALL: usize = 32;
 const LOCAL_SHAPES: usize = 16;
 
-const TAG_EMPTY_STRING: u8 = 8;
-const TAG_EMPTY_LIST: u8 = 9;
-const TAG_INT_U8: u8 = 10;
-const TAG_INT_I16: u8 = 11;
-const TAG_SHORT_STRING: u8 = 12;
-const TAG_PACKED_F64: u8 = 14;
-const TAG_PACKED_F32: u8 = 15;
-const TAG_PACKED_HUNDREDTHS: u8 = 16;
+pub(crate) const TAG_EMPTY_STRING: u8 = 8;
+pub(crate) const TAG_EMPTY_LIST: u8 = 9;
+pub(crate) const TAG_INT_U8: u8 = 10;
+pub(crate) const TAG_INT_I16: u8 = 11;
+pub(crate) const TAG_SHORT_STRING: u8 = 12;
+pub(crate) const TAG_SHAPED_RECORD: u8 = 13;
+pub(crate) const TAG_PACKED_F64: u8 = 14;
+pub(crate) const TAG_PACKED_F32: u8 = 15;
+pub(crate) const TAG_PACKED_HUNDREDTHS: u8 = 16;
 
 const MAX_HUNDREDTH_BITS: u64 = 0x4004_6666_6666_6666;
 
-const HUNDREDTHS: [u64; 256] = {
+pub(crate) const HUNDREDTHS: [u64; 256] = {
     let mut table = [0u64; 256];
     let mut i = 0usize;
     while i < 256 {
@@ -52,9 +53,20 @@ pub(crate) fn lazy_id(chunk: usize, local: usize) -> u32 {
     LAZY_BASE | ((chunk as u32) << LOCAL_BITS) | (local as u32)
 }
 
+#[derive(Clone)]
+pub(crate) struct LazyWireShape {
+    pub(crate) names: Box<[Box<str>]>,
+    pub(crate) field_count: u16,
+    pub(crate) ascii_unique: bool,
+    pub(crate) sorted_input: bool,
+    pub(crate) input_for_sorted: [u8; SMALL],
+    pub(crate) sorted_for_input: [u8; SMALL],
+}
+
 pub(crate) struct CompactData {
     pub(crate) blocks: Box<[Box<[u8]>]>,
     pub(crate) offsets: Box<[u32]>,
+    pub(crate) wire_shapes: Box<[LazyWireShape]>,
     pub(crate) total_bytes: usize,
 }
 
@@ -63,6 +75,7 @@ impl CompactData {
         Self {
             blocks: Box::new([]),
             offsets: Box::new([]),
+            wire_shapes: Box::new([]),
             total_bytes: 0,
         }
     }
@@ -186,7 +199,7 @@ fn skip_bytes(cur: &mut &[u8]) -> Option<()> {
 }
 
 #[inline(always)]
-fn skip_value_inline(cur: &mut &[u8]) -> Option<()> {
+fn skip_value_inline(cur: &mut &[u8], wire_shapes: &[LazyWireShape]) -> Option<()> {
     match *cur {
         [0..=2 | TAG_EMPTY_STRING | TAG_EMPTY_LIST, rest @ ..] => {
             *cur = rest;
@@ -230,19 +243,19 @@ fn skip_value_inline(cur: &mut &[u8]) -> Option<()> {
         }
         [tag, rest @ ..] => {
             *cur = rest;
-            skip_compound(*tag, cur)
+            skip_compound(*tag, cur, wire_shapes)
         }
         [] => None,
     }
 }
 
 #[cold]
-fn skip_compound(tag: u8, cur: &mut &[u8]) -> Option<()> {
+fn skip_compound(tag: u8, cur: &mut &[u8], wire_shapes: &[LazyWireShape]) -> Option<()> {
     match tag {
         6 => {
             let n = take_u32(cur)?;
             for _ in 0..n {
-                skip_value_inline(cur)?;
+                skip_value_inline(cur, wire_shapes)?;
             }
             Some(())
         }
@@ -250,7 +263,17 @@ fn skip_compound(tag: u8, cur: &mut &[u8]) -> Option<()> {
             let n = take_u32(cur)?;
             for _ in 0..n {
                 skip_bytes(cur)?;
-                skip_value_inline(cur)?;
+                skip_value_inline(cur, wire_shapes)?;
+            }
+            Some(())
+        }
+        TAG_SHAPED_RECORD => {
+            let (&bytes, rest) = cur.split_first_chunk::<2>()?;
+            *cur = rest;
+            let id = u16::from_le_bytes(bytes) as usize;
+            let n = wire_shapes.get(id)?.field_count as usize;
+            for _ in 0..n {
+                skip_value_inline(cur, wire_shapes)?;
             }
             Some(())
         }
@@ -487,7 +510,18 @@ impl CompactPacker {
         self.buf.extend_from_slice(wire_key);
     }
 
-    pub(crate) fn finish(mut self) -> Arc<CompactData> {
+    #[inline(always)]
+    pub(crate) fn emit_raw(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+    }
+
+    #[inline(always)]
+    pub(crate) fn emit_shaped_record(&mut self, id: u16) {
+        let b = id.to_le_bytes();
+        self.buf.extend_from_slice(&[TAG_SHAPED_RECORD, b[0], b[1]]);
+    }
+
+    pub(crate) fn finish(mut self, wire_shapes: Box<[LazyWireShape]>) -> Arc<CompactData> {
         if self.in_block > 0 {
             self.total_bytes += self.buf.len();
             self.blocks.push(self.buf.as_slice().into());
@@ -495,6 +529,7 @@ impl CompactPacker {
         Arc::new(CompactData {
             blocks: self.blocks.into_boxed_slice(),
             offsets: self.offsets.into_boxed_slice(),
+            wire_shapes,
             total_bytes: self.total_bytes,
         })
     }
@@ -529,9 +564,9 @@ impl LazyBacking {
 }
 
 #[inline(always)]
-fn skip_fields(cur: &mut &[u8], count: usize) -> Option<()> {
+fn skip_fields(cur: &mut &[u8], count: usize, wire_shapes: &[LazyWireShape]) -> Option<()> {
     for _ in 0..count {
-        skip_value_inline(cur)?;
+        skip_value_inline(cur, wire_shapes)?;
     }
     Some(())
 }
@@ -544,24 +579,25 @@ pub(crate) fn peek_two_slices<'a>(
     pos_b: Option<usize>,
 ) -> Option<(Option<&'a [u8]>, Option<&'a [u8]>)> {
     let mut cur = backing.row_slice(row_index)?;
+    let shapes = &backing.data.wire_shapes;
     match (pos_a, pos_b) {
         (None, None) => Some((None, None)),
         (Some(a), None) => {
-            skip_fields(&mut cur, a)?;
+            skip_fields(&mut cur, a, shapes)?;
             Some((Some(cur), None))
         }
         (None, Some(b)) => {
-            skip_fields(&mut cur, b)?;
+            skip_fields(&mut cur, b, shapes)?;
             Some((None, Some(cur)))
         }
         (Some(a), Some(b)) => {
             let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-            skip_fields(&mut cur, lo)?;
+            skip_fields(&mut cur, lo, shapes)?;
             let s_lo = cur;
             let s_hi = if hi == lo {
                 s_lo
             } else {
-                skip_fields(&mut cur, hi - lo)?;
+                skip_fields(&mut cur, hi - lo, shapes)?;
                 cur
             };
             if a <= b {
@@ -641,7 +677,7 @@ pub(crate) fn peek_field_slice<'a>(
     } else {
         *backing.input_for_sorted.get(sorted_pos)? as usize
     };
-    skip_fields(&mut cur, target)?;
+    skip_fields(&mut cur, target, &backing.data.wire_shapes)?;
     Some(cur)
 }
 
@@ -716,6 +752,8 @@ struct ChunkDecoder<'a> {
     records: Vec<(TableRange, TableRange)>,
     empty_string: Option<u32>,
     shapes: Vec<LocalShape<'a>>,
+    wire_shapes: &'a [LazyWireShape],
+    v2_shapes: Vec<Option<TableRange>>,
 }
 
 impl<'a> ChunkDecoder<'a> {
@@ -873,6 +911,7 @@ impl<'a> ChunkDecoder<'a> {
             }
             6 => self.list(cur, depth + 1),
             7 => self.nested_record(cur, depth + 1),
+            TAG_SHAPED_RECORD => self.shaped_nested_record(cur, depth + 1),
             _ => Value::Null,
         }
     }
@@ -1062,6 +1101,90 @@ impl<'a> ChunkDecoder<'a> {
         self.finish_btree_record(fields)
     }
 
+    fn shaped_nested_record(&mut self, cur: &mut &'a [u8], depth: usize) -> Value {
+        let Some((&bytes, rest)) = cur.split_first_chunk::<2>() else {
+            return Value::Null;
+        };
+        *cur = rest;
+        let id = u16::from_le_bytes(bytes) as usize;
+        let Some(ws) = self.wire_shapes.get(id) else {
+            return Value::Null;
+        };
+        let n = ws.field_count as usize;
+        if n == 0 {
+            let rec_id = self.records.len() as u32;
+            let empty = TableRange {
+                start: CHUNKED | self.keys.len() as u32,
+                count: 0,
+            };
+            let vals = TableRange {
+                start: self.items.len() as u32,
+                count: 0,
+            };
+            self.records.push((empty, vals));
+            return Value::Record(self.base | rec_id);
+        }
+        if ws.ascii_unique && n <= SMALL {
+            let shape = if let Some(Some(s)) = self.v2_shapes.get(id) {
+                *s
+            } else {
+                let keys_start = self.keys.len() as u32;
+                for sp in 0..n {
+                    let ip = if ws.sorted_input {
+                        sp
+                    } else {
+                        ws.input_for_sorted[sp] as usize
+                    };
+                    let Value::String(sid) = self.push_str(&ws.names[ip]) else {
+                        unreachable!()
+                    };
+                    self.keys.push(sid);
+                }
+                let s = TableRange {
+                    start: CHUNKED | keys_start,
+                    count: n as u32,
+                };
+                if id < self.v2_shapes.len() {
+                    self.v2_shapes[id] = Some(s);
+                }
+                s
+            };
+            let mut ordered = [Value::Null; SMALL];
+            if ws.sorted_input {
+                for field in ordered.iter_mut().take(n) {
+                    *field = self.value(cur, depth);
+                }
+            } else {
+                for i in 0..n {
+                    let at = ws.sorted_for_input[i] as usize;
+                    ordered[at] = self.value(cur, depth);
+                }
+            }
+            let start = self.items.len() as u32;
+            self.items.extend_from_slice(&ordered[..n]);
+            let rec_id = self.records.len() as u32;
+            self.records.push((
+                shape,
+                TableRange {
+                    start,
+                    count: n as u32,
+                },
+            ));
+            return Value::Record(self.base | rec_id);
+        }
+        let mut fields = BTreeMap::new();
+        for i in 0..n {
+            let s: &'a str = &ws.names[i];
+            let val = self.value(cur, depth);
+            let key = loom_strings::canonical(s);
+            fields
+                .entry(key)
+                .and_modify(|pair: &mut (&str, Value)| pair.1 = val)
+                .or_insert((s, val));
+        }
+        self.finish_btree_record(fields)
+    }
+
     fn finish_btree_record(
         &mut self,
         fields: BTreeMap<std::borrow::Cow<'a, str>, (&'a str, Value)>,
@@ -1098,6 +1221,7 @@ fn decode_chunk(chunk: &LazyChunk, chunk_idx: usize) -> ChunkData {
     let count = chunk.row_count as usize;
     let field_count = backing.field_count as usize;
     let base = LAZY_BASE | ((chunk_idx as u32) << LOCAL_BITS);
+    let wire_shapes = &backing.data.wire_shapes;
     let mut decoder = ChunkDecoder {
         base,
         text: String::new(),
@@ -1107,6 +1231,8 @@ fn decode_chunk(chunk: &LazyChunk, chunk_idx: usize) -> ChunkData {
         records: vec![(TableRange::default(), TableRange::default()); count],
         empty_string: None,
         shapes: Vec::new(),
+        wire_shapes,
+        v2_shapes: vec![None; wire_shapes.len()],
     };
     let mut fields = [Value::Null; SMALL];
     for r in 0..count {

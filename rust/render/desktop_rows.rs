@@ -537,6 +537,7 @@ pub(super) struct Laid<'a> {
     pub block: resources::ShapedText,
     pub rows: Vec<Row>,
     pub grid: loom_render::text::LineGrid,
+    font: Face<'a>,
     fixed: Option<f64>,
     spans: Vec<Span<'a>>,
     marks: Vec<loom_render::inline::Mark>,
@@ -747,6 +748,7 @@ pub(super) fn lay<'a>(
         block,
         rows,
         grid,
+        font,
         fixed,
         spans,
         marks,
@@ -786,6 +788,7 @@ pub(super) fn shape<'a>(
     let Laid {
         block,
         rows,
+        font,
         fixed,
         spans,
         marks,
@@ -810,11 +813,17 @@ pub(super) fn shape<'a>(
                 &mut bands,
             )?;
         }
+        let metrics = rows
+            .iter()
+            .map(|row| {
+                super::desktop_highlights::line_metrics(&request.text, spans, row, *font)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         super::desktop_highlights::paint(
             highlights,
             block.handle(),
             rows,
-            spans,
+            &metrics,
             &bands,
             *fixed,
             measured.origin(request)[0],
@@ -824,15 +833,16 @@ pub(super) fn shape<'a>(
             spoilers,
             block.handle(),
             rows,
-            spans,
+            &metrics,
             &bands,
             fixed.unwrap_or(*height),
             output,
         )?;
         let mut pictures = Vec::new();
         let base = measured.origin(request);
-        for band in &mut bands {
+        for (band, (ascent, descent)) in bands.iter_mut().zip(metrics) {
             band.origin = [band.origin[0] - base[0], band.origin[1] - base[1]];
+            (band.ascent, band.descent) = (ascent, descent);
         }
         block.inline_pictures(marks, &bands, &mut pictures, |mark, frame| {
             settled(frame, base, (!mark.emoji).then_some(scale.max(1.)))
@@ -1104,6 +1114,47 @@ mod tests {
         assert_eq!(place(Some(1.)), [13.5, 11.25]);
         assert_eq!(place(Some(2.)), [14., 11.75]);
         assert_eq!(place(None), [3.7 + 10.5, -8.2 + 20.25]);
+    }
+
+    #[test]
+    fn a_picture_in_a_text_stands_by_the_height_of_its_line() {
+        use loom_render::{
+            list::Trust,
+            page_images::{ImageAsset, PageImages},
+            page_text::PageText,
+            runtime::{Page, PageSurface, Size},
+        };
+        crate::desktop::text::tests::install_bundled();
+        let hex = "4c4f4f4d0600110004746578740341622005696d6167650473746172012a032063640473697a65010a0263640a6261636b67726f756e6405626164676506616363656e74023132132061206c696e652074686174206973206375740e20686572650a616e642068657265076c656164696e67050101020301020701040a0b0701030307010000000000050300037d00060308000502080105040505080005061900031a0a00039003000300037d000603080005020801050405050802032c05061900031a0a00039003000300037d000604080005020801050405050802032c0508080005091900031a0a00039003000300047d0006040803050c02031a050d08040504031a05050802031a050e0802033c050f1900032c1b0003020a0003b4010000000201000300020005100400010203040000070000";
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let surface = PageSurface { viewport: Size { width: 300., height: 400. }, ..PageSurface::default() };
+        let mut measure = super::super::DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let star = ImageAsset { handle: 1, size: Size { width: 16., height: 16. }, tint: None, time: 0., grows: 1., viewport: None };
+        let mut cache = Paragraphs::default();
+        let (mut tops, mut badges) = (Vec::new(), Vec::new());
+        PageText::default()
+            .prepare_layers(&snapshot, |_, field, request, output| {
+                let mut theme = snapshot.layout.theme.clone();
+                let resolve = |batch: &mut PageImages| batch.answer_inline(|_| Ok(Some(ImageAsset { ..star }))).map(|_| ());
+                shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., resolve, |_, _| Ok(()))?;
+                let [picture] = output.written_pictures() else { panic!("{}", request.text) };
+                tops.push(picture.image.y - f64::from(output.written_lines()[0].baseline));
+                badges.extend(output.written_backgrounds().iter().map(|badge| badge.frame.height));
+                Ok(())
+            })
+            .unwrap();
+        let line = |size| {
+            let metrics = Face { family: ".SystemUIFont", size, weight: 400., flags: 0, color: 255 }.metrics().unwrap();
+            (f64::from(metrics.ascent), f64::from(metrics.descent))
+        };
+        let top = |size| {
+            let (ascent, descent) = line(size);
+            ((-ascent).floor() + (ascent + descent).ceil() / 2. + 1. - star.size.height / 2.).floor()
+        };
+        assert_eq!(tops, [top(13.), top(22.), top(22.), top(22.)]);
+        assert_eq!(badges, [line(22.).0 + line(22.).1 + 2.]);
     }
 
     #[test]

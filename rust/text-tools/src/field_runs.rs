@@ -223,6 +223,12 @@ impl FieldTextRuns {
         Position { run, character }
     }
 
+    /// Начальное смещение UTF-16 и длины отдельных частей выбранного прогона.
+    pub fn run_units(&self, run: usize) -> Option<(usize, &[u8])> {
+        let start = self.starts.get(run)?;
+        Some((start.offset, &self.units[start.character..self.end(run)]))
+    }
+
     pub fn offsets(&self, run: usize) -> Vec<usize> {
         let Some(start) = self.starts.get(run) else { return Vec::new() };
         let sizes = &self.units[start.character..self.end(run)];

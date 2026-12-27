@@ -88,8 +88,9 @@ final class LoomRowPins: LoomViewPlugin {
         guard let page = view?.rustPage else { return }
         LoomLayerTransaction.still {
             for entry in state.elements {
-                guard let layer = page.pinnedLayer(of: entry.element), let own = entry.element.renderObject as? CALayer else { continue }
+                guard let layer = page.pinnedLayer(of: entry.element) else { continue }
                 layer.transform = CATransform3DMakeTranslation(0, shift(for: entry.element) ?? 0, 0)
+                guard let own = entry.element.renderObject as? CALayer else { continue }
                 let moves = (own.animationKeys() ?? []).filter { $0.hasPrefix("loom.rowPin.") }
                 for key in layer.animationKeys() ?? [] where !moves.contains(key) { layer.removeAnimation(forKey: key) }
                 for key in moves { own.animation(forKey: key).map { layer.add($0, forKey: key) } }
@@ -140,6 +141,7 @@ extension LoomView {
         rowPinSource = source
         rowPinObserver = source?.addScrollObserver { [weak self] _ in self?.rowPins?.scrolled() }
         source?.rowPinFollowers.append(LoomRowPinFollower(view: self))
+        source?.wakeSwiftLayout()
         rowPins?.sourceChanged()
     }
 

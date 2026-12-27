@@ -94,7 +94,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
     package.targets.first { $0.name == "WindowsClipboardTests" }?.dependencies += ["HostInput", .product(name: "LoomAudioPayload", package: "Loom"), .product(name: "LoomCore", package: "Loom")]
     #endif
     package.targets += [
-        .target(name: "HostInput", dependencies: [cHost]),
+        .target(name: "HostInput", dependencies: [cHost, .product(name: "LoomCore", package: "Loom")]),
         .testTarget(name: "HostInputTests", dependencies: ["HostInput"], linkerSettings: secondTestLink),
     ]
     package.targets.filter { $0.name.hasPrefix("WindowsClipboard") }.forEach { $0.dependencies.append("HostInput") }

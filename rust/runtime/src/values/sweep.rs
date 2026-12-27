@@ -560,7 +560,7 @@ mod tests {
             packer.emit_text(label.as_bytes());
             packer.end_row();
         }
-        let data = packer.finish();
+        let data = packer.finish(Box::new([]));
         let mut chunks = Vec::new();
         let mut first = 0usize;
         while first < rows {

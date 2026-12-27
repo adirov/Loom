@@ -118,6 +118,9 @@ pub fn bytes(work: impl FnOnce() -> Option<Vec<u8>>) -> LoomBridgeAnswer {
 }
 
 pub fn find<T: Any + Send + Sync>(id: u64) -> Option<Arc<T>> {
+    if page::host::is_fast_id(id) {
+        return page::host::find_fast_request(id)?.downcast().ok();
+    }
     let kept = KEPT.read().unwrap_or_else(PoisonError::into_inner);
     kept.get(&id).cloned()?.downcast().ok()
 }

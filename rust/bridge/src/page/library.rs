@@ -144,9 +144,11 @@ impl Library {
                     .try_for_each(|&arg| request.value(call.values(), arg, 0))
             })
             .ok_or(Error::Limit("host request"))?;
-        match asker.ask(kind, request.0) {
-            Some(answer) => packet(&answer, |input| Some(call.answer(input)))
-                .ok_or(Error::InvalidReference)?,
+        match asker.ask_with(kind, &mut request.0, |answer| {
+            Some(packet(answer, |input| Some(call.answer(input))))
+        }) {
+            Some(Some(res)) => res,
+            Some(None) => Err(Error::InvalidReference),
             None => Ok(()),
         }
     }

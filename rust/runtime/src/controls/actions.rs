@@ -1,6 +1,6 @@
 use super::{
     Point,
-    batch::{Change, Pinch, Target},
+    batch::{Change, Controls, Pinch, Target},
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
     step_slider::StepSlider,
     wheel::Phase,
@@ -556,20 +556,45 @@ impl Actions {
         &mut self,
         session: &mut Session<'_>,
         targets: &[Target],
+        controls: &mut Controls,
         change: Change,
         tap: Tap,
     ) -> Result<bool> {
         const ON_ACCESSIBILITY_PRESS: u16 = 223;
-        if let Change::Activate { instance, .. } = change
-            && session.trust() == Trust::App
-            && action(properties(session, instance)?, ON_ACCESSIBILITY_PRESS).is_some()
-        {
-            session.step(&[Event::Activate {
+        const ON_ACCESSIBILITY_ADJUST: u16 = 255;
+        let change = match change {
+            Change::Activate { instance, .. }
+                if session.trust() == Trust::App
+                    && action(properties(session, instance)?, ON_ACCESSIBILITY_PRESS).is_some() =>
+            {
+                session.step(&[Event::Activate {
+                    instance,
+                    property: ON_ACCESSIBILITY_PRESS,
+                }])?;
+                return Ok(true);
+            }
+            Change::Adjust {
                 instance,
-                property: ON_ACCESSIBILITY_PRESS,
-            }])?;
-            return Ok(true);
-        }
+                direction,
+            } => {
+                if action(properties(session, instance)?, ON_ACCESSIBILITY_ADJUST).is_some() {
+                    session.step(&[Event::ActivateWith {
+                        instance,
+                        property: ON_ACCESSIBILITY_ADJUST,
+                        arguments: &[Input::Bool(direction > 0)],
+                    }])?;
+                    return Ok(true);
+                }
+                let target = targets
+                    .get(instance as usize)
+                    .ok_or(Error::InvalidReference)?;
+                let Some(change) = controls.adjust(instance, target.identity, direction) else {
+                    return Ok(false);
+                };
+                change
+            }
+            change => change,
+        };
         self.dispatch(session, targets, &[change], |_, _, _| tap)
     }
 

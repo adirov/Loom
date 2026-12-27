@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import PlatformServices
 
 public final class HostInput: PlatformInput {
@@ -28,7 +29,7 @@ public final class HostInput: PlatformInput {
     public var keyboardSelectionDidChange: Notification.Name { selectionDidChange ?? base.keyboardSelectionDidChange }
     public var currentEvent: PlatformInputEvent? { base.currentEvent }
     public var mouseLocation: CGPoint { base.mouseLocation }
-    public var pressedMouseButtons: Int { base.pressedMouseButtons }
+    public var pressedMouseButtons: Int { base.pressedMouseButtons | LoomHostPointerButtons.pressed }
     public var hasMonitoringPermission: Bool { shortcuts != nil || base.hasMonitoringPermission }
 
     public func requestMonitoringPermission() { base.requestMonitoringPermission() }

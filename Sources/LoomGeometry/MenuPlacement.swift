@@ -83,6 +83,7 @@ public enum LoomMenuPlacement {
 
     package static func constrained(_ rect: CGRect, to visible: CGRect, topPanel: Bool) -> CGRect {
         var rect = rect
+        if rect.width > visible.width { rect.size.width = visible.width }
         if rect.maxX > visible.maxX { rect.origin.x = visible.maxX - rect.width }
         if rect.minX < visible.minX { rect.origin.x = visible.minX }
         if !topPanel, rect.minY < visible.minY { rect.origin.y = visible.minY }

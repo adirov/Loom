@@ -403,6 +403,14 @@ impl Motion {
         keys.repeats().then_some(keys)
     }
 
+    pub(super) fn has_running_tracks(&self) -> bool {
+        self.runs() || self.settling.is_some()
+    }
+
+    pub(super) fn playing(&self) -> Option<&Playing> {
+        self.playing.as_ref()
+    }
+
     pub(super) fn only_repeats(&self) -> bool {
         self.repeating().is_some() && !self.runs() && self.settling.is_none()
     }
@@ -477,6 +485,32 @@ impl Motion {
 
     fn aim(&mut self, model: &Shown, traits: &Traits<'_>, by: &Paces, now: f64, tail: f64) -> Shown {
         let Paces { slide, dress: move_by, tint: color_by, keeps } = *by;
+        if slide.is_none() && move_by.is_none() && color_by.is_none() && !self.runs() {
+            let Frame { x, y, width, height } = model.frame;
+            self.size.target = Lengths([width, height]);
+            self.center.target = [x + width / 2.0, y + height / 2.0];
+            self.opacity.target = model.opacity;
+            self.turn.target = model.turn;
+            self.radii.target = model.corners();
+            self.fill.target = model.fill;
+            self.border.target = model.border;
+            self.edge.target = model.edge;
+            self.blur.target = traits.blur;
+            self.trim.target = traits.trim;
+            if self.shadow.plan != model.shadow {
+                self.shadow = MovingShadow::new(model.shadow);
+            }
+            let mut shown = *model;
+            shown.opacity = model.opacity.clamp(0.0, 1.0);
+            shown.border = model.border.max(0.0);
+            shown.shadow = model.shadow.map(|mut s| {
+                s.radius = s.radius.max(0.0);
+                s.opacity = f64::from((s.opacity as f32).clamp(0.0, 1.0));
+                s
+            });
+            shown.trim = None;
+            return shown;
+        }
         let mut shown = *model;
         let Frame { x, y, width, height } = model.frame;
         let size = self.size.aim_after(Lengths([width, height]), slide, keeps, now, tail).0;
@@ -766,6 +800,17 @@ fn keyframe_turn(turn: &mut Turn, sample: impl Fn(Channel) -> Option<f64>, flips
     }
 }
 
+pub(super) fn play_sample(
+    playing: &Playing,
+    traits: &Traits<'_>,
+    shown: &mut Shown,
+    theme: &Theme,
+    blur_limit: f64,
+    progress: f64,
+) -> bool {
+    play(playing, traits, shown, theme, blur_limit, progress)
+}
+
 fn play(playing: &Playing, traits: &Traits<'_>, shown: &mut Shown, theme: &Theme, blur_limit: f64, progress: f64) -> bool {
     let has_shadow = shown.shadow.is_some();
     let is_sampled = playing.source.is_sampled;
@@ -927,7 +972,7 @@ impl PageLayout {
         self.traits_with(e, kind, self.effects.get(&e).map(Arc::as_ref))
     }
 
-    fn traits_with<'a>(&self, e: u32, kind: Kind, effects: Option<&'a Effects>) -> Traits<'a> {
+    pub(crate) fn traits_with<'a>(&self, e: u32, kind: Kind, effects: Option<&'a Effects>) -> Traits<'a> {
         let node = self.layout.tree.n(e);
         let paint = &self.paints[e as usize];
         let is_path = effects.is_some_and(|effects| effects.path.is_some());
@@ -974,35 +1019,34 @@ impl PageLayout {
         let lands = self.movers.is_still || stage.is_tracking;
         let known = self.movers.motions.contains_key(&e);
         let left = if known { None } else { self.movers.updates.left.get(&e).copied() };
-        if let Some(old) = left {
-            let empty = Effects::default();
-            let effects = self.effects.get(&e).map_or(&empty, Arc::as_ref);
-            let traits = self.traits_with(e, kind, Some(effects));
-            let mut motion = Motion::new(&self.model(e, kind, &self.paints[e as usize], effects, old), &traits);
-            motion.lent = true;
-            self.movers.add(e, motion);
-        }
         let is_new = !known && left.is_none();
-        let defaults = Motions::default();
-        let is_hollow = !is_new && lag == 0.0 && self.movers.lending && {
-            let empty = Effects::default();
-            let effects = self.effects.get(&e).map_or(&empty, Arc::as_ref);
-            self.is_hollow(e, kind, &self.paints[e as usize], effects)
-        };
-        let is_in_list = !is_new && lag == 0.0 && self.movers.updates.scrolled.moved && self.is_in_list(e);
-        let is_carried = !is_new && lag == 0.0 && self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
         let limits = self.limits;
         let blur_limit = limits.blur;
-        let timeline = self.effects.get(&e)
-            .and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref())
+        let empty = Effects::default();
+        let fx_opt = self.effects.get(&e).map(Arc::as_ref);
+        let effects = fx_opt.unwrap_or(&empty);
+        let left_motion = left.map(|old| {
+            let traits = self.traits_with(e, kind, fx_opt);
+            let mut motion = Motion::new(&self.model(e, kind, &self.paints[e as usize], effects, old), &traits);
+            motion.lent = true;
+            motion
+        });
+        let is_hollow = !is_new && lag == 0.0 && self.movers.lending
+            && self.is_hollow(e, kind, &self.paints[e as usize], effects);
+        let is_in_list = !is_new && lag == 0.0 && self.movers.updates.scrolled.moved && self.is_in_list(e);
+        let is_carried = !is_new && lag == 0.0 && self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
+        let timeline = effects.motions.as_ref()
+            .and_then(|m| m.keyframes.as_ref())
             .filter(|keys| keys.follows_timeline())
             .and_then(|_| self.timeline(e));
-        let empty = Effects::default();
-        let effects = self.effects.get(&e).map_or(&empty, Arc::as_ref);
+        let defaults = Motions::default();
         let owns = effects.motions.is_some();
         let motions = effects.motions.as_ref().unwrap_or(&defaults);
-        let traits = self.traits_with(e, kind, Some(effects));
+        let traits = self.traits_with(e, kind, fx_opt);
         let (theme, movers) = (&self.theme, &mut self.movers);
+        if let Some(motion) = left_motion {
+            movers.add(e, motion);
+        }
         let update = movers.updates.now;
         let paint = movers.paint;
         if is_new {

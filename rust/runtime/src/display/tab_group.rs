@@ -459,6 +459,7 @@ impl Tabs {
             .is_some_and(|tabs| tabs.container == e && tabs.lens.is_none() && tabs.group != e)
     }
 
+    #[inline(always)]
     pub(super) fn picked(&self) -> Option<u32> {
         let tabs = self.group.as_ref()?;
         let index = tabs
@@ -468,6 +469,7 @@ impl Tabs {
         Some(tabs.items[index])
     }
 
+    #[inline(always)]
     pub(super) fn shows(&self, e: u32) -> bool {
         self.group
             .as_ref()

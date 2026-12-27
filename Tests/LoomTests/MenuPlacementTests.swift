@@ -97,6 +97,26 @@ final class MenuPlacementTests: XCTestCase {
         XCTAssertEqual(LoomMenuPlacement.constrained(frame, to: visible, topPanel: true).origin, CGPoint(x: 100, y: 20))
     }
 
+    func testConstrainedShrinksMenusWiderThanTheVisibleFrame() {
+        let wide = CGRect(origin: CGPoint(x: 100, y: 200), size: CGSize(width: 900, height: size.height))
+        let clipped = LoomMenuPlacement.constrained(wide, to: visible, topPanel: false)
+        XCTAssertEqual(clipped.size.width, visible.width)
+        XCTAssertEqual(clipped.maxX, visible.maxX)
+    }
+
+    func testSubmenuPlacementStaysInsideANarrowVisibleFrame() {
+        let narrow = CGRect(x: 100, y: 50, width: 300, height: 600)
+        let parent = CGRect(x: 250, y: 250, width: 120, height: 260)
+        let item = CGRect(x: 270, y: 400, width: 80, height: 30)
+        let itemSize = CGSize(width: 80, height: 30)
+        let proposed = LoomMenuPlacement.submenuFrame(item: item, itemSize: itemSize, size: size, rtl: false)
+        let adjusted = LoomMenuPlacement.adjusted(proposed, visible: narrow, fullScreen: false, parent: parent, rtl: false)
+        let reach = narrow.insetBy(dx: -LoomMenuPlacement.inset, dy: -LoomMenuPlacement.inset)
+        let frame = LoomMenuPlacement.constrained(adjusted, to: reach, topPanel: false)
+        XCTAssertLessThanOrEqual(frame.maxX, reach.maxX + 0.5)
+        XCTAssertGreaterThanOrEqual(frame.minX, reach.minX - 0.5)
+    }
+
     func testAMenuTurnsBackAtTheEdgeOfItsWindow() {
         XCTAssertEqual(LoomMenuPlacement.fit(40, length: 120, limit: 400), 40)
         XCTAssertEqual(LoomMenuPlacement.fit(350, length: 120, limit: 400), 230)

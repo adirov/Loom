@@ -231,12 +231,12 @@ fn is_wayland(_: &Window) -> bool {
     false
 }
 
-pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
+pub fn floating(id: u32, cx: &mut App) -> Option<(WindowBounds, WindowKind)> {
     let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats || wm::is_bare(id) { starts.remove(&id) } else { None })?;
     let place = start.place.unwrap_or_default();
     let frame = LoomWindowPlace { width: place.width.max(1.), height: place.height.max(1.), ..place }.frame()?;
     if wm::is_bare(id) {
-        return Some((frame, WindowKind::Normal));
+        return Some((place.at(frame), WindowKind::Normal));
     }
     let work = work_area(panes::front_id());
     if let Some(work) = work {
@@ -244,10 +244,11 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
     }
     let frame = scaled(frame, asked_scale(id), work);
     let parent = panes::front(cx, |window| (window.window_handle(), corner(window), window.content_scale(), is_wayland(window)));
-    Some(match parent {
-        Some((parent, origin, scale, true)) => (frame, anchored(frame, parent, origin, scale)),
-        _ => (frame, WindowKind::PopUp),
-    })
+    let kind = match parent {
+        Some((parent, origin, scale, true)) => anchored(frame, parent, origin, scale),
+        _ => WindowKind::PopUp,
+    };
+    Some((WindowBounds::Windowed(frame), kind))
 }
 
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
@@ -682,7 +683,7 @@ mod tests {
             loom_host_place_window(91, LoomWindowPlace { state: 0, x: -5., y: 20., width: 60., height: 24. });
             assert!(floating(91, cx).is_none());
             loom_host_float_window(91);
-            assert_eq!(floating(91, cx), Some((bounds(-5., 20., 60., 24.), WindowKind::PopUp)));
+            assert_eq!(floating(91, cx), Some((WindowBounds::Windowed(bounds(-5., 20., 60., 24.)), WindowKind::PopUp)));
             assert!(floating(91, cx).is_none());
         });
     }
@@ -693,7 +694,7 @@ mod tests {
             for (id, width) in [(92, 0.), (93, f32::NAN)] {
                 loom_host_place_window(id, LoomWindowPlace { state: 0, x: 30., y: 20., width, height: 0. });
                 loom_host_float_window(id);
-                assert_eq!(floating(id, cx), Some((bounds(30., 20., 1., 1.), WindowKind::PopUp)));
+                assert_eq!(floating(id, cx), Some((WindowBounds::Windowed(bounds(30., 20., 1., 1.)), WindowKind::PopUp)));
             }
         });
     }
@@ -703,8 +704,21 @@ mod tests {
         TestAppContext::single().update(|cx| {
             loom_host_place_window(94, LoomWindowPlace { state: 0, x: 40., y: 20., width: 160., height: 90. });
             loom_host_bare_window(94);
-            assert_eq!(floating(94, cx), Some((bounds(40., 20., 160., 90.), WindowKind::Normal)));
+            assert_eq!(floating(94, cx), Some((WindowBounds::Windowed(bounds(40., 20., 160., 90.)), WindowKind::Normal)));
             assert!(floating(94, cx).is_none());
+        });
+    }
+
+    #[test]
+    fn a_bare_window_asked_to_be_full_opens_full() {
+        TestAppContext::single().update(|cx| {
+            let screen = LoomWindowPlace { state: 0, x: 0., y: 0., width: 1280., height: 720. };
+            loom_host_bare_window(95);
+            loom_host_place_window(95, LoomWindowPlace { state: 2, ..Default::default() });
+            loom_host_reframe_window(95, screen);
+            let (bounds, kind) = floating(95, cx).unwrap();
+            let opens = window::floating_options(95, bounds, kind).window_bounds;
+            assert_eq!(opens.map(LoomWindowPlace::of), Some(LoomWindowPlace { state: 2, ..screen }));
         });
     }
 

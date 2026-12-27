@@ -205,6 +205,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if hostsSeveralScenes { syncExtras(view, Array(found.dropFirst())) }
     }
 
+    public func didPlace(_ element: Element) {
+        guard let scene = ([self] + extras).first(where: { $0.container === element }) else { return }
+        scene.attachLayer(element)
+        scene.updateBackdrop()
+    }
+
     func syncExtras(_ view: LoomView, _ found: [Element]) {
         var spare = extras
         var next: [LoomScenePlugin] = []

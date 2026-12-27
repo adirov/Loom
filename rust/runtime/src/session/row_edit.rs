@@ -16,6 +16,10 @@ impl Edit {
         self.start == self.old_end && self.start == self.new_end
     }
 
+    pub fn is_local(self, before: usize, now: usize) -> bool {
+        (self.old_end - self.start) * 2 <= before && (self.new_end - self.start) * 2 <= now
+    }
+
     pub fn place(self, row: usize) -> Option<usize> {
         if row < self.start {
             Some(row)

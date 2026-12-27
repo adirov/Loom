@@ -45,7 +45,7 @@ struct LoomRowPinMotion {
 
     func apply(to element: Element, in view: LoomView, shift: CGFloat, hop: CGFloat?, key: @autoclosure () -> String, glide: LoomGlidePath?,
                frames: (LoomGlidePath) -> (times: [TimeInterval], values: [CGFloat])) {
-        guard let own = element.renderObject as? LoomPluginLayer else { return }
+        guard let own = element.renderObject as? CALayer ?? view.rustPage?.pinnedLayer(of: element) else { return }
         let track = glide.map(frames)
         for layer in [own] + view.hostedLayers(in: element) {
             if let hop {

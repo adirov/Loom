@@ -395,6 +395,7 @@ pub(super) enum Tracking {
     Slider(Slide),
     Titles(Box<super::segments::Segments>),
     Steps,
+    Bar(Option<f64>, Point),
 }
 
 impl Tracking {

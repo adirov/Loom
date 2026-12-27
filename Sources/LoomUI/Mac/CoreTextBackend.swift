@@ -172,16 +172,6 @@ extension LoomCoreTextBackend.Label {
     public func draw(in rect: CGRect) { storage.draw(in: rect) }
 }
 
-extension LoomCoreTextBackend.LabelLayout {
-    public func drawFirstLine(in context: CGContext, at origin: CGPoint, filter: LoomHostTextContentFilter? = nil) {
-        guard let (line, frame) = firstLine else { return }
-        TextBox.configureGlyphDrawing(in: context, smooth: context.smoothsFontsAtItsScale)
-        context.textPosition = CGPoint(x: origin.x + penOffset(line, width: size.width), y: origin.y + frame.minY)
-        if let filter { filter.draw(line, in: context) }
-        else { CTLineDraw(line, context) }
-    }
-}
-
 extension LoomCoreTextBackend {
 
     public static func line(_ text: String, font: LoomFont? = nil, ink: CGColor? = nil, kern: CGFloat? = nil, fromContext: Bool = false) -> CTLine {

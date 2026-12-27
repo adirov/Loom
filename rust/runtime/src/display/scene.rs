@@ -219,6 +219,8 @@ pub struct Scene {
     turn: u64,
     #[cfg(test)]
     pub(crate) skip_keep: bool,
+    #[cfg(test)]
+    pub(crate) skip_fast_replica: bool,
 }
 
 impl Scene {
@@ -575,7 +577,7 @@ impl Pen<'_> {
                 {
                     self.into.breaks += 1;
                 } else {
-                    self.into.commands.truncate(at as usize);
+                    self.into.cut_commands(at);
                 }
             }
         }
@@ -743,6 +745,7 @@ impl PageLayout {
         let allow_keep = true;
         into.turn_over(allow_keep && same && !was_overflow);
         into.native_loops = self.native_loops;
+        self.follow_page();
         self.refresh_defaults();
         self.movers.time = stage.map(|stage| stage.time);
         self.movers.media_offset = stage.map_or(0.0, |stage| stage.media_offset);
@@ -803,7 +806,7 @@ impl PageLayout {
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let transforms = !self.poses.is_empty() || !self.watched.is_empty()
-                || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty();
+                || self.effects.has_scroll_paths() || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty();
             let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms };
             let root = self.root();
             Traversal::Layout(self).compose(root, &scope, grid, into);
@@ -840,8 +843,16 @@ impl PageLayout {
     }
 
     pub(crate) fn posed(&self, e: u32, frame: Frame) -> Option<Affine> {
+        self.on_path(e, frame, self.turn_of(e, frame))
+    }
+
+    fn turn_of(&self, e: u32, frame: Frame) -> Option<Affine> {
         let turn = self.turn(e);
         (turn != Turn::STILL).then(|| self.turned(e, turn, frame))
+    }
+
+    fn on_path(&self, e: u32, frame: Frame, pose: Option<Affine>) -> Option<Affine> {
+        self.path_shift(e).map_or(pose, |path| path.around(pose, frame))
     }
 
     pub(super) fn turn(&self, e: u32) -> Turn {
@@ -857,10 +868,12 @@ impl PageLayout {
         Turn { scale: [all * across, all * down], angle: pose.rotation, offset }
     }
 
+    #[inline(always)]
     fn shows_back(&self, e: u32, effects: &Effects) -> bool {
-        match self.movers.keyed_matrix(e).filter(|_| effects.hides_turned_back) {
-            Some(keyed) => keyed.faces_away(),
-            None => effects.one_sided,
+        if effects.hides_turned_back && let Some(keyed) = self.movers.keyed_matrix(e) {
+            keyed.faces_away()
+        } else {
+            effects.one_sided
         }
     }
 
@@ -991,7 +1004,7 @@ impl PageLayout {
             return true;
         }
         let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
-        if paint.opacity <= UNSEEN && !keys.is_some_and(|k| k.animates_opacity()) {
+        if paint.opacity <= UNSEEN && !keys.is_some_and(|k| k.animates_opacity()) && effects.is_none_or(|fx| fx.scroll_path.is_none()) {
             return true;
         }
         let leaf = self.layout.tree.n(e).kids.count == 0;
@@ -1448,6 +1461,7 @@ impl Traversal<'_> {
             page.tilts.aim(name, frame, scope.transform());
         }
         let paint = &self.paints[e as usize];
+        let has_effects = !self.effects.is_empty() && self.effects.get(&e).is_some();
         if matches!(self, Self::Layout(_))
             && !scope.is_shifted()
             && (scope.cube.is_none() || kind.transparent())
@@ -1455,14 +1469,15 @@ impl Traversal<'_> {
             && (kind.transparent() || matches!(kind, Kind::HStack | Kind::VStack | Kind::ZStack | Kind::Spacer)
                 || leaf && matches!(kind, Kind::Text | Kind::Image))
             && !paint.clips && !paint.insets && paint.opacity == 1. && paint.border == 0.
-            && paint.background.is_none() && self.effects.get(&e).is_none()
+            && paint.background.is_none() && !has_effects
             && (leaf || !self.effects.has_cuts())
             && !self.movers.covers(e)
             && !self.tabs.shows(e) && self.tabs.element() != Some(e)
-            && (!scope.transforms || !self.poses.contains_key(&e)
-                && !self.watched.contains_key(&e)
+            && (!scope.transforms
+                || (self.poses.is_empty() || !self.poses.contains_key(&e))
+                && (self.watched.is_empty() || !self.watched.contains_key(&e))
                 && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
-                && self.row_flight(e).is_none())
+                && (self.row_flights.is_empty() || self.row_flight(e).is_none()))
         {
             let ink = paint.foreground.or(scope.ink);
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
@@ -1485,7 +1500,7 @@ impl Traversal<'_> {
             }
             return;
         }
-        self.compose_effects(e, scope, grid, into);
+        self.compose_layer_hint(e, scope, false, has_effects, grid, into);
     }
 
     fn await_media(&self, e: u32, kind: Kind, frame: Frame, clip: Frame, into: &mut Scene) {
@@ -1652,25 +1667,31 @@ impl Traversal<'_> {
         }
     }
 
-    fn compose_effects(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
-        self.compose_layer(e, scope, false, grid, into);
+    fn compose_layer(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, grid: Grid, into: &mut Scene) {
+        let has_effects = !self.effects.is_empty() && self.effects.get(&e).is_some();
+        self.compose_layer_hint(e, scope, is_alone, has_effects, grid, into);
     }
 
-    fn compose_layer(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, grid: Grid, into: &mut Scene) {
+    fn compose_layer_hint(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, has_effects: bool, grid: Grid, into: &mut Scene) {
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
         let mut clip = scope.clip;
         let transparent = kind.transparent();
         let mut paint = self.paints[e as usize];
         let mut owned_effects: Option<Arc<Effects>> = None;
-        let layer = self.layer(e, own);
-        let mut shown = if transparent { None } else { self.moved(e, kind, layer, scope, &mut into.wake) };
+        let layer = if paint.insets { self.layer(e, own) } else { own };
+        let mut shown = if transparent || matches!(self, Self::Layout(_)) && !has_effects && !self.movers.covers(e) {
+            None
+        } else {
+            self.moved(e, kind, layer, scope, &mut into.wake)
+        };
         if let Some(shown) = shown.as_mut().filter(|_| is_alone) {
             (shown.frame, shown.opacity, shown.turn) = (layer, 1., Turn::STILL);
         }
         if let Some(shown) = &shown {
             (paint.opacity, paint.border) = (shown.opacity, shown.border);
-            if let Some(base) = self.effects.get(&e)
+            if has_effects
+                && let Some(base) = self.effects.get(&e)
                 && (shown.blur.is_some() || shown.shadow.is_some() || base.shadow.is_some()
                     || shown.trim.is_some() || shown.phase.is_some())
             {
@@ -1684,9 +1705,13 @@ impl Traversal<'_> {
         }
         if is_alone {
             paint.opacity = 1.;
-            if let Some(base) = self.effects.get(&e) {
+            if has_effects && let Some(base) = self.effects.get(&e) {
                 Arc::make_mut(owned_effects.get_or_insert_with(|| Arc::clone(base))).stand_alone();
             }
+        }
+        let path = if transparent || is_alone { None } else { self.path_shift(e) };
+        if let Some(opacity) = path.and_then(|path| path.opacity) {
+            paint.opacity = opacity;
         }
         let mut side = None;
         if let Some(container) = scope.cube
@@ -1739,7 +1764,9 @@ impl Traversal<'_> {
                 height: (content.height + dh).max(0.),
             };
         }
-        if let Self::Layout(page) = self
+        if has_effects
+            && self.effects.has_cubes()
+            && let Self::Layout(page) = self
             && let Some(stage) = scope.stage
             && let Some(cube) = page.effects.get(&e).and_then(|fx| fx.cube.as_deref())
             && page.cubes.follow(e, cube, stage.time)
@@ -1747,7 +1774,7 @@ impl Traversal<'_> {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
         let mut leaning = None;
-        let tilt = if !transparent {
+        let tilt = if has_effects && !transparent {
             owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
                 .and_then(|fx| fx.tilt.clone())
         } else {
@@ -1765,7 +1792,7 @@ impl Traversal<'_> {
                 let needs_update = owned_effects.as_deref()
                     .or_else(|| self.effects.get(&e).map(Arc::as_ref))
                     .and_then(|fx| fx.shader.as_ref())
-                    .is_some_and(|shader| shader.argument(slot) != value);
+                    .is_some_and(|shader| shader.needs_argument(slot, value));
                 if needs_update {
                     let target = owned_effects.get_or_insert_with(|| Arc::clone(self.effects.get(&e).unwrap()));
                     if let Some(shader) = &mut Arc::make_mut(target).shader {
@@ -1775,7 +1802,11 @@ impl Traversal<'_> {
             }
             leaning = look.matrix;
         }
-        let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
+        let effects = if has_effects {
+            owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
+        } else {
+            None
+        };
         let impure = matches!(
             kind,
             Kind::Scroll | Kind::HScroll | Kind::Scene3D | Kind::Spinner | Kind::PieChart
@@ -1869,7 +1900,7 @@ impl Traversal<'_> {
         let pose = match shown {
             Some(_) => turn.map(|turn| self.turned(e, turn, frame)),
             None if transparent || !transforms => None,
-            None => self.posed(e, frame),
+            None => self.turn_of(e, frame),
         };
         if let Some((world, _)) = scope.physics
             && let Some(art) = effects.and_then(|fx| fx.game_art.as_ref())
@@ -1907,7 +1938,7 @@ impl Traversal<'_> {
         };
         let face = side.flatten();
         let pose = if face.is_some() { None } else { pose };
-        let pose = if is_alone || face.is_some() { pose } else { self.tab_pose(e, frame, pose) };
+        let pose = if is_alone || face.is_some() || self.tabs.element().is_none() { pose } else { self.tab_pose(e, frame, pose) };
         let pose = match entrance {
             Some(p) if p.scale != 1. || p.offset.x != 0. || p.offset.y != 0. => {
                 let scale = self.turned(e, Turn { scale: [p.scale; 2], ..Turn::STILL }, frame);
@@ -1917,11 +1948,13 @@ impl Traversal<'_> {
             _ => pose,
         };
         let pose = row_flight.map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
-        let pose = if is_alone { pose } else { self.tab_press(e, frame, pose) };
+        let pose = if is_alone || self.tabs.element().is_none() { pose } else { self.tab_press(e, frame, pose) };
+        let pose = path.map_or(pose, |path| path.moved(pose));
+        let scaled = path.and_then(|path| path.scaled(frame));
         let mirrored = self.layout.tree.n(e).has(bit::RTL);
         let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
         let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
-        let keyed_matrix = if is_alone { None } else { self.movers.keyed_matrix(e).copied() };
+        let keyed_matrix = if is_alone || shown.is_none() { None } else { self.movers.keyed_matrix(e).copied() };
         let own_matrix = match &face {
             Some(face) => face.matrix.as_ref(),
             None => keyed_matrix.as_ref().or(effects.and_then(|fx| fx.matrix.as_deref())),
@@ -1930,6 +1963,8 @@ impl Traversal<'_> {
             let flat = flat_around(matrix, anchor);
             Some(pose.map_or(flat, |pose| flat.then(pose)))
         });
+        let has_depth = own_matrix.is_some() || leaning.iter().any(|m| !is_flat_matrix(m));
+        let pose = super::scroll_path::joined(scaled.filter(|_| !has_depth), pose);
         if let Some(pose) = pose {
             match pose.inverse() {
                 Some(back) => clip = back.bounds(clip),
@@ -1940,7 +1975,9 @@ impl Traversal<'_> {
             pen.open(Effect::Transform(pose));
         }
         let is_moved = pose.is_some() || scope.is_shifted() || !transparent && self.is_fractional(e);
-        let mut own_shift = is_moved.then(|| self.shift_within(e, kind, own, frame, pose, scope.shift, grid.backing.max(1.)));
+        let named_match = !transparent && self.matching.named(e);
+        let needs_shift = !leaf || own_matrix.is_some() || leaning.is_some() || named_match;
+        let mut own_shift = (is_moved && needs_shift).then(|| self.shift_within(e, kind, own, frame, pose, scope.shift, grid.backing.max(1.)));
         let own_anchor = if face.is_some() { [frame.x + frame.width / 2., frame.y + frame.height / 2.] } else { anchor };
         let own_matrix = own_matrix.map(|matrix| (matrix, own_anchor));
         for (matrix, anchor) in own_matrix.into_iter().chain(leaning.iter().filter(|m| !is_flat_matrix(m)).map(|m| (m, anchor))) {
@@ -1953,6 +1990,12 @@ impl Traversal<'_> {
             own_shift = Some(Shift { t: whole, is_uneven: is_uneven && is_even_affine(whole) });
             clip = all_source();
         }
+        if let Some(scaled) = scaled.filter(|_| has_depth) {
+            pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y]));
+            pen.open(Effect::Transform(scaled));
+            let Shift { t: outer, is_uneven } = own_shift.unwrap_or(*scope.shift.unwrap_or(&Shift::NONE));
+            own_shift = Some(Shift { t: scaled.then(outer), is_uneven });
+        }
         let shift = own_shift.as_ref().or(scope.shift);
         let arriving = arrival.and_then(|_| {
             let rest = self.shell(e, kind, &paint, effects, None, layer);
@@ -1960,10 +2003,16 @@ impl Traversal<'_> {
         });
         let radii = arriving.or_else(|| shown.map(Shown::corners));
         let shell = self.shell(e, kind, &paint, effects, radii, frame);
-        if let Self::Layout(page) = self && !transparent && page.matching.named(e) {
+        let effects = if named_match && let Self::Layout(page) = self {
             page.matching.note(e, shift.unwrap_or(&Shift::NONE).t.bounds(frame), shell.radii);
-        }
-        let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
+            if has_effects {
+                owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
+            } else {
+                None
+            }
+        } else {
+            effects
+        };
         if let Some(window) = shown.and_then(|shown| shown.window) {
             if window.is_inverted {
                 let operand = pen.into.masks.len() as u32;
@@ -2140,7 +2189,11 @@ impl Traversal<'_> {
             self.move_panels(e, scope, pen.into.depth + 1, &mut pen.into.wake);
         }
         if kind != Kind::Scene3D && !leaf && !empty(next) {
-            let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
+            let effects = if has_effects {
+                owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
+            } else {
+                None
+            };
             let copies = effects.and_then(|e| e.replicas).filter(|r| r.count > 1);
             let delayed = copies.filter(|r| r.delay != 0. && scope.stage.is_some());
             if let Some(copies) = copies.filter(|_| delayed.is_none()) {
@@ -2222,7 +2275,46 @@ impl Traversal<'_> {
                     Self::Displayed(_) => None,
                 };
                 let span = (f64::from(copies.count - 1) * copies.delay).max(0.);
-                for copy in 0..copies.count {
+                let start_copy = if copies.opacity(0) > 0. {
+                    let paths_before = pen.into.paths.len();
+                    let transform = Affine::moved(-cx, -cy).then(place).then(Affine::moved(cx, cy));
+                    let level = pen.level();
+                    pen.open(Effect::Replica { transform, opacity: copies.opacity(0) });
+                    if let (Self::Layout(page), Some((outer_lag, outer_tail))) = (&mut *self, outer_timing) {
+                        page.movers.lag = outer_lag;
+                        page.movers.tail = outer_tail + span;
+                    }
+                    let ties = scope.stage.is_some() && self.effects.has_ties() && has_physics;
+                    let ties = ties.then(|| self.open_ties(e, &mut pen));
+                    self.show_children(e, child_scope, grid, pen.into);
+                    if let Some(ties) = ties {
+                        self.close_ties(e, content, ties, pen.into);
+                    }
+                    if let (Self::Layout(page), Some((outer_lag, outer_tail))) = (&mut *self, outer_timing) {
+                        (page.movers.lag, page.movers.tail) = (outer_lag, outer_tail);
+                    }
+                    pen.close(level);
+                    place = place.then(step);
+                    let allow_fast = {
+                        #[cfg(test)]
+                        { !pen.into.skip_fast_replica }
+                        #[cfg(not(test))]
+                        { true }
+                    };
+                    if allow_fast
+                        && copies.count > 1
+                        && !has_physics
+                        && outer_timing == Some((0.0, 0.0))
+                        && self.repeat_delayed_path(e, copies, [cx, cy], place, step, paths_before, child_scope, grid, &mut pen)
+                    {
+                        copies.count
+                    } else {
+                        1
+                    }
+                } else {
+                    copies.count
+                };
+                for copy in start_copy..copies.count {
                     let opacity = copies.opacity(copy);
                     if opacity <= 0. {
                         break;
@@ -2269,7 +2361,11 @@ impl Traversal<'_> {
         }
         pen.close(body);
         if seen && !bare {
-            let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
+            let effects = if has_effects {
+                owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
+            } else {
+                None
+            };
             self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
         }
         if let Some((group, MaskKind::Content)) = stencil {
@@ -2301,7 +2397,7 @@ impl Traversal<'_> {
         }
         if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {
-            pen.into.commands.truncate(first);
+            pen.into.cut_commands(first as u32);
             pen.into.glass_groups.truncate(first_group);
             pen.into.glass.truncate(first_glass);
             pen.into.tabs.retain(|tab| (tab.command as usize) < first);
@@ -2463,6 +2559,226 @@ impl Traversal<'_> {
         Some(index)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn repeat_delayed_path(
+        &mut self,
+        e: u32,
+        copies: super::Replicas,
+        [cx, cy]: [f64; 2],
+        mut place: Affine,
+        step: Affine,
+        paths_before: usize,
+        scope: &Scope<'_>,
+        grid: Grid,
+        pen: &mut Pen<'_>,
+    ) -> bool {
+        let Self::Layout(page) = self else { return false };
+        let Some(stage) = scope.stage else { return false };
+        if stage.reduces_motion
+            || pen.into.depth >= MAX_DEPTH
+            || scope.physics.is_some()
+            || scope.cube.is_some()
+            || scope.chosen.is_some()
+            || page.tabs.element().is_some()
+            || page.tilts.aims()
+            || page.is_layered(e)
+            || page.layout.tree.is_lazy(e)
+            || scope.presenting && page.layout.tree.attached_slides(e).is_some()
+        {
+            return false;
+        }
+        let &[child] = page.layout.tree.children(e) else { return false };
+        let node = page.layout.tree.n(child);
+        let (kind, own) = (node.kind, node.frame);
+        let paint = page.paints[child as usize];
+        if node.kids.count != 0
+            || !matches!(kind, Kind::Rect | Kind::Circle | Kind::VStack | Kind::HStack | Kind::ZStack)
+            || page.layout.tree.style(child).has(flag::HIDDEN)
+            || paint.masks
+            || page.is_fractional(child)
+            || (!page.watched.is_empty() && page.watched.contains_key(&child))
+            || (!page.poses.is_empty() && page.poses.contains_key(&child))
+            || page.entrances.pose(child).is_some()
+            || page.matching.arriving_frame(child).is_some()
+            || page.matching.named(child)
+            || (!page.row_flights.is_empty() && page.row_flight(child).is_some())
+        {
+            return false;
+        }
+        let Some(fx) = page.effects.get(&child) else { return false };
+        let Some(path_data) = fx.path.as_ref() else { return false };
+        if fx.glass.is_some()
+            || fx.shader.is_some()
+            || fx.shadow.is_some()
+            || fx.plain_shadow != 0.0
+            || fx.blur != 0.0
+            || fx.mask.is_some()
+            || fx.tilt.is_some()
+            || fx.emitter.is_some()
+            || fx.dust.is_some()
+            || fx.backdrop.is_some()
+            || fx.morphology.is_some()
+            || fx.mixing.is_some()
+            || fx.matrix.is_some()
+            || fx.scroll_path.is_some()
+            || fx.sides.is_some()
+            || fx.guarded
+            || fx.bends_below
+            || fx.one_sided
+            || fx.hides_turned_back
+            || fx.pie.is_some()
+            || fx.loading_chart.is_some()
+            || fx.sprite.is_some()
+            || fx.game_art.is_some()
+            || fx.wave.is_some()
+            || fx.voice.is_some()
+            || fx.timer.is_some()
+            || fx.radial.is_some()
+            || fx.picker.is_some()
+            || fx.checkmark.is_some()
+            || fx.segments.is_some()
+            || fx.ring.is_some()
+            || fx.toggle.is_some()
+            || fx.slider.is_some()
+        {
+            return false;
+        }
+        let Some(motions) = fx.motions.as_ref() else { return false };
+        if motions.scrub.is_some() {
+            return false;
+        }
+        let Some(keys) = motions.keyframes.as_ref() else { return false };
+        if !keys.is_only_numbers() {
+            return false;
+        }
+        let Some(motion) = page.movers.motions.get(&child) else { return false };
+        if motion.has_running_tracks() {
+            return false;
+        }
+        let Some(playing) = motion.playing() else { return false };
+        let layer = page.layer(child, own);
+        let base_model = page.model(child, kind, &paint, fx, layer);
+        let traits = page.traits_with(child, kind, Some(fx));
+        let e_instance = page.instance_of(e);
+        let child_instance = page.instance_of(child);
+        let base_fill = paint.background.or(paint.foreground).shown().map(|ink| page.theme.rgba(ink));
+        let edge_color = page.color(paint.border_ink, Named::Separator);
+        let dash = if fx.line.dash.is_empty() {
+            TableRange::default()
+        } else {
+            stored(&mut pen.into.dashes, &fx.line.dash)
+        };
+        let mut path_idx = (pen.into.paths.len() > paths_before).then_some(paths_before as u32);
+        let fits = !fx.original_size;
+        let even_odd = fx.even_odd;
+        let cap = fx.line.cap;
+        let join = fx.line.join;
+        let base_phase = fx.line.phase;
+        let base_trim = fx.line.trim;
+        let blur_limit = page.limits.blur;
+        let scale = grid.backing.max(1.0);
+        let shifted = scope.is_shifted();
+        let [ox, oy] = scope.origin;
+        for copy in 1..copies.count {
+            let opacity = copies.opacity(copy);
+            if opacity <= 0. {
+                break;
+            }
+            if pen.into.commands.len() >= MAX_LAYERS {
+                pen.into.overflow = true;
+                break;
+            }
+            let played = stage.time - f64::from(copy) * copies.delay;
+            let mut shown = base_model;
+            let moved = playing
+                .progress(played)
+                .is_some_and(|u| super::motion::play_sample(playing, &traits, &mut shown, &page.theme, blur_limit, u));
+            let (shown_opacity, shown_border, shown_trim, shown_phase, shown_turn, shown_frame, shown_blur) = if moved {
+                (shown.opacity, shown.border, shown.trim, shown.phase, shown.turn, shown.frame, shown.blur)
+            } else {
+                (paint.opacity, paint.border, None, None, Turn::STILL, layer, None)
+            };
+            if moved && !playing.is_still() {
+                pen.again(FRAME);
+            }
+            if shown_opacity > UNSEEN {
+                let mut cmd_frame = Frame { x: shown_frame.x + ox, y: shown_frame.y + oy, ..shown_frame };
+                if shifted && !moved && let Some(snapped) = page.snapped_frame(child, cmd_frame, scale) {
+                    cmd_frame = snapped;
+                }
+                if !empty(cmd_frame) {
+                    let pose = (shown_turn != Turn::STILL).then(|| page.turned(child, shown_turn, cmd_frame));
+                    if pose.is_none_or(|p| p.inverse().is_some()) {
+                        let transform = Affine::moved(-cx, -cy).then(place).then(Affine::moved(cx, cy));
+                        let rep_idx = pen.into.commands.len();
+                        if rep_idx + 5 >= MAX_LAYERS {
+                            pen.into.overflow = true;
+                            break;
+                        }
+                        pen.into.commands.push(Command {
+                            element: e,
+                            instance: e_instance,
+                            step: Step::Group { effect: Effect::Replica { transform, opacity }, end: 0 },
+                        });
+                        let mut groups = 1usize;
+                        if let Some(pose) = pose {
+                            pen.into.turn_origins.push((pen.into.commands.len(), [cmd_frame.x, cmd_frame.y]));
+                            pen.into.commands.push(Command {
+                                element: child,
+                                instance: child_instance,
+                                step: Step::Group { effect: Effect::Transform(pose), end: 0 },
+                            });
+                            groups += 1;
+                        }
+                        if shown_opacity != 1.0 {
+                            pen.into.commands.push(Command {
+                                element: child,
+                                instance: child_instance,
+                                step: Step::Group { effect: Effect::Opacity(shown_opacity), end: 0 },
+                            });
+                            groups += 1;
+                        }
+                        if let Some(blur) = shown_blur.filter(|&b| b > 0.0) {
+                            pen.into.commands.push(Command {
+                                element: child,
+                                instance: child_instance,
+                                step: Step::Group { effect: Effect::Blur(blur), end: 0 },
+                            });
+                            groups += 1;
+                        }
+                        let path = *path_idx.get_or_insert_with(|| {
+                            let idx = pen.into.paths.len() as u32;
+                            pen.into.paths.push(super::PathSource::Text(path_data.clone()));
+                            idx
+                        });
+                        let stroke = (shown_border > 0.0).then(|| Stroke {
+                            width: shown_border,
+                            color: edge_color,
+                            dash,
+                            phase: shown_phase.unwrap_or(base_phase),
+                            trim: shown_trim.or(base_trim),
+                            cap,
+                            join,
+                        });
+                        pen.into.commands.push(Command {
+                            element: child,
+                            instance: child_instance,
+                            step: Step::Path { path, frame: cmd_frame, fits, fill: base_fill, even_odd, stroke },
+                        });
+                        let end = pen.into.commands.len() as u32;
+                        for at in rep_idx..rep_idx + groups {
+                            if let Step::Group { end: slot, .. } = &mut pen.into.commands[at].step {
+                                *slot = end;
+                            }
+                        }
+                    }
+                }
+            }
+            place = place.then(step);
+        }
+        true
+    }
+
     fn show_children(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
         let sticks = scope.presenting && self.layout.tree.is_lazy(e) && self.has_headers(e);
         let pin = if sticks {
@@ -2474,8 +2790,11 @@ impl Traversal<'_> {
         let inner = below.as_ref().unwrap_or(scope);
         let pages = if scope.presenting { self.layout.tree.attached_slides(e) } else { None };
         into.breaks += usize::from(sticks || pages.is_some());
-        self.mark_inside(e, scope.origin, into);
-        let picked = self.tabs.picked();
+        let has_tabs = self.tabs.element().is_some();
+        if has_tabs {
+            self.mark_inside(e, scope.origin, into);
+        }
+        let picked = if has_tabs { self.tabs.picked() } else { None };
         let first = into.order.len();
         let copied = pages.is_some() || self.is_layered(e);
         let seen = if copied {
@@ -2485,7 +2804,7 @@ impl Traversal<'_> {
             let ordered = matches!(self, Self::Layout(_))
                 && inner.chosen.is_none()
                 && scope.cube.is_none()
-                && self.tabs.element().is_none()
+                && !has_tabs
                 && (!scope.transforms || !self.entrances.affects_reach(e))
                 && self.layout.tree.n(e).has(bit::REACHED)
                 && !self.layout.tree.n(e).has(bit::ROAMS)
@@ -2511,7 +2830,9 @@ impl Traversal<'_> {
                 if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
             if picked != Some(child) && !self.paints[child as usize].masks && !inner.pinned.contains(&child) && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
                 let ink = if copied { self.inherited_ink(child, e, inner.ink) } else { inner.ink };
-                self.mark_below(child, scope.origin, into);
+                if has_tabs {
+                    self.mark_below(child, scope.origin, into);
+                }
                 if ink == inner.ink {
                     self.follow(child, inner, grid, into);
                 } else {
@@ -2660,7 +2981,7 @@ impl PageLayout {
             }
             let frame = shown.map_or_else(|| self.layer(child, node.frame), |shown| shown.frame);
             let pose = match shown.map(|shown| shown.turn) {
-                Some(turn) => (turn != Turn::STILL).then(|| self.turned(child, turn, frame)),
+                Some(turn) => self.on_path(child, frame, (turn != Turn::STILL).then(|| self.turned(child, turn, frame))),
                 None => self.posed(child, frame),
             };
             let shell = self.shell(child, node.kind, paint, effects, shown.map(Shown::corners), frame);
@@ -3063,7 +3384,7 @@ impl PageLayout {
             }
             if let Some(ring) = effects.ring {
                 let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
-                return ring.draw(self.identity(e), frame, color, self.movers.loops(), pen);
+                return ring.draw(self.identity(e), frame, color, self.movers.time, pen);
             }
             if let Some(toggle) = effects.toggle {
                 let place = pen.toggle_position(self.identity(e), toggle.on, self.movers.loops());
@@ -3087,7 +3408,7 @@ impl PageLayout {
         }
         if kind == Kind::Spinner {
             let spinner = pen.into.spinners.entry(self.identity(e)).or_default();
-            let moving = self.movers.loops().is_some();
+            let moving = self.movers.time.is_some();
             let now = spinner.sample(self.movers.time.unwrap_or(0.), !moving);
             let color = self.color(paint.foreground.or(paint.tint), Named::Text);
             return super::spinner::fins(super::list::inset(frame, self.insets(e)), color, now, moving, pen);
@@ -3116,10 +3437,23 @@ impl PageLayout {
             None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                 let own = self.layout.tree.n(e).frame;
+                if !pen.into.native_loops && self.search_is_loading(e) {
+                    self.search_spinner(e, Frame { width: own.width, height: own.height, ..frame }, ink, pen);
+                }
                 pen.put(Step::Control { kind, frame: Frame { width: own.width, height: own.height, ..frame } });
             }
             None => pen.put(Step::Control { kind, frame }),
         }
+    }
+
+    fn search_spinner(&self, e: u32, field: Frame, ink: Ink, pen: &mut Pen<'_>) {
+        let size = crate::controls::Point { x: field.width, y: field.height };
+        let place = crate::controls::search::Layout { size, ..Default::default() }.spinner();
+        let x = if self.layout.tree.n(e).has(bit::RTL) { field.width - place.x - place.width } else { place.x };
+        let frame = Frame { x: field.x + x, y: field.y + place.y, ..place };
+        let moving = self.movers.time.is_some();
+        let now = pen.into.spinners.entry(self.identity(e)).or_default().sample(self.movers.time.unwrap_or(0.), !moving);
+        super::spinner::fins(frame, self.color(ink, Named::Text), now, moving, pen);
     }
 
     fn put_letters(&self, letters: &super::ShownLetters, frame: Frame, color: Rgba, align: Align, pen: &mut Pen<'_>) {

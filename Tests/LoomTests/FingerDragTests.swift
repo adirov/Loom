@@ -33,6 +33,16 @@ final class FingerDragTests: XCTestCase {
         XCTAssertEqual(follow(.up, 5), [.move(point(5)), .release(point(5))])
     }
 
+    func testAHeldFingerKeepsADragThatStartedAtOnce() {
+        XCTAssertEqual(follow(.down, 0, .dragsAtOnce), [.press(start, lifts: false)])
+        XCTAssertTrue(finger.isClaimed)
+        XCTAssertEqual(follow(.held, 0, .scrolls), [])
+        XCTAssertTrue(finger.isClaimed)
+        XCTAssertEqual(follow(.up, 0), [.release(start)])
+        XCTAssertFalse(finger.isClaimed)
+        XCTAssertEqual(asked, 1)
+    }
+
     func testAHeldFingerDragsOnceItMovesPastItsSlop() {
         XCTAssertEqual(follow(.down, 0, .dragsAfterHold), [])
         XCTAssertFalse(finger.isClaimed)
@@ -57,6 +67,18 @@ final class FingerDragTests: XCTestCase {
         for reach in [LoomFingerReach.scrolls, .dragsAtOnce] { XCTAssertEqual(follow(.held, 0, reach), []) }
         for event in [LoomFingerDrag.Event.moved, .up, .cancelled] { XCTAssertEqual(follow(event, 30), []) }
         XCTAssertFalse(finger.isClaimed)
+    }
+
+    func testHostPointerButtonsFollowThePrimaryButton() {
+        defer { LoomHostPointerButtons.followMouse(kind: 4, button: 0) }
+        LoomHostPointerButtons.followMouse(kind: 1, button: 0)
+        XCTAssertEqual(LoomHostPointerButtons.pressed, 1)
+        LoomHostPointerButtons.followMouse(kind: 2, button: 0)
+        XCTAssertEqual(LoomHostPointerButtons.pressed, 0)
+        LoomHostPointerButtons.followMouse(kind: 1, button: 1)
+        XCTAssertEqual(LoomHostPointerButtons.pressed, 2)
+        LoomHostPointerButtons.followMouse(kind: 4, button: 0)
+        XCTAssertEqual(LoomHostPointerButtons.pressed, 0)
     }
 
     func testACancelledFingerTakesBackOnlyWhatItPressed() {

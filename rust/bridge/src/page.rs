@@ -116,11 +116,120 @@ struct Measurements {
     hosted: Option<Hosted>,
 }
 
+#[derive(Clone, Copy)]
+struct TextSample {
+    raw_width: f64,
+    floored_width: f64,
+    answer: TextAnswer,
+    broke: Option<bool>,
+}
+
+impl TextSample {
+    #[inline]
+    fn matches(&self, width: f64, floored: f64) -> bool {
+        if self.raw_width.to_bits() == width.to_bits() {
+            return true;
+        }
+        if let Some(broke) = self.broke {
+            if !floored.is_nan() && self.floored_width.to_bits() == floored.to_bits() {
+                return true;
+            }
+            if !broke {
+                let w = self.answer.size.width;
+                if floored >= w && (floored <= self.floored_width || w < self.floored_width) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[inline]
+    fn is_ideal(&self) -> bool {
+        self.floored_width.is_infinite()
+            || (self.broke == Some(false) && self.answer.size.width < self.floored_width)
+    }
+}
+
+struct TextCache {
+    first: TextSample,
+    extra: Vec<TextSample>,
+    next_evict: u8,
+}
+
+impl TextCache {
+    #[inline]
+    fn new(sample: TextSample) -> Self {
+        Self {
+            first: sample,
+            extra: Vec::new(),
+            next_evict: 0,
+        }
+    }
+
+    #[inline]
+    fn find(&self, width: f64, floored: f64) -> Option<(TextAnswer, Option<bool>)> {
+        if self.first.matches(width, floored) {
+            return Some((self.first.answer, self.first.broke));
+        }
+        for sample in &self.extra {
+            if sample.matches(width, floored) {
+                return Some((sample.answer, sample.broke));
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn find_ideal(&self) -> Option<(TextAnswer, Option<bool>)> {
+        if self.first.is_ideal() {
+            return Some((self.first.answer, self.first.broke));
+        }
+        for sample in &self.extra {
+            if sample.is_ideal() {
+                return Some((sample.answer, sample.broke));
+            }
+        }
+        None
+    }
+
+    fn put(&mut self, sample: TextSample) {
+        if self.extra.len() < 4 {
+            self.extra.push(sample);
+        } else {
+            let slot = (self.next_evict as usize) & 3;
+            self.next_evict = self.next_evict.wrapping_add(1);
+            self.extra[slot] = sample;
+        }
+    }
+}
+
+#[inline]
+fn floored_text_width(width: f64) -> f64 {
+    if width.is_finite() {
+        width.floor().max(0.0)
+    } else if width.is_infinite() && width.is_sign_positive() {
+        f64::INFINITY
+    } else {
+        f64::NAN
+    }
+}
+
+#[inline]
+fn bytes_hash(line_limit: i64, bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ (line_limit as u64);
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
 struct Hosted {
     asker: host::Asker,
     resources: u64,
     bytes: usize,
-    texts: Map<Box<[u8]>, (TextAnswer, Option<bool>)>,
+    texts: Map<Box<[u8]>, TextCache>,
     pictures: Map<Box<[u8]>, Size>,
     controls: Map<Box<[u8]>, Option<Size>>,
     scratch: Vec<u8>,
@@ -129,21 +238,24 @@ struct Hosted {
     batch_supported: bool,
     deferring: bool,
     deferred: Vec<(u32, i64, f64)>,
+    prep_req: Vec<u8>,
+    prep_elem: Vec<u8>,
+    prep_entries: Vec<(u64, u32, i64, usize, usize, bool, Option<f64>)>,
 }
 
 impl Hosted {
     fn media_time(&self) -> Option<f64> {
         let mut request = host::named("time.media")?;
         request.extend(0u32.to_le_bytes());
-        packet(&self.asker.ask(host::FUNCTION, request)?, number)
+        self.asker.ask_with(host::FUNCTION, &mut request, |reply| packet(reply, number))
     }
 
-    fn sizes(&self, kind: u32, request: Vec<u8>) -> Option<[f64; 2]> {
-        input::size(&self.asker.ask(kind, request)?)
+    fn sizes(&mut self, kind: u32) -> Option<[f64; 2]> {
+        self.asker.ask_with(kind, &mut self.scratch, input::size)
     }
 
-    fn text_sizes(&self, request: Vec<u8>) -> Option<([f64; 2], Option<bool>)> {
-        input::text_size(&self.asker.ask(host::TEXT, request)?)
+    fn text_sizes(&mut self) -> Option<([f64; 2], Option<bool>)> {
+        self.asker.ask_with(host::TEXT, &mut self.scratch, input::text_size)
     }
 
     fn charge(&mut self, size: usize) {
@@ -181,40 +293,38 @@ impl Hosted {
 
     fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>) -> Option<TextAnswer> {
         let key_width = if width.is_finite() { width.floor().max(0.0) } else { f64::INFINITY };
+        let floored = floored_text_width(width);
         self.reset_scratch();
         self.scratch.extend_from_slice(&key_width.to_le_bytes());
         self.scratch.extend_from_slice(&item.line_limit.to_le_bytes());
-        host::append_element(session, item.instance, &mut self.scratch)?;
+        host::append_text_measure(session, item.instance, &mut self.scratch)?;
         let inst = session.instances().get(item.instance as usize);
         let id = inst.map(|i| i.identity);
-        if let Some(&(answer, broke)) = self.texts.get(self.scratch.as_slice()) {
-            self.last_broke = id.map(|id| (id, broke));
-            return Some(answer);
-        }
-        if key_width.is_finite() {
-            self.scratch[0..8].copy_from_slice(&f64::INFINITY.to_le_bytes());
-            if let Some(&(ideal, broke)) = self.texts.get(self.scratch.as_slice()) {
-                if broke == Some(false) && ideal.size.width <= key_width {
-                    self.last_broke = id.map(|id| (id, Some(false)));
-                    return Some(ideal);
-                }
-                if self.deferring && ideal.size.height > 0.0 {
-                    self.deferred.push((item.instance, item.line_limit, key_width));
-                    let mut lines = (ideal.size.width / key_width.max(1.0)).ceil().max(1.0);
-                    if item.line_limit > 0 {
-                        lines = lines.min(item.line_limit as f64);
-                    }
-                    self.last_broke = id.map(|id| (id, None));
-                    return Some(TextAnswer {
-                        size: Size {
-                            width: ideal.size.width.min(key_width),
-                            height: ideal.size.height * lines,
-                        },
-                        reusable: false,
-                    });
-                }
+        let body = &self.scratch[8..];
+        if let Some(cache) = self.texts.get(body) {
+            if let Some((answer, broke)) = cache.find(width, floored) {
+                self.last_broke = id.map(|id| (id, broke));
+                return Some(answer);
             }
-            self.scratch[0..8].copy_from_slice(&key_width.to_le_bytes());
+            if key_width.is_finite()
+                && self.deferring
+                && let Some((ideal, _)) = cache.find_ideal()
+                && ideal.size.height > 0.0
+            {
+                self.deferred.push((item.instance, item.line_limit, key_width));
+                let mut lines = (ideal.size.width / key_width.max(1.0)).ceil().max(1.0);
+                if item.line_limit > 0 {
+                    lines = lines.min(item.line_limit as f64);
+                }
+                self.last_broke = id.map(|id| (id, None));
+                return Some(TextAnswer {
+                    size: Size {
+                        width: ideal.size.width.min(key_width),
+                        height: ideal.size.height * lines,
+                    },
+                    reusable: false,
+                });
+            }
         }
         if self.deferring {
             self.deferred.push((item.instance, item.line_limit, key_width));
@@ -225,22 +335,26 @@ impl Hosted {
                 reusable: false,
             });
         }
-        let ([w, h], broke) = self.text_sizes(self.scratch.clone())?;
+        let ([w, h], broke) = self.text_sizes()?;
         let answer = TextAnswer {
             size: Size { width: w, height: h },
             reusable: true,
         };
-        let key: Box<[u8]> = self.scratch.as_slice().into();
-        self.charge(key.len());
-        self.texts.insert(key, (answer, broke));
-        if key_width.is_finite() && broke == Some(false) && w < key_width {
-            self.scratch[0..8].copy_from_slice(&f64::INFINITY.to_le_bytes());
-            if !self.texts.contains_key(self.scratch.as_slice()) {
-                let ideal_key: Box<[u8]> = self.scratch.as_slice().into();
-                self.charge(ideal_key.len());
-                self.texts.insert(ideal_key, (answer, Some(false)));
-            }
-        } else if key_width.is_finite() && broke == Some(true)
+        let sample = TextSample {
+            raw_width: width,
+            floored_width: floored,
+            answer,
+            broke,
+        };
+        if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
+            cache.put(sample);
+        } else {
+            let key: Box<[u8]> = self.scratch[8..].into();
+            self.charge(key.len());
+            self.texts.insert(key, TextCache::new(sample));
+        }
+        if key_width.is_finite()
+            && broke == Some(true)
             && let Some(inst) = inst
         {
             self.note_wrapped_width(inst.node.0, key_width);
@@ -253,15 +367,18 @@ impl Hosted {
         if !self.batch_supported || items.is_empty() {
             return;
         }
-        let mut req = Vec::with_capacity(items.len() * 96 + 4);
+        let mut req = std::mem::take(&mut self.prep_req);
+        let mut elem_buf = std::mem::take(&mut self.prep_elem);
+        let mut entries = std::mem::take(&mut self.prep_entries);
+        req.clear();
+        elem_buf.clear();
+        entries.clear();
         req.extend_from_slice(&0u32.to_le_bytes());
-        let mut elem_buf: Vec<u8> = Vec::with_capacity(items.len() * 64);
-        let mut entries: Vec<(u32, i64, usize, usize, bool, Option<f64>)> = Vec::with_capacity(items.len());
         let mut expected_results = 0usize;
         let instances = session.instances();
         for &item in items {
             let start = elem_buf.len();
-            if host::append_element(session, item.instance, &mut elem_buf).is_none() {
+            if host::append_text_measure(session, item.instance, &mut elem_buf).is_none() {
                 elem_buf.truncate(start);
                 continue;
             }
@@ -276,18 +393,15 @@ impl Hosted {
             };
             let mut needs_ideal = finite_w.is_none();
             self.reset_scratch();
-            self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
             self.scratch.extend_from_slice(&item.line_limit.to_le_bytes());
             self.scratch.extend_from_slice(&elem_buf[start..end]);
-            if let Some(&(ideal, broke)) = self.texts.get(self.scratch.as_slice()) {
-                needs_ideal = false;
-                if broke == Some(false) && finite_w.is_some_and(|w| ideal.size.width <= w) {
-                    finite_w = None;
+            if let Some(cache) = self.texts.get(self.scratch.as_slice()) {
+                if cache.find_ideal().is_some() {
+                    needs_ideal = false;
                 }
-            }
-            if let Some(w) = finite_w {
-                self.scratch[0..8].copy_from_slice(&w.to_le_bytes());
-                if self.texts.contains_key(self.scratch.as_slice()) {
+                if let Some(w) = finite_w
+                    && cache.find(w, w).is_some()
+                {
                     finite_w = None;
                 }
             }
@@ -296,9 +410,14 @@ impl Hosted {
                 continue;
             }
             let elem_len = end - start;
+            let hash = bytes_hash(item.line_limit, &elem_buf[start..end]);
             let mut dup = false;
-            for &(_, ll, s, e, pi, pw) in &entries {
-                if ll == item.line_limit && e - s == elem_len && elem_buf[s..e] == elem_buf[start..end] {
+            for &(ph, _, ll, s, e, pi, pw) in &entries {
+                if ph == hash
+                    && ll == item.line_limit
+                    && e - s == elem_len
+                    && elem_buf[s..e] == elem_buf[start..end]
+                {
                     if pi {
                         needs_ideal = false;
                     }
@@ -328,64 +447,79 @@ impl Hosted {
             req.extend_from_slice(&len_u32.to_le_bytes());
             req.extend_from_slice(&elem_buf[start..end]);
             expected_results += usize::from(needs_ideal) + usize::from(wc);
-            entries.push((node, item.line_limit, start, end, needs_ideal, finite_w));
+            entries.push((hash, node, item.line_limit, start, end, needs_ideal, finite_w));
         }
-        if entries.is_empty() {
-            return;
-        }
-        let Ok(count_u32) = u32::try_from(entries.len()) else { return };
-        req[0..4].copy_from_slice(&count_u32.to_le_bytes());
-        let Some(reply) = self.asker.ask(host::TEXT_BATCH, req) else {
-            self.batch_supported = false;
-            return;
-        };
-        if reply.len() != expected_results * 17 {
-            return;
-        }
-        let mut at = 0usize;
-        let mut take_one = |hosted: &mut Self, node: u32, line_limit: i64, req_w: f64, elem: &[u8]| {
-            let w = f64::from_le_bytes(reply[at..at + 8].try_into().unwrap());
-            let h = f64::from_le_bytes(reply[at + 8..at + 16].try_into().unwrap());
-            let tag = reply[at + 16];
-            at += 17;
-            if !(0.0..=1e7).contains(&w) || !(0.0..=1e7).contains(&h) || tag > 2 {
-                return;
-            }
-            let broke = match tag {
-                1 => Some(false),
-                2 => Some(true),
-                _ => None,
-            };
-            let answer = TextAnswer { size: Size { width: w, height: h }, reusable: true };
-            let mut key = Vec::with_capacity(16 + elem.len());
-            key.extend_from_slice(&req_w.to_le_bytes());
-            key.extend_from_slice(&line_limit.to_le_bytes());
-            key.extend_from_slice(elem);
-            let key: Box<[u8]> = key.into_boxed_slice();
-            hosted.charge(key.len());
-            hosted.texts.insert(key, (answer, broke));
-            if req_w.is_finite() && broke == Some(false) && w < req_w {
-                let mut ideal_key = Vec::with_capacity(16 + elem.len());
-                ideal_key.extend_from_slice(&f64::INFINITY.to_le_bytes());
-                ideal_key.extend_from_slice(&line_limit.to_le_bytes());
-                ideal_key.extend_from_slice(elem);
-                if !hosted.texts.contains_key(ideal_key.as_slice()) {
-                    let ideal_key: Box<[u8]> = ideal_key.into_boxed_slice();
-                    hosted.charge(ideal_key.len());
-                    hosted.texts.insert(ideal_key, (answer, Some(false)));
+        if !entries.is_empty()
+            && let Ok(count_u32) = u32::try_from(entries.len())
+        {
+            req[0..4].copy_from_slice(&count_u32.to_le_bytes());
+            let asker = self.asker;
+            let replied = asker.ask_with(host::TEXT_BATCH, &mut req, |reply| {
+                if reply.len() != expected_results * 17 {
+                    return Some(());
                 }
-            } else if req_w.is_finite() && broke == Some(true) && node != u32::MAX {
-                hosted.note_wrapped_width(node, req_w);
+                let mut at = 0usize;
+                let mut take_one =
+                    |hosted: &mut Self, node: u32, line_limit: i64, req_w: f64, elem: &[u8]| {
+                        let w = f64::from_le_bytes(reply[at..at + 8].try_into().unwrap());
+                        let h = f64::from_le_bytes(reply[at + 8..at + 16].try_into().unwrap());
+                        let tag = reply[at + 16];
+                        at += 17;
+                        if !(0.0..=1e7).contains(&w) || !(0.0..=1e7).contains(&h) || tag > 2 {
+                            return;
+                        }
+                        let broke = match tag {
+                            1 => Some(false),
+                            2 => Some(true),
+                            _ => None,
+                        };
+                        let answer = TextAnswer {
+                            size: Size { width: w, height: h },
+                            reusable: true,
+                        };
+                        let sample = TextSample {
+                            raw_width: req_w,
+                            floored_width: req_w,
+                            answer,
+                            broke,
+                        };
+                        hosted.reset_scratch();
+                        hosted.scratch.extend_from_slice(&line_limit.to_le_bytes());
+                        hosted.scratch.extend_from_slice(elem);
+                        if let Some(cache) = hosted.texts.get_mut(hosted.scratch.as_slice()) {
+                            cache.put(sample);
+                        } else {
+                            let key: Box<[u8]> = hosted.scratch.as_slice().into();
+                            hosted.charge(key.len());
+                            hosted.texts.insert(key, TextCache::new(sample));
+                        }
+                        if req_w.is_finite() && broke == Some(true) && node != u32::MAX {
+                            hosted.note_wrapped_width(node, req_w);
+                        }
+                    };
+                for &(_, node, line_limit, start, end, needs_ideal, finite_w) in &entries {
+                    let elem = &elem_buf[start..end];
+                    if needs_ideal {
+                        take_one(self, node, line_limit, f64::INFINITY, elem);
+                    }
+                    if let Some(fw) = finite_w {
+                        take_one(self, node, line_limit, fw, elem);
+                    }
+                }
+                Some(())
+            });
+            if replied.is_none() {
+                self.batch_supported = false;
             }
-        };
-        for &(node, line_limit, start, end, needs_ideal, finite_w) in &entries {
-            let elem = &elem_buf[start..end];
-            if needs_ideal {
-                take_one(self, node, line_limit, f64::INFINITY, elem);
-            }
-            if let Some(fw) = finite_w {
-                take_one(self, node, line_limit, fw, elem);
-            }
+        }
+        if req.capacity() <= 65_536 {
+            self.prep_req = req;
+        }
+        if elem_buf.capacity() <= 65_536 {
+            self.prep_elem = elem_buf;
+        }
+        if entries.capacity() <= 512 {
+            self.prep_entries = entries;
         }
     }
 
@@ -394,22 +528,29 @@ impl Hosted {
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
         host::append_title(title, size, weight, &mut self.scratch)?;
-        if let Some(&(known, _)) = self.texts.get(self.scratch.as_slice()) {
+        let body = &self.scratch[8..];
+        if let Some(cache) = self.texts.get(body)
+            && let Some((known, _)) = cache.find(f64::INFINITY, f64::INFINITY)
+        {
             return Some(known.size.width);
         }
-        let ([width, height], broke) = self.text_sizes(self.scratch.clone())?;
-        let key: Box<[u8]> = self.scratch.as_slice().into();
-        self.charge(key.len());
-        self.texts.insert(
-            key,
-            (
-                TextAnswer {
-                    size: Size { width, height },
-                    reusable: true,
-                },
-                broke,
-            ),
-        );
+        let ([width, height], broke) = self.text_sizes()?;
+        let sample = TextSample {
+            raw_width: f64::INFINITY,
+            floored_width: f64::INFINITY,
+            answer: TextAnswer {
+                size: Size { width, height },
+                reusable: true,
+            },
+            broke,
+        };
+        if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
+            cache.put(sample);
+        } else {
+            let key: Box<[u8]> = self.scratch[8..].into();
+            self.charge(key.len());
+            self.texts.insert(key, TextCache::new(sample));
+        }
         Some(width)
     }
 
@@ -419,7 +560,7 @@ impl Hosted {
         if let Some(&known) = self.pictures.get(self.scratch.as_slice()) {
             return Some(known);
         }
-        let [width, height] = self.sizes(host::PICTURE, self.scratch.clone())?;
+        let [width, height] = self.sizes(host::PICTURE)?;
         let size = Size { width, height };
         let key: Box<[u8]> = self.scratch.as_slice().into();
         self.charge(key.len());
@@ -434,7 +575,7 @@ impl Hosted {
         if let Some(&known) = self.controls.get(self.scratch.as_slice()) {
             return known;
         }
-        let size = self.sizes(host::CONTROL, self.scratch.clone()).map(|[width, height]| Size { width, height });
+        let size = self.sizes(host::CONTROL).map(|[width, height]| Size { width, height });
         let key: Box<[u8]> = self.scratch.as_slice().into();
         self.charge(key.len());
         self.controls.insert(key, size);
@@ -451,7 +592,7 @@ impl Hosted {
         request.extend_from_slice(&node.0.to_le_bytes());
         request.extend_from_slice(&u32::try_from(before).ok()?.to_le_bytes());
         host::append_element(session, instance, &mut request)?;
-        let [width, height] = self.sizes(host::MEDIA, request)?;
+        let [width, height] = self.asker.ask_with(host::MEDIA, &mut request, input::size)?;
         Some(Size { width, height })
     }
 }
@@ -925,6 +1066,9 @@ pub(crate) fn open_hosted(
                         batch_supported: true,
                         deferring: false,
                         deferred: Vec::new(),
+                        prep_req: Vec::new(),
+                        prep_elem: Vec::new(),
+                        prep_entries: Vec::new(),
                     }),
                     ..Default::default()
                 };
@@ -942,6 +1086,7 @@ pub(crate) fn open_hosted(
                         &mut metrics,
                     )
                 } else {
+                    let mut req = Vec::with_capacity(12);
                     let mut fetch =
                         |slot: SlotId, start: usize, count: usize, buf: &mut Vec<u8>| -> bool {
                             let (Ok(start), Ok(count)) =
@@ -949,11 +1094,11 @@ pub(crate) fn open_hosted(
                             else {
                                 return false;
                             };
-                            let mut req = Vec::with_capacity(12);
+                            req.clear();
                             req.extend_from_slice(&u32::from(slot.0).to_le_bytes());
                             req.extend_from_slice(&start.to_le_bytes());
                             req.extend_from_slice(&count.to_le_bytes());
-                            asker.ask_into(host::SLOT_CHUNK, req, buf)
+                            asker.ask_into(host::SLOT_CHUNK, &mut req, buf)
                         };
                     Page::open_hosted_with_chunks(
                         document,
@@ -1664,5 +1809,42 @@ mod measurement_tests {
         metrics.install(Measurements::default(), true, 0);
         assert!(!ask(&mut metrics).reusable);
         assert!(metrics.missing);
+    }
+
+    #[test]
+    fn text_cache_reuses_monotonic_width_ranges_and_ideal_samples() {
+        let single = TextAnswer {
+            size: Size { width: 45.0, height: 17.0 },
+            reusable: true,
+        };
+        let mut cache = TextCache::new(TextSample {
+            raw_width: 120.4,
+            floored_width: floored_text_width(120.4),
+            answer: single,
+            broke: Some(false),
+        });
+        let hit = |got: Option<(TextAnswer, Option<bool>)>| {
+            got.map(|(a, b)| (a.size.width, a.size.height, a.reusable, b))
+        };
+        let want = Some((45.0, 17.0, true, Some(false)));
+        assert_eq!(hit(cache.find(120.9, floored_text_width(120.9))), want);
+        assert_eq!(hit(cache.find(45.0, floored_text_width(45.0))), want);
+        assert_eq!(hit(cache.find(240.0, floored_text_width(240.0))), want);
+        assert_eq!(hit(cache.find(f64::INFINITY, f64::INFINITY)), want);
+        assert_eq!(hit(cache.find_ideal()), want);
+        assert!(cache.find(44.9, floored_text_width(44.9)).is_none());
+
+        for w in [30.0, 25.0, 20.0, 15.0, 10.0] {
+            cache.put(TextSample {
+                raw_width: w,
+                floored_width: w,
+                answer: TextAnswer {
+                    size: Size { width: w, height: 34.0 },
+                    reusable: true,
+                },
+                broke: Some(true),
+            });
+        }
+        assert_eq!(cache.extra.len(), 4);
     }
 }

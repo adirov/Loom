@@ -7,12 +7,163 @@ use std::sync::{
 use crate::values::{
     Arena, CHUNK_ROWS, COLLECTION_LIMIT, Error, Known, MAX_CHUNKS, MAX_LOCAL, Result,
     STRING_BYTES, VALUE_DEPTH,
-    lazy::{BLOCK_ROWS, CompactData, CompactPacker},
+    lazy::{
+        BLOCK_ROWS, CompactData, CompactPacker, HUNDREDTHS, LazyWireShape, TAG_EMPTY_LIST,
+        TAG_EMPTY_STRING, TAG_INT_I16, TAG_INT_U8, TAG_PACKED_F32, TAG_PACKED_F64,
+        TAG_PACKED_HUNDREDTHS, TAG_SHORT_STRING,
+    },
 };
 
 const LIMIT: Error = Error::Limit("input value");
 const MALFORMED: Error = Error::Unsupported("malformed rows");
 const SMALL: usize = 32;
+pub(super) const MAX_WIRE_SHAPES: usize = 1024;
+
+#[derive(Clone)]
+pub(super) struct WireShapeDef<'a> {
+    pub(super) names: Vec<&'a str>,
+    pub(super) total_name_bytes: usize,
+    pub(super) keys_bytes: usize,
+    pub(super) ascii_unique: bool,
+    pub(super) sorted_input: bool,
+    pub(super) input_for_sorted: [u8; SMALL],
+    pub(super) sorted_for_input: [u8; SMALL],
+    pub(super) sorted_names: [&'a str; SMALL],
+    pub(super) global_id: u16,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct WireShapes<'a> {
+    defs: Vec<WireShapeDef<'a>>,
+    global: Option<Vec<LazyWireShape>>,
+}
+
+impl<'a> WireShapes<'a> {
+    fn with_global(global: Vec<LazyWireShape>) -> Self {
+        Self {
+            defs: Vec::new(),
+            global: Some(global),
+        }
+    }
+
+    fn take_global(mut self) -> Vec<LazyWireShape> {
+        self.global.take().unwrap_or_default()
+    }
+
+    #[inline]
+    pub(super) fn len(&self) -> usize {
+        self.defs.len()
+    }
+
+    #[inline]
+    pub(super) fn get(&self, id: usize) -> Option<&WireShapeDef<'a>> {
+        self.defs.get(id)
+    }
+
+    pub(super) fn define(&mut self, id: usize, names: Vec<&'a str>) -> Option<usize> {
+        if id != self.defs.len() || self.defs.len() >= MAX_WIRE_SHAPES {
+            return None;
+        }
+        let n = names.len();
+        let mut total_name_bytes = 0usize;
+        let mut keys_bytes = 0usize;
+        let mut ascii = true;
+        let mut sorted = true;
+        for (i, &name) in names.iter().enumerate() {
+            total_name_bytes += name.len();
+            keys_bytes += name.len() + size_of::<u32>() + size_of::<u32>();
+            if !name.is_ascii() {
+                ascii = false;
+            }
+            if i > 0 && names[i - 1] >= name {
+                sorted = false;
+            }
+        }
+        let mut sorted_names = [""; SMALL];
+        let mut input_for_sorted = [0u8; SMALL];
+        let mut sorted_for_input = [0u8; SMALL];
+        let mut ascii_unique = false;
+        if ascii && n > 0 && n <= SMALL {
+            if sorted {
+                sorted_names[..n].copy_from_slice(&names[..n]);
+                for i in 0..n {
+                    input_for_sorted[i] = i as u8;
+                    sorted_for_input[i] = i as u8;
+                }
+                ascii_unique = true;
+            } else {
+                let mut order = [0usize; SMALL];
+                for i in 0..n {
+                    order[i] = i;
+                }
+                order[..n].sort_by(|&a, &b| names[a].cmp(names[b]));
+                if order[..n].windows(2).all(|w| names[w[0]] != names[w[1]]) {
+                    for (sp, &ip) in order[..n].iter().enumerate() {
+                        sorted_names[sp] = names[ip];
+                        input_for_sorted[sp] = ip as u8;
+                        sorted_for_input[ip] = sp as u8;
+                    }
+                    ascii_unique = true;
+                }
+            }
+        }
+        let global_id = if let Some(global) = self.global.as_mut() {
+            if let Some(found) = global.iter().position(|g| {
+                g.names.len() == names.len()
+                    && g.names.iter().zip(&names).all(|(a, b)| a.as_ref() == *b)
+            }) {
+                found as u16
+            } else {
+                if global.len() >= MAX_WIRE_SHAPES {
+                    return None;
+                }
+                let gid = global.len() as u16;
+                global.push(LazyWireShape {
+                    names: names.iter().map(|&s| s.into()).collect(),
+                    field_count: n as u16,
+                    ascii_unique,
+                    sorted_input: sorted,
+                    input_for_sorted,
+                    sorted_for_input,
+                });
+                gid
+            }
+        } else {
+            id as u16
+        };
+        self.defs.push(WireShapeDef {
+            names,
+            total_name_bytes,
+            keys_bytes,
+            ascii_unique,
+            sorted_input: sorted,
+            input_for_sorted,
+            sorted_for_input,
+            sorted_names,
+            global_id,
+        });
+        Some(id)
+    }
+
+    #[inline]
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.defs.truncate(len);
+    }
+
+    fn to_lazy(&self) -> Box<[LazyWireShape]> {
+        self.defs
+            .iter()
+            .map(|def| LazyWireShape {
+                names: def.names.iter().map(|&s| s.into()).collect(),
+                field_count: def.names.len() as u16,
+                ascii_unique: def.ascii_unique,
+                sorted_input: def.sorted_input,
+                input_for_sorted: def.input_for_sorted,
+                sorted_for_input: def.sorted_for_input,
+            })
+            .collect()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Amounts {
@@ -37,6 +188,9 @@ pub struct Rows<'a> {
     compact: Option<Arc<CompactData>>,
     chunks: Vec<(u32, u16)>,
     shape: Option<RowShape<'a>>,
+    v2: bool,
+    v2_shapes: WireShapes<'a>,
+    v2_shapes_before: usize,
     input_bytes: usize,
     nested_shape_bytes: usize,
     max_rel_depth: u8,
@@ -48,8 +202,10 @@ pub struct Rows<'a> {
 impl std::fmt::Debug for Rows<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut data = self.data;
+        let mut shapes = self.v2_shapes.clone();
+        shapes.truncate(self.v2_shapes_before);
         let mut list = f.debug_list();
-        while super::packet::one(&mut data, |row| {
+        while super::packet::one_with_shapes(&mut data, self.v2, &mut shapes, |row| {
             list.entry(&row);
         })
         .is_some()
@@ -183,6 +339,7 @@ struct PassStats {
     nested_shape_bytes: usize,
     seen_shapes: [u64; 16],
     seen_next: usize,
+    seen_v2: [u64; 16],
     max_rel_depth: u8,
     max_collection: u32,
 }
@@ -196,6 +353,7 @@ impl Default for PassStats {
             nested_shape_bytes: 0,
             seen_shapes: [0; 16],
             seen_next: 0,
+            seen_v2: [0; 16],
             max_rel_depth: 0,
             max_collection: 0,
         }
@@ -220,8 +378,11 @@ impl<'a> Rows<'a> {
         count: usize,
         level: usize,
         left: &mut usize,
+        shapes: &mut WireShapes<'a>,
+        v2: bool,
     ) -> Option<Self> {
         let base_len = data.len();
+        let v2_shapes_before = shapes.len();
         let mut stats = PassStats::default();
         let mut nested = NestedShapes::default();
         let mut cursor = Cursor(data);
@@ -233,6 +394,7 @@ impl<'a> Rows<'a> {
         let mut chunk_records = 0usize;
         let mut lazy_ok = count <= COLLECTION_LIMIT && base_len <= u32::MAX as usize;
         let mut wire_shape: Option<WireShape<'a>> = None;
+        let mut v2_row_shape: Option<(usize, usize, usize)> = None;
         let mut packer = lazy_ok.then(|| CompactPacker::new(count));
 
         for row_idx in 0..count {
@@ -244,13 +406,75 @@ impl<'a> Rows<'a> {
                 if let Some(p) = packer.as_mut() {
                     p.begin_row();
                 }
-                wire_shape =
-                    cursor.pass_first_row(level, left, &mut stats, &mut nested, packer.as_mut())?;
-                if wire_shape.is_none() {
+                if v2 && cursor.0.first().is_some_and(|&t| t == 17 || t == 18) {
+                    v2_row_shape = cursor.pass_first_v2_row(
+                        level,
+                        left,
+                        &mut stats,
+                        &mut nested,
+                        shapes,
+                        packer.as_mut(),
+                    )?;
+                    if v2_row_shape.is_none() {
+                        lazy_ok = false;
+                        packer = None;
+                    } else if let Some(p) = packer.as_mut() {
+                        p.end_row();
+                    }
+                } else {
+                    wire_shape = cursor.pass_first_row(
+                        level,
+                        left,
+                        &mut stats,
+                        &mut nested,
+                        shapes,
+                        v2,
+                        packer.as_mut(),
+                    )?;
+                    if wire_shape.is_none() {
+                        lazy_ok = false;
+                        packer = None;
+                    } else if let Some(p) = packer.as_mut() {
+                        p.end_row();
+                    }
+                }
+            } else if let Some((expected_id, n, name_bytes)) = v2_row_shape {
+                if let Some((&header, rest)) = cursor.0.split_first_chunk::<5>()
+                    && header[0] == 18
+                    && u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize
+                        == expected_id
+                {
+                    if n > rest.len() {
+                        return None;
+                    }
+                    *left = left.checked_sub(n)?;
+                    cursor.0 = rest;
+                    stats.amounts.values += n;
+                    stats.amounts.records += 1;
+                    stats.input_bytes = stats.input_bytes.saturating_add(16 + name_bytes);
+                    if let Some(p) = packer.as_mut() {
+                        p.begin_row();
+                    }
+                    for _ in 0..n {
+                        cursor.pass_inline_value(
+                            level + 1,
+                            2,
+                            left,
+                            &mut stats,
+                            &mut nested,
+                            shapes,
+                            true,
+                            packer.as_mut(),
+                        )?;
+                    }
+                    if let Some(p) = packer.as_mut() {
+                        p.end_row();
+                    }
+                } else {
+                    v2_row_shape = None;
                     lazy_ok = false;
                     packer = None;
-                } else if let Some(p) = packer.as_mut() {
-                    p.end_row();
+                    cursor.pass(level, 1, left, &mut stats, &mut nested, shapes, v2, None)?;
                 }
             } else if let Some(ref ws) = wire_shape {
                 if let Some(p) = packer.as_mut() {
@@ -262,6 +486,8 @@ impl<'a> Rows<'a> {
                     left,
                     &mut stats,
                     &mut nested,
+                    shapes,
+                    v2,
                     packer.as_mut(),
                 )? {
                     wire_shape = None;
@@ -270,12 +496,12 @@ impl<'a> Rows<'a> {
                     cursor = Cursor(&data[row_start..]);
                     stats.amounts.values = prev_values;
                     stats.amounts.records = prev_records;
-                    cursor.pass(level, 1, left, &mut stats, &mut nested, None)?;
+                    cursor.pass(level, 1, left, &mut stats, &mut nested, shapes, v2, None)?;
                 } else if let Some(p) = packer.as_mut() {
                     p.end_row();
                 }
             } else {
-                cursor.pass(level, 1, left, &mut stats, &mut nested, None)?;
+                cursor.pass(level, 1, left, &mut stats, &mut nested, shapes, v2, None)?;
             }
             if lazy_ok {
                 let dv = stats.amounts.values - prev_values;
@@ -300,7 +526,7 @@ impl<'a> Rows<'a> {
                     chunk_rows += 1;
                     chunk_values += dv;
                     chunk_texts += dt;
-                    chunk_records += dr;
+                    chunk_records = dr + chunk_records;
                 }
             }
         }
@@ -311,14 +537,41 @@ impl<'a> Rows<'a> {
         let (rows, rest) = data.split_at(rows_len);
         *data = rest;
         let lazy_ok = lazy_ok && chunks.len() <= MAX_CHUNKS;
-        let compact = lazy_ok.then(|| packer.map(CompactPacker::finish)).flatten();
+        let shape = if let Some((sid, _, _)) = v2_row_shape {
+            let def = shapes.get(sid)?;
+            Some(RowShape {
+                n: def.names.len(),
+                names: def.sorted_names,
+                input_for_sorted: def.input_for_sorted,
+                sorted_for_input: def.sorted_for_input,
+                sorted_input: def.sorted_input,
+            })
+        } else {
+            wire_shape.map(|ws| ws.shape)
+        };
+        let wire_shapes_lazy = if lazy_ok && v2 {
+            shapes.to_lazy()
+        } else {
+            Box::new([])
+        };
+        let compact = lazy_ok
+            .then(|| packer.map(|p| p.finish(wire_shapes_lazy)))
+            .flatten();
+        let v2_shapes = if v2 {
+            shapes.clone()
+        } else {
+            WireShapes::default()
+        };
         Some(Self {
             data: rows,
             count,
             amounts: stats.amounts,
             compact,
             chunks,
-            shape: wire_shape.map(|ws| ws.shape),
+            shape,
+            v2,
+            v2_shapes,
+            v2_shapes_before,
             input_bytes: stats.input_bytes,
             nested_shape_bytes: stats.nested_shape_bytes,
             max_rel_depth: stats.max_rel_depth,
@@ -381,8 +634,11 @@ impl<'a> Rows<'a> {
         }
         arena.reserve(&self.amounts, self.count);
         let mut row = Cursor(self.data);
+        let mut shapes = self.v2_shapes.clone();
+        shapes.truncate(self.v2_shapes_before);
+        let v2 = self.v2;
         let made = arena.import_items(None, self.count, |arena, _| {
-            row.import(constants, arena, left, depth + 1)
+            row.import(constants, arena, left, depth + 1, v2, &mut shapes)
         });
         if made == Err(MALFORMED) {
             self.broken.store(true, Relaxed);
@@ -417,6 +673,8 @@ pub(crate) fn import_streamed_list(
     let mut owned_names: Vec<String> = Vec::new();
     let mut shape_meta: Option<([u8; SMALL], [u8; SMALL], bool)> = None;
     let mut matcher: Option<MatchShape> = None;
+    let mut v2_row_global: Option<u16> = None;
+    let mut global_shapes: Vec<LazyWireShape> = Vec::new();
     let mut packer = Some(CompactPacker::new(total));
     let mut chunk_buf = Vec::new();
     let mut start = 0usize;
@@ -426,7 +684,15 @@ pub(crate) fn import_streamed_list(
         if !fetch(start, want, &mut chunk_buf) {
             return Err(MALFORMED);
         }
-        let Some(body) = chunk_buf.strip_prefix(b"LPI1\x06") else {
+        let (v2, body) = if let Some(b) = chunk_buf.strip_prefix(b"LPI2\x06") {
+            (true, b)
+        } else if let Some(b) = chunk_buf.strip_prefix(b"LPI1\x06") {
+            (false, b)
+        } else if chunk_buf.starts_with(b"LPI2") && matches!(chunk_buf.get(4), Some(14..=16)) {
+            lazy_ok = false;
+            packer = None;
+            break;
+        } else {
             return Err(MALFORMED);
         };
         let Some((&count_bytes, mut rest)) = body.split_first_chunk::<4>() else {
@@ -435,13 +701,93 @@ pub(crate) fn import_streamed_list(
         if u32::from_le_bytes(count_bytes) as usize != want {
             return Err(MALFORMED);
         }
+        let mut chunk_shapes = WireShapes::with_global(std::mem::take(&mut global_shapes));
+        let mut chunk_v2_row: Option<(usize, usize, usize)> = None;
         let mut cursor = Cursor(rest);
         for offset in 0..want {
             let row_idx = start + offset;
             let prev_values = stats.amounts.values;
             let prev_texts = stats.amounts.texts + stats.nested_keys;
             let prev_records = stats.amounts.records;
-            if row_idx == 0 {
+            if v2 && offset == 0 && cursor.0.first().is_some_and(|&t| t == 17 || t == 18) {
+                if let Some(p) = packer.as_mut() {
+                    p.begin_row();
+                }
+                let Some(info) = cursor.pass_first_v2_row(
+                    4,
+                    &mut left_values,
+                    &mut stats,
+                    &mut nested,
+                    &mut chunk_shapes,
+                    packer.as_mut(),
+                ) else {
+                    return Err(MALFORMED);
+                };
+                let Some((sid, n, name_bytes)) = info else {
+                    lazy_ok = false;
+                    packer = None;
+                    break;
+                };
+                let def = chunk_shapes.get(sid).ok_or(MALFORMED)?;
+                if row_idx == 0 {
+                    owned_names = def.sorted_names[..n].iter().map(|&s| s.to_string()).collect();
+                    shape_meta = Some((def.input_for_sorted, def.sorted_for_input, def.sorted_input));
+                    v2_row_global = Some(def.global_id);
+                } else if v2_row_global != Some(def.global_id) {
+                    lazy_ok = false;
+                    packer = None;
+                    break;
+                }
+                if let Some(p) = packer.as_mut() {
+                    p.end_row();
+                }
+                chunk_v2_row = Some((sid, n, name_bytes));
+            } else if let Some((expected_id, n, name_bytes)) = chunk_v2_row {
+                if let Some((&header, tail)) = cursor.0.split_first_chunk::<5>()
+                    && header[0] == 18
+                    && u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize
+                        == expected_id
+                {
+                    if n > tail.len() {
+                        return Err(MALFORMED);
+                    }
+                    let Some(next_left) = left_values.checked_sub(n) else {
+                        return Err(MALFORMED);
+                    };
+                    left_values = next_left;
+                    cursor.0 = tail;
+                    stats.amounts.values += n;
+                    stats.amounts.records += 1;
+                    stats.input_bytes = stats.input_bytes.saturating_add(16 + name_bytes);
+                    if let Some(p) = packer.as_mut() {
+                        p.begin_row();
+                    }
+                    for _ in 0..n {
+                        if cursor
+                            .pass_inline_value(
+                                5,
+                                2,
+                                &mut left_values,
+                                &mut stats,
+                                &mut nested,
+                                &mut chunk_shapes,
+                                true,
+                                packer.as_mut(),
+                            )
+                            .is_none()
+                        {
+                            return Err(MALFORMED);
+                        }
+                    }
+                    if let Some(p) = packer.as_mut() {
+                        p.end_row();
+                    }
+                } else {
+                    lazy_ok = false;
+                    packer = None;
+                    break;
+                }
+            } else if row_idx == 0 {
                 if let Some(p) = packer.as_mut() {
                     p.begin_row();
                 }
@@ -450,6 +796,8 @@ pub(crate) fn import_streamed_list(
                     &mut left_values,
                     &mut stats,
                     &mut nested,
+                    &mut chunk_shapes,
+                    v2,
                     packer.as_mut(),
                 ) else {
                     return Err(MALFORMED);
@@ -482,6 +830,8 @@ pub(crate) fn import_streamed_list(
                     &mut left_values,
                     &mut stats,
                     &mut nested,
+                    &mut chunk_shapes,
+                    v2,
                     packer.as_mut(),
                 ) else {
                     return Err(MALFORMED);
@@ -494,6 +844,10 @@ pub(crate) fn import_streamed_list(
                 if let Some(p) = packer.as_mut() {
                     p.end_row();
                 }
+            } else {
+                lazy_ok = false;
+                packer = None;
+                break;
             }
             let dv = stats.amounts.values - prev_values;
             let dt = (stats.amounts.texts + stats.nested_keys) - prev_texts;
@@ -522,6 +876,7 @@ pub(crate) fn import_streamed_list(
                 chunk_records += dr;
             }
         }
+        global_shapes = chunk_shapes.take_global();
         rest = cursor.0;
         if lazy_ok && !rest.is_empty() {
             return Err(MALFORMED);
@@ -553,7 +908,7 @@ pub(crate) fn import_streamed_list(
         for (dst, src) in name_refs.iter_mut().zip(&owned_names) {
             *dst = src.as_str();
         }
-        let compact = p.finish();
+        let compact = p.finish(global_shapes.into_boxed_slice());
         if let Some(made) = arena.import_lazy_rows(
             constants,
             compact,
@@ -570,35 +925,110 @@ pub(crate) fn import_streamed_list(
 
     drop(packer);
     let mut left_input = left_start;
-    let mut pos = 0usize;
+    let mut chunk_pos = 0usize;
+    let mut chunk_v2 = false;
+    let mut chunk_end = 0usize;
+    let mut chunk_items: Vec<Value> = Vec::new();
     let made = arena.import_items(None, total, |arena, i| {
         if i % BLOCK_ROWS == 0 {
-            if i > 0 && pos != chunk_buf.len() {
-                return Err(MALFORMED);
-            }
             let want = BLOCK_ROWS.min(total - i);
             if !fetch(i, want, &mut chunk_buf) {
                 return Err(MALFORMED);
             }
-            let Some(body) = chunk_buf.strip_prefix(b"LPI1\x06") else {
+            let (v2, tag, body) = if let Some(b) = chunk_buf.strip_prefix(b"LPI2") {
+                let Some((&tag, rest)) = b.split_first() else {
+                    return Err(MALFORMED);
+                };
+                if tag != 6 && !(14..=16).contains(&tag) {
+                    return Err(MALFORMED);
+                }
+                (true, tag, rest)
+            } else if let Some(b) = chunk_buf.strip_prefix(b"LPI1\x06") {
+                (false, 6, b)
+            } else {
                 return Err(MALFORMED);
             };
-            let Some((&count_bytes, _)) = body.split_first_chunk::<4>() else {
+            let Some((&count_bytes, tail)) = body.split_first_chunk::<4>() else {
                 return Err(MALFORMED);
             };
             if u32::from_le_bytes(count_bytes) as usize != want {
                 return Err(MALFORMED);
             }
-            pos = 9;
+            chunk_v2 = v2;
+            chunk_pos = 9;
+            chunk_end = chunk_buf.len();
+            if v2 {
+                chunk_items.clear();
+                match tag {
+                    6 => {
+                        let mut cursor = Cursor(tail);
+                        let mut shapes = WireShapes::default();
+                        for _ in 0..want {
+                            chunk_items.push(cursor.import(
+                                constants,
+                                arena,
+                                &mut left_input,
+                                1,
+                                true,
+                                &mut shapes,
+                            )?);
+                        }
+                        if !cursor.0.is_empty() {
+                            return Err(MALFORMED);
+                        }
+                    }
+                    14 => {
+                        let bytes = want.checked_mul(8).ok_or(MALFORMED)?;
+                        if tail.len() != bytes {
+                            return Err(MALFORMED);
+                        }
+                        left_input = left_input.checked_sub(16 * want).ok_or(LIMIT)?;
+                        for c in tail.chunks_exact(8) {
+                            chunk_items.push(Value::Double(f64::from_le_bytes([
+                                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+                            ])));
+                        }
+                    }
+                    15 => {
+                        let bytes = want.checked_mul(4).ok_or(MALFORMED)?;
+                        if tail.len() != bytes {
+                            return Err(MALFORMED);
+                        }
+                        left_input = left_input.checked_sub(16 * want).ok_or(LIMIT)?;
+                        for c in tail.chunks_exact(4) {
+                            chunk_items.push(Value::Double(f32::from_le_bytes([
+                                c[0], c[1], c[2], c[3],
+                            ]) as f64));
+                        }
+                    }
+                    16 => {
+                        if tail.len() != want {
+                            return Err(MALFORMED);
+                        }
+                        left_input = left_input.checked_sub(16 * want).ok_or(LIMIT)?;
+                        for &b in tail {
+                            chunk_items.push(Value::Double(f64::from_bits(HUNDREDTHS[b as usize])));
+                        }
+                    }
+                    _ => return Err(MALFORMED),
+                }
+                chunk_pos = chunk_end;
+            }
         }
-        let mut cursor = Cursor(&chunk_buf[pos..]);
-        let item = cursor.import(constants, arena, &mut left_input, 1)?;
-        pos = chunk_buf.len() - cursor.0.len();
+        if chunk_v2 {
+            return Ok(chunk_items[i % BLOCK_ROWS]);
+        }
+        let mut cursor = Cursor(&chunk_buf[chunk_pos..]);
+        let mut shapes = WireShapes::default();
+        let item = cursor.import(constants, arena, &mut left_input, 1, false, &mut shapes)?;
+        chunk_pos = chunk_end - cursor.0.len();
+        if (i + 1) % BLOCK_ROWS == 0 || i + 1 == total {
+            if chunk_pos != chunk_end {
+                return Err(MALFORMED);
+            }
+        }
         Ok(item)
     })?;
-    if pos != chunk_buf.len() {
-        return Err(MALFORMED);
-    }
     Ok(made)
 }
 
@@ -818,12 +1248,79 @@ impl<'a> Cursor<'a> {
         Some(bytes)
     }
 
+    fn pass_first_v2_row(
+        &mut self,
+        level: usize,
+        left: &mut usize,
+        stats: &mut PassStats,
+        nested: &mut NestedShapes,
+        shapes: &mut WireShapes<'a>,
+        mut packer: Option<&mut CompactPacker>,
+    ) -> Option<Option<(usize, usize, usize)>> {
+        if level >= 64 {
+            return None;
+        }
+        let tag = self.byte()?;
+        let id = self.count()?;
+        let (n, total_name_bytes, ascii_unique) = if tag == 17 {
+            let n = self.items(left, 5)?;
+            if n > 0 && level == 63 {
+                return None;
+            }
+            let mut names = Vec::with_capacity(n);
+            for _ in 0..n {
+                let key = self.bytes()?;
+                if key.len() > STRING_BYTES {
+                    return None;
+                }
+                names.push(std::str::from_utf8(key).ok()?);
+            }
+            shapes.define(id, names)?;
+            let def = shapes.get(id)?;
+            (n, def.total_name_bytes, def.ascii_unique)
+        } else if tag == 18 {
+            let def = shapes.get(id)?;
+            let n = def.names.len();
+            if n > self.0.len() || (n > 0 && level == 63) {
+                return None;
+            }
+            *left = left.checked_sub(n)?;
+            (n, def.total_name_bytes, def.ascii_unique)
+        } else {
+            return None;
+        };
+        stats.amounts.values += n;
+        stats.amounts.records += 1;
+        stats.input_bytes = stats.input_bytes.saturating_add(16 + total_name_bytes);
+        stats.max_collection = stats.max_collection.max(n as u32);
+        stats.max_rel_depth = stats.max_rel_depth.max(if n > 0 { 2 } else { 1 });
+        let info = (ascii_unique && n > 0 && n <= SMALL).then_some((id, n, total_name_bytes));
+        if info.is_none() {
+            packer = None;
+        }
+        for _ in 0..n {
+            self.pass_inline_value(
+                level + 1,
+                2,
+                left,
+                stats,
+                nested,
+                shapes,
+                true,
+                packer.as_deref_mut(),
+            )?;
+        }
+        Some(info)
+    }
+
     fn pass_first_row(
         &mut self,
         level: usize,
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        shapes: &mut WireShapes<'a>,
+        v2: bool,
         mut packer: Option<&mut CompactPacker>,
     ) -> Option<Option<WireShape<'a>>> {
         let save = *self;
@@ -831,14 +1328,14 @@ impl<'a> Cursor<'a> {
         if level >= 63 || self.byte()? != 7 {
             *self = save;
             *left = save_left;
-            self.pass(level, 1, left, stats, nested, None)?;
+            self.pass(level, 1, left, stats, nested, shapes, v2, None)?;
             return Some(None);
         }
         let n = self.items(left, 5)?;
         if n == 0 || n > SMALL {
             *self = save;
             *left = save_left;
-            self.pass(level, 1, left, stats, nested, None)?;
+            self.pass(level, 1, left, stats, nested, shapes, v2, None)?;
             return Some(None);
         }
         stats.amounts.values += n;
@@ -878,7 +1375,16 @@ impl<'a> Cursor<'a> {
             } else {
                 keys_fit = false;
             }
-            self.pass_inline_value(level + 1, 2, left, stats, nested, packer.as_deref_mut())?;
+            self.pass_inline_value(
+                level + 1,
+                2,
+                left,
+                stats,
+                nested,
+                shapes,
+                v2,
+                packer.as_deref_mut(),
+            )?;
         }
         if !ascii || !keys_fit {
             return Some(None);
@@ -932,6 +1438,8 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        shapes: &mut WireShapes<'a>,
+        v2: bool,
         mut packer: Option<&mut CompactPacker>,
     ) -> Option<bool> {
         let save_left = *left;
@@ -942,6 +1450,7 @@ impl<'a> Cursor<'a> {
         let save_nested_shape = stats.nested_shape_bytes;
         let save_depth = stats.max_rel_depth;
         let save_coll = stats.max_collection;
+        let save_shapes_len = shapes.len();
         let Some((&header, rest)) = self.0.split_first_chunk::<5>() else {
             return None;
         };
@@ -971,9 +1480,19 @@ impl<'a> Cursor<'a> {
                 stats.nested_shape_bytes = save_nested_shape;
                 stats.max_rel_depth = save_depth;
                 stats.max_collection = save_coll;
+                shapes.truncate(save_shapes_len);
                 return Some(false);
             }
-            cur.pass_inline_value(level + 1, 2, left, stats, nested, packer.as_deref_mut())?;
+            cur.pass_inline_value(
+                level + 1,
+                2,
+                left,
+                stats,
+                nested,
+                shapes,
+                v2,
+                packer.as_deref_mut(),
+            )?;
         }
         self.0 = cur.0;
         Some(true)
@@ -987,6 +1506,8 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        shapes: &mut WireShapes<'a>,
+        v2: bool,
         packer: Option<&mut CompactPacker>,
     ) -> Option<()> {
         match self.0 {
@@ -995,6 +1516,61 @@ impl<'a> Cursor<'a> {
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
                 if let Some(p) = packer {
                     p.emit_tag(*tag);
+                }
+                Some(())
+            }
+            [TAG_EMPTY_STRING, rest @ ..] if v2 => {
+                self.0 = rest;
+                stats.amounts.texts += 1;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_tag(TAG_EMPTY_STRING);
+                }
+                Some(())
+            }
+            [TAG_EMPTY_LIST, rest @ ..] if v2 && level < 64 => {
+                self.0 = rest;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_tag(TAG_EMPTY_LIST);
+                }
+                Some(())
+            }
+            [TAG_INT_U8, b, rest @ ..] if v2 => {
+                let raw = [TAG_INT_U8, *b];
+                self.0 = rest;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_raw(&raw);
+                }
+                Some(())
+            }
+            [TAG_INT_I16, b0, b1, rest @ ..] if v2 => {
+                let raw = [TAG_INT_I16, *b0, *b1];
+                self.0 = rest;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_raw(&raw);
+                }
+                Some(())
+            }
+            [TAG_SHORT_STRING, len, rest @ ..] if v2 => {
+                let n = *len as usize;
+                let (bytes, tail) = rest.split_at_checked(n)?;
+                if !valid_utf8(bytes) {
+                    return None;
+                }
+                let raw = &self.0[..2 + n];
+                self.0 = tail;
+                stats.amounts.texts += 1;
+                stats.amounts.bytes += n;
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + n);
+                if let Some(p) = packer {
+                    if n == 0 {
+                        p.emit_tag(TAG_EMPTY_STRING);
+                    } else {
+                        p.emit_raw(raw);
+                    }
                 }
                 Some(())
             }
@@ -1023,7 +1599,78 @@ impl<'a> Cursor<'a> {
                 }
                 Some(())
             }
-            _ => self.pass(level, rel_depth, left, stats, nested, packer),
+            [TAG_PACKED_HUNDREDTHS, b0, b1, b2, b3, rest @ ..] if v2 && level < 64 => {
+                let n = u32::from_le_bytes([*b0, *b1, *b2, *b3]) as usize;
+                *left = left.checked_sub(n)?;
+                let raw = self.0.get(..5 + n)?;
+                self.0 = rest.get(n..)?;
+                stats.amounts.values += n;
+                stats.max_collection = stats.max_collection.max(n as u32);
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + n * 16);
+                if n > 0 {
+                    if level == 63 {
+                        return None;
+                    }
+                    stats.max_rel_depth = stats.max_rel_depth.max(rel_depth.saturating_add(1));
+                }
+                if let Some(p) = packer {
+                    if n == 0 {
+                        p.emit_empty_list();
+                    } else {
+                        p.emit_raw(raw);
+                    }
+                }
+                Some(())
+            }
+            [TAG_PACKED_F64, b0, b1, b2, b3, rest @ ..] if v2 && level < 64 => {
+                let n = u32::from_le_bytes([*b0, *b1, *b2, *b3]) as usize;
+                *left = left.checked_sub(n)?;
+                let total = n.checked_mul(8)?;
+                let raw = self.0.get(..5 + total)?;
+                self.0 = rest.get(total..)?;
+                stats.amounts.values += n;
+                stats.max_collection = stats.max_collection.max(n as u32);
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + n * 16);
+                if n > 0 {
+                    if level == 63 {
+                        return None;
+                    }
+                    stats.max_rel_depth = stats.max_rel_depth.max(rel_depth.saturating_add(1));
+                }
+                if let Some(p) = packer {
+                    if n == 0 {
+                        p.emit_empty_list();
+                    } else {
+                        p.emit_raw(raw);
+                    }
+                }
+                Some(())
+            }
+            [TAG_PACKED_F32, b0, b1, b2, b3, rest @ ..] if v2 && level < 64 => {
+                let n = u32::from_le_bytes([*b0, *b1, *b2, *b3]) as usize;
+                *left = left.checked_sub(n)?;
+                let total = n.checked_mul(4)?;
+                let raw = self.0.get(..5 + total)?;
+                self.0 = rest.get(total..)?;
+                stats.amounts.values += n;
+                stats.max_collection = stats.max_collection.max(n as u32);
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + n * 16);
+                if n > 0 {
+                    if level == 63 {
+                        return None;
+                    }
+                    stats.max_rel_depth = stats.max_rel_depth.max(rel_depth.saturating_add(1));
+                }
+                if let Some(p) = packer {
+                    if n == 0 {
+                        p.emit_empty_list();
+                    } else {
+                        p.emit_raw(raw);
+                    }
+                }
+                Some(())
+            }
+            _ => self.pass(level, rel_depth, left, stats, nested, shapes, v2, packer),
         }
     }
 
@@ -1036,6 +1683,8 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        shapes: &mut WireShapes<'a>,
+        v2: bool,
         mut packer: Option<&mut CompactPacker>,
     ) -> Option<bool> {
         let len = nested.len;
@@ -1060,6 +1709,7 @@ impl<'a> Cursor<'a> {
             let save_nested_shape = stats.nested_shape_bytes;
             let save_depth = stats.max_rel_depth;
             let save_coll = stats.max_collection;
+            let save_shapes_len = shapes.len();
             let save_out = packer.as_deref().map(CompactPacker::buf_len);
             if let Some(p) = packer.as_deref_mut() {
                 p.emit_record_header(n);
@@ -1072,6 +1722,8 @@ impl<'a> Cursor<'a> {
                 left,
                 stats,
                 nested,
+                shapes,
+                v2,
                 packer.as_deref_mut(),
             )?;
             let mut matched = true;
@@ -1091,6 +1743,8 @@ impl<'a> Cursor<'a> {
                     left,
                     stats,
                     nested,
+                    shapes,
+                    v2,
                     packer.as_deref_mut(),
                 )?;
             }
@@ -1116,6 +1770,7 @@ impl<'a> Cursor<'a> {
             stats.nested_shape_bytes = save_nested_shape;
             stats.max_rel_depth = save_depth;
             stats.max_collection = save_coll;
+            shapes.truncate(save_shapes_len);
         }
         Some(false)
     }
@@ -1127,12 +1782,15 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        shapes: &mut WireShapes<'a>,
+        v2: bool,
         mut packer: Option<&mut CompactPacker>,
     ) -> Option<()> {
         if level >= 64 {
             return None;
         }
         stats.max_rel_depth = stats.max_rel_depth.max(rel_depth);
+        let raw_start = self.0;
         match self.byte()? {
             tag @ 0..=2 => {
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
@@ -1221,6 +1879,8 @@ impl<'a> Cursor<'a> {
                         left,
                         stats,
                         nested,
+                        shapes,
+                        v2,
                         packer.as_deref_mut(),
                     )?;
                 }
@@ -1249,6 +1909,8 @@ impl<'a> Cursor<'a> {
                         left,
                         stats,
                         nested,
+                        shapes,
+                        v2,
                         packer.as_deref_mut(),
                     )?
                 {
@@ -1295,6 +1957,8 @@ impl<'a> Cursor<'a> {
                         left,
                         stats,
                         nested,
+                        shapes,
+                        v2,
                         packer.as_deref_mut(),
                     )?;
                 }
@@ -1313,6 +1977,175 @@ impl<'a> Cursor<'a> {
                         };
                         nested.len += 1;
                     }
+                }
+            }
+            TAG_EMPTY_STRING if v2 => {
+                stats.amounts.texts += 1;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_tag(TAG_EMPTY_STRING);
+                }
+            }
+            TAG_EMPTY_LIST if v2 => {
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_tag(TAG_EMPTY_LIST);
+                }
+            }
+            TAG_INT_U8 if v2 => {
+                let b = self.byte()?;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_raw(&[TAG_INT_U8, b]);
+                }
+            }
+            TAG_INT_I16 if v2 => {
+                let (&bytes, rest) = self.0.split_first_chunk::<2>()?;
+                self.0 = rest;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_raw(&[TAG_INT_I16, bytes[0], bytes[1]]);
+                }
+            }
+            TAG_SHORT_STRING if v2 => {
+                let n = self.byte()? as usize;
+                let (bytes, rest) = self.0.split_at_checked(n)?;
+                if !valid_utf8(bytes) {
+                    return None;
+                }
+                self.0 = rest;
+                stats.amounts.texts += 1;
+                stats.amounts.bytes += n;
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + n);
+                if let Some(p) = packer {
+                    if n == 0 {
+                        p.emit_tag(TAG_EMPTY_STRING);
+                    } else {
+                        p.emit_raw(&raw_start[..2 + n]);
+                    }
+                }
+            }
+            tag @ (TAG_PACKED_F64 | TAG_PACKED_F32 | TAG_PACKED_HUNDREDTHS) if v2 => {
+                let stride = match tag {
+                    TAG_PACKED_F64 => 8,
+                    TAG_PACKED_F32 => 4,
+                    _ => 1,
+                };
+                let n = self.count()?;
+                *left = left.checked_sub(n)?;
+                let total = n.checked_mul(stride)?;
+                self.0 = self.0.get(total..)?;
+                stats.amounts.values += n;
+                stats.max_collection = stats.max_collection.max(n as u32);
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + n * 16);
+                if n > 0 {
+                    if level == 63 {
+                        return None;
+                    }
+                    stats.max_rel_depth = stats.max_rel_depth.max(rel_depth.saturating_add(1));
+                }
+                if let Some(p) = packer {
+                    if n == 0 {
+                        p.emit_empty_list();
+                    } else {
+                        p.emit_raw(&raw_start[..5 + total]);
+                    }
+                }
+            }
+            17 if v2 => {
+                let id = self.count()?;
+                let n = self.items(left, 5)?;
+                if n > 0 && level == 63 {
+                    return None;
+                }
+                let mut names = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let key = self.bytes()?;
+                    if key.len() > STRING_BYTES {
+                        return None;
+                    }
+                    names.push(std::str::from_utf8(key).ok()?);
+                }
+                shapes.define(id, names)?;
+                let def = shapes.get(id)?;
+                let total_name_bytes = def.total_name_bytes;
+                let keys_bytes = def.keys_bytes;
+                let gid = def.global_id as usize;
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + total_name_bytes);
+                stats.amounts.values += n;
+                stats.amounts.records += 1;
+                stats.max_collection = stats.max_collection.max(n as u32);
+                let child_depth = rel_depth.saturating_add(1);
+                if n > 0 {
+                    stats.max_rel_depth = stats.max_rel_depth.max(child_depth);
+                    if rel_depth > 1 {
+                        stats.nested_keys += n;
+                        let word = &mut stats.seen_v2[gid >> 6];
+                        let mask = 1u64 << (gid & 63);
+                        if *word & mask == 0 {
+                            *word |= mask;
+                            stats.nested_shape_bytes += keys_bytes;
+                        }
+                    }
+                }
+                if let Some(p) = packer.as_deref_mut() {
+                    p.emit_shaped_record(gid as u16);
+                }
+                for _ in 0..n {
+                    self.pass_inline_value(
+                        level + 1,
+                        child_depth,
+                        left,
+                        stats,
+                        nested,
+                        shapes,
+                        true,
+                        packer.as_deref_mut(),
+                    )?;
+                }
+            }
+            18 if v2 => {
+                let id = self.count()?;
+                let def = shapes.get(id)?;
+                let n = def.names.len();
+                let total_name_bytes = def.total_name_bytes;
+                let keys_bytes = def.keys_bytes;
+                let gid = def.global_id as usize;
+                if n > self.0.len() || (n > 0 && level == 63) {
+                    return None;
+                }
+                *left = left.checked_sub(n)?;
+                stats.input_bytes = stats.input_bytes.saturating_add(16 + total_name_bytes);
+                stats.amounts.values += n;
+                stats.amounts.records += 1;
+                stats.max_collection = stats.max_collection.max(n as u32);
+                let child_depth = rel_depth.saturating_add(1);
+                if n > 0 {
+                    stats.max_rel_depth = stats.max_rel_depth.max(child_depth);
+                    if rel_depth > 1 {
+                        stats.nested_keys += n;
+                        let word = &mut stats.seen_v2[gid >> 6];
+                        let mask = 1u64 << (gid & 63);
+                        if *word & mask == 0 {
+                            *word |= mask;
+                            stats.nested_shape_bytes += keys_bytes;
+                        }
+                    }
+                }
+                if let Some(p) = packer.as_deref_mut() {
+                    p.emit_shaped_record(gid as u16);
+                }
+                for _ in 0..n {
+                    self.pass_inline_value(
+                        level + 1,
+                        child_depth,
+                        left,
+                        stats,
+                        nested,
+                        shapes,
+                        true,
+                        packer.as_deref_mut(),
+                    )?;
                 }
             }
             _ => return None,
@@ -1367,6 +2200,8 @@ impl<'a> Cursor<'a> {
         arena: &mut Arena,
         left: &mut usize,
         depth: usize,
+        v2: bool,
+        shapes: &mut WireShapes<'a>,
     ) -> Result<Value> {
         if depth > VALUE_DEPTH {
             return Err(LIMIT);
@@ -1400,7 +2235,7 @@ impl<'a> Cursor<'a> {
                     return Ok(list);
                 }
                 *self = items;
-                arena.import_items(None, n, |a, _| self.import(constants, a, left, depth + 1))
+                arena.import_items(None, n, |a, _| self.import(constants, a, left, depth + 1, v2, shapes))
             }
             7 => {
                 let n = self.count().ok_or(MALFORMED)?;
@@ -1408,14 +2243,86 @@ impl<'a> Cursor<'a> {
                 let first = names.bytes();
                 let mark = arena.mark();
                 if let Some(known) = first.and_then(|first| arena.known_record(n, first)) {
-                    if let Some(made) = self.record(known, n, constants, arena, left, depth)? {
+                    if let Some(made) = self.record(known, n, constants, arena, left, depth, v2, shapes)? {
                         return Ok(made);
                     }
                 }
                 arena.rewind(mark);
                 (self.0, *left) = (whole, before);
-                super::packet::one(&mut self.0, |row| row.import(constants, arena, left, depth))
-                    .ok_or(MALFORMED)?
+                super::packet::one_with_shapes(&mut self.0, v2, shapes, |row| {
+                    row.import(constants, arena, left, depth)
+                })
+                .ok_or(MALFORMED)?
+            }
+            TAG_EMPTY_STRING if v2 => arena.push_text(""),
+            TAG_EMPTY_LIST if v2 => Ok(arena.empty_list()),
+            TAG_INT_U8 if v2 => Ok(Value::Int(self.byte().ok_or(MALFORMED)? as i64)),
+            TAG_INT_I16 if v2 => {
+                let (&bytes, rest) = self.0.split_first_chunk::<2>().ok_or(MALFORMED)?;
+                self.0 = rest;
+                Ok(Value::Int(i16::from_le_bytes(bytes) as i64))
+            }
+            TAG_SHORT_STRING if v2 => {
+                let n = self.byte().ok_or(MALFORMED)? as usize;
+                let (bytes, rest) = self.0.split_at_checked(n).ok_or(MALFORMED)?;
+                self.0 = rest;
+                let text = std::str::from_utf8(bytes).map_err(|_| MALFORMED)?;
+                *left = left.checked_sub(n).ok_or(LIMIT)?;
+                arena.push_text(text)
+            }
+            tag @ (TAG_PACKED_F64 | TAG_PACKED_F32 | TAG_PACKED_HUNDREDTHS) if v2 => {
+                let n = self.count().ok_or(MALFORMED)?;
+                if n == 0 {
+                    return Ok(arena.empty_list());
+                }
+                if n > COLLECTION_LIMIT || depth + 1 > VALUE_DEPTH {
+                    return Err(LIMIT);
+                }
+                let stride = match tag {
+                    TAG_PACKED_F64 => 8,
+                    TAG_PACKED_F32 => 4,
+                    _ => 1,
+                };
+                let total = n.checked_mul(stride).ok_or(MALFORMED)?;
+                let (body, rest) = self.0.split_at_checked(total).ok_or(MALFORMED)?;
+                self.0 = rest;
+                *left = left.checked_sub(16 * n).ok_or(LIMIT)?;
+                match stride {
+                    8 => {
+                        let mut chunks = body.chunks_exact(8);
+                        arena
+                            .import_plain(n, || {
+                                let c = chunks.next()?;
+                                Some(Value::Double(f64::from_le_bytes(c.try_into().unwrap())))
+                            })?
+                            .ok_or(MALFORMED)
+                    }
+                    4 => {
+                        let mut chunks = body.chunks_exact(4);
+                        arena
+                            .import_plain(n, || {
+                                let c = chunks.next()?;
+                                Some(Value::Double(f32::from_le_bytes(c.try_into().unwrap()) as f64))
+                            })?
+                            .ok_or(MALFORMED)
+                    }
+                    _ => {
+                        let mut iter = body.iter();
+                        arena
+                            .import_plain(n, || {
+                                let &b = iter.next()?;
+                                Some(Value::Double(f64::from_bits(HUNDREDTHS[b as usize])))
+                            })?
+                            .ok_or(MALFORMED)
+                    }
+                }
+            }
+            17 | 18 if v2 => {
+                (self.0, *left) = (whole, before);
+                super::packet::one_with_shapes(&mut self.0, true, shapes, |row| {
+                    row.import(constants, arena, left, depth)
+                })
+                .ok_or(MALFORMED)?
             }
             _ => Err(MALFORMED),
         }
@@ -1429,6 +2336,8 @@ impl<'a> Cursor<'a> {
         arena: &mut Arena,
         left: &mut usize,
         depth: usize,
+        v2: bool,
+        shapes: &mut WireShapes<'a>,
     ) -> Result<Option<Value>> {
         let mut fields = [Value::Null; SMALL];
         for i in 0..n {
@@ -1437,7 +2346,7 @@ impl<'a> Cursor<'a> {
                 return Ok(None);
             };
             *left = left.checked_sub(name.len()).ok_or(LIMIT)?;
-            fields[at] = self.import(constants, arena, left, depth + 1)?;
+            fields[at] = self.import(constants, arena, left, depth + 1, v2, shapes)?;
         }
         arena.known_made(known, &fields[..n])
     }
@@ -1885,6 +2794,64 @@ mod tests {
                 .map(|&v| view.text(v).unwrap())
                 .collect();
             assert_eq!(got, expected);
+
+            let mut arena2 = Arena::default();
+            let list2 = super::import_streamed_list(
+                &constants,
+                &mut arena2,
+                total,
+                |start, count, buf| {
+                    let mut w = Writer(b"LPI2".to_vec(), 1);
+                    w.head(6, count);
+                    let mut defined = false;
+                    for i in start..start + count {
+                        if heterogeneous && i == 150 {
+                            w.0.push(11);
+                            w.0.extend((i as i16).to_le_bytes());
+                            continue;
+                        }
+                        if !defined {
+                            defined = true;
+                            w.head(17, 0);
+                            w.0.extend(4u32.to_le_bytes());
+                            for k in ["day", "id", "peaks", "text"] {
+                                w.text(k);
+                            }
+                        } else {
+                            w.head(18, 0);
+                        }
+                        let day = if i < 160 { "Monday" } else { "Today" };
+                        w.0.push(12);
+                        w.0.push(day.len() as u8);
+                        w.0.extend(day.bytes());
+                        w.0.push(11);
+                        w.0.extend(((i + 1) as i16).to_le_bytes());
+                        w.head(16, 4);
+                        w.0.extend([0, 25, 50, 75]);
+                        let text = if i % 3 == 0 { "日本語" } else { "plain" };
+                        w.0.push(12);
+                        w.0.push(text.len() as u8);
+                        w.0.extend(text.bytes());
+                    }
+                    buf.clear();
+                    buf.extend_from_slice(&w.0);
+                    true
+                },
+            )
+            .unwrap();
+            if !heterogeneous {
+                assert!(arena2.chunk_count() >= 9);
+                assert_eq!(arena2.materialized_chunks(), 0);
+            }
+            let Value::List(range2) = list2 else { panic!() };
+            let view2 = Values { constants: &constants, arena: &arena2 };
+            let got2: Vec<_> = view2
+                .list(range2)
+                .unwrap()
+                .iter()
+                .map(|&v| view2.text(v).unwrap())
+                .collect();
+            assert_eq!(got2, expected);
         }
 
         let mut arena = Arena::default();
@@ -1892,6 +2859,26 @@ mod tests {
             super::import_streamed_list(&constants, &mut arena, 0, |_, _, _| false).unwrap(),
             arena.empty_list(),
         );
+        {
+            let mut arena_d = Arena::default();
+            let list_d = super::import_streamed_list(&constants, &mut arena_d, 300, |start, want, buf| {
+                buf.clear();
+                buf.extend_from_slice(b"LPI2\x10");
+                buf.extend_from_slice(&(want as u32).to_le_bytes());
+                for i in start..start + want {
+                    buf.push((i % 101) as u8);
+                }
+                true
+            })
+            .unwrap();
+            let Value::List(range_d) = list_d else { panic!() };
+            let view_d = Values { constants: &constants, arena: &arena_d };
+            let got_d = view_d.list(range_d).unwrap();
+            assert_eq!(got_d.len(), 300);
+            assert_eq!(got_d[0], Value::Double(0.0));
+            assert_eq!(got_d[42], Value::Double(0.42));
+            assert_eq!(got_d[299], Value::Double(0.97));
+        }
         assert!(super::import_streamed_list(&constants, &mut arena, 4, |_, _, _| false).is_err());
         assert!(
             super::import_streamed_list(&constants, &mut arena, 4, |_, _, buf| {
@@ -1909,5 +2896,313 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn lpi2_compact_rows_match_lpi1_and_refuse_corrupt() {
+        let count = 320;
+        let mut w1 = Writer(b"LPI1".to_vec(), 7);
+        let mut w2 = Writer(b"LPI2".to_vec(), 7);
+        for w in [&mut w1, &mut w2] {
+            for _ in 0..3 {
+                w.head(6, 1);
+            }
+            w.head(6, count);
+        }
+        let mut quote_defined = false;
+        let mut react_defined = false;
+        for i in 0..count {
+            w1.head(7, 7);
+            if i == 0 {
+                w2.head(17, 0);
+                w2.0.extend(7u32.to_le_bytes());
+                for k in ["day", "empty", "id", "peaks", "quote", "reactions", "text"] {
+                    w2.text(k);
+                }
+            } else {
+                w2.head(18, 0);
+            }
+            let day = if i == 0 {
+                ""
+            } else if i < 160 {
+                "Monday"
+            } else {
+                "Today"
+            };
+            w1.text("day");
+            w1.0.push(5);
+            w1.text(day);
+            if day.is_empty() {
+                w2.0.push(8);
+            } else {
+                w2.0.push(12);
+                w2.0.push(day.len() as u8);
+                w2.0.extend(day.bytes());
+            }
+
+            w1.text("empty");
+            w1.head(6, 0);
+            w2.0.push(9);
+
+            let id_val: i64 = match i {
+                0 => 0,
+                1 => 255,
+                2 => -32768,
+                3 => 32767,
+                4 => 1_000_000,
+                _ => i as i64,
+            };
+            w1.text("id");
+            w1.0.push(3);
+            w1.0.extend(id_val.to_le_bytes());
+            if (0..=255).contains(&id_val) {
+                w2.0.push(10);
+                w2.0.push(id_val as u8);
+            } else if (i16::MIN as i64..=i16::MAX as i64).contains(&id_val) {
+                w2.0.push(11);
+                w2.0.extend((id_val as i16).to_le_bytes());
+            } else {
+                w2.0.push(3);
+                w2.0.extend(id_val.to_le_bytes());
+            }
+
+            w1.text("peaks");
+            w1.head(6, 12);
+            match i % 3 {
+                0 => {
+                    w2.head(16, 12);
+                    for k in 0..12 {
+                        let b = ((i + k * 7) % 256) as u8;
+                        let d = b as f64 / 100.0;
+                        w1.0.push(4);
+                        w1.0.extend(d.to_le_bytes());
+                        w2.0.push(b);
+                    }
+                }
+                1 => {
+                    w2.head(15, 12);
+                    for k in 0..12 {
+                        let f = (k as f32) * 0.25 - 1.5;
+                        let d = f as f64;
+                        w1.0.push(4);
+                        w1.0.extend(d.to_le_bytes());
+                        w2.0.extend(f.to_le_bytes());
+                    }
+                }
+                _ => {
+                    w2.head(14, 12);
+                    for k in 0..12 {
+                        let d = (k as f64) / 3.0 + (i as f64) * 0.001;
+                        w1.0.push(4);
+                        w1.0.extend(d.to_le_bytes());
+                        w2.0.extend(d.to_le_bytes());
+                    }
+                }
+            }
+
+            w1.text("quote");
+            if i % 4 == 0 {
+                w1.head(7, 2);
+                w1.text("sender");
+                w1.0.push(5);
+                w1.text("Marta");
+                w1.text("text");
+                w1.0.push(5);
+                w1.text("привет 🎉");
+                if !quote_defined {
+                    quote_defined = true;
+                    w2.head(17, 1);
+                    w2.0.extend(2u32.to_le_bytes());
+                    w2.text("sender");
+                    w2.text("text");
+                } else {
+                    w2.head(18, 1);
+                }
+                w2.0.push(12);
+                w2.0.push(5);
+                w2.0.extend(b"Marta");
+                let qt = "привет 🎉";
+                w2.0.push(12);
+                w2.0.push(qt.len() as u8);
+                w2.0.extend(qt.bytes());
+            } else {
+                w1.0.push(0);
+                w2.0.push(0);
+            }
+
+            w1.text("reactions");
+            w1.head(6, 2);
+            w2.head(6, 2);
+            for r in 0..2 {
+                let emoji = if r == 0 { "😀" } else { "🔥" };
+                w1.head(7, 2);
+                w1.text("count");
+                w1.0.push(3);
+                w1.0.extend((r as i64 + 1).to_le_bytes());
+                w1.text("emoji");
+                w1.0.push(5);
+                w1.text(emoji);
+                if !react_defined {
+                    react_defined = true;
+                    w2.head(17, 2);
+                    w2.0.extend(2u32.to_le_bytes());
+                    w2.text("count");
+                    w2.text("emoji");
+                } else {
+                    w2.head(18, 2);
+                }
+                w2.0.push(10);
+                w2.0.push((r + 1) as u8);
+                w2.0.push(12);
+                w2.0.push(emoji.len() as u8);
+                w2.0.extend(emoji.bytes());
+            }
+
+            let text = if i % 3 == 0 { "Привет мир 日本語 🎉" } else { "plain ascii text" };
+            w1.text("text");
+            w1.0.push(5);
+            w1.text(text);
+            w2.0.push(12);
+            w2.0.push(text.len() as u8);
+            w2.0.extend(text.bytes());
+        }
+        assert!(w2.0.len() * 2 < w1.0.len());
+
+        let (p1, r1) = both(&w1.0, 8 << 20);
+        let p2 = packet::page(&w2.0, |root| inner(root, |value| import(value, 8 << 20)));
+        assert_eq!(p2, p1);
+        let (t2, left2, _) = p2.unwrap().unwrap();
+        let (tr, leftr, _) = r1.unwrap().unwrap();
+        assert_eq!(t2, tr);
+        assert_eq!(left2, leftr);
+
+        let constants = Constants::from_strings(vec!["day", "id", "text", "missing"]);
+        packet::page(&w2.0, |root| {
+            inner(root, |value| {
+                let mut arena = Arena::default();
+                let list = value.value(&constants, &mut arena).unwrap();
+                let Value::List(range) = list else { panic!() };
+                assert!(arena.chunk_count() >= 10);
+                assert_eq!(arena.materialized_chunks(), 0);
+                let items = Values { constants: &constants, arena: &arena }.list(range).unwrap().to_vec();
+                for (i, &item) in items.iter().enumerate() {
+                    let Value::Record(rec) = item else { panic!() };
+                    let expected_id: i64 = match i {
+                        0 => 0,
+                        1 => 255,
+                        2 => -32768,
+                        3 => 32767,
+                        4 => 1_000_000,
+                        _ => i as i64,
+                    };
+                    assert_eq!(
+                        arena.lookup_record_field(&constants, rec, crate::model::StringId(1)).unwrap(),
+                        Value::Int(expected_id),
+                    );
+                }
+                assert_eq!(arena.materialized_chunks(), 0);
+                let view = Values { constants: &constants, arena: &arena };
+                assert!(view.text(items[0]).unwrap().contains("Marta"));
+                assert!(view.text(items[1]).unwrap().contains("🔥"));
+            });
+        })
+        .unwrap();
+
+        for cut in [1, 5, 50, 500] {
+            assert!(packet::page(&w2.0[..w2.0.len() - cut], |_| ()).is_none());
+        }
+        let mut bad_v1 = w2.0.clone();
+        bad_v1[3] = b'1';
+        assert!(packet::page(&bad_v1, |_| ()).is_none());
+        let mut bad_id = b"LPI2".to_vec();
+        bad_id.extend([18, 0, 0, 0, 0]);
+        assert!(packet::page(&bad_id, |_| ()).is_none());
+        let mut bad_def = b"LPI2".to_vec();
+        bad_def.extend([17, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(packet::page(&bad_def, |_| ()).is_none());
+        let mut bad_utf8 = w2.0.clone();
+        *bad_utf8.last_mut().unwrap() = 0xff;
+        assert!(packet::page(&bad_utf8, |_| ()).is_none());
+
+        let mut mixed1 = Writer(b"LPI1".to_vec(), 1);
+        let mut mixed2 = Writer(b"LPI2".to_vec(), 1);
+        for w in [&mut mixed1, &mut mixed2] {
+            w.head(6, 2);
+            if w.0[3] == b'2' {
+                w.head(17, 0);
+                w.0.extend(2u32.to_le_bytes());
+                w.text("a");
+                w.text("b");
+                w.0.extend([10, 7]);
+                w.head(16, 2);
+                w.0.extend([25, 150]);
+            } else {
+                w.head(7, 2);
+                w.text("a");
+                w.0.push(3);
+                w.0.extend(7i64.to_le_bytes());
+                w.text("b");
+                w.head(6, 2);
+                w.0.push(4);
+                w.0.extend(0.25f64.to_le_bytes());
+                w.0.push(4);
+                w.0.extend(1.5f64.to_le_bytes());
+            }
+            w.head(6, 1);
+            w.head(6, 1);
+            w.head(6, 260);
+            for i in 0..260 {
+                if i % 2 == 0 {
+                    if w.0[3] == b'2' {
+                        w.head(18, 0);
+                        w.0.extend([11]);
+                        w.0.extend((i as i16).to_le_bytes());
+                        w.0.extend([12, 4, b'e', b'v', b'e', b'n']);
+                    } else {
+                        w.head(7, 2);
+                        w.text("a");
+                        w.0.push(3);
+                        w.0.extend((i as i64).to_le_bytes());
+                        w.text("b");
+                        w.0.push(5);
+                        w.text("even");
+                    }
+                } else if i == 1 {
+                    if w.0[3] == b'2' {
+                        w.head(17, 1);
+                        w.0.extend(1u32.to_le_bytes());
+                        w.text("c");
+                        w.0.push(8);
+                    } else {
+                        w.head(7, 1);
+                        w.text("c");
+                        w.0.push(5);
+                        w.text("");
+                    }
+                } else if w.0[3] == b'2' {
+                    w.head(18, 1);
+                    w.0.push(9);
+                } else {
+                    w.head(7, 1);
+                    w.text("c");
+                    w.head(6, 0);
+                }
+            }
+        }
+        let m1 = packet::page(&mixed1.0, |root| {
+            let constants = Constants::default();
+            let mut arena = Arena::default();
+            let mut left = 8 << 20;
+            let v = root.import(&constants, &mut arena, &mut left, 0).unwrap();
+            (Values { constants: &constants, arena: &arena }.text(v).unwrap(), left)
+        });
+        let m2 = packet::page(&mixed2.0, |root| {
+            let constants = Constants::default();
+            let mut arena = Arena::default();
+            let mut left = 8 << 20;
+            let v = root.import(&constants, &mut arena, &mut left, 0).unwrap();
+            (Values { constants: &constants, arena: &arena }.text(v).unwrap(), left)
+        });
+        assert_eq!(m2, m1);
     }
 }

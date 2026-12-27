@@ -1606,6 +1606,7 @@ fn built_in_shader_fills_draw_without_a_document_picture() {
         arguments: [[0.; 4]; 8],
         seconds: 0.,
         moving: false,
+        passes: Vec::new(),
         blurs: Vec::new(),
         starts: Vec::new(),
         columns: 0,

@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bench_time import measure_bytes
+
 parser = argparse.ArgumentParser(description="Compare the Rust and Swift regular expressions, or time both with --time.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
 parser.add_argument("--cases", type=int, default=60000, help="number of random patterns")
@@ -121,15 +124,17 @@ def ask(program, lines, *arguments):
     return answers
 
 
+KEPT_PATTERNS = 20000
+
+
 def peak(program, mode, text):
-    child = subprocess.Popen([program, *filter(None, [mode])], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-    child.stdin.write(text.encode())
-    child.stdin.close()
-    _, status, usage = os.wait4(child.pid, 0)
-    child.returncode = os.waitstatus_to_exitcode(status)
-    if child.returncode:
-        raise RuntimeError(f"{program} {mode}: {child.returncode}")
-    return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    args = [mode] if mode else []
+    output, _, _, rss = measure_bytes(program, *args, stream=text.encode())
+    if mode == "keep" and output.strip() != str(KEPT_PATTERNS).encode():
+        raise RuntimeError(f"{program} did not keep {KEPT_PATTERNS:,} patterns")
+    if not mode and len(output.splitlines()) != len(text.splitlines()):
+        raise RuntimeError(f"{program} returned the wrong number of results")
+    return rss
 
 
 chat = "plain chat message without links 42 "
@@ -183,8 +188,10 @@ if args.time:
     if os.name != "nt":
         for name, mode, text in (("memory of one kept pattern: ^[0-9]+$", "keep", "^[0-9]+$\n"), ("memory of one kept pattern: trim", "keep", trim + "\n"),
                                  ("memory of one kept pattern: mail address", "keep", mail + "\n"), ("empty loop: peak of the process", "", heavy["empty loop (a|b*)*c, 2,000 bytes, extract"])):
-            sizes = [(peak(program, mode, text) - peak(program, "", "")) / (20000 if mode else 1) for program in programs]
-            print(f"| {name} | " + " | ".join(f"{size:,.0f} bytes" for size in sizes) + " |" + (f" {sizes[0] / sizes[1]:.1f}x |" if len(sizes) == 2 and min(sizes) > 0 else " not measurable |"))
+            sizes = [(peak(program, mode, text) - peak(program, "", "")) / (KEPT_PATTERNS if mode else 1) for program in programs]
+            values = " | ".join(f"{size:,.0f} bytes" if size > 0 else "not measurable" for size in sizes)
+            ratio = f" {sizes[0] / sizes[1]:.1f}x |" if len(sizes) == 2 and min(sizes) > 0 else " not measurable |"
+            print(f"| {name} | {values} |{ratio}")
     raise SystemExit
 
 rng = random.Random(args.seed)

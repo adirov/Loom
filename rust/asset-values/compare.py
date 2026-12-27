@@ -10,11 +10,15 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import unicodedata
 from pathlib import Path
 
 crate = Path(__file__).resolve().parent
+sys.path.insert(0, str(crate.parent / "tools"))
+from bench_time import measure_bytes
+
 LAST_SWIFT = "83b4eb2e4452aebb6d22d0c10c5a703e28bef7ca"
 suffix = ".exe" if os.name == "nt" else ""
 NAMES = ["JSON", "PLUGIN_METADATA", "STORE_REGISTRY", "STORE_BLOB", "WIDGET_STATE", "WIDGET_CALLBACK", "WIDGET_RENDER_MESSAGE",
@@ -419,16 +423,22 @@ def files(rng):
 
 
 def measure(program, operation, path, rounds):
-    process = subprocess.Popen([program, str(operation), path, str(rounds)], stdout=subprocess.PIPE)
-    lines = process.stdout.read().split(b"\n")[:-1]
-    peak = 0
-    if hasattr(os, "wait4"):
-        _, status, usage = os.wait4(process.pid, 0)
-        process.returncode = os.waitstatus_to_exitcode(status)
-        peak = usage.ru_maxrss / (1 << 20 if os.uname().sysname == "Darwin" else 1 << 10)
-    if process.wait() or any(line.split()[1] == b"0" for line in lines):
-        raise SystemExit(f"{program} refused {path}")
-    times = sorted(int(line.split()[0]) / 1e6 for line in lines)
+    args = [program, str(operation), path, str(rounds)]
+    if os.name == "nt":
+        output, peak = subprocess.check_output(args), 0
+    else:
+        output, _, _, peak = measure_bytes(*args)
+    peak /= 1 << 20
+    lines = output.splitlines()
+    if len(lines) != rounds:
+        raise SystemExit(f"{program} returned {len(lines)} timings for {path}, expected {rounds}")
+    times = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) != 2 or not fields[0].isdigit() or fields[1] != b"1":
+            raise SystemExit(f"{program} refused {path} or returned an invalid timing: {line!r}")
+        times.append(int(fields[0]) / 1e6)
+    times.sort()
     return (times[len(times) // 2], times[len(times) * 95 // 100], peak) if times else (0, 0, peak)
 
 

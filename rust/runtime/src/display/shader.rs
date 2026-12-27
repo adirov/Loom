@@ -245,6 +245,15 @@ impl ClockSpec {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ShaderPass {
+    pub name: Option<Arc<str>>,
+    pub arguments: ShaderArguments,
+    pub scale: [f32; 2],
+    pub pointer: Option<u8>,
+    pub blur: Option<super::FillBlur>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shader {
     name: Arc<str>,
     arguments: ShaderArguments,
@@ -253,6 +262,7 @@ pub struct Shader {
     still: bool,
     trusted: bool,
     pub is_partial: bool,
+    passes: Vec<ShaderPass>,
     blurs: Vec<super::FillBlur>,
     clock: Option<ClockSpec>,
     mosaic: Option<(Arc<[f32]>, u32)>,
@@ -267,6 +277,7 @@ pub struct SceneShader {
     pub arguments: ShaderArguments,
     pub seconds: f32,
     pub moving: bool,
+    pub passes: Vec<ShaderPass>,
     pub blurs: Vec<super::FillBlur>,
     pub starts: Vec<f32>,
     pub columns: u32,
@@ -1076,6 +1087,81 @@ fn effect_moves(name: &str) -> bool {
         || !BUILTIN_EFFECTS.contains(&name)
 }
 
+fn read_fill_passes(
+    fields: &Fields<'_>,
+    theme: &mut Theme,
+    limit: f64,
+    trusted: bool,
+) -> Result<(Vec<ShaderPass>, Vec<super::FillBlur>)> {
+    let Some(items) = fields.list("passes")? else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    if items.len() > 8 {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut parsed = Vec::with_capacity(items.len());
+    for &item in items {
+        let nested = Fields {
+            values: fields.values,
+            record: item,
+        };
+        if let Some(Value::String(id)) = nested.find("shader")? {
+            let shader_name = fields.values.string(id)?;
+            if !trusted
+                || shader_name.is_empty()
+                || shader_name.len() > 200
+                || nested.find("blur")?.is_some()
+                || nested.find("edge")?.is_some()
+                || nested.find("within")?.is_some()
+                || nested.find("linear")?.is_some()
+            {
+                return Ok((Vec::new(), Vec::new()));
+            }
+            let scale = match nested.find("scale")? {
+                None | Some(Value::Null) => [1.0_f32; 2],
+                Some(v) => {
+                    let Some(axes) = super::fill_blur::axes(fields.values, v) else {
+                        return Ok((Vec::new(), Vec::new()));
+                    };
+                    axes.map(|s| s.clamp(0.125, 1.0) as f32)
+                }
+            };
+            let pointer = match nested.find("pointer")? {
+                None | Some(Value::Null) => None,
+                Some(v) => match fields.values.integer(v) {
+                    Some(slot) if (0..8).contains(&slot) => Some(slot as u8),
+                    _ => return Ok((Vec::new(), Vec::new())),
+                },
+            };
+            let args = arguments(&nested, theme, limit)?;
+            parsed.push(ShaderPass {
+                name: Some(Arc::from(shader_name)),
+                arguments: args,
+                scale,
+                pointer,
+                blur: None,
+            });
+        } else if let Some(blur) = super::fill_blur::pass(fields.values, item) {
+            parsed.push(ShaderPass {
+                name: None,
+                arguments: Default::default(),
+                scale: blur.scale,
+                pointer: None,
+                blur: Some(blur),
+            });
+        } else {
+            return Ok((Vec::new(), Vec::new()));
+        }
+    }
+    let own = parsed
+        .iter()
+        .rposition(|p| p.name.is_some())
+        .map_or(0, |i| i + 1);
+    let blurs = parsed[own..].iter().filter_map(|p| p.blur).collect();
+    parsed.truncate(own);
+    Ok((parsed, blurs))
+}
+
 impl Shader {
     pub(super) fn read(
         fields: &Fields<'_>,
@@ -1111,8 +1197,8 @@ impl Shader {
         if !fills && has_instances {
             return Ok(None);
         }
-        let blurs = if fills {
-            super::fill_blur::trailing(fields)?
+        let (passes, blurs) = if fills {
+            read_fill_passes(fields, theme, limit, trusted)?
         } else {
             let Some(passes) = super::fill_blur::effect_passes(fields)? else {
                 return Ok(None);
@@ -1120,7 +1206,7 @@ impl Shader {
             if name == "identity" && passes.is_empty() {
                 return Ok(None);
             }
-            passes
+            (Vec::new(), passes)
         };
         let clock = match fields.find("clock")? {
             Some(v) if v != Value::Null => ClockSpec::read(fields.values, v)?,
@@ -1169,6 +1255,7 @@ impl Shader {
             fills,
             still: truthy("still")?,
             trusted,
+            passes,
             blurs,
             clock,
             mosaic,
@@ -1179,13 +1266,24 @@ impl Shader {
         }))
     }
 
-    pub(super) fn argument(&self, slot: usize) -> [f32; 4] {
-        self.arguments.get(slot).copied().unwrap_or_default()
+    pub(super) fn needs_argument(&self, slot: usize, value: [f32; 4]) -> bool {
+        self.arguments.get(slot).copied().unwrap_or_default() != value
+            || self.passes.iter().any(|pass| {
+                pass.pointer.is_some_and(|p| usize::from(p) == slot)
+                    && pass.arguments.get(slot).copied().unwrap_or_default() != value
+            })
     }
 
     pub(super) fn set_argument(&mut self, slot: usize, value: [f32; 4]) {
         if let Some(argument) = self.arguments.get_mut(slot) {
             *argument = value;
+        }
+        for pass in &mut self.passes {
+            if pass.pointer.is_some_and(|p| usize::from(p) == slot)
+                && let Some(argument) = pass.arguments.get_mut(slot)
+            {
+                *argument = value;
+            }
         }
     }
 
@@ -1221,6 +1319,7 @@ impl Shader {
             arguments: self.arguments,
             seconds,
             moving,
+            passes: self.passes.clone(),
             blurs: self.blurs.clone(),
             starts: Vec::new(),
             columns: 0,
@@ -1300,6 +1399,7 @@ impl Shader {
             arguments: self.arguments,
             seconds,
             moving,
+            passes: Vec::new(),
             blurs: self.blurs.clone(),
             starts,
             columns,
@@ -1476,5 +1576,54 @@ mod tests {
         let (_, untrusted_atlas, untrusted_partial) = read_textures(values, textures, false).unwrap();
         assert!(untrusted_atlas.is_none());
         assert!(untrusted_partial);
+    }
+
+    #[test]
+    fn shader_passes_preserve_shader_steps_and_update_pointer_slot() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let record = Input::Record(&[
+            ("value", Input::Text("walletCardClear")),
+            ("fill", Input::Bool(true)),
+            (
+                "passes",
+                Input::List(&[
+                    Input::Record(&[
+                        ("shader", Input::Text("walletCardBevel")),
+                        ("scale", Input::Double(0.25)),
+                        (
+                            "args",
+                            Input::List(&[
+                                Input::Double(1.0),
+                                Input::Double(2.0),
+                                Input::Double(0.0),
+                                Input::Double(0.0),
+                            ]),
+                        ),
+                        ("pointer", Input::Int(0)),
+                    ]),
+                    Input::Record(&[("blur", Input::Double(8.0))]),
+                ]),
+            ),
+        ])
+        .value(&constants, &mut arena)
+        .unwrap();
+        let values = Values { constants: &constants, arena: &arena };
+        let fields = Fields { values, record };
+        let mut theme = Theme::standard(false);
+        let mut shader = Shader::read(&fields, record, Kind::Rect, &mut theme, 128.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(shader.passes.len(), 1);
+        assert_eq!(shader.passes[0].name.as_deref(), Some("walletCardBevel"));
+        assert_eq!(shader.passes[0].scale, [0.25, 0.25]);
+        assert_eq!(shader.passes[0].pointer, Some(0));
+        assert_eq!(shader.passes[0].arguments[0], [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(shader.passes[0].arguments[1], [2.0, 0.0, 0.0, 0.0]);
+        assert_eq!(shader.blurs.len(), 1);
+        assert!(shader.needs_argument(0, [0.0, 0.0, 0.0, 0.0]));
+        shader.set_argument(0, [0.4, -0.2, 0.0, 0.0]);
+        assert_eq!(shader.passes[0].arguments[0], [0.4, -0.2, 0.0, 0.0]);
+        assert!(!shader.needs_argument(0, [0.4, -0.2, 0.0, 0.0]));
     }
 }

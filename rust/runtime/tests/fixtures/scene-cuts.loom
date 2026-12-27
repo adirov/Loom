@@ -1,0 +1,19 @@
+state on = false
+state count = 0
+
+on toggle() { on = !on }
+on bump(i) { count = i }
+
+VStack(spacing: 0) {
+    ScrollView { VStack(spacing: 0) {
+        for i in range(30) key i {
+            HStack { HStack { Text("grows \(i)") }.padding(3).background("accent") }.scale(on || i % 3 == 0 ? 1 : 0).animation(0.2)
+            HStack { Text(count == i ? "picked" : "row \(i)") }.padding(5).background("card")
+        }
+    } }.frame(height: 300)
+    HStack { HStack { Text("grows") }.background("accent") }.scale(on ? 1 : 0).animation(0.3)
+    HStack { HStack { Text("turns") }.background("accent") }.keyframes(scale: [0, 1, 0], duration: 0.2, repeat: true)
+    HStack { HStack { Text("a") }.background("accent") }.frame(width: 40, height: 20).scale(on ? 1 : 0).animation(0.3)
+    ScrollView { VStack { HStack { Spacer() }.frame(width: 20, height: 20) } }.frame(height: 30)
+    HStack { HStack { Spacer() }.frame(width: 20, height: 20) }.offset(x: on ? 30 : 0).clip().animation(0.3)
+}

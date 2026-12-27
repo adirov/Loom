@@ -183,6 +183,7 @@ pub(crate) struct Arena {
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
     pub(crate) spans: crate::span_storage::SpanStorage,
     chunks: Vec<LazyChunk>,
+    list_slack: Option<(u32, u32)>,
     text: String,
     ends: Vec<u32>,
     items: Vec<Value>,
@@ -420,14 +421,20 @@ impl Arena {
         }))
     }
 
-    pub(crate) fn clone_list(&mut self, constants: &Constants<'_>, range: TableRange) -> Result<(Value, usize)> {
+    pub(crate) fn clone_list_with_slack(
+        &mut self,
+        constants: &Constants<'_>,
+        range: TableRange,
+        slack: usize,
+    ) -> Result<(Value, usize)> {
         let count = range.count as usize;
         if count > COLLECTION_LIMIT {
             return Err(Error::Limit("list"));
         }
+        let slack = slack.min(COLLECTION_LIMIT - count);
         self.charge(count * size_of::<Value>())?;
         let dst = self.items.len();
-        room(&mut self.items, count);
+        room(&mut self.items, count + slack);
         if range.start >= LAZY_BASE {
             let (chunk_idx, local) = lazy_parts(range.start);
             let chunk = self.chunks.get(chunk_idx).ok_or(Error::InvalidReference)?;
@@ -444,13 +451,30 @@ impl Arena {
             let src = constants.list(range).ok_or(Error::InvalidReference)?;
             self.items.extend_from_slice(src);
         }
+        let start = DYNAMIC | dst as u32;
+        if slack > 0 {
+            self.items.resize(dst + count + slack, Value::Null);
+            self.list_slack = Some((start, (count + slack) as u32));
+        }
         Ok((
             Value::List(TableRange {
-                start: DYNAMIC | dst as u32,
+                start,
                 count: range.count,
             }),
             dst,
         ))
+    }
+
+    #[inline]
+    pub(crate) fn list_append_room(&self, range: TableRange) -> usize {
+        if let Some((start, cap)) = self.list_slack
+            && start == range.start
+            && cap >= range.count
+        {
+            (cap - range.count) as usize
+        } else {
+            0
+        }
     }
 
     #[inline]
@@ -1950,6 +1974,11 @@ impl Arena {
         self.text
             .truncate(self.ends.last().copied().unwrap_or(0) as usize);
         self.items.truncate(m.items);
+        if let Some((start, cap)) = self.list_slack
+            && (start - DYNAMIC) as usize + cap as usize > m.items
+        {
+            self.list_slack = None;
+        }
         if self.keys.len() > m.keys && !self.field_cache.is_empty() {
             self.field_cache.clear();
         }

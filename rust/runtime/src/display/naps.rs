@@ -74,7 +74,7 @@ impl PageLayout {
         let effects = self.effects.get(&e);
         let transparent = node.kind.transparent();
         let unbounded = effects.is_some_and(|fx| {
-            fx.physics.is_some() || fx.matrix.is_some() || fx.cube.is_some() || fx.replicas.is_some_and(|copies| copies.count > 1)
+            fx.physics.is_some() || fx.scroll_path.is_some() || fx.matrix.is_some() || fx.cube.is_some() || fx.replicas.is_some_and(|copies| copies.count > 1)
                 || fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()).is_some_and(|keys| {
                     keys.turns() || fx.original_size && keys.path.is_some()
                 })

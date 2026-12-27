@@ -1278,7 +1278,12 @@ public final class DesktopStage: LoomWindowSystem {
         CGRect(x: 0, y: bar, width: size.width, height: max(size.height - bar, 0))
     }
 
-    static var frameInset: (String, UInt32) -> Float = { loom_host_frame_inset($0, $1) }
+    static var frameInset: (String, UInt32) -> Float = { title, color in
+        #if os(Android)
+        loom_android_chrome(color)
+        #endif
+        return loom_host_frame_inset(title, color)
+    }
 
     private var bar: CGFloat {
         guard RenderWindows.current.stage === self, (window as? LoomPresentedWindow)?.canBecomeKey != false else { return 0 }
@@ -2057,6 +2062,8 @@ public final class DesktopStage: LoomWindowSystem {
         if let field = (target as? LoomViewInput)?.element { return !Field.secret(field) }
         return ((target as? LoomView)?.documentTextInput as? LoomTextEditor)?.isEditable == true
     }
+
+    public var mayMoveText: Bool { !inputMethodComposes && typing?.text.isSecret != true && editing?.view.isInSecureTextField != true }
 
     public func isOffered(_ asked: UInt32) -> Bool { isOffered && asked == session }
 

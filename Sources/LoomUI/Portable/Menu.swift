@@ -10,14 +10,15 @@ public enum LoomMenuLayout {
     public static let clickMaxHeight: CGFloat = LoomMenuSubtree.clickMaxHeight
     public static let hoverMaxHeight: CGFloat = LoomMenuSubtree.hoverMaxHeight
 
-    public static func naturalSize(_ view: LoomView) -> CGSize {
+    public static func naturalSize(_ view: LoomView, maxWidth: CGFloat = .infinity) -> CGSize {
         view.updateNow()
-        return view.layoutEngine.size(view.runtime.root, CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+        return view.layoutEngine.size(view.runtime.root, CGSize(width: maxWidth, height: CGFloat.infinity))
     }
 
-    public static func measure(_ view: LoomView, maxHeight: CGFloat, screenHeight: CGFloat, entries: [LoomMenuEntry] = []) -> CGSize {
-        let natural = naturalSize(view)
-        let sizing = LoomMenuSizing(natural: natural, minWidth: minWidth, maxHeight: maxHeight, screenHeight: screenHeight, entries: entries)
+    public static func measure(_ view: LoomView, maxHeight: CGFloat, screenHeight: CGFloat, screenWidth: CGFloat = .infinity, entries: [LoomMenuEntry] = []) -> CGSize {
+        let maxLayoutWidth = LoomMenuSizing.widthLimit(screenWidth: screenWidth, minWidth: minWidth) ?? .infinity
+        let natural = naturalSize(view, maxWidth: maxLayoutWidth)
+        let sizing = LoomMenuSizing(natural: natural, minWidth: minWidth, maxHeight: maxHeight, screenHeight: screenHeight, screenWidth: screenWidth, entries: entries)
         if let scrolls = view.runtime.value(of: "scrolls"), scrolls.isTruthy != sizing.scrolls {
             view.runtime.set("scrolls", .bool(sizing.scrolls))
         }
@@ -198,7 +199,7 @@ public final class LoomMenuPresenter {
         for (index, level) in levels.enumerated() {
             level.content.reload(context: context, document: document)
             guard let screen = level.window.menuScreen ?? parentWindow?.menuScreen else { continue }
-            let size = LoomMenuLayout.measure(level.content, maxHeight: maxHeight, screenHeight: screen.menuHeight, entries: level.entries)
+            let size = LoomMenuLayout.measure(level.content, maxHeight: maxHeight, screenHeight: screen.menuHeight, screenWidth: screen.menuWidth, entries: level.entries)
             let frame = LoomMenuPlacement.resizedFrame(level.frame, content: size)
             level.frame = adjust(frame, parent: index == 0 ? nil : levels[index - 1])
             level.content.postLayoutChange()
@@ -313,7 +314,7 @@ public final class LoomMenuPresenter {
         let content = makeContent(.list(entries.map { $0.data }))
         content.backgroundToken = "clear"
         content.preservesPointerFocus = { _ in true }
-        let size = LoomMenuLayout.measure(content, maxHeight: maxHeight, screenHeight: screen.menuHeight, entries: entries)
+        let size = LoomMenuLayout.measure(content, maxHeight: maxHeight, screenHeight: screen.menuHeight, screenWidth: screen.menuWidth, entries: entries)
         let surface = LoomMenuSurface(content: content, style: (style.backdrop, style.dark, style.fill, style.cornerRadius, style.rim), size: size, scale: screen.scale)
         let panel = surface.panel
         let window = host ?? makeHost()
@@ -387,7 +388,7 @@ public final class LoomMenuPresenter {
 
     private func resize(_ level: Level, at index: Int) {
         guard let screen = level.window.menuScreen ?? parentWindow?.menuScreen else { return }
-        let size = LoomMenuLayout.measure(level.content, maxHeight: maxHeight, screenHeight: screen.menuHeight, entries: level.entries)
+        let size = LoomMenuLayout.measure(level.content, maxHeight: maxHeight, screenHeight: screen.menuHeight, screenWidth: screen.menuWidth, entries: level.entries)
         let old = level.frame
         var frame = LoomMenuPlacement.resizedFrame(old, content: size)
         frame = index == 0 ? keepInside(frame) : adjust(frame, parent: levels[index - 1])

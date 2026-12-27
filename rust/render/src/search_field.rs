@@ -63,7 +63,8 @@ impl SearchField {
             },
             rtl: node.has(bit::RTL),
             model: Search {
-                focused: s.layout.active_field(layer.instance).is_some(),
+                focused: s.layout.search_is_open(layer.instance, request.identity),
+                loading: s.layout.search_is_loading(layer.element),
                 text: request.alignment != Align::Center,
                 ..Search::default()
             },
@@ -72,10 +73,12 @@ impl SearchField {
         }))
     }
 
-    pub fn clip(frame: Frame, rtl: bool, images: &[Picture], icons: &[IconMark]) -> Frame {
+    pub fn clip(frame: Frame, rtl: bool, loading: bool, images: &[Picture], icons: &[IconMark]) -> Frame {
         let drawn = icons.iter().find(|mark| mark.icon == SearchIcon::Clear);
+        let side = SearchIcon::Clear.side();
         let clear = match (drawn, images) {
             (Some(mark), _) => mark.frame,
+            _ if loading => Frame { width: side, height: side, ..frame },
             (None, [clear, rest @ ..]) if rest.len() + icons.len() == 1 => clear.image,
             _ => return frame,
         };
@@ -231,9 +234,11 @@ mod tests {
             grows: 0.,
         };
         let icons = [picture(13.), picture(12.)];
-        assert_eq!(SearchField::clip(bounds, false, &icons[..1], &[]), bounds);
-        let left = SearchField::clip(bounds, false, &icons, &[]);
-        let right = SearchField::clip(bounds, true, &icons, &[]);
+        assert_eq!(SearchField::clip(bounds, false, false, &icons[..1], &[]), bounds);
+        let loading = SearchField::clip(bounds, false, true, &icons[..1], &[]);
+        assert_eq!(loading, Frame { x: 68., width: 113., ..bounds });
+        let left = SearchField::clip(bounds, false, false, &icons, &[]);
+        let right = SearchField::clip(bounds, true, false, &icons, &[]);
         assert_eq!(
             left,
             Frame {

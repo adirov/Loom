@@ -2992,8 +2992,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func applyStateBackground(_ e: Element, pressed on: Bool, animated: Bool = true) {
-        guard let l = e.renderObject as? CALayer else { return }
         let color = renderer.stateBackground(e, pressed: on, hovered: hovered === e)
+        rustPage?.fill(e, with: (on || hovered === e) && color != renderer.theme.colorOrNil(e.style.background) ? color : nil, duration: animated ? e.style.animation : 0)
+        guard let l = e.renderObject as? CALayer else { return }
         if e.style.hasBoxShape, let l = l as? LoomLayer {
             renderer.fillBox(l, e, with: color, curve: animated && e.style.animation > 0 ? LoomCurve(kind: .timing("easeOut"), duration: e.style.animation, delay: 0) : nil)
             return
@@ -3008,7 +3009,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let old = hovered
         hovered = e
         renderer.hoverBackground = e
-        if let old = old, old.renderObject != nil { applyStateBackground(old, pressed: pressed === old) }
+        if let old { applyStateBackground(old, pressed: pressed === old) }
         if let e = e { applyStateBackground(e, pressed: pressed === e) }
     }
 
@@ -3072,6 +3073,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let recolors = LoomPressFeedback.recolors(e, byDefault: e.defaultHoverFeedback)
         if recolors { applyStateBackground(e, pressed: on) }
+        if e.renderObject == nil, LoomPressFeedback.scales(e) { pressScale(e, on: on); return }
         switch LoomPressFeedback.answer(to: e, pressed: on, recolored: recolors, hasDefaultFeedback: e.defaultFeedback,
                                         allowsScaling: Self.allowsPressScaling, host: scalesHostLayerOnPress ? layer : nil) {
         case .none:
@@ -3082,6 +3084,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             pressScale(e, on: on)
             if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
         case .dim:
+            dimRustLayers(of: e, on)
             LoomPressFeedback.dim(e, pressed: on) { (l: CALayer, opacity: Float, duration: Double) in
                 LoomLayerTransaction.begin()
                 CATransaction.setAnimationDuration(duration)

@@ -50,8 +50,8 @@ pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
-pub use element_transition::{Departure, ExitGroups, ExitSample};
-pub use keyframes::ExitOpacity;
+pub use element_transition::{Departure, ExitGroups, ExitPlacementSample, ExitSample, ExitShadowSample};
+pub use keyframes::{ExitOpacity, ExitScale};
 pub use motion::ExitColor;
 pub use voice_blob::LeavingWave;
 mod keyframes;
@@ -66,6 +66,8 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+mod scroll_path;
+pub(crate) use scroll_path::PathShift;
 pub(crate) use scene::sprite::Note as SpriteNote;
 pub(crate) use scene::physics::events::{Heard as PhysicsHeard, advance as advance_physics};
 mod linear_bar;
@@ -111,7 +113,7 @@ pub use scene::{
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{
-    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
+    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderPass, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
     effect_reach,
 };
 pub use space::GradientSpace;

@@ -1,0 +1,53 @@
+state log = ""
+state busy = false
+state more = 0
+state word = ""
+on work(on) { busy = on }
+on grow(rows) { more = rows }
+
+component Rows(name, count) {
+    VStack(spacing: 0) {
+        for i in range(count) key i {
+            ZStack { }.background("#ff0000").frame(width: 100, height: 50)
+                .onTap { log = log + "tap " + name + " " }
+                .onPress { log = log + "press " + name + " " }
+                .onDrag { log = log + "drag " + name + " " }
+                .reveal(trailing: [["id": "hide", "title": ""]]) { log = log + action + " " + name + " " }
+        }
+    }
+}
+
+VStack(spacing: 0) {
+    HStack(spacing: 0) {
+        ScrollView { Rows(name: "plain", count: 9 + more) }.frame(width: 100, height: 150)
+        ScrollView { Rows(name: "inset", count: 9) }.scrollerInsets(top: 40, bottom: 20).frame(width: 100, height: 150)
+        ScrollView { Rows(name: "hidden", count: 9) }.scrollIndicators(false).frame(width: 100, height: 150)
+        ZStack(alignment: .topLeading) {
+            ScrollView { Rows(name: "covered", count: 9) }.frame(width: 100, height: 150)
+            Rect().background("#0000ff").frame(width: 100, height: 60)
+        }.frame(width: 100, height: 150)
+    }
+    HStack(spacing: 0) {
+        ScrollView(.horizontal) { HStack(spacing: 0) { Rows(name: "strip", count: 3); Rows(name: "strip", count: 3) } }.frame(width: 100, height: 150)
+        ScrollView { Rows(name: "padded", count: 9) }.contentInsets(top: 30, bottom: 10).frame(width: 100, height: 150)
+        ScrollView { Rows(name: "busy", count: 9) }.busy(busy).frame(width: 100, height: 150)
+        ScrollView {
+            VStack(spacing: 0) {
+                ScrollView { Rows(name: "inner", count: 9) }.frame(width: 100, height: 100)
+                Rows(name: "outer", count: 4)
+            }
+        }.frame(width: 100, height: 150)
+    }
+    ZStack(alignment: .topLeading) {
+        ScrollView { Rect().frame(width: 100, height: 450) }.frame(width: 100, height: 150)
+        VStack(spacing: 0) {
+            ZStack { }.frame(width: 100, height: 65)
+            TextField("", text: $word).frame(width: 100, height: 10)
+            TextField("", text: $word).onTap { word = "tap" }.disabled(true).frame(width: 100, height: 10)
+            CodeField(count: 2, code: $word).disabled(true).frame(width: 100, height: 10)
+            KeyEntry(text: word).disabled(true).frame(width: 100, height: 10)
+            TimePicker(time: ["hours": 9, "minutes": 30]).disabled(true).frame(width: 100, height: 10)
+            SearchField("", text: $word).onLongPress { word = "long" }.disabled(true).frame(width: 100, height: 10)
+        }
+    }.frame(width: 400, height: 150, alignment: .topLeading)
+}

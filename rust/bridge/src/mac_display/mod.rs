@@ -787,6 +787,7 @@ impl Presenter {
                 }
             }
         }
+        self.pictures.leaves_files = true;
         if self.pictures.prepare(&s, scale).is_err() {
             self.reason = "3D scene picture unavailable".into();
             return None;
@@ -2132,8 +2133,9 @@ impl Presenter {
                         }
                     }
                 }
-                Step::Control { kind: loom_runtime::layout::tree::Kind::Scene3D, frame } => {
-                    let picture = self.pictures.images().iter().find(|p| p.instance == cmd.instance)?;
+                Step::Control { kind: Kind::Scene3D, frame }
+                    if let Some(picture) = self.pictures.images().iter().find(|p| p.instance == cmd.instance) =>
+                {
                     style.kind = 32;
                     style.rect(frame);
                     style.args[..2].copy_from_slice(&[picture.width as f64,picture.height as f64]);

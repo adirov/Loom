@@ -1,5 +1,9 @@
 use super::Input;
-use super::packed::Rows;
+use super::packed::{Rows, WireShapes};
+use crate::values::lazy::{
+    HUNDREDTHS, TAG_EMPTY_LIST, TAG_EMPTY_STRING, TAG_INT_I16, TAG_INT_U8, TAG_PACKED_F32,
+    TAG_PACKED_F64, TAG_PACKED_HUNDREDTHS, TAG_SHORT_STRING,
+};
 
 const MAX_VALUES: usize = 2_000_000 - 2;
 
@@ -76,10 +80,12 @@ impl Level<'_> {
     }
 }
 
-struct Reader {
+struct Reader<'s, 'a> {
     left: usize,
     recording: bool,
     packs: bool,
+    v2: bool,
+    shapes: &'s mut WireShapes<'a>,
 }
 
 fn take<'a, const N: usize>(data: &mut &'a [u8]) -> Option<&'a [u8; N]> {
@@ -92,8 +98,8 @@ fn count(data: &mut &[u8]) -> Option<usize> {
     Some(u32::from_le_bytes(*take(data)?) as usize)
 }
 
-impl Reader {
-    fn text<'a>(&self, data: &mut &'a [u8]) -> Option<&'a str> {
+impl<'a> Reader<'_, 'a> {
+    fn text(&self, data: &mut &'a [u8]) -> Option<&'a str> {
         let n = count(data)?;
         (n <= crate::values::STRING_BYTES || self.recording).then_some(())?;
         let (text, rest) = data.split_at_checked(n)?;
@@ -101,8 +107,15 @@ impl Reader {
         std::str::from_utf8(text).ok()
     }
 
+    fn short_text(&self, data: &mut &'a [u8]) -> Option<&'a str> {
+        let [n] = *take(data)?;
+        let (text, rest) = data.split_at_checked(n as usize)?;
+        *data = rest;
+        std::str::from_utf8(text).ok()
+    }
+
     #[inline(always)]
-    fn node<'a>(
+    fn node(
         &mut self,
         data: &mut &'a [u8],
         level: &mut Option<Box<Level<'a>>>,
@@ -130,12 +143,173 @@ impl Reader {
                 *data = self.group(data, n, level, depth, record, parent, inside)?;
                 Input::Null
             }
+            TAG_EMPTY_STRING if self.v2 => Input::Text(""),
+            TAG_EMPTY_LIST if self.v2 => Input::List(&[]),
+            TAG_INT_U8 if self.v2 => Input::Int((*take::<1>(data)?)[0] as i64),
+            TAG_INT_I16 if self.v2 => Input::Int(i16::from_le_bytes(*take(data)?) as i64),
+            TAG_SHORT_STRING if self.v2 => Input::Text(self.short_text(data)?),
+            TAG_PACKED_F64 if self.v2 => {
+                let n = count(data)?;
+                if n == 0 {
+                    return Some(Input::List(&[]));
+                }
+                *data = self.packed_numbers(data, n, 8, level, depth, parent)?;
+                Input::Null
+            }
+            TAG_PACKED_F32 if self.v2 => {
+                let n = count(data)?;
+                if n == 0 {
+                    return Some(Input::List(&[]));
+                }
+                *data = self.packed_numbers(data, n, 4, level, depth, parent)?;
+                Input::Null
+            }
+            TAG_PACKED_HUNDREDTHS if self.v2 => {
+                let n = count(data)?;
+                if n == 0 {
+                    return Some(Input::List(&[]));
+                }
+                *data = self.packed_numbers(data, n, 1, level, depth, parent)?;
+                Input::Null
+            }
+            17 if self.v2 => {
+                let id = count(data)?;
+                let n = count(data)?;
+                let (next, empty) =
+                    self.shaped_record(data, id, Some(n), level, depth, parent, inside)?;
+                *data = next;
+                if empty {
+                    return Some(Input::Record(&[]));
+                }
+                Input::Null
+            }
+            18 if self.v2 => {
+                let id = count(data)?;
+                let (next, empty) =
+                    self.shaped_record(data, id, None, level, depth, parent, inside)?;
+                *data = next;
+                if empty {
+                    return Some(Input::Record(&[]));
+                }
+                Input::Null
+            }
             _ => return None,
         })
     }
 
     #[inline(never)]
-    fn group<'a>(
+    fn shaped_record(
+        &mut self,
+        mut data: &'a [u8],
+        id: usize,
+        def_count: Option<usize>,
+        level: &mut Option<Box<Level<'a>>>,
+        depth: usize,
+        parent: Place,
+        inside: bool,
+    ) -> Option<(&'a [u8], bool)> {
+        let n = if let Some(n) = def_count {
+            self.left = self.left.checked_sub(n)?;
+            let most = data.len() / 5;
+            if n > most || (n > 0 && depth == 63) {
+                return None;
+            }
+            let mut names = Vec::with_capacity(n);
+            for _ in 0..n {
+                names.push(self.text(&mut data)?);
+            }
+            self.shapes.define(id, names)?;
+            n
+        } else {
+            let n = self.shapes.get(id)?.names.len();
+            self.left = self.left.checked_sub(n)?;
+            if n > data.len() || (n > 0 && depth == 63) {
+                return None;
+            }
+            n
+        };
+        if n == 0 {
+            return Some((data, true));
+        }
+        let level = level.get_or_insert_default();
+        let inside = inside || depth >= WHOLE_VALUE;
+        let most = data.len();
+        let block = level.fields.with_room(n, most);
+        let mut place = Place {
+            record: true,
+            block: block as u32,
+            at: 0,
+        };
+        let fields = &mut level.fields.blocks[block];
+        let first = fields.len();
+        for i in 0..n {
+            let name = self.shapes.get(id)?.names[i];
+            place.at = (first + i) as u32;
+            let value = self.node(&mut data, &mut level.below, depth + 1, place, inside)?;
+            fields.push((name, value));
+        }
+        place.at = first as u32;
+        level.groups.push(Group {
+            first: place,
+            count: n as u32,
+            parent,
+        });
+        Some((data, false))
+    }
+
+    #[inline(never)]
+    fn packed_numbers(
+        &mut self,
+        data: &'a [u8],
+        n: usize,
+        stride: usize,
+        level: &mut Option<Box<Level<'a>>>,
+        depth: usize,
+        parent: Place,
+    ) -> Option<&'a [u8]> {
+        self.left = self.left.checked_sub(n)?;
+        let total = n.checked_mul(stride)?;
+        if total > data.len() || depth == 63 {
+            return None;
+        }
+        let (body, rest) = data.split_at(total);
+        let level = level.get_or_insert_default();
+        let block = level.items.with_room(n, data.len() / stride);
+        let items = &mut level.items.blocks[block];
+        let first = items.len();
+        match stride {
+            8 => {
+                for chunk in body.chunks_exact(8) {
+                    let bytes: [u8; 8] = chunk.try_into().unwrap();
+                    items.push(Input::Double(f64::from_le_bytes(bytes)));
+                }
+            }
+            4 => {
+                for chunk in body.chunks_exact(4) {
+                    let bytes: [u8; 4] = chunk.try_into().unwrap();
+                    items.push(Input::Double(f32::from_le_bytes(bytes) as f64));
+                }
+            }
+            _ => {
+                for &b in body {
+                    items.push(Input::Double(f64::from_bits(HUNDREDTHS[b as usize])));
+                }
+            }
+        }
+        level.groups.push(Group {
+            first: Place {
+                record: false,
+                block: block as u32,
+                at: first as u32,
+            },
+            count: n as u32,
+            parent,
+        });
+        Some(rest)
+    }
+
+    #[inline(never)]
+    fn group(
         &mut self,
         mut data: &'a [u8],
         n: usize,
@@ -153,8 +327,12 @@ impl Reader {
         }
         let level = level.get_or_insert_default();
         let whole = self.packs && (inside || depth == WHOLE_VALUE);
-        if whole && !record && n >= MANY_ROWS && data[0] == 7 {
-            let rows = Rows::read(&mut data, n, depth + 1, &mut self.left)?;
+        if whole
+            && !record
+            && n >= MANY_ROWS
+            && (data[0] == 7 || (self.v2 && matches!(data[0], 17 | 18)))
+        {
+            let rows = Rows::read(&mut data, n, depth + 1, &mut self.left, self.shapes, self.v2)?;
             level.rows.push((parent, rows));
             return Some(data);
         }
@@ -199,7 +377,7 @@ impl Reader {
         Some(data)
     }
 
-    fn read<T>(mut self, mut data: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+    fn read<T>(mut self, mut data: &'a [u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
         let tree = self.tree(&mut data)?;
         if !self.recording && !data.is_empty() {
             return None;
@@ -207,7 +385,7 @@ impl Reader {
         tree.visit(work)
     }
 
-    fn tree<'a>(&mut self, data: &mut &'a [u8]) -> Option<Tree<'a>> {
+    fn tree(&mut self, data: &mut &'a [u8]) -> Option<Tree<'a>> {
         let mut top = None;
         let outside = Place {
             record: false,
@@ -260,11 +438,24 @@ fn visit<T>(
     (!level.rows.iter().any(|(_, rows)| rows.is_broken())).then_some(done)
 }
 
+#[cfg(test)]
 pub(super) fn one<T>(data: &mut &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+    let mut shapes = WireShapes::default();
+    one_with_shapes(data, false, &mut shapes, work)
+}
+
+pub(super) fn one_with_shapes<'a, T>(
+    data: &mut &'a [u8],
+    v2: bool,
+    shapes: &mut WireShapes<'a>,
+    work: impl FnOnce(Input<'_>) -> T,
+) -> Option<T> {
     let mut reader = Reader {
         left: MAX_VALUES,
         recording: false,
         packs: false,
+        v2,
+        shapes,
     };
     reader.tree(data)?.visit(work)
 }
@@ -273,19 +464,32 @@ pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     if bytes.len() > 16 << 20 {
         return None;
     }
+    let (v2, body) = if let Some(rest) = bytes.strip_prefix(b"LPI1") {
+        (false, rest)
+    } else if let Some(rest) = bytes.strip_prefix(b"LPI2") {
+        (true, rest)
+    } else {
+        return None;
+    };
+    let mut shapes = WireShapes::default();
     Reader {
         left: MAX_VALUES,
         recording: false,
         packs: true,
+        v2,
+        shapes: &mut shapes,
     }
-    .read(bytes.strip_prefix(b"LPI1")?, work)
+    .read(body, work)
 }
 
 pub fn recorded<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+    let mut shapes = WireShapes::default();
     Reader {
         left: MAX_VALUES,
         recording: true,
         packs: false,
+        v2: false,
+        shapes: &mut shapes,
     }
     .read(bytes, work)
 }

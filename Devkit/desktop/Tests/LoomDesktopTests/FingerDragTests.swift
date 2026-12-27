@@ -132,7 +132,7 @@ final class FingerDragTests: ScreenTestCase {
 
     func testADraggedViewWaitsForTheHoldOnlyWhereTheFingerHasAnotherUse() throws {
         let drag = "Rect().frame(width: 200, height: 40).onDrag { emit(\"drag\", round(dx), ended) }"
-        for (source, atOnce) in [(drag, true), ("\(drag).onMenu { emit(\"menu\") }", false), (scrolling(drag), false)] {
+        for (source, atOnce) in [(drag, true), ("\(drag).onMenu { emit(\"menu\") }", false), ("\(drag).onMenu { emit(\"menu\") }.onLongPress { emit(\"hold\") }", true), (scrolling(drag), false)] {
             try open("ZStack(alignment: .topLeading) { \(source) }.frame(width: 200, height: 200)")
             XCTAssertEqual(finger(0, 50, 20), atOnce, source)
             if !atOnce { XCTAssertTrue(finger(1, 50, 20), source) }
@@ -140,6 +140,25 @@ final class FingerDragTests: ScreenTestCase {
             XCTAssertFalse(finger(3, 90, 20), source)
             XCTAssertEqual(events, ["drag 40 false", "drag 40 true"], source)
         }
+    }
+
+    func testADragWithMenuAndLongPressHoldsThroughAHeldFinger() throws {
+        defer { LoomHostPointerButtons.followMouse(kind: 4, button: 0) }
+        let body = "Rect().frame(width: 200, height: 40).onDrag { emit(\"drag\", round(dx), ended) }.onMenu { emit(\"menu\") }.onLongPress { emit(\"hold\") }.onTap { emit(\"tap\") }"
+        try open("ZStack(alignment: .topLeading) { \(body) }.frame(width: 200, height: 200)")
+        XCTAssertTrue(finger(0, 50, 20))
+        XCTAssertTrue(finger(1, 50, 20))
+        settle()
+        XCTAssertFalse(finger(3, 50, 20))
+        XCTAssertEqual(events.filter { $0 == "hold" }.count, 1)
+        XCTAssertFalse(events.contains { $0 == "menu" || $0 == "tap" })
+        XCTAssertEqual(LoomHostPointerButtons.pressed, 0)
+
+        events = []
+        XCTAssertTrue(finger(0, 50, 20))
+        XCTAssertFalse(finger(3, 50, 20))
+        XCTAssertEqual(events.last, "tap")
+        XCTAssertEqual(LoomHostPointerButtons.pressed, 0)
     }
 
     func testControlsAndDisabledViewsLeaveTheFingerToTapsAndScrolls() throws {

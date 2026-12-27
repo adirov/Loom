@@ -134,13 +134,19 @@ fn place(wrap: TextureWrap, at: i32, side: i32) -> Option<usize> {
     Some(at as usize)
 }
 
-fn filtered(texture: &ShaderTexture, [columns, rows]: [usize; 2], uv: [f32; 2], texel: impl Fn(Option<usize>) -> Color) -> Color {
+fn filtered(
+    wrap: TextureWrap,
+    filter: TextureFilter,
+    [columns, rows]: [usize; 2],
+    uv: [f32; 2],
+    texel: impl Fn(Option<usize>) -> Color,
+) -> Color {
     let at = |x: i32, y: i32| {
-        let place = place(texture.wrap, x, columns as i32).zip(place(texture.wrap, y, rows as i32));
+        let place = place(wrap, x, columns as i32).zip(place(wrap, y, rows as i32));
         texel(place.map(|(x, y)| y * columns + x))
     };
-    let [x, y] = [turn(texture.wrap, uv[0]) * columns as f32, turn(texture.wrap, uv[1]) * rows as f32];
-    if texture.filter == TextureFilter::Nearest {
+    let [x, y] = [turn(wrap, uv[0]) * columns as f32, turn(wrap, uv[1]) * rows as f32];
+    if filter == TextureFilter::Nearest {
         return at(x.floor() as i32, y.floor() as i32);
     }
     let (x, y) = (x - 0.5, y - 0.5);
@@ -153,19 +159,31 @@ fn blended(a: Color, b: Color, part: f32) -> Color {
     from_fn(|i| a[i] + (b[i] - a[i]) * part)
 }
 
+pub(super) fn sample_rgba(columns: usize, rows: usize, rgba: &[u8], uv: [f32; 2]) -> Color {
+    if !uv.iter().all(|v| v.is_finite()) || columns == 0 || rows == 0 || rgba.len() < columns * rows * 4 {
+        return [0.; 4];
+    }
+    filtered(TextureWrap::Clamp, TextureFilter::Linear, [columns, rows], uv, |at| {
+        at.map_or([0.; 4], |at| {
+            let i = at * 4;
+            [0, 1, 2, 3].map(|c| f32::from(rgba[i + c]) / 255.)
+        })
+    })
+}
+
 pub(super) fn sample(texture: Option<&ShaderTexture>, picture: Option<&FillPicture>, uv: [f32; 2], detail: Detail) -> Color {
     let Some(texture) = texture.filter(|_| uv.iter().all(|v| v.is_finite())) else { return [0.; 4] };
     match &texture.source {
         TextureSource::Numbers { width, height, values } if *width > 0 && *height > 0 => {
             let number = |at: Option<usize>| at.and_then(|at| values.get(at).copied()).unwrap_or(0.);
-            filtered(texture, [*width as usize, *height as usize], uv, |at| [number(at), 0., 0., 1.])
+            filtered(texture.wrap, texture.filter, [*width as usize, *height as usize], uv, |at| [number(at), 0., 0., 1.])
         }
         TextureSource::Numbers { .. } => [0.; 4],
         TextureSource::Element(_) => {
             let Some(picture) = picture else { return [0.; 4] };
             let sampled = |level: &Level| {
                 let color = |at: Option<usize>| at.map_or([0.; 4], |at| level.colors[at].map(|v| f32::from(v) / 255.));
-                filtered(texture, [level.columns, level.rows], uv, color)
+                filtered(texture.wrap, texture.filter, [level.columns, level.rows], uv, color)
             };
             let level = picture.level(detail);
             let (whole, part) = (level as usize, level.fract());

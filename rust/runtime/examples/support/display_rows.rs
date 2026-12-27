@@ -1,4 +1,4 @@
-use loom_runtime::access::Unattended;
+use loom_runtime::access::{Unattended, named_actions};
 use loom_runtime::display::{Display, Grid, Op, Pose, Rgba};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::page::{PageLayout, TextHost};
@@ -253,7 +253,7 @@ pub fn rows(
 pub fn spoken(page: &mut PageLayout, session: &Session<'_>) -> Shown {
     let mut found = HashMap::new();
     paths(page, page.root(), "@0".into(), &mut found);
-    let nodes = page.access(session, &Unattended).unwrap();
+    let nodes = page.access(session, &Unattended, None).unwrap();
     let mut rows = Shown::new();
     for node in &nodes {
         let parent = node.parent.map_or("-", |at| found[&nodes[at as usize].element].as_str());
@@ -261,6 +261,9 @@ pub fn spoken(page: &mut PageLayout, session: &Session<'_>) -> Shown {
         let role = format!("{}{}", role[..1].to_lowercase(), &role[1..]);
         let truth = |v: bool| if v { "t" } else { "f" }.to_owned();
         let none = || "n".to_owned();
+        let named = named_actions(session, node.instance).unwrap();
+        let actions = named.iter().map(|a| format!("[i{},{}]", a.index, text(&a.name)));
+        let actions: Vec<_> = actions.collect();
         for (name, payload) in [
             ("parent", parent.to_owned()),
             ("role", text(&role)),
@@ -270,6 +273,7 @@ pub fn spoken(page: &mut PageLayout, session: &Session<'_>) -> Shown {
             ("on", node.on.map_or_else(none, truth)),
             ("help", text(&node.help)),
             ("enabled", truth(node.enabled)),
+            ("actions", format!("[{}]", actions.join(","))),
         ] {
             rows.push([found[&node.element].clone(), format!("access.{name}"), payload]);
         }

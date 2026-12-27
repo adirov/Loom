@@ -139,5 +139,5 @@ fn a_scrolled_list_stays_in_place_and_keeps_its_heights_when_rows_move() {
         }
     }
     assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), wrong.join("\n"));
-    assert_eq!(steps, 220);
+    assert_eq!(steps, 320);
 }

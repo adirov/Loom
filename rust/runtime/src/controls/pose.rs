@@ -1,6 +1,6 @@
 use super::{Point, batch::Target, hit::ProjectivePose};
 use crate::{
-    display::Pose,
+    display::{Pose, PathShift},
     layout::{box_model::Insets, tree::Kind},
     model::{Frame, Value},
     session::EvaluatedProperty,
@@ -102,6 +102,23 @@ pub(super) fn project(
         Some(m) => compose(from_matrix(m, center), pose),
         None => pose,
     })
+}
+
+pub(super) fn on_path(path: Option<PathShift>, frame: Frame, own: Option<ProjectivePose>) -> ProjectivePose {
+    let [x, y] = path.map_or([frame.x, frame.y], |path| path.corner(frame));
+    let still = ProjectivePose { center: Point { x, y }, xx: 1., xy: 0., xw: 0., yx: 0., yy: 1., yw: 0., tx: 0., ty: 0., tw: 1. };
+    let own = own.unwrap_or(still);
+    let Some(path) = path else { return own };
+    let away = [x - own.center.x, y - own.center.y];
+    let scaled = ProjectivePose {
+        center: own.center,
+        xx: path.scale,
+        yy: path.scale,
+        tx: away[0] * (1. - path.scale),
+        ty: away[1] * (1. - path.scale),
+        ..still
+    };
+    compose(compose(scaled, own), ProjectivePose { tx: path.shift[0], ty: path.shift[1], ..still })
 }
 
 fn from_matrix(m: Matrix, center: Point) -> ProjectivePose {

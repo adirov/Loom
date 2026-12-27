@@ -113,8 +113,9 @@ impl Matches {
     pub fn moving(&self) -> bool {
         !self.moving.is_empty()
     }
+    #[inline(always)]
     pub fn named(&self, e: u32) -> bool {
-        self.clock.is_some() && self.ids.contains_key(&e)
+        self.clock.is_some() && !self.ids.is_empty() && self.ids.contains_key(&e)
     }
     pub fn note(&mut self, e: u32, frame: Frame, radii: [f64; 4]) {
         if self.named(e) {
@@ -133,16 +134,25 @@ impl Matches {
     pub fn watches(&self) -> bool {
         self.clock.is_some() && !self.ids.is_empty()
     }
+    #[inline(always)]
     pub fn arriving_frame(&self, e: u32) -> Option<Frame> {
+        if self.sampled.is_empty() {
+            return None;
+        }
         self.sampled.get(&e)?;
         self.shown.get(&e).copied()
     }
 
+    #[inline(always)]
     pub(super) fn has_transforms(&self) -> bool {
         !self.sampled.is_empty()
     }
 
+    #[inline(always)]
     pub fn transform(&self, e: u32) -> Option<Affine> {
+        if self.sampled.is_empty() {
+            return None;
+        }
         self.sampled.get(&e).copied()
     }
 

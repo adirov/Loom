@@ -56,6 +56,7 @@ pub(super) fn route(
         Input::CancelPress => (Press::Up, None),
         _ => return Ok((false, false)),
     };
+    let point = point.filter(|&p| press != Press::Down || scene.bar_at(walk, p).is_none());
     for i in (0..page.row_flights.len()).rev() {
         if !page.row_flights[i].is_active() {
             continue;

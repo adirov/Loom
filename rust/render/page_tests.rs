@@ -394,6 +394,82 @@ fn entering_child_keeps_fading_in_as_its_parent_leaves() {
 }
 
 #[test]
+fn a_child_keeps_scaling_as_its_parent_leaves() {
+    use loom_render::runtime::PageEvent;
+
+    let centered = concat!(
+        "4c4f4f4d06000d000573686f776e0723666630303030072366666666666605637572766508647572",
+        "6174696f6e057363616c650573696e63650574696d6573066c696e6561720b6e6f6e657c66616465",
+        "2f310473686f77046869646501050405060708000101010003010100010002010001020100000101",
+        "000002061100030a0003500b00035012000502001200050a0003280b000328120005034800080005",
+        "09030206020302030403000602030003023300050a000200030a0003500b0003503300050a020001",
+        "13000001020f00012601000103020000010405020b00000c000100070000",
+    );
+    let corner = concat!(
+        "4c4f4f4d06000e000573686f776e072366663030303007236666666666660a746f704c656164696e",
+        "67056375727665086475726174696f6e057363616c650573696e63650574696d6573066c696e6561",
+        "720b6e6f6e657c666164652f310473686f7704686964650105050607080900010101000301010001",
+        "0002010001020100000101000002061100030a0003500b00035012000502001200060a0003280b00",
+        "0328120005035500050448000800050a030206020302030403000602030003023300050b00020003",
+        "0a0003500b0003503300050b02000113000001020f00012601000103020000010405020c00000d00",
+        "0100070000",
+    );
+    for (hex, offset) in [(centered, -2.5), (corner, 0.)] {
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let _guard = media::tests::exclusive();
+        let mut host = NativeHost::default();
+        let surface = PageSurface {
+            viewport: Size {
+                width: 96.,
+                height: 96.,
+            },
+            ..Default::default()
+        };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let screen = Surface {
+            width: 96.,
+            height: 96.,
+            scale: 1.,
+            effects: true,
+        };
+        let resources = PageResources::default();
+        let mut presenter = Presenter::default();
+        let mut draw = |snapshot: loom_render::runtime::Snapshot<'_, '_>| {
+            let scene = resources.scene(&snapshot, Prepared::default());
+            presenter
+                .update(screen, scene.revision(), scene.frame())
+                .unwrap();
+            presenter
+                .scene
+                .as_ref()
+                .unwrap()
+                .items()
+                .iter()
+                .find_map(|item| match &item.shape {
+                    Shape::Quad(bounds, _, Fill::Solid(color), ..) if color.l == 1. => {
+                        Some((f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width)))
+                    }
+                    _ => None,
+                })
+        };
+        assert_eq!(draw(page.snapshot().unwrap()), None);
+        let show = PageEvent::Handler("show", &[]);
+        let (x, y, width) = draw(page.step(&[show], &[], surface, &mut host).unwrap()).unwrap();
+        assert_eq!(width, 20.);
+        let hide = PageEvent::Handler("hide", &[]);
+        assert_eq!(draw(page.step(&[hide], &[], surface, &mut host).unwrap()), Some((x, y, width)));
+        let tick = PageSurface {
+            now: 0.25,
+            ..surface
+        };
+        assert_eq!(draw(page.step(&[], &[], tick, &mut host).unwrap()), Some((x + offset, y + offset, 25.)));
+    }
+}
+
+#[test]
 fn exiting_shadow_fades_before_alpha_is_packed() {
     use loom_render::runtime::PageEvent;
 

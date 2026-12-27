@@ -6,7 +6,7 @@ use super::{
     hit::{Hit, HitTree, HitWalk},
     keyboard::{FocusOrder, KeyResult, focused_key},
     pointer::PointerPress,
-    scroll::ScrollPosition,
+    scroll::{ScrollPosition, Scroller, ScrollerPress},
     tracking::{SliderInput, Tracking},
     wheel::{Phase, ScrollOutcome, ScrollRoute},
     widgets::{Control, Kind},
@@ -59,6 +59,9 @@ pub struct Target {
     pub is_scroll_control: bool,
     pub scroll: Option<ScrollPosition>,
     pub insets: [f64; 2],
+    pub scroller_insets: [f64; 2],
+    pub hides_indicators: bool,
+    pub covers: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -456,6 +459,9 @@ impl Controls {
             if !swiping && intercept(&mut self.walk, scene, input, &mut self.changes) {
                 continue;
             }
+            if self.follow_bar(scene, input.event) {
+                continue;
+            }
             match input.event {
                 Input::Field(update) => {
                     if let Some(id) = self.focus
@@ -512,6 +518,9 @@ impl Controls {
                 }
                 Input::Press { point } | Input::ClickPress { point, .. } => {
                     self.cancel_tracking(scene);
+                    if self.press_bar(scene, point) {
+                        continue;
+                    }
                     let clicks = if let Input::ClickPress { clicks, .. } = input.event {
                         clicks
                     } else {
@@ -867,7 +876,8 @@ impl Controls {
                     if replacing {
                         self.end_press_handler(scene, None);
                     }
-                    if let Some(hit) = self.hit(scene, point, |_, t| {
+                    if scene.bar_at(&mut self.walk, point).is_none()
+                        && let Some(hit) = self.hit(scene, point, |_, t| {
                         t.on_press.is_some() && !t.control.disabled
                     }) && !self.yields(scene, hit.instance, point, false)
                         && let Some(action) = scene.targets[hit.instance as usize].on_press
@@ -884,6 +894,7 @@ impl Controls {
                 Input::PressHandlerEnd { point } => self.end_press_handler(scene, point),
                 Input::DoubleTap { point, clicks } => {
                     if clicks == 2
+                        && scene.bar_at(&mut self.walk, point).is_none()
                         && let Some(hit) = self.hit(scene, point, |_, t| {
                             t.on_double_tap.is_some() && !t.control.disabled
                         })
@@ -1291,8 +1302,8 @@ impl Controls {
         next.map(|index| Change::Pick { instance, index })
     }
 
-    pub fn holds_steps(&self) -> bool {
-        !self.steps.is_empty()
+    pub fn follows_frames(&self) -> bool {
+        !self.steps.is_empty() || self.holds_bar()
     }
 
     pub fn steps_move(&self, time: f64) -> bool {
@@ -1364,6 +1375,80 @@ impl Controls {
         {
             slide.finish(slider, None, &mut self.scrub, &mut self.changes);
         }
+    }
+
+    fn holds_bar(&self) -> bool {
+        matches!(&self.press, Some(p) if matches!(p.tracking, Tracking::Bar(..)))
+    }
+
+    fn press_bar(&mut self, scene: &mut Scene<'_>, point: Point) -> bool {
+        let Some((instance, y, mut s, bar)) = scene.bar_at(&mut self.walk, point) else {
+            return false;
+        };
+        let length = bar.length(s.value);
+        let knob = bar.position(s.value, length);
+        let grab = match Scroller::press(y, knob, length, false, s.page_length) {
+            ScrollerPress::Holds { grab, .. } => Some(grab),
+            ScrollerPress::Pages(distance) => {
+                s.move_by(distance);
+                None
+            }
+        };
+        let control = scene.targets[instance as usize].control;
+        self.press = Some(Press {
+            tracking: Tracking::Bar(grab, point),
+            instance,
+            state: PointerPress::new(control, point, false),
+            due: None,
+        });
+        self.drag = None;
+        self.move_bar(scene, instance, s);
+        self.hover(scene, point, None, false);
+        true
+    }
+
+    fn move_bar(&mut self, scene: &mut Scene<'_>, instance: u32, s: ScrollPosition) {
+        self.dynamics.forget(instance);
+        scene.targets[instance as usize].scroll = Some(s);
+        self.publish_scroll(scene, instance, s);
+    }
+
+    fn follow_bar(&mut self, scene: &mut Scene<'_>, event: Input<'_>) -> bool {
+        let Some(Press {
+            tracking: Tracking::Bar(held, pointer),
+            instance,
+            ..
+        }) = &mut self.press
+        else {
+            return false;
+        };
+        match event {
+            Input::MovePress { point, .. } => *pointer = point,
+            Input::ReportSteps => (),
+            Input::Release { .. } => {
+                self.press = None;
+                return true;
+            }
+            Input::DragBegin { .. }
+            | Input::PressHandlerBegin { .. }
+            | Input::DoubleTap { .. }
+            | Input::ContextMenu { .. } => return true,
+            _ => return false,
+        }
+        if let Some(grab) = *held {
+            let (id, point) = (*instance, *pointer);
+            let local = self.walk.local_point(&scene.tree, scene.root, id, point);
+            if let Some(((mut s, bar), p)) = scene.scroller(id).zip(local) {
+                let offset = bar.offset(p.y, grab, bar.length(s.value));
+                if (offset - s.value).abs() > 0.01 {
+                    s.settle(offset);
+                    self.move_bar(scene, id, s);
+                }
+            } else {
+                *held = None;
+            }
+        }
+        !matches!(event, Input::ReportSteps)
     }
 
     fn end_press_handler(&mut self, scene: &Scene<'_>, point: Option<Point>) {
@@ -1768,7 +1853,7 @@ impl Controls {
             .and_then(|t| t.hover_questions)
             .unwrap_or(u8::MAX);
         let mut targets = HoverTargets::new(questions);
-        if !targets.complete() {
+        if !targets.complete() && !self.holds_bar() {
             self.walk.first(&scene.tree, scene.root, p, |hit| {
                 if let Some(t) = scene.targets.get(hit.instance as usize) {
                     targets.take(HoverCandidate {

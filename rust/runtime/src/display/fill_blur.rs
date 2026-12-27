@@ -12,7 +12,7 @@ pub struct FillBlur {
     pub within: [f32; 4],
 }
 
-fn axes(values: Values<'_>, v: Value) -> Option<[f64; 2]> {
+pub(super) fn axes(values: Values<'_>, v: Value) -> Option<[f64; 2]> {
     let number = |v| values.double(v).filter(|x| x.is_finite());
     if let Value::List(r) = v {
         let &[x, y] = values.list(r).ok()? else {
@@ -24,7 +24,7 @@ fn axes(values: Values<'_>, v: Value) -> Option<[f64; 2]> {
     }
 }
 
-fn pass(values: Values<'_>, record: Value) -> Option<FillBlur> {
+pub(super) fn pass(values: Values<'_>, record: Value) -> Option<FillBlur> {
     let Value::Record(id) = record else {
         return None;
     };
@@ -104,6 +104,7 @@ pub(super) fn effect_passes(fields: &Fields<'_>) -> Result<Option<Vec<FillBlur>>
     Ok(Some(result))
 }
 
+#[cfg(test)]
 pub(super) fn trailing(fields: &Fields<'_>) -> Result<Vec<FillBlur>> {
     let Some(items) = fields.list("passes")? else {
         return Ok(Vec::new());

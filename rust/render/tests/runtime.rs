@@ -1125,6 +1125,31 @@ Scene3D(shadows: false) {
 }
 
 #[test]
+fn a_spinner_and_a_ring_turn_under_reduced_motion() {
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state n = 0
+HStack { Spinner().frame(width: 32, height: 32) InfiniteProgress().frame(width: 32, height: 32) Text(str(n)) }
+"##;
+    let bytes = compiled(source);
+    let shown = |reduces_motion| {
+        let mut surface = Surface { viewport: Size { width: 200., height: 40. }, reduces_motion, now: 1.01, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        [1.05, 1.3, 1.7].map(|now| {
+            surface.now = now;
+            let view = page.step(&[Event::Set(SlotId(0), Input::Int((now * 100.) as i64))], &[], surface, &mut Room).unwrap();
+            let scene = view.display.drawing().unwrap();
+            let paths = (0..scene.paths.len()).filter_map(|path| scene.outline(path as u32)?.with_prefix(|_, points, _| format!("{points:?}")));
+            (format!("{:?} {:?}", scene.commands, paths.collect::<Vec<_>>()), scene.wake)
+        })
+    };
+    let still = shown(true);
+    assert_eq!(still, shown(false));
+    assert!(still[0].0 != still[1].0 && still[1].0 != still[2].0);
+    assert!(still.iter().all(|(_, wake)| wake.is_some()));
+}
+
+#[test]
 fn textured_panel_uses_its_own_bounds_and_draws_into_the_world() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::scene_pictures::{PanelTexture, ScenePictures};
@@ -3574,6 +3599,95 @@ VStack(spacing: 10) {
     assert!(search.x + search.width <= fields[1].1.x + 2.);
     assert!(fields[1].1.x + fields[1].1.width <= clear.x);
     assert!(clear.x + clear.width <= 200.);
+}
+
+#[test]
+fn an_open_search_field_that_loads_turns_a_spinner_in_place_of_the_cross() {
+    use loom_render::{drawing::Step, page_text::{PageText, field_clip}, search_field::SearchField};
+    use loom_runtime::{
+        controls::batch::{Input as Press, TimedInput},
+        model::SlotId,
+        page::{Page, Snapshot, Surface},
+        session::{Event, Input},
+    };
+    fn fins(view: &Snapshot<'_, '_>) -> Vec<(f64, f64)> {
+        let commands = view.display.drawing().into_iter().flat_map(|scene| &scene.commands);
+        commands
+            .filter_map(|c| match c.step {
+                Step::Path { frame, stroke: Some(stroke), .. } => Some((frame.x, stroke.color[3])),
+                _ => None,
+            })
+            .collect()
+    }
+    fn clip(view: &Snapshot<'_, '_>) -> loom_runtime::model::Frame {
+        let layer = &view.display.layers[0];
+        let frame = loom_runtime::model::Frame { width: 20., height: 20., ..Default::default() };
+        let mark = loom_render::search_icon::IconMark { icon: loom_render::search_icon::SearchIcon::Magnifier, frame, color: 0 };
+        field_clip(view.layout, layer, layer.frame, &[], &[mark]).unwrap()
+    }
+    fn icons(view: &Snapshot<'_, '_>) -> Vec<String> {
+        let mut names = Vec::new();
+        PageText::default()
+            .prepare_layers(view, |layer, _, request, _| {
+                let search = SearchField::read(view, layer, &request)?.unwrap();
+                names.extend(search.requests(&request).into_iter().map(|image| image.name.to_string()));
+                Ok(())
+            })
+            .unwrap();
+        names
+    }
+    let source = r##"
+state query = "abc"
+state busy = true
+SearchField(text: $query, placeholder: "Search").loading(busy).frame(width: 200, height: 30)
+"##;
+    let bytes = compiled(source);
+    for right_to_left in [false, true] {
+        let mut surface = Surface {
+            viewport: Size { width: 200., height: 30. },
+            right_to_left,
+            reduces_motion: right_to_left,
+            now: 1.01,
+            ..Surface::default()
+        };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let view = page.snapshot().unwrap();
+        assert!(fins(&view).is_empty());
+        assert_eq!(icons(&view), ["icon.searchField", "icon.searchClear"]);
+        let field = view.session.instances().iter().position(|i| i.kind == loom_render::Kind::SearchField as u8);
+        surface.now = 1.05;
+        let focus = |page: &mut Page<'_>, now, to| {
+            let surface = Surface { now, ..surface };
+            let press = [TimedInput { time: now, event: Press::Focus(to) }];
+            let (view, _) = page.step_inputs(&[], &press, surface, &mut Room, |_, _, _| unreachable!()).unwrap();
+            let query = clip(&view);
+            assert_eq!((query.x, query.width), (if right_to_left { 39. } else { 38. }, 123.));
+            (fins(&view), icons(&view), view.display.drawing().and_then(|scene| scene.wake))
+        };
+        let (first, names, wake) = focus(&mut page, 1.01, field.map(|at| at as u32));
+        assert_eq!(first.len(), 12);
+        assert!(first.iter().all(|&(x, _)| x == if right_to_left { 8. } else { 174. }));
+        assert_eq!(names, ["icon.searchField"]);
+        assert!((wake.unwrap() - (1.04 - 1.01)).abs() < 1e-9, "{wake:?}");
+        let (next, ..) = focus(&mut page, 1.05, field.map(|at| at as u32));
+        let turned: Vec<_> = next.iter().cycle().skip(1).take(12).map(|fin| fin.1).collect();
+        assert_eq!(first.iter().map(|fin| fin.1).collect::<Vec<_>>(), turned);
+        let (left, names, _) = focus(&mut page, 1.05, None);
+        assert_eq!((left, names.len()), (next, 1));
+        let set = |page: &mut Page<'_>, slot, value| {
+            let view = page.step(&[Event::Set(SlotId(slot), value)], &[], surface, &mut Room).unwrap();
+            (fins(&view).len(), icons(&view).len())
+        };
+        assert_eq!(set(&mut page, 1, Input::Bool(false)), (0, 2));
+        assert_eq!(set(&mut page, 1, Input::Bool(true)), (12, 1));
+        assert_eq!(set(&mut page, 0, Input::Text("")), (0, 1));
+        assert_eq!(set(&mut page, 0, Input::Text("new")), (0, 2));
+        assert_eq!(focus(&mut page, 1.2, field.map(|at| at as u32)).0.len(), 12);
+        page.set_native_loops();
+        assert!(focus(&mut page, 1.3, field.map(|at| at as u32)).0.is_empty());
+        let view = page.step(&[Event::Set(SlotId(0), Input::Text(""))], &[], surface, &mut Room).unwrap();
+        assert_eq!((clip(&view).x, clip(&view).width), (0., 200.));
+    }
 }
 
 #[test]

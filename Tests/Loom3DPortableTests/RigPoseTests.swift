@@ -177,6 +177,28 @@ final class RigPoseTests: XCTestCase {
         }
     }
 
+    func testARigThatRefusesLeavesTheAnimatedPose() throws {
+        for modifiers in [Set(RandomRig3D.Modifier.allCases), [.look, .springs]] {
+            for shape in RandomRig3D.Shape.allCases {
+                var random = try RandomRig3D(seed: 5, shape: shape, modifiers: modifiers)
+                for time: Float in [0, .nan, 1, .infinity] {
+                    random.rig.time = time
+                    let last = bits(random.player.globalPose)
+                    random.step(1.0 / 60)
+                    let pose = bits(random.player.globalPose), skeleton = try XCTUnwrap(random.asset.skeleton)
+                    XCTAssertNotEqual(pose, last)
+                    XCTAssertEqual(pose, bits(try composed(random.player)), "\(modifiers) \(shape) \(time)")
+                    let skin = random.player.globalPose.indices.map { random.player.globalPose[$0] * skeleton.joints[$0].inverseBindMatrix }
+                    XCTAssertEqual(bits(random.player.skinMatrices), bits(skin), "\(modifiers) \(shape) \(time)")
+                }
+            }
+        }
+        let unbound = try RandomRig3D(seed: 6, shape: .deep, modifiers: [.look])
+        unbound.player.advance(dt: 0.1)
+        unbound.player.evaluatePose()
+        XCTAssertEqual(bits(unbound.player.globalPose), bits(try composed(unbound.player)))
+    }
+
     func testEachSpringLinkPointsAtItsTail() throws {
         for shape in RandomRig3D.Shape.allCases {
             for seed: UInt64 in 1 ... 12 {

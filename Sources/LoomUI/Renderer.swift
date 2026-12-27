@@ -528,7 +528,8 @@ final class Renderer {
 
     private static func dismantle(_ layer: CALayer) {
         guard let sublayers = layer.sublayers else { return }
-        for s in sublayers { dismantle(s) }
+        let hosted = (layer as? LoomLayer)?.hosted?.layer
+        for s in sublayers where s !== hosted { dismantle(s) }
         layer.sublayers = nil
     }
 

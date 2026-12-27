@@ -59,6 +59,14 @@ pub(crate) struct LoomRigMatrix {
     pub columns: [LoomRigQuaternion; 4],
 }
 
+impl From<Mat4> for LoomRigMatrix {
+    fn from(m: Mat4) -> Self {
+        Self {
+            columns: m.map(Into::into),
+        }
+    }
+}
+
 impl From<LoomRigMatrix> for Mat4 {
     fn from(m: LoomRigMatrix) -> Self {
         m.columns.map(Into::into)
@@ -387,7 +395,6 @@ pub(crate) struct LoomRigResult {
     pub spring_clock: f32,
     pub active: u8,
     pub legs: [LoomRigLeg; MAX_FEET],
-    pub chains: [LoomRigChain; MAX_CHAINS],
 }
 
 struct BoundRig {
@@ -673,6 +680,41 @@ pub(crate) fn apply(
     })
 }
 
+pub(crate) fn globals(id: u64, output: &mut [LoomRigMatrix]) -> bool {
+    with_rig(id, |object| {
+        let globals = object.rig.global_pose();
+        if output.len() != globals.len() {
+            return None;
+        }
+        for (matrix, slot) in globals.iter().zip(output) {
+            *slot = (*matrix).into();
+        }
+        Some(())
+    })
+    .is_some()
+}
+
+pub(crate) fn chains(id: u64, output: &mut [LoomRigChain]) -> bool {
+    with_rig(id, |object| {
+        if output.len() != MAX_CHAINS {
+            return None;
+        }
+        output.fill(LoomRigChain::default());
+        for ((root, state), chain) in object.rig.springs().zip(output) {
+            chain.root = root.into();
+            chain.link_count = state.len() as u32;
+            for (link, slot) in state.iter().zip(&mut chain.links) {
+                *slot = LoomRigLinkState {
+                    tail: link.tail.into(),
+                    previous: link.previous.into(),
+                };
+            }
+        }
+        Some(())
+    })
+    .is_some()
+}
+
 pub(crate) fn from_to(from: LoomRigVector, to: LoomRigVector) -> LoomRigQuaternion {
     rig_math::from_to(from.into(), to.into()).into()
 }
@@ -716,16 +758,6 @@ impl BoundRig {
                 landed: state.landed.unwrap_or_default().into(),
                 has_landed: u8::from(state.landed.is_some()),
             };
-        }
-        for ((root, state), chain) in self.rig.springs().zip(&mut result.chains) {
-            chain.root = root.into();
-            chain.link_count = state.len() as u32;
-            for (link, slot) in state.iter().zip(&mut chain.links) {
-                *slot = LoomRigLinkState {
-                    tail: link.tail.into(),
-                    previous: link.previous.into(),
-                };
-            }
         }
         for (pose, slot) in self.rig.local_pose().iter().zip(output) {
             *slot = (*pose).into();
@@ -840,7 +872,20 @@ mod tests {
             .collect()
     }
 
-    fn summary_fields(result: LoomRigResult) -> Vec<u32> {
+    fn spring_chains(id: u64) -> [LoomRigChain; MAX_CHAINS] {
+        let mut output = [LoomRigChain::default(); MAX_CHAINS];
+        assert!(chains(id, &mut output));
+        output
+    }
+
+    fn global_fields(matrices: impl IntoIterator<Item = Mat4>) -> Vec<u32> {
+        matrices
+            .into_iter()
+            .flat_map(|matrix| matrix.into_iter().flatten().map(f32::to_bits))
+            .collect()
+    }
+
+    fn summary_fields(id: u64, result: LoomRigResult) -> Vec<u32> {
         let mut words = vec![result.state, u32::from(result.active)];
         words.extend(
             [
@@ -858,7 +903,7 @@ mod tests {
             words.extend(Vec3::from(leg.normal).map(f32::to_bits));
             words.extend(Vec3::from(leg.landed).map(f32::to_bits));
         }
-        for chain in result.chains {
+        for chain in spring_chains(id) {
             words.push(chain.link_count);
             words.extend(Vec3::from(chain.root).map(f32::to_bits));
             for link in &chain.links[..chain.link_count as usize] {
@@ -959,13 +1004,35 @@ mod tests {
                     .map(Into::into)
                     .collect();
                 assert_eq!(pose_fields(&output), pose_fields(&expected));
+                let mut globals = [LoomRigMatrix::default(); 5];
+                assert!(super::globals(id, &mut globals));
+                assert_eq!(
+                    global_fields(globals.map(Into::into)),
+                    global_fields(native.global_pose().iter().copied())
+                );
                 assert_eq!(result.active, u8::from(native.active()));
-                frames.push(summary_fields(result));
+                frames.push(summary_fields(id, result));
             }
             assert_eq!(frames[0], frames[1]);
         }
         assert!(crate::free(first));
         assert!(crate::free(second));
+    }
+
+    #[test]
+    fn matrices_and_chains_fill_only_a_whole_buffer() {
+        let id = make_rig();
+        for count in [0, 4, 6] {
+            let mut output = vec![LoomRigMatrix::default(); count];
+            assert!(!globals(id, &mut output));
+        }
+        for count in [0, MAX_CHAINS - 1, MAX_CHAINS + 1] {
+            let mut output = vec![LoomRigChain::default(); count];
+            assert!(!chains(id, &mut output));
+        }
+        assert!(crate::free(id));
+        assert!(!globals(id, &mut [LoomRigMatrix::default(); 5]));
+        assert!(!chains(id, &mut [LoomRigChain::default(); MAX_CHAINS]));
     }
 
     #[test]
@@ -1121,9 +1188,12 @@ mod tests {
         let mut expected_pose = [LoomRigPose::default(); 5];
         let expected = apply(no_feet, frame(input), &animated, &mut expected_pose).unwrap();
         assert_eq!(pose_fields(&actual_pose), pose_fields(&expected_pose));
-        assert_eq!(summary_fields(actual), summary_fields(expected));
+        assert_eq!(
+            summary_fields(sampled, actual),
+            summary_fields(no_feet, expected)
+        );
         assert_eq!(actual.look_weight, 1.0);
-        assert_eq!(actual.chains[0].link_count, 1);
+        assert_eq!(spring_chains(sampled)[0].link_count, 1);
         assert!(crate::free(sampled));
         assert!(crate::free(no_feet));
     }

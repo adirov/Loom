@@ -4,6 +4,7 @@ import LoomGeometry
 
 public protocol LoomViewPlugin: AnyObject {
     func didRender(_ view: LoomView)
+    func didPlace(_ element: Element)
     func transform(for element: Element) -> LoomPluginTransform?
     func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool
     func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool
@@ -25,6 +26,7 @@ public protocol LoomViewPlugin: AnyObject {
 }
 
 extension LoomViewPlugin {
+    public func didPlace(_ element: Element) {}
     public func transform(for element: Element) -> LoomPluginTransform? { nil }
     public func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
     public func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool { false }

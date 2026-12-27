@@ -218,7 +218,7 @@ struct Snapshot {
             guard !e.style.hidden, !e.isInactiveAlternative else { return }
             let r = LoomFocusTraversal.absoluteFrame(e), path = paths[ObjectIdentifier(e)]!
             if !e.kind.isTransparent, !r.isEmpty, overlap(r, clip) != nil {
-                row(path,"display.\(ordinal)",list([string(String(describing: e.kind)),rect(r),rect(clip),bits(e.style.opacity)]))
+                row(path,"display.\(ordinal)",list([string(String(describing: e.kind)),rect(r),rect(clip),bits(e.kind == .segments && e.style.disabled ? LoomSegmentsInks.disabledOpacity * e.style.opacity : e.style.opacity)]))
                 ordinal += 1
                 if let pixels = scenePixels(e) { row(path, "paint.scenePixels", "b" + Data(pixels).base64EncodedString()) }
                 var drawing = FlatDrawing<Palette>()
@@ -243,14 +243,13 @@ struct Snapshot {
             var parent = parent
             if let role = reader.role(of: e) {
                 let path = paths[ObjectIdentifier(e)]!, spoken = reader.spoken(e, role: role)
-                row(path,"access.parent",parent)
-                row(path,"access.role",string(String(describing: spoken.state ?? role)))
-                row(path,"access.label",string(spoken.label))
-                row(path,"access.value",spoken.value.map(string) ?? "n")
-                row(path,"access.number",spoken.number.map(bits) ?? "n")
-                row(path,"access.on",spoken.isOn.map { value(.bool($0)) } ?? "n")
-                row(path,"access.help",string(spoken.help))
-                row(path,"access.enabled",value(.bool(!e.style.disabled)))
+                let waits = sequence(first: e, next: \.parent).contains { $0.style.busy }
+                let actions = waits ? [] : LoomNamedAction.offered(by: e).map { list(["i\($0.index)", string($0.name)]) }
+                for (name, data) in [
+                    ("parent", parent), ("role", string(String(describing: spoken.state ?? role))), ("label", string(spoken.label)),
+                    ("value", spoken.value.map(string) ?? "n"), ("number", spoken.number.map(bits) ?? "n"), ("on", spoken.isOn.map { value(.bool($0)) } ?? "n"),
+                    ("help", string(spoken.help)), ("enabled", value(.bool(!e.style.disabled))), ("actions", list(actions)),
+                ] { row(path, "access." + name, data) }
                 if !LoomAccessibilityRole.exposesNestedChildren(named: e.style.accessibilityRole) { return }
                 parent = path
             }

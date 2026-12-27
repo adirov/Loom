@@ -15,7 +15,7 @@ class BenchTimeTests(unittest.TestCase):
         def run(command, **options):
             self.assertEqual(options["env"]["LC_ALL"], "C")
             self.assertEqual(command[:4], ["/usr/bin/time", "-f", "%e %M", "-o"])
-            self.assertEqual(command[5:], ["swipe", "--bench"])
+            self.assertEqual(command[5:], ["--", "swipe", "--bench"])
             Path(command[4]).write_text("0.12 3072\n")
             self.assertEqual(options["input"], b"\x00\xff")
             self.assertEqual(options["env"]["SWIFT_DETERMINISTIC_HASHING"], "1")
@@ -25,6 +25,18 @@ class BenchTimeTests(unittest.TestCase):
             result = measure_bytes("swipe", "--bench", stream=b"\x00\xff", env={"SWIFT_DETERMINISTIC_HASHING": "1"})
             self.assertEqual(result, (b"\xff1234\r\n", b"a warning\n", "0.12", 3145728))
         which.assert_called_once_with("time")
+
+    @patch("sys.platform", "linux")
+    @patch("shutil.which", return_value="/usr/bin/time")
+    def test_short_flight_uses_wall_time_when_gnu_time_rounds_to_zero(self, which):
+        def run(command, **options):
+            Path(command[4]).write_text("0.00 2048\n")
+            return subprocess.CompletedProcess(command, 0, b"abcd\n", b"")
+
+        with patch("subprocess.run", run), patch("time.perf_counter", side_effect=[1.0, 1.003125]):
+            output, _, seconds, peak = measure_bytes("flight", "turn", high_resolution=True)
+        self.assertAlmostEqual(float(seconds) * 1000, 3.125)
+        self.assertEqual((output, peak), (b"abcd\n", 2097152))
 
     @patch("sys.platform", "linux")
     def test_missing_timer(self):

@@ -183,8 +183,9 @@ impl Turn<'_, '_> {
             Ok(waiting.claims(&turn.ids, key, turn.values()))
         };
         let mut kept = Vec::with_capacity(built);
-        let mut steady = true;
-        for row in window.indices() {
+        let mut steady = edit.is_local(before.0 as usize, count as usize);
+        let followed = if steady { built } else { 0 };
+        for row in window.indices().take(followed) {
             let Some(at) = edit.place(row as usize) else { continue };
             if changed.contains(&row) && !self.keeps_key(node, before.1, row, items, at as u32, &mut keys)? {
                 steady = false;

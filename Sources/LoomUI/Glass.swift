@@ -556,10 +556,7 @@ extension LoomView {
         if spring != nil { layer.removeAnimation(forKey: LoomGlassTouch.key) }
         layer.transform = target
         if LoomGlassTouchPolicy.shouldAnimatePress(hasSpring: spring != nil, transformsEqual: CATransform3DEqualToTransform(from, target)), let spring {
-            let curve = LoomCurve(kind: .spring(mass: Double(spring.mass), stiffness: Double(spring.stiffness), damping: Double(spring.damping)), duration: 0, delay: 0)
-            let a = curve.animation(keyPath: "transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: target))
-            a.fillMode = .both
-            layer.add(a, forKey: LoomGlassTouch.key)
+            layer.add(spring.press(from: from, to: target), forKey: LoomGlassTouch.key)
         }
         LoomLayerTransaction.commit()
     }

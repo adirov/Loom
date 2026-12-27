@@ -181,7 +181,7 @@ impl Rows {
         let laid = self.offsets.len() == self.heights.len() && self.valid;
         let steady = laid && self.heights.len() == known.len() && !known.is_empty() && count > 0;
         let middle = edit
-            .filter(|_| steady && keys.len() == count)
+            .filter(|edit| steady && keys.len() == count && (in_place || edit.is_local(known.len(), count)))
             .is_some_and(|edit| self.splice(known, keys, edit, in_place, &hint));
         if !middle {
             let sources = self.sources(known, 0..known.len(), keys, in_place);

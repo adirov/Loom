@@ -84,7 +84,7 @@ extension Renderer {
             l.hosted = offersHostedLayer(e) ? hostedLayers?(e) : nil
             l.hostedKey = key
             if let h = l.hosted {
-                l.insertSublayer(h.layer, at: 0)
+                if (hostView as? LoomView)?.rustPage?.isLive != true { l.insertSublayer(h.layer, at: 0) }
                 if let sampling = l.surface?.sampling, LoomHostedLayersPlan.shouldApplySampling(sampling) { LoomSurfaceValues.applySampling(sampling, to: h.layer) }
                 h.mount(in: mediaOwnerView)
                 if h is LoomHostedMotionLayer { motionHosts.add(l) }

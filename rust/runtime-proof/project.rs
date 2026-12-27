@@ -258,28 +258,39 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
 }
 
 fn scrollable(page: &PageLayout, e: u32, size: Size, x: f64, y: f64, optional: bool) -> Option<u32> {
+    scroll_target(page, e, [0.0, 0.0, size.width, size.height], x, y, optional)
+}
+
+fn scroll_target(page: &PageLayout, e: u32, area: [f64; 4], x: f64, y: f64, optional: bool) -> Option<u32> {
     let tree = &page.layout;
     let node = tree.n(e);
-    if tree.style(e).has(flag::HIDDEN) {
+    let paint = page.paint(e);
+    if tree.style(e).has(flag::HIDDEN) || optional && paint.opacity <= 0.0 {
         return None;
     }
     let (x, y) = (x + node.frame.x, y + node.frame.y);
-    let visible = x < size.width
-        && y < size.height
-        && x + node.frame.width > 0.0
-        && y + node.frame.height > 0.0;
+    let [left, top, right, bottom] = area;
+    let shown = [
+        left.max(x),
+        top.max(y),
+        right.min(x + node.frame.width),
+        bottom.min(y + node.frame.height),
+    ];
+    let visible = shown[0] < shown[2] && shown[1] < shown[3];
+    let scrolls = matches!(node.kind, Element::Scroll | Element::HScroll);
     let distance = match node.kind {
         Element::Scroll => tree.max_offset(e),
         Element::HScroll => tree.content(e).width - node.frame.width,
         _ => 0.0,
     };
-    if matches!(node.kind, Element::Scroll | Element::HScroll) && (!optional || (visible && distance > 0.0)) {
+    if scrolls && (!optional || (visible && distance > 0.0)) {
         return Some(e);
     }
+    let area = if scrolls || paint.clips { shown } else { area };
     let offset = tree.offset(e);
     tree.children(e)
         .iter()
-        .find_map(|&child| scrollable(page, child, size, x - offset.x, y - offset.y, optional))
+        .find_map(|&child| scroll_target(page, child, area, x - offset.x, y - offset.y, optional))
 }
 
 fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size) -> Result<()> {
@@ -323,8 +334,18 @@ fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size
             point.y
         };
     }
-    page.follow_scroll(e, distance);
+    move_scroll(page, e, distance);
     Ok(())
+}
+
+fn move_scroll(page: &mut PageLayout, e: u32, distance: f64) {
+    if !page.layout.is_pager(e) {
+        page.follow_scroll(e, distance);
+        return;
+    }
+    let furthest = (page.layout.content(e).width - page.layout.n(e).frame.width).max(0.0);
+    let offset = &mut page.layout.own_scroll(e).offset;
+    offset.x = (offset.x + distance).clamp(0.0, furthest);
 }
 
 fn row(path: &str, key: &str, value: String) -> [String; 3] {
@@ -864,6 +885,7 @@ impl Report {
                     });
                 }
             }
+            answers.entry(("time.media", "pure")).or_insert((Kind::Pure, Vec::new()));
             let bindings: Vec<_> = answers
                 .iter()
                 .map(|(&(name, _), (kind, replies))| Binding {
@@ -952,7 +974,7 @@ impl Report {
                                     && step_name(&text).as_deref() == Some("scrollIfPresent") =>
                             {
                                 if let Some(e) = scrollable(&page, page.root(), size, 0.0, 0.0, true) {
-                                    page.follow_scroll(e, 240.0);
+                                    move_scroll(&mut page, e, 240.0);
                                 }
                             }
                             _ => {}

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 const CORNER_RADIUS: u16 = 19;
 const IMAGE: u16 = 29;
-const COLOR_PICKER: u16 = 66;
+const MATCHED_GEOMETRY: u16 = 73;
 const SVG: u16 = 112;
 const IMAGE_FADE: u16 = 127;
 const TEXT_MORPH: u16 = 149;
@@ -38,6 +38,16 @@ const SEEN_INSETS: u8 = 1 << 6;
 
 const SLOT_EMPTY: u32 = 0;
 const SLOT_FALLBACK: u32 = u32::MAX;
+const DYN_EFFECTS_CAP: usize = 16;
+const DYN_EFFECTS_MAX_KEY: usize = 2048;
+const DYN_EFFECTS_KEY_BUDGET: usize = 32_768;
+
+struct CachedEffects {
+    hash: u64,
+    key_start: u32,
+    key_len: u16,
+    effects: Option<Arc<Effects>>,
+}
 
 pub(super) struct FastDescribed {
     pub(super) transition: Option<StringId>,
@@ -86,6 +96,12 @@ struct NodeTemplate {
     const_effects_cacheable: bool,
     const_effects_cached: bool,
     const_effects: Option<Arc<Effects>>,
+    fx_dyn_start: u32,
+    fx_dyn_len: u16,
+    fx_dyn_cacheable: bool,
+    fx_text_check: bool,
+    dyn_effects_first: Option<CachedEffects>,
+    dyn_effects: Vec<CachedEffects>,
     dyn_start: u32,
     dyn_len: u16,
     dyn_flags: u8,
@@ -95,6 +111,9 @@ pub(super) struct NodeTemplates {
     slots: Vec<u32>,
     templates: Vec<NodeTemplate>,
     dyn_indices: Vec<u16>,
+    fx_dyn_indices: Vec<u16>,
+    fx_keys: Vec<u8>,
+    fx_scratch: Vec<u8>,
     doc_tag: (usize, usize, usize),
     limits: MotionLimits,
 }
@@ -105,6 +124,9 @@ impl Default for NodeTemplates {
             slots: Vec::new(),
             templates: Vec::new(),
             dyn_indices: Vec::new(),
+            fx_dyn_indices: Vec::new(),
+            fx_keys: Vec::new(),
+            fx_scratch: Vec::new(),
             doc_tag: (0, 0, 0),
             limits: MotionLimits::TRUSTED,
         }
@@ -134,6 +156,8 @@ impl NodeTemplates {
         }
         self.slots.clear();
         self.dyn_indices.clear();
+        self.fx_dyn_indices.clear();
+        self.fx_keys.clear();
     }
 
     #[inline]
@@ -167,6 +191,9 @@ impl NodeTemplates {
             const_inks,
             template,
             &self.dyn_indices,
+            &self.fx_dyn_indices,
+            &mut self.fx_keys,
+            &mut self.fx_scratch,
             props,
             limits,
         )
@@ -191,7 +218,8 @@ impl NodeTemplates {
             }
             self.slots.resize(count, SLOT_EMPTY);
         }
-        let slot = match build_template(
+        let fx_start = self.fx_dyn_indices.len();
+        let built = build_template(
             session,
             theme,
             const_inks,
@@ -199,12 +227,21 @@ impl NodeTemplates {
             node_id,
             kind,
             &mut self.dyn_indices,
-        )? {
-            Some(built) => {
+            &mut self.fx_dyn_indices,
+        );
+        let slot = match built {
+            Ok(Some(built)) => {
                 self.templates.push(built);
                 self.templates.len() as u32
             }
-            None => SLOT_FALLBACK,
+            Ok(None) => {
+                self.fx_dyn_indices.truncate(fx_start);
+                SLOT_FALLBACK
+            }
+            Err(err) => {
+                self.fx_dyn_indices.truncate(fx_start);
+                return Err(err);
+            }
         };
         self.slots[index] = slot;
         Ok(slot)
@@ -262,6 +299,7 @@ fn build_template(
     node_id: NodeId,
     kind: Kind,
     dyn_indices: &mut Vec<u16>,
+    fx_dyn_indices: &mut Vec<u16>,
 ) -> Result<Option<NodeTemplate>> {
     if matches!(kind, Kind::Chart | Kind::ChartLegend | Kind::GlassWave) {
         return Ok(None);
@@ -308,6 +346,7 @@ fn build_template(
     let mut has_watched_key = false;
     let mut has_image_fade = false;
     let mut effects_dynamic = false;
+    let mut fx_text_check = false;
     let mut has_any_dynamic = false;
     let mut dynamic_layer = false;
     let mut dyn_flags = 0u8;
@@ -315,6 +354,30 @@ fn build_template(
     let mut seen_paint = 0u16;
     let mut seen_pose = 0u8;
     let dyn_start = dyn_indices.len();
+    let fx_dyn_start = fx_dyn_indices.len();
+    let mut node_has_corners = false;
+    let mut node_uses_id = false;
+    let mut node_uses_image = false;
+    let mut node_uses_value = false;
+    let mut node_text_keyframes = false;
+    for prop in doc_props {
+        if matches!(prop.value, PropertyValue::Action(_)) {
+            continue;
+        }
+        match prop.key {
+            109 => node_has_corners = true,
+            82 => {
+                node_uses_id = true;
+                if kind == Kind::Particles {
+                    node_uses_image = true;
+                }
+            }
+            153 | 219 => node_uses_id = true,
+            140 if kind == Kind::Image => node_uses_value = true,
+            72 if kind == Kind::Text => node_text_keyframes = true,
+            _ => {}
+        }
+    }
 
     for (idx, prop) in doc_props.iter().enumerate() {
         dynamic_layer |= prop.key == 199
@@ -461,10 +524,21 @@ fn build_template(
                 if kind == Kind::Image && prop.key == IMAGE_FADE {
                     has_image_fade = true;
                 }
-                if Effects::has(prop.key)
-                    || matches!(prop.key, CORNER_RADIUS | IMAGE | VALUE | ID | COLOR_PICKER)
+                if prop.key == MATCHED_GEOMETRY {
+                    const_has_effects = true;
+                } else if Effects::has(prop.key)
+                    || (prop.key == CORNER_RADIUS && node_has_corners)
+                    || (prop.key == ID && node_uses_id)
+                    || (prop.key == IMAGE && node_uses_image)
+                    || (prop.key == VALUE && node_uses_value)
                 {
                     effects_dynamic = true;
+                    if !special_effects_kind {
+                        fx_dyn_indices.push(idx as u16);
+                    }
+                }
+                if node_text_keyframes && matches!(prop.key, 0 | 37 | 67 | 125 | 244) {
+                    fx_text_check = true;
                 }
                 if touches_style(kind, prop.key) {
                     dyn_indices.truncate(dyn_start);
@@ -579,8 +653,13 @@ fn build_template(
     let content_hash = content_hasher.finish();
     let font_hash = font_hasher.finish();
     let dyn_len = (dyn_indices.len() - dyn_start) as u16;
-    let const_effects_cacheable =
-        const_has_effects && !effects_dynamic && !(special_effects_kind && has_any_dynamic);
+    let fx_dyn_len = (fx_dyn_indices.len() - fx_dyn_start) as u16;
+    let const_effects_cacheable = const_has_effects
+        && !effects_dynamic
+        && !fx_text_check
+        && !(special_effects_kind && has_any_dynamic);
+    let fx_dyn_cacheable =
+        !special_effects_kind && !const_effects_cacheable && (fx_dyn_len > 0 || fx_text_check);
     Ok(Some(NodeTemplate {
         prop_count: doc_props.len() as u16,
         kind,
@@ -607,18 +686,112 @@ fn build_template(
         const_effects_cacheable,
         const_effects_cached: false,
         const_effects: None,
+        fx_dyn_start: fx_dyn_start as u32,
+        fx_dyn_len,
+        fx_dyn_cacheable,
+        fx_text_check,
+        dyn_effects_first: None,
+        dyn_effects: Vec::new(),
         dyn_start: dyn_start as u32,
         dyn_len,
         dyn_flags,
     }))
 }
 
+fn push_fx_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    if out.len().saturating_add(bytes.len()) > DYN_EFFECTS_MAX_KEY {
+        return false;
+    }
+    out.extend_from_slice(bytes);
+    true
+}
+
+fn encode_fx_value(
+    values: crate::values::Values<'_>,
+    value: Value,
+    out: &mut Vec<u8>,
+    depth: usize,
+) -> Result<bool> {
+    if depth > 32 {
+        return Ok(false);
+    }
+    match value {
+        Value::Null => Ok(push_fx_bytes(out, &[0])),
+        Value::Bool(false) => Ok(push_fx_bytes(out, &[1])),
+        Value::Bool(true) => Ok(push_fx_bytes(out, &[2])),
+        Value::Int(n) => Ok(push_fx_bytes(out, &[3]) && push_fx_bytes(out, &n.to_le_bytes())),
+        Value::Double(d) => {
+            Ok(push_fx_bytes(out, &[4]) && push_fx_bytes(out, &d.to_bits().to_le_bytes()))
+        }
+        Value::String(id) => {
+            let s = values.key(id)?;
+            let bytes = s.as_bytes();
+            let Ok(len) = u32::try_from(bytes.len()) else {
+                return Ok(false);
+            };
+            Ok(push_fx_bytes(out, &[5])
+                && push_fx_bytes(out, &len.to_le_bytes())
+                && push_fx_bytes(out, bytes))
+        }
+        Value::List(range) => {
+            if !push_fx_bytes(out, &[6]) || !push_fx_bytes(out, &range.count.to_le_bytes()) {
+                return Ok(false);
+            }
+            for &item in values.list(range)? {
+                if !encode_fx_value(values, item, out, depth + 1)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        Value::Record(id) => {
+            let (keys, items) = values.record(id)?;
+            let Ok(count) = u32::try_from(keys.len()) else {
+                return Ok(false);
+            };
+            if !push_fx_bytes(out, &[7]) || !push_fx_bytes(out, &count.to_le_bytes()) {
+                return Ok(false);
+            }
+            for (&k, &item) in keys.iter().zip(items) {
+                let name = values.key(k)?;
+                let bytes = name.as_bytes();
+                let Ok(len) = u32::try_from(bytes.len()) else {
+                    return Ok(false);
+                };
+                if !push_fx_bytes(out, &len.to_le_bytes())
+                    || !push_fx_bytes(out, bytes)
+                    || !encode_fx_value(values, item, out, depth + 1)?
+                {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        Value::Spans(_) => Ok(false),
+    }
+}
+
+fn props_have_text(values: crate::values::Values<'_>, props: &[EvaluatedProperty]) -> bool {
+    const TEXTS: [u16; 4] = [0, 37, 67, 244];
+    props.iter().filter(|p| p.action.is_none()).any(|p| match p.value {
+        Value::Null => false,
+        Value::String(id) if TEXTS.contains(&p.key) => {
+            values.string(id).is_ok_and(|text| !text.is_empty())
+        }
+        _ => TEXTS.contains(&p.key) || p.key == 125,
+    })
+}
+
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn read_template_effects(
     t: &mut NodeTemplate,
     has_effects: bool,
     values: crate::values::Values<'_>,
     theme: &mut Theme,
+    fx_dyn_indices: &[u16],
+    fx_keys: &mut Vec<u8>,
+    fx_scratch: &mut Vec<u8>,
     props: &[EvaluatedProperty],
     limits: &MotionLimits,
 ) -> Result<Option<Arc<Effects>>> {
@@ -629,26 +802,99 @@ fn read_template_effects(
         }
         return Ok(t.const_effects.clone());
     }
-    if has_effects {
-        Ok(Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new))
-    } else {
-        Ok(None)
+    if !has_effects {
+        return Ok(None);
     }
+    if t.fx_dyn_cacheable {
+        fx_scratch.clear();
+        let mut ok = true;
+        if t.fx_text_check {
+            ok = push_fx_bytes(fx_scratch, &[u8::from(props_have_text(values, props))]);
+        }
+        if ok {
+            let start = t.fx_dyn_start as usize;
+            for &idx in &fx_dyn_indices[start..start + t.fx_dyn_len as usize] {
+                let prop = &props[idx as usize];
+                if !push_fx_bytes(fx_scratch, &prop.key.to_le_bytes())
+                    || !encode_fx_value(values, prop.value, fx_scratch, 0)?
+                {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            let mut hasher = WordHasher::default();
+            fx_scratch.as_slice().hash(&mut hasher);
+            let hash = hasher.finish();
+            let needle = fx_scratch.as_slice();
+            if let Some(first) = &t.dyn_effects_first {
+                let s = first.key_start as usize;
+                let e = s + usize::from(first.key_len);
+                if first.hash == hash && &fx_keys[s..e] == needle {
+                    return Ok(first.effects.clone());
+                }
+            }
+            for entry in &t.dyn_effects {
+                let s = entry.key_start as usize;
+                let e = s + usize::from(entry.key_len);
+                if entry.hash == hash && &fx_keys[s..e] == needle {
+                    return Ok(entry.effects.clone());
+                }
+            }
+            let effects = Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new);
+            let can_store = (t.dyn_effects_first.is_none() || t.dyn_effects.len() < DYN_EFFECTS_CAP - 1)
+                && fx_keys.len().saturating_add(needle.len()) <= DYN_EFFECTS_KEY_BUDGET;
+            if can_store
+                && let (Ok(key_start), Ok(key_len)) =
+                    (u32::try_from(fx_keys.len()), u16::try_from(needle.len()))
+            {
+                fx_keys.extend_from_slice(needle);
+                let entry = CachedEffects {
+                    hash,
+                    key_start,
+                    key_len,
+                    effects: effects.clone(),
+                };
+                if t.dyn_effects_first.is_none() {
+                    t.dyn_effects_first = Some(entry);
+                } else {
+                    t.dyn_effects.push(entry);
+                }
+            }
+            return Ok(effects);
+        }
+    }
+    Ok(Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new))
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn eval_template(
     session: &Session<'_>,
     theme: &mut Theme,
     const_inks: &mut Vec<[Ink; 2]>,
     t: &mut NodeTemplate,
     dyn_indices: &[u16],
+    fx_dyn_indices: &[u16],
+    fx_keys: &mut Vec<u8>,
+    fx_scratch: &mut Vec<u8>,
     props: &[EvaluatedProperty],
     limits: &MotionLimits,
 ) -> Result<FastDescribed> {
     let values = session.values();
     if t.dyn_len == 0 {
-        let effects = read_template_effects(t, t.const_has_effects, values, theme, props, limits)?;
+        let effects = read_template_effects(
+            t,
+            t.const_has_effects,
+            values,
+            theme,
+            fx_dyn_indices,
+            fx_keys,
+            fx_scratch,
+            props,
+            limits,
+        )?;
         let mut paint = t.paint;
         paint.apply_effects(effects.as_deref());
         return Ok(FastDescribed {
@@ -683,7 +929,17 @@ fn eval_template(
             prop.key.hash(&mut hasher);
             hash_value(values, prop.value, &mut hasher, 0)?;
         }
-        let effects = read_template_effects(t, t.const_has_effects, values, theme, props, limits)?;
+        let effects = read_template_effects(
+            t,
+            t.const_has_effects,
+            values,
+            theme,
+            fx_dyn_indices,
+            fx_keys,
+            fx_scratch,
+            props,
+            limits,
+        )?;
         let mut paint = t.paint;
         paint.apply_effects(effects.as_deref());
         return Ok(FastDescribed {
@@ -800,7 +1056,17 @@ fn eval_template(
         }
     }
 
-    let effects = read_template_effects(t, has_effects, values, theme, props, limits)?;
+    let effects = read_template_effects(
+        t,
+        has_effects,
+        values,
+        theme,
+        fx_dyn_indices,
+        fx_keys,
+        fx_scratch,
+        props,
+        limits,
+    )?;
     paint.apply_effects(effects.as_deref());
     let pose_still = if check_pose { pose.is_still() } else { t.pose_still };
     let content = if check_content { hasher.finish() } else { t.content_hash };
@@ -1093,6 +1359,83 @@ mod tests {
             .unwrap();
         assert!(img.has_watched_key);
         assert!(img.has_image_fade);
+        templates.clear(&mut tree);
+    }
+
+    #[test]
+    fn effects_cache_ignores_unused_dynamic_id_and_shares_dynamic_values() {
+        use crate::binary::DecodeProfile;
+        use crate::document::decode;
+        use crate::model::{ExprId, Node, NodeTable, Property, TableRange, Trust};
+
+        let hex = include_str!("../../tests/fixtures/nested-lists.txt").trim_end();
+        let data: Vec<u8> = (0..hex.len() / 2)
+            .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
+            .collect();
+        let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+        (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
+        doc.tree = NodeTable {
+            nodes: vec![
+                Node {
+                    kind: Kind::Rect as u8,
+                    locals: 0,
+                    properties: TableRange { start: 0, count: 2 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+                Node {
+                    kind: Kind::Rect as u8,
+                    locals: 0,
+                    properties: TableRange { start: 2, count: 1 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+            ],
+            children: Vec::new(),
+            properties: vec![
+                Property { key: 77, value: PropertyValue::Constant(Value::Double(12.0)) },
+                Property { key: ID, value: PropertyValue::Expression(ExprId(0)) },
+                Property { key: 77, value: PropertyValue::Expression(ExprId(0)) },
+            ],
+        };
+        let session = Session::open(doc, Trust::App).unwrap();
+        let (mut theme, mut inks) = (Theme::standard(false), Vec::new());
+        let (mut tree, mut templates) = (Tree::default(), NodeTemplates::default());
+
+        let props_id_a = [
+            EvaluatedProperty { key: 77, value: Value::Double(12.0), action: None, binding: None },
+            EvaluatedProperty { key: ID, value: Value::Int(1), action: None, binding: None },
+        ];
+        let props_id_b = [
+            EvaluatedProperty { key: 77, value: Value::Double(12.0), action: None, binding: None },
+            EvaluatedProperty { key: ID, value: Value::Int(2), action: None, binding: None },
+        ];
+        let a = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(0), Kind::Rect, &props_id_a, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        let b = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(0), Kind::Rect, &props_id_b, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(a.effects.as_ref().unwrap(), b.effects.as_ref().unwrap()));
+
+        let dyn_a = [EvaluatedProperty { key: 77, value: Value::Double(6.0), action: None, binding: None }];
+        let dyn_b = [EvaluatedProperty { key: 77, value: Value::Double(14.0), action: None, binding: None }];
+        let r1 = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(1), Kind::Rect, &dyn_a, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        let r2 = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(1), Kind::Rect, &dyn_b, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        let r3 = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(1), Kind::Rect, &dyn_a, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(r1.effects.as_ref().unwrap(), r3.effects.as_ref().unwrap()));
+        assert!(!Arc::ptr_eq(r1.effects.as_ref().unwrap(), r2.effects.as_ref().unwrap()));
+        assert_eq!(r1.effects.as_ref().unwrap().blur, 6.0);
+        assert_eq!(r2.effects.as_ref().unwrap().blur, 14.0);
         templates.clear(&mut tree);
     }
 }

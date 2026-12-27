@@ -1219,6 +1219,7 @@ fn document_fills_reuses_compiled_programs_and_invalidates_across_documents() {
         arguments: Default::default(),
         seconds,
         moving,
+        passes: Vec::new(),
         blurs: Vec::new(),
         starts: Vec::new(),
         columns: 0,
