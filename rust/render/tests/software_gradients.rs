@@ -100,3 +100,149 @@ fn gradient_pictures_use_the_box_coordinates_for_radius_and_turn() {
     assert_eq!(pixels[12], [64, 0, 191, 255]);
     assert_eq!(pixels[2], [191, 0, 64, 255]);
 }
+
+#[test]
+fn empty_single_and_collapsed_colors_use_the_desktop_fallbacks() {
+    let endpoints = stops(255);
+    let same = [
+        endpoints[0],
+        ColorStop {
+            at: 0.,
+            ..endpoints[1]
+        },
+    ];
+    for (colors, expected) in [
+        (&endpoints[..0], [0, 255, 0, 255]),
+        (&endpoints[..1], [0, 0, 255, 255]),
+        (&same[..], [255, 0, 0, 255]),
+    ] {
+        let mut brush = gradient(90.);
+        brush.stops.count = colors.len() as u32;
+        let list = DisplayList {
+            commands: &[Command::Quad(0)],
+            quads: &[Quad {
+                shape: shape(1., 1.),
+                color: 0x00ff00ff,
+                gradient: Some(brush),
+                ..Quad::default()
+            }],
+            stops: colors,
+            ..DisplayList::default()
+        };
+        let image = paint(surface(1., 1., 1.), list, &Display::default()).unwrap();
+        assert_eq!(image.bgra(), expected);
+    }
+}
+
+#[test]
+fn invalid_gradients_are_checked_even_outside_the_clip() {
+    use loom_render::{list::Error, software::PaintError};
+
+    let draw = |shape, angle, colors: &[ColorStop]| {
+        let list = DisplayList {
+            commands: &[Command::Quad(0)],
+            quads: &[Quad {
+                shape,
+                gradient: Some(gradient(angle)),
+                ..Quad::default()
+            }],
+            stops: colors,
+            ..DisplayList::default()
+        };
+        paint(surface(4., 4., 2.), list, &Display::default())
+    };
+    let invalid = Some(PaintError::Invalid(Error::Geometry));
+    let empty = shape(0., 4.);
+    let colors = stops(255);
+    assert_eq!(draw(empty, f32::NAN, &colors).err(), invalid);
+    assert_eq!(draw(shape(-1., 4.), 0., &colors).err(), invalid);
+    assert_eq!(draw(shape(f32::MAX as f64, 4.), 0., &colors).err(), invalid);
+    assert!(
+        draw(empty, 0., &colors)
+            .unwrap()
+            .bgra()
+            .iter()
+            .all(|&b| b == 0)
+    );
+    let mut invalid_stops = colors;
+    invalid_stops[1].at = f32::NAN;
+    assert_eq!(draw(empty, 0., &invalid_stops).err(), invalid);
+}
+
+fn page(source: &str, surface: Surface, now: f64) -> loom_render::picture_layer::PictureLayer {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::{
+        runtime::{AccessHost, Grid, Page, PageSurface, Size},
+        scene_drawing::SceneDrawing,
+        text::{TextAnswer, TextHost, TextItem},
+    };
+    use loom_runtime::model::Trust;
+
+    struct Host;
+    impl AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            panic!("unexpected text")
+        }
+        fn image(&mut self, _: &str) -> Size {
+            panic!("unexpected image")
+        }
+    }
+
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let bytes = loom_compiler::compile(source, &options)
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap();
+    let bounds = shape(surface.width.into(), surface.height.into()).frame;
+    let screen = PageSurface {
+        viewport: Size {
+            width: bounds.width,
+            height: bounds.height,
+        },
+        grid: Grid {
+            backing: surface.scale.into(),
+            ..Grid::default()
+        },
+        now,
+        ..PageSurface::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], screen, &mut Host).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let scene = snapshot.display.drawing().unwrap();
+    let drawing = SceneDrawing::new(scene, bounds, &(), snapshot.display).unwrap();
+    paint(surface, drawing.list(), &drawing.content).unwrap()
+}
+
+#[test]
+fn the_shimmer_band_keeps_its_color_as_it_leaves_the_box() {
+    let source = r##"Rect().gradient(type: "shimmer", colors: ["#000000", "#ff0000"], band: 40, static: true).frame(width: 100, height: 4)"##;
+    for scale in [1, 2] {
+        let screen = surface(100., 4., scale as f32);
+        let moving = page(source, screen, 1.2);
+        let leaving = page(source, screen, 1.5);
+        let paused = page(source, screen, 2.);
+        let at = |image: &[u8], x: usize| image[4 * scale * x + 2];
+        assert!(at(moving.bgra(), 39) > 240);
+        assert_eq!(at(moving.bgra(), 99), 0);
+        assert_eq!(at(leaving.bgra(), 39), 0);
+        assert!(at(leaving.bgra(), 99) > 190);
+        assert!(
+            paused
+                .bgra()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
+    }
+}
