@@ -1727,6 +1727,8 @@ impl Traversal<'_> {
         let unseen = paint.opacity <= UNSEEN || side == Some(None);
         let transforms = scope.transforms && !is_alone;
         let entrance = if transforms { self.entrances.pose(e) } else { None };
+        let waits = !transparent && !unseen && entrance.is_some_and(|p| p.opacity == 0.) && self.enters_unshown(e);
+        let entrance = entrance.filter(|_| !waits);
         if let Some(p) = entrance {
             paint.opacity *= p.opacity;
         }
@@ -1820,6 +1822,7 @@ impl Traversal<'_> {
             || shown.is_some()
             || side.is_some()
             || entrance.is_some()
+            || waits
             || arrival.is_some()
             || !transparent && self.is_fractional(e)
             || self.tabs.shows(e)
@@ -2033,6 +2036,9 @@ impl Traversal<'_> {
             }
         }
         let mut stencil = None;
+        if waits {
+            pen.open(Effect::Opacity(0.));
+        }
         if !transparent && (effects.is_some() || paint.opacity != 1.0 || entrance.is_some()) {
             stencil = self.open_effects(e, &paint, effects, shell, entrance, &mut pen);
             if let Some(shader) = effects.and_then(|fx| fx.shader.as_ref()) {
@@ -2071,7 +2077,7 @@ impl Traversal<'_> {
         let inked = widened_clip(frame, spread - effects.map_or(0.0, |fx| fx.spread() - fx.ink_reach()));
         pen.unseen = empty(crossing(inked, clip)) && !(scope.presenting && self.layout.tree.ink_in_range(e, inked, clip))
             && kind != Kind::VoiceBlob && !effects.is_some_and(Effects::roams)
-            && !(scope.transforms && (self.poses.contains_key(&e) || entrance.is_some()
+            && !(scope.transforms && (self.poses.contains_key(&e) || entrance.is_some() || waits
                 || self.matching.transform(e).is_some() || self.row_flight(e).is_some()));
         if seen {
             if kind == Kind::HScroll && !empty(frame) && !empty(crossing(frame, clip)) {
