@@ -1397,6 +1397,62 @@ fn a_plain_animated_image_follows_the_paint_time_on_a_cached_page() {
 }
 
 #[test]
+fn an_inline_icon_keeps_the_animated_picture_beside_it_playing() {
+    use loom_render::runtime::Snapshot;
+
+    let _guard = media::tests::exclusive();
+    media::reset();
+    crate::desktop::text::tests::install_bundled();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample-animated.webp"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let hex = concat!(
+        "4c4f4f4d04000400017109776562703a7761766506536561726368000101",
+        "0500000000030400031d0005020a000380010b0003600024000421000503",
+        "2502000a000390030b00033c00010001010003000200010200000700",
+    );
+    let bytes: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let surface = PageSurface {
+        viewport: Size {
+            width: 264.,
+            height: 48.,
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        surface,
+        &mut DesktopMeasurer::new(1.),
+    )
+    .unwrap();
+    let mut native = NativePage::default();
+    let shown = with_host_picture(id, [64., 48.], || {
+        let snapshot = Snapshot {
+            seconds: 0.4,
+            ..page.snapshot().unwrap()
+        };
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let frame = scene.frame();
+        let image = frame
+            .display
+            .layers
+            .iter()
+            .find_map(|layer| frame.resources.placed_picture(layer).ok().flatten())
+            .unwrap()
+            .pictures[0];
+        (image.handle, image.time, native.plays())
+    });
+    media::loom_image_close(id);
+    assert_eq!(shown, (id, 0.4, true));
+}
+
+#[test]
 fn another_page_with_the_same_element_starts_its_own_playback() {
     let mut native = NativePage::default();
     let first = timed_picture(&mut native, loom_render::Kind::Media, "sample.gif", 0.);

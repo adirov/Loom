@@ -492,19 +492,14 @@ impl PageImages {
         Ok(true)
     }
 
-    pub fn placed_pictures(&self) -> impl Iterator<Item = (u32, &[Picture])> {
-        self.instances
-            .iter()
-            .filter_map(|&(instance, slot)| Some((instance, self.drawings[slot?].list().pictures)))
+    pub fn placed_pictures(&self) -> impl Iterator<Item = &[Picture]> {
+        self.drawings.iter().map(|drawing| drawing.list().pictures)
     }
 
-    pub fn set_picture_time(&mut self, instance: u32, handle: u32, time: f64) -> bool {
-        let Ok(at) = self.instances.binary_search_by_key(&instance, |i| i.0) else {
-            return false;
-        };
-        self.instances[at]
-            .1
-            .is_some_and(|slot| self.drawings[slot].set_time(handle, time))
+    pub fn set_picture_time(&mut self, slot: usize, handle: u32, time: f64) -> bool {
+        self.drawings
+            .get_mut(slot)
+            .is_some_and(|drawing| drawing.set_time(handle, time))
     }
 
     pub fn drawing(

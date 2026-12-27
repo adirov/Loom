@@ -1,6 +1,13 @@
 use super::{loom_image_duration, loom_image_frame_count, loom_image_frame_starts, loom_image_state};
 use loom_render::motion::{MediaClock, MediaSource, MediaTimeline};
+use loom_render::page_images::PageImages;
 use std::collections::{HashMap, HashSet};
+
+struct AnimatedImage {
+    slot: usize,
+    handle: u32,
+    stamp: u32,
+}
 
 #[derive(Default)]
 struct Player {
@@ -15,6 +22,7 @@ struct Player {
 pub struct MediaPlayers {
     session: u64,
     players: HashMap<u64, Player>,
+    animated: Vec<AnimatedImage>,
     timelines: HashMap<u32, MediaTimeline>,
     turn: u64,
     now: f64,
@@ -24,11 +32,22 @@ pub struct MediaPlayers {
 }
 
 impl MediaPlayers {
-    pub fn set_session(&mut self, session: u64) {
+    pub fn prepare(&mut self, session: u64, images: &PageImages) {
         if self.session != session {
             self.players.clear();
             self.timelines.clear();
             self.session = session;
+        }
+        self.animated.clear();
+        for (slot, pictures) in images.placed_pictures().enumerate() {
+            let mut previous = 0;
+            for picture in pictures {
+                let handle = picture.handle;
+                if handle != previous && super::read(handle, |m| m.frames > 1 && m.duration > 0.) {
+                    self.animated.push(AnimatedImage { slot, handle, stamp: 0 });
+                }
+                previous = handle;
+            }
         }
     }
 
@@ -75,14 +94,19 @@ impl MediaPlayers {
         timeline.time(shown.frame)
     }
 
-    pub(super) fn play_image(&mut self, image: u32, stamp: &mut u32) {
-        self.moves = true;
-        let (current, needs_frame) = super::read(image, |m| {
-            (m.stamp, m.needs(super::playback_tick(self.now, m.duration)))
-        });
-        if current != *stamp || needs_frame {
-            *stamp = current;
-            self.generation = self.generation.wrapping_add(1);
+    pub fn advance_images(&mut self, images: &mut PageImages) {
+        for image in &mut self.animated {
+            if !images.set_picture_time(image.slot, image.handle, self.now) {
+                continue;
+            }
+            self.moves = true;
+            let (stamp, needs_frame) = super::read(image.handle, |m| {
+                (m.stamp, m.needs(super::playback_tick(self.now, m.duration)))
+            });
+            if image.stamp != stamp || needs_frame {
+                image.stamp = stamp;
+                self.generation = self.generation.wrapping_add(1);
+            }
         }
     }
 

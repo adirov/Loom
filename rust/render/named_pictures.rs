@@ -156,12 +156,6 @@ struct Hold {
     origin: Origin,
 }
 
-struct AnimatedImage {
-    instance: u32,
-    handle: u32,
-    stamp: u32,
-}
-
 #[derive(Default)]
 pub struct NamedPictures {
     session: u64,
@@ -180,7 +174,6 @@ pub struct NamedPictures {
     revision: Option<Revision>,
     absent: HashMap<Asked, Rc<Cell<u64>>>,
     arrivals: u64,
-    animated: Vec<AnimatedImage>,
 }
 
 impl NamedPictures {
@@ -327,31 +320,11 @@ impl NamedPictures {
             self.missing.clear();
             self.absent.retain(|_, used| used.get() == last);
         }
-        if rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
+        rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
             pictures.resolve_row(request, page, instance)
-        })? {
-            self.animated.clear();
-            for (instance, pictures) in rows.placed_pictures() {
-                let mut previous = 0;
-                for picture in pictures {
-                    let handle = picture.handle;
-                    if handle != previous && super::read(handle, |m| m.frames > 1 && m.duration > 0.) {
-                        self.animated.push(AnimatedImage { instance, handle, stamp: 0 });
-                    }
-                    previous = handle;
-                }
-            }
-        }
+        })?;
         self.revision = Some(revision);
         Ok(())
-    }
-
-    pub fn advance(&mut self, rows: &mut PageImages, time: f64, players: &mut super::media_players::MediaPlayers) {
-        for image in &mut self.animated {
-            if rows.set_picture_time(image.instance, image.handle, time) {
-                players.play_image(image.handle, &mut image.stamp);
-            }
-        }
     }
 
     pub fn answer_inline(&mut self, rows: &mut PageImages, scale: f64) -> Result<(), Error> {

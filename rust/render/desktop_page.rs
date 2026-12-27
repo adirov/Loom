@@ -428,7 +428,7 @@ impl NativePage {
             self.text_cache.begin(env);
             self.labels.begin(env);
             self.letters.begin();
-            self.players.set_session(snapshot.session_id);
+            self.players.prepare(snapshot.session_id, &self.resources.images);
             self.rolls.begin(snapshot.session_id);
             self.tokens
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
@@ -618,7 +618,7 @@ impl NativePage {
             return Err((format!("picture {name}"), Error::Resource));
         }
         self.players.begin(time, strict || loom_host_active(), snapshot.session.instances().iter().map(|i| i.identity.0));
-        self.pictures.advance(&mut self.resources.images, time, &mut self.players);
+        self.players.advance_images(&mut self.resources.images);
         Ok(())
     }
 }
