@@ -469,16 +469,17 @@ fn a_child_keeps_scaling_as_its_parent_leaves() {
     }
 }
 
-fn boxes_drawn(steps: &[(f64, Option<&str>)]) -> Vec<Vec<(i32, i32)>> {
+const BOX: &str = concat!(
+    "4c4f4f4d040007000473686f77072330303030303007236666666666661c736f667447726f774030",
+    "2e30312f302e347c736f6674536872696e6b0a746f704c656164696e670468696465000101010003",
+    "01010001000201000102010000010100000205110003110005020a0003c0010b0003c00100110004",
+    "110005030a0003500b000328330005040013000001010f00012601000102020003020005050a0003",
+    "c0010b0003c0010200030402010000060001000700",
+);
+
+fn boxes_drawn(hex: &str, steps: &[(f64, Option<&str>)]) -> Vec<Vec<(i32, i32)>> {
     use loom_render::runtime::PageEvent;
 
-    let hex = concat!(
-        "4c4f4f4d040007000473686f77072330303030303007236666666666661c736f667447726f774030",
-        "2e30312f302e347c736f6674536872696e6b0a746f704c656164696e670468696465000101010003",
-        "01010001000201000102010000010100000205110003110005020a0003c0010b0003c00100110004",
-        "110005030a0003500b000328330005040013000001010f00012601000102020003020005050a0003",
-        "c0010b0003c0010200030402010000060001000700",
-    );
     let bytes: Vec<_> = (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
@@ -517,6 +518,14 @@ fn boxes_drawn(steps: &[(f64, Option<&str>)]) -> Vec<Vec<(i32, i32)>> {
                     f32::from(bounds.size.width).round() as i32,
                     (color.a * 255.).round() as i32,
                 )),
+                Shape::Path(outline, Fill::Solid(color)) => Some((
+                    f32::from(outline.bounds.size.width).round() as i32,
+                    (color.a * 255.).round() as i32,
+                )),
+                Shape::Turned(turned) => Some((
+                    f32::from(turned.bounds().size.width).round() as i32,
+                    (turned.opacity * 255.).round() as i32,
+                )),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -532,7 +541,7 @@ fn boxes_drawn(steps: &[(f64, Option<&str>)]) -> Vec<Vec<(i32, i32)>> {
 
 #[test]
 fn an_element_removed_before_its_second_frame_still_leaves() {
-    let boxes = boxes_drawn(&[(0., Some("show")), (5., Some("hide")), (5.05, None), (6., None)]);
+    let boxes = boxes_drawn(BOX, &[(0., Some("show")), (5., Some("hide")), (5.05, None), (6., None)]);
     let [before, shown, hidden, leaving, gone] = &boxes[..] else { panic!("five frames") };
     assert!(before.is_empty() && shown.is_empty() && gone.is_empty(), "{boxes:?}");
     assert_eq!(hidden[..], [(40, 255)]);
@@ -545,11 +554,27 @@ fn an_element_removed_while_it_enters_leaves_from_where_it_is() {
     let swift = [(24, 160), (22, 135), (15, 100), (5, 15)];
     for entered in [&[0.03, 0.06, 0.09][..], &[0.03]] {
         let steps: Vec<_> = entered.iter().map(|&now| (now, None)).collect();
-        let boxes = boxes_drawn(&[&[(0., Some("show"))][..], &steps, &exit].concat());
+        let boxes = boxes_drawn(BOX, &[&[(0., Some("show"))][..], &steps, &exit].concat());
         for (drawn, (width, alpha)) in boxes[steps.len() + 2..].iter().zip(swift) {
             let [(w, a)] = drawn[..] else { panic!("one box in each frame: {boxes:?}") };
             assert!((w - width).abs() <= 1 && (a - alpha).abs() <= 1, "{boxes:?}");
         }
+    }
+}
+
+#[test]
+fn an_element_with_a_path_shrinks_as_it_leaves() {
+    let hex = concat!(
+        "4c4f4f4d040008000473686f7707233030303030300d4d30203048343056323048305a0723666666",
+        "6666661c736f667447726f7740302e30312f302e347c736f6674536872696e6b0a746f704c656164",
+        "696e6704686964650001010100030101000100020100010201000001010000020511000311000502",
+        "0a0003c0010b0003c0010011000550000503120005040a0003500b00032833000505001300000101",
+        "0f00012601000102020003020005060a0003c0010b0003c0010200030402010000070001000700",
+    );
+    let boxes = boxes_drawn(hex, &[(0., Some("show")), (5., None), (5., Some("hide")), (5.02, None), (5.05, None)]);
+    for (drawn, (width, alpha)) in boxes[2..].iter().zip([(40, 255), (40, 255), (36, 214), (24, 159)]) {
+        let [(w, a)] = drawn[..] else { panic!("one path in each frame: {boxes:?}") };
+        assert!((w - width).abs() <= 2 && (a - alpha).abs() <= 1, "{boxes:?}");
     }
 }
 

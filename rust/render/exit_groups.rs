@@ -712,6 +712,9 @@ impl Groups {
                             } else if let Some(seen) = &seen {
                                 clip = if geometry.is_some() { *seen } else { clip.intersect(seen) };
                             }
+                            if let Shape::Path(outline, _) = &shape {
+                                s.layers.record(s.keeps_steps(&outline.area), s.frame.items.len(), &outline.contours);
+                            }
                             s.frame.items.push(Item {
                                 clip,
                                 shape,
