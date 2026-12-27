@@ -1754,6 +1754,9 @@ impl Traversal<'_> {
         let unseen = paint.opacity <= UNSEEN || side == Some(None);
         let transforms = scope.transforms && !is_alone;
         let entrance = if transforms { self.entrances.pose(e) } else { None };
+        let waits = !transparent && !unseen && entrance.is_some() && self.enters_unshown(e) && self.holds_pictures(e, 0);
+        let entrance = entrance.filter(|_| !waits);
+        let rests = waits && !self.movers.lending && !self.matching.matches_views;
         if let Some(p) = entrance {
             paint.opacity *= p.opacity;
         }
@@ -1847,6 +1850,7 @@ impl Traversal<'_> {
             || shown.is_some()
             || side.is_some()
             || entrance.is_some()
+            || waits
             || arrival.is_some()
             || !transparent && self.is_fractional(e)
             || self.tabs.shows(e)
@@ -1908,7 +1912,7 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), unseen: false, into };
-        if returns {
+        if returns || waits {
             pen.into.exits.unseen.push(pen.into.commands.len());
             pen.open(Effect::Opacity(0.));
         }
@@ -2107,7 +2111,7 @@ impl Traversal<'_> {
         let inked = widened_clip(frame, spread - effects.map_or(0.0, |fx| fx.spread() - fx.ink_reach()));
         pen.unseen = empty(crossing(inked, clip)) && !(scope.presenting && self.layout.tree.ink_in_range(e, inked, clip))
             && kind != Kind::VoiceBlob && !effects.is_some_and(Effects::roams)
-            && !(scope.transforms && (self.poses.contains_key(&e) || entrance.is_some()
+            && !(scope.transforms && (self.poses.contains_key(&e) || entrance.is_some() || waits
                 || self.matching.transform(e).is_some() || self.row_flight(e).is_some()));
         if seen {
             if kind == Kind::HScroll && !empty(frame) && !empty(crossing(frame, clip)) {
@@ -2419,6 +2423,9 @@ impl Traversal<'_> {
             self.show_stencil(group, e, mask_scope.as_ref().unwrap_or(scope), grid, pen.into);
         }
         pen.close(above);
+        if rests && let Self::Layout(page) = self {
+            page.leave_unseen(e);
+        }
         if let Some(swap) = swap {
             if pen.into.commands.len() == first {
                 let effect = Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false });
@@ -2593,6 +2600,13 @@ impl Traversal<'_> {
         let kind = self.layout.tree.n(e).kind;
         depth < MAX_DEPTH && (is_plain(kind) || matches!(kind, Kind::Svg | Kind::Divider))
             && self.layout.tree.children(e).iter().all(|&child| self.holds_shapes(child, depth + 1))
+    }
+
+    fn holds_pictures(&self, e: u32, depth: usize) -> bool {
+        let kind = self.layout.tree.n(e).kind;
+        depth < MAX_DEPTH && (is_plain(kind) || matches!(kind, Kind::Svg | Kind::Divider | Kind::Text | Kind::Image))
+            && self.effects.get(&e).is_none_or(|fx| fx.emitter().is_none())
+            && self.layout.tree.children(e).iter().all(|&child| self.holds_pictures(child, depth + 1))
     }
 
     fn holds_cut(&self, e: u32, depth: usize) -> bool {
