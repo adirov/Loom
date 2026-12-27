@@ -50,6 +50,7 @@ pub struct Source {
     pub colors: Vec<(Range<usize>, ExitColor)>,
     pub matched: Vec<(Range<usize>, u32)>,
     waves: Vec<u64>,
+    pub entered: Option<Pose>,
     pub id: u64,
     pub start: usize,
     pub end: usize,
@@ -349,9 +350,19 @@ impl PageLayout {
         self.exit_owner(parent, None).map(|_| moving)
     }
 
-    pub fn enters_unshown(&self, element: u32) -> bool {
-        self.entrances.active.get(&element).is_some_and(|moving| moving.pose(self.entrances.time).opacity == 0.)
-            && (self.entrances.has_style(element) || self.leaves_alone(element))
+    pub fn entering(&self, element: u32, [x, y]: [f64; 2]) -> Option<(f64, Affine)> {
+        let pose = self.entrances.pose(element).filter(|_| self.leaves_whole(element))?;
+        if pose.opacity == 0. || pose.scale == 1. && pose.offset.x == 0. && pose.offset.y == 0. {
+            return Some((pose.opacity, Affine::moved(0., 0.)));
+        }
+        let Frame { width, height, .. } = self.layer(element, self.layout.tree.n(element).frame);
+        let turn = Turn { scale: [pose.scale; 2], ..Turn::STILL };
+        let turned = self.turned(element, turn, Frame { x, y, width, height });
+        Some((pose.opacity, turned.then(Affine::moved(pose.offset.x, pose.offset.y))))
+    }
+
+    pub(in crate::display) fn leaves_whole(&self, element: u32) -> bool {
+        (self.entrances.has_style(element) || self.leaves_alone(element))
             && !(self.matching.matches_views && self.holds_matched(element))
     }
 
@@ -881,6 +892,7 @@ impl ExitGroups {
             colors: Vec::new(),
             matched: Vec::new(),
             waves: Vec::new(),
+            entered: page.entrances.pose(element).filter(|pose| pose.opacity > 0. && pose.scale > 0.),
             id: departure.element.0,
             start: range.start,
             end: range.end,

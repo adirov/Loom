@@ -116,6 +116,7 @@ struct Painter<'a> {
     departing: Vec<bool>,
     image_blur: Option<(u32, Picture, f64)>,
     blurs: usize,
+    is_settling: bool,
 }
 
 pub(super) struct Trace {
@@ -578,6 +579,7 @@ impl<'a> Painter<'a> {
             anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
             swap: 0,
             image_blur: None,
+            is_settling: false,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
         };
@@ -842,6 +844,21 @@ impl Painter<'_> {
         if stage == 0 {
             return self.inner(batch, first, end, canvas);
         }
+        if batch.hosted_depth == 0 && !self.is_settling && outer.alpha > 0.001
+            && look.mix.is_none() && look.deep.is_none() && look.blur == 0. && even(outer.t)
+            && let Some((opacity, turn)) = self.layout.and_then(|layout| layout.entering(own, look.origin))
+            && placed(turn) == turns
+            && scene.commands[at..end].iter().all(|command| can_wait(command.step))
+        {
+            let alpha = if opacity == 0. { outer.alpha } else { canvas.alpha / opacity };
+            let look = Look { fades: alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own), ..look };
+            let departing = self.departing.clone();
+            self.is_settling = true;
+            let kept = super::exit_groups::keep_settled(batch, scene, first..end, |batch| self.mixed(batch, at..end, Canvas { alpha, ..outer }, look));
+            self.is_settling = false;
+            self.departing = departing;
+            kept?;
+        }
         if canvas.alpha <= 0.001 {
             if batch.hosted_depth == 0 && outer.alpha > 0.001 && !has_turn && look.mix.is_none() && stage == 4
                 && let Some(motion) = self.layout.and_then(|layout| layout.nested_entrance(own))
@@ -861,13 +878,6 @@ impl Painter<'_> {
                     batch.arrivals.push((first, start, std::rc::Rc::new(child)));
                 }
                 super::swap_groups::rewind(start);
-            }
-            if batch.hosted_depth == 0 && outer.alpha > 0.001 && look.mix.is_none() && look.deep.is_none() && even(canvas.t)
-                && self.layout.is_some_and(|layout| layout.enters_unshown(own))
-                && scene.commands[at..end].iter().all(|command| can_wait(command.step))
-            {
-                let opaque = Canvas { alpha: outer.alpha, ..canvas };
-                super::exit_groups::keep_unshown(batch, scene, first..end, |batch| self.walk(batch, at..end, opaque))?;
             }
             return Ok(());
         }

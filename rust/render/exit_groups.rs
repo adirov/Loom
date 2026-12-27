@@ -4,7 +4,7 @@ use super::super::{
 use super::{
     Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, soft, stage,
 };
-use loom_render::drawing;
+use loom_render::{drawing, motion::element_transition::Pose};
 use std::{ops::Range, rc::Rc};
 
 pub(super) struct Lens {
@@ -118,6 +118,7 @@ pub(super) struct Source {
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
     saved: Option<Rc<Recorded>>,
+    entered: Option<Pose>,
 }
 
 impl Source {
@@ -261,7 +262,7 @@ pub(super) fn walk(
             .filter(|(at, slot, _)| (source.start..source.end).contains(at) && (start..=end).contains(slot))
             .map(|(_, slot, child)| (*slot - start, child.clone()))
             .collect();
-        if end < start || end == start && (joined.is_empty() && arrivals.is_empty() || batch.sources.iter().any(|kept| kept.id == source.id)) {
+        if end < start || end == start && joined.is_empty() && arrivals.is_empty() || batch.sources.iter().any(|kept| kept.id == source.id) {
             continue;
         }
         let mut scales = Vec::new();
@@ -282,7 +283,7 @@ pub(super) fn walk(
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
-        batch.sources.push(captured(batch, source.id, start..end, base, Marked { joined, arrivals, scales, fades, colors, matched }));
+        batch.sources.push(captured(batch, source.id, start..end, base, Marked { joined, arrivals, scales, fades, colors, matched, entered: source.entered }));
     }
     Ok(())
 }
@@ -295,11 +296,12 @@ struct Marked {
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
+    entered: Option<Pose>,
 }
 
 fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, base: usize, marked: Marked) -> Source {
     let Range { start, end } = items;
-    let Marked { joined, arrivals, scales, fades, colors, matched } = marked;
+    let Marked { joined, arrivals, scales, fades, colors, matched, entered } = marked;
     let is_drawn = |(at, wave): &&(usize, Wave)| {
         (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
     };
@@ -319,10 +321,11 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, base: usize, marked
         colors,
         matched,
         saved: None,
+        entered,
     }
 }
 
-pub(super) fn keep_unshown(
+pub(super) fn keep_settled(
     batch: &mut Batch<'_>,
     scene: &drawing::Scene,
     commands: Range<usize>,
@@ -338,10 +341,16 @@ pub(super) fn keep_unshown(
     let count = || stage(|s| s.frame.items.len());
     let (start, base, before) = (count(), batch.lenses.len(), batch.sources.len());
     let (waves, joined, swaps, stops) = (batch.waves.len(), batch.joined.len(), batch.swapped.len(), batch.stops.len());
-    draw(batch)?;
+    let (arrivals, marks) = (batch.arrivals.len(), batch.marks.found.len());
+    let bending = batch.bending.take();
+    let drawn = draw(batch);
+    batch.bending = bending;
+    drawn?;
     let end = count();
     if start < end {
-        let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, source.id, start..end, base, Marked::default())).collect();
+        let nested: Vec<_> = batch.arrivals[arrivals..].iter().map(|(_, slot, child)| (*slot - start, child.clone())).collect();
+        let marked = || Marked { arrivals: nested.clone(), ..Marked::default() };
+        let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, source.id, start..end, base, marked())).collect();
         preserve(&mut kept);
         batch.sources.truncate(before);
         batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
@@ -349,6 +358,8 @@ pub(super) fn keep_unshown(
     batch.lenses.truncate(base);
     batch.waves.truncate(waves);
     batch.stops.truncate(stops);
+    batch.arrivals.truncate(arrivals);
+    batch.marks.found.truncate(marks);
     batch.joined.truncate(joined);
     batch.swapped.truncate(swaps);
     batch.exit_drops.split_off(&start);
@@ -502,20 +513,19 @@ impl Groups {
             .iter()
             .filter(|s| s.sinks == sinks && s.before == before && belongs(s))
         {
-            let pose = sample.pose;
+            let posed = |source: &Source| source.entered.map_or(sample.pose, |drawn| sample.pose.since(drawn));
             if let Some(bending) = &mut batch.bending {
                 let rect = sample.frame;
-                let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5);
-                let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5);
-                let place = |area: Frame| Frame {
-                    x: area.x * pose.scale + x,
-                    y: area.y * pose.scale + y,
+                let place = |area: Frame, pose: Pose| Frame {
+                    x: area.x * pose.scale + pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5),
+                    y: area.y * pose.scale + pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5),
                     width: area.width * pose.scale,
                     height: area.height * pose.scale,
                 };
                 let sources = || self.previous.iter().map(|(source, _)| source).filter(|source| source.id == sample.id);
-                if pose.blur_radius > 0. && bending.stop(place(rect), 3. * pose.blur_radius)
-                    || sources().flat_map(|source| &source.stops).any(|&(area, reach)| bending.stop(place(area), reach * pose.scale))
+                if sample.pose.blur_radius > 0. && bending.stop(place(rect, sample.pose), 3. * sample.pose.blur_radius)
+                    || sources().flat_map(|source| source.stops.iter().map(|stop| (posed(source), stop)))
+                        .any(|(pose, &(area, reach))| bending.stop(place(area, pose), reach * pose.scale))
                 {
                     return Ok(());
                 }
@@ -525,6 +535,7 @@ impl Groups {
                 .iter()
                 .filter(|(source, _)| source.id == sample.id)
             {
+                let pose = posed(source);
                 let Some(items) = record.items.get(source.items.clone()) else {
                     continue;
                 };
@@ -1184,6 +1195,7 @@ mod tests {
             colors: Vec::new(),
             matched: vec![(1..2, 42)],
             saved: None,
+            entered: None,
         }];
         preserve(&mut sources);
         STAGE.with_borrow_mut(|s| s.frame.items.clear());
@@ -1228,6 +1240,7 @@ mod tests {
             fades: Vec::new(),
             matched: Vec::new(),
             saved: None,
+            entered: None,
         };
         let groups = Groups { previous: vec![(source, recorded)] };
         let mut scene = DrawingScene::default();
@@ -1318,6 +1331,7 @@ mod tests {
             colors: Vec::new(),
             matched: Vec::new(),
             saved: None,
+            entered: None,
         };
         let groups = Groups { previous: vec![(source, recorded)] };
         let mut scene = drawing::Scene::default();
@@ -1459,6 +1473,7 @@ mod tests {
                     colors: Vec::new(),
                     matched: Vec::new(),
                     saved: None,
+                    entered: None,
                 },
                 recorded,
             )],

@@ -1742,7 +1742,7 @@ impl Traversal<'_> {
         let unseen = paint.opacity <= UNSEEN || side == Some(None);
         let transforms = scope.transforms && !is_alone;
         let entrance = if transforms { self.entrances.pose(e) } else { None };
-        let waits = !transparent && !unseen && entrance.is_some_and(|p| p.opacity == 0.) && self.enters_unshown(e);
+        let waits = !transparent && !unseen && entrance.is_some_and(|p| p.opacity == 0.) && self.leaves_whole(e);
         let entrance = entrance.filter(|_| !waits);
         if let Some(p) = entrance {
             paint.opacity *= p.opacity;

@@ -469,8 +469,7 @@ fn a_child_keeps_scaling_as_its_parent_leaves() {
     }
 }
 
-#[test]
-fn an_element_removed_before_its_second_frame_still_leaves() {
+fn boxes_drawn(steps: &[(f64, Option<&str>)]) -> Vec<Vec<(i32, i32)>> {
     use loom_render::runtime::PageEvent;
 
     let hex = concat!(
@@ -522,15 +521,36 @@ fn an_element_removed_before_its_second_frame_still_leaves() {
             })
             .collect::<Vec<_>>()
     };
-    let at = |now: f64| PageSurface { now, ..surface };
-    assert_eq!(draw(page.snapshot().unwrap()), []);
-    let show = PageEvent::Handler("show", &[]);
-    assert_eq!(draw(page.step(&[show], &[], surface, &mut host).unwrap()), []);
-    let hide = PageEvent::Handler("hide", &[]);
-    assert_eq!(draw(page.step(&[hide], &[], at(5.), &mut host).unwrap()), [(40, 255)]);
-    let leaving = draw(page.step(&[], &[], at(5.05), &mut host).unwrap());
-    assert!(matches!(leaving[..], [(width, alpha)] if width < 40 && alpha < 255), "{leaving:?}");
-    assert_eq!(draw(page.step(&[], &[], at(6.), &mut host).unwrap()), []);
+    let mut boxes = vec![draw(page.snapshot().unwrap())];
+    for &(now, handler) in steps {
+        let events: Vec<_> = handler.iter().map(|name| PageEvent::Handler(name, &[])).collect();
+        let surface = PageSurface { now, ..surface };
+        boxes.push(draw(page.step(&events, &[], surface, &mut host).unwrap()));
+    }
+    boxes
+}
+
+#[test]
+fn an_element_removed_before_its_second_frame_still_leaves() {
+    let boxes = boxes_drawn(&[(0., Some("show")), (5., Some("hide")), (5.05, None), (6., None)]);
+    let [before, shown, hidden, leaving, gone] = &boxes[..] else { panic!("five frames") };
+    assert!(before.is_empty() && shown.is_empty() && gone.is_empty(), "{boxes:?}");
+    assert_eq!(hidden[..], [(40, 255)]);
+    assert!(matches!(leaving[..], [(width, alpha)] if width < 40 && alpha < 255), "{boxes:?}");
+}
+
+#[test]
+fn an_element_removed_while_it_enters_leaves_from_where_it_is() {
+    let exit = [(0.09, Some("hide")), (0.11, None), (0.14, None), (0.24, None)];
+    let swift = [(24, 160), (22, 135), (15, 100), (5, 15)];
+    for entered in [&[0.03, 0.06, 0.09][..], &[0.03]] {
+        let steps: Vec<_> = entered.iter().map(|&now| (now, None)).collect();
+        let boxes = boxes_drawn(&[&[(0., Some("show"))][..], &steps, &exit].concat());
+        for (drawn, (width, alpha)) in boxes[steps.len() + 2..].iter().zip(swift) {
+            let [(w, a)] = drawn[..] else { panic!("one box in each frame: {boxes:?}") };
+            assert!((w - width).abs() <= 1 && (a - alpha).abs() <= 1, "{boxes:?}");
+        }
+    }
 }
 
 #[test]
