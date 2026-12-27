@@ -1242,12 +1242,7 @@ fn a_rounded_design_wins_over_monospaced() {
 
 const HALVES: [[u8; 4]; 2] = [[255; 4], [0, 0, 0, 255]];
 
-fn host_pictures<T>(
-    hex: &str,
-    picture: [f64; 2],
-    width: f64,
-    look: impl Fn(&media::Draw) -> T,
-) -> [Vec<T>; 2] {
+fn with_host_picture<T>(id: u32, picture: [f64; 2], show: impl FnOnce() -> T) -> T {
     use media::named_pictures::{HostPicture, loom_host_page_image_source};
     use safer_ffi::prelude::char_p;
     use std::cell::Cell;
@@ -1270,15 +1265,26 @@ fn host_pictures<T>(
         }
     }
 
+    PICTURE.set((id, picture));
+    loom_host_page_image_source(Some(supply));
+    let shown = show();
+    loom_host_page_image_source(None);
+    shown
+}
+
+fn host_pictures<T>(
+    hex: &str,
+    picture: [f64; 2],
+    width: f64,
+    look: impl Fn(&media::Draw) -> T,
+) -> [Vec<T>; 2] {
     let bytes: Vec<_> = (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect();
     let _guard = media::tests::exclusive();
     let decoded = resources::DecodedPicture::rgba(2, 1, HALVES.as_flattened()).unwrap();
-    PICTURE.set((decoded.handle().unwrap(), picture));
-    loom_host_page_image_source(Some(supply));
-    let pictures = [1., 2.].map(|scale| {
+    let render = |scale| {
         let mut measure = DesktopMeasurer::new(scale);
         let viewport = Size { width, height: 24. };
         let mut surface = PageSurface {
@@ -1307,9 +1313,77 @@ fn host_pictures<T>(
                 _ => None,
             })
             .collect()
+    };
+    with_host_picture(decoded.handle().unwrap(), picture, || [1., 2.].map(render))
+}
+
+fn timed_picture(kind: loom_render::Kind, file: &str) -> [(Revision, f64); 4] {
+    use loom_render::runtime::Snapshot;
+
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture(file));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let mut bytes = b"LOOM\x04\0\x02\0\x0aart:a:once\0\0\0\0\0\x01".to_vec();
+    bytes.extend([kind as u8, 0, 1, 29, 0, 5, 1, 0, 0, 0, 0, 7, 0]);
+    let surface = PageSurface {
+        viewport: Size {
+            width: 64.,
+            height: 48.,
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        surface,
+        &mut NativeHost::default(),
+    )
+    .unwrap();
+    let mut native = NativePage::default();
+    let samples = with_host_picture(id, [64., 48.], || {
+        [0., 0.4, 1., 2.].map(|seconds| {
+            let snapshot = Snapshot {
+                seconds,
+                ..page.snapshot().unwrap()
+            };
+            let scene = native.proof_scene(&snapshot).unwrap();
+            let frame = scene.frame();
+            let picture = if kind == loom_render::Kind::Media {
+                frame.resources.hosted_pictures()[0].1
+            } else {
+                frame
+                    .resources
+                    .placed_picture(&frame.display.layers[0])
+                    .unwrap()
+                    .unwrap()
+                    .pictures[0]
+            };
+            assert_eq!(picture.handle, id);
+            (scene.revision(), picture.time)
+        })
     });
-    loom_host_page_image_source(None);
-    pictures
+    media::loom_image_close(id);
+    samples
+}
+
+#[test]
+fn a_media_frame_changes_the_scene_even_when_the_layout_stays_the_same() {
+    let [first, third, last, rested] = timed_picture(loom_render::Kind::Media, "sample.gif");
+    assert!(first.1 < 0.1 && (0.3..0.6).contains(&third.1) && (0.6..1.).contains(&last.1));
+    assert_ne!(first.0, third.0);
+    assert_ne!(third.0, last.0);
+    assert_eq!(last, rested);
+}
+
+#[test]
+fn a_plain_animated_image_follows_the_paint_time_on_a_cached_page() {
+    let samples = timed_picture(loom_render::Kind::Image, "sample-animated.webp");
+    assert_eq!(samples.map(|(_, time)| time), [0., 0.4, 1., 2.]);
+    assert_ne!(samples[0].0, samples[1].0);
 }
 
 fn picture_place(draw: &media::Draw) -> [f32; 4] {
