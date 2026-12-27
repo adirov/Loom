@@ -473,6 +473,15 @@ fn blurred_bitmap(batch: &Batch<'_>, canvas: Canvas, picture: Picture, radius: f
     )
 }
 
+fn can_wait(step: Step) -> bool {
+    matches!(
+        step,
+        Step::Shadow { .. } | Step::Fill { .. } | Step::Shade { .. } | Step::Border { .. } | Step::Path { .. }
+            | Step::Pixels { .. } | Step::Content(_) | Step::Letters { .. }
+            | Step::Group { effect: Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Clip(_), .. }
+    )
+}
+
 fn turned(
     [x, y]: [f64; 2],
     clip: Option<BoxShape>,
@@ -842,6 +851,13 @@ impl Painter<'_> {
                     batch.arrivals.push((first, start, std::rc::Rc::new(child)));
                 }
                 super::swap_groups::rewind(start);
+            }
+            if batch.hosted_depth == 0 && outer.alpha > 0.001 && look.mix.is_none() && look.deep.is_none() && even(canvas.t)
+                && self.layout.is_some_and(|layout| layout.enters_unshown(own))
+                && scene.commands[at..end].iter().all(|command| can_wait(command.step))
+            {
+                let opaque = Canvas { alpha: outer.alpha, ..canvas };
+                super::exit_groups::keep_unshown(batch, scene, first..end, |batch| self.walk(batch, at..end, opaque))?;
             }
             return Ok(());
         }

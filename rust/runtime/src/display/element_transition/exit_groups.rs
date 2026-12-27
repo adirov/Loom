@@ -349,6 +349,12 @@ impl PageLayout {
         self.exit_owner(parent, None).map(|_| moving)
     }
 
+    pub fn enters_unshown(&self, element: u32) -> bool {
+        !self.matching.matches_views
+            && self.entrances.active.get(&element).is_some_and(|moving| moving.pose(self.entrances.time).opacity == 0.)
+            && (self.entrances.has_style(element) || self.leaves_alone(element))
+    }
+
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
             if self.entrances.has_style(e) || self.leaves_alone(e) {
