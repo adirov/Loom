@@ -128,8 +128,6 @@ impl NativePage {
         leaving.clear();
         leaving_before.clear();
         pictures.begin_slots();
-        let is_active = pictures.proof_appearance.is_some() || loom_host_active();
-        players.begin(snapshot.seconds, is_active, snapshot.session.instances().iter().map(|i| i.identity.0));
         exits.begin(snapshot).map_err(|e| format!("hosted exits: {e:?}"))?;
         let paint = PagePaint::new(snapshot.session);
         let scale = snapshot.layout.layout.scale;
@@ -341,7 +339,11 @@ impl NativePage {
     }
 
     fn generation(&self) -> u64 {
-        self.scenes.generation().wrapping_add(self.tokens.generation).wrapping_add(self.pictures.arrivals()).wrapping_add(self.tooltip.generation())
+        self.scenes.generation()
+            .wrapping_add(self.tokens.generation)
+            .wrapping_add(self.pictures.arrivals())
+            .wrapping_add(self.tooltip.generation())
+            .wrapping_add(self.players.generation())
     }
 
     #[cfg(test)]
@@ -370,11 +372,12 @@ impl NativePage {
             };
         }
         self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
-        self.tokens.time = if strict {
+        let time = if strict {
             snapshot.seconds
         } else {
             crate::desktop::window::staged_at()
         };
+        self.tokens.time = time;
         let changed = self.resources.text.revision() != Some(snapshot.into());
         if changed {
             let prepared_before = self.prepared.take();
@@ -608,6 +611,10 @@ impl NativePage {
             .map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
+        }
+        self.players.begin(time, strict || loom_host_active(), snapshot.session.instances().iter().map(|i| i.identity.0));
+        if self.pictures.advance(&mut self.resources.images, time) {
+            self.players.play_images();
         }
         Ok(())
     }

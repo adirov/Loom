@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 struct Player {
     image: u32,
+    frame: usize,
+    stamp: u32,
     clock: MediaClock,
     turn: u64,
 }
@@ -17,18 +19,21 @@ pub struct MediaPlayers {
     now: f64,
     is_active: bool,
     moves: bool,
+    generation: u64,
 }
 
 impl MediaPlayers {
     pub fn begin(&mut self, now: f64, is_active: bool, elements: impl Iterator<Item = u64>) {
         if !self.players.is_empty() {
-            let elements: HashSet<_> = elements.collect();
+            let mut elements = elements;
+            let mut live = None;
             let (turn, last) = (self.turn, self.now);
             self.players.retain(|element, player| {
-                if player.turn != turn {
-                    player.clock.leave_sight(last);
+                if player.turn == turn {
+                    return true;
                 }
-                player.turn == turn || elements.contains(element)
+                player.clock.leave_sight(last);
+                live.get_or_insert_with(|| elements.by_ref().collect::<HashSet<_>>()).contains(element)
             });
             let players = &self.players;
             self.timelines.retain(|image, _| players.values().any(|player| player.image == *image));
@@ -50,10 +55,24 @@ impl MediaPlayers {
             *timeline = MediaTimeline { starts, duration };
         }
         let player = self.players.entry(element).or_default();
-        (player.image, player.turn) = (image, self.turn);
         let shown = player.clock.show(&source, timeline, self.now, self.is_active);
+        let stamp = super::read(image, |m| m.stamp);
+        if (player.image, player.frame, player.stamp) != (image, shown.frame, stamp) {
+            (player.image, player.frame, player.stamp) = (image, shown.frame, stamp);
+            self.generation = self.generation.wrapping_add(1);
+        }
+        player.turn = self.turn;
         self.moves |= shown.moves;
         timeline.time(shown.frame)
+    }
+
+    pub fn play_images(&mut self) {
+        self.moves = true;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn moves(&self) -> bool {
@@ -62,5 +81,6 @@ impl MediaPlayers {
 
     pub fn waits(&self, is_active: bool) -> bool {
         !self.moves && (self.players.is_empty() || self.is_active == is_active)
+            && self.players.values().all(|p| p.turn != self.turn || p.stamp == super::read(p.image, |m| m.stamp))
     }
 }

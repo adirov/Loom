@@ -174,6 +174,7 @@ pub struct NamedPictures {
     revision: Option<Revision>,
     absent: HashMap<Asked, Rc<Cell<u64>>>,
     arrivals: u64,
+    animated: Vec<(u32, u32)>,
 }
 
 impl NamedPictures {
@@ -320,11 +321,31 @@ impl NamedPictures {
             self.missing.clear();
             self.absent.retain(|_, used| used.get() == last);
         }
-        rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
+        if rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
             pictures.resolve_row(request, page, instance)
-        })?;
+        })? {
+            self.animated.clear();
+            for (instance, pictures) in rows.placed_pictures() {
+                let mut previous = 0;
+                for picture in pictures {
+                    let handle = picture.handle;
+                    if handle != previous && super::read(handle, |m| m.frames > 1 && m.duration > 0.) {
+                        self.animated.push((instance, handle));
+                    }
+                    previous = handle;
+                }
+            }
+        }
         self.revision = Some(revision);
         Ok(())
+    }
+
+    pub fn advance(&self, rows: &mut PageImages, time: f64) -> bool {
+        let mut playing = false;
+        for &(instance, handle) in &self.animated {
+            playing |= rows.set_picture_time(instance, handle, time);
+        }
+        playing
     }
 
     pub fn answer_inline(&mut self, rows: &mut PageImages, scale: f64) -> Result<(), Error> {
