@@ -141,6 +141,7 @@ fn place(width: f64) -> TextPlace {
         suffix: None,
         alignment: Align::Start,
         natural: false,
+        indents_from_right: false,
     }
 }
 
@@ -305,6 +306,7 @@ impl TextHost for DesktopMeasurer {
             suffix: None,
             alignment: spot.align,
             natural: spot.natural,
+            indents_from_right: spot.indents_from_right,
         };
         let props = item.properties.slice(session.properties())?;
         requested(session, spot.instance, props, spot.text, spot.spans, place, |request| {

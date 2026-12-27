@@ -28,6 +28,7 @@ struct MorphFast {
     kind: u8,
     alignment: u8,
     natural: bool,
+    indents_from_right: bool,
     dims: [u64; 20],
 }
 
@@ -40,6 +41,7 @@ impl MorphFast {
             kind: key.kind,
             alignment: key.alignment as u8,
             natural: key.natural,
+            indents_from_right: key.indents_from_right,
             dims: [
                 layer_frame.x.to_bits(),
                 layer_frame.y.to_bits(),

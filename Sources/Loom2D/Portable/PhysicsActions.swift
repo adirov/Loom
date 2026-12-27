@@ -31,6 +31,7 @@ extension LoomPhysicsSimulation {
     }
 
     public func perform(_ name: String, _ args: [Value]) {
+        if pageCall?(name, args, true) != nil { return }
         guard owner == nil, !followers.isEmpty else { return performHere(name, args) }
         if Self.everyWorld.contains(name) {
             for w in worlds.reversed() { w.performHere(name, args) }

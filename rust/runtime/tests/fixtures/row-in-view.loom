@@ -1,0 +1,12 @@
+state rows = range(60)
+state none = []
+state tail = 40
+on answer(height) { tail = height }
+VStack(spacing: 0) {
+    ScrollView { VStack(spacing: 0) { List(spacing: 0) { for i in rows key i { Rect().frame(width: 100, height: 20) } }; Rect().frame(width: 100, height: tail) } }.frame(width: 300, height: 100)
+    ScrollView { VStack(spacing: 0) { List(spacing: 0) { for i in rows key i { Rect().frame(width: 100, height: 30); Rect().frame(width: 100, height: 10) } }; Rect().frame(width: 100, height: 500) } }.frame(width: 300, height: 100)
+    ScrollView { VStack(spacing: 0) { List(spacing: 0) { for i in none key i { Rect().frame(width: 100, height: 20) } }; Rect().frame(width: 100, height: 500) } }.frame(width: 300, height: 100)
+    ScrollView { VStack(spacing: 0) { List(spacing: 0) { for i in rows key i { Rect().frame(width: 100, height: 20) } }; Rect().frame(width: 100, height: 500); List(spacing: 0) { for i in rows key i { Rect().frame(width: 100, height: i == 30 ? 500 : 10) } }; Rect().frame(width: 100, height: 500) } }.frame(width: 300, height: 100)
+    ScrollView { VStack(spacing: 0) { LazyGrid(columns: 3, spacing: 0, cellHeight: 40) { for i in slice(rows, 0, 50) key i { Rect().fillWidth().fillHeight() } }; Rect().frame(width: 100, height: 500) } }.frame(width: 300, height: 100)
+    ScrollView(.horizontal) { HStack(spacing: 0) { HList(spacing: 0) { for i in rows key i { Rect().frame(width: 20, height: 40) } }; Rect().frame(width: 900, height: 40) } }.frame(width: 300, height: 60)
+}

@@ -96,6 +96,9 @@ pub(crate) fn library_answer(
 }
 
 pub trait SceneHost: LibraryHost {
+    fn wants_frame(&self, _ticks: bool, _fixed: bool) -> bool { true }
+    fn time(&self) -> f64 { 0. }
+    fn take_host_tick(&self) -> Option<f64> { None }
     fn action(&self, _name: &str, _args: &[Value], _values: Values<'_>) {}
     fn advance(
         &self,

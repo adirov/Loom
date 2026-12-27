@@ -8,6 +8,7 @@ extension LoomPhysicsSimulation {
     static let coordinateQueries: Set<String> = ["p2d.pointQuery", "p2d.raycast", "p2d.shapeCast", "p2d.boxCast"]
 
     public func query(_ name: String, _ args: [Value]) -> Value {
+        if let answer = pageCall?(name, args, false) { return answer }
         guard owner == nil, !followers.isEmpty, name != "p2d.keys" else { return queryHere(name, args) }
         if Self.coordinateQueries.contains(name) {
             for w in orderedWorlds where w.containerOnScreen {

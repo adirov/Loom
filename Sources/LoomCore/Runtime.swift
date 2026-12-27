@@ -582,7 +582,7 @@ public final class Element {
         return (row, y)
     }
 
-    var totalHeight: CGFloat {
+    package var totalHeight: CGFloat {
         get { scroll?.totalHeight ?? 0 }
         set { scrollState.totalHeight = newValue }
     }

@@ -35,28 +35,15 @@ public extension Loom3D {
 }
 
 public struct LoomSceneStats {
-    public var nodes = 0
-    public var frames = 0
-    public var draws = 0
-    public var ticks = 0
-    public var lastFrameMs: Double = 0
-    public var maxFrameMs: Double = 0
-    public var totalFrameMs: Double = 0
-    public var gpuMs: Double = 0
-    public var drawCalls = 0
-    public var instances = 0
-    public var triangles = 0
-    public var culled = 0
-    public var skipped = 0
-    public var drawableBytes = 0
-    public var drawableWaitMs: Double = 0
-    public var panelTextureBytes = 0
-    public var running = false
-    public var paused = false
-    public var metal = false
+    public var nodes = 0, frames = 0, draws = 0, ticks = 0, lastFrameMs: Double = 0, maxFrameMs: Double = 0
+    public var totalFrameMs: Double = 0, gpuMs: Double = 0, drawCalls = 0, instances = 0, triangles = 0
+    public var culled = 0, skipped = 0
+    public var drawableBytes = 0, drawableWaitMs: Double = 0, panelTextureBytes = 0
+    public var running = false, paused = false, metal = false
 }
 
-public final class LoomScenePlugin: LoomViewPlugin {
+public final class LoomScenePlugin: LoomPage3D {
+    package let usesPageScene: Bool
     typealias Camera = SceneCamera3D
 
     public static func applies(to document: Document) -> Bool {
@@ -70,7 +57,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var config: SceneConfig3D { get { core.config } set { core.config = newValue } }
     var tiltShift: TiltShift3D?
     var configValue: Value { get { core.configValue } set { core.configValue = newValue } }
-    var renderer: SceneRenderer?
+    lazy var renderer: SceneRenderer? = Loom3D.headless ? nil : SceneRenderer()
     let hostStorage = ScenePluginHostStorage()
     var triedMetal = false
     var stopFrames: (() -> Void)?
@@ -79,9 +66,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var ticking: Bool { handlesTick && config.ticks }
     var asciiAnimating: Bool { core.isAsciiAnimating }
     var hoverPoint: CGPoint?
-    var slowFrames = 0
-    var needsDraw = true
-    var skippedFrames: UInt32 = 0
+    var slowFrames = 0, needsDraw = true, skippedFrames: UInt32 = 0
     static let sustainedSkips = 8
     var followSettled: Bool { game.followSettled }
     let gameKeys: LoomGameKeys
@@ -89,8 +74,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var uniforms = Uniforms3D()
     var planes: [F4] = Array(repeating: F4(0, 0, 0, 0), count: 6)
     var viewProj = M4(diagonal: F4(1, 1, 1, 1))
-    var eye = F3(0, 0, 0)
-    var lookTarget = F3(0, 0, -1)
+    var eye = F3(0, 0, 0), lookTarget = F3(0, 0, -1)
     var size: CGSize { get { core.size } set { core.size = newValue } }
     var physics: ScenePhysics? { get { core.physics } set { core.physics = newValue } }
     var physicsAwake: Bool { get { core.physicsAwake } set { core.physicsAwake = newValue } }
@@ -107,17 +91,13 @@ public final class LoomScenePlugin: LoomViewPlugin {
     public var onFrame: ((LoomSceneStats) -> Void)?
     static let slowFramesToPause = 30
 
-    let usesPanels: Bool
-    let index: Int
-    let hostsSeveralScenes: Bool
+    let usesPanels: Bool, index: Int, hostsSeveralScenes: Bool
     private(set) var extras: [LoomScenePlugin] = []
     private weak var group: LoomScenePlugin?
     private weak var pressedScene: LoomScenePlugin?
     public static var maxScenes: Int { SceneRuntime3D.maxScenes }
-    var placements: [ObjectIdentifier: PanelPlacement] = [:]
-    var panelTextures: [ObjectIdentifier: PanelTexture] = [:]
-    var panelRastersDeferred = false
-    var panelsBehind = false
+    var placements: [ObjectIdentifier: PanelPlacement] = [:], panelTextures: [ObjectIdentifier: PanelTexture] = [:]
+    var panelRastersDeferred = false, panelsBehind = false
     public var needs: LoomPluginNeeds { usesPanels ? [.transforms, .hitMapping] : [] }
     public var transformOrder: Int { 200 }
 
@@ -126,6 +106,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
         self.index = index
         let doc = view.runtime.document
         usesPanels = index == 0 && doc.uses(.panel3d)
+        usesPageScene = view.presentsPageScenes && !usesPanels && !doc.uses(.sound, .audio) &&
+            !doc.handlers.contains { $0.name.hasSuffix("3d") || ["fixedTick", "key", "keyUp", "animationEvent"].contains($0.name) } &&
+            !doc.functions.contains("g3d.keys") &&
+            (view.models != nil || view.trust == .app && Loom3D.modelLoader != nil || !LoomSceneDocument.usesFiles(doc))
         hostsSeveralScenes = index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
         gameKeys = LoomGameKeys(doc, hearsKeyUp: false)
         core.configureHandlers(of: doc)
@@ -141,6 +125,13 @@ public final class LoomScenePlugin: LoomViewPlugin {
                 self?.panelContentsChanged()
             }
         }
+    }
+
+    package func sceneModel(_ name: String, _ complete: @escaping (Data?) -> Void) {
+        guard let view else { return complete(nil) }
+        if let source = view.models { return complete(source.modelPayloadData(named: name)) }
+        guard view.trust == .app else { return complete(nil) }
+        if let data = ModelLibrary.payload(name) { complete(data) } else { Loom3D.modelLoader?(name, complete) }
     }
 
     private func resolveModel(named name: String, trust: LoomTrust) -> Model3DAsset? {
@@ -183,7 +174,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         stop()
         physics?.removeAll()
         physics = nil
-        removeLayers()
+        if triedMetal { removeLayers() }
     }
 
     deinit {
@@ -192,6 +183,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func didRender(_ view: LoomView) {
+        if usesPageScene && view.presentsPageScenes { return }
         let found = view.runtime.root.map {
             SceneRuntime3D.containers(in: $0, keeping: container, limit: hostsSeveralScenes ? Self.maxScenes : 1)
         } ?? []
@@ -593,6 +585,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func query(_ name: String, _ args: [Value]) -> Value {
+        if usesPageScene, name == "g3d.time", let view, view.presentsPageScenes { return .double(view.pageSceneTime) }
+        if usesPageScene, let answer = view?.sceneCall(name, args, false) { return answer }
         let target = sceneHolding(name, args)
         return target.core.answer(name, args, trust: target.view?.trust ?? .untrusted, keys: { target.gameKeys.list }) {
             target.scene.worldQuery($0, $1, size: target.size, viewProj: target.viewProj)
@@ -600,6 +594,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func perform(_ name: String, _ args: [Value]) {
+        if usesPageScene, view?.sceneCall(name, args, true) != nil { return }
         let target = sceneHolding(name, args)
         let result = target.core.perform(name, args)
         guard result.handled else { return }

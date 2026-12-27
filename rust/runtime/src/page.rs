@@ -459,11 +459,7 @@ impl<'doc> Page<'doc> {
                 .interaction
                 .as_ref()
                 .is_some_and(|i| i.controls.steps_move(self.surface.now))
-            || self
-                .display
-                .drawing()
-                .is_some_and(|s| s.physics_worlds().is_some())
-            || self.session.has_scene()
+            || self.session.scene_moving()
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
             self.session.next_deadline(),
@@ -895,12 +891,14 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture_instances(self.session.instances()));
         let prior = self.session.revision();
         self.session.step_with_more(&mut self.layout, events)?;
+        let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
             self.session.advance_scene(surface.now)?;
             self.session.advance_physics(self.display.drawing(), surface.now)?;
         }
         self.pager_turns.clear();
         let mut changed = std::mem::take(&mut self.host_changed)
+            || scene_frame
             || prior != self.session.revision()
             || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
             || self.slides.moving() && self.surface.now != surface.now

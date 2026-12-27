@@ -103,7 +103,11 @@ impl Snapshot {
         })?
     }
 
-    pub(crate) fn block(&self, start: usize, count: usize) -> Option<Arc<CompactData>> {
+    pub(crate) fn block(
+        &self,
+        start: usize,
+        count: usize,
+    ) -> Option<(Arc<CompactData>, Amounts)> {
         let (limit, bytes) = *self.bounds.get(start / CHUNK_ROWS)?;
         let packet = (self.read)(self.slot, start, count)?;
         if packet.len() > bytes + (limit + count) * 9 + 9 {
@@ -133,7 +137,7 @@ impl Snapshot {
         {
             return None;
         }
-        rows.compact
+        Some((rows.compact?, rows.amounts))
     }
 
     fn project(&self, position: usize) -> Option<Column> {

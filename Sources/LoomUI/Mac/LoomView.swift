@@ -145,6 +145,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         didSet {
             guard effectBudget != oldValue else { return }
             renderer.effectBudget = effectBudget
+            if !canPresentSceneEffects, let page = rustPage { page.stop(); rustPage = nil; restRows(false) }
             if committed { redrawAll() }
         }
     }
@@ -1714,7 +1715,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
-        guard LoomRustPage.isOn else { return }
+        guard LoomRustPage.isOn, canPresentSceneEffects else { return }
         let page = rustPage ?? LoomRustPage(self)
         rustPage = page
         page.sync(reason, swift: swift)
@@ -1726,18 +1727,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let kinds = renderer.nativeKinds
         rustDocumentNeedsSwift = runtime.hasHandler("loadMore") || runtime.document.nodes.contains { node in
             switch node.kind {
-            case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry, .particles: return true
-            default: return kinds.contains(node.kind) || node.props.contains { $0.key == .onChangeOf || $0.key == .onAppear || $0.key == .onDisappear || $0.key == .particles }
+            case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry: return true
+            default: return kinds.contains(node.kind) || node.props.contains { $0.key == .onChangeOf || $0.key == .onAppear || $0.key == .onDisappear }
             }
         }
         return rustDocumentNeedsSwift
     }
 
     var rustOwnsLayout: Bool {
-        LoomRustPage.isOn && rustPage?.hasFailed != true && !wakingSwiftLayout && !rustSyncsByRow && !documentNeedsSwiftLayout() && !runtime.hasLazyRowResources
+        presentsPageScenes && !wakingSwiftLayout && !rustSyncsByRow && !documentNeedsSwiftLayout() && !runtime.hasLazyRowResources
             && natives.isEmpty && fields.isEmpty && mediaContainers.isEmpty && spriteViews.isEmpty && renderer.sprites.isEmpty
             && renderer.presentations.isEmpty && presentationRoutes.isEmpty && reorder == nil && revealSession == nil && closingReveals.isEmpty
-            && pendingReveal == nil && minimalRevealAlignment == nil && plugins.isEmpty && interactionProxies.isEmpty
+            && pendingReveal == nil && minimalRevealAlignment == nil && plugins.allSatisfy { ($0 as? LoomPageScene)?.usesPageScene == true } && interactionProxies.isEmpty
             && LoomFlights.pending.isEmpty && LoomFlights.landings.isEmpty && !runtime.hasGeometryBindings
             && scrollObservers.entries.isEmpty && onScroll == nil && !handlesLiveScroll
             && raisedView == nil && belowView == nil && renderer.raised.isEmpty && renderer.lowered.isEmpty && scrollRaisedViews.isEmpty

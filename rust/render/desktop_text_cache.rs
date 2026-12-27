@@ -79,6 +79,7 @@ struct FastSignature {
     kind: u8,
     alignment: u8,
     natural: bool,
+    indents_from_right: bool,
     dims: [u64; 10],
 }
 
@@ -90,6 +91,7 @@ impl FastSignature {
             kind: key.kind,
             alignment: key.alignment as u8,
             natural: key.natural,
+            indents_from_right: key.indents_from_right,
             dims: [
                 key.frame.width.to_bits(),
                 key.frame.height.to_bits(),
@@ -114,6 +116,7 @@ impl FastSignature {
             && self.kind == next.kind
             && self.alignment == next.alignment
             && self.natural == next.natural
+            && self.indents_from_right == next.indents_from_right
             && self.dims == next.dims
     }
 }
@@ -400,7 +403,7 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
     }
     let mut encode = || -> Option<()> {
         let fast = &key.fast;
-        push(buf, &[fast.kind, fast.alignment as u8, u8::from(fast.natural)])?;
+        push(buf, &[fast.kind, fast.alignment as u8, u8::from(fast.natural), u8::from(fast.indents_from_right)])?;
         let dims = [
             fast.frame.width,
             fast.frame.height,
@@ -476,6 +479,7 @@ mod tests {
             kind: 2,
             alignment: 0,
             natural: false,
+            indents_from_right: false,
             dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1],
         }
     }

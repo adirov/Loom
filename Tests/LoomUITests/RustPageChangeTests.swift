@@ -25,6 +25,23 @@ final class RustPageChangeTests: XCTestCase {
         try body()
     }
 
+    func testParticlesAndSpoilerDustLeaveSwiftLayoutAsleep() throws {
+        try withRustUI {
+            let (view, window) = try makeHostedView("""
+            VStack {
+                Particles(image: "star", birthRate: 20, lifetime: 1).frame(width: 40, height: 40)
+                Rect().frame(width: 40, height: 40).particles(style: "spoiler", stationary: true, revealed: false)
+            }
+            """, state: [:], size: CGSize(width: 100, height: 100))
+            defer { window.close() }
+            XCTAssertEqual(view.rustPage?.isLive, true)
+            XCTAssertTrue(view.rustDeferredLayout)
+            view.effectBudget = .plugin
+            view.updateNow(); flush(view)
+            XCTAssertFalse(view.rustDeferredLayout)
+        }
+    }
+
     func testAFlightIsMirroredWhileTheSwiftLayoutStillSleeps() throws {
         try withRustUI {
             let (view, window) = try makeHostedView("Rect().frame(width: 40, height: 20).keyframes(opacity: [1, 0], duration: 0.3).id(\"flight\")", state: [:], size: CGSize(width: 100, height: 60))
@@ -117,6 +134,14 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(shown.map { view.content.convert($0.bounds, from: $0) }, [frame])
             view.runtime.set("n", .int(5)); view.updateNow(); flush(view)
             XCTAssertFalse(fills(root).filter { layer in sequence(first: layer, next: \.superlayer).allSatisfy { $0.opacity > 0 } }.isEmpty)
+        }
+    }
+
+    func testAPageWithAFieldStaysAtItsEndBelowATallElement() throws {
+        try withRustUI {
+            let (view, window) = try makeHostedView("state tall = 900\nstate draft = \"\"\nVStack(spacing: 0) { ScrollView(anchor: .bottom) { VStack(spacing: 0) { List(spacing: 0) { for i in range(200) key i { Rect().frame(width: 50, height: 90) } }; Rect().frame(width: 50, height: tall) } }.grow(); TextField(text: $draft) }", state: [:], size: CGSize(width: 300, height: 400))
+            defer { window.close() }
+            for height in [950.0, 1000, 1050] { view.runtime.set("tall", .double(height)); view.updateNow(); flush(view); XCTAssertEqual(view.rustPage?.firstVisibleRow()?.index, 200) }
         }
     }
 

@@ -75,19 +75,29 @@ impl PageLayout {
         (range[0] <= range[1]).then_some((pinned, range))
     }
 
-    pub fn first_whole_row(&self, scroll: u32) -> Option<(u32, usize, f64)> {
-        self.lists.iter().find_map(|&rows| {
-            if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
-                return None;
-            }
-            let seen = self.window(rows, Size::default())?;
-            if seen.scroll != Some(scroll) || seen.across {
-                return None;
-            }
-            let offsets = &self.layout.tree.rows(rows).offsets;
-            let row = offsets.partition_point(|&offset| offset < seen.top);
-            let place = offsets.get(row)? - seen.top;
-            (place < seen.length).then_some((self.node(rows), row, place))
+    pub fn row_in_view(&self, scroll: u32) -> Option<(u32, usize, f64)> {
+        let lists = || {
+            self.lists.iter().filter_map(|&rows| {
+                if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
+                    return None;
+                }
+                let seen = self.window(rows, Size::default())?;
+                let state = self.layout.tree.rows(rows);
+                let next = state.offsets.partition_point(|&offset| offset < seen.top);
+                (seen.scroll == Some(scroll) && !seen.across).then_some((rows, state, seen, next))
+            })
+        };
+        let whole = lists().find_map(|(rows, state, seen, next)| {
+            let place = state.offsets.get(next)? - seen.top;
+            (place < seen.length).then_some((self.node(rows), next, place))
+        });
+        whole.or_else(|| {
+            let above = lists().filter_map(|(rows, state, seen, next)| {
+                let ends = next == state.count() && state.valid && state.total - seen.top < seen.length;
+                let (row, y) = if ends { (next, state.total) } else { (next.checked_sub(1)?, state.offsets[next - 1]) };
+                Some((self.node(rows), row, y - seen.top))
+            });
+            above.max_by(|a, b| a.2.total_cmp(&b.2))
         })
     }
 

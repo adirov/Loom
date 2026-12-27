@@ -38,17 +38,11 @@ public enum LoomAudio {
         }
     }
 
-    public static func register(name: String, clip: LoomAudioClip) {
-        LoomAudioLibrary.register(name: name, clip: clip)
-    }
+    public static func register(name: String, clip: LoomAudioClip) { LoomAudioLibrary.register(name: name, clip: clip) }
 
-    public static func registerPayload(name: String, data: Data) {
-        LoomAudioLibrary.registerPayload(name: name, data: data)
-    }
+    public static func registerPayload(name: String, data: Data) { LoomAudioLibrary.registerPayload(name: name, data: data) }
 
-    public static func unregister(name: String) {
-        LoomAudioLibrary.unregister(name: name)
-    }
+    public static func unregister(name: String) { LoomAudioLibrary.unregister(name: name) }
 }
 
 public protocol LoomAudioHost: LoomFrameDriver {
@@ -66,14 +60,11 @@ public protocol LoomAudioHost: LoomFrameDriver {
 public final class LoomAudioPlugin {
     struct Emitter {
         weak var element: Element?
-        var key: String
-        var name = ""
-        var loop = false
-        var playing = true
+        var key: String, name = ""
+        var loop = false, playing = true
         var trigger: Value = .null
         var hasTrigger = false
-        var volume: Float = 1
-        var pitch: Float = 1
+        var volume: Float = 1, pitch: Float = 1
         var fade: Double = 0.05
         var looping = false
         var seen = 0
@@ -82,8 +73,8 @@ public final class LoomAudioPlugin {
     struct Loading {
         let key: String
         let name: String
-        var volume: Float
-        var pitch: Float
+        var volume: Float, pitch: Float
+        var point: SIMD3<Float>?
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -94,8 +85,8 @@ public final class LoomAudioPlugin {
     public let session: LoomAudioSession
     let trust: LoomTrust
     let limits: LoomAudioTrustLimits
-    let hasSoundProps: Bool
-    let hasAudioProps: Bool
+    let hasSoundProps: Bool, hasAudioProps: Bool, needsSpatialElements: Bool
+    var pageListener: SIMD3<Float>?
     var configValue: Value = .null
     var config: LoomAudioConfiguration
     var overrides = LoomAudioVolumes()
@@ -103,10 +94,8 @@ public final class LoomAudioPlugin {
     var renderPass = 0
     var spatial: [LoomSpatialAudioSource] = []
     var spatial3D: LoomSpatialAudioSource?
-    weak var listenerElement: Element?
-    weak var configElement: Element?
-    var stopFrames: (() -> Void)?
-    var watchdog: (() -> Void)?
+    weak var listenerElement: Element?, configElement: Element?
+    var stopFrames: (() -> Void)?, watchdog: (() -> Void)?
     var missing: Set<String> = []
     var nextEmitter = 0
     var declaredMusic = ""
@@ -123,6 +112,7 @@ public final class LoomAudioPlugin {
         let doc = view.runtime.document
         hasSoundProps = doc.uses(.sound)
         hasAudioProps = doc.uses(.audio)
+        needsSpatialElements = hasSoundProps && doc.uses(.scene3d, .physics) || doc.functions.contains("audio.playOn") || doc.functions.contains("audio.start")
         var s = session.settings
         s.maxVoices = limits.voices
         s.maxVolume = limits.volume
@@ -309,11 +299,11 @@ public final class LoomAudioPlugin {
         return (num("volume", 1), num("pitch", 1), num("pan", 0), limit, positional, is3D, max(0, num("range", 0)), r["pitch"] != nil)
     }
 
-    func load(_ name: String, key: String = "", volume: Float, pitch: Float, _ play: @escaping (LoomAudioClip, Loading) -> Void) {
+    func load(_ name: String, key: String = "", volume: Float, pitch: Float, point: SIMD3<Float>? = nil, _ play: @escaping (LoomAudioClip, Loading) -> Void) {
         nextLoading += 1
         let ticket = nextLoading
         let oneShotRequestedAt = key.isEmpty ? session.engine.now : nil
-        loading[ticket] = Loading(key: key, name: name, volume: volume, pitch: pitch)
+        loading[ticket] = Loading(key: key, name: name, volume: volume, pitch: pitch, point: point)
         resolve(name) { [weak self] clip in
             guard let self, let wanted = self.loading.removeValue(forKey: ticket), let clip else { return }
             if let oneShotRequestedAt, self.session.engine.now - oneShotRequestedAt >= 0.35 { return }
@@ -367,7 +357,8 @@ public final class LoomAudioPlugin {
                 session.setListener3D(l)
             }
         }
-        if let le = listenerElement, spatial3D?.spatialContains(le) != true, let p = position(of: le) {
+        if let pageListener { session.setListener2D(pageListener) }
+        else if let le = listenerElement, spatial3D?.spatialContains(le) != true, let p = position(of: le) {
             session.setListener2D(p)
         } else if let view {
             let f = configElement.map { view.absoluteFrame($0) } ?? view.bounds

@@ -43,7 +43,8 @@ extension LoomPhysicsSimulation.JointRecord {
     var rope: LoomRopeShape? { drawing as? LoomRopeShape }
 }
 
-public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
+public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPageScene {
+    package let usesPageScene: Bool
     weak var view: LoomView?
     private let layered: LoomGame2D
     override var game: LoomGame2D { layered }
@@ -57,6 +58,14 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
 
     init(view: LoomView) {
         self.view = view
+        let doc = view.runtime.document
+        usesPageScene = view.presentsPageScenes && doc.handlers.isEmpty && !doc.uses(.onTap, .onDrag, .sound, .audio) &&
+            !doc.functions.contains { $0.hasPrefix("game.") || ["p2d.keys", "p2d.watch"].contains($0) } &&
+            !doc.nodes.contains { node in node.props.contains { prop in
+                guard prop.key == .body else { return false }
+                guard case let .constant(.record(body)) = prop.value else { return true }
+                return body["drag"]?.isTruthy == true
+            } }
         layered = LoomGame2D()
         usesCamera = view.runtime.document.nodes.contains { n in
             n.props.contains { p in
@@ -66,6 +75,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
             }
         }
         super.init(host: view, document: view.runtime.document, rules: layered)
+        if usesPageScene { pageCall = { [weak view] in view?.sceneCall($0, $1, $2) } }
         uptimeNanoseconds = { DispatchTime.now().uptimeNanoseconds }
     }
 
@@ -76,12 +86,12 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
 
     var secondaries: [LoomPhysicsPlugin] { followers.compactMap { $0 as? LoomPhysicsPlugin } }
 
-    public var needs: LoomPluginNeeds { usesBodies || usesCamera ? [.transforms, .hitMapping] : [] }
+    public var needs: LoomPluginNeeds { !usesPageScene && (usesBodies || usesCamera) ? [.transforms, .hitMapping] : [] }
     public var transformOrder: Int { 100 }
     public var ownsPose: Bool { true }
 
     public func detach(_ view: LoomView) { detach() }
-    public func didRender(_ view: LoomView) { sync() }
+    public func didRender(_ view: LoomView) { if !usesPageScene || !view.presentsPageScenes { sync() } }
     public func didScroll(_ view: LoomView, _ scroll: Element) { for w in worlds { w.scrolled(scroll) } }
 
     override func makeSecondary(_ host: LoomPhysicsHost) -> LoomPhysicsSimulation {

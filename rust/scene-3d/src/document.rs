@@ -317,6 +317,21 @@ impl DocumentScene {
         }
         found
     }
+    pub fn visit_files(session: &Session<'_>, mut request: impl FnMut(&str, bool)) {
+        for n in session.instances() {
+            let Some(props) = n.properties.slice(session.properties()) else { continue };
+            let node = Record::new(session.values(), property(props, key::NODE3D));
+            match node.text("kind") {
+                Some("model") => if let Some(name) = node.text("asset") { request(name, true) },
+                Some("emitter") => {
+                    let spec = Record::new(node.values, node.get("emitter").unwrap_or(Value::Null));
+                    if let Some(name) = spec.text("image") { request(name, false) }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn needs_files(session: &Session<'_>, root: usize) -> bool {
         let subtree = session.instances().get(root..).unwrap_or_default();
         let inside = subtree

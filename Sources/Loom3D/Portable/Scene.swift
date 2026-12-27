@@ -174,12 +174,9 @@ public final class Node3D {
         return Scene3DModel.float(speed, 1)
     }
     var stopSpec = false
-    var speedSpec: Float? = nil
-    var timeSpec: Float? = nil
-    var eventsSpec: Value = .null
-    var mixSpec: Value = .null
-    var hasColorOverride = false
-    var hasMaterialOverride = false
+    var speedSpec: Float? = nil, timeSpec: Float? = nil
+    var eventsSpec: Value = .null, mixSpec: Value = .null
+    var hasColorOverride = false, hasMaterialOverride = false
     var attachJoint = "" { didSet { clearRest() } }
     var attachTargetId = "" { didSet { clearRest() } }
     var needsJointWorld = false
@@ -187,13 +184,11 @@ public final class Node3D {
     var material: UInt8 = 1
     var materialShader: SceneMaterialShader?
     var glyph: GlyphMaterial3D?
-    var glyphIndex = -1
-    var glyphMaterialSlots: [Int] = []
+    var glyphIndex = -1, glyphMaterialSlots: [Int] = []
     var grass: GlyphGrass3D?
     var swaySpec: SwaySpec3D? { didSet { clearRest() } }
     var sway = SwayState3D()
-    var liveSpeed: Float = 0
-    var livePhase: Float = 0
+    var liveSpeed: Float = 0, livePhase: Float = 0
     var particles: ParticlesSpec3D?
     var sprites: Sprites3D?
     var emitter: Emitter3D?
@@ -202,8 +197,7 @@ public final class Node3D {
     var materialInputs: MaterialInputs3D?
     var materialSource: Value? { emitterTexture ?? gloss?.textures ?? materialShader?.textures.flatMap { $0 == .null ? nil : $0 } }
     var lastLivePosition: F3?
-    var roughness: UInt8 = 128
-    var metalness: UInt8 = 0
+    var roughness: UInt8 = 128, metalness: UInt8 = 0
     var size = F3(1, 1, 1) { didSet { clearRest() } }
     var pos = F3(0, 0, 0), rot = F3(0, 0, 0), scl = F3(1, 1, 1)
     var shownPos = F3(0, 0, 0) { didSet { clearRest() } }
@@ -211,22 +205,17 @@ public final class Node3D {
     var shownScl = F3(1, 1, 1) { didSet { clearRest() } }
     var fromPos = F3(0, 0, 0), fromRot = F3(0, 0, 0), fromScl = F3(1, 1, 1)
     var tweenStart: Double = -1 { didSet { clearRest() } }
-    var tweenDuration: Double = 0
-    var tweenCurve: LoomCurve?
-    var tweenEnd: Double = -1
-    var velocity = F3(0, 0, 0)
-    var spin = F3(0, 0, 0)
+    var tweenDuration: Double = 0, tweenCurve: LoomCurve?, tweenEnd: Double = -1
+    var velocity = F3(0, 0, 0), spin = F3(0, 0, 0)
     var wrapLo: Float = 0, wrapHi: Float = 0
     var moving = false { didSet { clearRest() } }
     var castShadow = true, receiveShadow = true, visible = true
     public internal(set) var shown: Bool { get { state.shown } set { if state.shown != newValue { state.shown = newValue; clearRest() } } }
     var rig: CharacterRig3D?
-    var partName = ""
-    var modelPart: Model3DPart?
+    var partName = "", modelPart: Model3DPart?
 
     var meshFilter: MeshFilter3D?
-    var materialColors: MaterialColors3D?
-    var materialTints: [MaterialTint3D] = []
+    var materialColors: MaterialColors3D?, materialTints: [MaterialTint3D] = []
     var hiddenSubmeshes: Set<ObjectIdentifier> = []
     var visibleBounds: (F3, F3)?
 
@@ -289,20 +278,12 @@ public final class Node3D {
     var meshFlags: UInt32 = 0, meshOffset: UInt32 = 0
     var terrainVisibility = TerrainVisibility.unknown
     var batch = -1
-    var lightKind: LightKind = .directional
-    var lightColor = F3(1, 1, 1)
-    var intensity: Float = 1
-    var direction = F3(-0.4, -1, -0.3)
-    var shadow = true
-    var range: Float = 8
+    var lightKind: LightKind = .directional, lightColor = F3(1, 1, 1), intensity: Float = 1
+    var direction = F3(-0.4, -1, -0.3), shadow = true, range: Float = 8
     var ticks = false
-    var panelWidth: Float = 0
-    var panelMode: UInt8 = 0
-    var panelDepth: UInt8 = 0
-    var panelBevel: Float = 0
-    var panelShade: Float = 1
-    var bodySpec: Value = .null
-    var jointSpec: Value = .null
+    var panelWidth: Float = 0, panelMode: UInt8 = 0, panelDepth: UInt8 = 0
+    var panelBevel: Float = 0, panelShade: Float = 1
+    var bodySpec: Value = .null, jointSpec: Value = .null
     var body: Int32 = -1
     var deformedMesh: MeshEntry?
     var physicsBroken = false
@@ -310,17 +291,11 @@ public final class Node3D {
     var driven = false { didSet { clearRest() } }
     var follows = false
     var navmesh = false
-    var poseDirty = false
-    var bodyDirty = false
-    var bodyAwake = false
-    var bodyPos = F3(0, 0, 0)
-    var bodyRot = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
-    var joints: [Int32] = []
-    var brokenJoints: Set<Int> = []
-    var jointsPending = false
-    var jointsDirty = false
-    var seen = 0
-    var liveIndex = -1
+    var poseDirty = false, bodyDirty = false, bodyAwake = false
+    var bodyPos = F3(0, 0, 0), bodyRot = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+    var joints: [Int32] = [], brokenJoints: Set<Int> = []
+    var jointsPending = false, jointsDirty = false
+    var seen = 0, liveIndex = -1
 
     fileprivate func clearRest() { if state.rest != nil { state.rest = nil } }
 
@@ -422,20 +397,15 @@ struct BatchKey: Hashable {
 
 struct Batch {
     let mesh: MeshEntry
-    var material: UInt8 = 1
-    var shader: SceneMaterialShader?
+    var material: UInt8 = 1, shader: SceneMaterialShader?
     var mainCount = 0
     var shadowDirty = false
-    var count = 0
-    var start = 0
+    var count = 0, start = 0
 }
 
 public struct SceneLimits {
-    public var nodes: Int
-    public var triangles: Int
-    public var textureBytes: Int
-    public var frameBudgetMs: Double
-    public var ticksPerSecond: Double
+    public var nodes: Int, triangles: Int, textureBytes: Int
+    public var frameBudgetMs: Double, ticksPerSecond: Double
 
     public static func forTrust(_ t: LoomTrust) -> SceneLimits {
         switch t {
@@ -451,13 +421,9 @@ public final class Scene3DModel {
         didSet { cachedNavigationNodes = nil; restStructure &+= 1 }
     }
     private var cachedNavigationNodes: [Node3D]?
-    private var restStructure: UInt64 = 0
-    private var restWasAllowed = false
-    private var lastChangingNodes = 0
-    var batches: [Batch] = []
-    var batchIndex: [BatchKey: Int] = [:]
-    var usesMaterialShaders = false
-    var materialSourcesDirty = true
+    private var restStructure: UInt64 = 0, restWasAllowed = false, lastChangingNodes = 0
+    var batches: [Batch] = [], batchIndex: [BatchKey: Int] = [:]
+    var usesMaterialShaders = false, materialSourcesDirty = true
     var picturesSlide: Bool { nodes.contains { $0.shown && $0.gloss?.slides == true } }
     var shaderLibrary: Int?
     var materialTextures: [Value: MaterialInputs3D] = [:]
@@ -474,8 +440,7 @@ public final class Scene3DModel {
     var rippleIds: [String] = []
     var swayNodes: [Node3D] = []
     var liveNodes: [Node3D] = []
-    var particleNodes: [Node3D] = []
-    var spriteNodes: [Node3D] = []
+    var particleNodes: [Node3D] = [], spriteNodes: [Node3D] = []
     var gust: Float = 1
     var particleCentre = F3(0, 0, 0)
     var sceneWindVelocity = F3(0, 0, 0)
@@ -486,8 +451,7 @@ public final class Scene3DModel {
     static let maxSwayNodes = 2048
     let dust = DustPuffs3D()
     let glyphCodes = GlyphCodes3D()
-    var hasWater = false
-    var hasCutout = false
+    var hasWater = false, hasCutout = false
 
     var linear = false
     var emitterNodes: [Node3D] = []
@@ -508,10 +472,8 @@ public final class Scene3DModel {
     }
 
     var particlesActive: Bool { particleNodes.contains { $0.shown && ($0.particles?.count ?? 0) > 0 } }
-    var hasGrass = false
-    var swayingGrass = false
-    var ids: [String: Int] = [:]
-    var tags: [String: Int32] = [:]
+    var hasGrass = false, swayingGrass = false
+    var ids: [String: Int] = [:], tags: [String: Int32] = [:]
     var structureDirty = true
     public internal(set) var panels: [Node3D] = []
     var panelNodes: [ObjectIdentifier: Node3D] = [:]
@@ -521,13 +483,9 @@ public final class Scene3DModel {
     var allowsPhysics = true
     public internal(set) var animatingModels = false
     var modelEvents: [(name: String, id: String, clip: String, player: AnimationPlayer3D)] = []
-    var hasCrossAttachments = false
-    var settlesPanels = false
-    var hasPendingModels = false
-    var hasRigs = false
+    var hasCrossAttachments = false, settlesPanels = false, hasPendingModels = false, hasRigs = false
     var wind = F3.zero
-    var visibilityDirty = true
-    var asciiStylesDirty = true
+    var visibilityDirty = true, asciiStylesDirty = true
     private var animatedAscii = false
 
     var hasAnimatedAsciiNodes: Bool {
@@ -588,8 +546,7 @@ public final class Scene3DModel {
     public internal(set) var moving = false
     public internal(set) var tweening = false
     public internal(set) var droppedNodes = 0
-    var bodiesChanged = false
-    var hasBodies = false
+    var bodiesChanged = false, hasBodies = false
 
     static func float(_ v: Value?, _ fallback: Float) -> Float {
         guard let d = v?.asDouble, d.isFinite else { return fallback }

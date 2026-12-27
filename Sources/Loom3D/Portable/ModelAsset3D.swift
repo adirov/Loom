@@ -42,8 +42,7 @@ protocol ModelUpload3D: AnyObject {}
 
 public final class ModelTexture3D {
     let rasterAsset = RasterAsset3D()
-    public let width: Int
-    public let height: Int
+    public let width: Int, height: Int
     public private(set) var pixels: Data
     var gpuStorage: AnyObject? {
         didSet { if gpuStorage != nil { pixels = Data() } }
@@ -57,15 +56,9 @@ public final class ModelTexture3D {
 }
 
 public struct ModelMaterial3D {
-    public let color: F4
-    public let packedColor: UInt32
-    public let metalness: UInt8
-    public let roughness: UInt8
-    public let materialKind: UInt8
-    public let textureIndex: Int
-    public let normalIndex: Int
-    public let normalScale: Float
-    public let finishIndex: Int
+    public let color: F4, packedColor: UInt32
+    public let metalness: UInt8, roughness: UInt8, materialKind: UInt8
+    public let textureIndex: Int, normalIndex: Int, normalScale: Float, finishIndex: Int
     public let isDoubleSided: Bool
     public let glyphKey: String
     let coverage: ModelPreviewPayload.Coverage
@@ -120,17 +113,14 @@ public struct ModelMaterial3D {
 
 public final class Model3DPart {
     public struct Piece: Equatable {
-        public let submesh: Int
-        public let indexStart: Int
-        public let indexCount: Int
+        public let submesh: Int, indexStart: Int, indexCount: Int
     }
 
     public let name: String
     public let joint: Int
     public let pieces: [Piece]
     public let triangles: Int
-    public let lo: F3
-    public let hi: F3
+    public let lo: F3, hi: F3
 
     init(name: String, joint: Int, pieces: [Piece], triangles: Int, lo: F3, hi: F3) {
         self.name = name
@@ -152,8 +142,7 @@ public final class ModelSubmesh3D {
     public let materialIndex: Int
     public let isSkinned: Bool
     public let morph: ModelMorph3D?
-    public let lo: F3
-    public let hi: F3
+    public let lo: F3, hi: F3
     let rankOffsets: [Int32]
     let rankBounds: [F3]
     var upload: ModelUpload3D? {
@@ -230,8 +219,7 @@ public final class ModelSubmesh3D {
         let skinned = mesh.isSkinned
         var verts: [ModelVertex3D] = []
         verts.reserveCapacity(count)
-        var lo = F3(repeating: .greatestFiniteMagnitude)
-        var hi = F3(repeating: -.greatestFiniteMagnitude)
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
         var smoothNormals: [F3]? = nil
         var preciseNormals: [SIMD4<Double>] = []
         if !hasNormals {
@@ -371,16 +359,12 @@ extension LoomRigQuaternion {
 public struct Joint3D {
     public let name: String
     public let parentIndex: Int
-    public let bindTranslation: F3
-    public let bindRotation: F4
-    public let bindScale: F3
+    public let bindTranslation: F3, bindRotation: F4, bindScale: F3
     public let inverseBindMatrix: M4
 }
 
 public final class Skeleton3D {
-    public let joints: [Joint3D]
-    public let order: [Int]
-    public let indexByName: [String: Int]
+    public let joints: [Joint3D], order: [Int], indexByName: [String: Int]
     public let bindGlobal: [M4]
 
     init(_ skeleton: ModelPreviewPayload.Skeleton) {
@@ -440,9 +424,7 @@ public final class Skeleton3D {
 public struct AnimationTrack3D {
     public let jointIndex: Int
     public let times: [Float]
-    public let translations: [F3]
-    public let rotations: [F4]
-    public let scales: [F3]
+    public let translations: [F3], rotations: [F4], scales: [F3]
 }
 
 public struct AnimationEvent3D: Equatable {
@@ -501,20 +483,14 @@ public final class AnimationClip3D {
 
 public final class Model3DAsset {
     public let id: String
-    public let submeshes: [ModelSubmesh3D]
-    public let materials: [ModelMaterial3D]
-    public let textures: [ModelTexture3D]
-    public let skeleton: Skeleton3D?
-    public let clips: [AnimationClip3D]
-    public let clipIndexByName: [String: Int]
+    public let submeshes: [ModelSubmesh3D], materials: [ModelMaterial3D], textures: [ModelTexture3D]
+    public let skeleton: Skeleton3D?, clips: [AnimationClip3D], clipIndexByName: [String: Int]
     fileprivate let poses: LoomBridgeObject?
     let morphLayout: MorphLayout3D?
-    public let bindLo: F3
-    public let bindHi: F3
+    public let bindLo: F3, bindHi: F3
     public let lo: F3
     public let hi: F3
-    public let totalTriangles: Int
-    public let byteCost: Int
+    public let totalTriangles: Int, byteCost: Int
     let jointRank: [Int32]
     let subtreeSize: [Int32]
     private let jointsByRank: [Int]
@@ -792,12 +768,8 @@ public final class Model3DAsset {
 }
 
 public struct AnimationLayer3D: Equatable {
-    public var clip: String
-    public var weight: Float
-    public var joint: String?
-    public var sync: Bool
-    public var loop: Bool
-    public var additive: Bool
+    public var clip: String, weight: Float, joint: String?
+    public var sync: Bool, loop: Bool, additive: Bool
 
     public init(clip: String, weight: Float = 1, joint: String? = nil, sync: Bool? = nil, loop: Bool = true, additive: Bool = false) {
         self.clip = clip
@@ -813,30 +785,19 @@ public final class AnimationPlayer3D {
     public static let maxLayers = 4
 
     struct Layer {
-        var clip: Int
-        var weight: Float
-        var root: Int
-        var sync: Bool
-        var loop: Bool
-        var additive: Bool
+        var clip: Int, weight: Float, root: Int
+        var sync: Bool, loop: Bool, additive: Bool
         var time: Float
         var mask: [Float]
     }
 
     public let asset: Model3DAsset
-    public private(set) var clipIndex: Int = -1
-    public private(set) var clipName: String = ""
-    public private(set) var time: Float = 0
-    public private(set) var speed: Float = 1
-    public private(set) var loop: Bool = true
-    public private(set) var playing: Bool = false
+    public private(set) var clipIndex: Int = -1, clipName: String = ""
+    public private(set) var time: Float = 0, speed: Float = 1, loop: Bool = true, playing: Bool = false
 
-    private var blendFromClip: Int = -1
-    private var blendFromTime: Float = 0
-    private var blendFromLoop: Bool = true
-    private var blendFromSnapshot: Bool = false
-    private var blendDuration: Float = 0
-    private var blendElapsed: Float = 0
+    private var blendFromClip: Int = -1, blendFromTime: Float = 0
+    private var blendFromLoop: Bool = true, blendFromSnapshot: Bool = false
+    private var blendDuration: Float = 0, blendElapsed: Float = 0
 
     var local: [LoomRigPose]
     var localT: [F3] {
@@ -1315,9 +1276,7 @@ public final class AnimationPlayer3D {
 
 public enum ModelLibrary {
     private struct CacheKey: Hashable {
-        let scope: String?
-        let name: String
-        let trust: UInt8
+        let scope: String?, name: String, trust: UInt8
     }
 
     private static let lock = NSLock()
@@ -1342,6 +1301,11 @@ public enum ModelLibrary {
         case .user: return 1
         case .app: return 2
         }
+    }
+
+    static func payload(_ name: String) -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        return registeredPayloads[name]
     }
 
     public static func registerPayload(name: String, data: Data) {

@@ -124,6 +124,7 @@ extension LoomScenePlugin {
     }
 
     public func windowChanged(_ view: LoomView) {
+        guard !usesPageScene || !view.presentsPageScenes else { return }
         observeWindow(view.window)
         visibilityChanged()
         for extra in extras { extra.windowChanged(view) }
@@ -171,7 +172,6 @@ extension LoomScenePlugin {
         guard let host = view?.shownLayer(of: c) else { return }
         if !triedMetal {
             triedMetal = true
-            renderer = Loom3D.headless ? nil : SceneRenderer()
             stats.metal = renderer != nil
             if renderer != nil { enterLive() }
             if renderer == nil && !Loom3D.headless {

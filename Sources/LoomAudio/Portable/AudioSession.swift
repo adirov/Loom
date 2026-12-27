@@ -4,46 +4,29 @@ import LoomSIMD
 import LoomUI
 
 public struct LoomAudioStats {
-    public var plays = 0
-    public var steals = 0
-    public var drops = 0
-    public var voicesCreated = 0
-    public var activeVoices = 0
-    public var updates = 0
-    public var lastUpdateMicros = 0.0
-    public var maxUpdateMicros = 0.0
+    public var plays = 0, steals = 0, drops = 0
+    public var voicesCreated = 0, activeVoices = 0, updates = 0
+    public var lastUpdateMicros = 0.0, maxUpdateMicros = 0.0
 }
 
 final class LoomAudioVoice {
     let player: LoomAudioPlayer
     let spatial: Bool
-    var is3D = false
-    var active = false
-    var loop = false
+    var is3D = false, active = false, loop = false
     var clip: LoomAudioClip?
     var key = ""
     weak var element: AnyObject?
     var position: SIMD3<Float>?
     var positional = false
-    var volume: Float = 1
-    var pan: Float = 0
-    var pitch: Float = 1
-    var gain: Float = 1
-    var clipEnds = 0.0
-    var began = 0.0
-    var remaining = 0.0
+    var volume: Float = 1, pan: Float = 0, pitch: Float = 1, gain: Float = 1
+    var clipEnds = 0.0, began = 0.0, remaining = 0.0
     var serial = 0
-    var fadeStart = 0.0
-    var fadeLength = 0.0
-    var fadeFrom: Float = 1
-    var fading = false
+    var fadeStart = 0.0, fadeLength = 0.0, fadeFrom: Float = 1, fading = false
     var ends: Double { fading ? min(clipEnds, fadeStart + fadeLength) : clipEnds }
     var range: Float = 0
-    var appliedVolume: Float = -1
-    var appliedPan: Float = -2
+    var appliedVolume: Float = -1, appliedPan: Float = -2
     var appliedPoint = SIMD3<Float>(.nan, .nan, .nan)
-    var startRequest = 0
-    var engineStart = 0
+    var startRequest = 0, engineStart = 0
 
     init(spatial: Bool, player: LoomAudioPlayer) {
         self.spatial = spatial
@@ -58,15 +41,10 @@ final class LoomAudioVoice {
 
 public final class LoomAudioSession {
     public struct Settings: Equatable {
-        public var master: Float = 1
-        public var music: Float = 1
-        public var effects: Float = 1
-        public var maxVoices = 32
-        public var maxVolume: Float = 1
-        public var range: Float = 0
-        public var rolloff: Float = 1
-        public var hrtf = false
-        public var allowsMusic = true
+        public var master: Float = 1, music: Float = 1, effects: Float = 1
+        public var maxVoices = 32, maxVolume: Float = 1
+        public var range: Float = 0, rolloff: Float = 1
+        public var hrtf = false, allowsMusic = true
         public init() {}
     }
 
@@ -74,22 +52,17 @@ public final class LoomAudioSession {
     public internal(set) var settings = Settings()
     public private(set) var stats = LoomAudioStats()
     public private(set) var paused = false
-    private(set) var userPaused = false
-    private(set) var gamePaused = false
-    private(set) var hidden = false
+    private(set) var userPaused = false, gamePaused = false, hidden = false
     let graph: LoomAudioGraph
-    var voices: [LoomAudioVoice] = []
-    var decks: [LoomAudioVoice] = []
+    var voices: [LoomAudioVoice] = [], decks: [LoomAudioVoice] = []
     var deck = 0
     var musicName = ""
-    var musicTarget: Float = 1
-    var musicLoop = true
+    var musicTarget: Float = 1, musicLoop = true
     var musicFade: (start: Double, length: Double, from: [Float], to: [Float])?
     var listener2D = SIMD3<Float>(0, 0, 0)
     var listener3D = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
     var serial = 0
-    var attached = false
-    var closed = false
+    var attached = false, closed = false
     static let voiceLimit = 32
     static let deckCount = 2
     var pausedAt = 0.0

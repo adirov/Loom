@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod audio;
 mod frame;
 pub(crate) mod host;
 mod input;
@@ -34,6 +35,7 @@ struct ScrollPlaces {
 }
 
 struct LivePage {
+    audio: audio::Audio,
     scrolls: ScrollPlaces,
     element_scratch: Vec<u8>,
     metrics: Measurements,
@@ -970,6 +972,7 @@ fn configured(
                 let missing = host.missing;
                 (
                     LivePage {
+                        audio: audio::Audio::default(),
                         scrolls: ScrollPlaces::default(),
                         element_scratch: Vec::new(),
                         page,
@@ -1144,6 +1147,7 @@ pub(crate) fn open_hosted(
                     &mut metrics,
                 );
                 Some(page.map(|page| LivePage {
+                    audio: audio::Audio::default(),
                     scrolls: ScrollPlaces::default(),
                     element_scratch: Vec::new(),
                     page,
@@ -1243,7 +1247,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
             w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
-            if let Some((node, row, place)) = snapshot.layout.first_whole_row(e) {
+            if let Some((node, row, place)) = snapshot.layout.row_in_view(e) {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;
                 w.u32(u32::try_from(row).ok()?)?;
@@ -1416,6 +1420,19 @@ pub fn with_page_snapshot<T>(
     let guard = handle.try_lock().ok()?;
     let snapshot = guard.as_ref()?.page.snapshot().ok()?;
     Some(work(snapshot))
+}
+
+pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
+    bytes(|| packet(data?, |request| {
+        let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
+        with_page_snapshot(id, |snapshot| {
+            snapshot.session.scene_call(name, args, *action, |values, value| {
+                let mut out = frame::Writer(Vec::new());
+                out.value(values, value, 0)?;
+                Some(out.0)
+            }).ok().flatten()
+        }).flatten()
+    }))
 }
 
 pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
@@ -1667,6 +1684,25 @@ fn perform(
 #[cfg(test)]
 pub(crate) mod motion_tests {
     use super::*;
+
+    pub(crate) fn test_page(source: &str) -> u64 {
+        use loom_compiler::{Options, libraries::Libraries};
+        let bytes = loom_compiler::compile(
+            source,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &Libraries::standard(),
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        ).unwrap().document.encoded().unwrap();
+        let answer = super::open(Some(&bytes), 2, Some(&packet(None, None)));
+        assert_eq!(answer.state, crate::DONE);
+        answer.id
+    }
 
     pub(crate) fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
         let mut bytes = b"LPI1".to_vec();

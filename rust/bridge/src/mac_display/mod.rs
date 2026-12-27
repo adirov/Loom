@@ -7,6 +7,8 @@ mod copy_tests;
 mod shader_tests;
 #[cfg(test)]
 mod slide_tests;
+mod particles;
+pub(crate) mod files;
 mod places;
 mod slide;
 mod tree;
@@ -174,6 +176,7 @@ struct Presenter {
     previous: Tree,
     slide: Option<slide::Plan>,
     pictures: loom_render::scene_pictures::ScenePictures,
+    files: files::Files,
     scene: Scene,
     reason: String,
     spare: Tree,
@@ -775,6 +778,9 @@ impl Presenter {
                 })
                 .collect();
             for &(element, key) in &scene.missing {
+                if key == PARTICLES && s.layout.draws_particles(element) {
+                    continue;
+                }
                 if key == KEYFRAMES && s.layout.only_drives_control(element) {
                     continue;
                 }
@@ -789,8 +795,8 @@ impl Presenter {
                 }
             }
         }
-        self.pictures.leaves_files = true;
-        if self.pictures.prepare(&s, scale).is_err() {
+        self.pictures.leaves_files = !self.files.enabled;
+        if self.pictures.prepare_with_sprites(&s, scale, false, |_, _| Ok(None), |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
             self.reason = "3D scene picture unavailable".into();
             return None;
         }
@@ -857,6 +863,7 @@ impl Presenter {
         let mut clip_borders = std::collections::HashSet::new();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
+        let mut dust_budget = particles::PIXEL_BUDGET;
         let mut shimmer_done = std::collections::HashSet::new();
         let mut native_controls = std::collections::HashSet::new();
         let page = PagePaint::new(s.session);
@@ -1133,7 +1140,31 @@ impl Presenter {
             let mut shape_fill = None;
             let mut end = None;
             match cmd.step {
-                Step::Spark { .. } | Step::Dust { .. } | Step::Letters { .. } => continue,
+                Step::Letters { .. } => continue,
+                Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => continue,
+                Step::Dust { specks, frame, opacity } => {
+                    if !particles::dust(&mut node, frame, scale, opacity, specks.slice(&scene.specks)?, &mut dust_budget) {
+                        continue;
+                    }
+                }
+                Step::Spark { art, spot: [x, y], scale: factor, side, tint, color } => {
+                    let size = side * factor;
+                    if !(0.0..=1e7).contains(&size) || size == 0. {
+                        continue;
+                    }
+                    style.rect(Frame { x: x - size / 2., y: y - size / 2., width: size, height: size });
+                    style.color = color;
+                    if let Some(art) = art {
+                        style.kind = particles::IMAGE;
+                        style.flags = u32::from(tint.is_some());
+                        style.args[0] = factor / scale;
+                        node.name = scene.arts.get(art as usize)?.to_string();
+                        node.resource = s.resources;
+                    } else {
+                        style.kind = 28;
+                        style.radii = [size / 2.; 4];
+                    }
+                }
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
@@ -2257,6 +2288,7 @@ impl Presenter {
                     }
                 }
             }
+            let style = &mut node.style;
             if !style
                 .frame
                 .iter()
@@ -2420,6 +2452,8 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         if Some(stamp) == state.stamp {
             return Some((stamp, None));
         }
+        let state = &mut *state;
+        state.files.prepare(&s, &mut state.pictures, ctx, sink);
         Some((stamp, Some(state.collect(s, scale, &mut command)?)))
     });
     let Some(Some((stamp, next))) = snapshot else {

@@ -75,29 +75,14 @@ public enum Loom2D {
 }
 
 public struct LoomPhysicsStats {
-    public var bodies = 0
-    public var awake = 0
-    public var frames = 0
-    public var steps = 0
-    public var lastFrameMs: Double = 0
-    public var maxFrameMs: Double = 0
-    public var totalFrameMs: Double = 0
-    public var running = false
-    public var paused = false
-    public var particles = 0
-    public var metalParticles = false
-    public var joints = 0
-    public var ticks = 0
-    public var readBacks = 0
+    public var bodies = 0, awake = 0, frames = 0, steps = 0
+    public var lastFrameMs: Double = 0, maxFrameMs: Double = 0, totalFrameMs: Double = 0
+    public var running = false, paused = false
+    public var particles = 0, metalParticles = false
+    public var joints = 0, ticks = 0, readBacks = 0
     public var drawableWaitMs: Double = 0
-    public var runs = 0
-    public var refusedRuns = 0
-    public var runSeconds: Double = 0
-    public var frozen = false
-    public var continuous = false
-    public var pause = ""
+    public var runs = 0, refusedRuns = 0, runSeconds: Double = 0
+    public var frozen = false, continuous = false, pause = ""
     public var cpuMillisecondsLastSecond: Double = 0
-    public var movingBodies = 0
-    public var refusedBodies = 0
-    public var worlds = 1
+    public var movingBodies = 0, refusedBodies = 0, worlds = 1
 }

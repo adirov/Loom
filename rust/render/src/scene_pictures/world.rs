@@ -16,9 +16,30 @@ pub(super) struct Live {
     pub size: [f32; 2],
     pub moved: bool,
     pub lively: bool,
+    pub more: bool,
+    pub host_ticks: bool,
+    pub pending: Option<f64>,
 }
 
 impl SceneHost for World {
+    fn time(&self) -> f64 {
+        self.0.lock().map_or(0., |w| (w.document.driver.time * 10000.).round() / 10000.)
+    }
+
+    fn take_host_tick(&self) -> Option<f64> {
+        let mut world = self.0.lock().ok()?;
+        world.host_ticks = true;
+        world.pending.take()
+    }
+
+    fn wants_frame(&self, ticks: bool, fixed: bool) -> bool {
+        self.0.lock().is_ok_and(|world| {
+            let driver = &world.document.driver;
+            world.more || world.moved || !driver.paused &&
+                (world.lively || fixed || (ticks || world.host_ticks) && driver.ticking)
+        })
+    }
+
     fn action(&self, name: &str, args: &[Value], values: loom_runtime::values::Values<'_>) {
         if let Ok(mut world) = self.0.lock()
             && world.document.world_action(values, name, args)
@@ -69,6 +90,9 @@ impl SceneHost for World {
         let (tick, lively) = (frame.tick, frame.lively);
         world.moved |= world.lively || lively;
         world.lively = lively;
+        if world.host_ticks && let Some(dt) = tick {
+            world.pending = Some((world.pending.unwrap_or(0.) + dt).min(0.25));
+        }
         Ok(tick)
     }
 }

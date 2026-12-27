@@ -19,6 +19,24 @@ public enum LoomSceneDocument {
         return false
     }
 
+    static func usesFiles(_ document: Document) -> Bool {
+        func needsFile(_ value: Value) -> Bool {
+            if case let .record(record) = value { return record["kind"].map(needsFile) ?? false }
+            return value.asString == "model" || value.asString == "emitter"
+        }
+        for node in document.nodes {
+            for prop in node.props where prop.key == .node3d {
+                switch prop.value {
+                case let .constant(value): if needsFile(value) { return true }
+                case let .expr(i) where document.exprs.indices.contains(Int(i)):
+                    for case let .push(value) in document.exprs[Int(i)].code where needsFile(value) { return true }
+                default: return true
+                }
+            }
+        }
+        return false
+    }
+
     public static let legacyParticleSystems = 16
 
     public static func pluginEngine190Feature(_ document: Document) -> String? {

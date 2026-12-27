@@ -367,16 +367,22 @@ struct LoomRustPacket {
     }
 }
 
-struct LoomRustReader {
+package protocol LoomPageAudio: LoomPageScene {
+    var pageAudioAllowed: Bool { get }
+    func endPageAudio()
+    func receiveAudio(_ reader: inout LoomRustReader)
+}
+
+package struct LoomRustReader {
     private let bytes: [UInt8]
     private let end: Int
     private var at = 0
 
     init(_ bytes: [UInt8], start: Int = 0, count: Int? = nil) { self.bytes = bytes; at = start; end = min(count ?? bytes.count, bytes.count) }
-    var isAtEnd: Bool { at >= end }
+    package var isAtEnd: Bool { at >= end }
     mutating func slice(_ n: Int) -> LoomRustReader? { guard at + n <= end else { return nil }; defer { at += n }; return LoomRustReader(bytes, start: at, count: at + n) }
 
-    mutating func byte() -> UInt8? {
+    package mutating func byte() -> UInt8? {
         guard at < end else { return nil }
         at += 1; return bytes[at - 1]
     }
@@ -389,9 +395,9 @@ struct LoomRustReader {
     }
 
     mutating func count() -> Int? { integer(4).map { Int($0) } }
-    mutating func double() -> Double? { integer(8).map { Double(bitPattern: $0) } }
+    package mutating func double() -> Double? { integer(8).map { Double(bitPattern: $0) } }
 
-    mutating func text() -> String? {
+    package mutating func text() -> String? {
         guard let count = count(), at + count <= end else { return nil }
         defer { at += count }
         return String(decoding: bytes[at ..< at + count], as: UTF8.self)
@@ -404,7 +410,7 @@ struct LoomRustReader {
         return items
     }
 
-    mutating func value() -> Value? {
+    package mutating func value() -> Value? {
         guard let tag = byte() else { return nil }
         switch tag {
         case 0: return .null
@@ -516,8 +522,9 @@ final class LoomRustPage {
 
         func distance(deferred: Bool) -> CGFloat? {
             guard let element, element.rendered else { return nil }
-            if !deferred, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, rows.rowOffsets.indices.contains(row.index) {
-                return row.place - (rows.rowOffsets[row.index] + place.top - element.scrollPosition)
+            if !deferred, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
+                let top = row.index < rows.rowOffsets.count ? rows.rowOffsets[row.index] : rows.totalHeight
+                return row.place - (top + place.top - element.scrollPosition)
             }
             return element.kind == .hscroll ? element.scrollOffset.x - offset.x : element.scrollPosition - offset.y
         }
@@ -562,7 +569,10 @@ final class LoomRustPage {
         display = LoomMacDisplay(root: root)
         display.providesSearchFields = view.nativeKinds.contains(.searchField)
         display.providesTextFields = view.nativeKinds.contains(.textField)
-        display.maskImage = { [weak view] name, use in if let image = view?.renderer.theme.images?(name) { use(image) } }
+        display.maskImage = { [weak self] name, use in
+            if let image = self?.view.renderer.theme.images?(name) { use(image) }
+            else if LoomImageNames.isWatched(name) { self?.pendingImages.insert(name) }
+        }
         display.wallpaperImage = { [weak view] _, use in if case let .pattern(image, _, _, _, _)? = view?.renderer.theme.currentWallpaper.mode { use(image) } }
         display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
         display.resourceContent = { [weak self] kind, identity, instance, frame in self?.resource(kind, identity, instance, frame) }
@@ -806,8 +816,12 @@ final class LoomRustPage {
     }
 
     private func open() -> Bool {
+        if page != nil { pageAudio?.endPageAudio() }
         page = nil
         snapshots.removeAll()
+        let scene = view.plugins.first { $0 is LoomPage3D } as? LoomPage3D
+        display.sceneModel = scene?.usesPageScene == true ? scene?.sceneModel : nil
+        display.sceneChanged = { [weak self] in self?.resources += 1; self?.sync(.update) }
         let runtime = view.runtime, theme = view.renderer.theme
         scrollBranches = LoomRustPage.scrollBranches(runtime.document.nodes)
         let document = [UInt8](runtime.document.withoutBehaviour().encoded())
@@ -956,26 +970,17 @@ final class LoomRustPage {
     func alignSwiftScrolls() -> Bool {
         guard isLive else { return false }
         var moved = false
-        for place in places {
+        for var place in places {
             guard let element = place.element, element.rendered else { continue }
-            let delta = slid == place.instance ? shown : 0
-            if let row = place.row, let list = view.runtime.lazyForEaches.first(where: { $0.node == row.node && $0.verticalListPlace?.scroll === element }), list.rowCount > row.index {
-                for _ in 0 ..< 4 {
-                    guard list.offsetsLaidOut, list.rowOffsets.indices.contains(row.index), let vertical = list.verticalListPlace, vertical.scroll === element else { break }
-                    let target = element.clampedScrollOffset(list.rowOffsets[row.index] + vertical.top - row.place + delta)
-                    if abs(element.scrollOffset.y - target) <= 0.01 { break }
-                    element.settleScroll(at: target)
-                    element.touchToRoot()
-                    moved = true
-                    view.settleLazyRowsForRustWake()
-                }
-            } else {
-                let target = element.clampedScrollOffset((element.kind == .hscroll ? place.offset.x : place.offset.y) + delta)
-                if abs(element.scrollPosition - target) > 0.01 {
-                    element.settleScroll(at: target)
-                    element.touchToRoot()
-                    moved = true
-                }
+            place.rows = place.row.flatMap { row in view.runtime.lazyForEaches.first { $0.node == row.node && $0.verticalListPlace?.scroll === element } }
+            for _ in 0 ..< 4 {
+                guard let distance = place.distance(deferred: false) else { break }
+                let target = element.clampedScrollOffset(element.scrollPosition - distance + (slid == place.instance ? shown : 0))
+                if abs(element.scrollPosition - target) <= 0.01 { break }
+                element.settleScroll(at: target)
+                element.touchToRoot()
+                moved = true
+                view.settleLazyRowsForRustWake()
             }
         }
         return moved
@@ -1233,8 +1238,9 @@ final class LoomRustPage {
         hasFailed = true; stop(); view.restRows(false)
     }
 
-    private func stop() {
+    func stop() {
         placeFields(inRust: false)
+        pageAudio?.endPageAudio()
         page = nil; isLive = false; view.runtime.setRustSync(false); hosted.indices.forEach(detachRoute); hosted = []
         root.removeFromSuperlayer(); display.lowerRoot.removeFromSuperlayer(); display.upperRoot.removeFromSuperlayer()
         paintSwift(opacity: 1)
@@ -1303,7 +1309,11 @@ final class LoomRustPage {
         guard !isWorking, !view.bounds.isEmpty else { return }
         waiting = nil
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
-        isWorking = true; defer { isWorking = false }
+        isWorking = true
+        defer {
+            isWorking = false
+            if sceneTick > 0 { let dt = sceneTick; sceneTick = 0; view.handleTick(dt) }
+        }
         let opened = page != nil, start = CACurrentMediaTime()
         LoomMacDisplay.performFrame { TextRasterizer.shared.beginSync(); self.present(); self.flyScrolls(); self.placeFills(); self.showSelection(); self.view.placeFocusRing(); TextRasterizer.shared.endSync() }
         let spent = (CACurrentMediaTime() - start) * 1000
@@ -1432,7 +1442,37 @@ final class LoomRustPage {
         if let difference = LoomRustCompare.difference(swift, rust, scale: view.renderer.scale, page: name, between: { self.placeFields(inRust: true) }) { LoomRustFallbacks.noteCompared(name, difference) }
     }
 
+    func sceneCall(_ name: String, _ args: [Value], _ action: Bool) -> Value {
+        guard let page else { return .null }
+        let packet = LoomRustPacket(.list([.string(name), .list(args), .bool(action)]), compact: true)
+        guard let bytes = LoomRustHandle.bytes(LoomRustSceneCall(page.id, packet.bytes, packet.bytes.count)) else { return .null }
+        if action { resources += 1; sync(.update) }
+        var reader = LoomRustReader(bytes)
+        return reader.value() ?? .null
+    }
+
+    var sceneTime: Double { page.map { LoomRustSceneClock($0.id, false) } ?? 0 }
+    private var sceneTick = 0.0
+    private var pageAudio: LoomPageAudio? { view.plugins.first(where: { $0 is LoomPageAudio }) as? LoomPageAudio }
+    private var pendingImages: Set<String> = []
+    static func refreshSceneImages(_ names: Set<String>) {
+        for item in pages.values {
+            guard let page = item.page, !page.pendingImages.isDisjoint(with: names) else { continue }
+            page.pendingImages.subtract(names)
+            page.display.sceneChanged?()
+        }
+    }
+
     private func schedule() {
+        if view.runtime.document.uses(.scene3d), let page {
+            if view.runtime.hasHandler("tick"), view.plugins.contains(where: { ($0 as? LoomPage3D)?.usesPageScene == true }) { sceneTick = LoomRustSceneClock(page.id, true) }
+            _ = readMotion()
+        }
+        if let page, let audio = pageAudio, audio.usesPageScene,
+           let bytes = LoomRustHandle.bytes(LoomRustAudio(page.id, audio.pageAudioAllowed)), !bytes.isEmpty {
+            var reader = LoomRustReader(bytes)
+            audio.receiveAudio(&reader)
+        }
         if isMoving || deadline.isFinite, stopFrames == nil { stopFrames = view.loomFrames(maxFps: 60) { [weak self] _ in self?.tick() } }
         else if !(isMoving || deadline.isFinite), let stop = stopFrames { stopFrames = nil; stop() }
     }

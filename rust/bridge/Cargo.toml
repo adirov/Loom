@@ -37,3 +37,6 @@ loom-glass = { path = "../glass" }
 loom-tiled-import = { path = "../tiled-import" }
 loom-gltf = { path = "../gltf" }
 loom-model-payload = { path = "../model-payload" }
+
+[dev-dependencies]
+loom-compiler = { path = "../compiler" }

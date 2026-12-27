@@ -16,9 +16,7 @@ struct LoomAudioTrustLimits: Equatable {
 }
 
 struct LoomAudioVolumes: Equatable {
-    private(set) var master: Float = 1
-    private(set) var music: Float = 1
-    private(set) var effects: Float = 1
+    private(set) var master: Float = 1, music: Float = 1, effects: Float = 1
 
     init() {}
 

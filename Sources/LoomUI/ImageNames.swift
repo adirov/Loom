@@ -30,6 +30,7 @@ extension LoomImageNames {
     static func letGo(_ names: Set<String>) { ImageLayer.forget(names) }
 
     static func refresh(_ names: Set<String>) {
+        LoomRustPage.refreshSceneImages(names)
         ImageLayer.forget(names)
         guard names.contains(where: { layers[$0] != nil }) else { return }
         LoomFrameCommit.deliver { reload(names) }

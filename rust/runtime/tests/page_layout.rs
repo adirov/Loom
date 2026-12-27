@@ -506,3 +506,51 @@ fn pose_update_keeps_prior_zero_sign_like_swift() {
         assert_eq!(page.pose(text).offset[0].to_bits(), 0.0_f64.to_bits());
     }
 }
+
+#[test]
+fn a_scroll_area_with_no_whole_row_in_view_is_still_told_by_its_rows() {
+    let data = bytes(include_str!("fixtures/row-in-view.txt").trim());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let viewport = Size { width: 300.0, height: 560.0 };
+    page.show(&mut session, &mut Cells::default(), viewport).unwrap();
+    let elements = (0..session.instances().len()).map(|i| page.element(i).unwrap());
+    let scrolls: Vec<_> = elements.filter(|&e| matches!(page.layout.n(e).kind, Kind::Scroll | Kind::HScroll)).collect();
+    let [chat, pairs, empty, two, grid, across] = scrolls[..] else { panic!("{} scroll areas", scrolls.len()) };
+    let mut seen_at = |session: &mut Session<'_>, scroll: u32, y: f64| {
+        page.show(session, &mut Cells::default(), viewport).unwrap();
+        page.scroll_by(scroll, y - page.layout.offset(scroll).y);
+        page.show(session, &mut Cells::default(), viewport).unwrap();
+        assert_eq!(page.layout.offset(scroll).y, y);
+        page.row_in_view(scroll)
+    };
+    let row = |seen: Option<(u32, usize, f64)>| seen.map(|(_, row, place)| (row, place));
+    assert_eq!(row(seen_at(&mut session, chat, 1140.0)), Some((57, 0.0)));
+    assert_eq!(row(seen_at(&mut session, chat, 1130.0)), Some((57, 10.0)));
+    session.step(&[Event::Handler("answer", &[Input::Int(900)])]).unwrap();
+    assert_eq!(row(seen_at(&mut session, chat, 1180.0)), Some((59, 0.0)));
+    for (y, place) in [(1190.0, 10.0), (1200.0, 0.0), (1500.0, -300.0), (2000.0, -800.0)] {
+        assert_eq!(row(seen_at(&mut session, chat, y)), Some((60, place)), "{y}");
+    }
+    session.step(&[Event::Handler("answer", &[Input::Int(1300)])]).unwrap();
+    assert_eq!(row(seen_at(&mut session, chat, 2400.0)), Some((60, -1200.0)));
+    assert_eq!(row(seen_at(&mut session, pairs, 2360.0)), Some((59, 0.0)));
+    assert_eq!(row(seen_at(&mut session, pairs, 2365.0)), Some((60, 35.0)));
+    assert_eq!(row(seen_at(&mut session, pairs, 2700.0)), Some((60, -300.0)));
+    assert_eq!(seen_at(&mut session, empty, 200.0), None);
+    let first = seen_at(&mut session, two, 0.0).unwrap();
+    let gap = seen_at(&mut session, two, 1300.0).unwrap();
+    assert_eq!(gap, (first.0, 60, -100.0));
+    let second = seen_at(&mut session, two, 1700.0).unwrap();
+    assert_eq!((second.1, second.2), (0, 0.0));
+    assert_ne!(second.0, first.0);
+    assert_eq!(seen_at(&mut session, two, 1990.0), Some((second.0, 29, 0.0)));
+    assert_eq!(seen_at(&mut session, two, 2100.0), Some((second.0, 30, -100.0)));
+    assert_eq!(seen_at(&mut session, two, 2900.0), Some((second.0, 60, -110.0)));
+    assert_eq!(row(seen_at(&mut session, grid, 640.0)), Some((48, 0.0)));
+    assert_eq!(row(seen_at(&mut session, grid, 650.0)), Some((50, 30.0)));
+    assert_eq!(row(seen_at(&mut session, grid, 900.0)), Some((50, -220.0)));
+    page.scroll_by(across, 1250.0);
+    page.show(&mut session, &mut Cells::default(), viewport).unwrap();
+    assert_eq!(page.row_in_view(across), None);
+}

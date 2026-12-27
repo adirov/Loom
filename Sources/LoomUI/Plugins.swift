@@ -1,6 +1,21 @@
+import Foundation
 import LoomCore
 
+package protocol LoomPageScene: LoomViewPlugin {
+    var usesPageScene: Bool { get }
+}
+
+package protocol LoomPage3D: LoomPageScene {
+    func sceneModel(_ name: String, _ complete: @escaping (Data?) -> Void)
+}
+
 extension LoomView {
+    package func sceneCall(_ name: String, _ args: [Value], _ action: Bool) -> Value? {
+        presentsPageScenes ? (rustPage?.sceneCall(name, args, action) ?? .null) : nil
+    }
+    package var pageSceneTime: Double { rustPage?.sceneTime ?? 0 }
+    var canPresentSceneEffects: Bool { effectBudget == nil || !runtime.document.uses(.particles, .physics, .game, .scene3d) && !runtime.document.nodes.contains { $0.kind == .particles } }
+    package var presentsPageScenes: Bool { LoomRustPage.isOn && rustPage?.hasFailed != true && canPresentSceneEffects }
     public var contentLayer: LoomPluginLayer { content }
 
     public func shownLayer(of element: Element) -> LoomPluginLayer? { rustPage?.place(of: element) ?? element.renderObject as? LoomPluginLayer }

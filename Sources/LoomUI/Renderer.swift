@@ -2692,7 +2692,7 @@ final class Renderer {
             }
             if l.consumeHostChange() { childForced = true }
             if extended, s.mask == .string("content") { maskOwner = l }
-            if e.kind == .particles { setSprite(ObjectIdentifier(e), l.surface?.emitter == nil ? e : nil) }
+            if e.kind == .particles { setSprite(ObjectIdentifier(e), l.surface?.emitter == nil && LoomParticles.usesSpriteKit(e) ? e : nil) }
             if sizeChanged || created {
                 if let text = l as? TextLayer, !hadShader, text.shader == nil {
                     text.layoutAttachments()

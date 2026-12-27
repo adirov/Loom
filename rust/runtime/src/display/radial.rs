@@ -1,15 +1,18 @@
 use super::{
-    Grid, Paint, Rgba, Shell, Step, Theme, effects::Fields, infinite::arc_path, motion::FRAME,
-    scene::Pen,
+    Effect, Grid, Mixing, Paint, Rgba, Shell, Step, Theme, effects::Fields, infinite::arc_path,
+    motion::FRAME, scene::Pen,
 };
 use crate::{
     model::{Frame, Value},
     session::EvaluatedProperty,
     values::{Result, Values},
 };
+use super::outline::Tracer;
 use loom_motion::{Content, FlowPath, Glyph, RadialProgress, RadialState, Spin};
 use std::sync::Arc;
 use std::f64::consts::{FRAC_PI_2, TAU};
+
+const ARC: f64 = 0.5522847498;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Meter {
@@ -23,6 +26,13 @@ pub(super) struct Meter {
     clockwise: bool,
     finish: bool,
     width: f64,
+    holes: Holes,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Holes {
+    cutout: bool,
+    badge: Option<Frame>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +119,14 @@ impl Meter {
                 *at = values.double(value).filter(|x| x.is_finite()).unwrap_or_default();
             }
         }
+        let mut badge = None;
+        if let Value::List(list) = get(142)
+            && let &[x, y, width, height] = values.list(list)?
+        {
+            let [x, y, width, height] =
+                [x, y, width, height].map(|v| values.double(v).filter(|v| v.is_finite()).unwrap_or_default());
+            badge = Some(Frame { x, y, width, height });
+        }
         Ok(Self {
             icon,
             cancel: Icon::read(values, get(122))?,
@@ -127,6 +145,7 @@ impl Meter {
                 .double(get(119))
                 .filter(|x| x.is_finite() && *x >= 0.)
                 .unwrap_or(2.),
+            holes: Holes { cutout: flag(141, false)?, badge },
         })
     }
 }
@@ -184,6 +203,10 @@ impl Motion {
         *model
     }
 
+    pub fn holes(&self) -> Holes {
+        self.last.as_ref().map(|meter| meter.holes).unwrap_or_default()
+    }
+
     pub fn icons(&self) -> Icons {
         let last = self.last.as_ref();
         Icons {
@@ -197,6 +220,7 @@ impl Motion {
 pub(super) fn draw(
     model: RadialProgress,
     icons: &Icons,
+    holes: Holes,
     bounds: Frame,
     paint: &Paint,
     theme: &Theme,
@@ -211,6 +235,11 @@ pub(super) fn draw(
         height: d,
         ..bounds
     };
+    let level = pen.level();
+    let has_holes = (holes.cutout || holes.badge.is_some()) && !pen.scene().native_loops;
+    if has_holes {
+        pen.open(Effect::Composite(frame));
+    }
     if let Some(bg) = paint.background.shown() {
         pen.put(Step::Fill {
             shell: Shell {
@@ -221,7 +250,11 @@ pub(super) fn draw(
             color: theme.rgba(bg),
         });
     }
-    let color = theme.color(paint.foreground.or(paint.tint), "white");
+    let mut color = theme.color(paint.foreground.or(paint.tint), "white");
+    if has_holes && holes.cutout {
+        pen.open(Effect::Mix(Mixing::DestinationOut));
+        color = [0., 0., 0., 1.];
+    }
     let time = now.unwrap_or_default();
     let shot = model.frame(time);
     let body = shot.body;
@@ -308,9 +341,38 @@ pub(super) fn draw(
         let ring = pen.trace(|tracer| arc_path(shape, radius, start, stop, tracer));
         pen.round_stroke(frame, ring, model.line_width, ink);
     }
+    if has_holes {
+        if !holes.cutout {
+            pen.open(Effect::Mix(Mixing::DestinationOut));
+        }
+        if let Some(badge) = holes.badge.filter(|badge| badge.width > 0. && badge.height > 0.) {
+            let path = pen.trace(|tracer| ellipse(badge, tracer));
+            pen.put(Step::Path {
+                frame,
+                path,
+                fits: false,
+                fill: Some([0., 0., 0., 1.]),
+                stroke: None,
+                even_odd: false,
+            });
+        }
+        pen.close(level);
+    }
     if now.is_some() && (model.is_animating() || spin.is_some()) {
         pen.endless(FRAME);
     }
+}
+
+fn ellipse(frame: Frame, tracer: &mut Tracer<'_>) {
+    let (rx, ry) = (frame.width / 2., frame.height / 2.);
+    let (x, y) = (frame.x + rx, frame.y + ry);
+    let (kx, ky) = (rx * ARC, ry * ARC);
+    tracer.start([x + rx, y]);
+    tracer.curve([x + rx, y + ky], [x + kx, y + ry], [x, y + ry]);
+    tracer.curve([x - kx, y + ry], [x - rx, y + ky], [x - rx, y]);
+    tracer.curve([x - rx, y - ky], [x - kx, y - ry], [x, y - ry]);
+    tracer.curve([x + kx, y - ry], [x + rx, y - ky], [x + rx, y]);
+    tracer.close();
 }
 
 fn glyph(
@@ -466,6 +528,7 @@ mod tests {
             icon: None,
             cancel: None,
             offset: [0.; 2],
+            holes: Holes::default(),
         }
     }
 
@@ -482,7 +545,7 @@ mod tests {
         let model = motion.sample(meter, 40., Grid::default(), Some(time));
         let icons = motion.icons();
         let (paint, theme) = (Paint::default(), Theme::standard(false));
-        draw(model, &icons, disc, &paint, &theme, Some(time), &mut scene.pen(7, 3));
+        draw(model, &icons, motion.holes(), disc, &paint, &theme, Some(time), &mut scene.pen(7, 3));
         let pictures = scene.commands.iter().filter(|c| matches!(c.step, Step::Content(_))).count();
         let icons = scene.control_icons(7);
         assert_eq!(pictures, usize::from(!icons.is_empty()));

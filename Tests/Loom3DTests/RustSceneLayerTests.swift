@@ -90,6 +90,8 @@ final class RustSceneLayerTests: Loom3DTestCase {
         let (view, plugin) = try open("Mesh(.box).material(.unlit(\"#ff8800\"))")
         for _ in 1 ... 2 {
             XCTAssertEqual(view.rustPage?.isLive, true)
+            XCTAssertTrue(view.rustDeferredLayout)
+            XCTAssertNil(plugin.container)
             XCTAssertFalse(try isSeen(plugin, in: view), "the scene is drawn twice")
             update(view)
         }

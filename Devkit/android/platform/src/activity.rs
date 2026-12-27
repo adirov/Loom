@@ -109,7 +109,7 @@ fn keep(env: &Env<'_>, state: &JIntArray<'_>) -> jni::errors::Result<()> {
 }
 
 fn chrome_is_dark(color: u32) -> bool {
-    let channel = |shift: u32| f32::from((color >> shift) & 0xff) / 255.;
+    let channel = |shift: u32| ((color >> shift) & 0xff) as f32 / 255.;
     let (r, g, b) = (channel(24), channel(16), channel(8));
     0.299 * r + 0.587 * g + 0.114 * b <= 0.5
 }

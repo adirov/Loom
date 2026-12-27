@@ -14,6 +14,9 @@ bool LoomRustReply(uint64_t request, const uint8_t *answer, size_t length);
 LoomRustAnswer LoomRustElement(uint64_t page, uint32_t instance);
 LoomRustAnswer LoomRustElementInto(uint64_t page, uint32_t instance, uint8_t *buffer, size_t capacity);
 LoomRustAnswer LoomRustMotion(uint64_t page);
+LoomRustAnswer LoomRustSceneCall(uint64_t page, const uint8_t *data, size_t length);
+double LoomRustSceneClock(uint64_t page, bool tick);
+LoomRustAnswer LoomRustAudio(uint64_t page, bool allowed);
 LoomRustAnswer LoomRustAdvance(uint64_t page, const uint8_t *commands, size_t length);
 
 NS_ASSUME_NONNULL_END

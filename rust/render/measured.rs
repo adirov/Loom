@@ -33,8 +33,12 @@ impl ShapedText {
             return Err(Error::Geometry);
         }
         let [ascent, descent] = self.measure_lines(storage)?;
-        let reach = storage.iter().fold(0_f64, |w, line| w.max(line.width));
-        let flow = TextFlow::measure(storage, grid, max_width, indent, indent_first);
+        let lines: &[MeasuredLine] = storage;
+        let flow = TextFlow::measure(lines, grid, max_width, indent, indent_first);
+        let reach = flow
+            .place(TextAlignment::Start, false)
+            .zip(lines)
+            .fold(0_f64, |reach, (place, line)| reach.max(place.x + line.width));
         let (width, height) = flow.size();
         if !width.is_finite() || !height.is_finite() {
             return Err(Error::Geometry);

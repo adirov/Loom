@@ -1893,6 +1893,13 @@ extern "C" fn loom_page_element_into(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_scene_asset(id: u64, width: usize, height: usize, input: *const u8, count: usize) -> bool {
+    guard(false, || count <= 128 << 20 && lend(input, count, |data| {
+        data.is_some_and(|data| crate::mac_display::files::deliver(id, width, height, data))
+    }))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
     guard(false, || {
         let element = (node != u32::MAX).then_some((node, ordinal));
@@ -1903,6 +1910,21 @@ extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordin
 #[unsafe(no_mangle)]
 extern "C" fn loom_ca_letters(handle: u64, page: u64, node: u32, ordinal: u32) -> u64 {
     guard(0, || crate::mac_display::letters(handle, page, node, ordinal).unwrap_or(0))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_scene_call(id: u64, data: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend_short(data, length, |b| crate::page::scene_call(id, b)))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_scene_clock(id: u64, tick: bool) -> f64 {
+    guard(0., || crate::with_page_snapshot(id, |s| s.session.scene_clock(tick)).flatten().unwrap_or(0.))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_audio(id: u64, allowed: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::audio::orders(id, allowed))
 }
 
 #[unsafe(no_mangle)]

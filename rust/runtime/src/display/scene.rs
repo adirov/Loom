@@ -1050,6 +1050,10 @@ impl PageLayout {
         self.effects.get(&element)?.mask.as_ref()
     }
 
+    pub fn draws_particles(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.emitter.is_some() || fx.dust.is_some())
+    }
+
     pub fn is_bare_fill(&self, element: u32) -> bool {
         self.layout.tree.nodes.get(element as usize).is_some_and(|node| node.kids.count == 0)
             && self.paints.get(element as usize).is_some_and(|paint| paint.border <= 0.)
@@ -2138,7 +2142,7 @@ impl Traversal<'_> {
                     pen.into.emissions.insert(id, emission);
                     if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
-                if let Some(dust) = effects.dust && !pen.into.native_loops {
+                if let Some(dust) = effects.dust {
                     self.put_dust(e, dust, frame, clip, scope.stage, &mut pen);
                 }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
@@ -3388,8 +3392,8 @@ impl PageLayout {
                 let now = self.movers.loops();
                 let motion = pen.into.meters.entry(self.identity(e)).or_default();
                 let model = motion.sample(meter, frame.width, grid, now);
-                let icons = motion.icons();
-                return super::radial::draw(model, &icons, frame, paint, &self.theme, now, pen);
+                let (icons, holes) = (motion.icons(), motion.holes());
+                return super::radial::draw(model, &icons, holes, frame, paint, &self.theme, now, pen);
             }
             if let Some(text) = effects.picker {
                 let color = pen.into.pickers.entry(self.identity(e)).or_default().show(text);

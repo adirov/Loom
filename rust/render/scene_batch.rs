@@ -1249,9 +1249,11 @@ impl Painter<'_> {
         match effect {
             Effect::Composite(frame) => {
                 let area = canvas.t.bounds(frame);
+                let is_radial = self.layout.is_some_and(|layout| layout.layout.tree.n(command.element).kind == Kind::RadialProgress);
+                let (inner, opacity) = if is_radial { (Canvas { alpha: 1., ..canvas }, canvas.alpha) } else { (canvas, 1.) };
                 if area.width > 0. && area.height > 0. && grouped(batch, area, true).is_some() {
-                    self.walk(batch, body, canvas)?;
-                    if !host::loom_group_end(1, 1.) {
+                    self.walk(batch, body, inner)?;
+                    if !host::loom_group_end(1, opacity as f32) {
                         return Err(Error::Effect);
                     }
                 }

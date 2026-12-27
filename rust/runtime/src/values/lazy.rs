@@ -1231,29 +1231,31 @@ fn decode_chunk(chunk: &LazyChunk, chunk_idx: usize) -> ChunkData {
     let backing = &chunk.backing;
     let first = chunk.first_row as usize;
     let local;
-    let (backing, first) = if let Some(snapshot) = &backing.data.snapshot {
-        let Some(data) = snapshot.block(first, chunk.row_count as usize) else {
+    let (backing, first, amounts) = if let Some(snapshot) = &backing.data.snapshot {
+        let Some((data, amounts)) = snapshot.block(first, chunk.row_count as usize) else {
             return ChunkData::default();
         };
         local = LazyBacking { data, ..**backing };
         if !snapshot.matches(&local, first, chunk.row_count as usize) {
             return ChunkData::default();
         }
-        (&local, 0)
+        (&local, 0, amounts)
     } else {
-        (backing.as_ref(), first)
+        (backing.as_ref(), first, crate::session::Amounts::default())
     };
     let count = chunk.row_count as usize;
     let field_count = backing.field_count as usize;
     let base = LAZY_BASE | ((chunk_idx as u32) << LOCAL_BITS);
     let wire_shapes = &backing.data.wire_shapes;
+    let mut records = Vec::with_capacity(amounts.records.max(count));
+    records.resize(count, (TableRange::default(), TableRange::default()));
     let mut decoder = ChunkDecoder {
         base,
-        text: String::new(),
-        ends: Vec::new(),
-        items: Vec::with_capacity(count * field_count),
+        text: String::with_capacity(amounts.bytes),
+        ends: Vec::with_capacity(amounts.texts),
+        items: Vec::with_capacity(amounts.values.max(count * field_count)),
         keys: Vec::new(),
-        records: vec![(TableRange::default(), TableRange::default()); count],
+        records,
         empty_string: None,
         shapes: Vec::new(),
         wire_shapes,

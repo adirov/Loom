@@ -19,6 +19,8 @@ pub struct ModelResource {
     pub(crate) trust: Trust,
 }
 impl ModelResource {
+    pub fn byte_cost(&self) -> usize { self.cost }
+
     pub fn prepare(
         asset: ModelAsset<'_>,
         trust: Trust,

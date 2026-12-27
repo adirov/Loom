@@ -50,6 +50,7 @@ fn styled_lines<'a>(
                 &[span],
                 face,
                 width,
+                0.,
                 1,
                 desktop_rows::Cut::End,
             )?;

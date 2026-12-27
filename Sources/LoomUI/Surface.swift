@@ -213,7 +213,7 @@ extension Renderer {
     private func applyEmitter(_ l: LoomLayer, _ e: Element) {
         let v = e.style.particles
         let spriteKit = effectBudget == nil && LoomParticles.usesSpriteKit(e)
-        guard (v != .null || e.kind == .particles) && !spriteKit else {
+        guard !restingRows.isOn, (v != .null || e.kind == .particles) && !spriteKit else {
             if let em = l.surface?.emitter {
                 em.retireFromSuperlayer()
                 l.surface?.emitter = nil

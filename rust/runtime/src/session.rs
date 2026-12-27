@@ -1514,6 +1514,44 @@ impl<'a> Session<'a> {
         self.hosts.bind_scene(scene)
     }
 
+    pub fn scene_call<T>(&self, name: &str, arguments: &[Input<'_>], action: bool, answer: impl FnOnce(Values<'_>, Value) -> T) -> Result<T> {
+        if arguments.len() > 16 || !self.document.functions.iter().any(|&id| self.document.constants.string(id) == Some(name)) {
+            return Err(Error::InvalidReference);
+        }
+        let constants = &self.document.constants;
+        let mut arena = Arena::default();
+        let args = arguments.iter().map(|arg| arg.value(constants, &mut arena)).collect::<Result<Vec<_>>>()?;
+        let mut call = crate::host::LibraryCall::new(constants, &mut arena);
+        if name.starts_with("g3d.") {
+            let host = self.hosts.scene()?.ok_or(Error::InvalidReference)?;
+            if action { host.action(name, &args, call.values()); } else { host.resolve(name, &args, &mut call)?; }
+        } else if name.starts_with("p2d.") {
+            let link = self.hosts.game_queries.as_ref().ok_or(Error::InvalidReference)?;
+            let host = link.lock().map_err(|_| Error::PageFault)?;
+            if action { host.perform(name, &args, call.values()); } else { host.query(name, &args, &mut call)?; }
+        } else {
+            return Err(Error::InvalidReference);
+        }
+        let value = call.taken().unwrap_or(Value::Null);
+        Ok(answer(Values { constants, arena: &arena }, value))
+    }
+
+    pub(crate) fn scene_moving(&self) -> bool {
+        self.hosts.scene().ok().flatten().is_some_and(|scene| {
+            scene.wants_frame(self.has_handler("tick"), self.has_handler("fixedTick"))
+        })
+    }
+
+    pub fn scene_clock(&self, take_tick: bool) -> Option<f64> {
+        let scene = self.hosts.scene().ok()??;
+        if take_tick {
+            if self.has_handler("tick") { return None; }
+            scene.take_host_tick()
+        } else {
+            Some(scene.time())
+        }
+    }
+
     pub fn has_scene(&self) -> bool {
         self.hosts.scene().ok().flatten().is_some()
     }

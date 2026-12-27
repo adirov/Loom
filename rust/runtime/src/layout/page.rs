@@ -165,6 +165,7 @@ pub struct TextSpot {
     pub inner: Frame,
     pub align: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
     pub point: Point,
 }
 
@@ -838,6 +839,10 @@ impl PageLayout {
         content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
     }
 
+    pub fn indents_from_right(&self, e: u32) -> bool {
+        self.layout.tree.n(e).has(bit::RTL) && !self.paint(e).natural
+    }
+
     pub fn text_spot(&self, session: &Session<'_>, instance: u32, point: Point) -> Result<Option<TextSpot>> {
         let item = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
@@ -861,6 +866,7 @@ impl PageLayout {
             },
             align: self.text_align(e),
             natural: self.paint(e).natural,
+            indents_from_right: self.indents_from_right(e),
             point,
         }))
     }

@@ -6,6 +6,7 @@
 typedef struct { uint64_t id; size_t length; uint32_t state; } Answer;
 typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args[6], shift[2], inner[2]; } LayerStyle;
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
+extern bool loom_ca_scene_asset(uint64_t,size_t,size_t,const uint8_t *,size_t) __attribute__((weak_import));
 extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
@@ -688,6 +689,7 @@ static const uint32_t shaderGroup = 41;
 static const uint32_t displacementGroup = 44;
 static const uint32_t wallpaperPattern = 42;
 static const uint32_t rowPinned = 43;
+static const uint32_t particleImage = 45;
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
@@ -1072,6 +1074,41 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     LoomMacDisplay *display = (__bridge LoomMacDisplay *)(void *)context;
     CGRect frame = CGRectMake(s->frame[0] + s->shift[0],s->frame[1] + s->shift[1],s->frame[2],s->frame[3]);
     switch (event) {
+        case 20: return display.sceneModel && loom_ca_scene_asset;
+        case 21: {
+            NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+            if (!name || !display.sceneModel || !loom_ca_scene_asset) return false;
+            void (^changed)(void) = display.sceneChanged;
+            display.sceneModel(name, ^(NSData *payload) {
+                if (!payload.length || payload.length > 128u << 20) return;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    if (loom_ca_scene_asset(identifier,0,0,payload.bytes,payload.length) && changed) dispatch_async(dispatch_get_main_queue(), changed);
+                });
+            });
+            return true;
+        }
+        case 22: {
+            NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+            if (!name || !display.maskImage || !loom_ca_scene_asset) return false;
+            void (^changed)(void) = display.sceneChanged;
+            __block BOOL started = NO;
+            display.maskImage(name, ^(CGImageRef image) {
+                size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+                if (!w || !h || w > 2048 || h > 2048 || started) return;
+                started = YES;
+                CGImageRetain(image);
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    CGContextRef bitmap = CGBitmapContextCreate(NULL, w, h, 8, w * 4, srgbSpace(), kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+                    if (bitmap) {
+                        CGContextDrawImage(bitmap, CGRectMake(0,0,w,h), image);
+                        if (loom_ca_scene_asset(identifier,w,h,CGBitmapContextGetData(bitmap),w*h*4) && changed) dispatch_async(dispatch_get_main_queue(), changed);
+                        CGContextRelease(bitmap);
+                    }
+                    CGImageRelease(image);
+                });
+            });
+            return started;
+        }
         case 0: {
             if (s->kind == wallpaperPattern) {
                 NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -1834,6 +1871,34 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             mask.bounds = bounds;
             mask.position = bounds.origin;
             layer.mask = mask;
+            break;
+        }
+        case particleImage: {
+            if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+            NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+            CALayer *art = layer.sublayers.firstObject ?: CALayer.layer;
+            if (!art.superlayer) [layer addSublayer:art];
+            art.hidden = YES;
+            if (name && display.maskImage) display.maskImage(name, ^(CGImageRef image) {
+                CGFloat w = CGImageGetWidth(image) * s->args[0], h = CGImageGetHeight(image) * s->args[0];
+                if (!(w > 0 && h > 0 && w <= 1e7 && h <= 1e7)) return;
+                art.hidden = NO;
+                art.frame = CGRectMake((bounds.size.width-w)/2, (bounds.size.height-h)/2, w, h);
+                art.opacity = s->color[3];
+                if (s->flags) {
+                    double rgb[4] = {s->color[0], s->color[1], s->color[2], 1.};
+                    art.backgroundColor = srgb(rgb);
+                    art.contents = nil;
+                    CALayer *mask = art.mask ?: CALayer.layer;
+                    mask.frame = art.bounds;
+                    mask.contents = (__bridge id)image;
+                    art.mask = mask;
+                } else {
+                    art.mask = nil;
+                    art.backgroundColor = nil;
+                    art.contents = (__bridge id)image;
+                }
+            });
             break;
         }
         case 32:
