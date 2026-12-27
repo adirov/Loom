@@ -49,6 +49,7 @@ fn fill(sheet: &mut PictureLayer, frame: Frame, color: [f32; 4]) -> Result<(), S
                 frame,
                 radius: 0.,
                 corners: [false; 4],
+                smooth: false,
             },
             None,
             Affine::IDENTITY,
