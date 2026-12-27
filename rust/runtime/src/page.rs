@@ -1,5 +1,5 @@
 use crate::{
-    access::{AccessHost, AccessNode},
+    access::{self, AccessHost, AccessNode},
     binary::DecodeProfile,
     controls::{
         Point,
@@ -66,6 +66,7 @@ pub enum AccessAction {
     Press,
     Increment,
     Decrement,
+    Named(u32),
 }
 
 pub struct Snapshot<'s, 'doc> {
@@ -587,20 +588,6 @@ impl<'doc> Page<'doc> {
             return Ok(false);
         }
         let instance = node.instance;
-        let change = match action {
-            AccessAction::Press => Change::Activate {
-                instance,
-                local: Some(tap.local),
-            },
-            AccessAction::Increment => Change::Adjust {
-                instance,
-                direction: 1,
-            },
-            AccessAction::Decrement => Change::Adjust {
-                instance,
-                direction: -1,
-            },
-        };
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.get_or_insert_with(Box::default);
             if state.revision != self.revision {
@@ -615,23 +602,26 @@ impl<'doc> Page<'doc> {
             if target.control.disabled || target.control.busy {
                 return Ok(false);
             }
-            let change = match change {
-                Change::Adjust { direction, .. } => {
-                    let id = target.identity;
-                    match state.controls.adjust(instance, id, direction) {
-                        Some(change) => change,
-                        None => return Ok(false),
-                    }
-                }
-                change => change,
+            let id = target.identity;
+            let change = match action {
+                AccessAction::Press => Some(Change::Activate {
+                    instance,
+                    local: Some(tap.local),
+                }),
+                AccessAction::Increment => state.controls.adjust(instance, id, 1),
+                AccessAction::Decrement => state.controls.adjust(instance, id, -1),
+                AccessAction::Named(_) => None,
             };
             let captured = state.controls.capture_instances(self.session.instances());
-            if !state.actions.dispatch_accessibility(
-                &mut self.session,
-                scene.targets,
-                change,
-                tap,
-            )? {
+            let (session, targets) = (&mut self.session, scene.targets);
+            let performed = match (action, change) {
+                (AccessAction::Named(index), _) => access::perform(session, instance, index)?,
+                (_, Some(change)) => {
+                    state.actions.dispatch_accessibility(session, targets, change, tap)?
+                }
+                _ => false,
+            };
+            if !performed {
                 return Ok(false);
             }
             if self.display.show_thumbs(state.controls.thumbs(self.surface.now)) {

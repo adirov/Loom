@@ -1,7 +1,10 @@
+mod actions;
 mod charts;
 mod content;
 mod role;
 
+pub(crate) use actions::perform;
+pub use actions::{NamedAction, named_actions};
 pub use role::Role;
 
 use crate::layout::page::PageLayout;
@@ -28,6 +31,8 @@ mod key {
     pub const SPOKEN: u16 = 70;
     pub const HELP: u16 = 71;
     pub const SPANS: u16 = 125;
+    pub const ACTION: u16 = 129;
+    pub const ON_ACTION: u16 = 130;
     pub const CHECKMARK: u16 = 140;
     pub const CHART_TYPE: u16 = 206;
     pub const SERIES: u16 = 207;
@@ -38,6 +43,7 @@ mod key {
     pub const OVERLAPPING: u16 = 224;
     pub const SECRET_TEXT: u16 = 244;
     pub const ON_ADJUST: u16 = 255;
+    pub const BUSY: u16 = 259;
 }
 
 pub trait AccessHost {
