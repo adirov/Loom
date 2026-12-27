@@ -1,0 +1,15 @@
+state y = 0
+state stop = 200
+ZStack(alignment: .topLeading) {
+    ScrollView(offset: $y) { Rect().frame(height: 2000).fillWidth() }.fillWidth().fillHeight()
+    Rect().background("#ff0000").frame(width: 40, height: 20).offset(x: 10, y: 100)
+        .scrollPath(offset: 0, at: [0, stop], x: [10, 50], y: [100, 0], scale: [1, 0.5], opacity: [1, 0.5]).onTap { stop = 400 }
+    Rect().background("#00ff00").frame(width: 40, height: 20).opacity(0)
+        .scrollPath(offset: 0, at: [0, 100], opacity: [0, 1])
+    Rect().background("#0000ff").frame(width: 30, height: 30).offset(y: 900)
+        .scrollPath(offset: 0, at: [0, 200], y: [900, 40])
+    Rect().background("#ffff00").frame(width: 60, height: 60).rotation(90)
+        .scrollPath(offset: 0, at: [0, 200], x: [0, 20], scale: [2, 1])
+    Rect().background("#00ffff").frame(width: 10, height: 10)
+        .scrollPath(offset: 0, at: [0, 0], x: [0, 20])
+}.fillWidth().fillHeight()

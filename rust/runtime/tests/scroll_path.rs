@@ -1,0 +1,106 @@
+#![forbid(unsafe_code)]
+use loom_runtime::{
+    access::AccessHost,
+    controls::{Point, batch::{Change, Input as Touch, TimedInput}},
+    display::{Effect, Step},
+    layout::{box_model::Size, engine::TextAnswer, page::{TextHost, TextItem}, tree::Kind},
+    model::Trust,
+    page::{Page, Scroll, Snapshot, Surface},
+};
+
+struct Host;
+
+impl AccessHost for Host {}
+impl TextHost for Host {
+    fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer { size: Size::default(), reusable: true }
+    }
+
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+type Shown = (Vec<[f64; 6]>, Vec<f64>);
+
+fn shown(page: &Page<'_>) -> Shown {
+    let view: Snapshot<'_, '_> = page.snapshot().unwrap();
+    let commands = &view.display.drawing().unwrap().commands;
+    let effects = || commands.iter().filter_map(|command| match command.step {
+        Step::Group { effect, .. } => Some(effect),
+        _ => None,
+    });
+    let near = |n: f64| (n * 1e9).round() / 1e9 + 0.;
+    let turns = effects().filter_map(|effect| match effect {
+        Effect::Transform(t) => Some([t.a, t.b, t.c, t.d, t.tx, t.ty].map(near)),
+        _ => None,
+    });
+    let fades = effects().filter_map(|effect| match effect {
+        Effect::Opacity(opacity) => Some(near(opacity)),
+        _ => None,
+    });
+    (turns.collect(), fades.collect())
+}
+
+fn opened(data: &[u8], surface: Surface) -> Page<'_> {
+    Page::open_bytes(data, Trust::App, &[], &[], surface, &mut Host).unwrap()
+}
+
+fn data() -> Vec<u8> {
+    let hex = include_str!("fixtures/scroll-path.txt").trim();
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+fn surface(right_to_left: bool) -> Surface {
+    Surface { viewport: Size { width: 200., height: 1200. }, right_to_left, ..Surface::default() }
+}
+
+fn scroll(page: &mut Page<'_>, distance: f64, surface: Surface) {
+    let view = page.snapshot().unwrap();
+    let scrolls = view.session.instances().iter().position(|i| i.kind == Kind::Scroll as u8);
+    let moved = Scroll { instance: scrolls.unwrap() as u32, distance };
+    page.step(&[], &[moved], surface, &mut Host).unwrap();
+}
+
+fn is_tapped(page: &mut Page<'_>, x: f64, y: f64, surface: Surface) -> bool {
+    let point = Point { x, y };
+    let events = [Touch::Press { point }, Touch::Release { point, window_local: None, cancelled: false }];
+    let inputs = events.map(|event| TimedInput { time: 1., event });
+    let (_, changes) = page.step_inputs(&[], &inputs, surface, &mut Host, |_, _, _| unreachable!()).unwrap();
+    changes.iter().any(|change| matches!(change, Change::Activate { .. }))
+}
+
+#[test]
+fn an_element_stands_where_its_path_puts_it_at_every_scroll() {
+    let (data, surface) = (data(), surface(false));
+    let mut page = opened(&data, surface);
+    let rest = (vec![[1., 0., 0., 1., 10., 100.], [1., 0., 0., 1., 0., 900.], [0., 1., -1., 0., 60., 0.]], vec![0.]);
+    assert_eq!((shown(&page).0, vec![0.]), rest);
+    scroll(&mut page, 100., surface);
+    let half = vec![[0.75, 0., 0., 0.75, 30., 50.], [1., 0., 0., 1., 0., 470.], [0., 0.75, -0.75, 0., 70., 0.]];
+    assert_eq!(shown(&page), (half, vec![0.75]));
+    scroll(&mut page, 700., surface);
+    let end = vec![[0.5, 0., 0., 0.5, 50., 0.], [1., 0., 0., 1., 0., 40.], [0., 0.5, -0.5, 0., 80., 0.]];
+    assert_eq!(shown(&page), (end, vec![0.5]));
+    scroll(&mut page, -800., surface);
+    assert_eq!((shown(&page).0, vec![0.]), rest);
+}
+
+#[test]
+fn a_path_is_mirrored_from_right_to_left() {
+    let (data, surface) = (data(), surface(true));
+    let mut page = opened(&data, surface);
+    scroll(&mut page, 100., surface);
+    assert_eq!(shown(&page).0[0], [0.75, 0., 0., 0.75, 20., 50.]);
+}
+
+#[test]
+fn an_element_is_tapped_where_its_path_shows_it() {
+    let (data, surface) = (data(), surface(false));
+    let mut page = opened(&data, surface);
+    assert!(!is_tapped(&mut page, 59., 64., surface));
+    scroll(&mut page, 100., surface);
+    assert!(!is_tapped(&mut page, 11., 101., surface));
+    assert!(!is_tapped(&mut page, 61., 66., surface));
+    assert!(is_tapped(&mut page, 59., 64., surface));
+}

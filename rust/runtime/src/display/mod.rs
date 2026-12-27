@@ -66,6 +66,8 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+mod scroll_path;
+pub(crate) use scroll_path::PathShift;
 pub(crate) use scene::sprite::Note as SpriteNote;
 pub(crate) use scene::physics::events::{Heard as PhysicsHeard, advance as advance_physics};
 mod linear_bar;

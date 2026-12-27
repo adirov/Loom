@@ -743,6 +743,7 @@ impl PageLayout {
         let allow_keep = true;
         into.turn_over(allow_keep && same && !was_overflow);
         into.native_loops = self.native_loops;
+        self.follow_page();
         self.refresh_defaults();
         self.movers.time = stage.map(|stage| stage.time);
         self.movers.media_offset = stage.map_or(0.0, |stage| stage.media_offset);
@@ -803,7 +804,7 @@ impl PageLayout {
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let transforms = !self.poses.is_empty() || !self.watched.is_empty()
-                || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty();
+                || self.effects.has_scroll_paths() || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty();
             let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms };
             let root = self.root();
             Traversal::Layout(self).compose(root, &scope, grid, into);
@@ -840,8 +841,16 @@ impl PageLayout {
     }
 
     pub(crate) fn posed(&self, e: u32, frame: Frame) -> Option<Affine> {
+        self.on_path(e, frame, self.turn_of(e, frame))
+    }
+
+    fn turn_of(&self, e: u32, frame: Frame) -> Option<Affine> {
         let turn = self.turn(e);
         (turn != Turn::STILL).then(|| self.turned(e, turn, frame))
+    }
+
+    fn on_path(&self, e: u32, frame: Frame, pose: Option<Affine>) -> Option<Affine> {
+        self.path_shift(e).map_or(pose, |path| path.around(pose, frame))
     }
 
     pub(super) fn turn(&self, e: u32) -> Turn {
@@ -991,7 +1000,7 @@ impl PageLayout {
             return true;
         }
         let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
-        if paint.opacity <= UNSEEN && !keys.is_some_and(|k| k.animates_opacity()) {
+        if paint.opacity <= UNSEEN && !keys.is_some_and(|k| k.animates_opacity()) && effects.is_none_or(|fx| fx.scroll_path.is_none()) {
             return true;
         }
         let leaf = self.layout.tree.n(e).kids.count == 0;
@@ -1688,6 +1697,10 @@ impl Traversal<'_> {
                 Arc::make_mut(owned_effects.get_or_insert_with(|| Arc::clone(base))).stand_alone();
             }
         }
+        let path = if transparent || is_alone { None } else { self.path_shift(e) };
+        if let Some(opacity) = path.and_then(|path| path.opacity) {
+            paint.opacity = opacity;
+        }
         let mut side = None;
         if let Some(container) = scope.cube
             && !transparent
@@ -1869,7 +1882,7 @@ impl Traversal<'_> {
         let pose = match shown {
             Some(_) => turn.map(|turn| self.turned(e, turn, frame)),
             None if transparent || !transforms => None,
-            None => self.posed(e, frame),
+            None => self.turn_of(e, frame),
         };
         if let Some((world, _)) = scope.physics
             && let Some(art) = effects.and_then(|fx| fx.game_art.as_ref())
@@ -1918,6 +1931,8 @@ impl Traversal<'_> {
         };
         let pose = row_flight.map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
         let pose = if is_alone { pose } else { self.tab_press(e, frame, pose) };
+        let pose = path.map_or(pose, |path| path.moved(pose));
+        let scaled = path.and_then(|path| path.scaled(frame));
         let mirrored = self.layout.tree.n(e).has(bit::RTL);
         let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
         let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
@@ -1930,6 +1945,8 @@ impl Traversal<'_> {
             let flat = flat_around(matrix, anchor);
             Some(pose.map_or(flat, |pose| flat.then(pose)))
         });
+        let has_depth = own_matrix.is_some() || leaning.iter().any(|m| !is_flat_matrix(m));
+        let pose = super::scroll_path::joined(scaled.filter(|_| !has_depth), pose);
         if let Some(pose) = pose {
             match pose.inverse() {
                 Some(back) => clip = back.bounds(clip),
@@ -1952,6 +1969,12 @@ impl Traversal<'_> {
             let whole = flat_around(matrix, anchor).then(outer);
             own_shift = Some(Shift { t: whole, is_uneven: is_uneven && is_even_affine(whole) });
             clip = all_source();
+        }
+        if let Some(scaled) = scaled.filter(|_| has_depth) {
+            pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y]));
+            pen.open(Effect::Transform(scaled));
+            let Shift { t: outer, is_uneven } = own_shift.unwrap_or(*scope.shift.unwrap_or(&Shift::NONE));
+            own_shift = Some(Shift { t: scaled.then(outer), is_uneven });
         }
         let shift = own_shift.as_ref().or(scope.shift);
         let arriving = arrival.and_then(|_| {
@@ -2660,7 +2683,7 @@ impl PageLayout {
             }
             let frame = shown.map_or_else(|| self.layer(child, node.frame), |shown| shown.frame);
             let pose = match shown.map(|shown| shown.turn) {
-                Some(turn) => (turn != Turn::STILL).then(|| self.turned(child, turn, frame)),
+                Some(turn) => self.on_path(child, frame, (turn != Turn::STILL).then(|| self.turned(child, turn, frame))),
                 None => self.posed(child, frame),
             };
             let shell = self.shell(child, node.kind, paint, effects, shown.map(Shown::corners), frame);
