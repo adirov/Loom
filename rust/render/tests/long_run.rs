@@ -100,6 +100,7 @@ enum Change {
 
 fn cycle(seed: u64) -> (Surface, Vec<Change>) {
     use Change::*;
+    let night = seed.is_multiple_of(2);
     let end = [
         Badge(false),
         Rows(vec![]),
@@ -109,14 +110,14 @@ fn cycle(seed: u64) -> (Surface, Vec<Change>) {
         Hidden(false),
         NewRows,
         Scroll(100_000.),
-        Dark(true),
+        Dark(!night),
         Badge(true),
         Advance(0.06),
         Badge(false),
         Advance(0.06),
         Badge(true),
-        Picture(1),
-        Dark(false),
+        Picture(if night { 2 } else { 1 }),
+        Dark(night),
         Scroll(-100_000.),
         Scroll(OFFSET),
         Advance(1.),
@@ -133,12 +134,13 @@ fn cycle(seed: u64) -> (Surface, Vec<Change>) {
     let script = wire::parse_json(&json).unwrap();
     let surface = Surface {
         viewport: VIEWPORT,
+        dark: night,
         right_to_left: script.field("direction").unwrap().as_str() == Some("rtl"),
         accessibility: true,
         ..Surface::default()
     };
     let mut changes = Vec::with_capacity(CYCLE);
-    let mut dark = false;
+    let mut dark = night;
     let mut badge = true;
     for action in script.field("actions").unwrap().as_list().unwrap() {
         let [(op, arg)] = action.as_record().unwrap() else {
@@ -217,7 +219,7 @@ fn step(page: &mut Page<'_>, surface: &mut Surface, change: &Change, round: usiz
         *surface,
         &mut CellsHost,
     )
-    .unwrap();
+    .unwrap_or_else(|error| panic!("round {round}, {change:?}: {error:?}"));
 }
 
 fn fresh<'a>(bytes: &'a [u8], mut surface: Surface, live: &Snapshot<'_, '_>) -> Page<'a> {
@@ -600,19 +602,39 @@ fn run(bytes: &[u8], seed: u64, long: bool) {
     let mut retained = Retention::default();
     let mut scroll_ns = Vec::with_capacity(400);
     let mut rss = Vec::with_capacity(rounds / interval);
-    let probe = changes.len() - 3;
+    let probe = changes
+        .iter()
+        .rposition(|c| matches!(c, Change::Scroll(_)))
+        .unwrap();
     assert!(matches!(changes[probe], Change::Scroll(OFFSET)));
+    let mut interrupted = false;
     for round in 0..rounds {
         let timed = long && ((10..210).contains(&round) || round >= rounds - 200);
         for (i, change) in changes.iter().enumerate() {
+            if round == 0 && matches!(change, Change::Badge(false)) {
+                interrupted |= page.snapshot().unwrap().layout.has_entrances();
+            }
             let start = (timed && i == probe).then(Instant::now);
             step(&mut page, &mut surface, change, round);
             prepare(&page.snapshot().unwrap(), &mut resources);
             if let Some(start) = start {
                 scroll_ns.push(start.elapsed().as_nanos());
             }
+            if round == 0 && matches!(change, Change::Hidden(true)) {
+                assert!(page.snapshot().unwrap().access.is_empty(), "hidden page");
+            }
         }
         let live = page.snapshot().unwrap();
+        assert!(interrupted, "badge was never removed during its entrance");
+        let scroll = live
+            .layout
+            .element(page.scroll_instance(None).unwrap() as usize)
+            .unwrap();
+        assert_eq!(
+            live.layout.layout.tree.offset(scroll).y,
+            OFFSET,
+            "round {round}"
+        );
         assert!(
             !live.moves_on,
             "seed {seed} round {round}: {}",
@@ -672,7 +694,7 @@ fn the_same_page_survives_repeated_changes() {
     let range = std::env::var("LOOM_LONG_RUN").ok();
     let (start, end) = range
         .as_deref()
-        .unwrap_or("1..=1")
+        .unwrap_or("1..=2")
         .split_once("..=")
         .expect("LOOM_LONG_RUN=1..=2");
     let seeds = start.parse().unwrap()..=end.parse().unwrap();
