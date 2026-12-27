@@ -349,6 +349,18 @@ impl PageLayout {
         self.exit_owner(parent, None).map(|_| moving)
     }
 
+    pub fn enters_unshown(&self, element: u32) -> bool {
+        self.entrances.active.get(&element).is_some_and(|moving| moving.pose(self.entrances.time).opacity == 0.)
+            && (self.entrances.has_style(element) || self.leaves_alone(element))
+            && !(self.matching.matches_views && self.holds_matched(element))
+    }
+
+    fn holds_matched(&self, element: u32) -> bool {
+        let tree = &self.layout.tree;
+        tree.n(element).kind == Kind::Media || self.matching.named(element)
+            || tree.children(element).iter().any(|&child| self.holds_matched(child))
+    }
+
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
             if self.entrances.has_style(e) || self.leaves_alone(e) {

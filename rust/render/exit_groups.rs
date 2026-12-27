@@ -261,7 +261,7 @@ pub(super) fn walk(
             .filter(|(at, slot, _)| (source.start..source.end).contains(at) && (start..=end).contains(slot))
             .map(|(_, slot, child)| (*slot - start, child.clone()))
             .collect();
-        if end < start || end == start && joined.is_empty() && arrivals.is_empty() {
+        if end < start || end == start && (joined.is_empty() && arrivals.is_empty() || batch.sources.iter().any(|kept| kept.id == source.id)) {
             continue;
         }
         let mut scales = Vec::new();
@@ -282,21 +282,78 @@ pub(super) fn walk(
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
-        let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
-        let is_drawn = |(at, wave): &&(usize, Wave)| {
-            (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
-        };
-        let waves = batch.waves.iter().filter(is_drawn).copied().collect();
-        let stops = batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect();
-        let drops = batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect();
-        let shadow_alphas = batch.exit_shadows.range(start..end)
-            .map(|(&at, &alpha)| (at - start, alpha))
-            .collect();
-        batch.sources.push(Source {
-            waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, stops, items: start..end,
-            arrivals, drops, shadow_alphas, scales, fades, colors, matched, saved: None,
-        });
+        batch.sources.push(captured(batch, source.id, start..end, base, Marked { joined, arrivals, scales, fades, colors, matched }));
     }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Marked {
+    joined: Vec<Rc<Lens>>,
+    arrivals: Vec<(usize, Rc<Arrival>)>,
+    scales: Vec<(Range<usize>, drawing::ExitScale)>,
+    fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
+    colors: Vec<(Range<usize>, drawing::ExitColor)>,
+    matched: Vec<(Range<usize>, u32)>,
+}
+
+fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, base: usize, marked: Marked) -> Source {
+    let Range { start, end } = items;
+    let Marked { joined, arrivals, scales, fades, colors, matched } = marked;
+    let is_drawn = |(at, wave): &&(usize, Wave)| {
+        (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
+    };
+    Source {
+        waves: batch.waves.iter().filter(is_drawn).copied().collect(),
+        scroll_snap: batch.scroll_snap,
+        lenses: batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect(),
+        joined,
+        id,
+        stops: batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect(),
+        items: start..end,
+        arrivals,
+        drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
+        shadow_alphas: batch.exit_shadows.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
+        scales,
+        fades,
+        colors,
+        matched,
+        saved: None,
+    }
+}
+
+pub(super) fn keep_unshown(
+    batch: &mut Batch<'_>,
+    scene: &drawing::Scene,
+    commands: Range<usize>,
+    draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let leaving: Vec<_> = scene.exits.sources.iter().filter(|source| {
+        source.start == commands.start && source.end == commands.end
+            && source.scales.is_empty() && source.fades.is_empty() && source.colors.is_empty() && source.matched.is_empty()
+    }).collect();
+    if leaving.is_empty() {
+        return Ok(());
+    }
+    let count = || stage(|s| s.frame.items.len());
+    let (start, base, before) = (count(), batch.lenses.len(), batch.sources.len());
+    let (waves, joined, swaps, stops) = (batch.waves.len(), batch.joined.len(), batch.swapped.len(), batch.stops.len());
+    draw(batch)?;
+    let end = count();
+    if start < end {
+        let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, source.id, start..end, base, Marked::default())).collect();
+        preserve(&mut kept);
+        batch.sources.truncate(before);
+        batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
+    }
+    batch.lenses.truncate(base);
+    batch.waves.truncate(waves);
+    batch.stops.truncate(stops);
+    batch.joined.truncate(joined);
+    batch.swapped.truncate(swaps);
+    batch.exit_drops.split_off(&start);
+    batch.exit_shadows.split_off(&start);
+    super::swap_groups::rewind(start);
     Ok(())
 }
 
