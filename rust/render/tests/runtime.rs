@@ -5768,6 +5768,63 @@ ZStack {{
 }
 
 #[test]
+fn a_press_uses_the_local_coordinates_of_each_flipped_view() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            batch::{Input, TimedInput},
+        },
+        page::{Page, Surface},
+    };
+    let plain = "[[true, 40, 40], [false, 140, 80]]";
+    let flipped = "[[true, 140, 40], [false, 40, 80]]";
+    for (parent, child, rtl) in [
+        (false, false, plain),
+        (true, false, flipped),
+        (false, true, flipped),
+        (true, true, plain),
+    ] {
+        let bytes = compiled(&format!(
+            r#"
+state calls = []
+ZStack {{
+    Rect().frame(width: 180, height: 120).flipsForRightToLeft({child})
+        .onPress {{ calls.append([pressed, x, y]) }}
+}}.frame(width: 400, height: 300).flipsForRightToLeft({parent})
+"#
+        ));
+        let calls = [false, true].map(|right_to_left| {
+            let surface = Surface {
+                viewport: Size {
+                    width: 400.,
+                    height: 300.,
+                },
+                right_to_left,
+                ..Surface::default()
+            };
+            let mut page =
+                Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            for event in [
+                Input::PressHandlerBegin {
+                    point: Point { x: 150., y: 130. },
+                    replacing: true,
+                },
+                Input::PressHandlerEnd {
+                    point: Some(Point { x: 250., y: 170. }),
+                },
+            ] {
+                let input = TimedInput { time: 0., event };
+                page.step_inputs(&[], &[input], surface, &mut Room, |_, _, _| unreachable!())
+                    .unwrap();
+            }
+            let session = page.snapshot().unwrap().session;
+            session.values().text(session.state()[0]).unwrap()
+        });
+        assert_eq!(calls, [plain, rtl], "parent={parent} child={child}");
+    }
+}
+
+#[test]
 fn a_wallpaper_asks_for_its_pattern_in_the_size_swift_asks_for() {
     use loom_render::{
         bindings::{PageScene, Prepared},
