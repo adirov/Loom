@@ -26,18 +26,27 @@ fn added_after_unicode_17(c: char) -> bool {
 #[derive(Clone, Copy)]
 pub struct WordPart<'a> {
     pub text: &'a str,
-    pub letter: bool,
-    pub number: bool,
+    letter: bool,
+    number: bool,
 }
 
 impl<'a> WordPart<'a> {
     fn new(text: &'a str) -> Self {
         let first = text.chars().next().filter(|&c| c.is_ascii() || !added_after_unicode_17(c));
-        Self {
+        Self::classified(
             text,
-            letter: first.is_some_and(char::is_alphabetic),
-            number: first.is_some_and(|c| c.is_numeric() || c >= '\u{3405}' && numeric_letters(c)),
-        }
+            first.is_some_and(char::is_alphabetic),
+            first.is_some_and(|c| c.is_numeric() || c >= '\u{3405}' && numeric_letters(c)),
+        )
+    }
+
+    pub fn classified(text: &'a str, letter: bool, number: bool) -> Self {
+        let emoji = text.len() > 3 && (letter || number) && loom_strings::has_emoji_style(text);
+        Self { text, letter: letter && !emoji, number: number && !emoji }
+    }
+
+    pub fn is_word_body(self) -> bool {
+        self.letter || self.number || self.text == "_"
     }
 
     fn hebrew(self) -> bool {
@@ -45,7 +54,7 @@ impl<'a> WordPart<'a> {
     }
 
     pub fn is_word(self, before: Option<Self>, after: Option<Self>) -> bool {
-        if self.letter || self.number || self.text == "_" {
+        if self.is_word_body() {
             return true;
         }
         let Some(before) = before else { return false };

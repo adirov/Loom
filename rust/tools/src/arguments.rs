@@ -106,10 +106,13 @@ impl<'a> Arguments<'a> {
         };
         let mut env = Environment { trust, ..base };
         let mut profile = None;
+        let mut profile_inputs = Vec::new();
         let mut prelude = None;
         if let Some(&dir) = self.values.get("--profile") {
-            let mut p = Profile::load_with(Path::new(dir), &mut observe)
-                .map_err(|e| format!("{dir}: {e}"))?;
+            let mut p = Profile::load_with(Path::new(dir), &mut observe, &mut |path| {
+                profile_inputs.push(path.to_owned());
+            })
+            .map_err(|e| format!("{dir}: {e}"))?;
             if let Some(source) = &p.prelude {
                 prelude = Some((p.prelude_path.clone(), source.clone()));
             }
@@ -138,6 +141,7 @@ impl<'a> Arguments<'a> {
         Ok(Configured {
             env,
             profile,
+            profile_inputs,
             prelude,
             root: self.values.get("--repo").map(PathBuf::from),
         })
@@ -147,6 +151,7 @@ impl<'a> Arguments<'a> {
 pub struct Configured {
     pub env: Environment,
     pub profile: Option<Profile>,
+    pub(crate) profile_inputs: Vec<PathBuf>,
     pub prelude: Option<(Option<PathBuf>, String)>,
     pub root: Option<PathBuf>,
 }

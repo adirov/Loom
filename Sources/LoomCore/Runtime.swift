@@ -5321,6 +5321,7 @@ public final class LoomRuntime {
         let e: Element
         if let kept = platformNodes?.removeValue(forKey: index) {
             e = kept; e.scope = locals; e.storedStyle = Style(); e.children = []
+            e.cachedLayoutChildren = nil; e.invalidateLayout()
         } else { e = Element(node: index, kind: node.kind, scope: locals) }
         e.parent = parent
         if e.kind == .scroll { registerScrollTarget(e) }

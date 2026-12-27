@@ -3,7 +3,7 @@ use loom_render::{
     Frame,
     list::TextLine,
     page_font::LineHeight,
-    page_text::{QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
+    page_text::{KeptText, QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
     text::{Value, Values},
 };
 use std::{
@@ -124,6 +124,7 @@ impl FastSignature {
 
 struct CachedEntry {
     stamp: u64,
+    command: u32,
     fast: FastSignature,
     key: Box<[u8]>,
     origin: [f64; 2],
@@ -222,6 +223,19 @@ impl PreparedTextCache {
         self.scratch_valid = false;
     }
 
+    pub(super) fn reuse_kept(&mut self, text: KeptText, frame: Frame, output: &mut TextOutput<'_>) -> Result<bool, Error> {
+        let Some(entry) = self.entries.get_mut(&text.identity.0) else {
+            return Ok(false);
+        };
+        if entry.stamp == self.frame || entry.command != text.before {
+            return Ok(false);
+        }
+        entry.stamp = self.frame;
+        entry.command = text.command;
+        entry.emit(frame, output)?;
+        Ok(true)
+    }
+
     pub(super) fn reuse_fast(
         &mut self,
         key: &TextFastKey,
@@ -236,6 +250,7 @@ impl PreparedTextCache {
         }
         entry.stamp = self.frame;
         entry.fast = next;
+        entry.command = key.command;
         entry.emit(key.frame, output)?;
         Ok(true)
     }
@@ -259,6 +274,7 @@ impl PreparedTextCache {
         }
         entry.stamp = self.frame;
         entry.fast = FastSignature::of(&key.fast);
+        entry.command = key.fast.command;
         entry.emit(key.fast.frame, output)?;
         Ok(true)
     }
@@ -286,6 +302,7 @@ impl PreparedTextCache {
             id,
             CachedEntry {
                 stamp: self.frame,
+                command: key.fast.command,
                 fast: FastSignature::of(&key.fast),
                 key: self.scratch.as_slice().into(),
                 origin: [key.fast.frame.x, key.fast.frame.y],

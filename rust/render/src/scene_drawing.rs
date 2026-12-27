@@ -13,6 +13,8 @@ pub struct SceneDrawing {
     layers: Vec<Layer>,
     pictures: Vec<Picture>,
     shadows: Vec<Shadow>,
+    glass: Vec<Glass>,
+    programs: Vec<u8>,
     gradients: Vec<GradientPicture>,
     stops: Vec<ColorStop>,
 }
@@ -101,8 +103,69 @@ impl SceneDrawing {
         let mut drawing = Self::default();
         let mut following = Vec::new();
         let mut anchors = super::scene_strokes::PathAnchors::default();
+        let mut glass_index = 0usize;
+        let mut skip_glass_until = 0usize;
         for (at, item) in scene.commands.iter().enumerate() {
-            let cmd = match anchors.place(at, item, resources.layout(), display) {
+            let step = anchors.place(at, item, resources.layout(), display);
+            if at < skip_glass_until {
+                let empty = drawing.quad(Quad::default());
+                drawing.commands.push(empty);
+                continue;
+            }
+            while scene
+                .glass
+                .get(glass_index)
+                .is_some_and(|(range, _)| (range.start as usize) < at)
+            {
+                glass_index += 1;
+            }
+            if let Some(&(range, style)) = scene
+                .glass
+                .get(glass_index)
+                .filter(|(range, _)| range.start as usize == at && range.count > 0)
+            {
+                glass_index += 1;
+                let end = at + range.count as usize;
+                let lens = style.lens && scene.allows_lenses();
+                let baked = style.baked && scene.allows_lenses();
+                if !baked && end <= scene.commands.len() && (lens || !matches!(step, Step::Path { .. })) {
+                    let mut shadow = false;
+                    let mut panel = Quad::default();
+                    for command in &scene.commands[at..end] {
+                        match command.step {
+                            Step::Shadow { .. } => shadow = true,
+                            Step::Fill { shell, color } => {
+                                panel.shape = shape(shell);
+                                panel.color = packed(color, 1.);
+                            }
+                            Step::Border { stroke, .. } => {
+                                panel.border = stroke.width as f32;
+                                panel.border_color = packed(stroke.color, 1.);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let program = if lens {
+                        if drawing.programs.is_empty() {
+                            drawing.programs.push(0);
+                        }
+                        TableRange { start: 0, count: 1 }
+                    } else {
+                        TableRange::default()
+                    };
+                    let index = drawing.glass.len() as u32;
+                    drawing.glass.push(Glass {
+                        shadow,
+                        frost: None,
+                        program,
+                        panel,
+                    });
+                    drawing.commands.push(Command::Glass(index));
+                    skip_glass_until = end;
+                    continue;
+                }
+            }
+            let cmd = match step {
                 Step::Group { effect, end } => {
                     let layer = group(effect, at, viewport)?;
                     let index = drawing.layers.len() as u32;
@@ -295,6 +358,8 @@ impl SceneDrawing {
             layers: &self.layers,
             quads: &self.quads,
             shadows: &self.shadows,
+            glass: &self.glass,
+            programs: &self.programs,
             pictures: &self.pictures,
             gradients: &self.gradients,
             stops: &self.stops,

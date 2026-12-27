@@ -19,6 +19,23 @@
 > {"at": 2.5, "kind": "set", "state": "asks", "to": false}
   - ! focus "reason" false
 
+# Rust is right: `main` stops at a line break since #4314. Swift on `rust` doesn't have that yet.
+== typing-keys-linux: a word deleted to the right stops at the line
+> {"at": 6.0, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  - ! change "note" "one "
+  - text "one "
+  - reads.note "one "
+  - reads.last "Last: one"
+  + ! change "note" "one  three"
+  + text "one  three"
+  + reads.note "one  three"
+  + reads.last "Last: one  three"
+
+# Rust is right: `main` stops at a line break since #4314. Swift on `rust` doesn't have that yet.
+== typing-keys-linux: a word deleted to the right stops at the line
+> {"at": 6.1, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  + ! change "note" "one "
+
 # A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
 == typing-limits: a composition longer than the field allows
 > {"at": 1.7, "kind": "mark", "text": "abc"}

@@ -6,6 +6,7 @@ use super::{
     tokens::{self, Action, Hit, Key},
 };
 use crate::{
+    access::TokenFrames,
     builtins::text::is_right_to_left,
     identity::InstanceId,
     layout::{
@@ -13,13 +14,15 @@ use crate::{
         tree::{Kind, bit},
     },
     model::{Frame, Value},
-    session::Session,
+    session::{Event, Input as StateInput, Session},
     values::{Error, Result},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const STEPS: u16 = 65;
 const ON_REMOVE: u16 = 167;
+const ON_CHANGE: u16 = 36;
+const BINDING: u16 = 37;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TokenKey {
@@ -47,9 +50,17 @@ pub(crate) struct TokenInput {
     removed: Vec<(InstanceId, TokenKey)>,
     held: Option<Held>,
     pub waiting: Option<(InstanceId, TokenKey)>,
+    lists: HashMap<InstanceId, List>,
+    typed: HashMap<InstanceId, String>,
+    revision: Option<u64>,
 }
 
-fn steps(session: &Session<'_>, instance: u32) -> Result<Value> {
+struct List {
+    ids: HashSet<i64>,
+    text: String,
+}
+
+pub(crate) fn steps(session: &Session<'_>, instance: u32) -> Result<Value> {
     let node = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
     let props = node.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
     Ok(property(props, STEPS).map_or(Value::Null, |p| p.value))
@@ -127,6 +138,69 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(crate) fn hear_typing(&mut self, session: &Session<'_>, events: &[Event<'_>]) {
+        for event in events {
+            if let &Event::ActivateWith { instance, property: ON_CHANGE, arguments: &[StateInput::Text(text)] } = event
+                && let Some(node) = session.instances().get(instance as usize)
+                && Kind::from_code(node.kind) == Some(Kind::TokenField)
+            {
+                self.tokens.typed.insert(node.identity, text.to_owned());
+            }
+        }
+    }
+
+    pub(crate) fn follow_added_tokens(&mut self, session: &mut Session<'_>, host: &mut impl TextHost) -> Result<bool> {
+        if !session.document().facts().has_token_fields || self.tokens.revision == Some(session.revision()) && self.tokens.typed.is_empty() {
+            return Ok(false);
+        }
+        self.tokens.revision = Some(session.revision());
+        let mut typed = std::mem::take(&mut self.tokens.typed);
+        let mut old = std::mem::take(&mut self.tokens.lists);
+        let mut grown = Vec::new();
+        for (at, node) in session.instances().iter().enumerate() {
+            if Kind::from_code(node.kind) != Some(Kind::TokenField) {
+                continue;
+            }
+            let ids = tokens::read(session.values(), steps(session, at as u32)?)?.map(|token| Ok(token?.id));
+            let list = List { ids: ids.collect::<Result<_>>()?, text: self.content(session, at as u32)?.0 };
+            if let Some(before) = old.remove(&node.identity).filter(|before| !list.ids.is_subset(&before.ids))
+                && self.element(at).is_some_and(|e| !self.is_out_of_sight(e))
+            {
+                let known = typed.remove(&node.identity).unwrap_or(before.text);
+                grown.push((at as u32, known == list.text && !list.text.is_empty()));
+            }
+            self.tokens.lists.insert(node.identity, list);
+        }
+        if grown.is_empty() {
+            return Ok(false);
+        }
+        self.measure_tokens(session, host)?;
+        let mut cleared = Vec::new();
+        for (instance, clears) in grown {
+            let node = &session.instances()[instance as usize];
+            if let (Some(places), Some(e)) = (self.tokens.places.get(&node.identity), self.element(instance as usize)) {
+                let end = self.token_scroll(e, places.height).1;
+                self.layout.tree.own_scroll(e).offset.y = end;
+            }
+            self.drop_token(instance);
+            if !clears {
+                continue;
+            }
+            let props = node.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+            let slot = property(props, BINDING).and_then(|p| p.binding);
+            cleared.extend(slot.map(|slot| Event::Set(slot, StateInput::Text(""))));
+            if property(props, ON_CHANGE).is_some_and(|p| p.action.is_some()) {
+                cleared.push(Event::ActivateWith { instance, property: ON_CHANGE, arguments: &[StateInput::Text("")] });
+            }
+        }
+        self.redraw();
+        if cleared.is_empty() {
+            return Ok(false);
+        }
+        session.step(&cleared)?;
+        Ok(true)
+    }
+
     pub(crate) fn follow_held_token(&mut self, session: &Session<'_>) -> Result<()> {
         let Some(held) = &self.tokens.held else { return Ok(()) };
         let field = session.instances().iter().position(|node| node.identity == held.field);
@@ -176,7 +250,33 @@ impl PageLayout {
         Ok(hit.map(|Hit { token, clear }| (keys[token as usize], clear)))
     }
 
-    fn reveal_token(&mut self, field: InstanceId, e: u32, index: Option<usize>) {
+    pub(crate) fn token_frames(&self, session: &Session<'_>, instance: u32) -> Option<TokenFrames> {
+        let places = self.tokens.places.get(&session.instances()[instance as usize].identity)?;
+        let e = self.element(instance as usize)?;
+        let (field, padding) = (self.layout.tree.n(e).frame, self.layout.tree.style(e).padding);
+        let top = padding.top - self.token_scroll(e, places.height).0;
+        let shown = |frame: &Frame| {
+            let span = |from: f64, length: f64, room: f64| (from.max(0.), (from + length).min(room));
+            let (left, right) = span(frame.x + padding.leading, frame.width, field.width);
+            let (up, down) = span(frame.y + top, frame.height, field.height);
+            if right <= left || down <= up {
+                return Frame::default();
+            }
+            Frame { x: left, y: up, width: right - left, height: down - up }
+        };
+        Some(TokenFrames {
+            tokens: places.chips.iter().map(shown).collect(),
+            input: shown(&places.input),
+        })
+    }
+
+    pub(crate) fn has_tokens(&self, session: &Session<'_>, instance: u32) -> bool {
+        Kind::from_code(session.instances()[instance as usize].kind) == Some(Kind::TokenField)
+    }
+
+    pub(crate) fn reveal_token(&mut self, session: &Session<'_>, instance: u32, index: Option<usize>) {
+        let Some(e) = self.element(instance as usize) else { return };
+        let field = session.instances()[instance as usize].identity;
         let Some(places) = self.tokens.places.get(&field) else { return };
         let frame = index.and_then(|index| places.chips.get(index)).unwrap_or(&places.input);
         let (offset, overflow) = self.token_scroll(e, places.height);
@@ -189,7 +289,7 @@ impl PageLayout {
         tree.own_scroll(e).offset.y = top.min(lowest).clamp(0., overflow);
     }
 
-    fn choose_token(&mut self, session: &Session<'_>, instance: u32, token: Option<TokenKey>, changes: &mut Vec<Change>) -> Result<()> {
+    pub(crate) fn choose_token(&mut self, session: &Session<'_>, instance: u32, token: Option<TokenKey>, changes: &mut Vec<Change>) -> Result<()> {
         let field = session.instances()[instance as usize].identity;
         let index = match token {
             Some(token) => token_keys(session, instance)?.iter().position(|key| *key == token),
@@ -198,9 +298,7 @@ impl PageLayout {
         if !self.place_token(instance, token) {
             self.tokens.waiting = token.map(|token| (field, token));
         }
-        if let Some(e) = self.element(instance as usize) {
-            self.reveal_token(field, e, index);
-        }
+        self.reveal_token(session, instance, index);
         self.redraw();
         changes.push(Change::ChooseToken { instance, token });
         Ok(())

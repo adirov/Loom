@@ -232,7 +232,6 @@ pub struct Sample {
 
 #[derive(Default)]
 pub(super) struct Motion {
-    pub drawn: bool,
     pub instance: u32,
     pub sample: Sample,
     previous: WaveSpec,
@@ -252,7 +251,6 @@ impl Motion {
         still: bool,
         frame: Frame,
     ) -> bool {
-        self.drawn = true;
         self.instance = instance;
         let mut spec = wave.spec;
         spec.seed = spec.seed.or(seed);

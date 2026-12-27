@@ -97,43 +97,22 @@ public enum LoomMenuNavigation {
 
     package struct ReturnKey {
         let prefix: String
-
         package init(control: Bool, option: Bool, shift: Bool, command: Bool) {
-            var prefix = ""
-            if control { prefix += "⌃" }
-            if option { prefix += "⌥" }
-            if shift { prefix += "⇧" }
-            if command { prefix += "⌘" }
-            self.prefix = prefix
+            prefix = (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
         }
-
         package init(_ flags: LoomModifierFlags) {
             self.init(control: flags.contains(.control), option: flags.contains(.option), shift: flags.contains(.shift), command: flags.contains(.command))
         }
-
-        package func label(for key: String) -> String? {
-            switch key {
-            case "\r": return prefix + "↩"
-            case "\u{3}": return prefix + "⌤"
-            default: return nil
-            }
-        }
-
+        package func label(for key: String) -> String? { key == "\r" ? prefix + "↩" : key == "\u{3}" ? prefix + "⌤" : nil }
         package func match(in entries: [LoomMenuEntry]) -> Int? {
             let enter = prefix + "⌤", returnKey = prefix + "↩"
             if loomRustControls { return matching(entries, kind: 3) { $0.key == returnKey || $0.key == enter } }
-            return entries.firstIndex { entry in
-                entry.selectable && entry.enabled && !entry.hasSubmenu && (entry.key == returnKey || entry.key == enter)
-            }
+            return entries.firstIndex { $0.selectable && $0.enabled && !$0.hasSubmenu && ($0.key == returnKey || $0.key == enter) }
         }
-
         package func selection(in entries: [LoomMenuEntry], selected: Int?, isRepeat: Bool) -> Int? {
-            if loomRustControls {
-                return matching(entries, kind: 4, selected: selected, repeated: isRepeat, plain: prefix.isEmpty) { $0.key == prefix + "↩" || $0.key == prefix + "⌤" }
-            }
+            if loomRustControls { return matching(entries, kind: 4, selected: selected, repeated: isRepeat, plain: prefix.isEmpty) { $0.key == prefix + "↩" || $0.key == prefix + "⌤" } }
             if let row = match(in: entries) { return isRepeat ? nil : row }
-            guard prefix.isEmpty, let selected, entries.indices.contains(selected),
-                  entries[selected].selectable, entries[selected].enabled else { return nil }
+            guard prefix.isEmpty, let selected, entries.indices.contains(selected), entries[selected].selectable, entries[selected].enabled else { return nil }
             return selected
         }
     }
@@ -150,6 +129,10 @@ public enum LoomMenuNavigation {
         return [nil, "⌘S", "⌘C", "⌘E", "⌘R", fallback][Int(n)]
     }
     package static func typed(_ characters: String) -> String {
-        characters.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        if loomRustControls {
+            let bytes = Array(characters.utf8), span = loom_menu_typed(bytes, bytes.count)
+            return span.end > span.start ? String(decoding: bytes[span.start..<span.end], as: UTF8.self) : ""
+        }
+        return characters.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
     }
 }

@@ -137,7 +137,6 @@ pub(super) struct Motion {
     drifted: f64,
     time: f64,
     arts: Vec<(usize, u32)>,
-    pub drawn: bool,
 }
 
 impl Default for Motion {
@@ -156,7 +155,6 @@ impl Default for Motion {
             drifted: 0.,
             time: 0.,
             arts: Vec::new(),
-            drawn: false,
         }
     }
 }
@@ -182,7 +180,6 @@ impl Motion {
         now: Option<f64>,
         active: bool,
     ) -> (Vec<Sector>, bool) {
-        self.drawn = true;
         let still = now.is_none();
         let time = now.unwrap_or_default();
         self.time = time;
@@ -353,7 +350,7 @@ impl Command {
         let paint = page.paints.get(self.element as usize)?;
         let layout = pie.layout(frame);
         let origin = layout.chart_frame();
-        let motion = scene.pies.get(&page.identity(self.element))?;
+        let motion = scene.pies.get(page.identity(self.element))?;
         let hover_frame = motion.hover.frame(motion.time);
         let (sectors, total) = layout.sectors(&pie.items, motion.count.counts(), |i| {
             motion.hover.shrink(i, hover_frame)

@@ -1013,8 +1013,7 @@ final class GPUIMirrorTests: GPUIMirrorTestCase {
         final class RetinaWindow: NSWindow {
             override var backingScaleFactor: CGFloat { 2 }
         }
-        let window = RetinaWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = RetinaWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 100))
         let host = try XCTUnwrap(window.contentView)
         host.wantsLayer = true
         let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)

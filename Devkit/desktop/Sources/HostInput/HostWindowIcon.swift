@@ -5,8 +5,14 @@ import PlatformServices
 package enum HostWindowIcon {
     private static let side: CGFloat = 256
 
+    package static var fallback: PlatformApplicationIcon?
+
+    package static func chosen(_ icon: PlatformApplicationIcon?) -> (width: Int, height: Int, rgba: [UInt8])? {
+        (icon ?? fallback).flatMap(picture)
+    }
+
     package static func show(_ icon: PlatformApplicationIcon?) {
-        let (width, height, rgba) = icon.flatMap(picture) ?? (0, 0, [])
+        let (width, height, rgba) = chosen(icon) ?? (0, 0, [])
         #if os(Linux) || os(Windows)
         loom_window_icon(UInt32(width), UInt32(height), rgba, rgba.count)
         #endif

@@ -54,7 +54,7 @@ impl PageLayout {
         self.open_rows(if moved { f64::INFINITY } else { STEP });
     }
 
-    pub(super) fn open_rows(&mut self, step: f64) {
+    pub(crate) fn open_rows(&mut self, step: f64) {
         self.openings.iter_mut().for_each(|opening| opening.ahead += step);
         self.rested = None;
     }

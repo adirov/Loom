@@ -99,6 +99,21 @@ fn violation(c: &Value, doc: &Document, slots: &[StateSlot], emits: &Events) -> 
 }
 
 fn probe(c: &Value, sample: &str) -> Result<(String, Vec<StateSlot>)> {
+    let name = c
+        .string("name")
+        .ok_or("contract is missing a component name")?;
+    let (mut source, slots) = probe_state(sample)?;
+    source.push_str(&format!("VStack(spacing: 0) {{\n{name}({sample})\nSpacer()\n}}"));
+    Ok((source, slots))
+}
+
+pub(super) fn probe_component(name: &str, sample: &str) -> Result<(String, Vec<StateSlot>)> {
+    let (mut source, slots) = probe_state(sample)?;
+    source.push_str(&format!("{name}({sample})"));
+    Ok((source, slots))
+}
+
+fn probe_state(sample: &str) -> Result<(String, Vec<StateSlot>)> {
     let mut state = Vec::new();
     let mut source = String::new();
     if sample.contains('$') {
@@ -119,10 +134,6 @@ fn probe(c: &Value, sample: &str) -> Result<(String, Vec<StateSlot>)> {
             }
         }
     }
-    source.push_str(&format!(
-        "VStack(spacing: 0) {{\n{}({sample})\nSpacer()\n}}",
-        c.string("name").unwrap()
-    ));
     Ok((source, state))
 }
 

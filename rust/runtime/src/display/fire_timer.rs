@@ -50,7 +50,6 @@ pub(super) struct Motion {
     overlay: Option<FireTimerSparksSimulation>,
     startup_spark_time: Option<f64>,
     random: ParticleRandom,
-    pub drawn: bool,
 }
 
 impl Timer {
@@ -202,7 +201,6 @@ impl Timer {
 
 impl Motion {
     pub fn sample(&mut self, timer: &Timer, wall: f64) -> FireTimer {
-        self.drawn = true;
         self.state
             .set(timer.deadline, timer.timeout, timer.paused, false, wall);
         self.state

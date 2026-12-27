@@ -30,7 +30,19 @@ impl Characters for Dictionary {
                 "👍🏽",
                 "👨‍👩‍👧",
                 "🇫🇷",
+                "❤️‍🔥",
                 "❤️",
+                "1️⃣",
+                "2️⃣",
+                "1\u{fe0f}",
+                "#️⃣",
+                "*️⃣",
+                "1\u{20e3}",
+                "ℹ️",
+                "🅰️",
+                "©️",
+                "™️",
+                "🏴󠁧󠁢󠁥󠁮󠁧󠁿",
             ]
             .iter()
             .find(|g| rest.starts_with(**g))
@@ -438,6 +450,51 @@ fn a_run_of_emoji_is_a_word_of_its_own() {
         let found = map(text).move_word(units(start), forward);
         assert_eq!(found, units(end), "{text} from {start}");
     }
+}
+
+#[test]
+fn a_letter_drawn_as_emoji_is_not_part_of_the_word() {
+    for emoji in [
+        "1️⃣",
+        "#️⃣",
+        "*️⃣",
+        "1\u{20e3}",
+        "ℹ️",
+        "🅰️",
+        "©️",
+        "™️",
+        "❤️‍🔥",
+        "🏴󠁧󠁢󠁥󠁮󠁧󠁿",
+        "1️⃣2️⃣#️⃣",
+        "👍🏽1️⃣",
+    ] {
+        for word in ["Shore", "12", "адыгэ", "ӏуащхьэ", "明天", "שלום"] {
+            let text = [word, emoji, word].concat();
+            let parts = [word, emoji, word];
+            assert_eq!(forward(&text), parts);
+            assert_eq!(backward(&text), parts);
+            assert_eq!(clicked(&text), parts);
+            assert_eq!(steps(&text, true, true, false), parts);
+        }
+        for (text, before) in [
+            (format!("Shore {emoji}"), "Shore "),
+            (format!("Shore.{emoji}"), "Shore."),
+            (emoji.to_owned(), ""),
+        ] {
+            let m = map(&text);
+            let end = text.encode_utf16().count();
+            assert_eq!(m.move_word(end, false), before.len(), "{text}");
+            assert_eq!(m.move_word(before.len(), true), end, "{text}");
+            assert_eq!(m.double_click(end - 1), None, "{text}");
+        }
+        assert_eq!(forward(&format!("{emoji} Shore")), [emoji, " Shore"]);
+    }
+    for word in ["a1", "12", "3.14", "a_1", "1\u{fe0f}2", "aℹb"] {
+        assert_eq!(forward(word), [word]);
+        assert_eq!(backward(word), [word]);
+    }
+    assert_eq!(forward("a#b*c"), ["a", "#b", "*c"]);
+    assert_eq!(clicked("1️⃣,2️⃣"), ["1️⃣,2️⃣"]);
 }
 
 #[test]

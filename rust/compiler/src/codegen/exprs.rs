@@ -198,7 +198,7 @@ impl Codegen<'_> {
         for i in code.iter() {
             match i {
                 Instr::Slot(_) | Instr::Local(_) | Instr::Host(..) | Instr::Lifted(..) => return Ok(None),
-                Instr::Call(b, _) if b.needs_environment() => return Ok(None),
+                Instr::Call(b, count) if b.waits_for_page(*count) => return Ok(None),
                 Instr::Apply(f, _) => {
                     if !self.is_foldable(*f) {
                         return Ok(None);

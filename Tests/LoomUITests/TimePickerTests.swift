@@ -51,11 +51,9 @@ final class TimePickerTests: XCTestCase {
         TimePicker(time: time).frame(width: 120, height: 30).id("t")
         """)
         let frame = NSRect(x: 0, y: 0, width: 120, height: 30)
-        let window = Window(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
         let view = LoomView(document: doc, theme: .light, frame: frame, trust: .app, rendersInitially: false)
-        window.contentView = view
+        let window = Window(view)
+        defer { window.close() }
         view.adoptBacking(of: window)
         view.updateNow()
         let p = try picker(view)

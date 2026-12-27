@@ -1,0 +1,5 @@
+state wide = true
+ViewThatFits {
+    ScrollView { List(spacing: 0) { for r in [1, 2, 3] key r { Rect().frame(height: 40).fillWidth() } } }.frame(width: 100).id("wideScroll")
+    ScrollView { List(spacing: 0) { for r in [1, 2, 3] key r { Rect().frame(height: 40).fillWidth() } } }.frame(width: 80).id("narrowScroll")
+}.fillWidth().fillHeight()

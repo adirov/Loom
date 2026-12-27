@@ -534,6 +534,7 @@ impl PageLayout {
             | (!self.native_loops && self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree))
             | self.image_fades.tick(stage)
             | self.step_scales.tick(&self.layout.tree, stage)
+            | self.tick_charts(&stage)
             | self.tick_answers(&stage)
             | self.tick_signs(&stage, viewport.width);
         let flat = if skip_flat {
@@ -563,7 +564,7 @@ impl PageLayout {
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                     || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
-                    || (node.kind == Kind::Text && (self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
+                    || (node.kind == Kind::Text && (paint.clips || self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.
                         || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))

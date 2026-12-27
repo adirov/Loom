@@ -1,0 +1,9 @@
+state query = ""
+VStack {
+    SearchField("Search", text: $query).frame(height: 32).id("query")
+    ScrollView {
+        List {
+            for i in range(200) key i { Rect().frame(height: 40).id("row\(i)") }.rowHeight(40)
+        }
+    }.grow()
+}

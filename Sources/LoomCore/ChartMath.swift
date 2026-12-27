@@ -4,52 +4,15 @@ import Foundation
 
 public enum ChartMath {
     public static func visibleIndexWindow(x: [Double], range: ClosedRange<Double>, bleed: Int = 1, leadingInterval: Double = 0) -> Range<Int> {
-        let n = x.count
-        guard n > 0 else { return 0..<0 }
-        if n == 1 { return 0..<1 }
-        let xMin = x[0] - leadingInterval
-        let xMax = x[n - 1]
-        let span = xMax - xMin
-        if span <= 0 || !span.isFinite { return 0..<n }
-        let loX = xMin + range.lowerBound * span
-        let hiX = xMin + range.upperBound * span
-        let start = lowerBound(x, target: loX)
-        let end = upperBound(x, target: hiX)
-        let clampedLo = Swift.max(0, Swift.min(n - 1, start - bleed))
-        let clampedHi = Swift.max(clampedLo + 1, Swift.min(n, end + bleed))
-        return clampedLo..<clampedHi
+        let window = loom_charts_window(x, x.count, range.lowerBound, range.upperBound, leadingInterval, max(0, bleed))
+        return window.first..<window.end
     }
 
     public static func verticalScaleWindow(
         x: [Double], range: ClosedRange<Double>, leadingInterval: Double = 0
     ) -> Range<Int> {
-        guard let first = x.first, let last = x.last else { return 0..<0 }
-        let start = first - leadingInterval
-        let span = last - start
-        let lower = start + range.lowerBound * span
-        let upper = start + range.upperBound * span
-        let lowerIndex: Int
-        let upperIndex: Int
-        if leadingInterval > 0 {
-            lowerIndex = lowerBound(x, target: lower)
-            upperIndex = upperBound(x, target: upper)
-        } else {
-            let firstAtOrAfter = lowerBound(x, target: lower)
-            let firstAfter = upperBound(x, target: upper)
-            lowerIndex = firstAtOrAfter < x.count && x[firstAtOrAfter] == lower ? firstAtOrAfter : max(0, firstAtOrAfter - 1)
-            upperIndex = firstAfter > 0 && x[firstAfter - 1] == upper ? firstAfter - 1 : firstAfter
-        }
-        let firstIndex = min(x.count - 1, lowerIndex)
-        let lastIndex = max(firstIndex, min(x.count - 1, upperIndex))
-        return firstIndex..<(lastIndex + 1)
-    }
-
-    public static func lowerBound(_ sorted: [Double], target: Double) -> Int {
-        sorted.prefixEnd { $0 < target }
-    }
-
-    public static func upperBound(_ sorted: [Double], target: Double) -> Int {
-        sorted.prefixEnd { $0 <= target }
+        let window = loom_charts_scale_window(x, x.count, range.lowerBound, range.upperBound, leadingInterval)
+        return window.first..<window.end
     }
 
     public static func visibleYRange(
@@ -167,36 +130,9 @@ public enum ChartMath {
         plotHeight: CGFloat,
         percent: Bool = false
     ) -> ChartVerticalScale {
-        if percent {
-            return ChartVerticalScale(start: 0, step: 25, count: 5, intervals: 4, fractionDigits: 0)
-        }
-
-        let spacing = (range.upperBound - range.lowerBound) / (Double(plotHeight) / 85)
-        guard spacing.isFinite, spacing > 0 else { return ChartVerticalScale() }
-
-        var offset = spacing
-        var multiplier = 1.0
-        var divisor = 1.0
-        var fractionDigits = 2
-        while offset > 10 {
-            offset /= 10
-            multiplier *= 10
-        }
-        while offset < 1 {
-            offset *= 10
-            divisor *= 10
-            fractionDigits += 1
-        }
-
-        let anchor = [8.0, 5.0, 2.5, 2.0, 1.0].first { offset > $0 } ?? 1
-        let step = anchor * multiplier / divisor
-        let start = floor(range.lowerBound / step) * step
-        let intervals = ceil((range.upperBound - start) / step)
-        guard start.isFinite, step.isFinite, step > 0, intervals > 0, intervals <= 512 else {
-            return ChartVerticalScale()
-        }
-        let count = Int(intervals)
-        return ChartVerticalScale(start: start, step: step, count: count, intervals: count, fractionDigits: fractionDigits)
+        let scale = loom_charts_scale(range.lowerBound, range.upperBound, plotHeight, percent)
+        return ChartVerticalScale(start: scale.start, step: scale.step, count: scale.count, intervals: scale.intervals,
+                                  fractionDigits: scale.fraction_digits)
     }
 
     public static func alignedVerticalScales(
@@ -385,51 +321,15 @@ public enum ChartMath {
         x: [Double], plotWidth: CGFloat, sideInset: CGFloat, format: ChartXFormat, stepInterval: Double,
         range: ClosedRange<Double>, type: ChartType, into indices: inout [Int]
     ) {
-        indices.removeAll(keepingCapacity: true)
-        guard let first = x.first, let last = x.last, plotWidth > 0, stepInterval > 0 else { return }
-        let daily = format == .day || format == .timeOfDay
-
-        let start = first - type.leadingInterval(step: stepInterval)
-        let span = last - start
-        let lower = start + range.lowerBound * span
-        let upper = start + range.upperBound * span
-        let visibleSpan = upper - lower
-        let maxLabels = Double(plotWidth) / (daily ? 50 : 40)
-        let visibleSamples = samplePosition(of: upper, in: x, stepInterval: stepInterval)
-            - samplePosition(of: lower, in: x, stepInterval: stepInterval)
-        let targetStride = visibleSamples / maxLabels
-        var stride = 1
-        while Double(stride) < targetStride && stride < x.count {
-            stride *= 2
-        }
-
-        let bleed = Double(sideInset / plotWidth) * visibleSpan
-        let firstVisibleIndex = upperBound(x, target: lower - bleed)
-        let anchor = x.count - 1
-        guard firstVisibleIndex <= anchor else { return }
-        var index = anchor - (anchor - firstVisibleIndex) / stride * stride
-        let minimumDistance = visibleSpan / maxLabels
-        let rightEdge = upper + bleed
-        while index <= anchor {
-            let value = x[index]
-            let next = index + stride
-            if let previous = indices.last, value - x[previous] < minimumDistance {
-                if value <= rightEdge, next > anchor || x[next] > rightEdge {
-                    indices[indices.count - 1] = index
-                }
-            } else {
-                indices.append(index)
-            }
-            if value > rightEdge { break }
-            index = next
-        }
-    }
-
-    private static func samplePosition(of value: Double, in x: [Double], stepInterval: Double) -> Double {
-        let next = lowerBound(x, target: value)
-        guard next > 0 else { return (value - x[0]) / stepInterval }
-        guard next < x.count else { return Double(x.count - 1) }
-        return Double(next) - (x[next] - value) / (x[next] - x[next - 1])
+        let axis = LoomChartAxis(width: plotWidth, inset: sideInset, step: stepInterval, lower: range.lowerBound, upper: range.upperBound,
+                                 kind: type.number, daily: format == .day || format == .timeOfDay)
+        var count = 32
+        repeat {
+            indices.removeAll(keepingCapacity: true)
+            indices.append(contentsOf: repeatElement(0, count: count))
+            count = loom_charts_ticks(x, x.count, axis, &indices, indices.count)
+        } while count > indices.count
+        indices.removeLast(indices.count - count)
     }
 
     public static func formatXLabel(_ xValue: Double, format: ChartXFormat) -> String {
@@ -491,38 +391,8 @@ public enum ChartMath {
         stepMidpointOffset: Bool,
         leadingInterval: Double = 0
     ) -> ChartHitResult? {
-        let n = x.count
-        guard n > 0 else { return nil }
-        if n == 1 { return ChartHitResult(index: 0, x: x[0], normalizedX: 0.5) }
-        let clamped = Swift.max(0, Swift.min(1, normalizedX))
-        let xMin = x[0] - leadingInterval
-        let xMax = x[n - 1]
-        let span = xMax - xMin
-        guard span > 0 else { return ChartHitResult(index: 0, x: x[0], normalizedX: 0) }
-        let visLo = xMin + range.lowerBound * span
-        let visHi = xMin + range.upperBound * span
-        let visSpan = Swift.max(1e-9, visHi - visLo)
-        var targetX = visLo + clamped * visSpan
-        if stepMidpointOffset && leadingInterval > 0 {
-            let index = min(n - 1, lowerBound(x, target: targetX))
-            let left = index == 0 ? xMin : x[index - 1]
-            let midpoint = left + (x[index] - left) * 0.5
-            let normalized = max(0, min(1, (midpoint - visLo) / visSpan))
-            return ChartHitResult(index: index, x: x[index], normalizedX: normalized)
-        }
-        if stepMidpointOffset { targetX += stepInterval * 0.5 }
-        let pos = lowerBound(x, target: targetX)
-        let idx: Int
-        if pos <= 0 {
-            idx = 0
-        } else if pos >= n {
-            idx = n - 1
-        } else {
-            idx = abs(x[pos] - targetX) < abs(x[pos - 1] - targetX) ? pos : pos - 1
-        }
-        let anchorX = stepMidpointOffset ? (x[idx] - stepInterval * 0.5) : x[idx]
-        let norm = Swift.max(0, Swift.min(1, (anchorX - visLo) / visSpan))
-        return ChartHitResult(index: idx, x: x[idx], normalizedX: norm)
+        let hit = loom_charts_hit(x, x.count, range.lowerBound, range.upperBound, normalizedX, stepInterval, stepMidpointOffset, leadingInterval)
+        return hit.x < 0 ? nil : ChartHitResult(index: Int(hit.x), x: x[Int(hit.x)], normalizedX: hit.y)
     }
 
     public static func pieZoomWindow(around index: Int, count: Int) -> Range<Int> {

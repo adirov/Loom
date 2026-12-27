@@ -1,0 +1,5 @@
+state count = 2000
+
+ScrollView { VStack(spacing: 0) {
+    for i in range(count) key i { HStack { Image("lock.fill").color(.text).frame(width: 10 + i % 7, height: 16); Image("photo \(i)").frame(width: 16, height: 16) }.frame(height: 40) }
+} }

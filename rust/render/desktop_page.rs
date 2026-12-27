@@ -65,6 +65,7 @@ pub struct NativePage {
     players: resources::MediaPlayers,
     slots: Vec<(u32, super::Picture)>,
     exits: loom_render::hosted_exit::Exits,
+    prepared: Option<(u64, u64, desktop_text_cache::Environment)>,
 }
 
 fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
@@ -75,6 +76,7 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
         .unwrap_or((13., 400.));
     let family = match font.design {
         Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
+        Some("rounded") => ".SystemUIFont",
         Some("serif") if cfg!(target_os = "macos") => ".AppleSystemUIFontSerif",
         Some("serif") if cfg!(target_os = "windows") => "Georgia",
         Some("serif") => "DejaVu Serif",
@@ -342,6 +344,11 @@ impl NativePage {
         self.scenes.generation().wrapping_add(self.tokens.generation).wrapping_add(self.pictures.arrivals()).wrapping_add(self.tooltip.generation())
     }
 
+    #[cfg(test)]
+    pub(super) fn forget_rows(&mut self) {
+        self.prepared = None;
+    }
+
     fn asks_again(&mut self) -> bool {
         let arrived = self.pictures.has_arrived();
         if arrived {
@@ -370,6 +377,7 @@ impl NativePage {
         };
         let changed = self.resources.text.revision() != Some(snapshot.into());
         if changed {
+            let prepared_before = self.prepared.take();
             let session_key = (snapshot.session_id, snapshot.session.revision());
             if self.unprotected == Some(session_key) {
                 if !snapshot.display.is_complete() {
@@ -394,10 +402,6 @@ impl NativePage {
             }
             let visible = protection::snapshot(snapshot, self.public.as_ref());
             let snapshot = &visible;
-            self.pictures
-                .prepare(&mut self.resources.images, snapshot)
-                .map_err(|e| ("picture placement".into(), e))?;
-            self.blocks.clear();
             let env = desktop_text_cache::Environment {
                 session: snapshot.session_id,
                 resources: snapshot.resources,
@@ -405,6 +409,15 @@ impl NativePage {
                 theme: snapshot.layout.theme.generation(),
                 dark: snapshot.layout.theme.dark,
             };
+            let scene = snapshot.display.drawing().filter(|_| self.public.is_none());
+            let kept = match (scene, prepared_before) {
+                (Some(scene), Some((turn, revision, before))) if revision == snapshot.session.revision() && before == env => scene.kept_since(turn),
+                _ => &[],
+            };
+            self.pictures
+                .prepare_scrolled(&mut self.resources.images, snapshot, kept)
+                .map_err(|e| ("picture placement".into(), e))?;
+            self.blocks.clear();
             self.text_cache.begin(env);
             self.labels.begin(env);
             self.letters.begin();
@@ -425,7 +438,13 @@ impl NativePage {
                 .text
                 .prepare_layers_cached(
                     snapshot,
+                    kept,
                     &mut caches,
+                    |(text_cache, _), layer, text, output| {
+                        Ok(snapshot.layout.text_path(layer.element).is_none()
+                            && snapshot.layout.text_roll(layer.element).is_none()
+                            && text_cache.reuse_kept(text, layer.frame, output)?)
+                    },
                     |(text_cache, labels), layer, fast_key, output| {
                         if snapshot.layout.text_path(layer.element).is_some() || snapshot.layout.text_roll(layer.element).is_some() {
                             return Ok(false);
@@ -529,7 +548,7 @@ impl NativePage {
                                 snapshot.layout.text_morph_lasts(layer.element, seconds);
                             }
                         }
-                        Ok((block, _)) if field_lines.is_none() && !ranged && desktop_counter::Counters::tracked(&request)? => {
+                        Ok((block, _)) if field_lines.is_none() && !ranged && desktop_counter::Counters::tracked(layer, &request)? => {
                             self.counters.prepare(
                                 &mut self.paragraphs,
                                 &request,
@@ -572,6 +591,7 @@ impl NativePage {
             self.counters.finish();
             self.rolls.finish();
             prepared.map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
+            self.prepared = scene.map(|scene| (scene.turn(), snapshot.session.revision(), env));
         }
         self.tokens
             .advance(&mut self.resources.token_fields, changed);
@@ -605,6 +625,85 @@ pub(crate) struct DesktopPage {
     pub(super) presenter: Presenter,
     pending: Option<Scene>,
     last: Option<(Surface, Revision)>,
+}
+
+#[derive(Default)]
+pub(crate) struct DesktopPages {
+    asked: DesktopPage,
+    pages: Vec<(u64, bool, DesktopPage)>,
+    last: Option<usize>,
+}
+
+impl DesktopPages {
+    pub(crate) fn frame(&mut self) {
+        self.asked.begin();
+        self.pages.retain_mut(|page| {
+            page.2.pending = None;
+            std::mem::take(&mut page.1)
+        });
+        self.last = None;
+    }
+
+    pub(crate) fn begin(&mut self) {
+        self.asked.begin();
+    }
+
+    pub(crate) fn child(&mut self, name: &str, handle: u64) -> bool {
+        self.asked.child(name, handle)
+    }
+
+    fn page(&mut self, handle: u64) -> Result<&mut DesktopPage, Error> {
+        self.last = None;
+        let index = match self.pages.iter().position(|p| p.0 == handle) {
+            Some(index) => index,
+            None if self.pages.len() < 64 => {
+                self.pages.push((handle, false, DesktopPage::default()));
+                self.pages.len() - 1
+            }
+            None => return Err(Error::Limit),
+        };
+        self.last = Some(index);
+        let (_, used, page) = &mut self.pages[index];
+        *used = true;
+        page.begin();
+        let asked = &self.asked;
+        let named = asked.children[..asked.used].iter().map(|c| (c.0.as_str(), c.1));
+        let empty = asked.empty[..asked.empty_used].iter().map(|slot| (slot.as_str(), 0));
+        for (name, child) in named.chain(empty) {
+            if !page.child(name, child) {
+                return Err(Error::Resource);
+            }
+        }
+        Ok(page)
+    }
+
+    pub(crate) fn draw(&mut self, handle: u64, surface: Surface) -> Result<(), Error> {
+        self.page(handle)?.draw(handle, surface)
+    }
+
+    pub(crate) fn place(&mut self, handle: u64, surface: Surface, x: f32, y: f32, background: u32) -> Result<bool, Error> {
+        self.page(handle)?.place(handle, surface, x, y, background)
+    }
+
+    pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
+        self.last().map_or(f64::INFINITY, |page| page.wait(handle, time))
+    }
+
+    fn last(&self) -> Option<&DesktopPage> {
+        self.last.map(|index| &self.pages[index].2)
+    }
+
+    pub(crate) fn plays(&self) -> bool {
+        self.last().is_some_and(DesktopPage::plays)
+    }
+
+    pub(crate) fn is_guarded(&self) -> bool {
+        self.last().is_some_and(DesktopPage::is_guarded)
+    }
+
+    pub(crate) fn take(&mut self) -> Option<Scene> {
+        self.pages.iter_mut().find_map(|p| p.2.take())
+    }
 }
 
 impl DesktopPage {
@@ -947,14 +1046,18 @@ mod tests {
     use crate::desktop::media::{named_pictures::{HostPicture, loom_host_page_image_source}, tests::exclusive};
     use loom_render::{
         list::Trust,
-        runtime::{Page, PageSurface, Size},
+        runtime::{Page, PageSurface, Scroll, Size},
     };
     use safer_ffi::prelude::char_p;
     use std::cell::Cell;
 
-    thread_local! { static READY: Cell<HostPicture> = Cell::default(); }
+    thread_local! {
+        static READY: Cell<HostPicture> = Cell::default();
+        static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
 
     extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+        ASKED.set(ASKED.get() + 1);
         READY.get()
     }
 
@@ -985,5 +1088,93 @@ mod tests {
         READY.take();
         assert_eq!(before, [(false, 0), (false, 0)]);
         assert_eq!(after, [(true, 1), (false, 1)]);
+    }
+
+    struct Rows<'a> {
+        page: Page<'a>,
+        host: DesktopMeasurer,
+        native: NativePage,
+        presenter: Presenter,
+    }
+
+    struct Frame {
+        asks_again: bool,
+        asked: usize,
+        kept: usize,
+        pictures: std::collections::HashSet<gpui::ImageId>,
+    }
+
+    fn window() -> PageSurface {
+        PageSurface { viewport: Size { width: 100., height: 200. }, ..Default::default() }
+    }
+
+    impl<'a> Rows<'a> {
+        fn open(bytes: &'a [u8]) -> Self {
+            let mut host = DesktopMeasurer::new(1.);
+            let mut page = Page::open_bytes(bytes, Trust::App, &[], &[], window(), &mut host).unwrap();
+            page.set_scene_only(true);
+            Self { page, host, native: NativePage::default(), presenter: Presenter::default() }
+        }
+
+        fn scroll(&mut self, distance: f64) -> Frame {
+            let instance = {
+                let s = self.page.snapshot().unwrap();
+                let scrolls = |&i: &usize| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll);
+                (0..s.session.instances().len()).find(scrolls).unwrap() as u32
+            };
+            let snapshot = self.page.step(&[], &[Scroll { instance, distance }], window(), &mut self.host).unwrap();
+            ASKED.set(0);
+            let asks_again = self.native.asks_again();
+            let asked = ASKED.get();
+            self.native.prepare(&snapshot, |_| false).unwrap();
+            let scene = self.native.resources.scene(&snapshot, Prepared::default()).with_scene_generation(self.native.generation());
+            let screen = Surface { width: 100., height: 200., scale: 1., effects: false };
+            self.presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+            let items = self.presenter.scene.as_ref().unwrap().items();
+            let pictures = items.iter().filter_map(|item| match &item.shape {
+                Shape::Image(draw) => Some(draw.data.id),
+                _ => None,
+            }).collect();
+            Frame { asks_again, asked, kept: snapshot.display.drawing().map_or(0, |scene| scene.kept_commands()), pictures }
+        }
+    }
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        let hex = hex.trim();
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_picture_that_comes_later_replaces_the_symbol_of_a_kept_row() {
+        let _guard = exclusive();
+        let bytes = bytes(include_str!("../runtime/tests/fixtures/kept-symbols.txt"));
+        let mut rows = Rows::open(&bytes);
+        loom_host_page_image_source(Some(answer));
+        let symbols = [0., 2., 2., 2.].map(|distance| rows.scroll(distance));
+        let decoded = resources::DecodedPicture::rgba(2, 2, &[128; 16]).unwrap();
+        READY.set(HostPicture { id: decoded.handle().unwrap(), width: 16., height: 16., ..Default::default() });
+        let pictures = [2., 2.].map(|distance| rows.scroll(distance));
+        loom_host_page_image_source(None);
+        READY.take();
+        assert!(symbols[2..].iter().all(|frame| frame.kept > 0));
+        assert_eq!(symbols.each_ref().map(|frame| (frame.asks_again, frame.asked, frame.pictures.len())), [(false, 0, 2), (false, 2, 2), (false, 2, 2), (false, 2, 2)]);
+        assert_eq!(pictures.each_ref().map(|frame| (frame.asks_again, frame.pictures.len())), [(true, 1), (false, 1)]);
+        assert!(pictures[0].pictures == pictures[1].pictures && pictures[0].pictures.is_disjoint(&symbols[3].pictures));
+    }
+
+    #[test]
+    fn the_host_is_asked_only_for_the_pictures_of_the_last_frame() {
+        let _guard = exclusive();
+        let bytes = bytes(include_str!("../runtime/tests/fixtures/kept-names.txt"));
+        let mut rows = Rows::open(&bytes);
+        loom_host_page_image_source(Some(answer));
+        rows.scroll(0.);
+        let frames: Vec<_> = (0..800).map(|_| rows.scroll(100.)).collect();
+        loom_host_page_image_source(None);
+        assert!(frames.iter().filter(|frame| frame.kept > 0).count() > 700);
+        let asked = |frames: &[Frame]| frames.iter().map(|frame| frame.asked).max();
+        let [first, last] = [&frames[..20], &frames[770..790]].map(asked);
+        assert_eq!(first, last);
+        assert!((1..=14).contains(&last.unwrap()), "{last:?} questions for a frame");
     }
 }

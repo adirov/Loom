@@ -6,10 +6,12 @@ use std::ops::Range;
 
 impl PageLayout {
     pub(super) fn rearranged<'s>(&self, session: &'s Session<'_>) -> Option<&'s Rearranged> {
-        let next = !self.is_all_dirty() && self.revision() + 1 == session.revision();
+        if self.is_all_dirty() {
+            return None;
+        }
         let known = session
-            .rearranged()
-            .filter(|r| next && (!self.has_relearned() || r.from_list_ops))?;
+            .rearranged_since(self.revision())
+            .filter(|r| !self.has_relearned() || r.from_list_ops)?;
         (known.before as usize == self.elements.len()).then_some(known)
     }
 

@@ -1,6 +1,23 @@
 use loom_text_tools::{FieldTextRuns, Position, TextEdits, TextMark};
 
 #[test]
+fn a_keycap_starts_a_word_of_its_own() -> Result<(), &'static str> {
+    for (text, words) in [
+        ("Shore1️⃣", &[0, 5][..]),
+        ("12#️⃣*️⃣🙂 7", &[0, 2, 6]),
+        ("1\u{20e3}2", &[0, 1]),
+        ("1️⃣,2️⃣", &[0, 2]),
+        ("1️⃣'я", &[0, 2]),
+        ("aℹ️b", &[0, 1, 2]),
+        ("1#*2", &[0, 3]),
+    ] {
+        let field = FieldTextRuns::new(text, &[0], |_, _| false);
+        assert_eq!(field.run(0).ok_or("run")?.words, words, "{text}");
+    }
+    Ok(())
+}
+
+#[test]
 fn numeric_letters_join_digits_across_punctuation() -> Result<(), &'static str> {
     for text in ["一,二", "一.2", "2;\u{12038}", "1,2", "一\u{66b}1"] {
         let field = FieldTextRuns::new(text, &[0], |_, _| false);

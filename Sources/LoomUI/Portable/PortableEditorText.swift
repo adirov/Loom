@@ -2,16 +2,6 @@
 import Foundation
 import LoomCore
 
-public struct LoomEditorLineRules {
-    public var line: (_ proposed: CGRect, _ character: Int) -> CGRect
-    public var before: (_ character: Int) -> CGFloat
-    public var after: (_ character: Int) -> CGFloat
-
-    public init(line: @escaping (_ proposed: CGRect, _ character: Int) -> CGRect, before: @escaping (_ character: Int) -> CGFloat, after: @escaping (_ character: Int) -> CGFloat) {
-        (self.line, self.before, self.after) = (line, before, after)
-    }
-}
-
 public final class LoomEditorText {
     let layout: TextEditorTypesetterLayout
     var refresh: () -> Void = {}
@@ -33,7 +23,16 @@ public final class LoomEditorText {
     }
 
     public var rules: LoomEditorLineRules? {
-        didSet { layout.rules = rules.map { TextEditorLineRules(line: $0.line, before: $0.before, after: $0.after) } }
+        get { layout.rules }
+        set { layout.rules = newValue }
+    }
+
+    public var isOneLine: Bool {
+        get { layout.isOneLine }
+        set {
+            layout.isOneLine = newValue
+            refresh()
+        }
     }
 
     private var whole: NSRange { NSRange(location: 0, length: layout.text.length) }
@@ -184,11 +183,9 @@ public final class LoomFormattedText {
     }
 
     private var pictures: [LoomContextTexts.Picture] {
-        layout.attachments(in: NSRange(location: 0, length: text.length)).flatMap { found -> [LoomContextTexts.Picture] in
-            guard let image = (found.value as? LoomTextInlineAttachment)?.picture else { return [] }
-            return (found.range.location..<NSMaxRange(found.range)).filter { index in !hidden.contains { NSLocationInRange(index, $0) } }.map {
-                (image, found.box.frame(line: layout.line(at: $0).rect, glyph: layout.glyphOrigin(at: $0), inset: 0, top: 0))
-            }
+        layout.attachmentFrames().compactMap { place in
+            guard let image = place.attachment.picture, !hidden.contains(where: { NSLocationInRange(place.range.location, $0) }) else { return nil }
+            return (image, place.frame)
         }
     }
 }

@@ -7,7 +7,7 @@ pub fn double_text(d: f64) -> String {
     description(d)
 }
 
-pub(crate) fn description(d: f64) -> String {
+pub fn description(d: f64) -> String {
     if d.is_nan() {
         return "nan".into();
     }

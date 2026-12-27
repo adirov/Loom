@@ -63,7 +63,9 @@ use loom_render::clip::RoundedRect;
 
 #[path = "desktop_page.rs"]
 mod desktop_page;
-pub(crate) use desktop_page::DesktopPage;
+pub(crate) use desktop_page::DesktopPages;
+#[cfg(all(test, feature = "capture"))]
+use desktop_page::DesktopPage;
 #[cfg(any(feature = "capture", feature = "desktop-tools"))]
 pub use desktop_page::{DesktopMeasurer, NativePage};
 
@@ -344,7 +346,7 @@ struct Batch<'a> {
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
-    exit_media: std::collections::BTreeMap<usize, u64>,
+    exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
     exit_shadows: std::collections::BTreeMap<usize, f64>,
     lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,

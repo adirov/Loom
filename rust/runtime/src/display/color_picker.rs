@@ -34,19 +34,17 @@ pub(super) fn read(text: &str) -> Option<u32> {
 pub(super) struct Picker {
     color: Hsv,
     shown: Option<u32>,
-    pub drawn: bool,
 }
 
 impl Default for Picker {
     fn default() -> Self {
         let color = Hsv { hue: 0., saturation: 1., brightness: 1. };
-        Self { color, shown: None, drawn: false }
+        Self { color, shown: None }
     }
 }
 
 impl Picker {
     pub fn show(&mut self, next: Option<u32>) -> Hsv {
-        self.drawn = true;
         if next.is_some() && next != self.shown {
             if let Some(rgb) = next.filter(|&rgb| self.shown.is_none() || rgb != packed(self.color)) {
                 self.color = unpacked(rgb);

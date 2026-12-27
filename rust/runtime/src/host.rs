@@ -34,6 +34,14 @@ pub trait PureHost: Sync {
         None
     }
 
+    fn text_size(&self, _text: &str, _max_width: f64, _line_limit: i64) -> Option<([f64; 2], i64)> {
+        None
+    }
+
+    fn text_rows(&self, _text: &str, _max_width: f64) -> Option<Vec<usize>> {
+        None
+    }
+
     fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
 }
 
@@ -359,8 +367,15 @@ impl<'a> Hosts<'a> {
         {
             return Ok(answer);
         }
-        let Some(entry) = entry else { return Ok(Value::Null) };
+        let Some(entry) = entry else {
+            let Some(host) = self.environment.as_deref().and_then(|env| env.pure) else {
+                return Ok(Value::Null);
+            };
+            let rows = crate::builtins::text_rows::answer(&doc.constants, arena, host, name, args)?;
+            return Ok(rows.unwrap_or(Value::Null));
+        };
         let b = entry;
+        let mut missing = Error::MissingReply(function);
         if entry.standard {
             let result = crate::builtins::standard::call(&doc.constants, arena, name, args);
             if matches!(result, Err(Error::Unsupported(_)))
@@ -377,6 +392,7 @@ impl<'a> Hosts<'a> {
             {
                 return result;
             }
+            missing = result.err().unwrap_or(missing);
         }
         for reply in b.replies {
             if arguments_match(&doc.constants, arena, reply.arguments, args)? {
@@ -404,7 +420,7 @@ impl<'a> Hosts<'a> {
                 return Ok(value);
             }
         }
-        Err(Error::MissingReply(function))
+        Err(missing)
     }
 }
 

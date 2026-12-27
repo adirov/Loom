@@ -8381,3 +8381,646 @@ fn currency_axes_draw_ton_and_xtr_icons_and_rate_converted_right_ticks() {
     }
 }
 
+#[test]
+fn morph_radius_resolves_proxy_corner_radius_rules() {
+    use loom_runtime::{
+        controls::batch::MorphRadius,
+        identity::InstanceId,
+        layout::tree::Kind as Element,
+        page::{Page, Surface},
+    };
+    let source = r##"
+VStack(spacing: 4) {
+    Rect().frame(width: 80, height: 40).morphRadius()
+    Rect().frame(width: 80, height: 40).morphRadius(12.5)
+    Rect().frame(width: 80, height: 40).cornerRadius(14).morphRadius(false)
+    Rect().frame(width: 80, height: 40).cornerRadius(14).morphRadius()
+    Rect().frame(width: 80, height: 40).backdrop(material: "glass", radius: 20).morphRadius()
+    Rect().frame(width: 80, height: 40).backdrop(material: "glass").morphRadius()
+    Rect().frame(width: 20, height: 16).morphRadius(12.5)
+}.frame(width: 120, height: 340)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size {
+            width: 120.,
+            height: 340.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    assert!(page.has_morph_radius().unwrap());
+
+    let rects: Vec<InstanceId> = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .filter(|inst| inst.kind == Element::Rect as u8)
+        .map(|inst| inst.identity)
+        .collect();
+    assert_eq!(rects.len(), 7);
+
+    assert_eq!(page.morph_radius_for_identity(rects[0]).unwrap(), Some(MorphRadius::Auto));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[0], 5.0).unwrap(), Some(5.0));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[0], 0.0).unwrap(), Some(0.0));
+
+    assert_eq!(page.morph_radius_for_identity(rects[1]).unwrap(), Some(MorphRadius::Fixed(12.5)));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[1], 3.0).unwrap(), Some(12.5));
+
+    assert_eq!(page.morph_radius_for_identity(rects[2]).unwrap(), None);
+    assert_eq!(page.morph_corner_radius_for_identity(rects[2], 7.0).unwrap(), Some(7.0));
+
+    assert_eq!(page.morph_radius_for_identity(rects[3]).unwrap(), Some(MorphRadius::Auto));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[3], 0.0).unwrap(), Some(14.0));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[3], 6.0).unwrap(), Some(6.0));
+
+    assert_eq!(page.morph_radius_for_identity(rects[4]).unwrap(), Some(MorphRadius::Auto));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[4], 0.0).unwrap(), Some(20.0));
+
+    assert_eq!(page.morph_radius_for_identity(rects[5]).unwrap(), Some(MorphRadius::Auto));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[5], 0.0).unwrap(), Some(16.0));
+
+    assert_eq!(page.morph_radius_for_identity(rects[6]).unwrap(), Some(MorphRadius::Fixed(12.5)));
+    assert_eq!(page.morph_corner_radius_for_identity(rects[6], 0.0).unwrap(), Some(8.0));
+
+    assert_eq!(page.morph_radius_for_identity(InstanceId(u64::MAX)).unwrap(), None);
+    assert_eq!(page.morph_corner_radius_for_identity(InstanceId(u64::MAX), 4.0).unwrap(), None);
+
+    let plain_bytes = compiled(r#"Rect().frame(width: 40, height: 40)"#);
+    let mut plain_page = Page::open_bytes(&plain_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    assert!(!plain_page.has_morph_radius().unwrap());
+}
+
+#[test]
+fn ripple_grows_from_press_point_clips_to_box_fills_at_reach_and_fades_on_release() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Input, TimedInput},
+        },
+        display::{Effect, Step},
+        page::{Page, Surface},
+    };
+    let source = r##"
+Button("Tap") { }
+    .frame(width: 120, height: 40)
+    .cornerRadius(8)
+    .pressScale(1.0)
+    .ripple("#3366ff80")
+"##;
+    let bytes = compiled(source);
+    let base = Surface {
+        viewport: Size {
+            width: 120.,
+            height: 40.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let tap = |_, _, _| Tap {
+        local: Point { x: 0., y: 0. },
+        window: Point { x: 0., y: 0. },
+        modifiers: 0,
+    };
+    let press_pt = Point { x: 20., y: 10. };
+    let ripple_fills = |page: &Page| -> Vec<(bool, Frame, [f64; 4], [f64; 4])> {
+        let snap = page.snapshot().unwrap();
+        let Some(drawing) = snap.display.drawing() else {
+            return Vec::new();
+        };
+        let commands = &drawing.commands;
+        let mut out = Vec::new();
+        for (idx, cmd) in commands.iter().enumerate() {
+            if let Step::Fill { shell, color } = cmd.step
+                && (color[0] - 0x33 as f64 / 255.).abs() < 0.01
+                && (color[2] - 1.).abs() < 0.01
+            {
+                let clipped = idx > 0
+                    && matches!(
+                        commands[idx - 1].step,
+                        Step::Group {
+                            effect: Effect::Clip(box_shell),
+                            ..
+                        } if box_shell.radii == [8.; 4]
+                    );
+                out.push((clipped, shell.frame, shell.radii, color));
+            }
+        }
+        out
+    };
+    assert!(ripple_fills(&page).is_empty());
+
+    let down = [TimedInput {
+        time: 0.,
+        event: Input::ClickPress {
+            point: press_pt,
+            clicks: 1,
+        },
+    }];
+    page.step_inputs(&[], &down, Surface { now: 0., ..base }, &mut Room, tap)
+        .unwrap();
+    page.step_inputs(&[], &[], Surface { now: 0.05, ..base }, &mut Room, tap)
+        .unwrap();
+    let growing = ripple_fills(&page);
+    assert_eq!(growing.len(), 1);
+    let (clipped, frame, radii, color) = growing[0];
+    assert!(clipped);
+    assert!((frame.x + frame.width / 2. - 20.).abs() < 0.01);
+    assert!((frame.y + frame.height / 2. - 10.).abs() < 0.01);
+    assert!((radii[0] - frame.width / 2.).abs() < 0.01);
+    assert!(frame.width > 0. && frame.width < 200.);
+    assert!((color[3] - 0x80 as f64 / 255.).abs() < 0.01);
+    assert!(page.snapshot().unwrap().moves_on);
+
+    page.step_inputs(&[], &[], Surface { now: 0.8, ..base }, &mut Room, tap)
+        .unwrap();
+    let settled = ripple_fills(&page);
+    assert_eq!(settled.len(), 1);
+    assert!(!settled[0].0);
+    assert_eq!(settled[0].1.width, 120.);
+    assert_eq!(settled[0].1.height, 40.);
+    assert_eq!(settled[0].2, [8.; 4]);
+    assert!(!page.snapshot().unwrap().moves_on);
+
+    let up = [TimedInput {
+        time: 1.0,
+        event: Input::Release {
+            point: press_pt,
+            window_local: Some(press_pt),
+            cancelled: false,
+        },
+    }];
+    page.step_inputs(&[], &up, Surface { now: 1.0, ..base }, &mut Room, tap)
+        .unwrap();
+    page.step_inputs(&[], &[], Surface { now: 1.1, ..base }, &mut Room, tap)
+        .unwrap();
+    let fading = ripple_fills(&page);
+    assert_eq!(fading.len(), 1);
+    assert!((fading[0].3[3] - (0x80 as f64 / 255.) * 0.5).abs() < 0.02);
+    assert!(page.snapshot().unwrap().moves_on);
+
+    page.step_inputs(&[], &[], Surface { now: 1.25, ..base }, &mut Room, tap)
+        .unwrap();
+    assert!(ripple_fills(&page).is_empty());
+    assert!(!page.snapshot().unwrap().moves_on);
+}
+
+#[test]
+fn ripple_ends_on_drag_out_without_restarting_on_return_and_skips_disabled_and_toggle() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Input, TimedInput},
+        },
+        display::Step,
+        page::{Page, Surface},
+    };
+    let source = r##"
+state on = false
+VStack(spacing: 0) {
+    Button("Live") { }.frame(width: 100, height: 40).ripple("#ff000080")
+    Button("Off") { }.disabled(true).frame(width: 100, height: 40).ripple("#ff000080")
+    Toggle(isOn: $on).frame(width: 100, height: 40).ripple("#ff000080")
+}.frame(width: 100, height: 120)
+"##;
+    let bytes = compiled(source);
+    let base = Surface {
+        viewport: Size {
+            width: 100.,
+            height: 120.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let tap = |_, _, _| Tap {
+        local: Point { x: 0., y: 0. },
+        window: Point { x: 0., y: 0. },
+        modifiers: 0,
+    };
+    let count_ripples = |page: &Page| -> usize {
+        page.snapshot()
+            .unwrap()
+            .display
+            .drawing()
+            .map_or(0, |drawing| {
+                drawing
+                    .commands
+                    .iter()
+                    .filter(|cmd| {
+                        matches!(
+                            cmd.step,
+                            Step::Fill { color, .. }
+                                if (color[0] - 1.).abs() < 0.01 && color[1] == 0. && color[2] == 0.
+                        )
+                    })
+                    .count()
+            })
+    };
+
+    let disabled_down = [TimedInput {
+        time: 0.,
+        event: Input::ClickPress {
+            point: Point { x: 50., y: 60. },
+            clicks: 1,
+        },
+    }];
+    page.step_inputs(&[], &disabled_down, Surface { now: 0., ..base }, &mut Room, tap)
+        .unwrap();
+    page.step_inputs(&[], &[], Surface { now: 0.05, ..base }, &mut Room, tap)
+        .unwrap();
+    assert_eq!(count_ripples(&page), 0);
+
+    let toggle_down = [TimedInput {
+        time: 0.1,
+        event: Input::ClickPress {
+            point: Point { x: 50., y: 100. },
+            clicks: 1,
+        },
+    }];
+    page.step_inputs(&[], &toggle_down, Surface { now: 0.1, ..base }, &mut Room, tap)
+        .unwrap();
+    page.step_inputs(&[], &[], Surface { now: 0.15, ..base }, &mut Room, tap)
+        .unwrap();
+    assert_eq!(count_ripples(&page), 0);
+
+    let live_down = [TimedInput {
+        time: 0.2,
+        event: Input::ClickPress {
+            point: Point { x: 50., y: 20. },
+            clicks: 1,
+        },
+    }];
+    page.step_inputs(&[], &live_down, Surface { now: 0.2, ..base }, &mut Room, tap)
+        .unwrap();
+    page.step_inputs(&[], &[], Surface { now: 0.25, ..base }, &mut Room, tap)
+        .unwrap();
+    assert_eq!(count_ripples(&page), 1);
+
+    let drag_out = [TimedInput {
+        time: 0.3,
+        event: Input::MovePress {
+            point: Point { x: 50., y: 80. },
+            threshold: 3.,
+        },
+    }];
+    page.step_inputs(&[], &drag_out, Surface { now: 0.3, ..base }, &mut Room, tap)
+        .unwrap();
+    let drag_back = [TimedInput {
+        time: 0.35,
+        event: Input::MovePress {
+            point: Point { x: 50., y: 20. },
+            threshold: 3.,
+        },
+    }];
+    page.step_inputs(&[], &drag_back, Surface { now: 0.35, ..base }, &mut Room, tap)
+        .unwrap();
+    page.step_inputs(&[], &[], Surface { now: 0.6, ..base }, &mut Room, tap)
+        .unwrap();
+    assert_eq!(count_ripples(&page), 0);
+
+    let same_batch = [
+        TimedInput {
+            time: 1.0,
+            event: Input::ClickPress {
+                point: Point { x: 30., y: 20. },
+                clicks: 1,
+            },
+        },
+        TimedInput {
+            time: 1.0,
+            event: Input::Release {
+                point: Point { x: 30., y: 20. },
+                window_local: Some(Point { x: 30., y: 20. }),
+                cancelled: false,
+            },
+        },
+    ];
+    page.step_inputs(&[], &same_batch, Surface { now: 1.0, ..base }, &mut Room, tap)
+        .unwrap();
+    page.step_inputs(&[], &[], Surface { now: 1.05, ..base }, &mut Room, tap)
+        .unwrap();
+    assert_eq!(count_ripples(&page), 1);
+    page.step_inputs(&[], &[], Surface { now: 1.25, ..base }, &mut Room, tap)
+        .unwrap();
+    assert_eq!(count_ripples(&page), 0);
+}
+
+#[test]
+fn embed_state_reads_media_records_updates_and_diffs_changes() {
+    use loom_runtime::{
+        controls::child_document::{ChildValue, write_changes},
+        identity::InstanceId,
+        layout::{box_model::Size, tree::Kind as Element},
+        model::{SlotId, Trust},
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state title = "Card"
+state count = 1
+VStack(spacing: 4) {
+    Media("wallet.card", state: ["title": title, "count": count]).frame(width: 100, height: 40).id("card")
+    Media("wallet.empty").frame(width: 100, height: 40).id("empty")
+    Media("wallet.flag", state: ["flag": false]).frame(width: 100, height: 40).id("flag")
+}.frame(width: 120, height: 140)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size {
+            width: 120.,
+            height: 140.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    assert!(page.has_embed_state().unwrap());
+
+    let media: Vec<(u32, InstanceId)> = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .enumerate()
+        .filter(|(_, inst)| inst.kind == Element::Media as u8)
+        .map(|(i, inst)| (i as u32, inst.identity))
+        .collect();
+    assert_eq!(media.len(), 3);
+
+    let initial_card = page.embed_state_for_identity(media[0].1).unwrap().cloned().unwrap();
+    assert_eq!(
+        page.embed_state(media[0].0).unwrap(),
+        Some(&initial_card)
+    );
+    assert!(loom_runtime::controls::child_document::is_same(
+        Some(&initial_card),
+        &ChildValue::Record(vec![
+            ("title".to_owned(), ChildValue::String("Card".to_owned())),
+            ("count".to_owned(), ChildValue::Int(1)),
+        ])
+    ));
+    assert_eq!(page.embed_state_for_identity(media[1].1).unwrap(), None);
+    assert_eq!(page.embed_state(media[1].0).unwrap(), None);
+    assert_eq!(
+        page.embed_state_for_identity(media[2].1).unwrap(),
+        Some(&ChildValue::Record(vec![(
+            "flag".to_owned(),
+            ChildValue::Bool(false)
+        )]))
+    );
+    assert_eq!(page.embed_state_for_identity(InstanceId(u64::MAX)).unwrap(), None);
+
+    page.step(
+        &[Event::Set(SlotId(1), Input::Int(2))],
+        &[],
+        surface,
+        &mut Room,
+    )
+    .unwrap();
+    let updated_card = page.embed_state_for_identity(media[0].1).unwrap().cloned().unwrap();
+    let mut writes = Vec::new();
+    assert!(write_changes(&initial_card, &updated_card, |name, value| {
+        writes.push((name.to_owned(), value.clone()));
+    }));
+    assert_eq!(writes, vec![("count".to_owned(), ChildValue::Int(2))]);
+    assert!(!write_changes(&updated_card, &updated_card, |_, _| panic!()));
+
+    let plain_bytes = compiled(r#"Media("wallet.plain").frame(width: 40, height: 40)"#);
+    let mut plain_page = Page::open_bytes(&plain_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    assert!(!plain_page.has_embed_state().unwrap());
+}
+
+#[test]
+fn chart_hover_draws_crosshair_bullets_tooltip_and_pie_pop_and_clears_on_leave() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::{
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Input, TimedInput},
+        },
+        page::{Page, Surface},
+    };
+    let line_src = r##"
+Chart(
+    type: .line,
+    series: [
+        ["id": "a", "name": "Joined", "color": "#2ea6ff", "values": [10, 40, 20]],
+        ["id": "b", "name": "Left", "color": "#ff4455", "values": [5, 15, 30]]
+    ],
+    x: [1704067200, 1704153600, 1704240000],
+    options: ["currency": "TON", "rate": 2.5, "zoomable": true]
+).frame(width: 240, height: 180)
+"##;
+    let bytes = compiled(line_src);
+    let base = Surface {
+        viewport: Size { width: 240., height: 180. },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let tap = |_, _, _| Tap {
+        local: Point { x: 0., y: 0. },
+        window: Point { x: 0., y: 0. },
+        modifiers: 0,
+    };
+    let label = |text: &str, _: f32, _: f32| {
+        Ok(Label {
+            block: 1,
+            width: text.len() as f64 * 6.,
+            height: 12.,
+            ascent: 9.,
+        })
+    };
+    let bounds = Frame { x: 0., y: 0., width: 240., height: 180. };
+    let render_line = |page: &Page| {
+        let snap = page.snapshot().unwrap();
+        let src = snap
+            .display
+            .drawing()
+            .unwrap()
+            .commands
+            .iter()
+            .find_map(|c| c.chart(snap.session, snap.layout).unwrap())
+            .unwrap();
+        let step = src.stroke_chart(bounds, 2., false).unwrap().unwrap();
+        let drawing = StepFills::step_chart(&src, &snap, bounds, label).unwrap().unwrap();
+        (step, drawing)
+    };
+
+    let (before_step, before_draw) = render_line(&page);
+    assert!(before_step.overlay.is_none());
+    assert!(before_draw.list().shadows.is_empty());
+
+    let hover = [TimedInput {
+        time: 0.1,
+        event: Input::Hover {
+            point: Point { x: 120., y: 90. },
+            leave_local: None,
+            content_changed: false,
+        },
+    }];
+    page.step_inputs(&[], &hover, Surface { now: 0.1, ..base }, &mut Room, tap)
+        .unwrap();
+    let (hovered_step, hovered_draw) = render_line(&page);
+    let overlay = hovered_step.overlay.as_ref().expect("hover overlay");
+    assert!(overlay.crosshair.is_some());
+    assert_eq!(overlay.bullets.len(), 2);
+    let tip = overlay.tooltip.as_ref().expect("tooltip");
+    assert!(tip.tooltip.shows_arrow);
+    assert_eq!(tip.tooltip.rows.len(), 2);
+    let hovered_list = hovered_draw.list();
+    assert_eq!(hovered_list.shadows.len(), 1);
+    assert!(hovered_list.quads.iter().any(|q| q.border == 2.));
+    assert!(hovered_list.quads.iter().any(|q| q.border == 1.));
+    assert!(hovered_list.paths.len() > before_draw.list().paths.len());
+
+    let leave = [TimedInput {
+        time: 0.2,
+        event: Input::Leave,
+    }];
+    page.step_inputs(&[], &leave, Surface { now: 0.2, ..base }, &mut Room, tap)
+        .unwrap();
+    let (after_step, after_draw) = render_line(&page);
+    assert!(after_step.overlay.is_none());
+    assert!(after_draw.list().shadows.is_empty());
+
+    let pie_src = r##"
+Chart(
+    type: .pie,
+    series: [
+        ["id": "a", "name": "Alpha", "color": "#2ea6ff", "values": [60]],
+        ["id": "b", "name": "Beta", "color": "#ff4455", "values": [40]]
+    ],
+    x: [1704067200]
+).frame(width: 240, height: 180)
+"##;
+    let pie_bytes = compiled(pie_src);
+    let mut pie_page = Page::open_bytes(&pie_bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let pie_step = |page: &Page| {
+        let snap = page.snapshot().unwrap();
+        let src = snap
+            .display
+            .drawing()
+            .unwrap()
+            .commands
+            .iter()
+            .find_map(|c| c.chart(snap.session, snap.layout).unwrap())
+            .unwrap();
+        src.stroke_chart(bounds, 2., false).unwrap().unwrap()
+    };
+    let idle_pie = pie_step(&pie_page);
+    assert!(idle_pie.overlay.is_none());
+    let idle_first_tip = idle_pie.sectors[0].path.points[0];
+
+    let pie_hover = [TimedInput {
+        time: 0.1,
+        event: Input::Hover {
+            point: Point { x: 110., y: 110. },
+            leave_local: None,
+            content_changed: false,
+        },
+    }];
+    pie_page
+        .step_inputs(&[], &pie_hover, Surface { now: 0.1, ..base }, &mut Room, tap)
+        .unwrap();
+    let popped_pie = pie_step(&pie_page);
+    let pie_overlay = popped_pie.overlay.as_ref().expect("pie hover overlay");
+    assert!(pie_overlay.crosshair.is_none());
+    assert!(pie_overlay.bullets.is_empty());
+    assert!(pie_overlay.tooltip.is_some());
+    let moved = popped_pie
+        .sectors
+        .iter()
+        .zip(&idle_pie.sectors)
+        .any(|(a, b)| (a.path.points[0][0] - b.path.points[0][0]).hypot(a.path.points[0][1] - b.path.points[0][1]) > 1.);
+    assert!(moved && idle_first_tip[0].is_finite());
+}
+
+#[test]
+fn chart_legend_shakes_last_visible_chip_and_settles_back_to_zero() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::{
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Input, TimedInput},
+        },
+        page::{Page, Surface},
+    };
+    let source = r##"
+ChartLegend(
+    series: [
+        ["id": "a", "name": "Alpha", "color": "#2ea6ff"],
+        ["id": "b", "name": "Beta", "color": "#ff4455"]
+    ],
+    visible: ["a"]
+).frame(width: 240, height: 40)
+"##;
+    let bytes = compiled(source);
+    let base = Surface {
+        viewport: Size { width: 240., height: 40. },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let tap = |_, _, _| Tap {
+        local: Point { x: 0., y: 0. },
+        window: Point { x: 0., y: 0. },
+        modifiers: 0,
+    };
+    let bounds = Frame { x: 0., y: 0., width: 240., height: 40. };
+    let chip_x = |page: &Page| {
+        let snap = page.snapshot().unwrap();
+        let src = snap
+            .display
+            .drawing()
+            .unwrap()
+            .commands
+            .iter()
+            .find_map(|c| c.chart(snap.session, snap.layout).unwrap())
+            .unwrap();
+        let drawing = StepFills::chart_legend(
+            &src,
+            &snap,
+            bounds,
+            |s| Ok(s.len() as f64 * 7.),
+            |s, _, _| Ok(Label { block: 1, width: s.len() as f64 * 7., height: 14., ascent: 11. }),
+        )
+        .unwrap()
+        .unwrap();
+        drawing.list().quads[0].shape.frame.x
+    };
+    let resting_x = chip_x(&page);
+    let click_pt = Point { x: resting_x + 12., y: 14. };
+    let click = [
+        TimedInput {
+            time: 1.0,
+            event: Input::ClickPress { point: click_pt, clicks: 1 },
+        },
+        TimedInput {
+            time: 1.0,
+            event: Input::Release {
+                point: click_pt,
+                window_local: Some(click_pt),
+                cancelled: false,
+            },
+        },
+    ];
+    page.step_inputs(&[], &click, Surface { now: 1.0, ..base }, &mut Room, tap)
+        .unwrap();
+    assert!(page.snapshot().unwrap().moves_on);
+
+    page.step_inputs(&[], &[], Surface { now: 1.045, ..base }, &mut Room, tap)
+        .unwrap();
+    assert!((chip_x(&page) - resting_x).abs() > 2.);
+    assert!(page.snapshot().unwrap().moves_on);
+
+    page.step_inputs(&[], &[], Surface { now: 1.35, ..base }, &mut Room, tap)
+        .unwrap();
+    assert!((chip_x(&page) - resting_x).abs() < 1e-6);
+    assert!(!page.snapshot().unwrap().moves_on);
+}
+

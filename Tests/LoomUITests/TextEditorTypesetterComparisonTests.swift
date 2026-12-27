@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomUI
 
 final class TextEditorTypesetterComparisonTests: XCTestCase {
-    private static let rules = TextEditorLineRules(
+    private static let rules = LoomEditorLineRules(
         line: { rect, _ in CGRect(x: rect.minX + 9, y: rect.minY, width: rect.width - 24, height: rect.height) },
         before: { $0 % 3 == 0 ? 4 : 0 }, after: { $0 % 3 == 1 ? 7 : 0 }
     )

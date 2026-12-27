@@ -75,24 +75,29 @@ impl Tree {
         self.child_lists.clear();
         self.stop_lists.clear();
         self.operand_lists.clear();
-        while let Some((_, mut node)) = self.nodes.pop() {
+        for (_, node) in self.nodes.iter_mut().rev() {
             if node.style.kind == 9 && (1..=256).contains(&node.name.capacity()) && self.labels.len() < 256 {
-                node.name.clear();
-                self.labels.push(node.name);
+                let mut name = std::mem::take(&mut node.name);
+                name.clear();
+                self.labels.push(name);
             }
             if (1..=4096).contains(&node.children.capacity()) && self.child_lists.len() < 512 {
-                node.children.clear();
-                self.child_lists.push(node.children);
+                let mut children = std::mem::take(&mut node.children);
+                children.clear();
+                self.child_lists.push(children);
             }
             if (1..=64).contains(&node.stops.capacity()) && self.stop_lists.len() < 256 {
-                node.stops.clear();
-                self.stop_lists.push(node.stops);
+                let mut stops = std::mem::take(&mut node.stops);
+                stops.clear();
+                self.stop_lists.push(stops);
             }
             if (1..=256).contains(&node.operands.capacity()) && self.operand_lists.len() < 256 {
-                node.operands.clear();
-                self.operand_lists.push(node.operands);
+                let mut operands = std::mem::take(&mut node.operands);
+                operands.clear();
+                self.operand_lists.push(operands);
             }
         }
+        self.nodes.clear();
         self.places.clear();
         self.underlays.clear();
         self.exits.clear();

@@ -26,7 +26,7 @@ enum PixelCapture {
         }
     }
     static func install(_ value: String?) throws {
-        guard let value, let factor = Double(value), [1, 1.25, 1.5, 2].contains(factor) else { throw LoomToolError("expected pixel scale 1, 1.25, 1.5 or 2") }
+        guard let value, let factor = Double(value), [1, 1.25, 1.5, 2, 2.5].contains(factor) else { throw LoomToolError("expected pixel scale 1, 1.25, 1.5, 2 or 2.5") }
         scale = factor
         GlassHost.capturing = ProcessInfo.processInfo.environment["LOOM_PROOF_ACTIVE"] == "1"
         DesktopStage.install()

@@ -8,6 +8,7 @@ use loom_render::{
     list::TextLine,
     motion::{CounterLine, CounterRoll, segments},
     page_text::{TextOutput, TextRequest},
+    runtime::DisplayLayer,
     text::Value,
 };
 use std::collections::HashMap;
@@ -76,8 +77,8 @@ impl Counters {
         self.previous.clear();
     }
 
-    pub(super) fn tracked(request: &TextRequest<'_>) -> Result<bool, Error> {
-        Ok(request.text.len() <= 4800 && request.spans == Value::Null && is_on(request)?)
+    pub(super) fn tracked(layer: &DisplayLayer, request: &TextRequest<'_>) -> Result<bool, Error> {
+        Ok(layer.opacity > 0. && request.text.len() <= 4800 && request.spans == Value::Null && is_on(request)?)
     }
 
     fn line(

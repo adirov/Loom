@@ -1,12 +1,13 @@
 use super::effects::{Fields, key as effect_key};
 use super::motion::{FRAME, Stage};
+use super::theme::Ink;
 use crate::builtins::color::Color;
 use crate::layout::page::{PageLayout, input};
 use crate::layout::tree::{Kind, NIL};
 use crate::model::Value;
 use crate::session::{EvaluatedProperty, Session};
 use crate::values::Result;
-use loom_motion::{PressFade, PressScale};
+use loom_motion::{PressFade, PressScale, RippleWave};
 
 const PLAIN_PRESS_OPACITY: f64 = 0.6;
 
@@ -26,6 +27,7 @@ struct Style {
     is_blocked: bool,
     on_glass: bool,
     has_color: bool,
+    ripple: Ink,
     scale: f64,
     opacity: f64,
 }
@@ -51,12 +53,23 @@ impl Style {
         let dims = self.answers() && !self.scales() && !self.has_color && (still || !self.on_glass);
         if dims { self.opacity.min(1.0) } else { 1.0 }
     }
+
+    fn takes_ripple(&self) -> bool {
+        self.ripple != Ink::NONE && !self.is_blocked && self.kind != Kind::Toggle
+    }
 }
 
 struct Scale {
     element: u32,
     change: PressScale,
     start: f64,
+}
+
+pub(super) struct Ripple {
+    pub element: u32,
+    pub center: [f64; 2],
+    pub ink: Ink,
+    pub wave: RippleWave,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,11 +86,20 @@ pub(crate) struct Answers {
     down: Option<(u32, bool)>,
     fades: Vec<(u32, PressFade)>,
     scales: Vec<Scale>,
+    ripples: Vec<Ripple>,
     pub is_due: bool,
     pub is_paused: bool,
 }
 
 impl Answers {
+    pub(super) fn now(&self) -> f64 {
+        self.now
+    }
+
+    pub(super) fn ripples(&self, e: u32) -> impl Iterator<Item = &Ripple> {
+        self.ripples.iter().filter(move |ripple| ripple.element == e)
+    }
+
     pub fn moves(&self) -> bool {
         self.is_due || self.shows()
     }
@@ -87,7 +109,7 @@ impl Answers {
     }
 
     pub fn shows(&self) -> bool {
-        !self.fades.is_empty() || !self.scales.is_empty()
+        !self.fades.is_empty() || !self.scales.is_empty() || !self.ripples.is_empty()
     }
 
     pub fn forget(&mut self, e: u32) {
@@ -98,6 +120,7 @@ impl Answers {
         self.down = self.down.filter(|held| held.0 != e);
         self.fades.retain(|fade| fade.0 != e);
         self.scales.retain(|scale| scale.element != e);
+        self.ripples.retain(|ripple| ripple.element != e);
     }
 
     fn release(&mut self, time: f64) {
@@ -106,11 +129,53 @@ impl Answers {
         }
     }
 
-    fn press(&mut self, next: Option<(u32, Style)>, time: f64, still: bool, scales: bool) {
+    fn end_ripple(&mut self, time: f64) {
+        if let Some(last) = self.ripples.last_mut().filter(|ripple| ripple.wave.end.is_none()) {
+            last.wave.end = Some(time);
+            self.is_due = true;
+        }
+    }
+
+    fn begin_ripple(&mut self, element: u32, center: [f64; 2], size: [f64; 2], ink: Ink, time: f64) {
+        self.end_ripple(time);
+        if ink == Ink::NONE
+            || !(size[0] > 0.0 && size[1] > 0.0 && center[0].is_finite() && center[1].is_finite())
+        {
+            return;
+        }
+        let dx = center[0].abs().max((size[0] - center[0]).abs());
+        let dy = center[1].abs().max((size[1] - center[1]).abs());
+        let reach = dx.hypot(dy).max(1.0);
+        self.ripples.push(Ripple {
+            element,
+            center,
+            ink,
+            wave: RippleWave { reach, start: time, end: None },
+        });
+        self.is_due = true;
+    }
+
+    fn press(
+        &mut self,
+        next: Option<(u32, Style)>,
+        point: Option<[f64; 2]>,
+        size: Option<[f64; 2]>,
+        time: f64,
+        still: bool,
+        scales: bool,
+    ) {
         self.release(time);
-        if let Some((e, scale)) = next.filter(|_| scales).and_then(|(e, style)| Some((e, style.pressed_scale()?))) {
-            self.resize(e, Some(scale), time, still);
-            self.down = Some((e, still));
+        self.end_ripple(time);
+        if let Some((e, style)) = next.filter(|_| scales) {
+            if let Some(scale) = style.pressed_scale() {
+                self.resize(e, Some(scale), time, still);
+                self.down = Some((e, still));
+            }
+            if style.takes_ripple()
+                && let (Some(center), Some(size)) = (point, size)
+            {
+                self.begin_ripple(e, center, size, style.ripple, time);
+            }
         }
         (self.press, self.is_due) = (next, true);
     }
@@ -142,6 +207,7 @@ impl Answers {
             }
         }
         self.scales.retain(|scale| scale.change.to != 1.0 || scale.change.is_moving(time - scale.start));
+        self.ripples.retain(|ripple| ripple.wave.opacity(time) > 0.0);
     }
 
     pub(super) fn look(&self, e: u32) -> Option<Look> {
@@ -151,11 +217,13 @@ impl Answers {
         let time = self.now;
         let fade = self.fades.iter().find(|fade| fade.0 == e).map(|fade| fade.1);
         let scale = self.scales.iter().find(|scale| scale.element == e);
-        if fade.is_none() && scale.is_none() {
+        let has_ripple = self.ripples.iter().any(|ripple| ripple.element == e);
+        if fade.is_none() && scale.is_none() && !has_ripple {
             return None;
         }
         let runs = fade.is_some_and(|fade| fade.is_running(time, false))
-            || scale.is_some_and(|scale| scale.change.is_moving(time - scale.start));
+            || scale.is_some_and(|scale| scale.change.is_moving(time - scale.start))
+            || self.ripples.iter().any(|ripple| ripple.element == e && ripple.wave.is_moving(time));
         Some(Look {
             dim: fade.map_or(1.0, |fade| fade.opacity(time, false)),
             scale: scale.map_or(1.0, |scale| scale.change.value(time - scale.start)),
@@ -195,12 +263,13 @@ impl PageLayout {
         Ok(false)
     }
 
-    fn answer_style(&self, session: &Session<'_>, e: u32) -> Result<Style> {
+    fn answer_style(&mut self, session: &Session<'_>, e: u32) -> Result<Style> {
         let mut style = Style {
             kind: self.layout.tree.n(e).kind,
             is_blocked: false,
             on_glass: self.holds_pressed_glass(session, e)?,
             has_color: false,
+            ripple: Ink::NONE,
             scale: 1.0,
             opacity: PLAIN_PRESS_OPACITY,
         };
@@ -217,8 +286,16 @@ impl PageLayout {
             let number = |plain: f64| -> Result<f64> { Ok(Some(input(values, value)?.finite()).filter(|n| !n.is_nan()).unwrap_or(plain)) };
             match prop.key {
                 key::DISABLED => style.is_blocked |= values.truth(value)?,
-                key::PRESS_COLOR | key::HOVER_COLOR | key::RIPPLE => {
+                key::PRESS_COLOR | key::HOVER_COLOR => {
                     style.has_color |= matches!(value, Value::String(id) if Color::parse(values.string(id)?).is_some());
+                }
+                key::RIPPLE => {
+                    let name = match value {
+                        Value::String(id) => Some(values.string(id)?),
+                        _ => None,
+                    };
+                    style.has_color |= name.is_some_and(|name| Color::parse(name).is_some());
+                    style.ripple = name.map_or(Ink::NONE, |name| self.theme.ink(name, false));
                 }
                 key::PRESS_SCALE => style.scale = number(1.0)?,
                 key::PRESS_OPACITY => style.opacity = number(PLAIN_PRESS_OPACITY)?,
@@ -228,10 +305,22 @@ impl PageLayout {
         Ok(style)
     }
 
-    pub(crate) fn show_press(&mut self, session: &Session<'_>, e: Option<u32>, time: f64, still: bool, scales: bool) -> Result<()> {
-        if self.answers.press.map(|held| held.0) != e {
+    pub(crate) fn show_press(
+        &mut self,
+        session: &Session<'_>,
+        e: Option<u32>,
+        point: Option<[f64; 2]>,
+        time: f64,
+        still: bool,
+        scales: bool,
+    ) -> Result<()> {
+        if self.answers.press.map(|held| held.0) != e || point.is_some() {
             let next = e.map(|e| Ok((e, self.answer_style(session, e)?))).transpose()?;
-            self.answers.press(next, time, still, scales);
+            let size = e.map(|e| {
+                let frame = self.layout.tree.n(e).frame;
+                [frame.width, frame.height]
+            });
+            self.answers.press(next, point, size, time, still, scales);
         }
         Ok(())
     }
@@ -241,6 +330,9 @@ impl PageLayout {
         let style = self.answer_style(session, e)?;
         if style.is_blocked {
             self.answers.release(time);
+            self.answers.end_ripple(time);
+        } else if !style.takes_ripple() {
+            self.answers.end_ripple(time);
         }
         if style != old {
             let is_held = style.kind != Kind::Button || !style.is_blocked;
@@ -255,7 +347,9 @@ impl PageLayout {
         if !self.answers.is_paused && !self.answers.is_empty() {
             if std::mem::take(&mut self.answers.is_due) {
                 let held = self.answers.press.iter().map(|held| held.0);
-                for e in held.chain(self.answers.scales.iter().map(|scale| scale.element)) {
+                let scales = self.answers.scales.iter().map(|scale| scale.element);
+                let ripples = self.answers.ripples.iter().map(|ripple| ripple.element);
+                for e in held.chain(scales).chain(ripples) {
                     self.layout.tree.forget_reach(e);
                 }
                 self.passes += 1;

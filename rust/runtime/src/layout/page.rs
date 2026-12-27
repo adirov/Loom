@@ -11,6 +11,7 @@ use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
 use crate::display::{
+    View,
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Rgba, Theme,
 };
@@ -330,6 +331,7 @@ pub struct PageLayout {
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     pub(super) open_searches: Vec<InstanceId>,
     pub(crate) search_turns: Vec<(InstanceId, f64)>,
+    pub(super) misspelled: Vec<super::Misspelled>,
     pub(super) outlined: (f64, u64, u64),
     worn: u64,
     pub(crate) passes: u64,
@@ -396,6 +398,7 @@ pub struct PageLayout {
     pub(super) removed: Vec<u32>,
     pub(super) flights: Flights,
     pub(super) lists: Vec<u32>,
+    pub(crate) scrolls: Vec<u32>,
     pub(super) margins: Margins,
     keys: Map<u32, (u64, Vec<u64>)>,
     row_buffers: Option<RowLayoutBuffers>,
@@ -495,6 +498,7 @@ impl Default for PageLayout {
             outline: None,
             open_searches: Vec::new(),
             search_turns: Vec::new(),
+            misspelled: Vec::new(),
             outlined: (0., 0, 0),
             worn: 0,
             passes: 0,
@@ -561,6 +565,7 @@ impl Default for PageLayout {
             removed: Vec::new(),
             flights: Flights::default(),
             lists: Vec::new(),
+            scrolls: Vec::new(),
             margins: Margins::default(),
             keys: Map::default(),
             row_buffers: None,
@@ -1318,6 +1323,14 @@ impl PageLayout {
         self.bound[element as usize].identity
     }
 
+    pub(crate) fn view(&self, element: u32) -> View {
+        View { element, id: self.identity(element) }
+    }
+
+    pub(crate) fn has(&self, view: View) -> bool {
+        self.layout.tree.is_live(view.element) && self.identity(view.element) == view.id
+    }
+
     pub(crate) fn live(&self, id: InstanceId) -> Option<u32> {
         if self.by_identity_synced {
             return self.by_identity.get(&id).copied();
@@ -1370,7 +1383,7 @@ impl PageLayout {
         let next = self.dirty.revision + 1 == revision && self.revision != 0;
         match session.changed() {
             Some(changed) if next && !self.dirty.rows => self.dirty.some.extend_from_slice(changed),
-            None if next && session.rearranged().is_some() => {
+            None if self.revision != 0 && session.rearranged_since(self.dirty.revision).is_some() => {
                 let elements = &self.elements;
                 let known = self.dirty.some.drain(..).map(|index| elements[index as usize]);
                 self.dirty.elements.extend(known);
@@ -1681,6 +1694,9 @@ impl PageLayout {
         if self.by_identity_synced {
             self.by_identity.insert(instance.identity, e);
         }
+        if matches!(kind, Kind::Scroll | Kind::HScroll) {
+            self.scrolls.push(e);
+        }
         self.dirty.elements.push(e);
         e
     }
@@ -1769,6 +1785,10 @@ impl PageLayout {
             if has_row_flights {
                 self.row_flights.retain(|row| row.element() != e);
             }
+        }
+        if !self.scrolls.is_empty() {
+            let bound = &self.bound;
+            self.scrolls.retain(|&e| bound[e as usize].instance != u32::MAX);
         }
         self.layout.tree.remove_batch(&self.removed);
         self.layout.tree.recycle();
@@ -2503,6 +2523,31 @@ impl PageLayout {
                 }
                 Ok(())
             }
+        }
+    }
+
+    pub fn measure_root<H: TextHost>(
+        &mut self,
+        session: &Session<'_>,
+        host: &mut H,
+        proposal: Size,
+    ) -> Result<Size> {
+        self.laid = None;
+        self.sync(session)?;
+        if self.root == NIL {
+            return Err(Error::InvalidReference);
+        }
+        let mut measure = PageMeasurer {
+            segment_widths: Some(&mut self.segment_widths),
+            session,
+            bound: &self.bound,
+            host,
+            failure: None,
+        };
+        let answer = self.layout.root_size(&mut measure, self.root, proposal);
+        match measure.failure {
+            Some(error) => Err(error),
+            None => Ok(answer),
         }
     }
 }

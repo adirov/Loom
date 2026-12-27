@@ -205,6 +205,11 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.clip(layer)
     }
+    fn text_emoji(&self, layer: &DisplayLayer) -> Result<usize, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(0) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.emoji(layer)
+    }
     fn text_backgrounds(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }

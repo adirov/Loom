@@ -175,6 +175,11 @@ impl Builtin {
         Some(alias)
     }
 
+    pub fn waits_for_page(self, arguments: u8) -> bool {
+        let zoned = arguments > 1 && matches!(self, Self::DateFormat | Self::DateDayRange);
+        zoned || self.needs_environment()
+    }
+
     pub fn needs_environment(self) -> bool {
         use Builtin::*;
         matches!(

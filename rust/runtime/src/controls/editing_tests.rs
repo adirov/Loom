@@ -1,5 +1,5 @@
 use super::*;
-use crate::controls::characters::AsciiCharacters;
+use crate::controls::{characters::AsciiCharacters, field::tests::FixtureCharacters};
 use std::cell::Cell;
 
 struct Lines;
@@ -134,6 +134,37 @@ fn word_deletion_stops_at_the_line_break() {
             state.perform(&mut edit, &ctx(), command).unwrap();
             assert_eq!(edit.text(), expected, "{command} at {at} in {text:?}");
         }
+    }
+}
+
+#[test]
+fn word_keys_take_a_keycap_without_the_word_before_it() {
+    let text = "North Shore1\u{fe0f}\u{20e3}";
+    for (windows, mac) in [(true, false), (false, false), (false, true)] {
+        let run = |from, command| {
+            let mut state = Editing {
+                windows,
+                mac,
+                ..Default::default()
+            };
+            let mut edit = TextEdit::new(text, 0, false);
+            edit.select(from, from);
+            let context = Context {
+                rules: &FixtureCharacters,
+                geometry: &Lines,
+                permissions: ctx().permissions,
+                session: 1,
+                revision: 2,
+            };
+            state.perform(&mut edit, &context, command).unwrap();
+            (edit.text().to_owned(), edit.selection())
+        };
+        assert_eq!(run(14, "deleteWordBackward:").0, "North Shore");
+        assert_eq!(run(11, "deleteWordForward:").0, "North Shore");
+        assert_eq!(run(6, "deleteWordForward:").0, "North 1\u{fe0f}\u{20e3}");
+        assert_eq!(run(14, "moveWordLeft:").1, 11..11);
+        assert_eq!(run(14, "moveWordLeftAndModifySelection:").1, 11..14);
+        assert_eq!(run(6, "moveWordRightAndModifySelection:").1, 6..11);
     }
 }
 

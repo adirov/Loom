@@ -3,54 +3,92 @@
 use loom_gpui::runtime_render::{DesktopMeasurer, DesktopPictures, NativePage, with_glyphs};
 use loom_render::{
     Frame, TableRange,
-    list::{Command, DisplayList},
+    list::{Command, DisplayList, Surface},
+    picture_layer::PictureLayer,
     scene_drawing::SceneDrawing,
-    software::paint_with_pictures,
+    software::{GlyphSource, paint_on_background},
 };
-use loom_tools::runner::shot::{HostedShot, command_with_host};
+use loom_tools::runner::{
+    previews,
+    shot::{self, HostedShot, PageSnapshot},
+};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    loom_tools::driver::run_with_shot(&args, |shot_args| {
-        command_with_host(shot_args, |shot| {
-            with_glyphs(|glyphs| {
-                let mut host = DesktopMeasurer::new(HostedShot::BACKING);
-                host.proof(shot.scenario.theme.as_deref() == Some("dark"));
-                shot.capture(&mut host, |surface, snapshot| {
-                    let mut native = NativePage::default();
-                    let prepared = native.proof_scene(&snapshot)?;
-                    let runtime = prepared.frame();
-                    let viewport = Frame {
-                        width: surface.width.into(),
-                        height: surface.height.into(),
-                        ..Frame::default()
-                    };
-                    let pixels = if let Some(scene) = snapshot.display.drawing() {
-                        let drawing =
-                            SceneDrawing::new(scene, viewport, runtime.resources, snapshot.display)
-                                .map_err(|error| {
-                                    format!("could not prepare screenshot: {error:?}")
-                                })?;
-                        paint_with_pictures(
-                            surface,
-                            drawing.list(),
-                            drawing.frame(runtime),
-                            Some(glyphs),
-                            &DesktopPictures,
-                        )
-                    } else {
-                        let count = runtime.display.layers.len() as u32;
-                        let commands = [Command::Layers(TableRange { start: 0, count })];
-                        let list = DisplayList {
-                            commands: if count == 0 { &[] } else { &commands },
-                            ..Default::default()
-                        };
-                        paint_with_pictures(surface, list, runtime, Some(glyphs), &DesktopPictures)
-                    };
-                    pixels.map_err(|error| format!("could not paint screenshot: {error:?}"))
+    loom_tools::driver::run_with_captures(
+        &args,
+        |args| {
+            shot::command_with_host(args, |shot| {
+                hosted(shot, |shot, host, glyphs| {
+                    shot.capture(host, |surface, snapshot| {
+                        paint(surface, snapshot, glyphs, None)
+                    })
                 })
             })
-        })
+        },
+        |args| {
+            previews::command_with_host(args, |shot| {
+                hosted(shot, |shot, host, glyphs| {
+                    let background = shot.background();
+                    shot.preview_raster(host, |surface, snapshot| {
+                        paint(surface, snapshot, glyphs, background)
+                    })
+                })
+            })
+        },
+    )
+}
+
+fn hosted<T>(
+    shot: HostedShot<'_>,
+    capture: impl FnOnce(HostedShot<'_>, &mut DesktopMeasurer, &dyn GlyphSource) -> Result<T, String>,
+) -> Result<T, String> {
+    with_glyphs(|glyphs| {
+        let mut host = DesktopMeasurer::new(shot.backing());
+        host.proof(shot.scenario.theme.as_deref() == Some("dark"));
+        capture(shot, &mut host, glyphs)
     })
+}
+
+fn paint(
+    surface: Surface,
+    snapshot: PageSnapshot<'_, '_>,
+    glyphs: &dyn GlyphSource,
+    background: Option<[f32; 4]>,
+) -> Result<PictureLayer, String> {
+    let mut native = NativePage::default();
+    let prepared = native.proof_scene(&snapshot)?;
+    let runtime = prepared.frame();
+    let (width, height) = if background.is_some() {
+        (snapshot.viewport.width, snapshot.viewport.height)
+    } else {
+        (surface.width.into(), surface.height.into())
+    };
+    let viewport = Frame {
+        width,
+        height,
+        ..Frame::default()
+    };
+    let pixels = if let Some(scene) = snapshot.display.drawing() {
+        let drawing = SceneDrawing::new(scene, viewport, runtime.resources, snapshot.display)
+            .map_err(|error| format!("could not prepare screenshot: {error:?}"))?;
+        paint_on_background(
+            surface,
+            drawing.list(),
+            drawing.frame(runtime),
+            glyphs,
+            &DesktopPictures,
+            background,
+        )
+    } else {
+        let count = runtime.display.layers.len() as u32;
+        let commands = [Command::Layers(TableRange { start: 0, count })];
+        let list = DisplayList {
+            commands: if count == 0 { &[] } else { &commands },
+            ..Default::default()
+        };
+        paint_on_background(surface, list, runtime, glyphs, &DesktopPictures, background)
+    };
+    pixels.map_err(|error| format!("could not paint screenshot: {error:?}"))
 }

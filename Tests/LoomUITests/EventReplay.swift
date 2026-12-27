@@ -113,6 +113,7 @@ final class EventStage {
     }
 
     func show() {
+        view.rustPage?.flushPendingSync()
         view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }
         CATransaction.flush()
     }

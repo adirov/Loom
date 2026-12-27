@@ -127,6 +127,26 @@ impl Whole {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Hosted {
+    element: u64,
+    place: gpui::Bounds<gpui::Pixels>,
+    image: gpui::ImageId,
+}
+
+impl Hosted {
+    pub(super) fn drawn(element: u64, at: usize) -> Option<Self> {
+        stage(|s| match s.frame.items.get(at..)? {
+            [Item { shape: Shape::Image(draw), .. }] => Some(Self { element, place: draw.image, image: draw.data.id }),
+            _ => None,
+        })
+    }
+
+    fn shows(&self, draw: &super::media::Draw) -> bool {
+        self.place == draw.image && self.image == draw.data.id
+    }
+}
+
 pub(super) struct Source {
     space: Affine,
     wholes: Vec<Whole>,
@@ -139,7 +159,7 @@ pub(super) struct Source {
     id: u64,
     stops: Vec<(Frame, f64)>,
     items: Range<usize>,
-    media: std::collections::BTreeMap<usize, u64>,
+    media: std::collections::BTreeMap<usize, Hosted>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
     scales: Vec<(Range<usize>, drawing::ExitScale)>,
@@ -206,7 +226,7 @@ impl Source {
         self.matched.extend(below.matched);
         self.slides.extend(below.slides);
         self.arrivals.extend(below.arrivals.into_iter().map(|(at, child)| (at + count, child)));
-        self.media.extend(below.media.into_iter().map(|(at, id)| (at + count, id)));
+        self.media.extend(below.media.into_iter().map(|(at, hosted)| (at + count, hosted)));
         self.drops.extend(below.drops.into_iter().map(|(at, drop)| (at + count, drop)));
         self.shadow_alphas.extend(below.shadow_alphas.into_iter().map(|(at, alpha)| (at + count, alpha)));
     }
@@ -371,7 +391,7 @@ fn hold_unseen(
         waves: batch.waves.split_off(waves),
         arrivals: batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect(),
         scroll_snap: batch.scroll_snap,
-        media: batch.exit_media.split_off(&start).into_iter().map(|(at, id)| (at - start, id)).collect(),
+        media: batch.exit_media.split_off(&start).into_iter().map(|(at, hosted)| (at - start, hosted)).collect(),
         drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
         shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: batch.lenses.split_off(lenses),
@@ -455,7 +475,7 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]
         stops: batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect(),
         items: start..end,
         arrivals,
-        media: batch.exit_media.range(start..end).map(|(&at, &id)| (at - start, id)).collect(),
+        media: batch.exit_media.range(start..end).map(|(&at, &hosted)| (at - start, hosted)).collect(),
         drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
         shadow_alphas: batch.exit_shadows.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
         scales,
@@ -797,8 +817,9 @@ impl Groups {
                 let mut replay = |opacity: f64| {
                     let (scale, by) = if scales { (size, [x, y]) } else { (1., [0.; 2]) };
                     for lens in &source.joined {
-                        let bytes = lens.program_at(opacity, scale, by).ok_or(Error::Effect)?;
-                        crate::desktop::glass::loom_glass(bytes.as_slice().into());
+                        if let Some(bytes) = lens.program_at(opacity, scale, by) {
+                            crate::desktop::glass::loom_glass(bytes.as_slice().into());
+                        }
                     }
                     let repositions = scales || geometry.is_some();
                     let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || batch.has_edge);
@@ -865,9 +886,9 @@ impl Groups {
                             }
                             let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
                             if let Shape::Image(image) = &mut shape
-                                && let Some(id) = source.media.get(&local)
+                                && let Some((_, hosted)) = source.media.range(..=local).rev().find(|(_, hosted)| hosted.shows(image))
                                 && let Some(picture) = batch.runtime.and_then(|f| f.resources.grouped_media().iter()
-                                    .find(|(owner, media)| *owner == sample.id && media.element == *id)
+                                    .find(|(owner, media)| *owner == sample.id && media.element == hosted.element)
                                     .and_then(|(_, media)| media.picture))
                                 && let Some(data) = super::media::image_data(picture.handle, picture.time, image.image.size.width.into(), image.image.size.height.into(), picture.tint.unwrap_or(0), picture.grows, s.scale)
                             {
@@ -912,9 +933,10 @@ impl Groups {
                                 if factor != 1. || scales || slid.is_some() {
                                     let slid = slid.unwrap_or_default().by;
                                     let by = [by[0] + slid[0] * scale, by[1] + slid[1] * scale];
-                                    let bytes = lens(index)
-                                        .and_then(|lens| lens.program_at(factor, scale, by))
-                                        .ok_or(Error::Effect)?;
+                                    let lens = lens(index).ok_or(Error::Effect)?;
+                                    let Some(bytes) = lens.program_at(factor, scale, by) else {
+                                        continue;
+                                    };
                                     *glass = crate::desktop::glass::Glass::with_content(&bytes)
                                         .ok_or(Error::Effect)?;
                                 }
@@ -1401,6 +1423,7 @@ pub(super) fn adjust_opacity(
         Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
         Shape::Image(draw) => adjust(&mut draw.opacity),
         Shape::Pattern(pattern) => adjust(&mut pattern.opacity),
+        Shape::Turned(turned) => adjust(&mut Rc::make_mut(turned).opacity),
         Shape::Backdrop(drop) => drop.place(drop.bounds, 1., factor as f32),
         Shape::Masked(inner, _) => return adjust_opacity(inner, stops, factor),
         _ => return false,

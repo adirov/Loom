@@ -8,7 +8,7 @@ import tempfile
 
 
 TARGETS = ["compiler", "runtime", "json", "regex", "date", "vm"]
-FILES = ["audioPayload", "shader", "spelling", "zstandard", "soundFile", "aseprite"]
+FILES = ["audioPayload", "shader", "spelling", "zstandard", "soundFile", "aseprite", "modelPayload", "gltf"]
 SEEDS = [7, 4269, 0x10AD, 2**64 - 1]
 
 
@@ -152,9 +152,9 @@ final class ZZRustParity: XCTestCase {
 """
 
 
-def compare_package(rust, repo, scratch, count):
+def compare_package(rust, repo, scratch, count, only=None):
     targets = ["decoder", *TARGETS, *FILES]
-    jobs = [(t, seed, start, count if start == 0 else 20) for t in targets for seed in SEEDS for start in (0, 47790)]
+    jobs = [(t, seed, start, count if start == 0 else 20) for t in targets for seed in SEEDS for start in (0, 47790) if not only or t in only]
     test = repo / "Tests/LoomFuzzTests/ZZRustParity.swift"
     with tempfile.TemporaryDirectory() as tmp:
         dump = Path(tmp) / "dump.tsv"
@@ -175,6 +175,10 @@ def compare_package(rust, repo, scratch, count):
     differing = sorted({a.split("\t")[0] for a, b in zip(swift, rusty) if a != b})
     if differing:
         print("different inputs for", ", ".join(differing))
+        for a, b in [(a, b) for a, b in zip(swift, rusty) if a != b][:6]:
+            x, y = a.split("\t"), b.split("\t")
+            first = next((i for i in range(min(len(x[3]), len(y[3]))) if x[3][i] != y[3][i]), min(len(x[3]), len(y[3])))
+            print(f"  {x[0]} seed {x[1]} iteration {x[2]}: {len(x[3]) // 2} bytes in Swift, {len(y[3]) // 2} in Rust, first difference at byte {first // 2}")
     equal = sum(a == b for a, b in zip(swift, rusty)) if len(swift) == len(rusty) else 0
     print(f"{equal}/{len(rusty)} identical inputs from the real LoomFuzz module")
     return equal == len(rusty)
@@ -219,9 +223,10 @@ if __name__ == "__main__":
     p.add_argument("--swiftc", default="swiftc")
     p.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3])
     p.add_argument("--count", type=int, default=400, help="iterations per target and seed")
+    p.add_argument("--only", help="comma separated targets for the --package comparison")
     p.add_argument("--package", help="a scratch path: also compare with the real LoomFuzz module through `swift test`")
     a = p.parse_args()
     ok = compare(a.swiftc, a.rust, a.repo, a.count)
     if a.package:
-        ok = compare_package(a.rust, a.repo, a.package, a.count) and ok
+        ok = compare_package(a.rust, a.repo, a.package, a.count, a.only.split(",") if a.only else None) and ok
     raise SystemExit(not ok)

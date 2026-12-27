@@ -94,8 +94,7 @@ final class InterfaceScaleTests: XCTestCase {
         final class VisibleWindow: NSWindow {
             override var isVisible: Bool { true }
         }
-        let window = VisibleWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = VisibleWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         defer { window.close() }
         let root = try XCTUnwrap(window.contentView)
         root.wantsLayer = true

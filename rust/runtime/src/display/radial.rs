@@ -156,7 +156,6 @@ pub(super) struct Motion {
     model: RadialProgress,
     last: Option<Meter>,
     icons: Vec<Icon>,
-    pub drawn: bool,
 }
 
 pub(super) struct Icons {
@@ -175,7 +174,6 @@ impl Motion {
         grid: Grid,
         now: Option<f64>,
     ) -> RadialProgress {
-        self.drawn = true;
         let time = now.unwrap_or_default();
         let model = &mut self.model;
         let shape = |model: &RadialProgress| {

@@ -10,6 +10,8 @@ final class TypingRecordingTests: DesktopTextTestCase {
 
     #if os(Windows)
     func testTheKeysOfWindowsFollowTheRecording() throws { try replay("typing-keys-windows") }
+    #elseif os(Linux)
+    func testTheKeysOfLinuxFollowTheRecording() throws { try replay("typing-keys-linux") }
     #endif
 
     private var screen: Screen!

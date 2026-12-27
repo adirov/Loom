@@ -241,6 +241,9 @@ pub(crate) fn accessibility_action(
                 Some((AccessAction::StepField(integer(field)?, is_up), Tap::default()))
             }
             (10, &[field, value]) => Some((AccessAction::SetField(integer(field)?, scalar(value)?), Tap::default())),
+            (11, &[index]) => Some((AccessAction::Token(integer(index)?), Tap::default())),
+            (12, &[]) => Some((AccessAction::Reveal(None), Tap::default())),
+            (12, &[index]) => Some((AccessAction::Reveal(Some(integer(index)?)), Tap::default())),
             _ => None,
         })?;
         let handle = find::<PageHandle>(id)?;
@@ -271,6 +274,7 @@ pub(crate) fn accessibility_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use loom_runtime::model::Frame;
     use crate::page::{Output, accessibility, motion_tests::test_page, perform};
     use loom_runtime::access::Role;
 
@@ -314,9 +318,21 @@ mod tests {
         send(id, action, &packet)
     }
 
+    fn act_on_one(id: u64, index: i64) -> bool {
+        send(id, 11, &one(index))
+    }
+
+    fn one(index: i64) -> Vec<u8> {
+        [&b"LPI1\x06\x01\0\0\0\x03"[..], &index.to_le_bytes()].concat()
+    }
+
     fn send(id: u64, action: u32, packet: &[u8]) -> bool {
+        send_to(id, 0, action, packet)
+    }
+
+    fn send_to(id: u64, row: u32, action: u32, packet: &[u8]) -> bool {
         let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
-        let answer = accessibility_action(id, revision, 0, action, Some(packet));
+        let answer = accessibility_action(id, revision, row, action, Some(packet));
         if answer.state == crate::REFUSED {
             return false;
         }
@@ -392,6 +408,30 @@ mod tests {
     }
 
     #[test]
+    fn a_row_or_a_part_of_it_scrolls_into_sight() {
+        for (index, y) in [(None, Some(60.)), (Some(1), Some(60.)), (Some(2), None), (Some(-1), None)] {
+            let id = open("state code = \"\"\nScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 500); CodeField(count: 2, code: $code).frame(width: 100, height: 40) } }.frame(width: 100, height: 100)");
+            let stands_at = || {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.lock().unwrap();
+                let page = &mut guard.as_mut().unwrap().page;
+                let view = page.snapshot().unwrap();
+                let instance = view.access[1].instance;
+                let identity = view.session.instances()[instance as usize].identity;
+                let window = Frame { x: 0., y: 0., width: 1000., height: 1000. };
+                let frame = page.spoken_frame(instance, identity, (u32::MAX, 0.), window, false).unwrap();
+                frame.map(|frame| frame.y)
+            };
+            assert_eq!(stands_at(), None);
+            let packet = index.map_or(b"LPI1\x06\0\0\0\0".to_vec(), one);
+            assert_eq!(send_to(id, 1, 12, &packet), y.is_some());
+            assert_eq!(stands_at(), y);
+            assert!(!act(id, 12, &[1., 2.]));
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn the_cells_of_a_code_field_follow_its_segments() {
         let id = open("state code = \"5\"\nCodeField(count: 2, code: $code)");
         let answer = accessibility(id);
@@ -409,6 +449,45 @@ mod tests {
         assert!(bytes.ends_with(&end), "{:?}", &bytes[36..]);
         assert!(crate::free(answer.id));
         assert!(!act(id, 0, &[0.; 4]));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_tokens_of_a_field_are_told_and_pressed() {
+        let id = open("state shown = false\nstate q = \"\"\nif shown { TokenField(\"\", text: $q, tokens: [[\"id\": 1, \"title\": \"A\"], [\"id\": 1, \"title\": \"B\"]]).frame(width: 150, height: 40) }");
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let size = loom_runtime::layout::box_model::Size { width: 10., height: 16. };
+            for title in ["A", "B"] {
+                let answers = (0..4).map(|instance| ((instance, 1, 150f64.to_bits()), loom_runtime::layout::engine::TextAnswer { size, reusable: true }));
+                live.metrics.texts.insert(title.into(), answers.collect());
+            }
+            let shown = loom_runtime::session::Event::Set(loom_runtime::model::SlotId(0), Input::Bool(true));
+            perform(live, live.surface, &[shown], &[], Output::Advance).unwrap();
+            assert!(!live.metrics.missing);
+        }
+        let told = |chosen: Option<usize>| {
+            let answer = accessibility(id);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(bytes[36], Role::Tokens as u8);
+            let mut part = [1u32 << 5 | 1 << 12, 2].map(u32::to_le_bytes).concat();
+            for (index, title) in [b'A', b'B'].into_iter().enumerate() {
+                part.extend(1u32.to_le_bytes());
+                part.extend([title, u8::from(chosen == Some(index))]);
+            }
+            assert_eq!(bytes.windows(part.len()).filter(|window| *window == part).count(), 1, "{:?}", &bytes[36..]);
+            assert!(crate::free(answer.id));
+        };
+        told(None);
+        assert!(act_on_one(id, 1));
+        told(Some(1));
+        for index in [2, -1] {
+            assert!(!act_on_one(id, index));
+        }
+        assert!(!act(id, 0, &[0.; 4]));
+        told(Some(1));
         assert!(crate::free(id));
     }
 

@@ -8,12 +8,9 @@ public enum LoomWritingDirection {
         style.baseIsRightToLeft ?? resolvesRightToLeft(paragraph)
     }
 
-    static func paragraphIsRightToLeft(_ text: NSAttributedString, at index: Int) -> Bool? {
-        paragraphIsRightToLeft(text, characters: text.string as NSString, at: index)
-    }
-
-    static func paragraphIsRightToLeft(_ text: NSAttributedString, characters: NSString, at index: Int) -> Bool? {
-        paragraphContents(characters, at: index).map { contents in
+    static func paragraphIsRightToLeft(_ text: NSAttributedString, characters shared: NSString? = nil, at index: Int) -> Bool? {
+        let characters = shared ?? text.string as NSString
+        return paragraphContents(characters, at: index).map { contents in
             let style = contents.location < text.length ? text.attribute(.paragraphStyle, at: contents.location, effectiveRange: nil) : nil
             return isRightToLeft(characters.substring(with: contents), style: TextEditorParagraphStyle(style))
         }

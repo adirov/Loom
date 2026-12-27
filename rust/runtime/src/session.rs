@@ -487,6 +487,7 @@ pub struct Session<'a> {
     identities: std::cell::Cell<Option<Identities>>,
     places: HashMap<InstanceId, usize>,
     revision: u64,
+    list_patch_base: u64,
     next_identity: u64,
     plans: kept_rows::Plans,
     calls: crate::vm::Calls,
@@ -1549,6 +1550,7 @@ impl<'a> Session<'a> {
             identities: Default::default(),
             places: HashMap::new(),
             revision: 1,
+            list_patch_base: 1,
             plans: Default::default(),
             calls,
         })
@@ -1755,6 +1757,13 @@ impl<'a> Session<'a> {
 
     pub fn rearranged(&self) -> Option<&Rearranged> {
         self.frame.rearranged.as_ref()
+    }
+
+    pub(crate) fn rearranged_since(&self, revision: u64) -> Option<&Rearranged> {
+        self.rearranged().filter(|change| {
+            revision == self.revision - 1
+                || change.from_list_ops && (self.list_patch_base..self.revision).contains(&revision)
+        })
     }
 
     pub fn reused_instances(&self) -> &[Range<u32>] {

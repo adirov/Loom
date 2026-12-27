@@ -1,0 +1,10 @@
+state is_tall = false
+
+func shape(is_tall) = is_tall ? "M0 0L10 0L10 20Z" : "M0 0L20 0L20 10Z"
+
+on turn() { is_tall = !is_tall }
+
+VStack {
+    Path(shape(is_tall)).fill("#ff0000").frame(width: 100, height: 100).animation(duration: 1, curve: "linear").id("moved")
+    Path(shape(true)).fill("#ff0000").frame(width: 100, height: 100).keyframes(path: [shape(true), shape(false)], duration: 1, curve: "linear").id("keyed")
+}

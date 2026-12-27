@@ -70,11 +70,9 @@ final class DocumentModalTests: XCTestCase {
     }
 
     private func window() -> QuietWindow {
-        let window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
         root.wantsLayer = true
-        window.contentView = root
+        let window = QuietWindow(root)
         return window
     }
 

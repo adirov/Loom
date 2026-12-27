@@ -23,7 +23,6 @@ pub struct CodeFieldSample {
 
 #[derive(Default)]
 pub(crate) struct CodeDigits {
-    pub(crate) drawn: bool,
     pub(crate) instance: u32,
     entry: CodeEntry,
     cells: CodeDigitCells,
@@ -74,7 +73,6 @@ impl CodeDigits {
         disabled: bool,
         time: f64,
     ) -> bool {
-        self.drawn = true;
         self.instance = instance;
         let _ = self.entry.resize(i32::from(count));
         let _ = self.entry.show(&DecimalCharacters, text);

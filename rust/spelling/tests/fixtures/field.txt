@@ -1,0 +1,984 @@
+field
+o uvm a|7-7|2-11|0|10011|
+o uvm a|6-6|0-100|0|00000|
+o  uvm a|2-2|0-100|0|11011|
+o  uvm a|0-0|0-100|0|00000|
+o  uvm a|4-4|0-100|0|00000|
+o  uvmre a|8-8|0-100|0|10000|
+o  uvmre am|11-11|0-100|0|10010|
+o  mre am|3-3|1-10|0|11011|
+o  umre am|4-4|0-100|0|00011|
+o  umre sham|10-10|0-100|0|01111|
+o  umre shmam|11-11|8-15|0|10011|
+o  umre shgq|12-12|0-100|0|10010|3-7
+oww umre shgq|3-3|13-15|0|10011|4-8
+owwnrhgq|5-5|0-100|0|00000|
+owwnrhgq|7-7|7-7|0|10000|
+owwnrhgq|5-5|0-100|0|00000|
+ows|3-3|0-100|0|10000|
+|0-0|0-100|0|01000|
+v|1-1|0-100|0|10100|
+v|1-1|0-100|0|00100|
+v|1-1|0-100|0|00000|
+v|1-1|1-2|0|00000|
+v |2-2|2-7|0|10111|
+v |2-2|0-100|0|00000|
+v|1-1|0-1|0|11011|
+v|0-0|0-100|0|00000|
+v|1-1|0-100|0|00100|
+v |2-2|1-4|0|10100|
+vbfxobh |8-8|0-100|0|11011|
+vbfxoz p   abh |12-12|0-100|0|11011|
+vbfxoz p    abh |11-11|0-100|0|10000|
+vbfxoz p    abh |5-5|1-11|0|00000|
+vbfxoz p    abh |12-15|13-21|0|00000|
+vbfxoz p    abh |5-6|9-20|0|00000|
+vbfxoz p  fr  hq   abh |16-16|21-21|0|00010|
+vbfxoz p  fr  hq   abh |12-12|0-100|0|10000|
+vbfxoz p  fr qpuknxt hq   abh |20-20|4-8|0|00010|
+vbfxoz p  fr qpuknxt hq   habh |27-27|0-100|0|11110|
+vbfxoz p  fr qpuknxt hq   hah|29-29|21-29|0|10010|
+vbyxoz p  fr qpuknxt hq   hah|3-3|0-100|0|00010|
+field
+w|1-1|0-100|0|00000|
+wx|2-2|0-3|0|10100|
+wx|2-2|0-100|0|00000|
+wx|0-2|0-100|0|00100|
+wgox|3-3|0-100|0|00000|0-4
+wgox|3-3|0-100|0|00000|0-4
+w |2-2|0-100|0|10000|
+w u|3-3|0-100|0|00000|
+w u|0-0|0-100|0|00000|
+wn u|2-2|0-100|0|00000|
+wn uy|5-5|0-100|0|00000|
+wjn uy|2-2|0-100|1|10100|0-3
+wxjn uy|2-2|0-100|1|10000|
+wxjdn uy|4-4|0-100|1|01111|
+wxjdn lglbrs uy|13-13|0-100|1|10011|
+wxjdn lglbrs uy|12-12|0-100|1|00000|6-12
+wxclbrs uy|3-3|0-100|1|10100|
+wxclbrs uyc|11-11|0-100|1|10000|
+wxcl  uyc|5-5|9-9|1|10011|
+wxcl  h|7-7|0-100|1|00011|
+wxjcl  h|3-3|2-4|1|11011|
+wxgjcl  h|3-3|0-8|1|10011|
+wxgjcl  h|4-4|0-100|1|00000|
+wxgjcl  h|6-6|0-100|1|00000|
+wxgjclp|7-7|1-1|1|00011|
+wxgjclpp|7-7|0-100|1|00000|
+wxgjclpp|4-8|0-100|1|00000|
+wxgjc lpp|6-6|0-100|1|00000|6-9
+wxgjc lpp|1-1|0-100|1|00100|6-9
+wxgj|4-4|0-100|1|10000|
+wxgj|3-3|0-100|1|01000|
+wxgj|2-2|0-0|1|10000|
+wxgij|4-4|0-100|1|10000|
+x|1-1|0-100|1|00000|
+x|0-0|0-100|1|00000|
+di|2-2|0-100|1|10000|
+dic|3-3|0-100|1|00000|0-3
+d |2-2|1-7|1|10000|
+d w  zzn |8-8|0-100|1|00000|5-8
+d w  la htidzzn |12-12|16-21|1|11011|
+field
+|0-0|0-9|0|00100|
+|0-0|0-100|0|01000|
+u|1-1|1-7|0|10111|
+una|3-3|0-100|0|10000|
+unaf|4-4|0-100|0|01011|
+un  af|4-4|0-100|0|00000|
+i  af|1-1|4-11|0|00011|
+i  af|0-0|0-100|0|10000|
+i  af|0-0|0-100|0|00000|
+i  ac|5-5|0-100|0|11011|
+i  ac|2-2|0-100|0|10000|
+i  ac|1-1|0-100|0|00000|
+is  ac|2-2|0-100|0|10100|
+is r ac|4-4|0-100|0|00000|
+is r acc|7-7|0-100|0|10000|
+is r acc|3-3|0-100|0|00100|
+is r a |7-7|0-100|0|01111|
+is r a t|8-8|0-100|0|10000|
+ibs r a t|2-2|0-100|0|10000|
+ibs ayl  ser a t|11-11|7-15|0|00011|
+ibs ayl   ter a t|11-11|0-100|0|11011|
+ibs ayl   ter a t|8-8|0-100|0|00011|
+ibs ay  l   ter a t|8-8|0-100|0|11111|
+ibs ay  l   ter af|18-18|0-100|0|11011|
+ibs ay  l   ter af|16-16|0-100|1|00100|0-3 12-15
+ibs ay  l   ter af|5-5|0-100|1|00000|0-3 12-15
+ibs ay  l l  ter af|11-11|18-28|1|11010|0-3 13-16
+ibs ay  l l  |13-13|0-100|1|10010|0-3
+ibsbmov cb l l  |10-10|0-100|1|10010|
+ibsbmov cb l ltb  |16-16|11-12|2|10011|
+ibsbmov cb l ltb  |15-15|1-12|2|00010|8-10
+ibsbmov cb fwhthxzl ltb  |18-18|0-100|2|10010|8-10
+ibsbmov  cb fwhthxzl ltb  |8-8|0-100|2|01011|
+ibsbmoov  cb fwhthxzl ltb  |7-7|10-21|2|00011|13-21
+ibsbmoov  cb fc ltb  |15-15|0-100|2|00011|0-8
+ib ymv  dsbmoov  cb fc ltb  |9-9|0-100|2|10010|0-2
+iba os xc ymv  dsbmoov  cb fc ltb  |9-9|0-100|2|11011|
+iba os xc ymv  dsbmoov  cb fc ltb  |18-22|0-100|2|00110|4-6 7-9
+iba os xc ymv  dsbmoov  cb fc  ltb  |31-31|0-100|2|11010|4-6 7-9
+iba os xc ymv  dsbmoov  cb fc  ltb a|36-36|0-100|2|10010|4-6 7-9
+field
+y|1-1|0-100|0|00100|
+y|0-0|0-100|0|00000|
+yk|2-2|0-100|0|10000|
+ykd|3-3|0-4|0|00000|
+ykd|3-3|0-100|0|00000|
+ykdywhrc g|10-10|10-12|0|10011|
+ykmqdywhrc g|4-4|0-100|0|10010|
+ygkmqdywhrc g|2-2|0-100|0|10010|
+ygkmq rc g|6-6|0-100|0|00011|
+ygkmq wrc g|7-7|6-15|0|10011|
+ygkmq wrc g|4-4|6-6|0|00011|
+ygkmq zc g|7-7|8-13|0|10000|
+yxygkmq zc g|2-2|2-4|0|01011|
+ykmq zc g|1-1|0-100|0|00011|
+ynkmq zc g|2-2|0-100|0|10011|
+ynkmq zc g|10-10|7-8|0|00011|
+yhnnkmq zc g|3-3|3-7|0|01011|
+yx zc g|2-2|0-2|0|11011|
+yx zc g|0-0|0-100|0|00100|
+yxo  zc g|4-4|0-100|0|10000|
+yxo  zc g|8-8|0-100|0|00000|
+yxi o  zc g|4-4|0-100|0|11011|
+yxi o  zc g|3-3|0-100|0|01011|
+yxi o  zc g|3-3|7-17|0|00011|
+yxi o  z c g|9-9|0-100|0|10111|
+yxi o   z c g|6-6|10-14|0|00011|
+yxi o   qthv e z c g|15-15|0-100|0|10010|8-12
+yxi o   qthv e ztuydbla|23-23|0-100|0|10000|8-12
+yxi o   qthv e ztuydblaxr  kh |30-30|0-100|0|00000|8-12 15-25
+yxi o   qthv e ztuydblaxr  kh |11-11|19-25|0|00000|8-12 15-25
+yxi o   qthv e ztuydblw axr  kh |24-24|0-100|0|00000|8-12
+yxi o   qthv e ztuydblw axr  kh |25-25|0-100|0|00000|8-12
+yxi o   qthv edblw axr  kh |14-14|19-26|0|10010|8-12
+yxi o   qthv edblw axr  kh |3-3|0-100|0|10100|8-12
+yxi o   qthv edblw axr  kh |8-8|0-100|0|10100|8-12
+yxi o   qthv edblwpdnpjgbkh |25-25|0-1|0|10010|8-12
+yxi o   qthv edblwpdnpjgbkh |24-24|15-17|0|00010|8-12
+yxi o   qthtbv edblwpdnpjgbkh |13-13|18-25|0|11010|
+yxi o   rqthtbv edblwpdnpjgbkh |9-9|11-17|0|10010|
+yxxeskkhmi o   rqthtbv edblwpdnpjgbkh |9-9|0-100|0|10010|
+field
+|0-0|0-6|0|10000|
+x|1-1|1-10|0|10011|
+x |2-2|0-100|0|00000|
+x   |3-3|3-11|0|11011|
+x  vv |5-5|6-6|0|10011|
+x  vv |2-2|4-6|0|10011|
+x  vkbh cif|11-11|10-10|0|10011|
+x  vif|4-4|2-3|0|10100|
+x  vifr |8-8|0-100|0|10100|3-7
+x  vifr |2-2|0-100|0|00100|3-7
+x  vi  |6-6|4-8|0|10000|
+x  vi  |3-3|0-100|0|00000|
+xci  vi  |3-3|0-100|0|10000|
+xci  vi  ev tnr |16-16|0-100|0|10011|
+xci  vi  hhev tnr |11-11|10-15|0|10010|
+xci  vi  hhem|13-13|1-3|0|00110|
+xci  vi  hhem|2-2|0-100|0|00000|9-13
+xci  vxcbqvfxi  hhem|13-13|13-13|0|00011|16-20
+xcyi  vxcbqvfxi  hhem|3-3|0-100|0|10011|17-21
+xcyi  vxcbqvfxi  hhem|18-18|0-100|0|00011|0-4 17-21
+xcyi   vxcbqvfxi  hhem|7-7|0-100|0|10000|0-4 18-22
+xcyi   vxcqbqvfxi  hhem|11-11|13-14|0|00010|0-4 19-23
+xcyi   vxcqbqvfxi  hhem|9-9|21-32|0|10010|0-4 19-23
+xcyi   vxcqhbqvfxi  hhem|12-12|0-6|0|10010|0-4 20-24
+xcyi   vxcqhbq vfxi  hhem|15-15|0-100|0|00010|0-4 7-14 21-25
+xcyi   vxbq vfxi  hhem|9-9|12-21|0|00111|0-4 18-22
+xcyi   vxbqal vfxi  hhem|13-13|18-26|0|10011|0-4 20-24
+ xcyi   vxbqal vfxi  hhem|1-1|0-100|0|01011|21-25
+ xcyi   vkqal vfxi  hhem|10-10|0-100|0|11111|20-24
+ xcyi   vkqal vfxi  hhemm|24-24|0-100|0|10111|1-5
+ sxcyi   vkqal vfxi  hhemm|2-2|12-22|0|10011|15-19
+ sxcyi   vkqal vfxi  hhemm|17-17|26-29|0|00011|15-19
+n sxcyi   vkqal vfxi  hhemm|1-1|0-100|0|10011|16-20
+n sxcyi   vkqal vfxi  hh emm|25-25|0-100|0|00010|16-20
+n sxcyi   vkqal vfxi  h h emm|24-24|0-100|0|11110|16-20
+n sxcyi   vkqal vfxi  emm|21-21|0-100|0|00000|16-20
+n sxcyi   vkjqal vfxi  emm|13-13|0-100|0|11010|17-21
+n sxcyi   vkjqal vfxi  emm|3-3|0-100|0|00000|17-21
+n sxcyi   vkjqal vfxi  emm|18-18|0-100|0|10000|17-21
+n olyi   vkjqal vfxi  emm|4-4|0-100|0|10000|16-20
+field
+|0-0|0-1|0|00000|
+ze|2-2|0-100|0|00100|
+zrjhtiyre|8-8|0-100|0|10000|
+zrjhtiyre|8-9|0-100|0|00000|
+zrjhtiyre|9-9|4-14|0|10000|
+zrjhtiyrklmakxie|15-15|0-100|0|00000|0-16
+zrjhvtiyrklmakxie|5-5|3-12|0|00000|
+zrjhvtiyrklcmakxie|12-12|12-17|1|00000|0-18
+zrjhvtiyrklcmakx ie|17-17|0-100|1|10000|
+zrjhvtiyrklcmakx ie|15-17|0-100|1|00000|
+zrjhvtiyrklcmakx i cnvcgme|25-25|0-100|2|01010|
+zrjhvtiyrklcmakx i cnvcgme|13-16|16-26|2|00100|
+zrjhvtiyrklcmak cgme|16-16|0-100|2|10000|
+zrjhvffth y ak cgme|12-12|0-100|2|11011|
+zrjhvffth y ak cgme|16-16|4-12|2|00010|12-14
+zrjhvffth y ak cgme|16-16|0-100|2|00000|12-14
+zrjhvffth y ak cvbweyzygme|23-23|20-21|2|00100|12-14 15-26
+zrjhvffth y ak cvbweyzygme|9-9|0-100|2|00000|12-14 15-26
+zrjhvffth y ak cvbweyzyg|24-24|1-1|2|00010|12-14
+zrjhvffth y ak cvbweyzyg|10-10|21-31|2|10000|12-14
+zrjhvt ffth y ak cvbweyzyg|7-7|0-100|2|00000|14-16
+zrjhvvt ffth y ak cvbweyzyg|6-6|0-100|2|10000|15-17
+zrjhvvt ffth y ak cvbweouyry v|30-30|0-100|2|10110|15-17
+zrjhvvt ffth y ak cvbweouyry v|23-23|0-100|2|10000|15-17
+zrjhvvt ffth y ak cvbweouhbkz phy v|32-32|0-100|2|10000|15-17 18-29
+zrjhvvt ffth y ak cvbweouhbkz phy v|13-13|0-100|2|10000|15-17 18-29
+zrjhvvt fftprh y ak cvbweouhbkz phy v|13-13|33-41|2|10010|17-19 20-31
+zrjhvvt fftprh y ak cvtvaywdfbweouhbkz phy v|29-29|0-100|2|01010|17-19
+zrjhvvt fftprh y ak cvtvaywdfbxrouhbkz phy v|32-32|39-44|2|01010|17-19
+zrjhvvt fftprhx y ak cvtvaywdfbxrouhbkz phy v|15-15|25-35|2|10010|18-20
+zrjhvvt fftprhx y ak kcvtvaywdfbxrouhbkz phy v|22-22|0-100|2|10010|18-20
+zrjhvvt fhu dy oftprhx y ak kcvtvaywdfbxrouhbkz phy v|16-16|0-100|2|11011|25-27
+zrjhvvt fhu dy oftprhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|53-53|27-28|2|00011|25-27
+zk rjhvvt fhu dy oftprhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|3-3|0-100|2|11011|27-29
+zk rjhvvt fhu dy oftprhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|18-18|0-100|2|00010|0-2 27-29
+zk qrjhvvt fhu dy oftprhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|4-4|0-100|2|10010|0-2 28-30
+zk qrjhvvt fhu  dy oftprhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|15-15|44-49|2|10011|0-2 29-31
+zk qrjhvvt fhu  dy oftp rhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|24-24|0-100|2|00010|0-2 30-32
+jizk qrjhvvt fhu  dy oftp rhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|2-2|0-100|2|10010|32-34
+jizk qrjhvvt fhu  dy oftp rhx y ak kcvtvaywdfbxrouhbkivt rtcz phy v|40-42|0-100|2|00010|32-34
+field
+  |2-2|0-100|0|10000|
+ys|2-2|0-100|0|10000|
+ ys|1-1|0-100|0|11111|
+ ysr|4-4|0-2|0|10000|
+ ysw|4-4|0-100|0|01011|
+k ysw|1-1|0-100|0|10011|
+k u ysw|3-3|0-100|0|10000|
+k u ysw|5-5|0-100|0|10100|
+k u ysfw|7-7|2-7|0|10000|
+k u ysfw |9-9|2-5|0|10111|
+kjsfw |2-2|0-100|0|10011|
+kjswfw |4-4|7-10|1|10011|
+npkjswfw |2-2|0-100|1|10100|
+npkjswfw |3-3|9-18|1|11000|
+npklnfw |5-5|0-100|1|11011|
+olnfw |1-1|0-100|1|10000|
+ qolnfw |2-2|0-4|1|11011|
+ qolnfw  |8-8|0-100|1|00011|1-7
+tolnfw  |1-1|6-14|1|10011|
+ctolnfw  |1-1|4-5|1|11011|
+ck  |3-3|4-4|1|01011|
+ |1-1|0-100|1|10000|
+ |1-1|0-100|1|00000|
+p |1-1|0-100|1|00000|
+p yw|4-4|0-100|1|00000|
+p yw|3-3|3-3|1|10100|
+p ywhfaerjw|10-10|0-100|1|00000|2-11
+p faerjw|3-3|0-100|1|00000|2-8
+pq faerjw|2-2|0-100|1|00000|3-9
+pq faerjwh|10-10|0-100|1|10000|
+pq faerjwh|7-7|0-100|1|00000|
+pq faeqh|7-7|0-100|1|10000|
+pql  faeqh|4-4|0-100|1|10011|0-3
+pql  faeqhp|11-11|0-8|1|10000|0-3
+pql  f aeqhp|7-7|9-13|1|10011|0-3
+pql  f aeqhp|12-12|7-11|1|00011|0-3
+pql  f  aeqhp|7-7|0-100|2|00000|8-13
+pql  f  aeqhp|2-2|0-100|2|00000|8-13
+pql  f  aeqhbp|13-13|0-100|2|00000|
+p ql  f  aeqhbp|2-2|0-100|2|10000|
+field
+|0-0|0-100|0|01100|
+s|1-1|1-1|0|00011|
+s|0-0|0-100|0|10000|
+s |2-2|0-100|0|10100|
+s z|3-3|0-100|0|10000|
+s zae|5-5|0-100|0|11011|
+s zae|0-0|1-8|0|00000|
+s g zae|4-4|2-12|0|10000|
+sq s wvu|8-8|0-100|0|10000|
+sq sdt zbqg wvu|11-11|0-100|0|00010|7-11
+sq dt zbqg wvu|3-3|12-13|0|11011|6-10
+sq y dt zbqg wvu|5-5|8-17|0|01011|8-12
+sq y dt zbv|11-11|0-100|0|10010|
+s zn  sdq y dt zbv|8-8|0-100|0|10110|
+s zn  sdq y dt zbvx|19-19|0-100|0|11010|
+s zn  sdq y dt zbvx |20-20|0-100|0|10000|15-19
+s zn  sdq y dt zb vx |18-18|0-100|0|10000|
+s zn  sdq y dt zb vx |3-3|0-100|0|10000|
+s zn  xsdq y dt zb vx |7-7|0-100|0|10000|
+s z    xsdq y dt zb vx |5-5|0-100|0|10011|
+s z  k  xsdq y dt zb vx |6-6|0-100|0|10011|
+s z  vu pbthk  xsdq y dt zb vx |12-12|0-100|0|00010|
+s z  vu pbthk  xsdq y zbx |24-24|0-100|0|10010|15-19
+s z  vu pbthk  xsdq y z bx |24-24|0-100|0|00000|15-19
+s z  vu pbthk  xsdq y z bx |8-8|0-100|0|00000|15-19
+s z  vu pbthk  xsdq y z bx |0-0|0-100|0|00000|15-19
+s z  vdju pbthk  xsdq y z bx |8-8|29-31|0|10011|17-21
+s z  vdju pbthkaq  xsdq y z bx |17-17|0-100|0|10010|5-9 19-23
+s z  vdju pbthkaq  xsdq y z bx |2-2|0-100|0|10000|5-9 10-17 19-23
+s z  vdju pbthkaq  xy q y z bx |22-22|0-100|1|10000|
+s z  vdju pbthkaq  xy q y z bx |10-14|0-100|1|00100|
+s z  vdju pbthkaq  x  q y z bx |21-21|0-100|1|00100|
+s z  vdju pbthkaq  x  q y z bx |23-23|17-27|1|10000|
+s z  vdju pbthkaq  x  q y z bxa|31-31|0-100|1|10100|28-31
+s z  vdju pbthkaq  x  q y z bxa|29-29|0-100|1|00000|28-31
+s z  vdju pbthkcaq  x  q y z bxa|16-16|0-100|1|01010|29-32
+s z  vdju pbthkcaq  x  q  bxa|26-26|27-32|1|10010|26-29
+s z  vdju pbthkceaq  x  q  bxa|17-17|0-100|1|00010|10-19 27-30
+s z  vdju pbthkceaq  x  q  bxa|24-24|5-11|1|00010|10-19 27-30
+s z  vdju pbthkceaq  x  q  bxa|27-29|25-33|1|00100|10-19 27-30
+field
+i sfo  |7-7|0-100|0|11011|
+iq sfo  |2-2|7-16|0|11011|
+iq sfo  |2-2|0-100|0|00000|
+iqlj|4-4|0-100|1|10000|
+iqlj|3-4|0-100|1|00000|
+iqlj|0-0|0-100|1|00000|
+k lj|2-2|2-12|1|10111|
+k lm|4-4|0-100|1|00000|
+k l jomq zm|10-10|0-100|1|10000|
+k l jomq u zm|10-10|0-100|1|10000|
+k l j m|6-6|3-6|1|10000|
+k l j m|7-7|0-100|1|11000|
+k l j m|6-6|0-100|1|10100|
+k ril j m|4-4|0-100|1|10000|
+ak ril j m|1-1|9-19|2|10111|
+ak ril jv|9-9|6-9|2|00011|7-9
+ak ril jv|4-4|9-9|2|00011|7-9
+ak ril jv|9-9|0-100|2|00000|0-2 7-9
+ak ril jrv|9-9|0-100|2|10100|0-2
+ak ril njrv|8-8|0-100|2|00000|0-2
+ak rirl njrv|6-6|0-100|2|00000|0-2
+ak rirl njrvg|13-13|10-18|2|00100|0-2 8-13
+ak rirl nojrvg|10-10|7-9|2|10011|0-2
+akd nojrvg|3-3|0-100|2|10011|
+akd nojrvg|7-7|0-100|2|01011|
+akd nojrvg|9-9|0-100|2|01011|
+akivg|3-3|0-100|2|01011|
+akihivg|4-4|5-10|2|00011|
+apkihivg|2-2|0-100|2|10000|
+apzi   mfivg|9-9|0-100|2|00000|7-12
+ lpzi   mfivg|2-2|0-100|2|11111|8-13
+ lpzinz   mfivg|7-7|8-11|2|10011|10-15
+ lpzifivg|5-5|0-100|2|10000|
+ lxzcf  jzifivg|9-9|0-100|2|01011|
+ lxzcf  jzifivgb|16-16|0-100|2|10000|1-6
+ lxzcf  jzifixjvgb|15-15|0-100|2|01010|1-6
+ lxzcf  jzifixjvgb|16-16|8-19|2|10000|1-6
+ l cf  jzifixjvgb|3-3|0-100|2|10011|
+ l cf  njzifixjvgb|8-8|0-100|2|00011|3-5
+ l cf  njzifixjvgb|1-5|2-2|2|00011|3-5
+field
+  pp eh|7-7|0-100|0|11011|
+  pp eh|1-1|0-100|0|10100|
+  pdp eh|4-4|0-100|0|00000|
+ veh|2-2|0-100|0|11011|
+ q veh|2-2|0-100|0|10100|
+ qfeh|3-3|0-100|0|01011|
+ qfelh|5-5|4-14|0|00000|
+ qfelh|3-3|0-4|0|01000|
+ qfe lh|5-5|0-9|0|00000|
+ qfegfnx    lh|11-11|0-100|0|10010|1-8
+ qfegfnx    lh|12-12|0-100|0|00000|1-8
+ qfegfnx    lh |15-15|0-100|0|10000|1-8
+ qfegfnx    lh |12-12|6-15|0|10000|1-8
+ qfegfnox    lh |8-8|0-100|0|10100|
+ qfeygfnox    lh |5-5|0-100|0|00000|
+ qfeygfnox    hlh |15-15|0-100|0|10000|
+ qfeygf    hlh |7-7|0-100|0|00110|
+ qfeygf cin  ey   hlh |15-15|22-28|0|10011|
+ qfeygf cin  ey   hlh  |22-22|0-100|0|10010|
+ qfeygfs cin  ey   hlh  |8-8|0-100|0|10010|
+ qfeygfs cin  ey   hlh  |11-11|8-12|0|00111|
+ qfeygfs c fin  ey   hlh  |12-12|0-100|0|10110|1-8
+ qfeygfs hi dyv c fin  ey   hlh  |15-15|32-35|0|10011|1-8
+ qfeygfs hi dyv c fin  ey   hqlh  |30-30|0-100|0|00010|1-8
+ qfe dyv c fin  ey   hqlh  |5-5|5-8|0|00011|
+ qfe dyv c fin   hqlh  |14-14|11-14|0|11011|
+ qfe  dyv c fin   hqlh  |5-5|16-27|0|10011|18-22
+ qfe  dyv c fin   hqlh  |20-23|0-100|0|00010|18-22
+ qfe  dyv c fin   hqg |21-21|0-100|0|10010|
+ qfe  dyv c fin   hqg |22-22|5-6|0|00110|
+ qfe  dyv mfin   hqg |11-11|0-100|0|10010|
+ qfe  dyv mfhrqc  xin   hqg |19-19|0-100|0|10010|
+dtqfe  dyv mfhrqc  xin   hqg |2-2|0-100|0|00010|
+dtqfe  dyv mfhrqc  xin   hqg |27-27|13-24|0|00010|
+dtqfey   dyv mfhrqc  xin   hqg |7-7|0-100|0|10010|
+dtqfey  x dyv mfhrqc  xin   hqg |9-9|23-30|0|11011|
+dtqfey  xd dyv mfhrqc  xin   hqg |10-10|24-30|0|00011|
+dtqfey  xsijjvevd dyv mfhrqc  xin   hqg |16-16|34-44|0|00011|
+dtqfey  xsijjvevd dyv mfhrqc  xin   hqg |31-31|0-100|0|00000|
+d tqfey  xsijjvevd dyv mfhrqc  xin   hqg |2-2|0-100|0|10000|
+field
+|0-0|0-100|0|00000|
+jwtstjm|7-7|0-100|0|11111|
+jw  tstjm|4-4|0-100|0|10000|
+jw  t dtjm|7-7|0-100|0|11011|
+jw  t dtjm|6-6|8-19|0|10011|
+jw  t dtjm|9-9|0-100|0|00000|6-10
+jw  t dtjm|0-4|0-100|0|00000|6-10
+jw  t dtjm|10-10|0-100|0|00000|6-10
+jw  iot dtjm|6-6|0-100|0|10000|8-12
+jw  iot igdtjm|10-10|0-100|0|10011|
+jw  iot igdtbjm|13-13|12-16|0|00100|8-15
+jw  iot fucuxdg|15-15|0-100|0|00000|8-15
+j ot fucuxdg|2-2|0-100|0|10000|5-12
+j ot fucum  e  kxdg|16-16|0-100|0|00011|
+jpfucum  e  kxdg|2-2|5-8|0|10011|
+jpfuc oum  e  kxdg|7-7|0-100|0|10010|
+jpfuc oum  e  kxdg|15-15|16-27|0|00011|
+jpfuc oum  e  kxz|17-17|0-100|0|10010|
+jpfuc oum  e  kxz|13-13|0-100|0|00000|
+jpfuc oum  e  kxz|4-4|0-100|0|00000|
+jp sfpkituc oum  e  kxz|9-9|3-12|0|00011|
+jp sfpkituc oum  e  kxz|1-1|0-100|0|00100|
+jp s oum  e  kxz|4-4|0-100|0|10000|
+jp s oum  e  kx |16-16|0-100|0|10000|
+j p s oum  e  kx |2-2|0-100|1|10000|6-9
+j p s oum  e  kxdw |18-18|0-100|1|10000|6-9
+jqwvu lw p s oum  e  kxdw |8-8|25-32|1|11011|13-16
+jqw vu lw p s oum  e  kxdw |4-4|2-13|1|00010|0-3 14-17
+jqw vu lwq p s oum  e  kxdw |10-10|0-100|2|10100|4-6
+jqw vu lwq p s oum  e  kxdw |15-18|0-100|2|00000|4-6
+jqw vu lwq p s oum  e  lkxdw |24-24|14-15|2|00010|4-6
+jqw vu lwq p s oum  e  lkxdw |23-23|0-100|2|10000|4-6
+jqw vu lwq p s oum  tse  lkxdw |22-22|0-100|2|00010|4-6
+jqw vuyl s oum  tse  lkxdw |8-8|2-7|2|00010|
+jqw vuyl s ogclvtrxum  tse  lkxdw |19-19|6-8|2|01010|
+jqw vuyl s ogclvtrxum  tse  lkxdw |22-22|0-100|2|10010|
+jqw vuyl s ogclvtrxum  tse  dw |29-29|0-100|2|01110|
+jqw vuyl s ogclvtrxum  tse  dw |25-25|0-100|2|00000|28-30
+jqw vuyl s ogclvtrxum  tse  dw |6-6|30-36|2|00100|28-30
+jqw vuylvtrxum  tse  dw |7-7|0-100|2|10100|21-23
+field
+ |1-1|0-100|0|00000|
+l |1-1|0-100|0|10100|
+l |1-1|1-12|0|00000|
+ |1-1|0-100|0|10000|
+ y|2-2|1-5|0|10000|
+ y|2-2|0-100|0|00000|
+ y |3-3|0-100|0|10000|
+ y |3-3|2-13|0|00000|
+ y u|4-4|0-100|0|00100|
+ yl zjxfz|9-9|0-100|0|10000|
+ yl zjxfz|6-9|0-100|0|00000|
+ yl zjxfz|2-2|6-13|0|01000|
+ yl zjx dc fwnfz|14-14|14-23|0|00011|
+ yl zjx dc fwnfz|0-1|0-100|0|00100|
+ yl zjx dc fwnfz|5-5|0-100|0|00000|
+ yl zjx dc fwnfz|9-9|0-100|0|00000|
+ yyl zjx dc fwnfz|2-2|14-16|0|10011|
+ yyltmmsnr  zjx dc fwnfz|11-11|0-100|0|00110|
+ yyltmmsnr  zjx dc fwnfz|22-22|15-17|0|00010|
+ yyltmmsnr  zjx dc fwnfz|15-15|0-100|0|00000|
+ drpfjoyyltmmsnr  zjx dc fwnfz|7-7|0-100|0|10000|
+ drpfjoyyltmmsnr  zjx dc fawnfz|27-27|0-100|0|10010|
+ drpfjoyyltmmsnr  zjx dc fawnfz|11-13|0-100|0|00000|
+ drpfjoyyltmmsnr  zjx dc fawnfz|8-8|31-36|0|00000|
+ drpfjoyyltmmsnr  zjx dc fawnfz|11-11|0-100|0|00000|
+ drpfjoyylu zjx dc fawnfz|12-12|0-100|0|11010|
+ drpfjoyylu zjx dc fawnfz|25-25|0-100|0|00000|1-11
+ drpfjwtoyylu zjx dc fawnfz|8-8|18-22|0|10011|
+ drpfjwtoyylu zjx dc fawnfz|21-21|0-100|0|01011|
+ drpfjwtoyylu zjx dc fawnfz|3-3|17-28|0|01011|
+ drpfjwtoyylu zjx dc fawnfz|22-22|18-18|0|00011|
+ drpfjwtoyylu zjjenitrd fawnfz|23-23|0-100|0|10010|
+ drpfjwtoyylvnitrd fawnfz|13-13|8-8|0|00010|
+ drpfjwtoyylvnitrd fawnfz|20-20|0-100|0|00000|
+ dmrpfjwtoyylvnitrd fawnfz|3-3|22-24|0|11011|
+fumrpfjwtoyylvnitrd fawnfz|2-2|11-17|0|01011|
+fumrpfjwtoyylvnitrd fawnfz|15-15|0-100|0|00000|
+fumrpfjwtoyylvnitrd fawnfz|18-18|18-28|0|00000|
+fumrpfjwflvnitrd fawnfz|9-9|0-100|0|10000|
+fumrpfjwflvnitrd fawnfz|19-19|2-8|0|00000|0-16
+field
+n|1-1|0-100|0|00000|
+qxdyet n|7-7|0-100|0|00000|
+qxdyeb|6-6|0-100|0|11111|
+qxdyeb|4-6|0-100|0|00000|
+qxo|3-3|0-100|0|00000|
+qxou w o i|10-10|9-15|0|00011|
+qxou w o i |11-11|0-100|0|10010|0-4
+qxou w o i |0-0|0-100|0|00100|0-4
+qa uv kzxou w o i |8-8|0-100|0|00000|
+qa uv kzxou w o i |2-2|16-23|0|00000|
+qa uv kzxou whh|15-15|0-100|0|10000|
+qa uv kzuxou whh|9-9|0-100|0|10110|
+qa uv kzze rhovwhh|15-15|0-100|0|10100|6-10 11-18
+qa uv kzze rhocvwhh|15-15|5-11|0|00010|6-10
+qa uv kzzeli rhocvwhh|12-12|0-100|0|00010|
+qa uv kzzeli rhocvswhh|19-19|2-3|0|10010|
+qa uv kzzedli rhocvswhh|11-11|0-100|0|00010|6-13
+qa u v kzzedli rhocvswhh|5-5|18-28|0|10011|7-14
+qa u v kzzerhocvswhh|12-12|4-15|0|10010|
+qa u v kzzerhocvswhh|13-15|0-100|0|00000|7-20
+qa u v kzzerhocvswhh|4-4|0-100|0|00000|7-20
+qa u v kzzerhocvswhh|16-16|0-100|0|00100|7-20
+qa u v kzzerhocvtswhh|17-17|1-3|0|10010|
+qa u v kzzerhocvi|17-17|0-100|0|10000|
+qa u v erhocvi|7-7|0-100|0|10000|
+qa u v elrhocvi|9-9|0-100|0|10000|
+qa u v eleqrhocvi|11-11|9-9|0|00111|
+qa u v eleqrhocvi|13-13|4-6|0|00111|
+qa u v eleqrhocvi|1-5|0-100|0|00000|7-17
+qa u v elehcvi|11-11|10-14|0|10000|
+qa u v elehcvi|2-2|0-100|0|00000|7-14
+qa u v elehcvwi|14-14|0-100|0|10100|
+qa u v elehcvwi|5-8|0-100|0|00100|
+qa u v elehcvwi|0-0|12-22|0|00100|
+qa u va elehcvwi|7-7|0-100|0|00000|
+qa u vamehcvwi|8-8|0-100|0|10100|
+qa u vamjhcvwi|9-9|0-100|0|10000|
+qa u vvamjhcvwi|6-6|6-11|0|11011|
+qa u vvamjhcvwi|9-9|0-100|0|00000|
+qa u vvamjhcvmwi|14-14|0-100|1|00000|
+field
+ |1-1|0-100|0|10000|
+w |1-1|0-100|0|10000|
+wq |2-2|0-100|1|10000|
+wq  vxhvp |9-9|0-100|1|10011|
+wq  vxhvp |4-4|0-100|2|00000|0-2 4-9
+wq  vxmhvp |7-7|0-100|2|10000|0-2
+wq c  vxmhvp |4-4|2-11|2|00011|0-2
+wq c  |5-5|0-100|2|10000|0-2
+wq cxc  |5-5|0-100|2|10000|0-2
+wq cxc  |6-6|0-100|2|00000|0-2
+wq cxc  |7-8|1-1|2|00011|0-2
+wmq cxc  |2-2|0-100|2|10011|
+wmq cxc  |4-4|6-9|2|01011|
+wmq cxc  |0-4|0-100|2|00111|
+wmq cxcf  |8-8|0-100|2|10000|
+wmq cxcf  |7-7|7-18|2|00000|
+wqf  |2-2|0-100|2|00000|
+wqf  zei la|11-11|4-6|2|00011|
+wqf zei la|4-4|0-100|2|10111|
+wqf zei la|0-0|0-100|2|00000|8-10
+wqf n  fo  |11-11|7-11|2|10011|7-9
+wqf nn  fo  |5-5|0-100|2|00000|4-6 8-10
+wqf nn   fo  |9-9|0-100|2|10000|4-6
+wqs nn   fo  |3-3|9-15|2|10011|4-6 9-11
+wqs nn   fo  |7-7|1-11|2|00000|4-6 9-11
+wqs nn   fo  |4-4|0-100|2|00100|4-6 9-11
+wqs nn   fo  |9-9|0-100|2|00000|4-6 9-11
+wqs nn   fox|12-12|0-100|2|00000|4-6
+wqs n  b wwzn   fox|12-12|13-20|2|10011|
+wqs n  b wwzn   fo |19-19|18-29|2|00011|16-18
+wqs n  b wwzn   fo |12-12|7-11|2|10111|16-18
+wqs n  b wwzn   fo |2-2|0-100|2|10000|16-18
+wqsk e s k n  b wwzn   fo |10-10|0-100|2|10000|23-25
+wqsk e s k n  b wwzn   fo ba|28-28|0-100|2|10100|23-25 26-28
+wqsk e s k n  b wwzn   fo bcda|29-29|0-100|2|01010|23-25
+wqsk e s k n  b wwzn  o fo bcda|23-23|0-100|2|10010|24-26
+wqsk e s k n  b wwzpn  o fo bcda|20-20|0-100|2|00010|16-21 25-27
+wqsk e s k nw  b wwzpn  o fo bcda|13-13|0-100|2|10110|11-13 17-22 26-28
+wqsk e s k nw  b wwzpn  o fo bcda|29-29|0-100|2|00100|11-13 17-22 26-28
+wqsk e s k nw   b wwzpn  o fo bcda|15-15|0-100|2|10000|11-13 18-23 27-29
+field
+iwvjvwe|7-7|0-100|0|10000|
+iwvjviwe|6-6|3-6|0|11011|
+xuiwvjviwe|2-2|0-100|0|00000|
+vxuiwvjviwe|1-1|0-100|0|00000|
+vxuiwvjvxoiwe|10-10|0-100|0|10100|0-13
+vxuiwvjvxoiwe|0-0|12-21|0|00000|0-13
+rxoiwe|1-1|5-12|0|10011|
+rxoiwe|3-3|0-100|0|00000|
+rxoi|4-4|0-100|0|10000|
+rxoi|0-0|0-100|0|00000|
+r fi|3-3|0-100|0|10000|
+r fei|4-4|0-100|0|00000|
+r fetx|6-6|0-100|1|10000|
+r fetbx|6-6|0-100|1|10000|
+r qi|4-4|0-100|1|00000|
+r qi|3-3|0-100|1|10000|
+ r qi|1-1|0-100|1|10100|
+ r qikt|7-7|3-11|1|00000|
+ r qikt|3-6|0-100|1|00000|
+ r qiktt|8-8|0-100|1|00000|
+ r q iktt|5-5|2-5|1|00000|
+ r q iklztt|9-9|0-100|1|10000|
+ r q iklzl qbdqhtt|16-16|2-5|1|10011|
+ r q iklzl qbdqhtt|1-1|0-100|1|00000|
+ r q iklzl qbdbqhtt|15-15|17-24|1|10010|
+ r q iklzl qbdbqhtt|15-15|4-13|1|00010|
+ r q iklzl qbdbqhtt|17-17|0-100|1|10000|
+ r q iklzl qbdbqhtbjt|20-20|0-100|1|11110|
+ r q iklzl qbdbqhtbjt|15-15|11-15|1|01010|
+ r q ikl dbqhtbjt|9-9|13-19|1|10111|
+d etu   r q ikl dbqhtbjt|7-7|0-100|1|00010|2-5
+d etu   rkldbqhtbjt|11-11|0-100|1|10000|2-5
+d tuetu   rkldbqhtbjt|4-4|0-100|1|10110|
+d tuetuz  rkldbqhtbjt|8-8|0-100|1|10010|
+d tkuetuz  rkldbqhtbjt|4-4|13-19|1|00011|
+d tkuetuz  rkldbqhtbjt|14-14|21-24|1|00011|
+d tkuetuz  rkldbqhtbjt|4-4|18-25|1|00011|
+d tkuetuz  rkldbqhtbjt|22-22|6-14|1|00011|
+d tkuetuz  rkldbqhtbjt|17-17|5-16|1|00011|
+d tkuewkuz  rkldbqhtbjt|8-8|0-100|1|10000|
+field
+s|1-1|0-100|0|00000|
+stg eb c|8-8|0-100|0|10000|
+stg eb|6-6|0-100|0|00100|
+stg eb|4-4|6-10|0|01000|
+stg eb|0-0|0-100|0|00000|
+stg eyb|6-6|0-100|0|10100|
+stg eyb|3-3|4-8|0|00000|
+stg eyb|4-4|0-100|0|00000|
+stg eyb|1-1|0-100|0|00000|
+stg eyb|1-1|0-100|0|00000|
+rstg eyb|1-1|2-8|0|00011|
+rstg eyb|8-8|0-100|0|10000|0-4
+rstg eybzg|10-10|0-100|0|00000|0-4
+rstg eybzg|1-1|10-21|0|00000|0-4
+rstgg eybzg|5-5|0-100|0|00000|
+rstgg eybzgh|12-12|0-100|0|00000|
+rstgg eybzgh|9-9|0-100|0|00000|
+rstgge eybzgh|6-6|0-100|0|10000|
+rstgge eybz gh|12-12|0-100|0|10110|
+rstgge eybz gh|5-6|0-100|0|01010|
+rstr gh|4-4|0-100|0|00000|
+rstyg v rfr gh|10-10|13-24|0|11011|
+rzjbtytostyg v rfr gh|8-8|0-100|0|10010|
+rzjbtytostmg v rfr gh|11-11|0-100|0|00010|
+rzjbtytos ttmg v rfr gh|11-11|0-100|0|10010|
+rzjbtytos ttymg v rfr gh|13-13|0-100|0|00010|
+rzjbtytos twc rfr gh|13-13|0-100|0|00000|
+rzjbtytous twc rfr gh|9-9|0-100|0|00000|0-10
+rzjzmbtytous twc rfr gh|5-5|23-23|0|00011|
+rzjzmbtytouuis twc rfr gh|13-13|0-100|0|00000|
+rzjzmbtytouuis twc rfr gb|25-25|0-100|0|11110|
+rzjzmbu twc rfr gb|7-7|12-16|0|10111|
+rzjzmbu twc rfr gb|7-7|0-100|0|00010|0-7
+rzjlkzmbu twc rfr gb|5-5|17-23|0|00111|
+rzjlkzmbu twc rfr gb|2-2|1-5|0|00000|
+rzjlkzmbu twcg rfr gb|14-14|0-100|0|00100|10-14
+rznmbu twcg rfr gb|3-3|12-22|0|10011|7-11
+rznmbu twcvr gb|11-11|6-9|0|10011|
+rznmbu twcvr g b|15-15|0-100|0|10010|
+rznmbu twcvr g b|11-15|0-100|0|00010|
+field
+|0-0|0-100|0|11000|
+|0-0|0-100|0|00000|
+y|1-1|0-100|0|10000|
+y |2-2|0-100|0|10000|
+y  |2-2|0-100|0|10000|
+j|1-1|0-100|1|10100|
+j|1-1|0-100|1|00000|
+j|1-1|0-100|1|00000|
+j|1-1|1-5|1|10100|
+cj|1-1|0-100|1|10000|
+cj|0-0|0-3|1|00100|
+cdj|2-2|0-100|1|00000|0-3
+cdktj|4-4|0-100|1|11011|
+cdktdl nhnbj|11-11|5-15|1|00100|0-6
+cdktdl nzrhnbj|10-10|0-100|1|00000|0-6
+cdktdl nzrhur tmg nbj|18-18|2-11|1|11010|0-6
+cdktdl nzrhur tmg nbj|10-10|5-12|1|10110|0-6 7-13
+cdktdl nzrhur tmg nbj|15-15|0-100|1|00000|0-6 7-13 14-17 18-21
+cdktdl nzrhur tmg nbj|8-8|0-100|1|00000|0-6 7-13 14-17 18-21
+cdktdl nzrhur tmg n bj|20-20|0-100|1|10000|0-6 7-13 14-17
+cdktdl m tmg n bj|8-8|0-100|1|10010|0-6 9-12
+cdktdl m timg n bj|11-11|2-11|1|10010|0-6
+cdktdl m olg n bj|11-11|0-100|1|00010|0-6 9-12
+cdktdl m olg n bj|6-6|17-26|1|10110|0-6 9-12
+cdktdl m olg n bj|8-8|9-11|1|01010|0-6 9-12
+cdktdl m olg n bj|6-6|0-100|1|00100|0-6 9-12
+fdl m olg n bj|1-1|2-3|1|10111|6-9
+fdl  m olg n bj|5-5|11-19|1|10011|7-10
+fdl  m olg n blj|15-15|0-100|1|10011|0-3 7-10
+fdl  m olg cn blj|12-12|11-16|1|10011|0-3 7-10
+fdl  m olg cn blv|17-17|0-100|1|10110|0-3 7-10
+fdl  m olg cn b  |17-17|0-100|1|00010|0-3 7-10
+fdl vdm zx  m olg cn b  |11-11|0-100|1|01011|0-3 14-17
+fdl vdm zx  m olg cn b  |7-7|0-100|1|01011|0-3 14-17
+m vdm zx  m olg cn b  |1-1|0-100|1|10111|12-15
+m vsq fg cx  m olg cn b  |10-10|0-100|1|11011|15-18
+m vsq fg cx  m o lg cn b  |17-17|0-100|1|01011|
+m vsq fg cx  m o lg cn b  |26-26|0-100|1|00110|2-5
+m vsq fg cx  m o lg cn b  |12-12|19-22|1|00110|2-5
+m  tolw  vsq fg cx  m o lg cn b  |9-9|14-15|1|10011|
+field
+t|1-1|0-100|0|00000|
+t u|3-3|0-100|0|10000|
+t utj|5-5|0-100|0|10000|
+f|1-1|0-100|0|10000|
+f|1-1|0-100|0|11100|
+ f|1-1|0-6|0|10000|
+y|1-1|0-100|0|10000|
+ |1-1|0-100|0|10000|
+ yorxvdd|8-8|0-100|0|00100|1-8
+ yorhxvdd|5-5|0-100|0|00000|
+ yorhkxvdd|6-6|0-100|0|00000|
+ yord|5-5|0-100|0|10000|
+ oyord|2-2|0-100|0|00000|
+ oyory|6-6|0-100|0|10000|
+  oyory|2-2|0-100|0|10000|
+  oyory|6-6|4-15|0|00000|
+  oyory|3-3|0-100|0|01000|
+  oyory|2-2|0-100|0|00000|
+  xioyory|4-4|0-100|0|01011|
+  xwioyory|4-4|0-100|0|00000|
+   uyory|4-4|0-100|0|10000|
+   u|4-4|0-100|0|11111|
+  r|3-3|0-100|0|10000|
+|0-0|0-100|0|10100|
+|0-0|0-100|0|10000|
+ u|2-2|0-100|0|10000|
+ u|2-2|0-100|0|11000|
+ u|0-0|2-7|0|00000|
+ u|2-2|0-10|0|00000|
+ h|2-2|0-100|0|00000|
+ hbwuomo |9-9|0-4|0|00111|1-8
+ hbwuou|7-7|2-12|0|00000|
+ hbwuou|2-2|5-8|0|10000|
+ hbwuou|2-6|0-100|0|00000|
+ hbwuou|7-7|0-100|0|00000|
+ hbwuou|5-5|6-13|0|01000|
+ hbwuou|3-7|6-6|0|01100|
+ hbwuou|6-6|2-9|0|00100|
+ hbwuou|5-5|0-100|0|01000|
+ ohbwuou|2-2|1-3|0|00000|
+field
+|0-0|0-6|0|10000|
+vz|2-2|0-100|0|10000|
+vzcd|4-4|0-100|0|11011|
+vzcd|0-3|0-100|0|00100|0-4
+vz |3-3|0-100|0|10000|
+tvz |1-1|1-7|0|00011|
+tvz |0-0|0-100|0|00000|
+tvz |3-3|0-100|0|10100|
+xtvz |1-1|0-100|0|01011|
+xtvz  |6-6|0-100|0|10011|0-4
+xtvz hc  o   |12-12|0-100|0|00100|0-4
+xtvz hc  o   |6-6|6-12|0|00000|0-4
+xtvz z hc  o   |6-6|0-3|0|10011|0-4
+xtvz z hc  obdktc p   |19-19|0-100|0|10010|0-4
+xtvz z hc  sbz lfnobdktc p   |18-18|0-100|0|01010|0-4
+xtvz z hc  sbz lfnobdktc |25-25|6-16|0|10010|0-4
+xtvz z hkc  sbz lfnobdktc |9-9|0-100|0|10010|0-4
+xtvz z hkc  sbz lefnobdktc |18-18|0-100|0|11111|0-4
+ixtvz z hkc  sbz lefnobdktc |1-1|14-22|0|00011|17-27
+ixtvz z hkc  sbz lefnobdktc |9-9|0-100|0|00011|17-27
+ixtvz z hkc  jv  z  sbz lefnobdktc |18-18|12-15|0|10011|24-34
+ixtvz z hkc  jv  z  sbqz lefnobdktc |23-23|0-100|0|10010|25-35
+ixtvzh z hkc  jv  z  sbqz lefnobdktc |6-6|0-100|0|11011|26-36
+ixtvzh z hvkc  jv  z  sbqz lefnobdktc |11-11|0-10|0|10010|27-37
+ixtvzh z hvkc  jv  z  sbqz lefnobdktc  |39-39|0-100|0|01010|27-37
+ixtvzh z hvkc  jv  z  sbqz lefnobdktc  |38-38|18-23|0|00010|22-26 27-37
+ixtvzh z hvkc  jv   z lefnobdktc  |20-20|0-100|0|01010|22-32
+ixtvzh  z hvkc  jv   z lefnobdktc  |7-7|28-33|0|00111|23-33
+ixtvzh  z hvkc  jv   z lefnobdktc  |6-6|34-35|0|00111|23-33
+ixtvzh  z hvkc  jv rg  z lefnobdktc  |21-21|0-100|0|11011|25-35
+ixtvzh  z hvkc  jv rg  z lefnobdktc  |34-34|0-100|0|10010|25-35
+ixtvzh  z hvkc  jv rg  z lefnobdktc  |34-34|0-100|0|01010|25-35
+ixtvzh  z hvkc  jv rg  z clefnobdktc  |26-26|0-100|0|10010|10-14
+ixtvzh  z hvkc  jv rg  z clefnobdktc  |35-35|0-100|0|00010|10-14
+ixtvzh  z hvkc  jv rg  z clefnobdktc  |23-23|0-100|0|10010|10-14
+ixtvzh  z hvkcju  jv rg  z clefnobdktc  |16-16|2-2|0|00010|
+ixtvzh  z hogvkcju  jv rg  z clefnobdktc  |13-13|0-100|0|10010|
+ixtvzh  z hogvkcju   jv rg  z clefnobdktc  |19-19|0-100|0|10010|
+ixtvzh  z hogvkcju   jv rg  z clefnobdktc  |36-36|0-100|0|01010|
+ixtvzh  z hogvkcju   jv rg  z clefnobdktc  |36-36|43-47|0|01010|
+field
+|0-0|0-100|0|00000|
+|0-0|0-100|0|00000|
+ |1-1|0-100|0|10000|
+ |1-1|0-100|0|10000|
+w|1-1|0-100|0|00100|
+tdak vuw|7-7|0-100|0|10100|0-4
+tdak vuwfqsdd r|15-15|15-16|0|10011|0-4
+btdak vuwfqsdd r|1-1|0-100|0|01011|
+btdak vuwfqsdd r|3-3|0-100|0|00011|
+btdak vuwfqsdd r|4-4|0-100|0|00000|
+btdak vuwf qsdd r|11-11|0-100|0|10010|
+btrdak vuwf qsdd r|3-3|0-100|0|00110|
+bstrdak vuwf qsdd r|2-2|0-100|0|00110|0-7
+bstrdak vuwf qsdd r|16-19|0-100|0|00000|0-7 8-12 13-17
+bstrdak vuwf qsdd r|3-3|9-14|0|00000|0-7 8-12 13-17
+bstrdak vuwf qsddi  s nw r|24-24|0-100|0|00000|0-7 8-12
+uqbstrdak vuwf qsddi  s nw r|2-2|15-21|0|10011|10-14
+uqbstrdakk vuwf qsddi  s nw r|10-10|22-27|0|00011|11-15
+uqbsqtrdakk vuwf qsddi  s nw r|5-5|0-100|0|10100|12-16
+uqbskk vuwf qsddi  s nw r|4-4|0-100|0|10000|7-11
+urg  xpkbskk vuwf qsddi  s nw r|8-8|0-100|0|10000|13-17
+urg  kk vuwf qsddi  s nw r|5-5|21-21|0|00011|8-12
+urg  kk vuwf qsddi lvbuvt |26-26|0-100|0|10010|8-12
+urg  kk vuwbkf qsddi lvbuvt |13-13|0-100|0|00010|
+urg  kk vuwbkf qsddi lvbuvt |17-18|11-17|0|00110|
+urg  kk vuwbkfq qsddi lvbuvt |15-15|0-100|0|00010|8-15
+urg  kk vuwbkfq sqsddi lvbuvt |17-17|2-6|0|10010|8-15
+urg  xkk vuwbkfq sqsddi lvbuvt |6-6|0-100|0|00010|9-16
+urg  xkk vuwbkfq sqsddi elvbuvt |25-25|0-100|0|10010|9-16
+urg kdk vuwbkfq sqsddi elvbuvt |6-6|17-26|0|10011|8-15 23-30
+urg kdk vuwbkfq sqsddivp elvbuvt |24-24|0-100|1|10000|0-3 4-7
+urg kdk vuwbkfq sqsddivp elvbuvt |8-10|12-17|1|00000|0-3 4-7
+urg kdk vuwbkfq sqsddivp e |27-27|0-100|1|10100|0-3 4-7
+urg kdk vuwbkfq sqsddivp e |15-15|0-100|1|00000|0-3 4-7
+urg kdk vuwbkfq sqsd vdivp e |22-22|0-100|1|00000|0-3 4-7
+urg kdf s v mk vuwbkfq sqsd vdivp e |13-13|0-100|1|00000|0-3 4-7
+urg kdf s v mk vuwbkfq sqsyd vdivp e |27-27|8-14|1|11110|0-3 4-7
+urg kdf s v mk vuwbkfq sqsyd vkqqnddk|37-37|0-100|1|00010|0-3 4-7
+urg kdf rs v mk vuwbkfq sqsyd vkqqnddk|9-9|0-100|1|10110|0-3 4-7
+urg kdf rs v mk vuwbkfq sqsyd vkqqnddk|16-16|0-100|1|00000|0-3 4-7
+field
+oy|2-2|0-100|0|10000|
+ox y|3-3|0-100|0|00000|
+o npnjcj|8-8|0-100|0|10100|
+o npnjcj|2-2|0-0|0|00000|
+o npnjcj|7-7|0-100|0|00000|
+o npnjcbj|8-8|6-6|0|00011|
+o npnjcbj|1-1|0-100|0|00000|2-9
+o npnjcbj|9-9|5-14|0|10100|2-9
+o npnjcbj|5-5|6-10|0|00000|2-9
+o n pnjcbj|4-4|0-100|0|10000|
+o n pnnjcbj|6-6|0-100|0|10000|
+zo n pnnjcbj|1-1|9-18|0|10011|5-12
+zoe  n pnnjcbj|4-4|4-15|0|01011|7-14
+zoe  n pnnjcbj|3-3|0-100|0|00011|7-14
+zoe  n pnnjwgrypjv|18-18|7-15|0|00011|
+zoe  n pnamnjwgrypjv|11-11|0-100|0|10011|
+zoe  n pnamnjwgrypjv|0-0|0-100|0|10100|7-20
+zoe  n pnamnjwgrypjv|3-6|19-27|0|00000|7-20
+zoe  n pnamnj ypjv|14-14|0-100|0|00000|14-18
+zoe  n pnamnjaz ypjv|15-15|0-100|0|11010|16-20
+zoe  n pnamnjaz ypjv|4-4|0-100|0|00000|16-20
+zs ctt  oe  n pnamnjaz ypjv|8-8|24-24|0|00011|23-27
+zs ctt   oe  n pnamnjaz ypjv|9-9|13-24|0|10011|24-28
+zs ctt   oe  aobcn in pnamnjaz ypjv|20-20|0-100|0|10010|31-35
+zs ctt   oe  aobc  n pnamnjaz ypjv|19-19|0-100|0|00000|13-17 30-34
+zs ctt   oe  aobc  n pnamnjaz ypjv|2-2|0-100|0|10000|13-17 30-34
+z ss ctt   oe  aobc  n pnamnjaz ypjv|3-3|0-100|0|11111|15-19 32-36
+z ss ctt   oe  aobc  n pnamnjaz ypjv|36-36|0-100|1|00000|5-8
+z ss ctt   oe  aobc  n pnzzamnjaz ypjv|27-27|0-100|1|10010|5-8
+z lbss ctt   oe  aobc  n pnzzamnjaz ypjv|4-4|30-31|1|10011|7-10
+z lbss u oe  aobc  n pnzzamnjaz ypjv|8-8|11-13|1|00011|
+z lbss u oe  aobc  zn pnzzamnjaz ypjv|20-20|23-33|1|10011|
+z lbss u oe  aobc  zn pnzzamnxjaz ypjv|30-30|22-32|1|10011|
+z lbss u oe  aobc  zn pnzzamnxjaz  ypjv|35-35|29-37|1|00011|
+z lbss u oe  aobc  zn pnhzaz  ypjv|26-26|0-100|1|00011|
+z lbss u npmfz  oe  aobc  zn pnhzaz  ypjv|16-16|9-16|1|11011|
+z lbss u npmfz  oe  aobc  zn pnhzaz  ypjv|28-28|0-100|1|00011|
+zs lbss u npmfz  oe  aobc  zn pnhzaz  ypjv|2-2|0-100|1|10110|
+zs lbss u npmfz  oe  aobc  zn pnhzaz  ypjv|28-28|0-100|1|00010|
+zs lbss u npmfz  oe  aobc  z gpk wv  ypjv|35-35|7-11|1|11010|
+field
+z|1-1|1-4|0|10011|
+z|1-1|0-100|0|00000|
+d|1-1|1-9|0|00011|
+du|2-2|0-100|0|10000|
+hxr xsadu|7-7|6-9|0|10011|
+hxr xsa |8-8|0-100|0|00011|
+hxr xsa |0-0|0-100|0|00100|
+hxr xsa |6-6|7-11|0|00000|
+hxni cu  xsa |9-9|0-100|0|10100|0-4
+hxni cu  xsa ei|15-15|0-100|0|10000|0-4
+hxni cu  xsa ei|12-12|0-100|0|00000|0-4
+hxni cu  xsa e|14-14|0-100|0|11010|0-4
+hxni cu  xsa e|0-0|14-22|0|00010|0-4
+ehxni cu  xsa e|1-1|0-100|0|00010|
+ehxni a e|6-6|0-100|0|00011|
+ehxniao gpi  a e|12-12|0-100|0|01011|
+ehxniao gpi  a e|3-3|0-100|0|00010|
+ehxniao gpi  a ey zgsha|23-23|6-14|0|00010|0-7
+eh xniao gpi  a ey zgsha|3-3|0-10|0|10010|
+eh xniao gpi  ax ey zgsha|16-16|0-100|0|10010|
+eh xniao gpi  ax ey zgsha|6-10|5-8|1|00011|
+eh xuy  ax ey zgsha|6-6|0-100|1|00011|3-6
+ eh xuy  ax ey zgsha|1-1|0-100|1|00111|4-7
+ eh xuy  ax ey ya|16-16|0-100|1|11111|4-7
+ eh xuyo ax ey ya|8-8|0-100|1|10000|
+ eh xuyo axd ey ya|12-12|0-100|1|00010|
+ eh xuyo axd ey ya|11-11|17-24|1|10010|
+ eh xuyj o axd ey ya|9-9|14-20|1|00011|
+ eh xuyj o axd eyc ya|18-18|0-100|1|10010|
+ eh xuyj op axd eyc ya|11-11|0-100|1|11010|
+ eh xuyj op axd eyth|20-20|0-100|1|11010|
+ g eh xuyj op axd eyth|3-3|11-20|1|10011|
+ g eh xuyj op axd eyth|6-6|0-100|1|00010|
+ g eh xuyj op axd eiajfupqh|26-26|1-10|1|00010|
+ g eh xuyj op axd eiajfupqh|8-8|0-100|1|00010|14-17
+ g eh xuyj op axd eiajfuphqh|26-26|17-24|1|00000|14-17
+ g g op axd eiajfuphqh|4-4|0-2|1|10011|8-11
+ g g op axd eiajfuphqh|12-12|2-10|1|00100|8-11
+ g g op axd eiajfuphqh|22-22|0-100|1|00000|8-11
+ g g op axd eiajfuphqh|10-10|3-6|1|00000|8-11
+field
+ui cfee|7-7|0-100|0|10000|
+ui cc|5-5|0-100|0|11011|
+uijitrzww cc|9-9|0-100|0|10010|
+luijitrzww cc|1-1|1-2|0|10011|
+luijitrzww cc|12-13|6-8|0|00011|
+luijpitrzww cc|5-5|13-18|0|10011|
+luijpitrzww cc|3-3|0-100|0|00000|
+luijpitcc|7-7|0-100|0|10000|
+luijpitcc|9-9|0-5|0|00000|
+luijpitccu|10-10|1-5|0|10111|
+luijpitccu|5-8|7-17|0|00000|0-10
+luijpitccu|2-2|0-100|0|10000|0-10
+luijpitc cu|9-9|0-100|0|00000|
+luijpitc cu|9-9|0-100|0|00000|
+luiy g okytc cu|10-10|0-100|0|10000|0-4
+lui d    gokytc cu|10-10|0-100|0|10000|
+lui d  z  gokytc cu|8-8|0-100|0|10010|
+lui d  z  gokytc scu|18-18|12-21|0|10010|
+lui d  i ik brtc scu|14-14|6-17|0|10010|
+lui d  i ik brutc scu|15-15|0-100|0|10110|
+lui d  i ik brrutc scu|15-15|0-100|0|01010|
+lui d  i ik brrutct|19-19|0-100|0|10100|12-19
+lui d  i ik  brrutct|13-13|0-100|0|01010|
+lui d  i ik  brrutct|19-19|0-100|0|00000|
+lui d  i ik  brrutct|10-12|19-26|0|01000|
+lui d  i ik  brrs|17-17|0-100|0|00000|
+lui d  i ik  brrs|12-12|0-100|0|01000|
+ltui d  i ik  brrs|2-2|0-100|0|10010|
+ltui d  i ik  brrs|5-5|0-100|0|00010|0-4
+ltui d  i ikx  brrs|13-13|0-100|0|00010|0-4
+tltui d  i ikx  brrs|1-1|20-25|0|10011|
+tltui d  iq ikx  brrs|11-11|0-100|0|10010|
+tltui qd  iq ikx  brrs|7-7|9-19|0|10011|
+tltui qdda  iq ikx  brrs|10-10|11-11|0|10011|
+tltui qdda  iq ik x  brrs|18-18|0-100|0|11011|
+tltui qdda  iq ik x  brrs|0-0|0-100|0|00010|6-10
+ftltui qdda  iq ik x  brrs|1-1|0-100|0|10010|7-11
+ftltu i qdda  iq ik x  brrs|6-6|26-37|0|00011|8-12 23-27
+ftltu i qdda  iq ik mx  brrs|21-21|0-100|0|10010|8-12 24-28
+ftltu i q  dda  iq ik mx  brrs|11-11|0-100|0|10010|26-30
+field
+cpgnmz |7-7|0-100|0|10000|
+rpmz |2-2|0-100|0|11111|
+rpmz |3-3|0-3|0|00000|
+r x  exhpmz |8-8|0-100|0|10000|
+r x  khvl jcmz |12-12|0-100|0|00100|5-9 10-14
+r x  k   qaoshvl jcmz |13-13|0-8|0|10011|17-21
+r x  k   qaoshvl xtjcmz |19-19|3-10|0|10010|9-16
+r x  k   qaoshvl xtjcmz m|25-25|0-100|0|10110|9-16
+r x  k   qaoshvl xtjjz m|21-21|0-100|0|10110|9-16
+r x  k   qaoshvl xtjjz m|15-16|0-100|0|00000|9-16
+r x  k   qaoshvl xtjjz m|17-17|0-100|0|10100|9-16
+r x  k   qaoshvl xtjjz m|6-6|0-100|0|10100|9-16
+gr x  k   qaoshvl xtjjz m|1-1|0-100|0|10000|10-17
+gr x  k   qaoshvl xtjjz m|5-9|0-100|0|00000|10-17
+gr x  k   q vl xtjjz m|12-12|21-23|0|10010|
+gr x  k   q vpz m|14-14|0-100|0|00100|
+gr x  k   q vpz m|17-17|0-100|0|00000|
+gr x  k    e dh jq vpz m|17-17|17-18|0|10010|
+gr x  k    e dh jqpb m|20-20|0-100|0|01010|
+gr x  k    e dh  b m|17-17|0-100|0|11010|
+ozgr x  k    e dh  b m|2-2|0-100|0|10010|
+ozgr x  k    e dh  b m|9-9|0-100|0|00010|0-4
+ozgr x  k    e dh  b m|5-5|0-100|0|00000|0-4
+ozgr x  k    e dh  b m|22-22|0-100|0|00100|0-4
+ozgr x  k    e dh  b m|17-17|0-100|0|00000|0-4
+ozgr x  k    em|14-14|0-100|0|10000|0-4
+ozgr x  k    em|4-4|0-100|0|00000|0-4
+opewijzxzgr x  k    em|8-8|12-18|0|10011|
+opewijzxzgr x  k    emb|23-23|19-26|0|10011|
+opewijzxzgr x  k    emb|9-9|0-100|0|00010|
+opeqr x  k    emb|4-4|0-100|0|10110|
+operdqr x  k    emb|5-5|0-100|0|10110|0-7
+operdqr x  k    emb|0-0|0-100|0|00000|0-7
+oy perdqr x  k    emb|3-3|0-100|0|10100|
+oy  perdqr x  k    emb|3-3|0-100|0|00000|
+oy  perdqr x  k    ljemb|21-21|0-100|0|10000|
+oy  perdqr x  k    ljemb|5-9|0-100|0|00000|
+oy  perdqr x  k    ljnhzf d emb|28-28|0-100|0|10000|
+oy  perdqr x  k  iv  ljnhzf d emb|19-19|9-16|0|00010|
+oy  perdqr x  k  iv  ljnhzf d emb|11-11|0-100|0|00010|

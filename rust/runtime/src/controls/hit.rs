@@ -210,7 +210,7 @@ impl LazyHitRows {
     }
 }
 
-fn in_frame(f: Frame, p: Point) -> (bool, Point) {
+pub(super) fn in_frame(f: Frame, p: Point) -> (bool, Point) {
     let (left, right) = if f.width < 0. {
         (f.x + f.width, f.x)
     } else {

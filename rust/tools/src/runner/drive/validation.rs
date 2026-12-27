@@ -292,7 +292,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
     for theme in ["light", "dark"] {
         scenario.theme = Some(theme.into());
         let issues = played(&page, &scenario, |screen| {
-            let rows = everything(screen)?;
+            let rows = everything(screen, false)?;
             Ok(validate(screen, &rows, inner(bounds(screen), inset)))
         })?;
         findings.extend(issues.iter().map(|issue| {

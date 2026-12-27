@@ -175,12 +175,10 @@ final class TokenFieldTests: XCTestCase {
         """
         let document = try LoomCompiler.compile(source)
         let frame = CGRect(x: 0, y: 0, width: 520, height: 220)
-        let window = BackingWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
         let titles: [Value] = [.string("Plans"), .string(String(repeating: "Draft for review ", count: 5))]
         let view = LoomView(document: document, theme: .light, initialState: ["toks": .list(titles)], frame: frame)
-        window.contentView = view
+        let window = BackingWindow(view)
+        defer { window.close() }
         view.updateNow()
         let control = try XCTUnwrap(field(view))
         let layers = (control.container.sublayers ?? []).compactMap { $0 as? LoomTokenizedView.TokenLayer }

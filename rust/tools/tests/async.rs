@@ -96,6 +96,8 @@ fn async_twin_of_an_action_takes_the_scenario_mock() {
                 "picker.loom",
                 r##"import api
 state picked = "none"
+on show() { api.pick("didPick", ["a", "b"]) }
+on didPick(value) { picked = value }
 on open() {
     let value = await api.pick(["a", "b"])
     picked = value ?? "closed"
@@ -115,6 +117,14 @@ test "a nil answer resumes the await" {
     handle("open")
     advance(0)
     expect(element("picked").text == "closed")
+}
+test "the callback and the await work on the same screen" {
+    handle("show")
+    expectCall("api.pick", args: ["didPick", ["a", "b"]], count: 1)
+    handle("open")
+    advance(0)
+    expect(element("picked").text == "b")
+    expectCall("api.pick", args: [["a", "b"]], count: 1)
 }"##,
             ),
             (
@@ -135,7 +145,7 @@ test "a nil answer resumes the await" {
 }"##,
             ),
         ],
-        2,
+        3,
     );
 }
 

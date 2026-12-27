@@ -18,11 +18,8 @@ fn option<'a>(name: &str, args: &'a [String]) -> Option<&'a str> {
 
 pub fn handles(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
-        Some("fuzz") => option("--targets", args)
-            .and_then(Target::list)
-            .is_some_and(|targets| targets.iter().all(|target| target.ported())),
-        Some("fuzz-run") => args.get(1).and_then(|name| Target::named(name)).is_some_and(Target::ported),
-        Some("fuzz-input") => true,
+        Some("fuzz") => true,
+        Some("fuzz-run" | "fuzz-input") => true,
         _ => false,
     }
 }

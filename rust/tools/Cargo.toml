@@ -10,12 +10,18 @@ publish = false
 loom-aseprite-import = { path = "../aseprite-import" }
 loom-audio-payload = { path = "../audio-payload" }
 loom-compiler = { path = "../compiler" }
+loom-gltf = { path = "../gltf" }
+loom-model-payload = { path = "../model-payload" }
 loom-numbers = { path = "../numbers" }
 loom-regex = { path = "../regex" }
 loom-runtime = { path = "../runtime", features = ["probe"] }
 loom-spelling = { path = "../spelling" }
 loom-strings = { path = "../strings" }
 loom-svg = { path = "../svg" }
+loom-text-tools = { path = "../text-tools" }
 loom-vectors = { path = "../vectors" }
 loom-wire-bytes = { path = "../wire-bytes" }
 loom-render = { path = "../render" }
+
+[dev-dependencies]
+loom-motion = { path = "../motion" }

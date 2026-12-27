@@ -192,6 +192,7 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
             (seed >> 33) % limit
         };
         let mut total_kept = 0usize;
+        let mut last = (0, Vec::new());
         let mut total_cmds = 0usize;
         for round in 0..240 {
             time += FRAME;
@@ -233,6 +234,18 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
             }
             assert_eq!(fresh.scene.kept_commands(), 0);
             assert_scenes_match(&kept.scene, &fresh.scene, &format!("{name} round {round} choice {choice}"));
+            let ranges = kept.scene.kept_since(last.0);
+            let expected = if kept.scene.turn() == last.0 { 0 } else { kept.scene.kept_commands() };
+            let in_ranges: usize = ranges.iter().map(|range| range.count as usize).sum();
+            assert!(in_ranges <= expected && (in_ranges > 0 || expected < 8), "{name} round {round}: {in_ranges} of {expected}");
+            for (range, at) in ranges.iter().flat_map(|range| (0..range.count).map(move |at| (range, at))) {
+                let [now, before] = [kept.scene.commands[(range.first + at) as usize], last.1[(range.before + at) as usize]];
+                assert_eq!((now.element, now.instance), (before.element, before.instance));
+                assert_eq!(std::mem::discriminant(&now.step), std::mem::discriminant(&before.step));
+            }
+            assert!(ranges.is_sorted_by(|a, b| a.first + a.count <= b.first));
+            assert!(kept.scene.kept_since(kept.scene.turn().wrapping_sub(2)).is_empty());
+            last = (kept.scene.turn(), kept.scene.commands.clone());
             total_kept += kept.scene.kept_commands();
             total_cmds += kept.scene.commands.len();
         }

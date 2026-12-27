@@ -1,0 +1,33 @@
+use super::{chosen, everything};
+use crate::{Value, arguments::Arguments, elements::query::find, files, protocol::printed};
+
+const OPTIONS: [&str; 7] = [
+    "--repo",
+    "--tokens",
+    "--scenario",
+    "--width",
+    "--profile",
+    "--prelude",
+    "--library",
+];
+const TOKENS: i64 = 2000;
+
+pub fn command(args: &[String]) -> Result<String, String> {
+    let parsed = Arguments::parse("query", args, &OPTIONS, &[])?;
+    let configured = parsed.runtime_environment()?;
+    parsed.require("query", 2..=2)?;
+    let file = files::screen(configured.root.as_deref(), parsed.words[0])
+        .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
+    let rows = chosen(&file, &configured.env, &parsed, |screen| {
+        everything(screen, true)
+    })?;
+    let rows = rows.into_iter().map(|row| row.fields).collect::<Vec<_>>();
+    let tokens = parsed.values.get("--tokens").map(|value| value.parse());
+    let tokens = tokens.transpose();
+    let tokens = tokens.map_err(|_| "--tokens takes an integer")?;
+    let mut answer = find(&rows, parsed.words[1], tokens.unwrap_or(TOKENS))?;
+    if parsed.json {
+        answer.set("ok", Value::Bool(true))
+    }
+    Ok(printed(&Value::Record(answer)))
+}

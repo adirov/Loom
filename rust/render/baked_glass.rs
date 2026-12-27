@@ -9,7 +9,7 @@ impl Painter<'_> {
         batch: &mut Batch<'_>,
         canvas: Canvas,
         range: std::ops::Range<usize>,
-        dark: bool,
+        style: &super::GlassStyle,
     ) -> Result<(), Error> {
         let mut panel = None;
         for at in range {
@@ -35,8 +35,8 @@ impl Painter<'_> {
                         },
                         1.,
                     )?;
-                    if let Some(panel) = panel {
-                        rim(canvas, shape(panel), dark);
+                    if let (Some(panel), Some(radius)) = (panel, style.radius) {
+                        rim(canvas, shape(panel), radius, style.dark);
                     }
                 }
                 step => self.step(batch, at, step, canvas)?,
@@ -46,12 +46,11 @@ impl Painter<'_> {
     }
 }
 
-fn rim(canvas: Canvas, panel: BoxShape, dark: bool) {
+fn rim(canvas: Canvas, panel: BoxShape, radius: f64, dark: bool) {
     let height = panel.frame.height;
     if panel.frame.width <= 1. || height <= 1. || canvas.alpha <= 0. {
         return;
     }
-    let radius = f64::from(panel.radii[0]);
     let edge = (radius / height).min(0.5);
     let share = radius / (2. * radius + 1.);
     let (top, bottom) = if dark { (0.22, 0.06) } else { (0.9, 0.35) };
@@ -86,7 +85,7 @@ fn glass_rims_transform_curve_points_before_rounding_to_float() {
             let canvas = Canvas { t, alpha: 1., flat: false, mixing: false, shifted: false, transformed: None, refused: None };
             let panel = BoxShape { frame: Frame { x, y, width, height }, radii: [radius; 4], smooth: false };
             host::begin(host::rect(0., 0., 136., 35.), backing);
-            rim(canvas, panel, true);
+            rim(canvas, panel, f64::from(radius), true);
             let scene = host::end();
             let Shape::Path(path, _) = &scene.items()[0].shape else { panic!("missing glass rim") };
             let Step::Cubic(points) = path.contours.steps[2] else { panic!("missing corner") };
@@ -94,4 +93,34 @@ fn glass_rims_transform_curve_points_before_rounding_to_float() {
         }
     }
     host::swap(&mut local);
+}
+
+#[test]
+fn baked_panel_draws_a_rounded_gradient_inside_the_clamped_outline() {
+    use super::{Affine, Frame, GlassStyle, RuntimeFrame, Scene, Shell, Stroke, TableRange, drawing, page};
+    let frame = Frame { width: 15., height: 88., ..Default::default() };
+    let shell = Shell { frame, radii: [7.5; 4], smooth: false };
+    let stroke = Stroke {
+        width: 0.5, color: [0., 0., 0., 0.05], dash: TableRange::default(), phase: 0.,
+        trim: None, cap: Default::default(), join: Default::default(),
+    };
+    let mut scene = Scene::default();
+    for step in [Step::Fill { shell, color: [1.; 4] }, Step::Border { shell, stroke }] {
+        scene.commands.push(drawing::Command { element: 0, instance: 0, step });
+    }
+    scene.glass.push((TableRange { start: 0, count: 2 }, GlassStyle {
+        baked: true, lens: false, dark: false, follows_system: false, radius: Some(8.),
+        tint: None, strength: 0.3, border: true, shadow: false, force_blur: false,
+        custom_tint: false, clip: false, clear: false,
+    }));
+    let input = RuntimeFrame { display: &Default::default(), resources: &() };
+    let mut local = host::Stage::default();
+    host::swap(&mut local);
+    host::begin(host::rect(0., 0., 15., 88.), 1.);
+    page(&mut Batch::new(DisplayList::default(), false), input, &scene, Affine::IDENTITY, 1.).unwrap();
+    let drawn = host::end();
+    host::swap(&mut local);
+    let host::Shape::Path(path, _) = &drawn.items().last().unwrap().shape else { panic!("missing glass rim") };
+    assert!(matches!(path.contours.steps[0], host::Step::Move(7.5, 0.5)));
+    assert_eq!(drawn.stops()[1].0, 8. / 88.);
 }

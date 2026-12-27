@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ViewPluginStageTests: XCTestCase {
+final class ViewPluginStageTests: OpenStageTestCase {
     private final class Plugin: LoomViewPlugin {
         var log: [String] = [], takes = true
         private func note(_ entry: String) -> Bool { log.append(entry); return takes }
@@ -22,15 +22,12 @@ final class ViewPluginStageTests: XCTestCase {
 
     private static let factory: Void = LoomPlugins.register { _, document in document.meta["stagePlugin"]?.isTruthy == true ? Plugin() : nil }
 
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
     private var plugin: Plugin!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         Self.factory
-        DesktopStage.install()
         window = LoomViewWindow(size: CGSize(width: 200, height: 200))
         view = LoomView(document: try LoomCompiler.compile("meta stagePlugin = true\nScrollView { Rect().frame(width: 100, height: 400) }.id(\"feed\").frame(width: 100, height: 100)"),
                         context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 20, width: 100, height: 100), trust: .app)
@@ -43,8 +40,7 @@ final class ViewPluginStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.leaveStage()
-        (window, stage, view, plugin) = (nil, nil, nil, nil)
+        (view, plugin) = (nil, nil)
         super.tearDown()
     }
 

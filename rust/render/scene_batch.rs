@@ -815,6 +815,7 @@ impl Painter<'_> {
             self.scene.swap_parts_of(index),
             [place.tx, place.ty],
             swap.snapshot.map(|(frame, _)| canvas.t.bounds(frame)).unwrap_or_default(),
+            canvas.alpha,
             turn,
             card,
             |batch, offset, alpha, size| {
@@ -2732,7 +2733,7 @@ impl Painter<'_> {
         style: GlassStyle,
     ) -> Result<(), Error> {
         if style.baked && self.scene.allows_lenses() {
-            return self.baked(batch, canvas, range, style.dark);
+            return self.baked(batch, canvas, range, &style);
         }
         if self.lens(batch, canvas, range.clone(), style) {
             return Ok(());
@@ -2775,21 +2776,11 @@ impl Painter<'_> {
 
     fn frost(&self, style: GlassStyle) -> BackdropFilter {
         let clear = [0.; 4];
-        let (blur, saturation, brightness, tone, tint) = if style.force_blur {
-            let own = style.tint.filter(|_| style.custom_tint);
-            if style.dark {
-                (30., 0.87, 0., [0.23, 0.23, 0.23, 0.46], own)
-            } else {
-                (30., 0.19, 0., [0.98, 0.98, 0.98, 0.795], own)
-            }
+        let (blur, saturation, brightness, tone) = loom_render::glass::frost_tone(style.force_blur, style.dark);
+        let tint = if style.force_blur {
+            style.tint.filter(|_| style.custom_tint)
         } else {
-            let shown = self.scene.glass_tint(style);
-            let gray = f64::from(0x60) / 255.;
-            if style.dark {
-                (5.5, 1.12, 0., [gray, gray, gray, 0.4], shown)
-            } else {
-                (5.5, 1.19, 0.055, [1., 1., 1., 0.365], shown)
-            }
+            self.scene.glass_tint(style)
         };
         BackdropFilter {
             blur,

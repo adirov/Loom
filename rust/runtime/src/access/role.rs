@@ -19,6 +19,7 @@ pub enum Role {
     ScrollBar,
     CodeField,
     TimePicker,
+    Tokens,
 }
 
 impl Role {

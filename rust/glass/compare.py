@@ -25,15 +25,16 @@ out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
 last_with_swift_builder = "9668625bb"
 chain = ["LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes"]
-archive = subprocess.check_output(["git", "archive", last_with_swift_builder, *(f"Sources/{name}" for name in [*chain, "LoomCore"])], cwd=crate.parents[1])
+archive = subprocess.check_output(["git", "archive", last_with_swift_builder, "rust", *(f"Sources/{name}" for name in ["LoomBridge", *chain, "LoomCore"])], cwd=crate.parents[1])
 tarfile.open(fileobj=io.BytesIO(archive)).extractall(out / "swift", filter="data")
+swift_bridge.bridge = out / "swift" / "rust" / "bridge"
 sources = out / "swift" / "Sources"
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / ("target-checked" if args.overflow_checks else "target")))
 if args.overflow_checks:
     env["RUSTFLAGS"] = "-C overflow-checks=on"
 swiftc = os.environ.get("SWIFTC", "swiftc")
-flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules"), "-swift-version", "5", "-package-name", "loom", *swift_bridge.include(out / "target")]
-bridge = swift_bridge.build(out / "target", [swiftc, *flags])
+flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules"), "-swift-version", "5", "-package-name", "loom", *swift_bridge.include(out / "bridge")]
+bridge = swift_bridge.build(out / "bridge", [swiftc, *flags])
 objects = []
 for name in chain:
     obj = out / f"{name}.o"

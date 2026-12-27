@@ -51,9 +51,8 @@ final class EditorThemeTests: XCTestCase {
                                              themes: [("Original", firstTheme), ("Alternate", secondTheme)])
         config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
         let frame = NSRect(x: 0, y: 0, width: 1300, height: 800)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = NSWindow(frame: frame)
         window.appearance = NSAppearance(named: .aqua)
-        window.isReleasedWhenClosed = false
         defer { window.close() }
         let editor = LoomEditorView(config, frame: frame)
         window.contentView = editor

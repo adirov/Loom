@@ -102,6 +102,7 @@
     "PortableFill.swift": "shader fills on the CPU",
     "RenderWindow.swift": "what the drawing needs from its window",
     "RoundedClip.swift": "rounded clips",
+    "RustHostedPage.swift": "a page with state and handlers, laid out and drawn by the Rust engine",
     "RowReplay.swift": "replays drawn rows",
     "SampledImages.swift": "nearest and scaled sampling",
     "SceneGlyphs.swift": "text in a 3D scene",

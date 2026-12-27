@@ -1,4 +1,4 @@
-#if DEBUG && (os(Linux) || os(Windows))
+#if os(Linux) || os(Windows)
 import CLoomBridge
 import LoomBridge
 #endif
@@ -19,13 +19,20 @@ import LoomSpelling
 #endif
 
 public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
-    #if DEBUG && (os(Linux) || os(Windows))
+    #if os(Linux) || os(Windows)
     public typealias DisplayPage = (handle: UInt64, children: [(String, UInt64)])
     public static var rustPage: ((Screen, CGSize, Double, Double) throws -> DisplayPage)?
+    #if DEBUG
     static var rustDrawing = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1" &&
         !(ProcessInfo.processInfo.environment["TG_ISOLATED_PROFILE"] ?? "").isEmpty
-    private var staticPage: (CGSize, LoomInterfaceScale, UInt64, LoomBridgeObject?)?
+    #else
+    static var rustDrawing = false
+    #endif
+    var hostedPage: RustHostedPage?
+    var hostedRefusal: (runtime: ObjectIdentifier, reason: String)?
+    private var staticPage: (CGSize, LoomInterfaceScale, [Int], LoomBridgeObject?)?
     public private(set) var drawsRustPage = false
+    static weak var placingRustPage: Screen?
     private var fallbackReason: String?
     private static let rustWheel = ProcessInfo.processInfo.environment["TG_RUST_WHEEL"] == "1"
     private var rustPagePlace: (handle: UInt64, origin: CGPoint, size: CGSize, scale: Double)?
@@ -33,59 +40,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var rustPageTime: (shown: Double, at: Double)?
     var rustPageNow: Double { rustPageTime.map { $0.shown + clock.uptime() - $0.at } ?? clock.now }
 
-    func inputRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, events: [[UInt8]]) -> (consumed: Bool, moved: Bool) {
-        var packet: [UInt8] = [76, 80, 73, 49]
-        func list(_ count: Int) {
-            packet.append(6)
-            for shift in stride(from: 0, to: 32, by: 8) { packet.append(UInt8(truncatingIfNeeded: count >> shift)) }
-        }
-        list(4)
-        list(8)
-        let grid = RenderWindows.current.grid(density: scale)
-        for n in [Double(size.width), Double(size.height), rustPageNow, Double(grid.factor), Double(grid.backing)] { packet += Self.rustNumber(n) }
-        packet += Self.rustNumber(rustFlags)
-        packet.append(0)
-        packet += Self.rustNumber(0)
-        list(0)
-        list(3)
-        packet += Self.rustNumber(Double(p.x)) + Self.rustNumber(Double(p.y)) + Self.rustNumber(Int(scrollModifiers))
-        list(events.count)
-        for event in events { packet += event }
-        guard let data = try? loom_page_input(handle, packet, packet.count).bytes(), data.count >= 9 else { return (false, false) }
-        let looks = (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
-        return (data[4] != 0, data.count > 9 + 5 * looks)
-    }
-
-    private var rustFlags: Int { (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) }
-
-    private static func rustNumber(_ value: Double) -> [UInt8] { [4] + rustBytes(value.bitPattern) }
-    private static func rustNumber(_ value: Int) -> [UInt8] { [3] + rustBytes(UInt64(bitPattern: Int64(value))) }
-    private static func rustBytes(_ bits: UInt64) -> [UInt8] {
-        stride(from: 0, to: 64, by: 8).map { UInt8(truncatingIfNeeded: bits >> $0) }
-    }
-
-    func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> (consumed: Bool, moved: Bool) {
-        var rolls: [UInt8] = [6, 2, 0, 0, 0]
-        rolls += Self.rustNumber(9)
-        rolls.append(Self.rustWheelRolls ? 2 : 1)
-        var wheel: [UInt8] = [6, 10, 0, 0, 0]
-        wheel += Self.rustNumber(3)
-        let line = precise ? 1 : Self.wheelLineHeight
-        for n in [Double(p.x), Double(p.y), dx / line, dy / line] { wheel += Self.rustNumber(n) }
-        wheel += Self.rustNumber(0) + Self.rustNumber(0)
-        wheel.append(precise ? 2 : 1)
-        wheel += Self.rustNumber(Int(scrollModifiers))
-        wheel.append(1)
-        return inputRustPage(handle, size, scale: scale, at: p, events: [rolls, wheel])
-    }
-
-    func rollRustPage(_ handle: UInt64, _ size: CGSize, scale: Double) -> (consumed: Bool, moved: Bool) {
-        var frame: [UInt8] = [6, 1, 0, 0, 0]
-        frame += Self.rustNumber(10)
-        return inputRustPage(handle, size, scale: scale, at: .zero, events: [frame])
-    }
-
     private func fallback(_ reason: String) -> Bool {
+        if hostedPage != nil {
+            hostedPage = nil
+            runtime.restoreDeferredFlush()
+        }
         if fallbackReason != reason { loom_host_page_fallback(document.title, reason); fallbackReason = reason }
         return false
     }
@@ -94,7 +53,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         drawsRustPage = false
         rustPagePlace = nil
         rustPageTime = nil
-        guard Self.rustDrawing else { return false }
+        guard Self.rustDrawing || RustHostedPage.isOn else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               !document.uses(.secretField, .secretText) else { return fallback("protected surface") }
         guard canvas.t == .translation(canvas.t.tx, canvas.t.ty), canvas.alpha == 1, canvas.fade == 1,
@@ -103,27 +62,31 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let prepare = Self.rustPage {
             do { page = try prepare(self, size, scale, time) }
             catch { return fallback("host could not prepare page") }
+        } else if RustHostedPage.isOn {
+            if let reason = updateHostedPage(size, scale: scale, time: time) { return fallback(reason) }
+            guard let handle = hostedPage?.handle else { return fallback("hosted page lost") }
+            page = (handle, [])
         } else {
             guard !painter.isStage, state.isEmpty, updates.isEmpty, document.state.isEmpty, document.handlers.isEmpty,
                   document.sources.isEmpty, document.actions.isEmpty, document.functions.isEmpty else {
                 return fallback("page needs state, input or host bindings")
             }
-            let flags: UInt64 = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | (GlassSetting.reducesTransparency ? 32 : 0) | (!Self.isWindowActive() ? 64 : 0)
+            let look = [rustFlags | (GlassSetting.reducesTransparency ? 32 : 0) | (!Self.isWindowActive() ? 64 : 0), theme.identity]
             let grid = RenderWindows.current.grid(density: scale)
-            if staticPage?.0 != size || staticPage?.1 != grid || staticPage?.2 != flags {
-                let documentBytes = Array(document.encoded())
-                var packet: [UInt8] = [76, 80, 73, 49, 6, 4, 0, 0, 0, 6, 8, 0, 0, 0]
-                func number(_ tag: UInt8, _ bits: UInt64) {
-                    packet.append(tag)
-                    for shift in stride(from: 0, to: 64, by: 8) { packet.append(UInt8(truncatingIfNeeded: bits >> shift)) }
+            if staticPage?.0 != size || staticPage?.1 != grid || staticPage?.2 != look {
+                let shown = staticPage?.0 == size && staticPage?.1 == grid ? staticPage?.3 : nil
+                var packet: [UInt8] = [76, 80, 73, 49, 6, shown == nil ? 5 : 3, 0, 0, 0, 6, 8, 0, 0, 0]
+                for n in [Double(size.width), Double(size.height), time, Double(grid.factor), Double(grid.backing)] { packet += Self.rustNumber(n) }
+                packet += Self.rustNumber(look[0]) + [0] + Self.rustNumber(0)
+                for _ in 0..<(shown == nil ? 3 : 1) { packet += [6, 0, 0, 0, 0] }
+                packet += [7] + Self.rustBytes(UInt64(theme.colors.count)).prefix(4)
+                for (name, ink) in theme.colors {
+                    packet += Self.rustBytes(UInt64(name.utf8.count)).prefix(4) + Array(name.utf8) + [6, 4, 0, 0, 0]
+                    for n in [ink.r, ink.g, ink.b, ink.a] { packet += Self.rustNumber(min(1, max(0, n))) }
                 }
-                for n in [Double(size.width), Double(size.height), time, Double(grid.factor), Double(grid.backing)] { number(4, n.bitPattern) }
-                number(3, flags)
-                packet.append(0)
-                number(3, 0)
-                for _ in 0..<3 { packet += [6, 0, 0, 0, 0] }
-                let opened = loom_page_open(documentBytes, documentBytes.count, UInt32(trust.rawValue), packet, packet.count)
-                staticPage = (size, grid, flags, try? LoomBridgeObject(opened))
+                let bytes = shown == nil ? Array(document.encoded()) : []
+                let fresh = shown == nil ? (try? LoomBridgeObject(loom_page_open(bytes, bytes.count, UInt32(trust.rawValue), packet, packet.count))) : nil
+                staticPage = (size, grid, look, shown.flatMap { (try? loom_page_refresh_environment($0.id, packet, packet.count).bytes()) == nil ? nil : $0 } ?? fresh)
             }
             guard let owner = staticPage?.3 else { return fallback("runtime requires host measurements or refused document") }
             let tick = [76, 80, 73, 48] + Self.rustBytes(time.bitPattern)
@@ -135,18 +98,29 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             rustWheelMoves = rollRustPage(page.handle, size, scale: scale).consumed
             if rustWheelMoves { loom_host_redraw() }
         }
+        Screen.placingRustPage = self
         loom_host_page_begin()
         for (slot, handle) in page.children {
             guard loom_host_page_child(slot, handle) else { return fallback("invalid hosted page") }
         }
         guard loom_host_page_place(page.handle, Float(size.width), Float(size.height), Float(scale), Float(canvas.t.tx), Float(canvas.t.ty), paintsBackground ? background.packed : 0) else {
+            if hostedPage != nil { hostedRefusal = (ObjectIdentifier(runtime), "display or native resource unavailable") }
             return fallback("display or native resource unavailable")
         }
         fallbackReason = nil
         drawsRustPage = true
-        rustPagePlace = page.children.isEmpty ? (page.handle, CGPoint(x: canvas.t.tx, y: canvas.t.ty), size, scale) : nil
+        rustPagePlace = hostedPage == nil && page.children.isEmpty ? (page.handle, CGPoint(x: canvas.t.tx, y: canvas.t.ty), size, scale) : nil
+        if let hostedPage, hostedPage.isMoving { redraw() }
         return true
     }
+
+    private func wakeHostedPage() {
+        guard drawsRustPage, hostedPage != nil else { return }
+        runtime.restoreDeferredFlush()
+        _ = layout(in: size)
+    }
+    #else
+    private func wakeHostedPage() {}
     #endif
     public static var rustWheelRolls = true
     public let origin: AnyObject?
@@ -176,7 +150,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var glassPull: LoomGlassPull?
     var segmenting: Element?
     weak var hoveredSegments: Element?
-    private var theme: Palette { didSet { themeIdentity = theme.identity } }
+    var theme: Palette { didSet { themeIdentity = theme.identity } }
     public private(set) lazy var themeIdentity = theme.identity
     public var keepsTheme = false
     private var chosenTheme: (() throws -> Palette)?
@@ -273,7 +247,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var swipeIcons: LoomRevealIconFactory?
     var claimedSwipe: ((LoomInputEvent) -> Void)?
     #endif
-    private var publishedSize: CGSize?
+    var publishedSize: CGSize?
     var cancelScrollEnd: () -> Void = {}
     var windowScroll: (() -> Void)?
     var liveScrollRests = false
@@ -931,7 +905,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var isHeldFromCapture: () -> Bool = { false }
     var showsGuarded: Bool { isShielded || painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
 
-    private func takeUpdates() {
+    func takeUpdates() {
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
     }
@@ -1366,6 +1340,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
+        wakeHostedPage()
         let rests = !held && restsUnderPointer
         #if !LOOM_ANDROID_DEMO
         scenes?.panels?.aim(at: p)
@@ -1705,6 +1680,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
+        wakeHostedPage()
         cancelTextDrag()
         if button == 0 { pressedLink = nil }
         dismissTooltips()
@@ -1951,6 +1927,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var reducesMotion: Bool { probe.map { !$0.moves } ?? (runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion) }
 
     public func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
+        wakeHostedPage()
         let actionOnPress = pressedTextAction
         if button == 0 { (pressedTextAction, heldCursor) = (nil, nil) }
         let linkOnPress = pressedLink, ended = pointerPress, dragged = ended?.isDrag == true
@@ -2521,6 +2498,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     public func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, isHeldBack: Bool = false, modifiers: UInt32 = 0) -> Bool {
+        wakeHostedPage()
         if !isHeldBack { announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p) }
         dismissTooltips()
         endGlide()
@@ -3861,6 +3839,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func key(_ name: String, modifiers: UInt32, window: (() -> Bool)? = nil) {
+        wakeHostedPage()
         hideTooltips()
         let fieldBefore = painter.field?.element, selectedBefore = painter.field?.edit.selected
         defer { if painter.field?.element === fieldBefore { offerKeySelection(unless: selectedBefore) } }

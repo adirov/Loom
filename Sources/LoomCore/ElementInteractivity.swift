@@ -1,16 +1,15 @@
+import CLoomBridge
 import Foundation
 
 public extension Element {
     func inHitShape(_ point: CGPoint, hosted: Bool? = nil) -> Bool {
         hosted ?? (!style.roundHit || Self.inHitCircle(frame.size, point))
     }
-
     package static func inHitCircle(_ size: CGSize, _ point: CGPoint) -> Bool {
         let radius = min(size.width, size.height) / 2, x = point.x - size.width / 2, y = point.y - size.height / 2
         return x * x + y * y <= radius * radius
     }
-
-    var opensMenu: Bool { style.onMenu != nil && !style.disabled }
+    var opensMenu: Bool { loomRustControls ? loom_menu_element_opens(style.onMenu != nil, style.disabled) : style.onMenu != nil && !style.disabled }
     var menuOwner: Element? { sequence(first: self, next: \.parent).first(where: \.opensMenu) }
 
     var isInteractive: Bool {

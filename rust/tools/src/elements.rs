@@ -6,6 +6,8 @@ use crate::{
 };
 use std::{borrow::Cow, collections::HashMap, path::Path};
 
+pub mod query;
+
 fn read(path: &Path) -> Result<Value, String> {
     const EXPECTED: &str = "Expected an element tree";
     let bytes = files::bytes(path, 4 << 20, true)
@@ -47,8 +49,8 @@ fn keyed(rows: &[Value]) -> impl Iterator<Item = (Cow<'_, str>, &Value)> {
     })
 }
 
-fn rgba(v: &Value) -> Option<[u8; 4]> {
-    let s = v.as_str()?.strip_prefix('#')?;
+fn rgba(text: &str) -> Option<[u8; 4]> {
+    let s = text.strip_prefix('#')?;
     let n = u32::from_str_radix(s, 16).ok()?;
     match s.len() {
         6 => Some(((n << 8) | 255).to_be_bytes()),
@@ -124,7 +126,8 @@ fn change(old: &Value, new: &Value, points: f64, color: i64) -> Record {
             continue;
         }
         if matches!(k, "foreground" | "background" | "tint" | "borderColor") {
-            if let Some((x, y)) = rgba(x).zip(rgba(y))
+            let read = |color: &Value| color.as_str().and_then(rgba);
+            if let Some((x, y)) = read(x).zip(read(y))
                 && x.into_iter()
                     .zip(y)
                     .all(|(l, r)| i64::from(l.abs_diff(r)) <= color)

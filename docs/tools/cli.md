@@ -77,7 +77,17 @@ The Rust screenshot command can use desktop fonts without opening a window. From
 cargo run --manifest-path Devkit/gpui/Cargo.toml --features desktop-tools --bin loom-tools -- shot screen.loom out.png
 ```
 
-This build uses the same scenario and output arguments as the standalone Rust command. It draws boxes, text and static images up to 512×512 pixels supplied by the proof picture catalog (`LOOM_PROOF_PICTURE_CATALOG`). The command reports an error for unsupported drawing operations or `LOOM_SHOT_TREE=1`. See the [proof picture catalog format](../../rust/runtime-proof/PIXELS.md).
+This build uses the same scenario and output arguments as the standalone Rust command. It draws boxes, text and static images up to 512×512 pixels supplied by the proof picture catalog (`LOOM_PROOF_PICTURE_CATALOG`). The command reports an error for unsupported drawing operations. See the [proof picture catalog format](../../rust/runtime-proof/PIXELS.md).
+
+Set `LOOM_SHOT_TREE=1` to write the captured element tree to `<output>.json` and its layout findings to `<output>.layout`. This also works with `--all`, with two reports beside each PNG.
+
+A desktop-tools build of `loom-tools` can put several variants on one labeled PNG sheet. Pass a screen path, or a component like `@Badge` from the catalog in `--profile`, followed by a variant array or JSON file and a PNG destination.
+
+```bash
+loom-tools previews screen.loom '[{"label":"Comparison","theme":"both"}]' sheet.png --json
+```
+
+Variant fields include `label`, `scenario`, `theme`, `width`, `height`, `scale`, and `edits`. Each variant starts from the original source. The JSON report gives the sheet path and size and compares every tile with the first. The desktop CLI uses the base profile for `builtin`. It has no named skins supplied by an embedded host, so `all` yields the base profile.
 
 A screenshot batch requires unique PNG names on the destination volume. If a scenario named `checkout-dark` would share a filename with the automatic dark shot for `checkout`, rename one of the scenarios. The command reports the conflict before writing screenshots.
 

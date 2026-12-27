@@ -1,0 +1,1918 @@
+== a right click opens a menu, the pointer lights a row, a click picks it
+> {"at": 0.0, "kind": "open", "about": "a right click opens a menu, the pointer lights a row, a click picks it"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "move", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "move", "x": 90, "y": 177}
+  menu.0.lit 1
+> {"at": 0.0, "kind": "move", "x": 300, "y": 300}
+  menu.0.lit -
+> {"at": 0.0, "kind": "down", "x": 90, "y": 205}
+  menu.0.lit 2
+> {"at": 0.0, "kind": "up", "x": 90, "y": 205}
+  ! pick 2
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== a press that moves two points picks its row
+> {"at": 0.0, "kind": "open", "about": "a press that moves two points picks its row"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "down", "x": 60, "y": 177}
+  menu.0.lit 1
+> {"at": 0.0, "kind": "drag", "x": 62, "y": 177}
+> {"at": 0.0, "kind": "up", "x": 62, "y": 177}
+  ! pick 1
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== a press that moves far inside its row picks nothing
+> {"at": 0.0, "kind": "open", "about": "a press that moves far inside its row picks nothing"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "down", "x": 60, "y": 177}
+  menu.0.lit 1
+> {"at": 0.0, "kind": "drag", "x": 120, "y": 180}
+> {"at": 0.0, "kind": "up", "x": 120, "y": 180}
+
+== a press on one row that ends on another picks nothing
+> {"at": 0.0, "kind": "open", "about": "a press on one row that ends on another picks nothing"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "down", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "drag", "x": 90, "y": 177}
+> {"at": 0.0, "kind": "up", "x": 90, "y": 177}
+
+== a press on a row of a menu of a document that ends beside the menu
+> {"at": 0.0, "kind": "open", "about": "a press on a row of a menu of a document that ends beside the menu"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "down", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "drag", "x": 300, "y": 300}
+> {"at": 0.0, "kind": "up", "x": 300, "y": 300}
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 0.0, "kind": "move", "x": 90, "y": 177}
+
+== a press on a row of a menu of the app that ends beside the menu
+> {"at": 0.0, "kind": "open", "about": "a press on a row of a menu of the app that ends beside the menu"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "down", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "drag", "x": 300, "y": 300}
+> {"at": 0.0, "kind": "up", "x": 300, "y": 300}
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 0.0, "kind": "move", "x": 90, "y": 177}
+
+== a disabled row, a heading and a line are neither lit nor picked
+> {"at": 0.0, "kind": "open", "about": "a disabled row, a heading and a line are neither lit nor picked"}
+> {"at": 0.0, "kind": "menu", "rows": "mixed", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 104 159
+  menu.0.row.0 42 135 104 28
+  menu.0.row.1 42 163 104 28
+  menu.0.row.2 56 195 76 1
+  menu.0.row.3 42 200 104 28
+  menu.0.row.4 42 228 104 28
+  menu.0.row.5 42 256 104 28
+> {"at": 0.0, "kind": "move", "x": 90, "y": 177}
+> {"at": 0.0, "kind": "down", "x": 90, "y": 177}
+> {"at": 0.0, "kind": "up", "x": 90, "y": 177}
+> {"at": 0.0, "kind": "move", "x": 90, "y": 195}
+> {"at": 0.0, "kind": "down", "x": 90, "y": 195}
+> {"at": 0.0, "kind": "up", "x": 90, "y": 195}
+> {"at": 0.0, "kind": "move", "x": 90, "y": 214}
+> {"at": 0.0, "kind": "down", "x": 90, "y": 214}
+> {"at": 0.0, "kind": "up", "x": 90, "y": 214}
+> {"at": 0.0, "kind": "move", "x": 90, "y": 242}
+  menu.0.lit 4
+
+== a click beside a menu of a document only closes it
+> {"at": 0.0, "kind": "open", "about": "a click beside a menu of a document only closes it"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "down", "x": 50, "y": 25}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 0.0, "kind": "up", "x": 50, "y": 25}
+> {"at": 0.0, "kind": "down", "x": 50, "y": 25}
+> {"at": 0.0, "kind": "up", "x": 50, "y": 25}
+  ! tap
+
+== a click beside a menu of the app also reaches the button below
+> {"at": 0.0, "kind": "open", "about": "a click beside a menu of the app also reaches the button below"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "down", "x": 50, "y": 25}
+> {"at": 0.0, "kind": "up", "x": 50, "y": 25}
+  ! close
+  ! tap
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== a right click beside a menu of a document only closes it
+> {"at": 0.0, "kind": "open", "about": "a right click beside a menu of a document only closes it"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "secondary", "x": 300, "y": 200}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 0.0, "kind": "secondary", "x": 300, "y": 200}
+  menu.0 302 200 100 94
+  menu.0.row.0 302 205 100 28
+  menu.0.row.1 302 233 100 28
+  menu.0.row.2 302 261 100 28
+
+== a right click beside a menu of the app opens the next one
+> {"at": 0.0, "kind": "open", "about": "a right click beside a menu of the app opens the next one"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "secondary", "x": 300, "y": 200}
+  ! close
+  menu.0 302 200 100 94
+  menu.0.row.0 302 205 100 28
+  menu.0.row.1 302 233 100 28
+  menu.0.row.2 302 261 100 28
+
+== a right click on a row picks nothing
+> {"at": 0.0, "kind": "open", "about": "a right click on a row picks nothing"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "secondary", "x": 90, "y": 149}
+  menu.0.lit 0
+
+== Escape closes a menu of a document
+> {"at": 0.0, "kind": "open", "about": "Escape closes a menu of a document"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 0.0, "kind": "key", "key": "escape"}
+
+== Escape closes a menu of the app
+> {"at": 0.0, "kind": "open", "about": "Escape closes a menu of the app"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== arrows go round in a menu of a document and pass disabled rows by
+> {"at": 0.0, "kind": "open", "about": "arrows go round in a menu of a document and pass disabled rows by"}
+> {"at": 0.0, "kind": "menu", "rows": "mixed", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 104 159
+  menu.0.row.0 42 135 104 28
+  menu.0.row.1 42 163 104 28
+  menu.0.row.2 56 195 76 1
+  menu.0.row.3 42 200 104 28
+  menu.0.row.4 42 228 104 28
+  menu.0.row.5 42 256 104 28
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 4
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 5
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "key", "key": "up"}
+  menu.0.lit 5
+> {"at": 0.0, "kind": "key", "key": "enter"}
+  ! pick 5
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+
+== arrows stop at the ends of a menu of the app and stand on disabled rows
+> {"at": 0.0, "kind": "open", "about": "arrows stop at the ends of a menu of the app and stand on disabled rows"}
+> {"at": 0.0, "kind": "menu", "rows": "mixed", "style": "app"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 104 159
+  menu.0.row.0 42 135 104 28
+  menu.0.row.1 42 163 104 28
+  menu.0.row.2 56 195 76 1
+  menu.0.row.3 42 200 104 28
+  menu.0.row.4 42 228 104 28
+  menu.0.row.5 42 256 104 28
+> {"at": 0.0, "kind": "key", "key": "up"}
+  menu.0.lit 5
+> {"at": 0.0, "kind": "key", "key": "up"}
+  menu.0.lit 4
+> {"at": 0.0, "kind": "key", "key": "up"}
+  menu.0.lit 1
+> {"at": 0.0, "kind": "key", "key": "up"}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "key", "key": "up"}
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 0.0, "kind": "key", "key": "enter"}
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 4
+> {"at": 0.0, "kind": "key", "key": "enter"}
+  ! pick 4
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+
+== Return without a lit row changes nothing
+> {"at": 0.0, "kind": "open", "about": "Return without a lit row changes nothing"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "key", "key": "enter"}
+> {"at": 0.0, "kind": "move", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "key", "key": "enter"}
+
+== arrows go on from the row under the pointer
+> {"at": 0.0, "kind": "open", "about": "arrows go on from the row under the pointer"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "move", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 0 1
+> {"at": 0.0, "kind": "move", "x": 91, "y": 149}
+  menu.0.lit 0
+> {"at": 0.0, "kind": "key", "key": "up"}
+  menu.0.lit 0 2
+
+== arrows in a menu of the app start at its top, not under the pointer
+> {"at": 0.0, "kind": "open", "about": "arrows in a menu of the app start at its top, not under the pointer"}
+> {"at": 0.0, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 0.0, "kind": "move", "x": 90, "y": 177}
+  menu.0.lit 1
+> {"at": 0.0, "kind": "key", "key": "down"}
+  menu.0.lit 0 1
+
+== a submenu opens under a resting pointer and a click in it picks
+> {"at": 0.0, "kind": "open", "about": "a submenu opens under a resting pointer and a click in it picks"}
+> {"at": 0.0, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 0.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 0.0, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 0.05, "kind": "wait"}
+> {"at": 0.35, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 0.35, "kind": "move", "x": 160, "y": 177}
+  menu.1.lit 0
+> {"at": 0.35, "kind": "move", "x": 170, "y": 205}
+  menu.1.lit 1
+> {"at": 0.65, "kind": "wait"}
+> {"at": 0.65, "kind": "down", "x": 170, "y": 205}
+> {"at": 0.65, "kind": "up", "x": 170, "y": 205}
+  ! pick 1 1
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+
+== a submenu closes when the pointer goes to another row
+> {"at": 0.65, "kind": "open", "about": "a submenu closes when the pointer goes to another row"}
+> {"at": 0.65, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 0.65, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 0.65, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 0.95, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 0.95, "kind": "move", "x": 80, "y": 149}
+  menu.0.lit 0
+> {"at": 0.95, "kind": "wait"}
+> {"at": 1.25, "kind": "wait"}
+  menu.1 -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+
+== a submenu stays when the pointer comes back in time
+> {"at": 1.25, "kind": "open", "about": "a submenu stays when the pointer comes back in time"}
+> {"at": 1.25, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 1.25, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 1.25, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 1.55, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 1.55, "kind": "move", "x": 80, "y": 149}
+  menu.0.lit 0
+> {"at": 1.55, "kind": "wait"}
+> {"at": 1.55, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 1.85, "kind": "wait"}
+
+== a submenu stays when the pointer reaches it across another row
+> {"at": 1.85, "kind": "open", "about": "a submenu stays when the pointer reaches it across another row"}
+> {"at": 1.85, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 1.85, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 1.85, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 2.15, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 2.15, "kind": "move", "x": 120, "y": 205}
+  menu.0.lit 2
+> {"at": 2.15, "kind": "wait"}
+> {"at": 2.15, "kind": "move", "x": 170, "y": 205}
+  menu.1.lit 1
+  menu.0.lit -
+> {"at": 2.45, "kind": "wait"}
+
+== a submenu stays when the pointer leaves the menu
+> {"at": 2.45, "kind": "open", "about": "a submenu stays when the pointer leaves the menu"}
+> {"at": 2.45, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 2.45, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 2.45, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 2.75, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 2.75, "kind": "move", "x": 400, "y": 350}
+> {"at": 3.05, "kind": "wait"}
+
+== a click opens a submenu at once, and a row that can also be picked is picked
+> {"at": 3.05, "kind": "open", "about": "a click opens a submenu at once, and a row that can also be picked is picked"}
+> {"at": 3.05, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 3.05, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.05, "kind": "down", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 3.05, "kind": "up", "x": 80, "y": 177}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.05, "kind": "down", "x": 80, "y": 205}
+  menu.0.lit 2
+> {"at": 3.05, "kind": "up", "x": 80, "y": 205}
+  ! pick 2
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.1 -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+
+== a disabled row opens no submenu
+> {"at": 3.05, "kind": "open", "about": "a disabled row opens no submenu"}
+> {"at": 3.05, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 3.05, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.05, "kind": "move", "x": 80, "y": 233}
+> {"at": 3.35, "kind": "wait"}
+> {"at": 3.35, "kind": "down", "x": 80, "y": 233}
+> {"at": 3.35, "kind": "up", "x": 80, "y": 233}
+
+== the keys open a submenu and lead back in a menu of a document
+> {"at": 3.35, "kind": "open", "about": "the keys open a submenu and lead back in a menu of a document"}
+> {"at": 3.35, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 3.35, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.35, "kind": "key", "key": "right"}
+> {"at": 3.35, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 3.35, "kind": "key", "key": "right"}
+> {"at": 3.35, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 3.35, "kind": "key", "key": "right"}
+  menu.1 137 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.35, "kind": "key", "key": "left"}
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+> {"at": 3.35, "kind": "key", "key": "right"}
+  menu.1 137 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.35, "kind": "key", "key": "escape"}
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+> {"at": 3.35, "kind": "key", "key": "left"}
+> {"at": 3.35, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+
+== the third level is picked with the keys
+> {"at": 3.35, "kind": "open", "about": "the third level is picked with the keys"}
+> {"at": 3.35, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 3.35, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.35, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 3.35, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 3.35, "kind": "key", "key": "enter"}
+  menu.1 137 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.35, "kind": "key", "key": "up"}
+  menu.1.lit 2
+> {"at": 3.35, "kind": "key", "key": "enter"}
+  menu.2 232 208 100 66
+  menu.2.lit 0
+  menu.2.row.0 232 213 100 28
+  menu.2.row.1 232 241 100 28
+> {"at": 3.35, "kind": "key", "key": "down"}
+  menu.2.lit 1
+> {"at": 3.35, "kind": "key", "key": "enter"}
+  ! pick 1 2 1
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+  menu.2 -
+  menu.2.lit -
+  menu.2.row.0 -
+  menu.2.row.1 -
+
+== Escape goes back one level after the other
+> {"at": 3.35, "kind": "open", "about": "Escape goes back one level after the other"}
+> {"at": 3.35, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 3.35, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.35, "kind": "key", "key": "up"}
+  menu.0.lit 4
+> {"at": 3.35, "kind": "key", "key": "up"}
+  menu.0.lit 2
+> {"at": 3.35, "kind": "key", "key": "up"}
+  menu.0.lit 1
+> {"at": 3.35, "kind": "key", "key": "enter"}
+  menu.1 137 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.35, "kind": "key", "key": "up"}
+  menu.1.lit 2
+> {"at": 3.35, "kind": "key", "key": "enter"}
+  menu.2 232 208 100 66
+  menu.2.lit 0
+  menu.2.row.0 232 213 100 28
+  menu.2.row.1 232 241 100 28
+> {"at": 3.35, "kind": "key", "key": "escape"}
+  menu.2 -
+  menu.2.lit -
+  menu.2.row.0 -
+  menu.2.row.1 -
+> {"at": 3.35, "kind": "key", "key": "escape"}
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+> {"at": 3.35, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+
+== Escape closes a submenu that the pointer has opened
+> {"at": 3.35, "kind": "open", "about": "Escape closes a submenu that the pointer has opened"}
+> {"at": 3.35, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 3.35, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.35, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 3.65, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.65, "kind": "key", "key": "escape"}
+  menu.1 -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+> {"at": 3.65, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+
+== Escape in a submenu of the app closes everything
+> {"at": 3.65, "kind": "open", "about": "Escape in a submenu of the app closes everything"}
+> {"at": 3.65, "kind": "menu", "rows": "deep", "style": "app"}
+> {"at": 3.65, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.65, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 3.65, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 3.65, "kind": "key", "key": "right"}
+> {"at": 3.65, "kind": "key", "key": "enter"}
+  menu.1 137 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.65, "kind": "key", "key": "left"}
+> {"at": 3.65, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+
+== a submenu of the app opens under a resting pointer and closes behind it
+> {"at": 3.65, "kind": "open", "about": "a submenu of the app opens under a resting pointer and closes behind it"}
+> {"at": 3.65, "kind": "menu", "rows": "deep", "style": "app"}
+> {"at": 3.65, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 3.65, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 3.95, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 3.95, "kind": "move", "x": 80, "y": 149}
+  menu.0.lit 0
+> {"at": 4.25, "kind": "wait"}
+  menu.1 -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+> {"at": 4.25, "kind": "down", "x": 80, "y": 149}
+> {"at": 4.25, "kind": "up", "x": 80, "y": 149}
+  ! pick 0
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+
+== letters find a row that can be picked in a menu of a document
+> {"at": 4.25, "kind": "open", "about": "letters find a row that can be picked in a menu of a document"}
+> {"at": 4.25, "kind": "menu", "rows": "mixed", "style": "document"}
+> {"at": 4.25, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 104 159
+  menu.0.row.0 42 135 104 28
+  menu.0.row.1 42 163 104 28
+  menu.0.row.2 56 195 76 1
+  menu.0.row.3 42 200 104 28
+  menu.0.row.4 42 228 104 28
+  menu.0.row.5 42 256 104 28
+> {"at": 4.25, "kind": "type", "text": "c"}
+  menu.0.lit 0
+> {"at": 4.25, "kind": "type", "text": "opy l"}
+  menu.0.lit 4
+> {"at": 4.7, "kind": "wait"}
+> {"at": 4.7, "kind": "type", "text": "s"}
+  menu.0.lit 5
+> {"at": 4.7, "kind": "key", "key": "enter"}
+  ! pick 5
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+
+== letters find a disabled row in a menu of the app
+> {"at": 4.7, "kind": "open", "about": "letters find a disabled row in a menu of the app"}
+> {"at": 4.7, "kind": "menu", "rows": "mixed", "style": "app"}
+> {"at": 4.7, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 104 159
+  menu.0.row.0 42 135 104 28
+  menu.0.row.1 42 163 104 28
+  menu.0.row.2 56 195 76 1
+  menu.0.row.3 42 200 104 28
+  menu.0.row.4 42 228 104 28
+  menu.0.row.5 42 256 104 28
+> {"at": 4.7, "kind": "type", "text": "copy l"}
+  menu.0.lit 1
+> {"at": 5.15, "kind": "wait"}
+> {"at": 5.15, "kind": "type", "text": "se"}
+  menu.0.lit 5
+> {"at": 5.15, "kind": "key", "key": "enter"}
+  ! pick 5
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+
+== Russian letters find a row in a menu of a document
+> {"at": 5.15, "kind": "open", "about": "Russian letters find a row in a menu of a document"}
+> {"at": 5.15, "kind": "menu", "rows": "russian", "style": "document"}
+> {"at": 5.15, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 108 94
+  menu.0.row.0 42 135 108 28
+  menu.0.row.1 42 163 108 28
+  menu.0.row.2 42 191 108 28
+> {"at": 5.15, "kind": "type", "text": "к"}
+  menu.0.lit 1
+> {"at": 5.6, "kind": "wait"}
+> {"at": 5.6, "kind": "type", "text": "уд"}
+  menu.0.lit 2
+
+== Russian letters find a row in a menu of the app
+> {"at": 5.6, "kind": "open", "about": "Russian letters find a row in a menu of the app"}
+> {"at": 5.6, "kind": "menu", "rows": "russian", "style": "app"}
+> {"at": 5.6, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 108 94
+  menu.0.row.0 42 135 108 28
+  menu.0.row.1 42 163 108 28
+  menu.0.row.2 42 191 108 28
+> {"at": 5.6, "kind": "type", "text": "к"}
+  menu.0.lit 1
+
+== a letter with an accent finds its row, however the title is stored
+> {"at": 5.6, "kind": "open", "about": "a letter with an accent finds its row, however the title is stored"}
+> {"at": 5.6, "kind": "menu", "rows": "accents", "style": "document"}
+> {"at": 5.6, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 66
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+> {"at": 5.6, "kind": "type", "text": "é"}
+  menu.0.lit 0
+> {"at": 6.05, "kind": "wait"}
+> {"at": 6.05, "kind": "type", "text": "e"}
+  menu.0.lit 1
+
+== a letter and its tone mark, typed one after the other, find their row
+> {"at": 6.05, "kind": "open", "about": "a letter and its tone mark, typed one after the other, find their row"}
+> {"at": 6.05, "kind": "menu", "rows": "thai", "style": "document"}
+> {"at": 6.05, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 66
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+> {"at": 6.05, "kind": "type", "text": "น"}
+  menu.0.lit 0
+> {"at": 6.05, "kind": "type", "text": "้"}
+> {"at": 6.05, "kind": "type", "text": "ำ"}
+  menu.0.lit 1
+
+== capital letters find a row in Greek
+> {"at": 6.05, "kind": "open", "about": "capital letters find a row in Greek"}
+> {"at": 6.05, "kind": "menu", "rows": "greek", "style": "document"}
+> {"at": 6.05, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 66
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+> {"at": 6.05, "kind": "type", "text": "ΑΠΟΣ"}
+  menu.0.lit 1
+
+== a letter that finds nothing leaves the row lit
+> {"at": 6.05, "kind": "open", "about": "a letter that finds nothing leaves the row lit"}
+> {"at": 6.05, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.05, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.05, "kind": "type", "text": "d"}
+  menu.0.lit 2
+> {"at": 6.5, "kind": "wait"}
+> {"at": 6.5, "kind": "type", "text": "x"}
+
+== a space alone does nothing
+> {"at": 6.5, "kind": "open", "about": "a space alone does nothing"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 6.5, "kind": "type", "text": " "}
+> {"at": 6.5, "kind": "key", "key": "space"}
+
+== the keyboard stays in the field while a menu of a document is open and after a pick
+> {"at": 6.5, "kind": "open", "about": "the keyboard stays in the field while a menu of a document is open and after a pick"}
+> {"at": 6.5, "kind": "focus", "id": "note"}
+  focus "note"
+> {"at": 6.5, "kind": "type", "text": "a"}
+  note "a"
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "type", "text": "c"}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "key", "key": "enter"}
+  ! pick 1
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "type", "text": "b"}
+  note "ab"
+
+== the keyboard stays in the field while a menu of the app is open and after a pick
+> {"at": 6.5, "kind": "open", "about": "the keyboard stays in the field while a menu of the app is open and after a pick"}
+> {"at": 6.5, "kind": "focus", "id": "note"}
+  focus "note"
+> {"at": 6.5, "kind": "type", "text": "a"}
+  note "a"
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "type", "text": "c"}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "key", "key": "enter"}
+  ! pick 1
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "type", "text": "b"}
+  note "ab"
+
+== Backspace does not reach the field below a menu of a document
+> {"at": 6.5, "kind": "open", "about": "Backspace does not reach the field below a menu of a document"}
+> {"at": 6.5, "kind": "focus", "id": "note"}
+  focus "note"
+> {"at": 6.5, "kind": "type", "text": "ab"}
+  note "ab"
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "key", "key": "backspace"}
+> {"at": 6.5, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== Backspace reaches the field below a menu of the app
+> {"at": 6.5, "kind": "open", "about": "Backspace reaches the field below a menu of the app"}
+> {"at": 6.5, "kind": "focus", "id": "note"}
+  focus "note"
+> {"at": 6.5, "kind": "type", "text": "ab"}
+  note "ab"
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "key", "key": "backspace"}
+  note "a"
+> {"at": 6.5, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== the keyboard stays in the field after a pick with the mouse
+> {"at": 6.5, "kind": "open", "about": "the keyboard stays in the field after a pick with the mouse"}
+> {"at": 6.5, "kind": "focus", "id": "note"}
+  focus "note"
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "down", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 6.5, "kind": "up", "x": 90, "y": 149}
+  ! pick 0
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "type", "text": "b"}
+  note "b"
+
+== the keyboard stays in the field after Escape
+> {"at": 6.5, "kind": "open", "about": "the keyboard stays in the field after Escape"}
+> {"at": 6.5, "kind": "focus", "id": "note"}
+  focus "note"
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "key", "key": "right"}
+  menu.1 137 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 6.5, "kind": "key", "key": "escape"}
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+> {"at": 6.5, "kind": "key", "key": "escape"}
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+> {"at": 6.5, "kind": "type", "text": "b"}
+  note "b"
+
+== the keyboard stays in the field after a click beside a menu of a document
+> {"at": 6.5, "kind": "open", "about": "the keyboard stays in the field after a click beside a menu of a document"}
+> {"at": 6.5, "kind": "focus", "id": "note"}
+  focus "note"
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "down", "x": 400, "y": 350}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "up", "x": 400, "y": 350}
+> {"at": 6.5, "kind": "type", "text": "b"}
+  note "b"
+
+== a click on a field beside a menu of the app gives it the keyboard
+> {"at": 6.5, "kind": "open", "about": "a click on a field beside a menu of the app gives it the keyboard"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "down", "x": 150, "y": 25}
+  focus "note"
+> {"at": 6.5, "kind": "up", "x": 150, "y": 25}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "type", "text": "b"}
+  note "b"
+
+== a click on a field beside a menu of a document does not give it the keyboard
+> {"at": 6.5, "kind": "open", "about": "a click on a field beside a menu of a document does not give it the keyboard"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "down", "x": 150, "y": 25}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "up", "x": 150, "y": 25}
+> {"at": 6.5, "kind": "type", "text": "b"}
+
+== a menu at the right edge opens to the left
+> {"at": 6.5, "kind": "open", "about": "a menu at the right edge opens to the left"}
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 470, "y": 130}
+  menu.0 372 130 100 150
+  menu.0.row.0 372 135 100 28
+  menu.0.row.1 372 163 100 28
+  menu.0.row.2 372 191 100 28
+  menu.0.row.3 372 219 100 28
+  menu.0.row.4 372 247 100 28
+> {"at": 6.5, "kind": "down", "x": 420, "y": 177}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "up", "x": 420, "y": 177}
+  menu.1 277 155 100 94
+  menu.1.row.0 277 160 100 28
+  menu.1.row.1 277 188 100 28
+  menu.1.row.2 277 216 100 28
+
+== a submenu without room on the right opens on the left
+> {"at": 6.5, "kind": "open", "about": "a submenu without room on the right opens on the left"}
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 300, "y": 130}
+  menu.0 302 130 100 150
+  menu.0.row.0 302 135 100 28
+  menu.0.row.1 302 163 100 28
+  menu.0.row.2 302 191 100 28
+  menu.0.row.3 302 219 100 28
+  menu.0.row.4 302 247 100 28
+> {"at": 6.5, "kind": "down", "x": 350, "y": 177}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "up", "x": 350, "y": 177}
+  menu.1 207 155 100 94
+  menu.1.row.0 207 160 100 28
+  menu.1.row.1 207 188 100 28
+  menu.1.row.2 207 216 100 28
+
+== a menu at the lower edge moves up
+> {"at": 6.5, "kind": "open", "about": "a menu at the lower edge moves up"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 390}
+  menu.0 42 286 100 94
+  menu.0.row.0 42 291 100 28
+  menu.0.row.1 42 319 100 28
+  menu.0.row.2 42 347 100 28
+
+== a menu in the lower right corner
+> {"at": 6.5, "kind": "open", "about": "a menu in the lower right corner"}
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 475, "y": 395}
+  menu.0 377 230 100 150
+  menu.0.row.0 377 235 100 28
+  menu.0.row.1 377 263 100 28
+  menu.0.row.2 377 291 100 28
+  menu.0.row.3 377 319 100 28
+  menu.0.row.4 377 347 100 28
+> {"at": 6.5, "kind": "down", "x": 420, "y": 332}
+> {"at": 6.5, "kind": "up", "x": 420, "y": 332}
+
+== a menu in the upper left corner
+> {"at": 6.5, "kind": "open", "about": "a menu in the upper left corner"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 6.5, "kind": "secondary", "x": 1, "y": 45}
+  menu.0 60 45 100 94
+  menu.0.row.0 60 50 100 28
+  menu.0.row.1 60 78 100 28
+  menu.0.row.2 60 106 100 28
+
+== a submenu near the lower edge moves up
+> {"at": 6.5, "kind": "open", "about": "a submenu near the lower edge moves up"}
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 300}
+  menu.0 42 230 100 150
+  menu.0.row.0 42 235 100 28
+  menu.0.row.1 42 263 100 28
+  menu.0.row.2 42 291 100 28
+  menu.0.row.3 42 319 100 28
+  menu.0.row.4 42 347 100 28
+> {"at": 6.5, "kind": "key", "key": "up"}
+  menu.0.lit 4
+> {"at": 6.5, "kind": "key", "key": "up"}
+  menu.0.lit 2
+> {"at": 6.5, "kind": "key", "key": "right"}
+  menu.1 137 283 100 66
+  menu.1.lit 0
+  menu.1.row.0 137 288 100 28
+  menu.1.row.1 137 316 100 28
+
+== a window hardly wider than the menu
+> {"at": 6.5, "kind": "open", "about": "a window hardly wider than the menu", "width": 130, "height": 300}
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 20, "y": 130}
+  menu.0 0 130 100 150
+  menu.0.row.0 0 135 100 28
+  menu.0.row.1 0 163 100 28
+  menu.0.row.2 0 191 100 28
+  menu.0.row.3 0 219 100 28
+  menu.0.row.4 0 247 100 28
+> {"at": 6.5, "kind": "down", "x": 60, "y": 177}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "up", "x": 60, "y": 177}
+  menu.1 0 155 100 94
+  menu.1.row.0 0 160 100 28
+  menu.1.row.1 0 188 100 28
+  menu.1.row.2 0 216 100 28
+
+== a window narrower than the menu
+> {"at": 6.5, "kind": "open", "about": "a window narrower than the menu", "width": 90, "height": 300}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 20, "y": 130}
+  menu.0 0 130 90 94
+  menu.0.row.0 0 135 90 28
+  menu.0.row.1 0 163 90 28
+  menu.0.row.2 0 191 90 28
+
+== a menu wider than the window
+> {"at": 6.5, "kind": "open", "about": "a menu wider than the window", "width": 320, "height": 300}
+> {"at": 6.5, "kind": "menu", "rows": "wide", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 20, "y": 130}
+  menu.0 0 130 280 66
+  menu.0.row.0 0 135 280 28
+  menu.0.row.1 0 163 280 28
+
+== a menu higher than the window scrolls with the wheel
+> {"at": 6.5, "kind": "open", "about": "a menu higher than the window scrolls with the wheel", "width": 300, "height": 240}
+> {"at": 6.5, "kind": "menu", "rows": "tall", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 20 111 200
+  menu.0.row.0 42 25 111 28
+  menu.0.row.1 42 53 111 28
+  menu.0.row.2 42 81 111 28
+  menu.0.row.3 42 109 111 28
+  menu.0.row.4 42 137 111 28
+  menu.0.row.5 42 165 111 28
+  menu.0.row.6 42 193 111 27
+> {"at": 6.5, "kind": "move", "x": 90, "y": 100}
+  menu.0.lit 2
+> {"at": 6.5, "kind": "scroll", "x": 90, "y": 100, "dx": 0, "dy": -60}
+  menu.0.row.1 42 20 111 1
+  menu.0.row.2 42 21 111 28
+  menu.0.row.3 42 49 111 28
+  menu.0.row.4 42 77 111 28
+  menu.0.row.5 42 105 111 28
+  menu.0.row.6 42 133 111 28
+  menu.0.row.7 42 161 111 28
+  menu.0.row.8 42 189 111 28
+  menu.0.row.9 42 217 111 3
+  menu.0.row.0 -
+> {"at": 6.5, "kind": "move", "x": 90, "y": 101}
+  menu.0.lit 4
+> {"at": 6.5, "kind": "scroll", "x": 90, "y": 100, "dx": 0, "dy": -870}
+  menu.0.row.33 42 20 111 27
+  menu.0.row.34 42 47 111 28
+  menu.0.row.35 42 75 111 28
+  menu.0.row.36 42 103 111 28
+  menu.0.row.37 42 131 111 28
+  menu.0.row.38 42 159 111 28
+  menu.0.row.39 42 187 111 28
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+  menu.0.row.6 -
+  menu.0.row.7 -
+  menu.0.row.8 -
+  menu.0.row.9 -
+> {"at": 6.5, "kind": "down", "x": 90, "y": 100}
+  menu.0.lit 35
+> {"at": 6.5, "kind": "up", "x": 90, "y": 100}
+  ! pick 35
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.33 -
+  menu.0.row.34 -
+  menu.0.row.35 -
+  menu.0.row.36 -
+  menu.0.row.37 -
+  menu.0.row.38 -
+  menu.0.row.39 -
+
+== the arrows scroll a menu that is higher than the window
+> {"at": 6.5, "kind": "open", "about": "the arrows scroll a menu that is higher than the window", "width": 300, "height": 240}
+> {"at": 6.5, "kind": "menu", "rows": "tall", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 20 111 200
+  menu.0.row.0 42 25 111 28
+  menu.0.row.1 42 53 111 28
+  menu.0.row.2 42 81 111 28
+  menu.0.row.3 42 109 111 28
+  menu.0.row.4 42 137 111 28
+  menu.0.row.5 42 165 111 28
+  menu.0.row.6 42 193 111 27
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 2
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 3
+  menu.0.row.0 42 22 111 28
+  menu.0.row.1 42 50 111 28
+  menu.0.row.2 42 78 111 28
+  menu.0.row.3 42 106 111 28
+  menu.0.row.4 42 134 111 28
+  menu.0.row.5 42 162 111 28
+  menu.0.row.6 42 190 111 28
+  menu.0.row.7 42 218 111 2
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 4
+  menu.0.row.0 42 20 111 2
+  menu.0.row.1 42 22 111 28
+  menu.0.row.2 42 50 111 28
+  menu.0.row.3 42 78 111 28
+  menu.0.row.4 42 106 111 28
+  menu.0.row.5 42 134 111 28
+  menu.0.row.6 42 162 111 28
+  menu.0.row.7 42 190 111 28
+  menu.0.row.8 42 218 111 2
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 5
+  menu.0.row.1 42 20 111 2
+  menu.0.row.2 42 22 111 28
+  menu.0.row.3 42 50 111 28
+  menu.0.row.4 42 78 111 28
+  menu.0.row.5 42 106 111 28
+  menu.0.row.6 42 134 111 28
+  menu.0.row.7 42 162 111 28
+  menu.0.row.8 42 190 111 28
+  menu.0.row.9 42 218 111 2
+  menu.0.row.0 -
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 6
+  menu.0.row.2 42 20 111 2
+  menu.0.row.3 42 22 111 28
+  menu.0.row.4 42 50 111 28
+  menu.0.row.5 42 78 111 28
+  menu.0.row.6 42 106 111 28
+  menu.0.row.7 42 134 111 28
+  menu.0.row.8 42 162 111 28
+  menu.0.row.9 42 190 111 28
+  menu.0.row.10 42 218 111 2
+  menu.0.row.1 -
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 7
+  menu.0.row.3 42 20 111 2
+  menu.0.row.4 42 22 111 28
+  menu.0.row.5 42 50 111 28
+  menu.0.row.6 42 78 111 28
+  menu.0.row.7 42 106 111 28
+  menu.0.row.8 42 134 111 28
+  menu.0.row.9 42 162 111 28
+  menu.0.row.10 42 190 111 28
+  menu.0.row.11 42 218 111 2
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "key", "key": "up"}
+  menu.0.lit 6
+  menu.0.row.2 42 20 111 2
+  menu.0.row.3 42 22 111 28
+  menu.0.row.4 42 50 111 28
+  menu.0.row.5 42 78 111 28
+  menu.0.row.6 42 106 111 28
+  menu.0.row.7 42 134 111 28
+  menu.0.row.8 42 162 111 28
+  menu.0.row.9 42 190 111 28
+  menu.0.row.10 42 218 111 2
+  menu.0.row.11 -
+> {"at": 6.5, "kind": "key", "key": "enter"}
+  ! pick 6
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.10 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+  menu.0.row.6 -
+  menu.0.row.7 -
+  menu.0.row.8 -
+  menu.0.row.9 -
+
+== letters scroll a high menu in a window of an odd height
+> {"at": 6.5, "kind": "open", "about": "letters scroll a high menu in a window of an odd height", "width": 300, "height": 241}
+> {"at": 6.5, "kind": "menu", "rows": "tall", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 20 111 201
+  menu.0.row.0 42 25 111 28
+  menu.0.row.1 42 53 111 28
+  menu.0.row.2 42 81 111 28
+  menu.0.row.3 42 109 111 28
+  menu.0.row.4 42 137 111 28
+  menu.0.row.5 42 165 111 28
+  menu.0.row.6 42 193 111 28
+> {"at": 6.5, "kind": "type", "text": "row 20"}
+  menu.0.lit 20
+  menu.0.row.16 42 20 111 2
+  menu.0.row.17 42 22 111 28
+  menu.0.row.18 42 50 111 28
+  menu.0.row.19 42 78 111 28
+  menu.0.row.20 42 106 111 28
+  menu.0.row.21 42 134 111 28
+  menu.0.row.22 42 162 111 28
+  menu.0.row.23 42 190 111 28
+  menu.0.row.24 42 218 111 3
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+  menu.0.row.6 -
+
+== the arrow up shows the end of a high menu
+> {"at": 6.5, "kind": "open", "about": "the arrow up shows the end of a high menu", "width": 300, "height": 240}
+> {"at": 6.5, "kind": "menu", "rows": "tall", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 20 111 200
+  menu.0.row.0 42 25 111 28
+  menu.0.row.1 42 53 111 28
+  menu.0.row.2 42 81 111 28
+  menu.0.row.3 42 109 111 28
+  menu.0.row.4 42 137 111 28
+  menu.0.row.5 42 165 111 28
+  menu.0.row.6 42 193 111 27
+> {"at": 6.5, "kind": "key", "key": "up"}
+  menu.0.lit 39
+  menu.0.row.33 42 20 111 27
+  menu.0.row.34 42 47 111 28
+  menu.0.row.35 42 75 111 28
+  menu.0.row.36 42 103 111 28
+  menu.0.row.37 42 131 111 28
+  menu.0.row.38 42 159 111 28
+  menu.0.row.39 42 187 111 28
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+  menu.0.row.6 -
+> {"at": 6.5, "kind": "key", "key": "up"}
+  menu.0.lit 38
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 39
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 0
+  menu.0.row.0 42 25 111 28
+  menu.0.row.1 42 53 111 28
+  menu.0.row.2 42 81 111 28
+  menu.0.row.3 42 109 111 28
+  menu.0.row.4 42 137 111 28
+  menu.0.row.5 42 165 111 28
+  menu.0.row.6 42 193 111 27
+  menu.0.row.33 -
+  menu.0.row.34 -
+  menu.0.row.35 -
+  menu.0.row.36 -
+  menu.0.row.37 -
+  menu.0.row.38 -
+  menu.0.row.39 -
+
+== letters scroll a high menu to the row they find
+> {"at": 6.5, "kind": "open", "about": "letters scroll a high menu to the row they find", "width": 300, "height": 240}
+> {"at": 6.5, "kind": "menu", "rows": "tall", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 20 111 200
+  menu.0.row.0 42 25 111 28
+  menu.0.row.1 42 53 111 28
+  menu.0.row.2 42 81 111 28
+  menu.0.row.3 42 109 111 28
+  menu.0.row.4 42 137 111 28
+  menu.0.row.5 42 165 111 28
+  menu.0.row.6 42 193 111 27
+> {"at": 6.5, "kind": "type", "text": "row 20"}
+  menu.0.lit 20
+  menu.0.row.16 42 20 111 2
+  menu.0.row.17 42 22 111 28
+  menu.0.row.18 42 50 111 28
+  menu.0.row.19 42 78 111 28
+  menu.0.row.20 42 106 111 28
+  menu.0.row.21 42 134 111 28
+  menu.0.row.22 42 162 111 28
+  menu.0.row.23 42 190 111 28
+  menu.0.row.24 42 218 111 2
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+  menu.0.row.6 -
+> {"at": 6.5, "kind": "key", "key": "right"}
+  menu.1 148 98 100 94
+  menu.1.lit 0
+  menu.1.row.0 148 103 100 28
+  menu.1.row.1 148 131 100 28
+  menu.1.row.2 148 159 100 28
+
+== the wheel over the page beside a menu of a document
+> {"at": 6.5, "kind": "open", "about": "the wheel over the page beside a menu of a document"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "scroll", "x": 300, "y": 300, "dx": 0, "dy": -50}
+
+== the wheel over the page beside a menu of the app
+> {"at": 6.5, "kind": "open", "about": "the wheel over the page beside a menu of the app"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "app"}
+> {"at": 6.5, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 6.5, "kind": "scroll", "x": 300, "y": 300, "dx": 0, "dy": -50}
+  list 50
+
+== a menu from right to left
+> {"at": 6.5, "kind": "open", "about": "a menu from right to left", "rightToLeft": true}
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 300, "y": 130}
+  menu.0 198 130 100 150
+  menu.0.row.0 198 135 100 28
+  menu.0.row.1 198 163 100 28
+  menu.0.row.2 198 191 100 28
+  menu.0.row.3 198 219 100 28
+  menu.0.row.4 198 247 100 28
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 6.5, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "key", "key": "left"}
+  menu.1 103 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 103 160 100 28
+  menu.1.row.1 103 188 100 28
+  menu.1.row.2 103 216 100 28
+> {"at": 6.5, "kind": "key", "key": "right"}
+  menu.1 -
+  menu.1.lit -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+> {"at": 6.5, "kind": "key", "key": "right"}
+> {"at": 6.5, "kind": "key", "key": "left"}
+  menu.1 103 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 103 160 100 28
+  menu.1.row.1 103 188 100 28
+  menu.1.row.2 103 216 100 28
+
+== a submenu from right to left without room on the left
+> {"at": 6.5, "kind": "open", "about": "a submenu from right to left without room on the left", "rightToLeft": true}
+> {"at": 6.5, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 130, "y": 130}
+  menu.0 28 130 100 150
+  menu.0.row.0 28 135 100 28
+  menu.0.row.1 28 163 100 28
+  menu.0.row.2 28 191 100 28
+  menu.0.row.3 28 219 100 28
+  menu.0.row.4 28 247 100 28
+> {"at": 6.5, "kind": "down", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 6.5, "kind": "up", "x": 80, "y": 177}
+  menu.1 128 155 100 94
+  menu.1.row.0 128 160 100 28
+  menu.1.row.1 128 188 100 28
+  menu.1.row.2 128 216 100 28
+
+== a menu from right to left at the left edge
+> {"at": 6.5, "kind": "open", "about": "a menu from right to left at the left edge", "rightToLeft": true}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "secondary", "x": 10, "y": 130}
+  menu.0 8 130 100 94
+  menu.0.row.0 8 135 100 28
+  menu.0.row.1 8 163 100 28
+  menu.0.row.2 8 191 100 28
+
+== a menu under its button
+> {"at": 6.5, "kind": "open", "about": "a menu under its button"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "down", "x": 260, "y": 25}
+> {"at": 6.5, "kind": "up", "x": 260, "y": 25}
+  menu.0 232 40 100 94
+  menu.0.row.0 232 45 100 28
+  menu.0.row.1 232 73 100 28
+  menu.0.row.2 232 101 100 28
+> {"at": 6.5, "kind": "down", "x": 260, "y": 25}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+> {"at": 6.5, "kind": "up", "x": 260, "y": 25}
+
+== a menu under its button from right to left
+> {"at": 6.5, "kind": "open", "about": "a menu under its button from right to left", "rightToLeft": true}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "document"}
+> {"at": 6.5, "kind": "down", "x": 220, "y": 25}
+> {"at": 6.5, "kind": "up", "x": 220, "y": 25}
+  menu.0 88 40 100 94
+  menu.0.row.0 88 45 100 28
+  menu.0.row.1 88 73 100 28
+  menu.0.row.2 88 101 100 28
+
+== a menu that opens over its button closes behind the pointer
+> {"at": 6.5, "kind": "open", "about": "a menu that opens over its button closes behind the pointer"}
+> {"at": 6.5, "kind": "menu", "rows": "short", "style": "hover"}
+> {"at": 6.5, "kind": "down", "x": 260, "y": 25}
+> {"at": 6.5, "kind": "up", "x": 260, "y": 25}
+  menu.0 232 45 100 94
+  menu.0.row.0 232 50 100 28
+  menu.0.row.1 232 78 100 28
+  menu.0.row.2 232 106 100 28
+> {"at": 6.5, "kind": "move", "x": 270, "y": 25}
+> {"at": 6.8, "kind": "wait"}
+> {"at": 6.8, "kind": "move", "x": 270, "y": 60}
+  menu.0.lit 0
+> {"at": 7.1, "kind": "wait"}
+> {"at": 7.1, "kind": "move", "x": 400, "y": 300}
+  menu.0.lit -
+> {"at": 7.1, "kind": "wait"}
+> {"at": 7.1, "kind": "move", "x": 270, "y": 60}
+  menu.0.lit 0
+> {"at": 7.4, "kind": "wait"}
+> {"at": 7.4, "kind": "move", "x": 400, "y": 300}
+  menu.0.lit -
+> {"at": 7.7, "kind": "wait"}
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== a row tells the page when the pointer has rested on it
+> {"at": 7.7, "kind": "open", "about": "a row tells the page when the pointer has rested on it"}
+> {"at": 7.7, "kind": "menu", "rows": "hover", "style": "document"}
+> {"at": 7.7, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 7.7, "kind": "move", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 8.0, "kind": "wait"}
+> {"at": 8.4, "kind": "wait"}
+  ! hover 0
+> {"at": 8.4, "kind": "move", "x": 90, "y": 177}
+  menu.0.lit -
+> {"at": 9.1, "kind": "wait"}
+> {"at": 9.1, "kind": "move", "x": 90, "y": 149}
+  menu.0.lit 0
+> {"at": 9.4, "kind": "wait"}
+> {"at": 9.4, "kind": "move", "x": 90, "y": 205}
+  menu.0.lit 2
+> {"at": 9.9, "kind": "wait"}
+
+== rows that come in above keep the lit row and the size follows
+> {"at": 9.9, "kind": "open", "about": "rows that come in above keep the lit row and the size follows"}
+> {"at": 9.9, "kind": "menu", "rows": "ids", "style": "document"}
+> {"at": 9.9, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 66
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+> {"at": 9.9, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 9.9, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 9.9, "kind": "update", "rows": "ids-more"}
+  menu.0 42 130 100 94
+  menu.0.lit 2
+  menu.0.row.2 42 191 100 28
+> {"at": 9.9, "kind": "key", "key": "enter"}
+  ! pick 2
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+
+== a row that goes away is no longer lit
+> {"at": 9.9, "kind": "open", "about": "a row that goes away is no longer lit"}
+> {"at": 9.9, "kind": "menu", "rows": "ids", "style": "document"}
+> {"at": 9.9, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 66
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+> {"at": 9.9, "kind": "key", "key": "up"}
+  menu.0.lit 1
+> {"at": 9.9, "kind": "update", "rows": "ids-less"}
+  menu.0.lit -
+> {"at": 9.9, "kind": "key", "key": "down"}
+  menu.0.lit 0
+
+== a menu that grows at the lower edge stays inside
+> {"at": 9.9, "kind": "open", "about": "a menu that grows at the lower edge stays inside"}
+> {"at": 9.9, "kind": "menu", "rows": "ids", "style": "document"}
+> {"at": 9.9, "kind": "secondary", "x": 40, "y": 330}
+  menu.0 42 314 100 66
+  menu.0.row.0 42 319 100 28
+  menu.0.row.1 42 347 100 28
+> {"at": 9.9, "kind": "update", "rows": "deep"}
+  menu.0 42 230 100 150
+  menu.0.row.0 42 235 100 28
+  menu.0.row.1 42 263 100 28
+  menu.0.row.2 42 291 100 28
+  menu.0.row.3 42 319 100 28
+  menu.0.row.4 42 347 100 28
+
+== a submenu closes when its row is turned off
+> {"at": 9.9, "kind": "open", "about": "a submenu closes when its row is turned off"}
+> {"at": 9.9, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 9.9, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 9.9, "kind": "down", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 9.9, "kind": "up", "x": 80, "y": 177}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 9.9, "kind": "update", "rows": "muted"}
+  menu.1 -
+  menu.1.row.0 -
+  menu.1.row.1 -
+  menu.1.row.2 -
+
+== a submenu stays when its row stays
+> {"at": 9.9, "kind": "open", "about": "a submenu stays when its row stays"}
+> {"at": 9.9, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 9.9, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 9.9, "kind": "down", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 9.9, "kind": "up", "x": 80, "y": 177}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 9.9, "kind": "update", "rows": "deep"}
+
+== a submenu that is still being loaded opens when it arrives
+> {"at": 9.9, "kind": "open", "about": "a submenu that is still being loaded opens when it arrives"}
+> {"at": 9.9, "kind": "menu", "rows": "late", "style": "document"}
+> {"at": 9.9, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 9.9, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 10.2, "kind": "wait"}
+  ! load
+> {"at": 10.2, "kind": "loaded", "rows": "times"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+
+== a submenu that arrives after the pointer has left does not open
+> {"at": 10.2, "kind": "open", "about": "a submenu that arrives after the pointer has left does not open"}
+> {"at": 10.2, "kind": "menu", "rows": "late", "style": "document"}
+> {"at": 10.2, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 10.2, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 10.5, "kind": "wait"}
+  ! load
+> {"at": 10.5, "kind": "move", "x": 80, "y": 149}
+  menu.0.lit 0
+> {"at": 10.5, "kind": "loaded", "rows": "times"}
+> {"at": 10.5, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 10.8, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+
+== a submenu asked for with the keys opens with its first row lit
+> {"at": 10.8, "kind": "open", "about": "a submenu asked for with the keys opens with its first row lit"}
+> {"at": 10.8, "kind": "menu", "rows": "late", "style": "document"}
+> {"at": 10.8, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 94
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+> {"at": 10.8, "kind": "key", "key": "down"}
+  menu.0.lit 0
+> {"at": 10.8, "kind": "key", "key": "down"}
+  menu.0.lit 1
+> {"at": 10.8, "kind": "key", "key": "right"}
+  ! load
+> {"at": 10.8, "kind": "loaded", "rows": "times"}
+  menu.1 137 155 100 94
+  menu.1.lit 0
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+
+== a shortcut lights its row and runs it
+> {"at": 10.8, "kind": "open", "about": "a shortcut lights its row and runs it"}
+> {"at": 10.8, "kind": "menu", "rows": "mixed", "style": "document"}
+> {"at": 10.8, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 104 159
+  menu.0.row.0 42 135 104 28
+  menu.0.row.1 42 163 104 28
+  menu.0.row.2 56 195 76 1
+  menu.0.row.3 42 200 104 28
+  menu.0.row.4 42 228 104 28
+  menu.0.row.5 42 256 104 28
+> {"at": 10.8, "kind": "key", "key": "c", "modifiers": ["cmd"]}
+  menu.0.lit 0
+> {"at": 11.0, "kind": "wait"}
+  ! pick 0
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -
+
+== Return with a modifier runs the row that shows it
+> {"at": 11.0, "kind": "open", "about": "Return with a modifier runs the row that shows it"}
+> {"at": 11.0, "kind": "menu", "rows": "mixed", "style": "document"}
+> {"at": 11.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 104 159
+  menu.0.row.0 42 135 104 28
+  menu.0.row.1 42 163 104 28
+  menu.0.row.2 56 195 76 1
+  menu.0.row.3 42 200 104 28
+  menu.0.row.4 42 228 104 28
+  menu.0.row.5 42 256 104 28
+> {"at": 11.0, "kind": "key", "key": "enter", "modifiers": ["cmd"]}
+  ! pick 5
+  ! close
+  menu.0 -
+  menu.0.row.0 -
+  menu.0.row.1 -
+  menu.0.row.2 -
+  menu.0.row.3 -
+  menu.0.row.4 -
+  menu.0.row.5 -

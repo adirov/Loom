@@ -53,6 +53,7 @@ impl Painter<'_> {
                 quotes: resources.text_quotes(layer)?,
                 icons: resources.text_icons(layer)?,
                 attachments: resources.attachments(layer)?,
+                emoji: resources.text_emoji(layer)?,
                 clip: resources.text_clip(layer)?,
             },
         };

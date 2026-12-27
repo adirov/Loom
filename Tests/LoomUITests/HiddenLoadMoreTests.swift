@@ -6,27 +6,8 @@ import XCTest
 
 final class HiddenLoadMoreTests: XCTestCase {
     func testHiddenScrollDoesNotLoadPagesUntilItIsShown() throws {
-        let doc = try LoomCompiler.compile("""
-        state hidden = true
-        state loading = false
-        state revision = 0
-        state loads = 0
-        VStack {
-            Text("Other content")
-            VStack {
-                ScrollView {
-                    Text("Short result")
-                }.frame(height: 120).loadMore(id: "items", threshold: 60, loading: loading, token: revision)
-            }.hidden(hidden)
-        }
-        on loadMore(id) { if id == "items" { loads = loads + 1 } }
-        """)
-        let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
-        let window = makeWindow(frame: frame, deferred: true)
+        let (view, window) = try hosted(Self.fixture("hidden-scroll-load-more"))
         defer { window.close() }
-        let view = LoomView(document: doc, frame: frame)
-        window.contentView = view
-        view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "loads"), .int(0))
 
         view.runtime.set("hidden", .bool(false))
@@ -88,17 +69,7 @@ final class HiddenLoadMoreTests: XCTestCase {
     }
 
     func testAListKeepsItsPageWhenTheOneBeforeItLeaves() throws {
-        let (view, window) = try hosted("""
-        state first = true
-        state loads = 0
-        VStack {
-            if first {
-                ScrollView { Text("First") }.frame(height: 100).loadMore(token: 1)
-            }
-            ScrollView { Text("Second") }.frame(height: 100).loadMore(token: 2)
-        }
-        on loadMore(id) { loads = loads + 1 }
-        """)
+        let (view, window) = try hosted(Self.fixture("conditional-load-more"))
         defer { window.close() }
         XCTAssertEqual(view.runtime.value(of: "loads"), .int(2))
         view.runtime.set("first", .bool(false))
@@ -108,24 +79,8 @@ final class HiddenLoadMoreTests: XCTestCase {
     }
 
     func testListsWithoutIdsEachLoadOnce() throws {
-        let doc = try LoomCompiler.compile("""
-        state loads = 0
-        VStack {
-            ScrollView {
-                Text("First")
-            }.frame(height: 100).loadMore(token: 1)
-            ScrollView {
-                Text("Second")
-            }.frame(height: 100).loadMore(token: 2)
-        }
-        on loadMore(id) { loads = loads + 1 }
-        """)
-        let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
-        let window = makeWindow(frame: frame, deferred: true)
+        let (view, window) = try hosted(Self.fixture("two-pages-load-more"))
         defer { window.close() }
-        let view = LoomView(document: doc, frame: frame)
-        window.contentView = view
-        view.updateNow()
         view.checkLoadMore()
         view.checkLoadMore()
         XCTAssertEqual(view.runtime.value(of: "loads"), .int(2))

@@ -96,22 +96,19 @@ package struct LoomMenuReveal: Equatable {
     package let band: Double
 
     package init(_ reveal: Value?) {
-        if case let .record(plan)? = reveal, case let .list(frames)? = plan["frames"], (2...120).contains(frames.count),
-           let height = plan["band"]?.asFiniteDouble, (0...1).contains(height) {
+        if case let .record(plan)? = reveal, case let .list(frames)? = plan["frames"], let height = plan["band"]?.asFiniteDouble {
             let values = frames.compactMap { frame -> [Double]? in
                 guard case let .list(row) = frame, row.count == 4 else { return nil }
-                let numbers = row.compactMap(\.asFiniteDouble)
-                guard numbers.count == 4, numbers.allSatisfy({ (0...1).contains($0) }) else { return nil }
-                return numbers
+                let numbers = row.compactMap(\.asFiniteDouble); return numbers.count == 4 ? numbers : nil
             }
-            if values.count == frames.count, values.last == [1, 1, 1, 1] {
-                samples = values
-                band = height
-                return
+            if values.count == frames.count {
+                let ok: Bool
+                if loomRustControls { let flat = values.flatMap { $0 }; ok = loom_menu_reveal_valid(flat, flat.count, height) }
+                else { ok = (2...120).contains(frames.count) && (0...1).contains(height) && values.allSatisfy { $0.allSatisfy { (0...1).contains($0) } } && values.last == [1, 1, 1, 1] }
+                if ok { (samples, band) = (values, height); return }
             }
         }
-        samples = []
-        band = 0
+        (samples, band) = ([], 0)
     }
 
     package struct Plan {

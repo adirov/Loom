@@ -7,6 +7,7 @@ mod links;
 mod role;
 mod segments;
 mod time_fields;
+mod tokens;
 
 pub(crate) use actions::{perform, turn};
 pub use actions::{OfferedAction, offered_actions, visit_actions};
@@ -17,6 +18,8 @@ pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
 pub(crate) use time_fields::{change_time, time_frames};
 pub use time_fields::{TimeField, TimeFields, time_fields};
+pub(crate) use tokens::answers_press;
+pub use tokens::{Token, TokenFrames, Tokens, tokens};
 
 use crate::controls::{page::scroll_position, scroll::ScrollPosition};
 use crate::layout::page::PageLayout;
@@ -111,7 +114,7 @@ impl AccessNode {
     }
 
     pub fn has_actions(&self) -> bool {
-        !matches!(self.role, Role::ScrollBar | Role::CodeField | Role::TimePicker)
+        !matches!(self.role, Role::ScrollBar | Role::CodeField | Role::TimePicker | Role::Tokens)
     }
 }
 
@@ -684,6 +687,31 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(())
     }
 
+    fn tokens(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
+        let instance = self.page.instance_of(e);
+        if !tokens::has_tokens(self.session, instance)? {
+            return Ok(());
+        }
+        if self.nodes.len() >= MAX_NODES {
+            return Err(Error::Limit("access nodes"));
+        }
+        self.nodes.push(AccessNode {
+            element: e,
+            instance,
+            parent,
+            role: Role::Tokens,
+            label: String::new(),
+            value: None,
+            number: None,
+            on: None,
+            help: String::new(),
+            enabled: !self.truth(e, key::DISABLED)? && !actions::waits(self.session, instance)?,
+            focused: false,
+            link: None,
+        });
+        Ok(())
+    }
+
     fn split_control(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
         if self.nodes.len() >= MAX_NODES {
             return Err(Error::Limit("access nodes"));
@@ -726,6 +754,9 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         }
         if self.drawn_controls && matches!(self.kind(e), Kind::CodeField | Kind::TimePicker) {
             return self.split_control(e, parent);
+        }
+        if self.drawn_controls && self.kind(e) == Kind::TokenField {
+            self.tokens(e, parent)?;
         }
         if self.drawn_controls && traits.role.is_empty() && matches!(self.kind(e), Kind::Scroll | Kind::HScroll) {
             self.scrolling(e, parent)?;

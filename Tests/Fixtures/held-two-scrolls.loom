@@ -1,0 +1,11 @@
+state inset = 50
+state rowsA = []
+state rowsB = []
+HStack(spacing: 0) {
+    ScrollView {
+        List(spacing: 0) { for r in rowsA key r { Rect().fill("#3366cc").frame(height: 40).fillWidth().id("a\(r)") } }
+    }.frame(width: 100).fillHeight().contentInsets(top: inset, bottom: 10).scrollerInsets(top: inset, bottom: 10).id("a")
+    ScrollView {
+        List(spacing: 0) { for r in rowsB key r { Rect().fill("#cc6633").frame(height: 40).fillWidth().id("b\(r)") } }
+    }.frame(width: 100).fillHeight().id("b")
+}.fillWidth().fillHeight()

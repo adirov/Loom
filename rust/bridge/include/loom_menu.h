@@ -100,4 +100,14 @@ uint8_t loom_menu_exit(bool inside, bool pending);
 uint8_t loom_menu_child(bool closed, intptr_t index, intptr_t count, intptr_t parent, intptr_t row, intptr_t length);
 uint8_t loom_menu_child_source(bool empty, bool canLoad, intptr_t pending, intptr_t row);
 double loom_menu_child_delta(double offset, double rest);
+typedef struct { double value, middle; bool valid; } LoomMenuSliderBounds;
+LoomMenuSliderBounds loom_menu_slider(double low, double high, double value, bool hasMid, double mid);
+double loom_menu_tile_size(double size);
+bool loom_menu_shadow(bool glass, bool supports);
+bool loom_menu_element_opens(bool hasMenu, bool disabled);
+intptr_t loom_menu_segment(double x, const LoomControlRect *_Nonnull frames, size_t count);
+LoomControlRect loom_menu_point(LoomControlRect frame, bool hasLocal, double lx, double ly);
+bool loom_menu_reveal_valid(const double *_Nonnull values, size_t count, double band);
+typedef struct { size_t start, end; } LoomMenuSpan;
+LoomMenuSpan loom_menu_typed(const uint8_t *_Nonnull text, size_t count);
 #endif

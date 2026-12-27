@@ -1,0 +1,4 @@
+ViewThatFits {
+    HStack { ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id("wide") }.frame(minWidth: 480)
+    ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id("narrow")
+}

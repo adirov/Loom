@@ -10,11 +10,11 @@ pub use loom_runtime::{
         actions::Tap,
         batch::{Input as PageInput, TimedInput},
     },
-    display::{Display, DisplayLayer, FlightGroup, Grid, Op, Pose, Rgba, Speck, Theme},
+    display::{Display, DisplayLayer, FlightGroup, Grid, KeptRange, Op, Pose, Rgba, Speck, Theme},
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
-    page::{Page, Scroll, Snapshot, Surface as PageSurface, hosted::recolor_animation},
+    page::{AccessAction, Page, Scroll, Snapshot, Surface as PageSurface, hosted::recolor_animation},
     session::{Event as PageEvent, Input as StateInput},
 };
 
@@ -109,6 +109,9 @@ pub trait Bindings {
     }
     fn text_clip(&self, _layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
         Ok(None)
+    }
+    fn text_emoji(&self, _layer: &DisplayLayer) -> Result<usize, Error> {
+        Ok(0)
     }
     fn text_backgrounds(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         Ok(&[])

@@ -113,16 +113,10 @@ impl WordMap {
         self.clusters.clear();
         let mut prior = None;
         while let Some((s, g)) = clusters.next() {
-            let part = WordPart {
-                text: s,
-                letter: g.letter,
-                number: g.number,
-            };
-            let after = clusters.peek().map(|&(text, g)| WordPart {
-                text,
-                letter: g.letter,
-                number: g.number,
-            });
+            let part = WordPart::classified(s, g.letter, g.number);
+            let after = clusters
+                .peek()
+                .map(|&(s, g)| WordPart::classified(s, g.letter, g.number));
             let run = part.run(prior, after);
             let kind = if g.newline {
                 WordKind::Newline
@@ -137,7 +131,7 @@ impl WordMap {
                 start: self.units,
                 kind,
                 run,
-                word_body: g.letter || g.number || s == "_",
+                word_body: part.is_word_body(),
                 split: false,
             });
             self.units += s.encode_utf16().count();

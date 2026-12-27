@@ -19,7 +19,7 @@ pub(super) struct Bar {
 }
 
 pub(super) struct Animation {
-    pub id: crate::identity::InstanceId,
+    pub view: super::View,
     pub time: f64,
     pub media: f64,
     pub curve: Option<Curve>,
@@ -28,7 +28,6 @@ pub(super) struct Animation {
 
 #[derive(Default)]
 pub(super) struct Motion {
-    pub drawn: bool,
     scrubbed: Option<f64>,
     run: LinearPlayback,
     shown: Option<LinearParts>,
@@ -41,8 +40,12 @@ impl Motion {
         if self.scrubbed == fraction {
             return false;
         }
-        *self = Self { drawn: self.drawn, scrubbed: fraction, ..Self::default() };
+        *self = Self { scrubbed: fraction, ..Self::default() };
         true
+    }
+
+    pub(super) fn keep_playback(&mut self) {
+        *self = Self { run: std::mem::take(&mut self.run), ..Self::default() };
     }
 
     fn sample(
@@ -53,7 +56,6 @@ impl Motion {
         time: f64,
         scale: f64,
     ) -> LinearParts {
-        self.drawn = true;
         if self.end != Some(target) {
             let from = self
                 .shown
@@ -167,7 +169,7 @@ impl Bar {
             },
         };
         let motion = animation.map(|a| {
-            let state = pen.bar(a.id);
+            let state = pen.bar(a.view);
             (a, state)
         });
         let scrubbed = motion.as_ref().and_then(|(_, state)| state.scrubbed);
@@ -176,11 +178,8 @@ impl Bar {
             |f: Frame| geometry.parts(fraction, &Rect::new(0., 0., f.width, f.height), scale, None);
         let mut parts = layout(frame);
         let mut playback_center = None;
-        if let Some((animation, state)) = motion {
-            if scrubbed.is_some() {
-                state.drawn = true;
-            } else if let Some(playback) = self.playback {
-                state.drawn = true;
+        if let Some((animation, state)) = motion.filter(|_| scrubbed.is_none()) {
+            if let Some(playback) = self.playback {
                 let _ = state.run.apply(
                     &playback,
                     animation.media,
@@ -485,7 +484,7 @@ mod tests {
                 &Paint::default(),
                 &theme,
                 Some(Animation {
-                    id: crate::identity::InstanceId(1),
+                    view: super::super::View { element: 1, id: crate::identity::InstanceId(1) },
                     time: 0.,
                     media,
                     curve: None,
@@ -534,7 +533,7 @@ mod tests {
                     &Paint::default(),
                     &theme,
                     Some(Animation {
-                        id: crate::identity::InstanceId(1),
+                        view: super::super::View { element: 1, id: crate::identity::InstanceId(1) },
                         time: 0.,
                         media,
                         curve: None,

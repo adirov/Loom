@@ -13,30 +13,55 @@ use loom_runtime::{
     session::Session,
 };
 
-pub(super) fn measure(text: &str, max_width: f64) -> (f64, usize) {
+pub(super) fn rows(text: &str, max_width: f64) -> impl Iterator<Item = (usize, usize)> {
     let columns = (max_width / 7.).floor().max(1.) as usize;
-    let mut width = 0;
-    let mut lines = 0;
-    for line in text.split('\n') {
-        let count = line.chars().count();
-        width = width.max(count.min(columns));
-        lines += count.div_ceil(columns).max(1);
-    }
+    let mut lines = text.split('\n');
+    let mut line = lines.next();
+    let mut end = 0;
+    std::iter::from_fn(move || {
+        let left = line?;
+        let (row, rest) = if left.len() <= columns {
+            (left, "")
+        } else {
+            let cut = left.char_indices().nth(columns);
+            left.split_at(cut.map_or(left.len(), |(at, _)| at))
+        };
+        end += row.len();
+        line = Some(rest).filter(|rest| !rest.is_empty());
+        if line.is_none() {
+            line = lines.next();
+            end += usize::from(line.is_some());
+        }
+        Some((end, row.chars().count()))
+    })
+}
+
+pub(super) fn measure(text: &str, max_width: f64) -> (f64, usize) {
+    let (width, lines) = rows(text, max_width).fold((0, 0), |(width, lines), (_, count)| {
+        (width.max(count), lines + 1)
+    });
     (width as f64 * 7., lines)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Fallback;
+impl Fallback {
+    pub(super) fn size(self, text: &str, max_width: f64, line_limit: i64) -> (Size, usize) {
+        let (width, mut lines) = measure(text, max_width);
+        if line_limit > 0 {
+            lines = lines.min(line_limit as usize)
+        }
+        let size = Size {
+            width: width.min(max_width.max(0.)),
+            height: lines as f64 * 16.,
+        };
+        (size, lines)
+    }
+}
 impl TextHost for Fallback {
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
-        let (width, mut lines) = measure(item.text, max_width);
-        if item.line_limit > 0 {
-            lines = lines.min(item.line_limit as usize)
-        }
         TextAnswer {
-            size: Size {
-                width: width.min(max_width.max(0.)),
-                height: lines as f64 * 16.,
-            },
+            size: self.size(item.text, max_width, item.line_limit).0,
             reusable: true,
         }
     }
@@ -63,9 +88,11 @@ impl<T: TextHost> LayoutHost for T {
         size: Size,
         moment: Moment,
     ) -> Result<(), String> {
-        page.show(session, self, size).map_err(reason)?;
-        page.move_scrolls(session, self, size, moment)
-            .map(|_| ())
+        session
+            .project(|session| {
+                page.show(session, self, size)?;
+                page.move_scrolls(session, self, size, moment).map(|_| ())
+            })
             .map_err(reason)
     }
 }

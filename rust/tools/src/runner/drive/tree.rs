@@ -1,7 +1,7 @@
 use super::{
-    Scenarios, Screen, Value,
+    Screen, Value, chosen,
     font::Font,
-    inspected_rows, is_transparent, kind_of, name_of, played, prepared, string,
+    inspected_rows, is_transparent, kind_of, name_of, string,
     validation::{channels, measured},
 };
 use crate::{
@@ -320,19 +320,11 @@ pub fn command(args: &[String]) -> Result<String, String> {
     let value = |name: &str| parsed.values.get(name).copied();
     let tokens = value("--tokens").map(str::parse::<i64>).transpose();
     let tokens = tokens.map_err(|_| "--tokens takes an integer")?;
-    let width = value("--width").map(str::parse::<f64>).transpose();
-    let width = width.map_err(|_| "--width takes a number")?;
     let element = value("--element");
     let question = value("--question");
     let query = Query::new(element, question, tokens.unwrap_or(TOKENS));
-    let case = value("--scenario").unwrap_or("default");
-    let mut scenario = Scenarios::load(&file)?.resolve(case)?.clone();
-    if !(1.0..=4096.).contains(&width.unwrap_or(1.)) {
-        return Err("width must be 1...4096".into());
-    }
-    scenario.width = width.or(scenario.width);
-    let page = prepared(&file, &configured.env)?;
-    let rows = played(&page, &scenario, |screen| inspected_rows(screen, &query))?;
+    let list = |screen: &mut Screen<'_>| inspected_rows(screen, &query);
+    let rows = chosen(&file, &configured.env, &parsed, list)?;
     if let Some(element) = element
         && rows.is_empty()
     {

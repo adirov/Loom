@@ -4,6 +4,7 @@ pub mod driver;
 mod corpora;
 mod files;
 mod grammar;
+mod models;
 mod rng;
 mod samples;
 mod vm;
@@ -102,6 +103,8 @@ impl Target {
                 | Target::Zstandard
                 | Target::SoundFile
                 | Target::Aseprite
+                | Target::ModelPayload
+                | Target::Gltf
         )
     }
 
@@ -278,7 +281,8 @@ pub fn input(target: Target, seed: u64, iteration: i64) -> Option<Vec<u8>> {
         Target::Zstandard => files::zstandard_input(&mut rng),
         Target::SoundFile => files::sound_input(&mut rng, iteration),
         Target::Aseprite => files::aseprite_input(&mut rng),
-        Target::ModelPayload | Target::Gltf => return None,
+        Target::ModelPayload => models::model_input(&mut rng),
+        Target::Gltf => models::gltf_input(&mut rng),
     })
 }
 
@@ -335,6 +339,7 @@ fn execute(target: Target, data: &[u8], rng: &mut Rng) {
         Target::Zstandard => files::execute_zstandard(data),
         Target::SoundFile => files::execute_sound(data),
         Target::Aseprite => files::execute_aseprite(data),
-        Target::ModelPayload | Target::Gltf => {}
+        Target::ModelPayload => models::execute_model(data),
+        Target::Gltf => models::execute_gltf(data),
     }
 }

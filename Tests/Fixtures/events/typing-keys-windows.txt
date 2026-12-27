@@ -365,3 +365,44 @@
   reads.name "עולם טוב"
   reads.last "Last: עולם טוב"
   ? line.0 rtl 8<0
+
+== at the end of a line only the line break is deleted
+> {"at": 9.3, "kind": "open", "about": "at the end of a line only the line break is deleted"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 9.4, "kind": "set", "state": "note", "to": "one two\n three"}
+  reads.note "one two\n three"
+> {"at": 9.5, "kind": "focus", "id": "note"}
+  focus note
+  text "one two\n three"
+  selection 14 14
+  undo 0
+  redo false
+  caret 1 6
+  reads.focused "Focus: note"
+  ? line.0 0>7
+  ? line.1 8>14
+> {"at": 9.6, "kind": "select", "from": 7, "to": 7}
+  selection 7 7
+  caret 0 7
+> {"at": 9.7, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "note" "one two three"
+  text "one two three"
+  undo 1
+  reads.note "one two three"
+  reads.last "Last: one two three"
+  ? line.0 -
+  ? line.1 -
+  caret -
+> {"at": 9.8, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "note" "one two\n three"
+  text "one two\n three"
+  undo 0
+  redo true
+  caret 0 7
+  reads.note "one two\n three"
+  reads.last "Last: one two\n three"
+  ? line.0 0>7
+  ? line.1 8>14

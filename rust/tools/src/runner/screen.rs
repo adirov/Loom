@@ -1,6 +1,7 @@
 use super::{
     Prepared,
     expression::{ALLOWED, Resolver},
+    locale::Formats,
     mocks::Mocks,
     run::Log,
     values::{export, reason, with_inputs},
@@ -23,10 +24,11 @@ use loom_runtime::{
     },
     display::{Display, Grid, Stage},
     document::decode,
-    environment::{Answer, Environment, FactHost, Query},
+    environment::Environment,
     host::{Binding, Effect, Kind},
     identity::InstanceId,
     journal::Recording,
+    layout::tree::Kind as LayoutKind,
     model::{Frame, SlotId, Trust},
     session::{EvaluatedProperty, Event, Input, Instance, Session},
 };
@@ -41,31 +43,6 @@ fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
             format!("{}: {e:?}", doc.functions[i as usize])
         }
         _ => reason(e),
-    }
-}
-struct HeadlessImages;
-
-impl HeadlessImages {
-    const SYMBOL: u8 = loom_compiler::Builtin::SymbolAvailable as u8;
-    const SIZE: u8 = loom_compiler::Builtin::ImageSize as u8;
-}
-
-impl FactHost for HeadlessImages {
-    fn resolve(
-        &self,
-        _: loom_runtime::values::Values<'_>,
-        queries: &[Query<'_>],
-    ) -> loom_runtime::values::Result<Vec<Answer<'_>>> {
-        queries
-            .iter()
-            .map(|q| {
-                Ok(Answer::Value(match q.opcode {
-                    Self::SYMBOL => Input::Bool(false),
-                    Self::SIZE => Input::Null,
-                    _ => return Err(loom_runtime::values::Error::InvalidReference),
-                }))
-            })
-            .collect()
     }
 }
 
@@ -110,18 +87,6 @@ fn records(value: &Value) -> impl Iterator<Item = &Value> {
         .unwrap_or_default()
         .iter()
         .filter(|v| v.as_record().is_some())
-}
-fn awaited(ops: &[loom_compiler::ActionOp], id: i32) -> bool {
-    use loom_compiler::ActionOp::*;
-    ops.iter().any(|op| match op {
-        AwaitHost { function, .. } => *function == id,
-        AwaitGroup { branches, .. } => branches.iter().any(|b| b.function == id),
-        IfElse {
-            then, otherwise, ..
-        } => awaited(then, id) || awaited(otherwise, id),
-        Animate { ops, .. } | Timer { ops, .. } => awaited(ops, id),
-        _ => false,
-    })
 }
 
 enum Target {
@@ -172,6 +137,7 @@ pub(super) struct Screen<'a> {
     pending: Vec<Pending>,
     keyboard: Option<Box<Keyboard>>,
     journal: Option<Rc<Log>>,
+    simulate_mocks: bool,
     active: Option<InstanceId>,
     time: f64,
     pub opened: std::time::Instant,
@@ -192,7 +158,15 @@ impl Screen<'_> {
         nearest_only: bool,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::run_with_layout(p, scenario, nearest_only, &mut Fallback, None, play)
+        Self::run_with_layout(
+            p,
+            scenario,
+            nearest_only,
+            &mut Fallback,
+            Some(Fallback),
+            None,
+            play,
+        )
     }
 
     pub(super) fn run_measured<T>(
@@ -202,7 +176,7 @@ impl Screen<'_> {
         backing: f64,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::run_with_layout(p, scenario, false, host, Some(backing), play)
+        Self::run_with_layout(p, scenario, false, host, None, Some(backing), play)
     }
 
     fn run_with_layout<T>(
@@ -210,10 +184,12 @@ impl Screen<'_> {
         scenario: &Scenario,
         nearest_only: bool,
         host: &mut dyn LayoutHost,
+        letters: Option<Fallback>,
         backing: Option<f64>,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         let doc = &p.compiled;
+        let simulate_mocks = p.simulate_mocks || p.journal.is_some();
         let mut values = scenario.state.values().collect::<Vec<_>>();
         let slots = scenario
             .state
@@ -221,22 +197,22 @@ impl Screen<'_> {
             .map(|k| slot(doc, k))
             .collect::<Result<Vec<_>, _>>()?;
         let mut functions = Vec::new();
-        for (id, name) in doc.functions.iter().enumerate() {
-            let async_fn = p.registry.function_of_kind(name, FunctionKind::Async);
-            let Some(f) = async_fn
-                .filter(|_| doc.actions.iter().any(|a| awaited(&a.ops, id as i32)))
-                .or_else(|| p.registry.function(name))
-            else {
-                continue;
-            };
-            let script = scenario.libraries.get(&**name);
-            let source = p.journal.is_some() && f.kind == FunctionKind::Source;
+        for f in doc.functions.iter().flat_map(|name| {
+            p.registry
+                .function(name)
+                .filter(|f| f.kind != FunctionKind::Async)
+                .into_iter()
+                .chain(p.registry.function_of_kind(name, FunctionKind::Async))
+        }) {
+            let name = f.name.as_str();
+            let script = scenario.libraries.get(name);
+            let source = simulate_mocks && f.kind == FunctionKind::Source;
             let result = if f.kind != FunctionKind::Pure && !source {
                 None
             } else if let Some(v) = script {
                 values.push(v);
                 Some(values.len() - 1)
-            } else if source || &**name == "time.media" {
+            } else if source || name == "time.media" {
                 None
             } else if name.starts_with("format.")
                 || name.starts_with("text.")
@@ -259,6 +235,7 @@ impl Screen<'_> {
                 functions
                     .iter()
                     .filter_map(|(f, i)| Some((f.name.as_ref(), inputs[(*i)?]))),
+                letters,
             );
             let bindings = functions
                 .iter()
@@ -276,26 +253,19 @@ impl Screen<'_> {
                     replies: &[],
                 })
                 .collect::<Vec<_>>();
-            let mut strings = scenario
+            let strings = scenario
                 .strings
                 .iter()
                 .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?)))
                 .collect::<Vec<_>>();
-            strings.extend(
-                p.strings
-                    .iter()
-                    .filter(|(k, _)| !scenario.strings.contains_key(*k))
-                    .copied(),
-            );
             let environment = Environment::new(&strings, &[])
                 .map_err(reason)?
+                .with_translations(p.translations.clone())
                 .with_millisecond_clock()
                 .with_pure_host(&mocks)
-                .with_fact_host(
-                    &[HeadlessImages::SYMBOL, HeadlessImages::SIZE],
-                    &HeadlessImages,
-                );
-            let environment = if p.journal.is_some() {
+                .with_fact_host(&Formats::OPCODES, Formats::system().as_ref())
+                .with_library_host(Formats::system().clone());
+            let environment = if simulate_mocks {
                 environment.with_source_host(&mocks)
             } else {
                 environment
@@ -331,6 +301,7 @@ impl Screen<'_> {
                 pending: vec![],
                 keyboard: None,
                 journal: p.journal.clone(),
+                simulate_mocks,
                 active: None,
                 time: 0.,
                 opened: std::time::Instant::now(),
@@ -338,6 +309,8 @@ impl Screen<'_> {
             screen.viewport.page.nearest_rows_only = nearest_only;
             if let Some(journal) = &screen.journal {
                 journal.start();
+            }
+            if simulate_mocks {
                 mocks.start();
                 screen.runtime.start_sources().map_err(|e| error(doc, e))?
             }
@@ -394,17 +367,29 @@ impl Screen<'_> {
     pub(super) fn layout(&mut self) -> Result<(), String> {
         for _ in 0..32 {
             let revision = self.runtime.revision();
+            let known = self.runtime.effects().len();
             let reduces_motion = self.reduces_motion();
             self.viewport
                 .show(&mut self.runtime, self.time / 1000., reduces_motion)?;
             if revision != self.runtime.revision() {
-                self.collect()?
+                self.collect_from(known)?
             }
             if !self
                 .runtime
                 .run_appearance_handlers(&mut self.viewport.page)
                 .map_err(|e| error(self.doc, e))?
             {
+                self.viewport
+                    .page
+                    .look_for_more(&self.runtime)
+                    .map_err(reason)?;
+                if self.viewport.page.asks_for_more() {
+                    self.runtime
+                        .step_with_more(&mut self.viewport.page, &[])
+                        .map_err(|e| error(self.doc, e))?;
+                    self.collect()?;
+                    continue;
+                }
                 if let Some(keyboard) = &mut self.keyboard {
                     keyboard.follow(self.runtime.instances())
                 }
@@ -433,12 +418,16 @@ impl Screen<'_> {
         journal.hide(shown.filter_map(bound).chain(fixed))
     }
     fn collect(&mut self) -> Result<(), String> {
+        self.collect_from(0)
+    }
+    fn collect_from(&mut self, mut known: usize) -> Result<(), String> {
         let mut immediate = Vec::new();
         for _ in 0..10000 {
             if let Some(journal) = &self.journal {
                 self.hide_secrets(journal)
             }
-            self.collect_effects(&mut immediate)?;
+            self.collect_effects(known, &mut immediate)?;
+            known = 0;
             if immediate.is_empty() {
                 return Ok(());
             }
@@ -462,12 +451,16 @@ impl Screen<'_> {
         }
         Err("too many mock responses".into())
     }
-    fn collect_effects(&mut self, immediate: &mut Vec<(SlotId, u64, Value)>) -> Result<(), String> {
+    fn collect_effects(
+        &mut self,
+        known: usize,
+        immediate: &mut Vec<(SlotId, u64, Value)>,
+    ) -> Result<(), String> {
         if let Err(message) = self.mocks.take(&mut self.calls) {
             self.fault(message)?
         }
         let values = self.runtime.values();
-        for effect in self.runtime.effects() {
+        for effect in self.runtime.effects().iter().skip(known) {
             let (function, args, target) = match effect {
                 Effect::Emit { name, args } => {
                     let name = values.string(*name).map_err(reason)?;
@@ -634,7 +627,9 @@ impl Screen<'_> {
         Ok(())
     }
     fn timer(&self) -> Option<f64> {
-        self.journal.as_ref()?;
+        if !self.simulate_mocks {
+            return None;
+        }
         let seconds = self.runtime.next_deadline()?;
         let mut time = seconds * 1000.;
         while time / 1000. < seconds {
@@ -777,6 +772,18 @@ impl Screen<'_> {
             for (focus, focused) in [(previous, false), (current, true)] {
                 if let Some((at, identity)) = focus
                     && let Some(i) = self.follow(at, identity)
+                    && self.runtime.instances().get(i).is_some_and(|instance| {
+                        matches!(
+                            LayoutKind::from_code(instance.kind),
+                            Some(
+                                LayoutKind::TextField
+                                    | LayoutKind::SearchField
+                                    | LayoutKind::TokenField
+                                    | LayoutKind::CodeField
+                                    | LayoutKind::KeyEntry
+                            )
+                        )
+                    })
                     && self
                         .prop(i, PropKey::OnFocus)
                         .is_some_and(|p| p.action.is_some())

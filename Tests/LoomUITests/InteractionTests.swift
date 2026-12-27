@@ -608,8 +608,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testStandaloneButtonKeepsItsMorphSourcePressedThroughActivation() throws {
         let frame = CGRect(x: 0, y: 0, width: 31, height: 29)
-        let window = NonRetinaWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = NonRetinaWindow(frame: frame)
         defer { window.close() }
         let document = try LoomCompiler.compile("""
         Rect().fill(.red).frame(width: 31, height: 29).pressScale(1.03)
@@ -689,8 +688,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testWindowLongPressUsesHalfOpenNativeSlopAndCurrentTarget() throws {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
-        let window = PointerWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = PointerWindow(frame: frame)
         defer { window.close() }
         let view = try makeView("""
         state taps = 0
@@ -781,8 +779,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testWindowPointerPressModifierJudgesTheReleaseByTheWindowHitTest() throws {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
-        let window = PointerWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = PointerWindow(frame: frame)
         defer { window.close() }
         let view = try makeView("""
         state taps = 0
@@ -832,8 +829,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testWindowLongPressRejectsInactiveTargetAndChangedWindow() throws {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
-        let window = PointerWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = PointerWindow(frame: frame)
         let replacement = self.window()
         defer {
             window.close()

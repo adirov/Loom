@@ -26,6 +26,7 @@ pub fn handles(args: &[String]) -> bool {
                     | "ast"
                     | "diff"
                     | "shot"
+                    | "previews"
                     | "graph"
                     | "new"
                     | "drive"
@@ -39,6 +40,7 @@ pub fn handles(args: &[String]) -> bool {
                     | "task"
                     | "validate"
                     | "tree"
+                    | "query"
                     | "skin-check"
                     | "mcp"
                     | "lsp"
@@ -56,6 +58,16 @@ pub fn run(args: &[String]) -> ExitCode {
 pub fn run_with_shot(
     args: &[String],
     shot: impl FnOnce(&[String]) -> Result<String, String>,
+) -> ExitCode {
+    run_with_captures(args, shot, |_| {
+        Err("previews needs the desktop-tools build of loom-tools for text and labels".into())
+    })
+}
+
+pub fn run_with_captures(
+    args: &[String],
+    shot: impl FnOnce(&[String]) -> Result<String, String>,
+    previews: impl FnOnce(&[String]) -> Result<String, String>,
 ) -> ExitCode {
     if args.first().is_some_and(|s| s == "drive") && args.iter().any(|a| a == "--mcp") {
         let result = (|| {
@@ -174,6 +186,7 @@ pub fn run_with_shot(
         [cmd, args @ ..] if cmd == "ast" => command_result(args, crate::runner::ast::command(args)),
         [cmd, args @ ..] if cmd == "diff" => command_result(args, crate::elements::command(args)),
         [cmd, args @ ..] if cmd == "shot" => command_result(args, shot(args)),
+        [cmd, args @ ..] if cmd == "previews" => command_result(args, previews(args)),
         [cmd, args @ ..] if cmd == "graph" => {
             command_result(args, crate::runner::graph::command(args))
         }
@@ -195,6 +208,9 @@ pub fn run_with_shot(
             command_result(args, crate::runner::drive::validate(args))
         }
         [cmd, args @ ..] if cmd == "tree" => command_result(args, crate::runner::drive::tree(args)),
+        [cmd, args @ ..] if cmd == "query" => {
+            command_result(args, crate::runner::drive::query(args))
+        }
         [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
             crate::runner::drive::command(args)
@@ -326,6 +342,8 @@ fn command_result(args: &[String], result: Result<String, String>) -> ExitCode {
         Err(e) => {
             if args.iter().any(|s| s == "--json") {
                 println!(r#"{{"error":{},"ok":false}}"#, crate::docs::quote(&e))
+            } else if e.ends_with('\n') && !e.ends_with("\r\n") {
+                eprint!("{e}")
             } else {
                 eprintln!("{e}")
             }

@@ -1,0 +1,30 @@
+shader ink """
+LOOM_FILL(ink) {
+    return half4(half(fract(u.time)), 0.0h, 0.0h, 1.0h);
+}
+"""
+state top = 0
+state on = false
+state rows = false
+state said = ""
+if rows {
+    ScrollView {
+        List(spacing: 0) {
+            for i in range(200) key i {
+                PieChart([["id": "a", "count": 3, "color": "#ff0000"], ["id": "b", "count": 1, "color": "#0000ff"]], text: "70").frame(width: 40, height: 40)
+            }
+        }
+    }.frame(width: 160, height: 120)
+} else {
+    VStack(spacing: 0) {
+        PieChart([["id": "a", "count": on ? 3 : 1, "color": "#ff0000"], ["id": "b", "count": 1, "color": "#0000ff"]], text: "70").frame(width: 40, height: 40)
+        RadialProgress("fetching", progress: on ? 0.9 : 0.2).color("#ffffff").frame(width: 40, height: 40)
+        InfiniteProgress(on ? 0.9 : 0.2).color("#ffffff").frame(width: 40, height: 40)
+        Segments(titles: ["One", "Two"], selected: on ? 1 : 0).frame(width: 120, height: 28)
+        GlassWave(level: on ? 1 : 0.2, seed: 3, rest: 20, colors: ["#0078ff", "#59c7f8"]).frame(width: 120, height: 50)
+        MetalView("ink", animated: true).frame(width: 60, height: 20)
+        MetalView("ink", animated: true, clock: ["name": "shared", "speed": 1]).frame(width: 60, height: 20)
+        Slider(0.1, lineWidth: 6).linear(["round": true]).playback(["duration": 4]).frame(width: 120, height: 20)
+        FireTimer(deadline: 110, timeout: 20).onChange { said = said + newValue }.frame(width: 50, height: 50)
+    }.offset(y: top)
+}

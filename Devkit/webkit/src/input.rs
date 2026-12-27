@@ -128,6 +128,18 @@ pub fn key(view: &WebView, value: &Value) {
     }
 }
 
+pub fn step(event: &gdk::EventKey) -> Option<&'static str> {
+    let held = event.state() & (ModifierType::SHIFT_MASK | ModifierType::CONTROL_MASK | ModifierType::MOD1_MASK | ModifierType::SUPER_MASK);
+    if held - ModifierType::SHIFT_MASK != ModifierType::CONTROL_MASK {
+        return None;
+    }
+    match (event.keyval().to_unicode()?.to_ascii_lowercase(), held.contains(ModifierType::SHIFT_MASK)) {
+        ('z', false) => Some("Undo"),
+        ('z', true) | ('y', false) => Some("Redo"),
+        _ => None,
+    }
+}
+
 pub fn commit(view: &WebView, text: &str) {
     if let Some(context) = view.input_method_context() {
         context.emit_by_name::<()>("committed", &[&text]);

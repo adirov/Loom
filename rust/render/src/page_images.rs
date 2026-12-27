@@ -7,7 +7,10 @@ use crate::{
     placement::ImageDrawing,
     runtime::{DisplayLayer, Op, Size, layer_pose, transform},
 };
-use loom_runtime::page::Snapshot;
+use loom_runtime::{
+    display::{KeptCommands, KeptRange},
+    page::Snapshot,
+};
 
 pub struct ImageAsset {
     pub handle: u32,
@@ -43,9 +46,21 @@ fn named<'a>(snapshot: &Snapshot<'_, '_>, name: &'a str) -> ImageRequest<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PlainPicture {
+    command: u32,
+    hold: u32,
+    offset: [f64; 2],
+    picture: Picture,
+    placement: crate::placement::Placement,
+    size: Size,
+}
+
 #[derive(Default)]
 pub struct PageImages {
     revision: Option<(Revision, Affine)>,
+    plain: Vec<PlainPicture>,
+    last_plain: Vec<PlainPicture>,
     session: Option<u64>,
     has_segments: bool,
     instances: Vec<(u32, Option<usize>)>,
@@ -107,13 +122,31 @@ impl PageImages {
         parent: Affine,
         mut resolve: impl FnMut(&mut ImageRequest<'_>, Option<u32>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
-        if self.answer_inline(|request| resolve(request, None))? {
+        self.prepare_kept(snapshot, parent, &[], &mut (), |_, _| None, |_, request, instance| {
+            Ok(resolve(request, instance)?.map(|asset| (asset, None)))
+        })
+    }
+
+    pub fn prepare_kept<C>(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        parent: Affine,
+        kept: &[KeptRange],
+        source: &mut C,
+        mut keep: impl FnMut(&mut C, u32) -> Option<u32>,
+        mut resolve: impl FnMut(&mut C, &mut ImageRequest<'_>, Option<u32>) -> Result<Option<(ImageAsset, Option<u32>)>, Error>,
+    ) -> Result<bool, Error> {
+        if self.answer_inline(|request| Ok(resolve(source, request, None)?.map(|(asset, _)| asset)))? {
             return Ok(true);
         }
         let stamp = (Revision::from(snapshot), parent);
         if self.revision == Some(stamp) {
             return Ok(false);
         }
+        let kept = if self.revision.is_some_and(|(_, last)| last == parent) { kept } else { &[] };
+        let mut kept = KeptCommands::new(kept);
+        std::mem::swap(&mut self.plain, &mut self.last_plain);
+        self.plain.clear();
         self.revision = None;
         if !parent.is_finite() {
             return Err(Error::Geometry);
@@ -144,7 +177,7 @@ impl PageImages {
                 return Err(Error::Limit);
             }
             for name in &scene.arts {
-                self.arts.push(resolve(&mut named(snapshot, name), None)?);
+                self.arts.push(resolve(source, &mut named(snapshot, name), None)?.map(|(asset, _)| asset));
             }
             if !scene.patterns.is_empty() {
                 self.patterns.resize_with(scene.patterns.len(), || None);
@@ -166,7 +199,7 @@ impl PageImages {
                         bitmap: pattern.blends,
                         ..named(snapshot, pattern.name.as_deref().unwrap_or(THEME_WALLPAPER))
                     };
-                    self.patterns[index as usize] = resolve(&mut request, None)?;
+                    self.patterns[index as usize] = resolve(source, &mut request, None)?.map(|(asset, _)| asset);
                 }
             }
             if !scene.masks.is_empty() || self.has_segments {
@@ -200,7 +233,7 @@ impl PageImages {
                         optional: false,
                         bitmap: false,
                     };
-                    if let Some(asset) = resolve(&mut request, None)? {
+                    if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.masks.insert(operand, asset);
                     }
                     continue;
@@ -215,7 +248,7 @@ impl PageImages {
                         }
                         let Some(mut request) = scrubber::icon(snapshot, &layer, &name) else { continue };
                         request.optional = true;
-                        if let Some(asset) = resolve(&mut request, Some(instance))? {
+                        if let Some((asset, _)) = resolve(source, &mut request, Some(instance))? {
                             self.segment_icons.insert((element, index), asset);
                         }
                     }
@@ -266,15 +299,37 @@ impl PageImages {
                         optional: false,
                         bitmap: false,
                     };
-                    if let Some(asset) = resolve(&mut request, None)? {
+                    if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.segment_icons.insert((command.element, index), asset);
                     }
                 }
                 }
             }
         }
-        visible_ops(snapshot.display, |layer, op| {
+        visible_ops(snapshot.display, |command, layer, op| {
             if !matches!(op, Op::Picture { .. }) {
+                return Ok(());
+            }
+            if let Some(before) = kept.before(command)
+                && let Ok(at) = self.last_plain.binary_search_by_key(&before, |plain| plain.command)
+                && snapshot.layout.image_fade(layer.element).is_none()
+                && let Some(hold) = keep(source, self.last_plain[at].hold)
+            {
+                let mut plain = PlainPicture { command, hold, ..self.last_plain[at] };
+                (plain.picture.shape.frame.x, plain.picture.shape.frame.y) = (layer.frame.x + plain.offset[0], layer.frame.y + plain.offset[1]);
+                plain.picture.image = plain.picture.shape.frame;
+                if used == self.drawings.len() {
+                    self.drawings.push(ImageDrawing::default());
+                }
+                let drawing = &mut self.drawings[used];
+                drawing.prepare(plain.picture, plain.placement, plain.size, parent, snapshot.layout.layout.scale, None)?;
+                total += drawing.list().commands.len();
+                if total > MAX_COMMANDS {
+                    return Err(Error::Limit);
+                }
+                self.plain.push(plain);
+                self.instances.push((layer.instance, Some(used)));
+                used += 1;
                 return Ok(());
             }
             let icons = snapshot.display.drawing().map_or(&[][..], |scene| scene.control_icons(layer.element));
@@ -287,7 +342,7 @@ impl PageImages {
                 drawing.clear();
                 for icon in icons {
                     let Some(mut request) = scrubber::icon(snapshot, layer, &icon.name) else { continue };
-                    let Some(asset) = resolve(&mut request, Some(layer.instance))? else { continue };
+                    let Some((asset, _)) = resolve(source, &mut request, Some(layer.instance))? else { continue };
                     request.shape.frame = icon.frame(asset.size);
                     drawing.append(
                         Picture {
@@ -334,7 +389,7 @@ impl PageImages {
                         face.name = old.into();
                         face.tint_rgba = tint.map(|ink| crate::runtime::packed(ink, 1.));
                     }
-                    if let Some(asset) = resolve(&mut face, Some(layer.instance))? {
+                    if let Some((asset, _)) = resolve(source, &mut face, Some(layer.instance))? {
                         drawing.append(
                             Picture {
                                 handle: asset.handle,
@@ -362,13 +417,14 @@ impl PageImages {
                 used += 1;
                 return Ok(());
             }
-            if let Some(asset) = resolve(&mut request, Some(layer.instance))? {
+            if let Some((asset, hold)) = resolve(source, &mut request, Some(layer.instance))? {
                 let slot = used;
                 used += 1;
                 if slot == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
                 }
-                if let Some(rect) = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size)) {
+                let scrubbed = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size));
+                if let Some(rect) = scrubbed {
                     request.shape.frame = rect;
                 }
                 if request.shape.frame.width <= 0. || request.shape.frame.height <= 0. {
@@ -382,16 +438,23 @@ impl PageImages {
                 if let Some((_, _, clipped)) = mark {
                     drawing.center_checkmark(&mut request, &asset, clipped);
                 }
+                let picture = Picture {
+                    handle: asset.handle,
+                    time: asset.time,
+                    shape: request.shape,
+                    image: request.shape.frame,
+                    tint: asset.tint,
+                    opacity: 1.,
+                    grows: asset.grows,
+                };
+                if let Some(hold) = hold
+                    && !is_scrubber && scrubbed.is_none() && mark.is_none() && asset.viewport.is_none() && place == parent && command != u32::MAX
+                {
+                    let offset = [picture.shape.frame.x - layer.frame.x, picture.shape.frame.y - layer.frame.y];
+                    self.plain.push(PlainPicture { command, hold, offset, picture, placement: request.placement, size: asset.size });
+                }
                 drawing.prepare(
-                    Picture {
-                        handle: asset.handle,
-                        time: asset.time,
-                        shape: request.shape,
-                        image: request.shape.frame,
-                        tint: asset.tint,
-                        opacity: 1.,
-                        grows: asset.grows,
-                    },
+                    picture,
                     request.placement,
                     asset.size,
                     place,
@@ -406,7 +469,7 @@ impl PageImages {
                 {
                     request.name = name.into();
                     request.shape = crate::list::BoxShape { frame, ..Default::default() };
-                    if let Some(overlay) = resolve(&mut request, Some(layer.instance))? {
+                    if let Some((overlay, _)) = resolve(source, &mut request, Some(layer.instance))? {
                         drawing.push_checkmark(request, overlay, opacity, scale)?;
                     }
                 }

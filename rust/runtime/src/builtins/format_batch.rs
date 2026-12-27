@@ -120,7 +120,7 @@ impl FormatBatch {
                 )?);
                 continue;
             }
-            if !matches!(req.opcode, 55..=60 | 65..=67 | 75 | 81..=87 | 102 | 103 | 106) {
+            if !matches!(req.opcode, 55..=60 | 65..=67 | 75 | 81..=87 | 102 | 103 | 106 | 107) {
                 return Err(Error::InvalidReference);
             }
             for (value, field) in values.iter_mut().zip(row) {

@@ -49,6 +49,8 @@ fn ported_targets_produce_deterministic_inputs_and_execute_cleanly() {
         (Target::Zstandard, 2000),
         (Target::SoundFile, 400),
         (Target::Aseprite, 200),
+        (Target::ModelPayload, 40),
+        (Target::Gltf, 20),
     ];
     for (target, count) in counts {
         assert!(target.ported());

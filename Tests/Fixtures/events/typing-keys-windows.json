@@ -110,6 +110,12 @@
     {"at": 8.9, "kind": "key", "key": "right", "modifiers": ["ctrl"]},
     {"at": 9.0, "kind": "key", "key": "right", "modifiers": ["ctrl", "shift"]},
     {"at": 9.1, "kind": "key", "key": "home"},
-    {"at": 9.2, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+    {"at": 9.2, "kind": "key", "key": "delete", "modifiers": ["ctrl"]},
+    {"at": 9.3, "kind": "open", "about": "at the end of a line only the line break is deleted"},
+    {"at": 9.4, "kind": "set", "state": "note", "to": "one two\n three"},
+    {"at": 9.5, "kind": "focus", "id": "note"},
+    {"at": 9.6, "kind": "select", "from": 7, "to": 7},
+    {"at": 9.7, "kind": "key", "key": "delete", "modifiers": ["ctrl"]},
+    {"at": 9.8, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
   ]
 }

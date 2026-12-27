@@ -1,15 +1,95 @@
 //! The layers of a group that move or mix what its children drew.
 
-use super::{Painter, PaintError, corners};
+use super::{Painter, PaintError, corners, integral};
 use crate::{
     Frame,
     geometry::{Affine, Edges},
-    list::{Command, Cutout, Error},
+    list::{Command, Cutout, Error, MAX_GROUP_DEPTH},
     picture_layer::PictureLayer,
+    runtime::{DisplayLayer, Pose, RuntimeFrame, layer_pose},
 };
 use loom_pixels::{Area, Blur, Image, blur, floats, bytes, polygon_coverage};
 
-impl Painter<'_> {
+impl<'a> Painter<'a> {
+    /// The page a layer hosts: its layers are drawn upright into a layer of
+    /// the size of the host's frame, which is laid on the picture at the
+    /// frame's corner with the opacity of the host and cut by the frame and
+    /// by `clip`. A corner between device pixels is refused, as the window
+    /// draws the page there with edges of partial coverage.
+    pub(super) fn hosted(
+        &self,
+        image: &mut PictureLayer,
+        host: &DisplayLayer,
+        page: RuntimeFrame<'a>,
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        use PaintError::Unsupported;
+        if self.depth >= MAX_GROUP_DEPTH {
+            return Err(Error::Limit.into());
+        }
+        if page.display.drawing().is_some() {
+            return Err(Unsupported("hosted scene"));
+        }
+        if self.runtime.resources.layout().is_some_and(|layout| layer_pose(layout, host) != Pose::default()) {
+            return Err(Unsupported("transformed hosted content"));
+        }
+        crate::runtime::Input::Runtime(page).validate()?;
+        let place = Edges::frame(host.frame).device(self.scale, true);
+        if !crate::list::frame_ok(place.points(1.)) {
+            return Err(Error::Geometry.into());
+        }
+        let visible = clip.intersect(place);
+        if !visible.positive() || host.opacity <= 0. || page.display.layers.is_empty() {
+            return Ok(());
+        }
+        if !integral(place) {
+            return Err(Unsupported("hosted content between pixels"));
+        }
+        let size = Frame {
+            x: 0.,
+            y: 0.,
+            width: place.right - place.left,
+            height: place.bottom - place.top,
+        };
+        let mut content = PictureLayer::covering(size)?;
+        let whole = Edges {
+            left: 0.,
+            top: 0.,
+            right: size.width,
+            bottom: size.height,
+        };
+        let commands = [Command::Layers(crate::TableRange {
+            start: 0,
+            count: page.display.layers.len() as u32,
+        })];
+        Self {
+            list: Default::default(),
+            runtime: page,
+            depth: self.depth + 1,
+            ..*self
+        }
+        .draw(&mut content, &commands, whole)?;
+        let area = content.area().clone();
+        let (width, height) = (
+            (area.columns.end - area.columns.start) as usize,
+            (area.rows.end - area.rows.start) as usize,
+        );
+        let pixels = Image::new(content.bgra(), width, height, width * 4).ok_or(Error::Geometry)?;
+        let mut shown = image.empty();
+        let at = Affine {
+            tx: place.left,
+            ty: place.top,
+            ..Affine::IDENTITY
+        };
+        shown.draw_pixels(pixels, size, at, true, None, None)?;
+        if visible != place {
+            let coverage = polygon_coverage(&[corners(visible)], false, shown.area());
+            shown.ink().canvas_mut().keep(&coverage);
+        }
+        image.composite(&shown, host.opacity as f32)?;
+        Ok(())
+    }
+
     /// `Layer::Transform`: the children are drawn upright into a layer of
     /// their own, and the layer is laid on the picture through the matrix,
     /// sampled bilinearly, with the edge of the layer smoothed. The matrix is

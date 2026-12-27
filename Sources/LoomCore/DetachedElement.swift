@@ -33,7 +33,7 @@ extension Element {
     package static func isBoxKey(_ key: PropKey) -> Bool {
         switch key {
         case .padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing, .minWidth, .maxWidth, .minHeight, .maxHeight, .grow,
-             .background, .cornerRadius, .mask, .borderColor, .borderWidth, .opacity, .shadow, .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation, .blur: true
+             .background, .cornerRadius, .mask, .borderColor, .borderWidth, .opacity, .shadow, .shadowStyle, .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation, .blur: true
         default: false
         }
     }
@@ -118,6 +118,11 @@ extension Element {
         frame = rect
         storedDirection = (direction & 1 == 0 ? 0 : Element.directionRTL) | (direction & 2 == 0 ? 0 : Element.directionMirrored)
         if kind == .fits { fitsChoice = choice }
+    }
+
+    package func lendSlot() -> () -> Void {
+        let style = storedStyle
+        return { [unowned self] in storedStyle = style; invalidateLayout() }
     }
 
     package func adoptSlot(_ rect: CGRect) { frame = rect; rendered = true }

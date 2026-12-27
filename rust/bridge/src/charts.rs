@@ -2,8 +2,8 @@
 
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_charts::{
-    ChartData, ChartKind, PlotInput, PlotLayout, Series, Size, Span, decimate_bars,
-    decimate_stacked, y_range,
+    ChartData, ChartKind, HitTest, PlotInput, PlotLayout, Series, Size, Span, XFormat, XTicks,
+    decimate_bars, decimate_stacked, hit_test, vertical_scale, x_ticks, y_range,
 };
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -79,6 +79,15 @@ pub(crate) struct LoomChartRun {
     end: usize,
 }
 
+impl From<std::ops::Range<usize>> for LoomChartRun {
+    fn from(run: std::ops::Range<usize>) -> Self {
+        Self {
+            first: run.start,
+            end: run.end,
+        }
+    }
+}
+
 pub(crate) fn runs(
     x: &[f64],
     window: std::ops::Range<usize>,
@@ -90,10 +99,7 @@ pub(crate) fn runs(
     let mut count = 0;
     loom_charts::column_runs(None, x, window, lower, upper, columns, |run| {
         if let Some(out) = output.get_mut(count) {
-            *out = LoomChartRun {
-                first: run.start,
-                end: run.end,
-            };
+            *out = run.into();
         }
         count += 1;
     });
@@ -332,6 +338,66 @@ pub(crate) fn spreads(
     is_whole
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LoomChartScale {
+    start: f64,
+    step: f64,
+    count: usize,
+    intervals: usize,
+    fraction_digits: usize,
+}
+
+pub(crate) fn scale(range: Span, height: f64, percent: bool) -> LoomChartScale {
+    let scale = vertical_scale(range, height, percent);
+    LoomChartScale {
+        start: scale.start,
+        step: scale.step,
+        count: scale.count,
+        intervals: scale.intervals,
+        fraction_digits: scale.fraction_digits,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct LoomChartAxis {
+    width: f64,
+    inset: f64,
+    step: f64,
+    lower: f64,
+    upper: f64,
+    kind: u32,
+    daily: bool,
+}
+
+pub(crate) fn ticks(x: &[f64], axis: LoomChartAxis, output: &mut [usize]) -> Option<usize> {
+    let plan = XTicks {
+        plot_width: axis.width,
+        side_inset: axis.inset,
+        format: if axis.daily {
+            XFormat::Day
+        } else {
+            XFormat::Hour
+        },
+        step_interval: axis.step,
+        range: Span::new(axis.lower, axis.upper),
+        kind: kind(axis.kind)?,
+    };
+    Some(x_ticks(x, plan, |place, index| {
+        if let Some(out) = output.get_mut(place) {
+            *out = index;
+        }
+    }))
+}
+
+pub(crate) fn hit(x: &[f64], test: HitTest) -> LoomChartPoint {
+    hit_test(x, test).map_or(LAST, |hit| LoomChartPoint {
+        x: hit.index as f64,
+        y: hit.normalized_x,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +454,44 @@ mod tests {
             highlights: hovered.is_some(),
             preview,
         }
+    }
+
+    #[test]
+    fn ticks_say_how_many_there_are_when_they_do_not_fit() {
+        let x: Vec<f64> = (0..200).map(f64::from).collect();
+        let axis = LoomChartAxis {
+            width: 5000.0,
+            inset: 0.0,
+            step: 1.0,
+            lower: 0.0,
+            upper: 1.0,
+            kind: 0,
+            daily: true,
+        };
+        let mut all = [0; 200];
+        let count = ticks(&x, axis, &mut all).unwrap();
+        assert!(count > 64);
+        let mut few = [0; 64];
+        assert_eq!(ticks(&x, axis, &mut few), Some(count));
+        assert_eq!(few, all[..64]);
+        assert_eq!(ticks(&[], axis, &mut few), Some(0));
+        assert_eq!(ticks(&x, LoomChartAxis { kind: 8, ..axis }, &mut few), None);
+    }
+
+    #[test]
+    fn a_pointer_over_a_chart_without_points_hits_nothing() {
+        let test = HitTest {
+            range: Span::new(0.0, 1.0),
+            normalized_x: 0.6,
+            step_interval: 1.0,
+            midpoint: false,
+            leading_interval: 0.0,
+        };
+        assert_eq!(hit(&[], test), LAST);
+        assert_eq!(
+            hit(&[4.0, 5.0, 6.0], test),
+            LoomChartPoint { x: 1.0, y: 0.5 }
+        );
     }
 
     #[test]

@@ -21,7 +21,20 @@ pub fn emoji_properties(letter: char) -> u8 {
     RANGES.get(at).filter(|&&(start, _, _)| start <= scalar).map_or(0, |&(_, _, flags)| flags)
 }
 
+pub fn has_emoji_style(character: &str) -> bool {
+    let mut letters = character.chars();
+    match letters.next() {
+        Some('0'..='9' | '#' | '*') => letters.any(|letter| letter == '\u{20e3}'),
+        Some(first) => letters.next() == Some('\u{fe0f}') && emoji_properties(first) & EMOJI != 0,
+        None => false,
+    }
+}
+
 pub fn is_emoji(character: &str) -> bool {
+    if character.len() < 2 {
+        return false;
+    }
     let enough = if character.chars().nth(1).is_some() { EMOJI | EMOJI_PRESENTATION } else { EMOJI_PRESENTATION };
     character.chars().any(|letter| !letter.is_ascii() && emoji_properties(letter) & enough != 0)
+        || has_emoji_style(character)
 }

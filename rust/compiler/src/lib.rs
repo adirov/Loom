@@ -26,7 +26,7 @@ pub use document::{
 };
 pub use expr::{CALL_DEPTH_LIMIT, Expr, Instr, SlotField};
 pub use loom_numbers::BinaryOp;
-pub use number::{double_text, parse_double, parse_int};
+pub use number::{description as double_description, double_text, parse_double, parse_int};
 pub use ops::{Builtin, EachOp, TimerKind, UnaryOp};
 pub use record::{Record, Shape};
 pub use value::{LongList, Value};

@@ -351,11 +351,11 @@ fn tokens_with_the_same_id_are_chosen_one_by_one_and_kept_when_the_list_changes(
     }
     assert_eq!(seen, [(4, 1), (1, 2), (1, 1)]);
     window.key("right");
-    window.people(&[5, 1, 1]);
+    window.people(&[1, 1]);
     assert_eq!(window.chosen, Some((1, 2)));
-    window.people(&[5, 1]);
+    window.people(&[1]);
     assert_eq!(window.chosen, None);
-    window.people(&[5, 1, 1]);
+    window.people(&[1, 1]);
     assert_eq!(window.chosen, None);
 }
 

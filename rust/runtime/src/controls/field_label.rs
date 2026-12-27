@@ -14,16 +14,16 @@ use crate::values::{Error, Result};
 
 const TEXT: u16 = 0;
 const BINDING: u16 = 37;
-const LINE_LIMIT: u16 = 27;
+pub(crate) const LINE_LIMIT: u16 = 27;
 const PLACEHOLDER: u16 = 33;
 const DISABLED: u16 = 58;
 const STEPS: u16 = 65;
-const SECURE: u16 = 63;
+pub(crate) const SECURE: u16 = 63;
 const PLACEHOLDER_LINES: u16 = 151;
-const PREFIX: u16 = 166;
+pub(crate) const PREFIX: u16 = 166;
 const SUFFIX: u16 = 175;
-const SECRET_FIELD: u16 = 241;
-const SECRET_TEXT: u16 = 244;
+pub(crate) const SECRET_FIELD: u16 = 241;
+pub(crate) const SECRET_TEXT: u16 = 244;
 
 pub(crate) fn mask(text: &str) -> Result<String> {
     dots(loom_strings::characters(text).count())
@@ -130,6 +130,10 @@ impl FieldLines {
 
     pub fn editing(self) -> bool {
         self.multiline && self.placeholder_limit.is_none()
+    }
+
+    pub fn opens_line(self, text: &str) -> bool {
+        self.editing() && text.ends_with(LINE_BREAKS)
     }
 
     pub fn paragraph_directions<'a>(
@@ -635,6 +639,9 @@ mod tests {
         lines.placeholder_limit = None;
         lines.multiline = true;
         assert_eq!(lines.width(0.), 1.);
+        assert!(lines.opens_line("a\n") && !lines.opens_line("a\nb"));
+        lines.multiline = false;
+        assert!(!lines.opens_line("a\n"));
     }
 
     #[test]

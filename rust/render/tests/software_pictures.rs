@@ -323,3 +323,34 @@ fn a_picture_inside_a_transformed_group_is_refused() {
         }
     }
 }
+
+#[test]
+fn a_picture_hosted_by_a_layer_is_drawn_with_the_opacity_of_the_layer() {
+    use loom_render::{
+        TableRange,
+        bindings::Prepared,
+        runtime::DisplayLayer,
+    };
+    let frame = Frame { width: 4., height: 2., ..Frame::default() };
+    let layer = |instance, opacity| DisplayLayer {
+        element: instance,
+        instance,
+        frame,
+        clip: frame,
+        opacity,
+        ops: 0,
+    };
+    let mut display = Display::default();
+    display.layers.extend([layer(0, 1.), layer(1, 0.5)]);
+    let hosted = [(1, picture())];
+    let resources = Prepared { hosted_pictures: &hosted, ..Default::default() };
+    let list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 2 })],
+        ..DisplayList::default()
+    };
+    let surface = Surface { width: 4., height: 2., scale: 1., effects: true };
+    let runtime = RuntimeFrame { display: &display, resources: &resources };
+    let image = paint_with_pictures(surface, list, runtime, None, &Tile).unwrap();
+    // The first pixel of the tile is opaque red; the layer halves it.
+    assert_eq!(image.bgra()[..4], [0, 0, 128, 128]);
+}

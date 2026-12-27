@@ -23,8 +23,6 @@ fn uses_runtime(args: &[String]) -> bool {
                     | "record"
                     | "budget"
                     | "bench"
-                    | "fuzz"
-                    | "fuzz-run"
                     | "survey"
             )
         )
@@ -66,19 +64,28 @@ mod tests {
     #[test]
     fn source_and_runtime_commands() {
         for command in [
-            "test", "drive", "bench", "shot", "fuzz", "fuzz-run", "previews", "run", "record",
+            "test", "drive", "bench", "shot", "previews", "run", "record",
             "validate",
         ] {
             assert!(uses_runtime(&[command.into()]));
         }
         assert!(uses_runtime(&["page.loom".into(), "--drive".into()]));
         let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
-        for ported in ["fuzz --targets json", "fuzz --targets vm,regex,date --seed 7", "fuzz-run json 7 0 10", "fuzz --targets audioPayload,shader,spelling,zstandard,soundFile,aseprite", "fuzz-run zstandard 7 0 10"] {
-            assert!(loom_tools::fuzz::handles(&words(ported)), "{ported}");
-        }
-        for left in ["fuzz", "fuzz --targets json,gltf", "fuzz --targets modelPayload", "fuzz-run modelPayload 7 0 10", "fuzz --targets nope", "fuzz-run", "fuzz-run gltf 7 0 10", "fuzz-run nope 7 0 10"] {
-            assert!(!loom_tools::fuzz::handles(&words(left)), "{left}");
-            assert!(uses_runtime(&words(left)), "{left}");
+        for ported in [
+            "fuzz",
+            "fuzz --targets json",
+            "fuzz --targets vm,regex,date --seed 7",
+            "fuzz --targets modelPayload,gltf",
+            "fuzz --targets nope",
+            "fuzz-run nope 7 0 10",
+            "fuzz-run json 7 0 10",
+            "fuzz-run gltf 7 0 10",
+            "fuzz-run modelPayload 7 0 10",
+            "fuzz-run zstandard 7 0 10",
+        ] {
+            let args = words(ported);
+            assert!(loom_tools::fuzz::handles(&args), "{ported}");
+            assert!(!uses_runtime(&args), "{ported}");
         }
         for command in [
             "check",

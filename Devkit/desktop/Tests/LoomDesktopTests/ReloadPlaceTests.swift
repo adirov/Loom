@@ -1,17 +1,14 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class ReloadPlaceTests: XCTestCase {
+final class ReloadPlaceTests: OpenStageTestCase {
     private let size = CGSize(width: 300, height: 300)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
 
     private static func source(title: String = "Name", field: Bool = true, rows: String = "range(200) key i") -> String {
@@ -27,20 +24,14 @@ final class ReloadPlaceTests: XCTestCase {
         """
     }
 
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-        DesktopStage.install()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        Screen.isWindowActive = { true }
+        hold(Screen.isWindowActive, { true }) { Screen.isWindowActive = $0 }
     }
 
     override func tearDown() {
-        (window, stage, view) = (nil, nil, nil)
-        Desktop.leaveStage()
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        Screen.isWindowActive = loom_host_active
+        view = nil
         super.tearDown()
     }
 
@@ -118,6 +109,26 @@ final class ReloadPlaceTests: XCTestCase {
         try reload(Self.source(title: "Full name"))
         XCTAssertEqual(try element("feed").scrollOffset.y, 1005)
         XCTAssertEqual(ended, [false])
+    }
+
+    func testPinsStayBesideTheirRowsWhenEitherViewGetsANewDocument() throws {
+        func pins(_ height: Int) throws -> Document {
+            try LoomCompiler.compile("ZStack(alignment: .topLeading) { Rect().frame(height: \(height)).fillWidth().rowPin(id: \"day\", from: 10, until: nil, line: 8).id(\"day\") }.fillWidth().fillHeight()")
+        }
+        try open(Self.source())
+        let overlay = LoomView(document: try pins(20), context: view.context, frame: view.frame, trust: .app)
+        window.root.addSubview(overlay)
+        overlay.pinRows(to: view)
+        func place() throws -> CGFloat? { (overlay.surface as? Screen)?.painter.rowPins?.shift(of: try XCTUnwrap(overlay.element(id: "day"))) }
+        draw()
+        XCTAssertEqual(try place(), 285)
+        overlay.reload(context: overlay.context, document: try pins(24))
+        draw()
+        XCTAssertEqual(try place(), 285)
+        try reload(Self.source(title: "Full name"))
+        view.scroll(try element("feed"), toOffset: 60, animated: false)
+        draw()
+        XCTAssertEqual(try place(), 225)
     }
 
     func testAHiddenViewKeepsItsPlaceThroughANewDocument() throws {

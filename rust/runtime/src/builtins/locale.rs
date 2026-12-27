@@ -151,26 +151,38 @@ pub(crate) fn date_parts(
     include_ordinal: bool,
 ) -> Result<Value> {
     let local = (seconds - EPOCH).floor() + EPOCH + f64::from(offset);
-    if !(-12_212_553_600.0..=LAST + 86_400.0).contains(&local) {
+    if !(-62_135_769_600.0..=LAST + 86_400.0).contains(&local) {
         return Err(Error::Unsupported("Foundation historical calendar"));
     }
     let day = (local / 86400.0).floor() as i64;
     let second = local as i64 - day * 86400;
+    let start = |year: i64| {
+        if year > 1582 {
+            days(year)
+        } else {
+            (year - 1) * 365 + (year - 1).div_euclid(4) - 719_164
+        }
+    };
     let mut year = 1970 + (day as f64 / 365.2425).floor() as i64;
-    if day < days(year) {
+    if day < start(year) {
         year -= 1;
-    } else if day >= days(year + 1) {
+    } else if day >= start(year + 1) {
         year += 1;
     }
-    let ordinal = day - days(year) + 1;
+    let ordinal = day - start(year) + 1;
+    let (shape, date) = if day < -141_427 {
+        (if year % 4 == 0 { 4 } else { 1 }, ordinal)
+    } else {
+        (year, day - days(year) + 1)
+    };
     let month = (1..=12)
         .rev()
-        .find(|&m| month_days(year, m) < ordinal)
+        .find(|&m| month_days(shape, m) < date)
         .unwrap_or(1);
     let fields = [
         ("year", Int(year)),
         ("month", Int(month as i64)),
-        ("day", Int(ordinal - month_days(year, month))),
+        ("day", Int(date - month_days(shape, month))),
         ("weekday", Int((day + 4).rem_euclid(7) + 1)),
         ("hour", Int(second / 3600)),
         ("minute", Int(second / 60 % 60)),

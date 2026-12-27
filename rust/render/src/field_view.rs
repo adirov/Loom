@@ -3,12 +3,12 @@ use loom_runtime::{
     controls::{
         field::TextEdit,
         field_display::ActiveField,
-        field_geometry::{FieldBox, FieldBytes, FieldLayout, Line, ShapedField},
+        field_geometry::{FieldBytes, FieldLayout, Line, ShapedField},
         field_style::FieldMode,
         field_viewport::FieldViewport,
     },
     identity::InstanceId,
-    layout::{style::Align, tree::Kind},
+    layout::{box_model::Size, style::Align, tree::Kind},
 };
 
 #[derive(Default)]
@@ -28,11 +28,12 @@ impl FieldView {
         &mut self,
         active: &ActiveField,
         area: Frame,
-        [width, height]: [f64; 2],
+        size: Size,
         shape: &impl ShapedField,
-        end: usize,
+        lines: &[Line],
+        [ascent, descent]: [f64; 2],
         has_suffix: bool,
-    ) -> f64 {
+    ) -> [f64; 2] {
         let known = self.shown.as_ref().filter(|(id, _)| *id == active.identity);
         let is_edited = known.is_none_or(|(_, edit)| *edit != active.edit);
         if known.is_none() {
@@ -41,39 +42,31 @@ impl FieldView {
         if is_edited {
             self.shown = Some((active.identity, active.edit.clone()));
         }
+        let multiline = active.edit.multiline;
         let hint = active.prefix.is_empty() && active.edit.text().is_empty();
-        let placement = FieldBox {
-            area,
-            multiline: false,
-            mirrored: false,
+        let mode = FieldMode {
+            kind: Kind::TextField,
+            multiline,
             hint,
-            margin: 0.,
-            scroll: 0.,
-            shift: self.viewport.shift,
-            rounding: 0.,
-        }
-        .place(width, height, shape.glyph_x(0, end));
+            mirrored: false,
+            wraps: multiline,
+            align: Align::Start,
+        };
+        let end = lines.first().map_or(0., |line| shape.glyph_x(0, line.end));
+        let placement = mode.place(area, size, end, self.viewport.scroll, self.viewport.shift, 0.);
         let layout = FieldLayout {
             edit: &active.edit,
             bytes: FieldBytes::Plain { prefix: active.prefix.len() },
             shape,
-            lines: &[Line { end, ..Line::default() }],
+            lines,
             placement,
-            ascent: 0.,
-            descent: 0.,
+            ascent,
+            descent,
             hint_at_end: false,
-            wraps: false,
+            wraps: multiline,
             spot: None,
         };
-        let mode = FieldMode {
-            kind: Kind::TextField,
-            multiline: false,
-            hint,
-            mirrored: false,
-            wraps: false,
-            align: Align::Start,
-        };
-        self.viewport.reveal(&layout, mode, height, has_suffix, is_edited);
-        self.viewport.shift
+        self.viewport.reveal(&layout, mode, size.height, has_suffix, is_edited);
+        [self.viewport.shift, self.viewport.scroll.min(placement.overflow)]
     }
 }

@@ -10,12 +10,10 @@ use loom_motion::{Point, Size};
 #[derive(Default)]
 pub(super) struct Spinner {
     clock: PausedLoop,
-    pub drawn: bool,
 }
 
 impl Spinner {
     pub(super) fn sample(&mut self, now: f64, paused: bool) -> f64 {
-        self.drawn = true;
         self.clock.follow(paused, now);
         self.clock.time(now)
     }

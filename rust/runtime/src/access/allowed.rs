@@ -67,7 +67,7 @@ fn takes_press(session: &Session<'_>, instance: u32, kind: Kind, disabled: bool)
 pub fn allowed(session: &Session<'_>, node: &AccessNode) -> Result<Allowed> {
     let found = control(session, node)?;
     let kind = Kind::from_code(session.instances()[node.instance as usize].kind);
-    let is_split = kind == Some(Kind::Segments) || matches!(node.role, super::Role::CodeField | super::Role::TimePicker);
+    let is_split = kind == Some(Kind::Segments) || matches!(node.role, super::Role::CodeField | super::Role::TimePicker | super::Role::Tokens);
     Ok(if is_split { found.only(&[Allowed::REVEAL]) } else { found })
 }
 

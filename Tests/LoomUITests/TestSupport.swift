@@ -45,10 +45,15 @@ class LoomUITestCase: XCTestCase {
 }
 
 func makeWindow(_ view: NSView? = nil, frame: NSRect? = nil, style: NSWindow.StyleMask = .borderless, deferred: Bool = false) -> NSWindow {
-    let window = NSWindow(contentRect: frame ?? view?.frame ?? .zero, styleMask: style, backing: .buffered, defer: deferred)
-    window.isReleasedWhenClosed = false
-    if let view { window.contentView = view }
-    return window
+    NSWindow(view, frame: frame, style: style, deferred: deferred)
+}
+
+extension NSWindow {
+    convenience init(_ view: NSView? = nil, frame: NSRect? = nil, style: NSWindow.StyleMask = .borderless, deferred: Bool = false) {
+        self.init(contentRect: frame ?? view?.frame ?? .zero, styleMask: style, backing: .buffered, defer: deferred)
+        isReleasedWhenClosed = false
+        if let view { contentView = view }
+    }
 }
 
 extension LoomUITestCase {

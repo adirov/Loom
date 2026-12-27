@@ -1,5 +1,5 @@
 use loom_runtime::{
-    access::{Role, allowed, code_cells, offered_actions, segments, text_links, time_fields},
+    access::{Role, allowed, code_cells, offered_actions, segments, text_links, time_fields, tokens},
     page::AccessAction,
     display::Op,
     host::Effect,
@@ -356,7 +356,9 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 | AccessAction::Link(_)
                 | AccessAction::Segment(_)
                 | AccessAction::StepField(..)
-                | AccessAction::SetField(..) => return None,
+                | AccessAction::SetField(..)
+                | AccessAction::Token(_)
+                | AccessAction::Reveal(_) => return None,
             };
             w.byte(kind)?;
             w.u32(index)?;
@@ -405,6 +407,15 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 w.string(&field.label)?;
                 w.floats(&[field.value as f64, field.limit as f64])?;
                 w.byte(field.is_focused as u8)?;
+            }
+        }
+        if node.role == Role::Tokens {
+            let tokens = tokens(s.session, s.layout, node).ok()?;
+            w.u32(tokens.allowed.0)?;
+            w.count(tokens.items.len())?;
+            for token in tokens.items {
+                w.string(&token.title)?;
+                w.byte(token.is_selected as u8)?;
             }
         }
     }

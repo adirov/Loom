@@ -1,0 +1,118 @@
+crc32 d9cf9466
+TE9PTQkAFgAFc2hvd24GbG9ja2VkBHpvb20FYW5nbGUEcGFuWARwYW5ZCm91dGVyU2NhbGUKaW5uZXJTY2FsZQhvdXRlckxUUgVjYWxscw1pbm5lci5tYWduaWZ5DGlubmVyLnJvdGF0ZQxpbm5lci5zY3JvbGwLbGVmdFRvUmlnaHQLcmlnaHRUb0xlZnQNb3V0ZXIubWFnbmlmeQxvdXRlci5yb3RhdGUJZG91YmxlVGFwCGhvc3Rab29tB2NvbnRlbnQKdG9wTGVhZGluZwAACgECAgEDBAAAAAAAAPA/BAQAAAAAAAAAAAUEAAAAAAAAAAAGBAAAAAAAAAAABwQAAAAAAADwPwgEAAAAAAAA8D8JAQoGAAAXAwAD6AIBAgYCAwAD8AEBAgYCBwADkAMAA7QBAQIGAgYBAQQGAAcAA6wCAAN4AQIGAgYBAQUGAAEBBwEBAQcABQsCAAIBAgICAwIECwYJAAQAAAAAAAAAQAAEAAAAAAAA8D8BAgAEAAAAAAAA8D8CAAYABgIJBQIJBAIHAAUMAgACAQICAgMCBAsGAwEDAgAGAA0ABQ0CAAIBAgICAwIEAgUCBgIHAggCCQIKCwwDAQQCAAYAAwEFAgEGAAEBAAEBBgUBCAgEAAUOBwUABQ8HAAUQAgACAQICAgMCBAsGBwAFEQIAAgECAgIDAgQLBgQABRICAAIBCwMBAgAHAgEAA5ADAAO0AQECBgIGAQYBBwICAAOsAgADeAECBgIGAQYBBQAFEwIAAgECAgsEBwIBCQYAAgcCAQkIAAMJAwEJCgAECwAFDAIBCRAAAgcCAQkRAAMJAQEJEgQAAhMABBQABRUBCRYGEQAFMAAFFAoBAAsBAWkBAmcBAwARAAkKAAPoAgsAA/ABkgEEkwADAjoBBQEEBQ/oAwDpAwHrAwIAEwAAAQEPAAEmAQ0BAgIACwoAA4AFCwADuAOSAQ6TAAMCaQADUGcAA1A6AQUBBQ/oAwPpAwTIAwUBAwIAAQIABRUCAAQFARMDBgAHAAA=
+route shown locked zoom angle panX panY outerScale innerScale outerLTR content(x,y,width,height) calls
+slow pinch in and out
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1 0 0 0 1 1 false 110,90,180,120 [inner.magnify, 0, false, 40, 40, false]
+taken true false 1.25 0 0 0 1 1 false 87.5,75,225,150 [inner.magnify, 0.25, false, 45, 50, false]
+taken true false 1.875 0 0 0 1 1 false 31.25,37.5,337.5,225 [inner.magnify, 0.5, false, 50, 50, false]
+taken true false 1.40625 0 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, -0.25, false, 60, 40, false]
+taken true false 1.40625 0 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, 0, true, 40, 40, false]
+fast pinch and both limits
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.25 0 0 0 1 1 false 87.5,75,225,150 [inner.magnify, 0.25, false, 40, 40, false]
+taken true false 2 0 0 0 1 1 false 20,30,360,240 [inner.magnify, 1000000, false, 40, 40, false]
+taken true false 2 0 0 0 1 1 false 20,30,360,240 [inner.magnify, 0.5, false, 150, 0, false]
+taken true false 1 0 0 0 1 1 false 110,90,180,120 [inner.magnify, -2, false, 40, 40, false]
+taken true false 1 0 0 0 1 1 false 110,90,180,120 [inner.magnify, 0, true, 40, 40, false]
+cancelled pinch
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.5 0 0 0 1 1 false 65,60,270,180 [inner.magnify, 0.5, false, 40, 40, false]
+taken true false 1.3125 0 0 0 1 1 false 81.875,71.25,236.25,157.5 [inner.magnify, -0.125, true, -80, -70, true]
+passed true false 1.3125 0 0 0 1 1 false 81.875,71.25,236.25,157.5
+passed true false 1.3125 0 0 0 1 1 false 81.875,71.25,236.25,157.5
+taken true false 1.640625 0 0 0 1 1 false 52.34375,51.5625,295.3125,196.875 [inner.magnify, 0.25, false, 40, 40, false]
+taken true false 1.640625 0 0 0 1 1 false 52.34375,51.5625,295.3125,196.875 [inner.magnify, 0, true, 40, 40, false]
+start outside and enter
+- true false 1 0 0 0 1 1 false 110,90,180,120
+passed true false 1 0 0 0 1 1 false 110,90,180,120
+passed true false 1 0 0 0 1 1 false 110,90,180,120
+passed true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.5 0 0 0 1 1 false 65,60,270,180 [inner.magnify, 0.5, false, 40, 40, false]
+taken true false 1.5 0 0 0 1 1 false 65,60,270,180 [inner.magnify, 0, true, 40, 40, false]
+nested targets keep their pinch
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.25 0 0 0 1 1 false 87.5,75,225,150 [inner.magnify, 0.25, false, 40, 40, false]
+taken true false 1.40625 0 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, 0.125, false, -50, -25, false]
+taken true false 1.40625 0 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, 0, true, -100, -85, false]
+taken true false 1.58203125 0 0 0 1 1 false 57.6171875,55.078125,284.765625,189.84375 [outer.magnify, 0.125, false, 20, 25, false]
+taken true false 1.1865234375 0 0 0 1 1 false 93.212890625,78.80859375,213.57421875,142.3828125 [outer.magnify, -0.25, false, 110, 90, false]
+taken true false 1.1865234375 0 0 0 1 1 false 93.212890625,78.80859375,213.57421875,142.3828125 [outer.magnify, 0, true, 110, 90, false]
+rotation
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1 2.5 0 0 1 1 false 110,90,180,120 [inner.rotate, 2.5, false, 140, 80, false]
+taken true false 1 -57.75 0 0 1 1 false 110,90,180,120 [inner.rotate, -60.25, false, -60, -45, false]
+taken true false 1 -56.5 0 0 1 1 false 110,90,180,120 [inner.rotate, 1.25, true, 140, 80, false]
+passed true false 1 -56.5 0 0 1 1 false 110,90,180,120
+pinch and rotation on different targets
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.25 0 0 0 1 1 false 87.5,75,225,150 [inner.magnify, 0.25, false, 40, 40, false]
+taken true false 1.25 30 0 0 1 1 false 87.5,75,225,150 [outer.rotate, 30, false, 30, 40, false]
+taken true false 1.40625 30 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, 0.125, false, -15, -5, false]
+taken true false 1.40625 15 0 0 1 1 false 73.4375,65.625,253.125,168.75 [outer.rotate, -15, false, 210, 130, false]
+taken true false 1.40625 15 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, 0, true, 40, 40, false]
+taken true false 1.40625 12 0 0 1 1 false 73.4375,65.625,253.125,168.75 [outer.rotate, -3, true, 90, 60, true]
+wheel immediately after pinch
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.5 0 0 0 1 1 false 65,60,270,180 [inner.magnify, 0.5, false, 40, 40, false]
+taken true false 1.5 0 0 0 1 1 false 65,60,270,180 [inner.magnify, 0, true, 40, 40, false]
+taken true false 1.5 0 12 -24 1 1 false 77,36,270,180 [inner.scroll, 12, -24, , false, 90, 60, 14.076, true, [], true, ]
+taken true false 1.5 0 12 -14 1 1 false 77,46,270,180 [inner.scroll, 0, 10, , false, 90, 60, 14.09, true, [], true, ]
+remove the inner view during both gestures
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.25 0 0 0 1 1 false 87.5,75,225,150 [inner.magnify, 0.25, false, 40, 40, false]
+taken true false 1.25 10 0 0 1 1 false 87.5,75,225,150 [inner.rotate, 10, false, 140, 80, false]
+- false false 1.25 10 0 0 1 1 false 87.5,75,225,150
+passed false false 1.25 10 0 0 1 1 false 87.5,75,225,150
+passed false false 1.25 10 0 0 1 1 false 87.5,75,225,150
+passed false false 1.25 10 0 0 1 1 false 87.5,75,225,150
+passed false false 1.25 10 0 0 1 1 false 87.5,75,225,150
+taken false false 1.5625 10 0 0 1 1 false 59.375,56.25,281.25,187.5 [outer.magnify, 0.25, false, 110, 90, false]
+taken false false 1.5625 10 0 0 1 1 false 59.375,56.25,281.25,187.5 [outer.magnify, 0, true, 110, 90, false]
+disabled views
+- true true 1 0 0 0 1 1 false 110,90,180,120
+passed true true 1 0 0 0 1 1 false 110,90,180,120
+passed true true 1 0 0 0 1 1 false 110,90,180,120
+passed true true 1 0 0 0 1 1 false 110,90,180,120
+passed true true 1 0 0 0 1 1 false 110,90,180,120
+passed true true 1 0 0 0 1 1 false 110,90,180,120
+right to left
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.125 0 0 0 1 1 false 98.75,82.5,202.5,135 [inner.magnify, 0.125, false, 140, 40, false]
+taken true false 1.125 -6 0 0 1 1 false 98.75,82.5,202.5,135 [inner.rotate, -6, false, 40, 80, false]
+taken true false 1.125 -6 0 0 1 1 false 98.75,82.5,202.5,135 [inner.magnify, 0, true, -20, -15, false]
+taken true false 1.125 -6 0 0 1 1 false 98.75,82.5,202.5,135 [inner.rotate, 0, true, 40, 80, false]
+taken true false 1.125 -6 20 -18 1 1 false 78.75,64.5,202.5,135 [inner.scroll, 20, -18, , false, 90, 60, 20.15, true, [], true, ]
+taken true false 1.125 -6 33 -11 1 1 false 65.75,71.5,202.5,135 [inner.scroll, 13, 7, , false, 140, 40, 20.2, true, [], true, ]
+right to left inside a reflected LTR parent
+- true false 1 0 0 0 -1 1 true 110,90,180,120
+taken true false 1.125 0 0 0 -1 1 true 98.75,82.5,202.5,135 [inner.magnify, 0.125, false, 140, 40, false]
+taken true false 1.125 -6 0 0 -1 1 true 98.75,82.5,202.5,135 [inner.rotate, -6, false, 40, 80, false]
+taken true false 1.125 -6 0 0 -1 1 true 98.75,82.5,202.5,135 [inner.magnify, 0, true, -20, -15, false]
+taken true false 1.125 -6 0 0 -1 1 true 98.75,82.5,202.5,135 [inner.rotate, 0, true, 40, 80, false]
+taken true false 1.125 -6 13 7 -1 1 true 85.75,89.5,202.5,135 [inner.scroll, 13, 7, , false, 140, 40, 21.15, true, [], true, ]
+right to left with two reflections
+- true false 1 0 0 0 -1 -1 false 110,90,180,120
+taken true false 1.125 0 0 0 -1 -1 false 98.75,82.5,202.5,135 [inner.magnify, 0.125, false, 140, 40, false]
+taken true false 1.125 -6 0 0 -1 -1 false 98.75,82.5,202.5,135 [inner.rotate, -6, false, 40, 80, false]
+taken true false 1.125 -6 0 0 -1 -1 false 98.75,82.5,202.5,135 [inner.magnify, 0, true, -20, -15, false]
+taken true false 1.125 -6 0 0 -1 -1 false 98.75,82.5,202.5,135 [inner.rotate, 0, true, 40, 80, false]
+taken true false 1.125 -6 13 7 -1 -1 false 85.75,89.5,202.5,135 [inner.scroll, 13, 7, , false, 140, 40, 21.65, true, [], true, ]
+left to right
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.125 0 0 0 1 1 false 98.75,82.5,202.5,135 [inner.magnify, 0.125, false, 40, 40, false]
+taken true false 1.125 -6 0 0 1 1 false 98.75,82.5,202.5,135 [inner.rotate, -6, false, 140, 80, false]
+taken true false 1.125 -6 0 0 1 1 false 98.75,82.5,202.5,135 [inner.magnify, 0, true, 200, -15, false]
+taken true false 1.125 -6 0 0 1 1 false 98.75,82.5,202.5,135 [inner.rotate, 0, true, 140, 80, false]
+taken true false 1.125 -6 -13 7 1 1 false 85.75,89.5,202.5,135 [inner.scroll, -13, 7, , false, 40, 40, 21.85, true, [], true, ]
+two finger double tap in and out
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 3 0 40 -20 1 1 false -30,-50,540,360 [hostZoom, 3, -30, -50]
+taken true false 1 0 0 0 1 1 false 110,90,180,120 [hostZoom, 1, 110, 90]
+taken true false 3 0 -70 -30 1 1 false -140,-60,540,360 [hostZoom, 3, -140, -60]
+taken true false 1 0 0 0 1 1 false 110,90,180,120 [hostZoom, 1, 110, 90]
+pinch without a phase
+- true false 1 0 0 0 1 1 false 110,90,180,120
+taken true false 1.25 0 0 0 1 1 false 87.5,75,225,150 [inner.magnify, 0.25, false, 40, 40, false]
+taken true false 1.40625 0 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, 0.125, false, -50, -30, false]
+taken true false 1.40625 0 0 0 1 1 false 73.4375,65.625,253.125,168.75 [inner.magnify, 0, true, 40, 40, false]

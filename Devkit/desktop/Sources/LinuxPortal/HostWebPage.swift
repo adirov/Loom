@@ -6,12 +6,11 @@ import PlatformServices
 
 public struct HostWebOption {
     public let title: String
-    public let isEnabled: Bool
-    public let isHeader: Bool
-    public let isChecked: Bool
+    public let command: String?
+    public let isEnabled, isHeader, isChecked: Bool
 
     init(_ values: [String: Any]) {
-        title = values["title"] as? String ?? ""
+        (title, command) = (values["title"] as? String ?? "", values["command"] as? String)
         isEnabled = values["enabled"] as? Bool ?? true
         isHeader = values["header"] as? Bool ?? false
         isChecked = values["checked"] as? Bool ?? false
@@ -43,6 +42,7 @@ public struct HostWebField: Equatable {
 public protocol HostWebPane: PlatformHost {
     var page: HostWebPage? { get set }
     var pasteTitle: String { get }
+    var isDark: Bool { get }
     func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void)
     func withdrawOptions()
     func pageOffersKey(_ name: String, modifiers: UInt32) -> Bool
@@ -55,9 +55,7 @@ private final class HostWebHistoryItem: PlatformWebHistoryItem {
 
 public final class HostWebPage: LinuxWebPage {
     private struct Place: Equatable {
-        let width: Int
-        let height: Int
-        let scale: Double
+        let width, height: Int, scale: Double, isDark: Bool
     }
 
     private static let step = 40.0
@@ -89,12 +87,12 @@ public final class HostWebPage: LinuxWebPage {
     func send(_ action: String, _ values: [String: Any] = [:]) -> Bool { HostWebEngine.shared.send(action, page: id, values) }
 
     public func show(in _: UInt32, area: CGRect, clip _: CGRect) {
-        guard let width = pane?.bounds.width, width > 0 else { return }
-        let next = Place(width: Int(area.width.rounded()), height: Int(area.height.rounded()), scale: Double(area.width / width))
+        guard let pane, case let width = pane.bounds.width, width > 0 else { return }
+        let next = Place(width: Int(area.width.rounded()), height: Int(area.height.rounded()), scale: Double(area.width / width), isDark: pane.isDark)
         guard next != place, next.width > 0, next.height > 0 else { return }
         place = next
         scale = next.scale
-        send("size", ["width": next.width, "height": next.height, "scale": next.scale])
+        send("size", ["width": next.width, "height": next.height, "scale": next.scale, "dark": next.isDark])
     }
 
     public func hide() {
@@ -124,7 +122,7 @@ public final class HostWebPage: LinuxWebPage {
         case "paste":
             let answer: (Any) -> Void = reply(values) { $0 }
             show([HostWebOption(["title": pane?.pasteTitle ?? ""])], over: nil) { answer($0 == nil ? false : Platform.current.pasteboard.string(forType: .string) ?? "") }
-        case "copied": loom_host_copy(values["text"] as? String ?? "")
+        case "copied": if let text = values["text"] as? String, LinuxPlatform.copyThroughPasteboard()?(text) != true { loom_host_copy(text) }
         case "answer": answer(values)
         case "fullscreen": fillsScreen = values["value"] as? Bool ?? false
         case "message" where keys.hears(values["body"] as? String ?? ""): break
@@ -139,8 +137,8 @@ public final class HostWebPage: LinuxWebPage {
         let options = (values["entries"] as? [[String: Any]] ?? []).map(HostWebOption.init)
         guard !options.isEmpty else { pane?.withdrawOptions(); return }
         func side(_ name: String) -> Double { ((values[name] as? NSNumber)?.doubleValue ?? 0) / scale }
-        show(options, over: CGRect(x: side("x"), y: side("y"), width: side("width"), height: side("height"))) { [weak self] index in
-            self?.send("choose", index.map { ["index": $0] } ?? [:])
+        show(options, over: values["width"].map { _ in CGRect(x: side("x"), y: side("y"), width: side("width"), height: side("height")) }) { [weak self] index in
+            self?.send("choose", index.map { ["index": $0, "text": options[$0].command == "paste" ? Platform.current.pasteboard.string(forType: .string) ?? "" : ""] } ?? [:])
         }
     }
 

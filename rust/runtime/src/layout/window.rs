@@ -858,6 +858,21 @@ impl PageLayout {
         Ok(())
     }
 
+    fn has_rows_to_scroll(&self, session: &Session<'_>, viewport: Size) -> bool {
+        let Some((scroll, [above, below])) = self.scrolled_sides() else { return false };
+        !self.awaits_rows() && self.scratch.asked.iter().all(|asked| {
+            let Some(&rows) = self.lists.iter().find(|&&rows| self.identity(rows) == asked.id) else { return false };
+            let Some(seen) = self.window(rows, viewport).filter(|seen| seen.scroll == Some(scroll) && !seen.across) else { return false };
+            let Some((_, built)) = session.lazy_rows(asked.id) else { return false };
+            let offsets = &self.layout.tree.rows(rows).offsets;
+            let first = offsets.partition_point(|&at| at <= seen.top - above).saturating_sub(1);
+            let end = offsets.partition_point(|&at| at < seen.top + seen.length + below).min(self.layout.tree.rows(rows).count());
+            self.host_rows(rows).is_none()
+                && self.header(rows, &seen).is_none_or(|row| built.contains(&row) || session.retained_rows(asked.id).is_some_and(|kept| kept.contains(&row)))
+                && built.start as usize <= first && end <= built.end as usize
+        })
+    }
+
     pub(super) fn show_rows<H: TextHost>(
         &mut self,
         session: &mut Session<'_>,
@@ -917,12 +932,15 @@ impl PageLayout {
             }
             let mut releases = !calm;
             let mut has_asked = calm;
-            for _ in 0..SETTLING_ROUNDS {
+            for round in 0..SETTLING_ROUNDS {
                 if !has_asked {
                     self.ask_into(session, viewport, releases);
                     releases = false;
                 }
                 has_asked = false;
+                if round > 0 && self.has_rows_to_scroll(session, viewport) {
+                    self.scratch.asked.clear();
+                }
                 if self.scratch.asked.is_empty() {
                     self.finish_openings(session, viewport);
                     return Ok(());

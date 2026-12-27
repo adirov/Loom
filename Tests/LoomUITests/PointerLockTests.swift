@@ -69,9 +69,7 @@ final class PointerLockTests: LoomUITestCase {
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .untrusted)
         view.routesKeys = true
         view.inputCaptureHint = "Press Esc to exit"
-        let window = PointerLockWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = PointerLockWindow(view)
         windows.append(window)
         view.updateNow()
         return (view, window)

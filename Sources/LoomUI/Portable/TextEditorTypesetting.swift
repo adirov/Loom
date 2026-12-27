@@ -48,12 +48,12 @@ struct TextEditorTypesetting {
         }
         while location < end {
             let edges = settings.edges(settings.rect(height: 0, character: range.location + start + location), style, isFirst: start + location == 0)
-            let visible = NSRange(location: location, length: source.count(from: location, width: edges.right - edges.left, offset: start + location == 0 ? style.firstIndent : style.indent))
+            let visible = NSRange(location: location, length: settings.isOneLine ? reach : source.count(from: location, width: edges.right - edges.left, offset: start + location == 0 ? style.firstIndent : style.indent))
             guard isWhole || NSMaxRange(visible) < reach else { return nil }
             let stop = source.text.rangeOfCharacter(from: TextEditorTypesetParagraph.lineBreaks, options: .literal, range: visible.moved(source.offset))
             if stop.length > 0 {
                 let length = stop.location - source.offset - location
-                add(NSRange(location: location, length: length), length + 1, isLast: start + location + length + 1 == range.length)
+                add(NSRange(location: location, length: length), settings.isOneLine ? range.length : length + 1, isLast: start + location + length + 1 == range.length)
             } else {
                 let isLast = isWhole && NSMaxRange(visible) == reach
                 add(visible, isLast ? range.length - start - location : visible.length, isLast: isLast)
@@ -65,7 +65,8 @@ struct TextEditorTypesetting {
 
     private func line(_ source: Source, start: Int, visible: NSRange, length: Int, isLast: Bool, y: CGFloat) -> TextEditorTypesetLine {
         let isTerminated = length > visible.length, opens = start + visible.location == 0, character = range.location + start + visible.location
-        let shaped = source.line(visible, offset: opens ? style.firstIndent : style.indent)
+        let room = settings.edges(settings.rect(height: 0, character: character), style, isFirst: opens)
+        let shaped = source.line(visible, offset: opens ? style.firstIndent : style.indent, cut: settings.isOneLine ? room.right - room.left : nil)
         let height = shaped.map { source.height(of: $0, visible, heights) } ?? heights.height(LoomFont.attribute(storage.attribute(.font, at: character, effectiveRange: nil)))
         let size = height.line(style, spaced: !isLast || isTerminated)
         let before = opens ? settings.before(style, isFirst: isFirst, character: character) : 0
@@ -85,6 +86,7 @@ struct TextEditorTypesetting {
 private struct Source {
     let text: NSString
     let offset: Int
+    private let content: NSMutableAttributedString
     let items: [(location: Int, box: InlineAttachmentBox)]
     private let breaker: LoomTypesetter.Breaker?
     private let hasTabs: Bool
@@ -94,6 +96,7 @@ private struct Source {
         let content = NSMutableAttributedString(string: context + storage.mutableString.substring(with: range))
         var found: [(location: Int, box: InlineAttachmentBox)] = []
         self.offset = offset
+        self.content = content
         text = content.string as NSString
         hasTabs = text.range(of: "\t", options: .literal).length > 0
         guard range.length > 0 else {
@@ -124,8 +127,14 @@ private struct Source {
         breaker = LoomTypesetter.breaker(content, offset: Double(style.indent))
     }
 
-    func line(_ range: NSRange, offset indent: CGFloat) -> LoomShapedLine? {
-        range.length > 0 ? breaker?.line(at: range.location + offset, count: range.length, offset: Double(indent)) : nil
+    func line(_ range: NSRange, offset indent: CGFloat, cut width: CGFloat? = nil) -> LoomShapedLine? {
+        guard range.length > 0, let line = breaker?.line(at: range.location + offset, count: range.length, offset: Double(indent)) else { return nil }
+        guard let width else { return line }
+        return LoomTypesetter.truncate(line, maxWidth: width, truncation: .end) {
+            let token = NSMutableAttributedString(string: "…", attributes: content.attributes(at: range.location + offset, effectiveRange: nil))
+            token.removeAttribute(LoomTypesetter.spacerKey, range: NSRange(location: 0, length: 1))
+            return LoomTypesetter.breaker(token).line(at: 0, count: 1)
+        }.line
     }
 
     func count(from location: Int, width: CGFloat, offset indent: CGFloat) -> Int {

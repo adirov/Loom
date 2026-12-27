@@ -141,6 +141,43 @@ impl<S> FieldLayout<'_, S> {
     }
 }
 
+impl<S: ShapedField> FieldLayout<'_, S> {
+    pub fn visible(&self) -> Range<usize> {
+        let Some(first) = self.lines.first().filter(|_| !self.edit.text().is_empty()) else {
+            return 0..0;
+        };
+        let last = self.lines.len() - 1;
+        let advance = self.lines.get(1).map_or(1., |line| swift_max(1., line.baseline - first.baseline));
+        let top = self.placement.top + first.baseline - self.ascent;
+        let line = |y: f64, more: f64| swift_max(0., swift_min(last as f64, (y - top) / advance + more)) as usize;
+        let area = self.placement.area;
+        let [from, to] = [line(area.y, -2.), line(area.y + area.height, 2.)];
+        let unit = |byte: usize| match self.bytes {
+            FieldBytes::Plain { prefix } => self.edit.utf16_for_byte(byte.saturating_sub(prefix)),
+            FieldBytes::Secure { grapheme_ends } => grapheme_ends.get(byte / 3).copied().unwrap_or(self.edit.length()),
+        };
+        let start = if from == 0 { 0 } else { unit(self.lines[from].start) };
+        start..if to == last { self.edit.length() } else { unit(self.lines[to].end) }
+    }
+
+    pub fn dots(&self, marks: &[Range<usize>], mut emit: impl FnMut(Frame)) {
+        let (seen, area) = (self.visible(), self.placement.area);
+        for mark in marks.iter().filter(|mark| mark.start < seen.end && seen.start < mark.end) {
+            self.rects(mark.clone(), |line| {
+                if line.y + line.height <= area.y || area.y + area.height <= line.y {
+                    return;
+                }
+                let y = swift_min(line.y + self.ascent + 2., line.y + line.height - 2.5);
+                let mut x = line.x;
+                while x + 2.5 <= line.x + line.width {
+                    emit(Frame { x, y, width: 2.5, height: 2.5 });
+                    x += 4.;
+                }
+            });
+        }
+    }
+}
+
 impl<S: ShapedField> FieldGeometry for FieldLayout<'_, S> {
     fn caret(&self, unit: usize, place: Option<FieldSpot>) -> Frame {
         let byte = self.byte(unit);

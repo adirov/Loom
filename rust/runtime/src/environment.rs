@@ -3,6 +3,7 @@ use crate::builtins::{
     batch::{Host, Reply, Request},
     canonical::Forms,
     graphemes::Cluster,
+    text_rows,
 };
 use crate::model::Value;
 use crate::session::Input;
@@ -333,23 +334,23 @@ impl<'a> Environment<'a> {
         name: &str,
         args: &[Value],
     ) -> Result<Option<Value>> {
-        let Some(entries) = self.libraries.get(name) else {
-            return Ok(None);
-        };
-        for entry in entries {
+        for entry in self.libraries.get(name).into_iter().flatten() {
             if crate::host::arguments_match(c, a, entry.arguments, args)? {
                 let facts = entry
                     .facts
                     .iter()
                     .map(|v| v.value(c, a))
                     .collect::<Result<Vec<_>>>()?;
-                if matches!(name, "text.measure" | "text.size" | "text.drawingSize") {
+                if measures(name) {
                     return measurement(c, a, name, &facts).map(Some);
                 }
                 return crate::builtins::standard::resolve(c, a, name, args, &facts).map(Some);
             }
         }
-        Ok(None)
+        match self.pure {
+            Some(host) if measures(name) => measured(c, a, host, name, args),
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn handles(&self, op: u8) -> bool {
@@ -436,6 +437,41 @@ fn exact(side: f64) -> Value {
     } else {
         Value::Double(side)
     }
+}
+
+fn measures(name: &str) -> bool {
+    matches!(name, "text.measure" | "text.size" | "text.drawingSize")
+}
+
+fn measured(
+    c: &Constants<'_>,
+    a: &mut Arena,
+    host: &dyn crate::host::PureHost,
+    name: &str,
+    args: &[Value],
+) -> Result<Option<Value>> {
+    let v = Values {
+        constants: c,
+        arena: a,
+    };
+    let text = text_rows::source(v, args)?;
+    let bounded = name != "text.drawingSize";
+    let width = text_rows::width(v, args.get(2).filter(|_| bounded));
+    let limit = text_rows::limit(v, args.get(3).filter(|_| bounded));
+    let Some((size, lines)) = host.text_size(&text, width, limit) else {
+        return Ok(None);
+    };
+    let (size, lines) = if text.is_empty() {
+        ([0.; 2], 0)
+    } else {
+        (size, lines)
+    };
+    let facts = [
+        Value::Double(size[0]),
+        Value::Double(size[1]),
+        Value::Int(lines),
+    ];
+    measurement(c, a, name, &facts[..if bounded { 3 } else { 2 }]).map(Some)
 }
 
 fn measurement(c: &Constants<'_>, a: &mut Arena, name: &str, facts: &[Value]) -> Result<Value> {

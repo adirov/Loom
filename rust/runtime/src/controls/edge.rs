@@ -8,7 +8,8 @@ use super::{
 };
 use loom_motion::Edges;
 
-const LONGEST_HOLD: f64 = if cfg!(target_os = "linux") {
+// The recorded answers of the unit tests come from Swift on Linux.
+const LONGEST_HOLD: f64 = if cfg!(any(target_os = "linux", test)) {
     2.
 } else {
     Router::TIMEOUT

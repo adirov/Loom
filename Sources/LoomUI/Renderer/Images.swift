@@ -121,9 +121,9 @@ public final class Images {
     private var session = loom_image_session()
 
     public init(icons: URL?, media: URL?) throws {
-        #if DEBUG && (os(Linux) || os(Windows))
+        #if os(Linux) || os(Windows)
         loom_host_page_image_source { name, mode, width, height, scale, current in
-            guard let screen = RenderWindows.current.screen else { return LoomPageImage() }
+            guard let screen = Screen.placingRustPage ?? RenderWindows.current.screen else { return LoomPageImage() }
             return screen.images.pageImage(String(cString: name), mode: String(cString: mode),
                                            size: CGSize(width: width, height: height), scale: scale,
                                            current: Ink(rgba: current), painter: screen.painter)

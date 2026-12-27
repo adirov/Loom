@@ -8,7 +8,7 @@ mod percent;
 
 pub use capitals::capitalized;
 pub use characters::{character_length, characters, splits_between};
-pub use emoji::{emoji_properties, is_emoji};
+pub use emoji::{emoji_properties, has_emoji_style, is_emoji};
 pub use keys::key_order;
 pub use percent::percent_encoded;
 

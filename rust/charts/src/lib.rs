@@ -30,7 +30,7 @@ pub use scale::{
 };
 pub use ticks::{
     DateStyle, Label, RangeTitle, TickLabel, XTicks, YTick, YTicks, detail_date, range_title, resolved_x_format,
-    vertical_ticks, x_label, x_tick_indices,
+    vertical_ticks, x_label, x_tick_indices, x_ticks,
 };
 pub use tooltip::{Ink, Mark, Tone, Tooltip, TooltipDrawing, TooltipLayout, TooltipRow};
 pub use types::{

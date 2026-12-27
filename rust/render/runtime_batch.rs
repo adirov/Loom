@@ -4,6 +4,7 @@ use super::{
 };
 use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
+use std::ops::Range;
 
 #[path = "desktop_field.rs"]
 pub(super) mod desktop_field;
@@ -319,7 +320,7 @@ pub(super) fn draw(
                 if text_clip.as_ref().is_some_and(is_empty) {
                     continue;
                 }
-                let _text_clip = text_clip.map(cut);
+                let words_clip = text_clip.map(cut);
                 let quotes = if let Some(entry) = cached {
                     entry.quotes
                 } else {
@@ -367,13 +368,14 @@ pub(super) fn draw(
                         Ok(())
                     })?;
                 }
-                let (backgrounds, lines, images, icons, spoilers) = if let Some(entry) = cached {
-                    (entry.backgrounds, entry.lines, entry.attachments, entry.icons, entry.spoilers)
+                let (backgrounds, lines, images, emoji, icons, spoilers) = if let Some(entry) = cached {
+                    (entry.backgrounds, entry.lines, entry.attachments, entry.emoji, entry.icons, entry.spoilers)
                 } else {
                     (
                         resources.text_backgrounds(layer)?,
                         resources.text(layer, frame, color, align)?,
                         resources.attachments(layer)?,
+                        resources.text_emoji(layer)?,
                         resources.text_icons(layer)?,
                         resources.text_spoilers(layer)?,
                     )
@@ -456,25 +458,33 @@ pub(super) fn draw(
                         TextClip
                     })
                 };
-                for (at, mut image) in images.iter().copied().enumerate() {
-                    let _clip = clipped(at);
-                    if let Some(t) = exact {
-                        if !t.straight() {
-                            return Err(Error::Effect);
+                let first_emoji = images.len().checked_sub(emoji).ok_or(Error::Index)?;
+                let pictures = |batch: &mut Batch<'_>, range: Range<usize>| {
+                    range.into_iter().try_for_each(|at| {
+                        let _clip = clipped(at);
+                        let mut image = images[at];
+                        if let Some(t) = exact {
+                            if !t.straight() {
+                                return Err(Error::Effect);
+                            }
+                            image = image.transformed(t);
                         }
-                        image = image.transformed(t);
-                    }
-                    if !image.valid() {
-                        return Err(Error::Geometry);
-                    }
-                    batch.picture(image, opacity)?;
-                }
+                        if !image.valid() {
+                            return Err(Error::Geometry);
+                        }
+                        batch.picture(image, opacity)
+                    })
+                };
+                pictures(batch, 0..first_emoji)?;
                 for (at, icon) in icons.iter().enumerate() {
                     let _clip = clipped(images.len() + at);
                     let outer = exact.unwrap_or(Affine::IDENTITY);
                     icon.draw(outer, |list| drawing(batch, list, opacity, None))?;
                 }
+                drop(words_clip);
+                pictures(batch, first_emoji..images.len())?;
                 let found = resources.layout().map_or(&[][..], |layout| layout.found_marks(layer.element));
+                let _found_clip = text_clip.filter(|_| !found.is_empty()).map(cut);
                 batch.spend(found.len())?;
                 for &(mark, ink) in found {
                     let frame = super::Frame { x: frame.x + mark.x, y: frame.y + mark.y, ..mark };
@@ -519,8 +529,8 @@ pub(super) fn draw(
             .then(|| stage(|s| s.frame.items.len()));
         batch.picture(picture, opacity)?;
         if let Some(at) = mark && let Some(layout) = resources.layout()
-            && stage(|s| s.frame.items.len()) == at + 1 {
-            batch.exit_media.insert(at, layout.identity(layer.element).0);
+            && let Some(hosted) = super::exit_groups::Hosted::drawn(layout.identity(layer.element).0, at) {
+            batch.exit_media.insert(at, hosted);
         }
     }
     if let Some(page) = input.hosted(layer.instance) {

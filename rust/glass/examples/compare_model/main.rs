@@ -3,6 +3,7 @@ use loom_glass::frame_grid::FrameGrid;
 use loom_glass::lens::SegmentedLens;
 use loom_glass::lens_motion::LensSprings;
 use loom_glass::press::{Press, PressState};
+use loom_glass::rect_ops;
 use loom_glass::sdf::{self, Step};
 use loom_glass::segments::{SegmentSize, SegmentedLayout};
 use loom_glass::spring::{Spring, SpringValue};
@@ -590,7 +591,7 @@ fn model(t: &mut Tokens) -> String {
                             frame,
                             t.double(),
                             frames.as_ref(),
-                            |r| r.mid_x(),
+                            rect_ops::mid_x,
                         )));
                     }
                     "R" => out.push(d(springs.progress(t.double(), frames.as_ref()))),

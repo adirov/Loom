@@ -1,0 +1,18 @@
+state loads = 0
+state token = 1
+state offset = 0
+state reported = 0
+state query = ""
+state ready = false
+ScrollView(offset: $offset) {
+    SearchField("Search", text: $query).frame(width: 180, height: 30).id("find")
+    if ready {
+        ScrollView(.horizontal, wheel: "horizontal") {
+            Rect().frame(width: 600, height: 30)
+        }.frame(width: 180, height: 30)
+    }
+    List(spacing: 0) {
+        for i in range(100) key i { Rect().frame(height: 40) }.rowHeight(40)
+    }.onChange(of: offset) { reported = newValue }.loadMore(id: "items", threshold: 50, token: token)
+}
+on loadMore(id) { if id == "items" { loads = loads + 1 } }

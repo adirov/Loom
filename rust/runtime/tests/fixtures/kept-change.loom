@@ -1,0 +1,5 @@
+state title = "Twelve new"
+
+ScrollView { VStack(spacing: 0) {
+    for i in range(12) key i { HStack { Text("Row \(i)").font(size: 12).color("#ffffff"); Text(i == 2 ? title : "Same").font(size: 12).color("#ffffff").contentTransition("textMorph") }.frame(height: 40) }
+} }

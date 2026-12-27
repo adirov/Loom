@@ -236,10 +236,8 @@ final class DrawerTests: LoomUITestCase {
             }
         }
         LoomDrawer.reducesMotion = { true }
-        let window = RecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
-        window.contentView = root
+        let window = RecordingWindow(root)
         window.makeKeyAndOrderFront(nil)
         windows.append(window)
         let drawer = LoomDrawer(content: try page())

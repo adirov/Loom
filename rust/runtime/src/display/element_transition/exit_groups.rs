@@ -259,6 +259,8 @@ pub struct ExitGroups {
     dresses: Vec<u32>,
     contents: Vec<usize>,
     turned: Vec<(u32, [f64; 2])>,
+    turning: Vec<(Range<usize>, u32, [f64; 2])>,
+    origins: Vec<(u32, [f64; 2])>,
     screen: Option<(InstanceId, Size, Grid)>,
     pub time: f64,
     known: [usize; 2],
@@ -474,12 +476,16 @@ impl PageLayout {
 
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
-            if self.entrances.has_style(e) || self.leaves_alone(e) {
+            if self.owns_exit(e) {
                 return Some(e);
             }
             e = self.layout.tree.n(e).parent;
         }
         None
+    }
+
+    fn owns_exit(&self, e: u32) -> bool {
+        self.entrances.has_style(e) || self.leaves_alone(e)
     }
 
     pub(super) fn leaves_alone(&self, e: u32) -> bool {
@@ -718,6 +724,8 @@ impl ExitGroups {
         self.orders.clear();
         self.dressed.clear();
         self.turned.clear();
+        self.turning.clear();
+        self.origins.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
@@ -922,8 +930,10 @@ impl ExitGroups {
                     _ => commands.get(start..at).and_then(dressed).and_then(|look| {
                         if look.is_turned {
                             let turn = turns.binary_search_by_key(&start, |&(at, _)| at).ok()?;
-                            let ([x, y], [left, top]) = (page.content_origin(command.element, true), turns[turn].1);
-                            self.turned.push((command.element, [x - left, y - top]));
+                            self.turning.push((start..at, command.element, turns[turn].1));
+                            if !self.is_hosted || !self.samples.is_empty() {
+                                self.settle_turns(page, start..at);
+                            }
                         }
                         if !look.is_clipped {
                             self.dressed.push(command.element);
@@ -1179,6 +1189,27 @@ impl ExitGroups {
         }
     }
 
+    fn settle_turns(&mut self, page: &PageLayout, inside: Range<usize>) {
+        let turned = &mut self.turned;
+        self.turning.retain(|(range, element, [left, top])| {
+            let is_around = range.start <= inside.start && inside.end <= range.end;
+            if is_around {
+                let [x, y] = page.content_origin(*element, true);
+                turned.push((*element, [x - left, y - top]));
+            }
+            !is_around
+        });
+    }
+
+    fn origin(&mut self, page: &PageLayout, element: u32) -> [f64; 2] {
+        if let Some(&(_, origin)) = self.origins.iter().rev().take(4).find(|known| known.0 == element) {
+            return origin;
+        }
+        let origin = page.content_origin(element, true);
+        self.origins.push((element, origin));
+        origin
+    }
+
     fn source(
         &mut self,
         page: &PageLayout,
@@ -1196,14 +1227,15 @@ impl ExitGroups {
         let index = self.sources.len();
         let departure = self.memory.departure(page, element, instance, index)?;
         let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
-        let parent_origin = parent.map_or([0.; 2], |(parent, _)| page.content_origin(parent, true));
+        let parent_origin = parent.map_or([0.; 2], |(parent, _)| self.origin(page, parent));
         let frame = page.shown_frame_at(element, parent_origin);
         let (carrier, carrier_origin) = if self.is_hosted {
             let carrier = page.layer_around(element).map(|e| (e, page.identity(e).0));
-            (carrier, carrier.map_or([0.; 2], |(carrier, _)| page.content_origin(carrier, true)))
+            (carrier, carrier.map_or([0.; 2], |(carrier, _)| self.origin(page, carrier)))
         } else {
             (parent, parent_origin)
         };
+        self.settle_turns(page, range.clone());
         let is_unseen = self.unseen.binary_search(&range.start).is_ok();
         let steps = commands.get(range.start + usize::from(is_unseen)..range.end)?;
         let motion = if let Some(placement) = page.exit_geometry(element, frame, steps, &departure) {

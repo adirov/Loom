@@ -95,7 +95,7 @@ thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
     #[cfg(feature = "desktop")]
-    static RUST_PAGE: RefCell<stage::runtime_render::DesktopPage> = RefCell::default();
+    static RUST_PAGE: RefCell<stage::runtime_render::DesktopPages> = RefCell::default();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static NEXT: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static STAGING: Cell<bool> = const { Cell::new(false) };
@@ -132,7 +132,7 @@ struct Shown {
 #[derive(Default)]
 pub struct Kept {
     #[cfg(feature = "desktop")]
-    rust_page: stage::runtime_render::DesktopPage,
+    rust_page: stage::runtime_render::DesktopPages,
     modifiers: u32,
     pending: Pending,
     glide_generation: u64,
@@ -227,7 +227,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         access::begin(window, time);
         frame::begin(window);
         #[cfg(feature = "desktop")]
-        RUST_PAGE.with_borrow_mut(|page| page.begin());
+        RUST_PAGE.with_borrow_mut(|page| page.frame());
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
         media::read_asked();
         stage::sweep(cx, window);
@@ -262,7 +262,7 @@ fn note_rust_page_shield(guarded: bool) {
 #[cfg(feature = "desktop")]
 fn show_rust_page(
     handle: u64,
-    draw: impl FnOnce(&mut stage::runtime_render::DesktopPage) -> Result<bool, stage::runtime_render::Error>,
+    draw: impl FnOnce(&mut stage::runtime_render::DesktopPages) -> Result<bool, stage::runtime_render::Error>,
 ) -> bool {
     let shown = RUST_PAGE.with_borrow_mut(|page| {
         let is_seen = draw(page).ok()?;

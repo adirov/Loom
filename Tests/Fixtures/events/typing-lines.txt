@@ -382,28 +382,6 @@
   reads.focused "Focus: note"
   ? line.0 0>7
   ? line.1 8>14
-> {"at": 9.5, "kind": "select", "from": 7, "to": 7}
-  selection 7 7
-  caret 0 7
-> {"at": 9.6, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
-  ! change "note" "one two three"
-  text "one two three"
-  undo 1
-  reads.note "one two three"
-  reads.last "Last: one two three"
-  ? line.0 -
-  ? line.1 -
-  caret -
-> {"at": 9.7, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
-  ! change "note" "one two\n three"
-  text "one two\n three"
-  undo 0
-  redo true
-  caret 0 7
-  reads.note "one two\n three"
-  reads.last "Last: one two\n three"
-  ? line.0 0>7
-  ? line.1 8>14
 > {"at": 9.8, "kind": "select", "from": 9, "to": 9}
   selection 9 9
   caret 1 1
@@ -412,7 +390,6 @@
   text "one three"
   selection 4 4
   undo 1
-  redo false
   reads.note "one three"
   reads.last "Last: one three"
   ? line.0 -

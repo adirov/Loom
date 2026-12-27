@@ -23,16 +23,7 @@ extension LoomTextEditor {
         return edit(.other, replacing: selection, with: attachmentString(attachment), checks: true)
     }
 
-    public var attachmentFrames: [LoomTextAttachmentFrame] {
-        guard length > 0 else { return [] }
-        return lines.attachments(in: NSRange(location: 0, length: length)).flatMap { found -> [LoomTextAttachmentFrame] in
-            guard let attachment = found.value as? LoomTextInlineAttachment else { return [] }
-            return (found.range.location..<NSMaxRange(found.range)).map { index in
-                let frame = found.box.frame(line: lines.line(at: index).rect, glyph: lines.glyphOrigin(at: index), inset: textInset.width, top: textOriginY)
-                return LoomTextAttachmentFrame(attachment: attachment, range: NSRange(location: index, length: 1), frame: frame)
-            }
-        }
-    }
+    public var attachmentFrames: [LoomTextAttachmentFrame] { lines.attachmentFrames(inset: textInset.width, top: textOriginY) }
 
     func reportAttachmentFrames() {
         guard let onAttachmentFrames else { return }

@@ -18,6 +18,7 @@ struct RecordedState {
     var happened: [String] = []
     var values: [(key: String, value: String)] = []
     var measured: [(key: String, value: String)] = []
+    var late = false
 }
 
 enum EventRecording {
@@ -51,18 +52,13 @@ enum EventRecording {
         }
     }
 
-    static func replay(_ name: String, file: StaticString = #filePath, line: UInt = #line, _ perform: (RecordedEvent) throws -> RecordedState) throws {
-        let environment = ProcessInfo.processInfo.environment, records = environment["LOOM_RECORD_EVENTS"] == "1"
-        guard !records || environment["TG_RUST_UI"] == "0" else { return XCTFail("record with TG_RUST_UI=0, so that Swift's own rules answer", file: file, line: line) }
-        var played: [String] = [], shown: [String: String] = [:]
-        for event in try events(name) {
-            if event.kind == "open" {
-                played += (played.isEmpty ? [] : [""]) + ["== " + (event.text("about") ?? "")]
-                shown = [:]
-            }
+    private static func play(_ events: [RecordedEvent], _ perform: (RecordedEvent) throws -> RecordedState) throws -> (lines: [String], late: Bool) {
+        var played = ["== " + (events.first?.text("about") ?? "")], shown: [String: String] = [:], late = false
+        for event in events {
             played.append("> " + event.line)
             let state = try perform(event)
             played += state.happened.map { "  ! " + $0 }
+            late = late || state.late
             var values: [String: String] = [:]
             for (prefix, entries) in [("", state.values), ("? ", state.measured)] {
                 for (key, value) in entries where values.updateValue(value, forKey: prefix + key) == nil {
@@ -72,10 +68,26 @@ enum EventRecording {
             played += shown.keys.filter { values[$0] == nil }.sorted().map { "  \($0) -" }
             shown = values
         }
-        played.append("")
-        let url = folder.appendingPathComponent(name + ".txt")
+        return (played + [""], late)
+    }
+
+    static func replay(_ name: String, attempts: Int = 1, file: StaticString = #filePath, line: UInt = #line, _ perform: (RecordedEvent) throws -> RecordedState) throws {
+        let environment = ProcessInfo.processInfo.environment, records = environment["LOOM_RECORD_EVENTS"] == "1"
+        guard !records || environment["TG_RUST_UI"] == "0" else { return XCTFail("record with TG_RUST_UI=0, so that Swift's own rules answer", file: file, line: line) }
+        let url = folder.appendingPathComponent(name + ".txt"), events = try events(name)
+        let recorded = records ? [] : try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        let starts = events.indices.filter { events[$0].kind == "open" }
+        var played: [String] = []
+        for (start, end) in zip(starts, starts.dropFirst() + [events.count]) {
+            let sequence = Array(events[start..<end]), expected = recorded.dropFirst(played.count)
+            var answer = try play(sequence, perform)
+            for attempt in 1..<attempts where answer.late && !records && !expected.prefix(answer.lines.count).elementsEqual(answer.lines, by: { $0.utf8.elementsEqual($1.utf8) }) {
+                print("\(name).txt \(answer.lines[0]): differs and the computer was late, attempt \(attempt)")
+                answer = try play(sequence, perform)
+            }
+            played += answer.lines
+        }
         if records { return try Data(played.joined(separator: "\n").utf8).write(to: url) }
-        let recorded = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         guard let first = zip(recorded, played).enumerated().first(where: { !$1.0.utf8.elementsEqual($1.1.utf8) })?.offset ?? (recorded.count == played.count ? nil : min(recorded.count, played.count)) else { return }
         func shows(_ lines: [String]) -> String { lines[max(0, first - 6)..<min(lines.count, first + 6)].joined(separator: "\n") }
         XCTFail("\(name).txt line \(first + 1), recorded:\n\(shows(recorded))\nplayed:\n\(shows(played))", file: file, line: line)

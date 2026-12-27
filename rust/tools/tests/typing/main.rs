@@ -9,11 +9,13 @@ mod screen;
 use keyboard::Keyboard;
 use loom_runtime::{
     controls::{field::EditKind, input_keys::System},
+    layout::box_model::Size,
+    page::Surface,
     session::{Event as PageEvent, Input},
 };
 use loom_tools::Value;
-use recording::{Event, State, compile, quoted, replay, unexpected};
-use screen::{ID, Screen};
+use recording::{Event, State, compile, number, quoted, replay, unexpected};
+use screen::Screen;
 
 fn perform(screen: &mut Screen, keyboard: &mut Keyboard, event: &Event) {
     let text = || event.text("text").unwrap();
@@ -74,7 +76,7 @@ fn state(screen: &Screen, keyboard: &Keyboard) -> Vec<(String, String)> {
     let mut values = Vec::new();
     let mut add = |key: &str, value: String| values.push((key.to_owned(), value));
     if let Some((instance, edit)) = keyboard.instance().zip(keyboard.edit()) {
-        add("focus", screen.string(instance, ID).unwrap());
+        add("focus", screen.id(instance).unwrap());
         add("text", quoted(edit.text()));
         add("selection", format!("{} {}", edit.anchor(), edit.caret()));
         if let Some(marked) = edit.marked() {
@@ -90,23 +92,41 @@ fn state(screen: &Screen, keyboard: &Keyboard) -> Vec<(String, String)> {
     values
 }
 
+fn spoken((name, arguments): (String, Vec<Value>)) -> String {
+    let shown = |value: &Value| match value {
+        Value::String(text) => quoted(text),
+        Value::Double(value) => number(*value),
+        value => value.text(),
+    };
+    let words: Vec<_> = std::iter::once(name)
+        .chain(arguments.iter().map(shown))
+        .collect();
+    words.join(" ")
+}
+
 fn play(name: &str, known: &str, system: System) {
     let mut opened: Option<(Screen, Keyboard)> = None;
     let result = replay(name, |event| {
         if event.kind == "open" {
             let [width, height] = ["width", "height"].map(|side| event.number(side).unwrap());
-            let screen = Screen::open(&compile(event.list("loom")), width, height, event.at);
+            let surface = Surface {
+                viewport: Size { width, height },
+                accessibility: true,
+                now: event.at,
+                ..Surface::default()
+            };
+            let screen = Screen::open(&compile(event.list("loom")), surface);
             opened = Some((screen, Keyboard::new(system)));
         }
         let (screen, keyboard) = opened.as_mut().unwrap();
         if event.kind != "open" {
-            screen.happened.clear();
+            screen.calls.clear();
             screen.wait(event.at);
             perform(screen, keyboard, event);
         }
         keyboard.measure(&event.measured);
         State {
-            happened: std::mem::take(&mut screen.happened),
+            happened: screen.calls.drain(..).map(spoken).collect(),
             values: state(screen, keyboard),
         }
     });
@@ -148,4 +168,5 @@ recorded! {
     focus "typing-focus" Windows Linux;
     page "typing-page" Windows Linux;
     keys_of_windows "typing-keys-windows" Windows;
+    keys_of_linux "typing-keys-linux" Linux;
 }

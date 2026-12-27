@@ -488,6 +488,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var hostRules = LoomView.defaultHostRules { didSet { surface.session.hostRules = hostRules } }
     weak var scrollContentHost: LoomHostView?
     var viewportFollowers = LoomWeakSet<LoomHostView>()
+    weak var rowPinSource: LoomView?
+    var rowPinFollowers = LoomWeakSet<LoomView>()
     var viewportSlide: (end: Double, timing: LoomTiming)?
     public override var needsLayout: Bool { didSet { if needsLayout { enqueue() } } }
     var explicitLayoutDirection: LoomInterfaceDirection?
@@ -996,6 +998,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
+        ([self] + rowPinFollowers.live).forEach { $0.surface.pinRows(of: $0.rowPinSource?.surface) }
         for (name, text) in secretTexts {
             old.setSecretText(nil, for: name)
             surface.setSecretText(text, for: name)

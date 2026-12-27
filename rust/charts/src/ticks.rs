@@ -121,9 +121,16 @@ pub struct XTicks {
 
 pub fn x_tick_indices(x: &[f64], plan: XTicks, indices: &mut Vec<usize>) {
     indices.clear();
-    let ([first, ..], [.., last]) = (x, x) else { return };
+    x_ticks(x, plan, |place, index| {
+        indices.truncate(place);
+        indices.push(index);
+    });
+}
+
+pub fn x_ticks(x: &[f64], plan: XTicks, mut put: impl FnMut(usize, usize)) -> usize {
+    let ([first, ..], [.., last]) = (x, x) else { return 0 };
     if !(plan.plot_width > 0.0 && plan.step_interval > 0.0) {
-        return;
+        return 0;
     }
     let start = first - plan.kind.leading_interval(plan.step_interval);
     let span = last - start;
@@ -142,27 +149,27 @@ pub fn x_tick_indices(x: &[f64], plan: XTicks, indices: &mut Vec<usize>) {
     let first = upper_bound(x, lower - bleed);
     let anchor = x.len() - 1;
     if first > anchor {
-        return;
+        return 0;
     }
+    let (mut count, mut previous) = (0, 0.0);
     let mut index = anchor - (anchor - first) / stride * stride;
     let distance = visible / most;
     let edge = upper + bleed;
     while index <= anchor {
         let value = x[index];
         let next = index + stride;
-        match indices.last_mut() {
-            Some(previous) if value - x[*previous] < distance => {
-                if value <= edge && (next > anchor || x[next] > edge) {
-                    *previous = index;
-                }
-            }
-            _ => indices.push(index),
+        let is_near = count > 0 && value - previous < distance;
+        if !is_near || value <= edge && (next > anchor || x[next] > edge) {
+            count += usize::from(!is_near);
+            previous = value;
+            put(count - 1, index);
         }
         if value > edge {
             break;
         }
         index = next;
     }
+    count
 }
 
 fn sample_position(value: f64, x: &[f64], step_interval: f64) -> f64 {

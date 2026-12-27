@@ -1,8 +1,7 @@
 use super::motion::FRAME;
 use super::outline::Tracer;
 use super::scene::Pen;
-use super::{Cap, Join, Rgba, Step, Stroke};
-use crate::identity::InstanceId;
+use super::{Cap, Join, Rgba, Step, Stroke, View};
 use crate::layout::style::Input;
 use crate::model::Frame;
 use std::f64::consts::PI;
@@ -27,7 +26,7 @@ impl Ring {
 
     pub(super) fn draw(
         self,
-        id: InstanceId,
+        view: View,
         bounds: Frame,
         color: Rgba,
         time: Option<f64>,
@@ -41,7 +40,7 @@ impl Ring {
         if !(radius > 0. && width > 0. && color[3] > 0.) {
             return;
         }
-        let Some(motion) = pen.ring(id) else { return };
+        let Some(motion) = pen.ring(view) else { return };
         let (start, end, wake) = motion.arc(self, time);
         let shown = (end - start).abs() > 0.001;
         if let Some(seconds) = wake {
@@ -119,7 +118,6 @@ impl Sweep {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Motion {
-    pub element: u32,
     style: Option<Ring>,
     last: Option<f64>,
     elapsed: f64,

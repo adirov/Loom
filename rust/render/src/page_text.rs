@@ -5,12 +5,12 @@ use crate::{
     Frame, TableRange,
     field_view::FieldView,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
-    runtime::{Align, DisplayLayer, Op, Rgba},
+    runtime::{Align, DisplayLayer, Op, Rgba, Size},
     search_icon::IconMark,
     search_slide::SearchSlides,
 };
 use loom_runtime::{
-    display::{Command, Step},
+    display::{Command, KeptRange, Step},
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
@@ -84,7 +84,15 @@ pub struct TextPlace {
 }
 
 #[derive(Clone, Copy)]
+pub struct KeptText {
+    pub identity: InstanceId,
+    pub before: u32,
+    pub command: u32,
+}
+
+#[derive(Clone, Copy)]
 pub struct TextFastKey {
+    pub command: u32,
     pub identity: InstanceId,
     pub element: u32,
     pub instance: u32,
@@ -254,6 +262,7 @@ pub struct TextOutput<'a> {
     first_background: usize,
     first_spoiler: usize,
     first_picture: usize,
+    emoji: &'a mut usize,
     first_icon: usize,
     first_quote: usize,
     quotes: &'a mut Vec<QuoteBox>,
@@ -401,6 +410,12 @@ impl<'a> TextOutput<'a> {
         Ok(())
     }
 
+    pub fn emoji(&mut self, picture: Picture) -> Result<(), Error> {
+        self.attachment(picture)?;
+        *self.emoji += 1;
+        Ok(())
+    }
+
     pub fn slide_search(&mut self, id: InstanceId, x: f64, focused: bool) -> f64 {
         self.slides.offset(id, x, focused)
     }
@@ -408,14 +423,14 @@ impl<'a> TextOutput<'a> {
     pub fn field_shift(
         &mut self,
         area: Frame,
-        size: [f64; 2],
+        size: Size,
         shape: &impl field_geometry::ShapedField,
-        end: usize,
+        lines: &[field_geometry::Line],
+        height: [f64; 2],
         has_suffix: bool,
-    ) -> f64 {
+    ) -> [f64; 2] {
         self.active
-            .filter(|active| !active.edit.multiline)
-            .map_or(0., |active| self.view_of_field.shift(active, area, size, shape, end, has_suffix))
+            .map_or([0.; 2], |active| self.view_of_field.shift(active, area, size, shape, lines, height, has_suffix))
     }
 
     pub fn written_icons(&self) -> &[IconMark] {
@@ -452,6 +467,7 @@ struct Entry {
     lines: TableRange,
     turns: TableRange,
     pictures: TableRange,
+    emoji: usize,
     icons: TableRange,
     backgrounds: TableRange,
     spoilers: TableRange,
@@ -509,6 +525,7 @@ pub struct TextLayer<'a> {
     pub lines: &'a [TextLine],
     pub turns: &'a [TurnedLine],
     pub attachments: &'a [Picture],
+    pub emoji: usize,
     pub icons: &'a [IconMark],
     pub backgrounds: &'a [TextBackground],
     pub spoilers: &'a [Frame],
@@ -532,7 +549,9 @@ impl PageText {
     ) -> Result<bool, Error> {
         self.prepare_layers_cached(
             s,
+            &[],
             &mut (),
+            |_, _, _, _| Ok(false),
             |_, _, _, _| Ok(false),
             |_, _, _| Ok(false),
             |_, layer, field_lines, request, _, output| shape(layer, field_lines, request, output),
@@ -542,7 +561,9 @@ impl PageText {
     pub fn prepare_layers_cached<C>(
         &mut self,
         s: &Snapshot<'_, '_>,
+        kept: &[KeptRange],
         cache: &mut C,
+        mut reuse_kept: impl FnMut(&mut C, &DisplayLayer, KeptText, &mut TextOutput<'_>) -> Result<bool, Error>,
         mut reuse_fast: impl FnMut(
             &mut C,
             &DisplayLayer,
@@ -582,7 +603,7 @@ impl PageText {
         } else {
             &[]
         };
-        crate::scene_content::visit_text(s.display, |layer, op| {
+        crate::scene_content::visit_text(s.display, kept, |layer, op, command, before| {
             let Op::Text {
                 frame,
                 color,
@@ -596,6 +617,53 @@ impl PageText {
                 .instances()
                 .get(layer.instance as usize)
                 .ok_or(Error::Index)?;
+            if let Some(before) = before {
+                let (lines, backgrounds, spoilers) = (self.lines.len(), self.backgrounds.len(), self.spoilers.len());
+                let quotes = self.quotes.len();
+                let (mut clip, mut shift) = (None, 0.);
+                let mut output = TextOutput {
+                    first_line: lines,
+                    view: layer.frame,
+                    first_background: backgrounds,
+                    first_spoiler: spoilers,
+                    first_picture: self.pictures.len(),
+                    emoji: &mut 0,
+                    first_icon: self.icons.len(),
+                    clip: &mut clip,
+                    backgrounds: &mut self.backgrounds,
+                    spoilers: &mut self.spoilers,
+                    first_quote: quotes,
+                    quotes: &mut self.quotes,
+                    lines: &mut self.lines,
+                    turns: &mut self.turns,
+                    body: TextBody::default(),
+                    pictures: &mut self.pictures,
+                    icons: &mut self.icons,
+                    slides: &mut self.slides,
+                    shift: &mut shift,
+                    fade: &mut None,
+                    active: None,
+                    view_of_field: &mut self.field,
+                };
+                if reuse_kept(cache, layer, KeptText { identity: item.identity, before, command }, &mut output)? {
+                    let empty = TableRange { start: 0, count: 0 };
+                    self.entries.push(Entry {
+                        instance: layer.instance,
+                        lines: appended(lines, self.lines.len())?,
+                        turns: empty,
+                        pictures: empty,
+                        emoji: 0,
+                        icons: empty,
+                        backgrounds: appended(backgrounds, self.backgrounds.len())?,
+                        spoilers: appended(spoilers, self.spoilers.len())?,
+                        quotes: appended(quotes, self.quotes.len())?,
+                        clip,
+                        shift,
+                        fade: None,
+                    });
+                    return Ok(());
+                }
+            }
             if s.layout.element(layer.instance as usize) != Some(layer.element) {
                 return Err(Error::Index);
             }
@@ -616,6 +684,7 @@ impl PageText {
                     lines: empty,
                     turns: empty,
                     pictures: empty,
+                    emoji: 0,
                     icons: empty,
                     backgrounds: empty,
                     spoilers: empty,
@@ -639,6 +708,7 @@ impl PageText {
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
             let quotes = self.quotes.len();
+            let mut emoji = 0;
             let mut clip = None;
             let mut shift = 0.;
             let mut fade = None;
@@ -672,6 +742,7 @@ impl PageText {
                         })
                         .is_ok();
                 let fast = TextFastKey {
+                    command,
                     identity: item.identity,
                     element: layer.element,
                     instance: layer.instance,
@@ -693,6 +764,7 @@ impl PageText {
                     first_background: backgrounds,
                     first_spoiler: spoilers,
                     first_picture: pictures,
+                    emoji: &mut emoji,
                     first_icon: icons,
                     clip: &mut clip,
                     backgrounds: &mut self.backgrounds,
@@ -715,6 +787,7 @@ impl PageText {
                         instance: layer.instance,
                         lines: appended(lines, self.lines.len())?, turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        emoji,
                         icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
@@ -746,6 +819,7 @@ impl PageText {
                         lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        emoji,
                         icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
@@ -834,6 +908,7 @@ impl PageText {
                             first_background: backgrounds,
                             first_spoiler: spoilers,
                             first_picture: pictures,
+                            emoji: &mut emoji,
                             first_icon: icons,
                             clip: &mut clip,
                             backgrounds: &mut self.backgrounds,
@@ -859,6 +934,7 @@ impl PageText {
                 lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                 pictures: appended(pictures, self.pictures.len())?,
+                emoji,
                 icons: appended(icons, self.icons.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
@@ -939,6 +1015,7 @@ impl PageText {
                         first_background: self.backgrounds.len(),
                         first_spoiler: self.spoilers.len(),
                         first_picture: self.pictures.len(),
+                        emoji: &mut 0,
                         first_icon: self.icons.len(),
                         first_quote: 0,
                         quotes: &mut Vec::new(),
@@ -1000,6 +1077,7 @@ impl PageText {
             lines: entry.lines.slice(&self.lines).ok_or(Error::Index)?,
             turns: entry.turns.slice(&self.turns).ok_or(Error::Index)?,
             attachments: entry.pictures.slice(&self.pictures).ok_or(Error::Index)?,
+            emoji: entry.emoji,
             icons: entry.icons.slice(&self.icons).ok_or(Error::Index)?,
             backgrounds: entry
                 .backgrounds
@@ -1024,6 +1102,9 @@ impl PageText {
     }
     pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
         self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)
+    }
+    pub fn emoji(&self, layer: &DisplayLayer) -> Result<usize, Error> {
+        Ok(self.entry(layer)?.emoji)
     }
     pub fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         self.entry(layer)?

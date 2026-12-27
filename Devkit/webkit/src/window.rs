@@ -19,6 +19,17 @@ pub fn hidden() -> gtk::Window {
     glib::Object::builder::<Hidden>().property("decorated", false).build().upcast()
 }
 
+pub fn dress(is_dark: bool) {
+    let Some(settings) = gtk::Settings::default() else { return };
+    let theme = settings.gtk_theme_name().unwrap_or_default();
+    if let Some(bright) = theme.strip_suffix("-dark").or(theme.strip_suffix("-Dark")) {
+        settings.set_gtk_theme_name(Some(bright));
+    }
+    if settings.is_gtk_application_prefer_dark_theme() != is_dark {
+        settings.set_gtk_application_prefer_dark_theme(is_dark);
+    }
+}
+
 impl ObjectImpl for Drawn {}
 
 impl WidgetImpl for Drawn {

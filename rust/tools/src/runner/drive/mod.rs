@@ -1,6 +1,7 @@
 mod command;
 mod font;
 pub mod inspector;
+mod query;
 mod report;
 mod tree;
 pub(super) mod validation;
@@ -9,15 +10,18 @@ use super::{
     values::export,
 };
 use crate::{
-    Record, Value, files, json,
+    Record, Value,
+    arguments::Arguments,
+    files, json,
     protocol::{Fields, encode, object, printed},
     scenario::{Scenario, Scenarios},
 };
 pub use command::survey::command as survey;
 pub use inspector::command as inspect;
 pub use command::{Request, command, run};
-use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries};
+use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries, parse_double};
 use loom_runtime::model::Frame;
+pub use query::command as query;
 pub use report::Finding;
 use std::{
     io::{BufRead, Read, Write},
@@ -104,6 +108,24 @@ fn played<T>(
         }
         run(screen)
     })
+}
+fn chosen<T>(
+    file: &Path,
+    env: &Environment,
+    parsed: &Arguments<'_>,
+    run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let value = |name: &str| parsed.values.get(name).copied();
+    let width = value("--width")
+        .map(|width| parse_double(width).ok_or("--width takes a number"))
+        .transpose()?;
+    let case = value("--scenario").unwrap_or("default");
+    let mut scenario = Scenarios::load(file)?.resolve(case)?.clone();
+    if !(1.0..=4096.).contains(&width.unwrap_or(1.)) {
+        return Err("width must be 1...4096".into());
+    }
+    scenario.width = width.or(scenario.width);
+    played(&prepared(file, env)?, &scenario, run)
 }
 
 fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
@@ -192,11 +214,12 @@ fn rows(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
     };
     inspected_rows(screen, &query)
 }
-pub(super) fn everything(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
+pub(super) fn everything(screen: &mut Screen<'_>, detailed: bool) -> Result<Vec<Row>, String> {
     const LIMIT: usize = 5000;
     let query = Query {
         limit: LIMIT + 1,
         budget: 8 << 20,
+        detailed,
         ..Default::default()
     };
     let mut rows = inspected_rows(screen, &query)?;

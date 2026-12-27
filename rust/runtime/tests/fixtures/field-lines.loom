@@ -1,0 +1,2 @@
+state note = ""
+TextField("Name", text: $note).lineLimit(9).font(size: 14).foreground("#000000").tint("#ff0000").background("#ffffff").frame(width: 100, height: 60)

@@ -474,6 +474,47 @@ fn rows_animate_in_by_their_keys_and_only_among_the_rows_that_were_shown() {
 }
 
 #[test]
+fn a_new_last_row_animates_in_when_the_row_above_it_changes_too() {
+    use loom_runtime::model::SlotId;
+    use loom_runtime::session::ListOp;
+
+    const ROWS: &str = "4c4f4f4d0600080004726f7773026964046e616d650161046d61726b012e08666164652f302e3301020203000201060308000300050408000302050408000304050405050600030101000202000302040200030301010a0200040300030001020b00033c330005070010000227010028010101000d00010100030001010c00000102030000070000";
+    let bytes = page(ROWS);
+    let row = |id| [("id", Input::Int(id)), ("name", Input::Text("a"))];
+    let animates = |count: i64, wheel, changed: Option<i64>| {
+        let mut shown = Shown::open(&bytes);
+        let edit = |shown: &mut Shown<'_>, ops: &[ListOp<'_>]| {
+            shown.session.step(&[Event::ListOps { slot: SlotId(0), field: None, generation: None, ops }]).unwrap();
+        };
+        shown.present(1.0);
+        for id in 3..count {
+            edit(&mut shown, &[ListOp::Insert { at: id, record: Input::Record(&row(id)) }]);
+        }
+        shown.present(1.1);
+        shown.act(Act::Wheel(0, wheel));
+        shown.present(2.0);
+        shown.present(2.1);
+        assert!(!shown.page.has_entrances());
+        let new = row(100);
+        let mut ops = vec![ListOp::Insert { at: count, record: Input::Record(&new) }];
+        if let Some(id) = changed {
+            ops.push(ListOp::Patch { key: Input::Int(id), fields: &[("name", Input::Text("b"))], at: None });
+        }
+        edit(&mut shown, &ops);
+        shown.present(2.2);
+        shown.page.has_entrances()
+    };
+    for count in [3, 4, 5, 9] {
+        for changed in [None, Some(0), Some(1), Some(count - 1)] {
+            assert!(animates(count, 0.0, changed), "{count} rows, {changed:?} changed");
+        }
+    }
+    for changed in [None, Some(0), Some(59)] {
+        assert!(!animates(60, 400.0, changed), "{changed:?} changed");
+    }
+}
+
+#[test]
 fn live_host_attachments_do_not_share_the_static_layer_cache() {
     let bytes = page(PAGE);
     let mut shown = Shown::open(&bytes);

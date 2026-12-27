@@ -88,7 +88,7 @@ impl<'a> Page<'a> {
                 screen.action(action)?
             }
             let milliseconds = started.elapsed().as_secs_f64() * 1000.;
-            let rows = everything(screen)?;
+            let rows = everything(screen, false)?;
             let shown = rows.iter().filter(|r| r.is("visible"));
             Ok(Preview {
                 issues: validate(screen, &rows, bounds(screen)),

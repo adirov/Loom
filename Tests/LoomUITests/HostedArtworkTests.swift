@@ -45,9 +45,7 @@ final class HostedArtworkTests: XCTestCase {
         let artwork = RecordingArtwork()
         let doc = try Document(data: LoomCompiler.compile("VStack(spacing: 0) { Media(\"art\").frame(width: 24, height: 16) }").encoded())
         let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 100, height: 60), layers: { _ in artwork })
-        let window = PointerWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = PointerWindow(view)
         view.updateNow()
         let frame = artwork.layer.convert(artwork.layer.bounds, to: view.layer)
         window.pointer = view.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)

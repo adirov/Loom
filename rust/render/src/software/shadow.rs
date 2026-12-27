@@ -9,7 +9,7 @@ use crate::{
     list::{Error, Shadow},
     picture_layer::{CornerClip, PictureLayer},
 };
-use loom_pixels::{Blur, blur, bytes, floats, polygon_coverage};
+use loom_pixels::{Area, Blur, Place, Round, blur, bytes, floats, polygon_coverage, round_coverage};
 
 impl Painter<'_> {
     pub(super) fn box_shadow(&self, image: &mut PictureLayer, shadow: Shadow, clip: Edges) -> Result<(), PaintError> {
@@ -23,10 +23,6 @@ impl Painter<'_> {
         if !(a > 0.) || !clip.positive() {
             return Ok(());
         }
-        let radius = shadow.shape.radii[0];
-        if shadow.shape.radii != [radius; 4] {
-            return Err(PaintError::Unsupported("shadow with different corners"));
-        }
         let (spread, [dx, dy]) = (f64::from(shadow.spread), shadow.offset.map(f64::from));
         let frame = Frame {
             x: shadow.shape.frame.x + dx - spread,
@@ -37,18 +33,62 @@ impl Painter<'_> {
         if !(frame.width > 0. && frame.height > 0.) {
             return Ok(());
         }
+        let radii = shadow
+            .shape
+            .radii
+            .map(|v| if v > 0. { (f64::from(v) + spread).max(0.) } else { 0. });
+        let color = [b * a, g * a, r * a, a];
         let mut layer = image.empty();
-        let outer = CornerClip {
-            frame,
-            radius: (f64::from(radius) + spread).max(0.),
-            corners: [radius > 0.; 4],
-        };
-        let device = Affine {
-            a: self.scale,
-            d: self.scale,
-            ..Affine::IDENTITY
-        };
-        layer.fill_round(outer, None, device, [b * a, g * a, r * a, a])?;
+        if radii == [radii[0]; 4] {
+            let outer = CornerClip {
+                frame,
+                radius: radii[0],
+                corners: [radii[0] > 0.; 4],
+            };
+            let device = Affine {
+                a: self.scale,
+                d: self.scale,
+                ..Affine::IDENTITY
+            };
+            layer.fill_round(outer, None, device, color)?;
+        } else {
+            let scaled = Frame {
+                x: frame.x * self.scale,
+                y: frame.y * self.scale,
+                width: frame.width * self.scale,
+                height: frame.height * self.scale,
+            };
+            let middle = [scaled.x + scaled.width / 2., scaled.y + scaled.height / 2.];
+            let limit = scaled.width.min(scaled.height) / 2.;
+            let whole = layer.area().clone();
+            let lo_x = (scaled.x.floor() as i64 - 1).clamp(whole.columns.start, whole.columns.end);
+            let hi_x = ((scaled.x + scaled.width).ceil() as i64 + 1).clamp(lo_x, whole.columns.end);
+            let lo_y = (scaled.y.floor() as i64 - 1).clamp(whole.rows.start, whole.rows.end);
+            let hi_y = ((scaled.y + scaled.height).ceil() as i64 + 1).clamp(lo_y, whole.rows.end);
+            let mx = ((middle[0] - 0.5).ceil() as i64).clamp(lo_x, hi_x);
+            let my = ((middle[1] - 0.5).ceil() as i64).clamp(lo_y, hi_y);
+            let inverse = Place { a: 1., b: 0., c: 0., d: 1., tx: 0., ty: 0. };
+            let [tl, tr, br, bl] = radii.map(|v| (v * self.scale).min(limit));
+            for (left, right, top, bottom, radius) in [
+                (lo_x, mx, lo_y, my, tl),
+                (mx, hi_x, lo_y, my, tr),
+                (lo_x, mx, my, hi_y, bl),
+                (mx, hi_x, my, hi_y, br),
+            ] {
+                if left >= right || top >= bottom {
+                    continue;
+                }
+                let area = Area { columns: left..right, rows: top..bottom };
+                let outer = Round {
+                    middle,
+                    size: [scaled.width, scaled.height],
+                    radius,
+                    corners: [radius > 0.; 4],
+                    unit: 1.,
+                };
+                layer.ink().canvas_mut().fill(color, &round_coverage(&area, &inverse, &outer, None));
+            }
+        }
         if shadow.blur > 0. {
             let area = layer.area().clone();
             let (width, height) = (

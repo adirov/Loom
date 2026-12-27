@@ -297,11 +297,14 @@ fn a_row_that_scrolls_away_takes_its_uncovered_text_along() {
     }
     assert!(is_reused && !texts(&page).contains(&element));
     play(&mut page, 50., scroll(4000.));
-    play(&mut page, 51., Input::CancelPress);
+    // Past its start the list is held for up to two seconds, then it goes back.
+    for time in [51., 53., 55.] {
+        play(&mut page, time, Input::CancelPress);
+    }
     assert_eq!(uncovered(&page), 0.);
-    play(&mut page, 52., press(point));
-    play(&mut page, 52., release(point));
-    play(&mut page, 53., Input::CancelPress);
+    play(&mut page, 56., press(point));
+    play(&mut page, 56., release(point));
+    play(&mut page, 57., Input::CancelPress);
     assert_eq!(uncovered(&page), 1.);
 }
 

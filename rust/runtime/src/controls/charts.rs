@@ -29,6 +29,8 @@ use loom_charts::{
 const SAMPLES: usize = 1 << 20;
 const SOLO_DELAY: f64 = 0.4;
 const SIDE: f64 = 16.;
+const SHAKE_OFFSETS: [f64; 7] = [0., -5., 5., -3.5, 3.5, -1.5, 0.];
+const SHAKE_DURATION: f64 = 0.28;
 
 fn title_width(host: &mut impl TextHost, name: &str, letters: u32, shown: Shown) -> f64 {
     let mut wide = |title: &str| host.segment_width(title.trim_end(), 14.);
@@ -128,6 +130,9 @@ pub(crate) struct Charts {
     chips: Map<u32, Vec<Frame>>,
     buttons: Map<u32, Option<f64>>,
     held: Option<Held>,
+    hovered: Option<(u32, Point)>,
+    shakes: Map<u32, (usize, Option<f64>)>,
+    now: f64,
 }
 
 impl Charts {
@@ -149,6 +154,10 @@ impl Charts {
         self.chosen.remove(&element);
         self.chips.remove(&element);
         self.buttons.remove(&element);
+        self.shakes.remove(&element);
+        if self.hovered.is_some_and(|(e, _)| e == element) {
+            self.hovered = None;
+        }
     }
 
     pub(crate) fn measure(
@@ -178,11 +187,46 @@ impl Charts {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.chips.is_empty() && self.buttons.is_empty() && self.held.is_none()
+        self.chips.is_empty() && self.buttons.is_empty() && self.held.is_none() && self.hovered.is_none()
     }
 
     pub(crate) fn waits(&self) -> bool {
         matches!(self.held, Some(Held { grip: Grip::Chip { due: Some(_), .. }, .. }))
+    }
+
+    pub(crate) fn shaking(&self) -> bool {
+        !self.shakes.is_empty()
+    }
+
+    pub(crate) fn tick(&mut self, time: f64) -> bool {
+        self.now = time;
+        if self.shakes.is_empty() {
+            return false;
+        }
+        let steps = (SHAKE_OFFSETS.len() - 1) as f64;
+        self.shakes.retain(|_, (_, start)| {
+            let began = *start.get_or_insert(time);
+            let place = ((time - began).max(0.) / SHAKE_DURATION) * steps;
+            (place as usize) < SHAKE_OFFSETS.len() - 1
+        });
+        true
+    }
+
+    pub(crate) fn hovered(&self, element: u32) -> Option<[f64; 2]> {
+        self.hovered.and_then(|(e, point)| (e == element).then_some([point.x, point.y]))
+    }
+
+    pub(crate) fn chip_shake(&self, element: u32) -> Option<(usize, f64)> {
+        let &(index, start) = self.shakes.get(&element)?;
+        let began = start.unwrap_or(self.now);
+        let steps = (SHAKE_OFFSETS.len() - 1) as f64;
+        let place = ((self.now - began).max(0.) / SHAKE_DURATION) * steps;
+        let step = place as usize;
+        if step >= SHAKE_OFFSETS.len() - 1 {
+            return None;
+        }
+        let shift = SHAKE_OFFSETS[step] + (SHAKE_OFFSETS[step + 1] - SHAKE_OFFSETS[step]) * (place - step as f64);
+        Some((index, shift))
     }
 
     pub(crate) fn range(&self, element: u32) -> Option<Span> {
@@ -308,13 +352,21 @@ impl PageLayout {
                 Ok(Some(SpokenChartChange::Range([next.lower, next.upper])))
             }
             Element::ChartLegend => {
-                self.choose_series(session, instance, index, false, &mut changes)?;
+                let _ = self.choose_series(session, instance, index, false, &mut changes)?;
                 Ok(if changes.is_empty() { None } else {
                     self.charts.picked(element).map(|ids| SpokenChartChange::Series(ids.to_vec()))
                 })
             }
             _ => Ok(None),
         }
+    }
+
+    pub(crate) fn tick_charts(&mut self, stage: &crate::display::Stage) -> bool {
+        if self.charts.tick(stage.time) {
+            self.redraw();
+            return true;
+        }
+        false
     }
 
     fn choose_range(
@@ -330,6 +382,9 @@ impl PageLayout {
         if let [Some(chart), _] = card(&self.layout.tree, element)
             && binding(properties(session, self.instance_of(chart))?, 209) == slot
         {
+            if self.charts.hovered.is_some_and(|(e, _)| e == chart) {
+                self.charts.hovered = None;
+            }
             self.choose(session, chart, |chosen| chosen.range.select(range))?;
         }
         changes.push(Change::ChartRange { instance, range: [range.lower, range.upper] });
@@ -343,20 +398,22 @@ impl PageLayout {
         index: usize,
         solo: bool,
         changes: &mut Vec<Change>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let (source, props) = self.chart_source(session, element)?;
         let names = source.names()?;
         let ids: Vec<_> = source.ids()?;
         let mut mask = source.visibility(&ids.iter().map(String::as_str).collect::<Vec<_>>())?;
         if index >= mask.len() || names.len() != mask.len() {
-            return Ok(());
+            return Ok(false);
         }
         let only = mask[index] && mask.iter().filter(|&&shown| shown).count() == 1;
         if solo {
             mask.iter_mut().enumerate().for_each(|(at, shown)| *shown = only || at == index);
         } else if only {
-            return Ok(());
+            self.charts.shakes.insert(element, (index, None));
+            self.redraw();
+            return Ok(true);
         } else {
             mask[index] = !mask[index];
         }
@@ -374,7 +431,7 @@ impl PageLayout {
             })?;
         }
         changes.push(Change::ChartSeries { instance, visible });
-        Ok(())
+        Ok(true)
     }
 
     fn press_strip(
@@ -498,6 +555,30 @@ pub(super) fn route(
     changes: &mut Vec<Change>,
 ) -> Result<bool> {
     let from = changes.len();
+    if let Input::Hover { point, .. } = input.event {
+        let hit = walk.first(&scene.tree, scene.root, point, |hit| {
+            scene.targets.get(hit.instance as usize).is_some_and(|t| t.control.interactive())
+        });
+        let next = hit.and_then(|hit| {
+            let control = scene.targets[hit.instance as usize].control;
+            (control.kind == Kind::Chart && !control.disabled && !control.busy)
+                .then(|| page.element(hit.instance as usize).map(|element| (element, hit.point)))
+                .flatten()
+        });
+        if page.charts.hovered != next {
+            page.charts.hovered = next;
+            page.redraw();
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    if matches!(input.event, Input::Leave) {
+        if page.charts.hovered.take().is_some() {
+            page.redraw();
+            return Ok(true);
+        }
+        return Ok(false);
+    }
     let clicks = if let Input::ClickPress { clicks, .. } = input.event { clicks } else { 1 };
     if let Input::Press { point } | Input::ClickPress { point, .. } = input.event {
         page.charts.held = None;
@@ -539,6 +620,7 @@ pub(super) fn route(
         let local = (!control.disabled && !control.busy).then(|| walk.local_point(&scene.tree, scene.root, at as u32, point));
         Some((at as u32, local??))
     });
+    let mut dirty = false;
     match &mut held.grip {
         Grip::Strip(drag) => {
             if moved && let Some((instance, local)) = place {
@@ -563,7 +645,7 @@ pub(super) fn route(
             if (solo || released && !*soloed)
                 && let Some(instance) = target
             {
-                page.choose_series(session, instance, *index, solo, changes)?;
+                dirty |= page.choose_series(session, instance, *index, solo, changes)?;
             }
         }
         Grip::Gap => {
@@ -573,12 +655,12 @@ pub(super) fn route(
                 && walk.first(&scene.tree, scene.root, point, |hit| hit.instance == instance).is_some()
                 && let Some(index) = page.chip_at(instance, local)
             {
-                page.choose_series(session, instance, index, false, changes)?;
+                dirty |= page.choose_series(session, instance, index, false, changes)?;
             }
         }
     }
     if !released {
         page.charts.held = Some(held);
     }
-    Ok(changes.len() > from)
+    Ok(dirty || changes.len() > from)
 }

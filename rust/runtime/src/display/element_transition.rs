@@ -17,15 +17,60 @@ use loom_motion::{
 };
 
 #[derive(Default)]
+struct Members {
+    words: Vec<u64>,
+    count: usize,
+}
+
+impl Members {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    #[inline]
+    fn contains(&self, e: u32) -> bool {
+        self.words
+            .get(e as usize / 64)
+            .is_some_and(|word| word & (1 << (e % 64)) != 0)
+    }
+
+    fn insert(&mut self, e: u32) -> bool {
+        let is_new = !self.contains(e);
+        if is_new {
+            let word = e as usize / 64;
+            if word >= self.words.len() {
+                self.words.resize(word + 1, 0);
+            }
+            self.words[word] |= 1 << (e % 64);
+            self.count += 1;
+        }
+        is_new
+    }
+
+    fn remove(&mut self, e: u32) {
+        if self.contains(e) {
+            self.words[e as usize / 64] &= !(1 << (e % 64));
+            self.count -= 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.words.clear();
+        self.count = 0;
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Entrances {
-    realized: std::collections::HashSet<u32>,
-    gained: std::collections::HashSet<u32>,
-    paths: std::collections::HashSet<u32>,
+    realized: Members,
+    gained: Members,
+    paths: Members,
     edits: Map<InstanceId, std::ops::Range<usize>>,
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
-    styled: Vec<u64>,
+    styled: Members,
     time: f64,
     pub(crate) update_duration: f64,
     pub(crate) timer_pending: bool,
@@ -39,12 +84,12 @@ impl Entrances {
     }
 
     fn has_style(&self, e: u32) -> bool {
-        self.styled.get(e as usize / 64).is_some_and(|word| word & (1 << (e % 64)) != 0)
+        self.styled.contains(e)
     }
 
     fn remove_style(&mut self, e: u32) {
         if self.has_style(e) {
-            self.styled[e as usize / 64] &= !(1 << (e % 64));
+            self.styled.remove(e);
             self.styles.remove(&e);
         }
     }
@@ -53,11 +98,7 @@ impl Entrances {
         if text.is_empty() || (!matches!(text, "fade" | "opacity") && sides(text).1.is_none()) {
             self.remove_style(e);
         } else if self.styles.get(&e).is_none_or(|old| old.as_ref() != text) {
-            let word = e as usize / 64;
-            if word >= self.styled.len() {
-                self.styled.resize(word + 1, 0);
-            }
-            self.styled[word] |= 1 << (e % 64);
+            self.styled.insert(e);
             self.styles.insert(e, text.into());
         }
     }
@@ -85,12 +126,8 @@ impl Entrances {
 
     pub(crate) fn forget(&mut self, e: u32) {
         self.remove_style(e);
-        if !self.realized.is_empty() {
-            self.realized.remove(&e);
-        }
-        if !self.gained.is_empty() {
-            self.gained.remove(&e);
-        }
+        self.realized.remove(e);
+        self.gained.remove(e);
         if !self.active.is_empty() {
             self.active.remove(&e);
         }
@@ -118,7 +155,7 @@ impl Entrances {
 
     #[inline(always)]
     pub(crate) fn affects_reach(&self, e: u32) -> bool {
-        !self.paths.is_empty() && self.paths.contains(&e)
+        self.paths.contains(e)
     }
 }
 
@@ -132,7 +169,7 @@ impl PageLayout {
                 return false;
             }
             if tree.is_lazy(parent) {
-                return !self.entrances.gained.contains(&row);
+                return !self.entrances.gained.contains(row);
             }
             if !tree.n(parent).kind.transparent() {
                 return false;
@@ -202,7 +239,7 @@ impl PageLayout {
                 let n = tree.n(id);
                 let parent = n.parent;
                 if tree.style(id).has(crate::layout::style::flag::HIDDEN)
-                    || self.entrances.realized.contains(&id)
+                    || self.entrances.realized.contains(id)
                     || !self.shows_row(id, size, &mut rows)
                     || parent != NIL && tree.n(parent).kind == Kind::Fits && tree.chosen(parent) != id
                 {
@@ -424,6 +461,32 @@ fn exit_style_membership_follows_reused_elements() {
 }
 
 #[test]
+fn members_answer_like_a_hash_set() {
+    let (mut members, mut expected) = (Members::default(), std::collections::HashSet::new());
+    let mut seed = 7u32;
+    for step in 0..20_000 {
+        seed = seed.wrapping_mul(0x915f_77f5).wrapping_add(1);
+        let e = (seed >> 16) % if step % 4000 < 2000 { 130 } else { 5000 };
+        match seed >> 8 & 7 {
+            0..=3 => assert_eq!(members.insert(e), expected.insert(e)),
+            4..=6 => {
+                members.remove(e);
+                expected.remove(&e);
+            }
+            _ if step % 97 == 0 => {
+                members.clear();
+                expected.clear();
+            }
+            _ => {}
+        }
+        assert_eq!(members.contains(e), expected.contains(&e));
+        assert_eq!(members.count, expected.len());
+        assert_eq!(members.is_empty(), expected.is_empty());
+    }
+    assert!((0..6000).all(|e| members.contains(e) == expected.contains(&e)));
+}
+
+#[test]
 fn a_second_look_at_a_list_keeps_the_rows_it_gained() {
     let mut entrances = Entrances::default();
     let list = InstanceId(4);
@@ -432,8 +495,8 @@ fn a_second_look_at_a_list_keeps_the_rows_it_gained() {
     entrances.row(7, list, 0);
     entrances.row(8, list, 1);
     entrances.row(9, list, 2);
-    assert!(entrances.realized.contains(&7));
-    assert!(!entrances.realized.contains(&8) && !entrances.realized.contains(&9));
-    assert!(!entrances.gained.contains(&7));
-    assert!(entrances.gained.contains(&8) && entrances.gained.contains(&9));
+    assert!(entrances.realized.contains(7));
+    assert!(!entrances.realized.contains(8) && !entrances.realized.contains(9));
+    assert!(!entrances.gained.contains(7));
+    assert!(entrances.gained.contains(8) && entrances.gained.contains(9));
 }

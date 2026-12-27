@@ -139,7 +139,6 @@ pub(super) struct Motion {
     since: f64,
     spring: Option<f64>,
     moving: bool,
-    pub(super) drawn: bool,
 }
 
 impl Motion {
@@ -156,7 +155,6 @@ impl Motion {
             since: 0.,
             spring: None,
             moving: false,
-            drawn: false,
         }
     }
 
@@ -215,7 +213,6 @@ impl Motion {
             self.random.0 = seed;
             self.ranges = voice.ranges;
         }
-        self.drawn = true;
         let size = [frame.width, frame.height];
         let resized = self.size != size;
         self.size = size;

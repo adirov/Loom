@@ -59,11 +59,7 @@ pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
     let mut parts = characters(text)
         .map(|s| {
             let first = s.chars().next().unwrap_or_default();
-            WordPart {
-                text: s,
-                letter: first.is_alphabetic(),
-                number: first.is_numeric(),
-            }
+            WordPart::classified(s, first.is_alphabetic(), first.is_numeric())
         })
         .peekable();
     let mut previous = None;
@@ -80,7 +76,7 @@ pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
             .text
             .chars()
             .next()
-            .is_some_and(|c| c == '\u{fffd}' || c.len_utf16() == 2);
+            .is_some_and(|c| c == '\u{fffd}' || c.len_utf16() == 2 || c.is_alphanumeric());
         if !special && !part.is_word(previous, parts.peek().copied()) {
             if inside {
                 return Some(start..end);
@@ -193,6 +189,18 @@ mod tests {
             let mut results = vec![];
             matches(text, query, |r| results.push(r));
             assert_eq!(results, wanted);
+        }
+    }
+
+    #[test]
+    fn a_double_click_never_takes_a_part_of_a_keycap() {
+        for (text, at, utf16, utf8) in [
+            ("a1️⃣ b", 1, 0..4, 0..8),
+            ("a 1️⃣", 2, 2..5, 2..9),
+            ("1️⃣,2️⃣", 0, 0..3, 0..7),
+        ] {
+            assert_eq!(word(text, at, true), Some(utf16), "{text}");
+            assert_eq!(word(text, at, false), Some(utf8), "{text}");
         }
     }
 }

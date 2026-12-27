@@ -174,7 +174,13 @@ private extension LoomView {
 }
 
 public extension LoomView {
-    func pinRows(to source: LoomView?) { surface.pinRows(of: source?.surface) }
+    func pinRows(to source: LoomView?) {
+        rowPinSource?.rowPinFollowers.remove(self)
+        rowPinSource = source
+        source?.rowPinFollowers.insert(self)
+        surface.pinRows(of: source?.surface)
+    }
+
     func holdRowPins() { surface.holdRowPins() }
     func releaseRowPins(_ policy: LoomRowMotionPolicy?) { surface.releaseRowPins(duration: policy?.duration ?? 0, timing: .named(policy?.preset ?? "easeOut")) }
 

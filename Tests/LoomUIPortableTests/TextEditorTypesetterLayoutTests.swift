@@ -147,13 +147,23 @@ final class TextEditorTypesetterLayoutTests: XCTestCase {
     func testAHostMovesLinesAndSpacesParagraphs() {
         let laid = layout("aaa\nbbb\n", width: 100)
         let height = laid.lines[0].rect.height
-        laid.rules = TextEditorLineRules(line: { rect, index in index < 4 ? rect : CGRect(x: 10, y: 0, width: rect.width - 30, height: rect.height) },
+        laid.rules = LoomEditorLineRules(line: { rect, index in index < 4 ? rect : CGRect(x: 10, y: 0, width: rect.width - 30, height: rect.height) },
                                          before: { $0 == 4 ? 5 : 0 }, after: { $0 == 3 ? 6 : 0 })
         XCTAssertEqual(laid.lines.map(\.rect), [CGRect(x: 0, y: 0, width: 100, height: height + 6), CGRect(x: 10, y: height + 6, width: 70, height: height + 5)])
         XCTAssertEqual(laid.lines[1].used.minX, 10)
         XCTAssertEqual(laid.lastEmptyLine.minX, 10)
         laid.rules = nil
         XCTAssertEqual(laid.lines[1].rect.minY, height)
+    }
+
+    func testOneLineEndsWithAnEllipsisAndKeepsTheWholeTextInReach() {
+        let cut = width("aaa bb") + width("…"), laid = layout("aaa bb WWWW\nddd\n", width: cut + 1)
+        laid.isOneLine = true
+        XCTAssertEqual(laid.used.width, cut, accuracy: 0.01)
+        XCTAssertEqual(laid.used.height, laid.lines[0].rect.height)
+        XCTAssertEqual(laid.segments(of: NSRange(location: 0, length: 16)).map(\.range), [NSRange(location: 0, length: 12)])
+        laid.replace(NSRange(location: 3, length: 9), with: Sample.plain(""))
+        XCTAssertEqual(laid.used.width, width("aaaddd"))
     }
 
     func testWordsStopAtParagraphs() {

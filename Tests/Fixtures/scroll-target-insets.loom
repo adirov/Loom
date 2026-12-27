@@ -1,0 +1,7 @@
+state inset = 40
+ScrollView { VStack(spacing: 0) { for r in range(20) key r { Rect().fill("#3366cc").frame(height: 40).fillWidth().id("r\(r)") } } }
+    .contentInsets(top: inset, bottom: inset).scrollerInsets(top: inset, bottom: inset).id("s")
+on grow(undefined) {
+    let huge = pow(10, 300) * pow(10, 300)
+    inset = undefined ? huge - huge : huge
+}

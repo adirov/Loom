@@ -57,6 +57,17 @@ fn refit(path: &mut Path, old: Option<Rect>, new: Option<Rect>, frame: Frame) {
     }
 }
 
+pub(in crate::display) fn placed(shown: &str, resting: &str, frame: Frame) -> Option<Frame> {
+    let (shown, resting) = (bounds(&parse(shown)?)?, bounds(&parse(resting)?)?);
+    let place = Transform::fit(resting, frame.width, frame.height);
+    let side = |start: f64, length: f64, whole: f64| {
+        if length > 0. { (start, length) } else { (start - whole / 2., whole) }
+    };
+    let (x, width) = side(place.a * shown.min_x() + place.tx, place.a * shown.width.abs(), frame.width);
+    let (y, height) = side(place.d * shown.min_y() + place.ty, place.d * shown.height.abs(), frame.height);
+    Some(Frame { x: frame.x + x, y: frame.y + y, width, height })
+}
+
 fn encoded(path: &Path) -> Option<Arc<str>> {
     let mut data = String::new();
     let mut points = path.points.iter();
@@ -287,6 +298,13 @@ mod tests {
         outline.aim(&start, false, frame, None, false, 1.5);
         assert!(!outline.running());
         assert!(outline.shown.is_none());
+    }
+
+    #[test]
+    fn a_flat_outline_is_placed_on_its_line() {
+        let frame = Frame { x: 5., y: 5., width: 100., height: 40. };
+        assert_eq!(placed("M0 0L5 0", "M0 0L10 0", frame), Some(Frame { width: 50., ..frame }));
+        assert_eq!(placed("M0 0L0 5", "M0 0L0 10", frame), Some(Frame { height: 20., ..frame }));
     }
 
     #[test]

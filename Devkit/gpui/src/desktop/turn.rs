@@ -74,6 +74,7 @@ impl Placement {
     }
 }
 
+#[derive(Clone)]
 pub struct Turned {
     pub id: u64,
     pub place: Placement,

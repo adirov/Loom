@@ -1,0 +1,12 @@
+state shown = true
+ZStack {
+    if shown {
+        HStack(spacing: 0) {
+            Media("sticker:mark").frame(width: 20, height: 20)
+            ZStack { Rect().fill("#ffffff").frame(width: 20, height: 20) Media("sticker:mark").frame(width: 20, height: 20) }.opacity(0.5)
+            Media("sticker:mark").frame(width: 20, height: 20).blend("multiply")
+            Media("sticker:mark").frame(width: 20, height: 20).blur(2)
+            ZStack(alignment: .topLeading) { Media("sticker:mark").frame(width: 18, height: 18) }.frame(width: 20, height: 20).cornerRadius(8).clip()
+        }.transition("|fade/1/linear")
+    }
+}.frame(width: 100, height: 20).background("#ffffff")

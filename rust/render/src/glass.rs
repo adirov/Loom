@@ -42,6 +42,32 @@ impl Frost {
             && (self.saturation as f32).is_finite()
             && (self.brightness as f32).is_finite()
     }
+
+    pub fn from_panel(force_blur: bool, dark: bool, tint: Option<Rgba>) -> Self {
+        let (blur, saturation, brightness, tone) = frost_tone(force_blur, dark);
+        Self {
+            blur,
+            saturation,
+            brightness,
+            tone: packed(tone, 1.),
+            tint: packed(tint.unwrap_or([0.; 4]), 1.),
+        }
+    }
+}
+
+pub fn frost_tone(force_blur: bool, dark: bool) -> (f64, f64, f64, Rgba) {
+    if force_blur {
+        if dark {
+            (30., 0.87, 0., [0.23, 0.23, 0.23, 0.46])
+        } else {
+            (30., 0.19, 0., [0.98, 0.98, 0.98, 0.795])
+        }
+    } else if dark {
+        let gray = f64::from(0x60) / 255.;
+        (5.5, 1.12, 0., [gray, gray, gray, 0.4])
+    } else {
+        (5.5, 1.19, 0.055, [1., 1., 1., 0.365])
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -102,37 +128,9 @@ impl Panel {
             own.filter(|_| self.custom_tint)
         } else {
             shown
-        }
-        .unwrap_or([0.; 4]);
-        let frost = if self.force_blur {
-            Frost {
-                blur: 30.,
-                saturation: if dark { 0.87 } else { 0.19 },
-                brightness: 0.,
-                tone: packed(
-                    if dark {
-                        [0.23, 0.23, 0.23, 0.46]
-                    } else {
-                        [0.98, 0.98, 0.98, 0.795]
-                    },
-                    1.,
-                ),
-                tint: packed(tint, 1.),
-            }
-        } else {
-            Frost {
-                blur: 5.5,
-                saturation: if dark { 1.12 } else { 1.19 },
-                brightness: if dark { 0. } else { 0.055 },
-                tone: if dark {
-                    0x60606066
-                } else {
-                    packed([1., 1., 1., 0.365], 1.)
-                },
-                tint: packed(tint, 1.),
-            }
         };
-        let opaque = self.force_blur && tint[3] >= 1.;
+        let frost = Frost::from_panel(self.force_blur, dark, tint);
+        let opaque = self.force_blur && tint.is_some_and(|c| c[3] >= 1.);
         let border = self.border.unwrap_or(true);
         let panel = Quad {
             shape,

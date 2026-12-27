@@ -33,6 +33,10 @@ impl PageLayout {
         self.overscan = Some(Overscan { scroll, sides });
     }
 
+    pub(super) fn scrolled_sides(&self) -> Option<(u32, [f64; 2])> {
+        self.overscan.map(|over| (over.scroll, over.sides))
+    }
+
     pub(crate) fn seen_through(&self, e: u32, clip: Frame, frame: Frame) -> Frame {
         match self.overscan {
             Some(Overscan { scroll, sides: [above, below] }) if scroll == e => {

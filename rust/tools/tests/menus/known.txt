@@ -1,0 +1,61 @@
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: Russian letters find a row in a menu of a document
+> {"at": 5.15, "kind": "type", "text": "к"}
+  - menu.0.lit 1
+
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: Russian letters find a row in a menu of a document
+> {"at": 5.6, "kind": "type", "text": "уд"}
+  - menu.0.lit 2
+
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: Russian letters find a row in a menu of the app
+> {"at": 5.6, "kind": "type", "text": "к"}
+  - menu.0.lit 1
+
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: a letter with an accent finds its row, however the title is stored
+> {"at": 5.6, "kind": "type", "text": "é"}
+  - menu.0.lit 0
+
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: a letter with an accent finds its row, however the title is stored
+> {"at": 6.05, "kind": "type", "text": "e"}
+  - menu.0.lit 1
+
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: a letter and its tone mark, typed one after the other, find their row
+> {"at": 6.05, "kind": "type", "text": "น"}
+  - menu.0.lit 0
+
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: a letter and its tone mark, typed one after the other, find their row
+> {"at": 6.05, "kind": "type", "text": "ำ"}
+  - menu.0.lit 1
+
+# This crate leaves letters beyond ASCII to the bridge. MenuRecordingTests plays the line with both.
+== menus: capital letters find a row in Greek
+> {"at": 6.05, "kind": "type", "text": "ΑΠΟΣ"}
+  - menu.0.lit 1
+
+# The bridge rounds the place of a row to whole points. MenuRecordingTests plays the line with both.
+== menus: letters scroll a high menu in a window of an odd height
+> {"at": 6.5, "kind": "type", "text": "row 20"}
+  - menu.0.row.16 42 20 111 2
+  - menu.0.row.17 42 22 111 28
+  - menu.0.row.18 42 50 111 28
+  - menu.0.row.19 42 78 111 28
+  - menu.0.row.20 42 106 111 28
+  - menu.0.row.21 42 134 111 28
+  - menu.0.row.22 42 162 111 28
+  - menu.0.row.23 42 190 111 28
+  - menu.0.row.24 42 218 111 3
+  + menu.0.row.16 42 20 111 2.5
+  + menu.0.row.17 42 22.5 111 28
+  + menu.0.row.18 42 50.5 111 28
+  + menu.0.row.19 42 78.5 111 28
+  + menu.0.row.20 42 106.5 111 28
+  + menu.0.row.21 42 134.5 111 28
+  + menu.0.row.22 42 162.5 111 28
+  + menu.0.row.23 42 190.5 111 28
+  + menu.0.row.24 42 218.5 111 2.5

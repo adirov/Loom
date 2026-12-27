@@ -79,6 +79,13 @@ impl PictureLayer {
         self.0.canvas().whole()
     }
 
+    pub fn image(&self) -> Option<loom_pixels::Image<'_>> {
+        let area = self.area();
+        let width = usize::try_from(area.columns.end - area.columns.start).ok()?;
+        let height = usize::try_from(area.rows.end - area.rows.start).ok()?;
+        loom_pixels::Image::new(self.bgra(), width, height, width.checked_mul(4)?)
+    }
+
     pub fn empty(&self) -> Self {
         Self::from_canvas(self.0.canvas().empty())
     }

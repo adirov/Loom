@@ -32,10 +32,8 @@ final class FlightTests: XCTestCase {
     }
 
     private func makeWindow() -> NSView {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
-        window.contentView = content
+        let window = NSWindow(content)
         windows.append(window)
         return content
     }

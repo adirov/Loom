@@ -18,7 +18,7 @@ fn main() -> Result<(), String> {
     let scale: f64 = scale
         .to_str()
         .and_then(|s| s.parse().ok())
-        .filter(|s| [1., 1.25, 1.5, 2.].contains(s))
+        .filter(|s| [1., 1.25, 1.5, 2., 2.5].contains(s))
         .ok_or("invalid scale")?;
     let factor = if scale.fract() == 0. { scale } else { scale * 100. } as u32;
     let background = std::env::var_os("LOOM_PROOF_WHITE_HOST").map(|_| 0xffffffff);

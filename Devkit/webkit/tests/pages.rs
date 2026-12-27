@@ -42,6 +42,10 @@ const CLIPBOARD: &str = "<body style='margin:0'><script>const tell = body => win
 <input id=old value=older style='position:absolute;left:0;top:120px'>\
 <button style='position:absolute;left:0;top:80px;width:100px;height:40px' onclick=\"old.select(); document.execCommand('copy'); tell('written')\">old</button>";
 
+const MENUS: &str = "<body style='margin:0'><style>body > * {position:absolute;left:0;height:20px;width:100px;margin:0;padding:0;border:0}</style>\
+<a href='second' style='top:0'>link link link</a><input id=line value='one two' style='top:30px'><input id=secret type=password value='secret' style='top:60px'>\
+<div style='top:90px'>plain words</div><input id=own value='own menu' style='top:120px' oncontextmenu='event.preventDefault(); window.asked = true'>";
+
 impl Engine {
     fn start(mut open: Value) -> Self {
         let (stream, other) = UnixStream::pair().unwrap();
@@ -104,6 +108,7 @@ impl Engine {
                 let frame = url.strip_prefix("app://site/frame-").map(|kind| format!("<body style='margin:0'><iframe src='go-{kind}' style='border:0'></iframe>"));
                 let body = match url {
                     "app://site/first" => PAGE,
+                    "app://site/look" => "<style>body{background:#fff}@media(prefers-color-scheme:dark){body{background:#123}}</style><body><script>const look = matchMedia('(prefers-color-scheme:dark)'), seen = [look.matches]; look.onchange = () => seen.push(look.matches)</script>",
                     "app://site/form" => FORM,
                     "app://site/clipboard" | "app://other/clipboard" => CLIPBOARD,
                     "app://site/form-frame" => "<body style='margin:0'><input style='position:absolute;left:20px;top:10px;width:80px;height:20px;padding:0;border:0'>",
@@ -113,6 +118,7 @@ impl Engine {
                     "app://site/go-later" => "<body style='margin:0'><button style='position:absolute;width:100px;height:40px' onclick=\"setTimeout(() => location.href = 'second', 100)\">b</button>",
                     "app://site/go-get" => "<body style='margin:0'><form action=second><button style='position:absolute;width:100px;height:40px'>b</button></form>",
                     "app://site/go-post" => "<body style='margin:0'><form action=second method=post><button style='position:absolute;width:100px;height:40px'>b</button></form>",
+                    "app://site/menus" => MENUS,
                     "app://site/frame" => "<script>window.webkit.messageHandlers.app.postMessage({from:'frame'})</script>",
                     _ => frame.as_deref().unwrap_or_default(),
                 };
@@ -137,10 +143,20 @@ impl Engine {
     }
 
     fn click(&mut self, x: u32, y: u32) {
+        self.press(x, y, 1);
+    }
+
+    fn press(&mut self, x: u32, y: u32, button: u32) {
         self.send(json!({"do": "pointer", "kind": 0, "x": x, "y": y}));
         for kind in [1, 2] {
-            self.send(json!({"do": "pointer", "kind": kind, "x": x, "y": y, "button": 1, "clicks": 1}));
+            self.send(json!({"do": "pointer", "kind": kind, "x": x, "y": y, "button": button, "clicks": 1}));
         }
+    }
+
+    fn commands(&mut self, x: u32, y: u32) -> Vec<(String, bool)> {
+        self.press(x, y, 3);
+        let offered = self.wait(|event| event["event"] == "options");
+        offered["entries"].as_array().unwrap().iter().map(|entry| (entry["command"].as_str().unwrap().to_owned(), entry["enabled"] == true)).collect()
     }
 
     fn call(&mut self, function: &str, arguments: Value, isolated: bool) -> Value {
@@ -201,6 +217,19 @@ fn a_page_is_drawn_and_takes_clicks_the_wheel_and_text() {
 }
 
 #[test]
+fn a_page_has_the_look_of_the_app_and_follows_it() {
+    let mut engine = Engine::start(json!({}));
+    for (step, (is_dark, color)) in [(true, [0x33, 0x22, 0x11]), (false, [255, 255, 255]), (true, [0x33, 0x22, 0x11])].into_iter().enumerate() {
+        engine.send(json!({"do": "size", "width": 200, "height": 160, "scale": 1, "dark": is_dark}));
+        if step == 0 {
+            engine.load("app://site/look");
+        }
+        engine.color(100, 80, color);
+    }
+    assert_eq!(engine.call("return seen", json!({}), false)["value"], json!([true, false, true]));
+}
+
+#[test]
 fn a_frame_in_a_sandbox_has_no_origin() {
     let mut engine = Engine::start(json!({}));
     engine.send(json!({"do": "load", "url": "app://site/first"}));
@@ -254,6 +283,38 @@ fn only_a_clicked_link_is_a_link() {
             assert_eq!(asked["link"], link, "{page}");
         }
     }
+}
+
+#[test]
+fn a_right_click_offers_what_can_be_done_with_the_text_or_the_link() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/menus");
+    engine.send(json!({"do": "focus", "value": true}));
+    let entry = |command: &str, enabled: bool| (command.to_owned(), enabled);
+    let fresh = [entry("cut", false), entry("copy", false), entry("paste", true), entry("selectAll", true)];
+    let selected = [entry("cut", true), entry("copy", true), entry("paste", true), entry("selectAll", true)];
+    assert_eq!(engine.commands(50, 10), [entry("copyLink", true)]);
+    engine.send(json!({"do": "choose", "index": 0}));
+    assert_eq!(engine.wait(|event| event["event"] == "copied")["text"], "app://site/second");
+    assert_eq!(engine.commands(50, 40), fresh);
+    engine.send(json!({"do": "choose", "index": 3}));
+    assert_eq!(engine.commands(5, 40), selected);
+    engine.send(json!({"do": "choose", "index": 0}));
+    assert_eq!(engine.wait(|event| event["event"] == "copied")["text"], "one two");
+    assert_eq!(engine.commands(50, 40), fresh);
+    engine.send(json!({"do": "choose", "index": 2, "text": "pasted"}));
+    engine.send(json!({"do": "choose", "index": 2, "text": "again"}));
+    let line = engine.call("while (line.value !== 'pasted') await new Promise(requestAnimationFrame); await new Promise(done => setTimeout(done, 100)); return line.value", json!({}), false);
+    assert_eq!(line["value"], "pasted");
+    engine.call("secret.select()", json!({}), false);
+    assert_eq!(engine.commands(50, 70), fresh);
+    engine.send(json!({"do": "choose"}));
+    assert_eq!(engine.commands(50, 100), []);
+    engine.call("own.select()", json!({}), false);
+    engine.seen.clear();
+    engine.press(50, 130, 3);
+    engine.call("while (!window.asked) await new Promise(requestAnimationFrame); await new Promise(done => setTimeout(done, 300))", json!({}), false);
+    assert!(engine.seen.iter().all(|event| event["event"] != "options" || event["entries"] == json!([])), "{:?}", engine.seen);
 }
 
 #[test]
@@ -499,4 +560,38 @@ fn a_page_tells_where_text_is_typed_and_takes_composed_text() {
     assert!(near(&inner, 50.0, 310.0), "{inner}");
     engine.send(json!({"do": "run", "script": "document.activeElement.blur()", "call": 9}));
     engine.wait(|event| event["event"] == "field" && event["field"].is_null());
+}
+
+#[test]
+fn typing_can_be_undone_and_done_again_unless_the_page_does_it_itself() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/form");
+    engine.send(json!({"do": "focus", "value": true}));
+    engine.field("line.focus()");
+    let press = |engine: &mut Engine, key: &str, modifiers: u32| {
+        for down in [true, false] {
+            engine.send(json!({"do": "key", "key": key, "text": if modifiers == 0 { key } else { "" }, "modifiers": modifiers, "down": down}));
+        }
+    };
+    let undone = |typed: &str| json!({"typed": typed, "kind": "historyUndo"});
+    let redone = |typed: &str| json!({"typed": typed, "kind": "historyRedo"});
+    press(&mut engine, "a", 0);
+    press(&mut engine, "b", 0);
+    engine.wait(|event| event["body"]["typed"] == "ab");
+    engine.send(json!({"do": "insert", "text": " cd"}));
+    engine.wait(|event| event["body"]["typed"] == "ab cd");
+    press(&mut engine, "z", 2);
+    let back = engine.wait(|event| event["body"]["kind"] == "historyUndo")["body"]["typed"].as_str().unwrap().to_owned();
+    assert!(back.len() < 5, "{back}");
+    press(&mut engine, "z", 3);
+    engine.wait(|event| event["body"] == redone("ab cd"));
+    press(&mut engine, "z", 2);
+    engine.wait(|event| event["body"] == undone(&back));
+    press(&mut engine, "y", 2);
+    engine.wait(|event| event["body"] == redone("ab cd"));
+    engine.call("window.own = []; line.addEventListener('keydown', event => { own.push(event.key); event.preventDefault() })", json!({}), false);
+    press(&mut engine, "z", 2);
+    press(&mut engine, "y", 2);
+    let kept = engine.call("while (own.length < 2) await new Promise(requestAnimationFrame); await new Promise(done => setTimeout(done, 200)); return [own.join(), line.value]", json!({}), false);
+    assert_eq!(kept["value"], json!(["z,y", "ab cd"]));
 }

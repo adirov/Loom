@@ -156,7 +156,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         document.symbols = symbols
         let queries = LoomStandardLibrary.environmentQueries
         let drawnScale = pixels ? Double(CommandLine.arguments[3]).map(Value.double) : nil
-        var extraCalls: [Value] = [], overlayReplies: [String: [[Value]]] = [:]
+        var extraCalls: [Value] = [], overlayReplies: [String: [[Value]]] = [:], rebound = (0..<0, 0..<0)
         let overlays = ["effects.fly", "effects.play"].filter(document.functions.contains)
         func recordOverlay(_ name: String, in registry: LoomLibraries, through live: LoomLibraries) {
             registry.implementAction(name) { args, call in
@@ -211,7 +211,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 }
             }
             for name in overlays { recordOverlay(name, in: traced, through: live) }
+            let opened = (screen.test.recordedCalls.count, extraCalls.count)
             screen.runtime.libraries = traced
+            rebound = (opened.0..<screen.test.recordedCalls.count, opened.1..<extraCalls.count)
         }
         clock = { [weak test = screen.test] in test?.seconds ?? 0 }
         if mode == "drawing-hosts" { screen.runtime.publishViewSize(screen.test.size(for: document)) }
@@ -353,12 +355,20 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 else { response = .null }
                 return .list([.string(name), .string(kind), .list(args), .bool(reply != nil), reply ?? .null, response])
             }
+            func boundOnce(_ calls: [Value], _ rebound: Range<Int>) -> [Value] {
+                var dropped: Set<Int> = []
+                for call in calls[rebound].compactMap(\.asList) where call[1] == .string("source") {
+                    let first = calls[..<rebound.lowerBound].indices.first { !dropped.contains($0) && calls[$0].asList?.prefix(3) == call.prefix(3) }
+                    if let first { dropped.insert(first) }
+                }
+                return calls.indices.filter { !dropped.contains($0) }.map { calls[$0] }
+            }
             let answered = extraCalls.map { call -> Value in
                 guard let fields = call.asList, let overlay = fields[0].asString.flatMap(overlayReply) else { return call }
                 return .list(fields.dropLast() + [overlay])
             }
             var fields: [Value] = [.int(1 + script.steps.count), .double(size.width), .double(size.height),
-                             .bool(scenario.theme == "dark"), .list(calls + answered), .bool(scenario.direction == "rtl")]
+                             .bool(scenario.theme == "dark"), .list(boundOnce(calls, rebound.0) + boundOnce(answered, rebound.1)), .bool(scenario.direction == "rtl")]
             if !scenario.strings.isEmpty { fields.append(.record(scenario.strings)) }
             packet(encoded(.list(fields)), to: hosts)
         }

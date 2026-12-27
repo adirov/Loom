@@ -1,11 +1,13 @@
 import gzip
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from pixels import page
+from pixels import compare, page
 
 
 INK = '''import text
@@ -28,6 +30,7 @@ ZStack {
 
 
 def check(swift, native):
+    fractional_text(swift, native)
     render(swift, native, INK)
     render(swift, native, '''ZStack {
     Rect().fill("#ffffff").frame(width: 160, height: 120)
@@ -37,16 +40,40 @@ def check(swift, native):
 ''')
 
 
+def prepare(swift, source):
+    bundle, hosts = source.parent / "bundle", source.parent / "hosts"
+    subprocess.run([swift, "prepare", source, bundle], check=True)
+    hosts.touch()
+    return bundle, hosts, subprocess.check_output([swift, "project", bundle, hosts])
+
+
+def fractional_text(swift, native):
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "fractional.loom"
+        source.write_text('''ZStack {
+    Text("Hello, Loom! Привет, мир! مرحبا שלום").font(size: 13).textAlign(.center)
+        .pixelSnap(false).offset(x: 0.375, y: 0.625).frame(width: 128)
+}.frame(width: 160, height: 80).background("surface")
+''', encoding="utf-8")
+        source.with_suffix(".mock.json").write_text(json.dumps(dict(
+            width=160, height=80, theme="light", scenarios={"night": {"theme": "dark"}})))
+        bundle, hosts, events = prepare(swift, source)
+        steps = int((bundle / "steps").read_text())
+        env = dict(os.environ, LOOM_CAPTURE_RETAIN_RESOURCES="1")
+        for scale in (1.25, 1.5, 2.5):
+            left = subprocess.check_output([swift, "pixels", bundle, str(scale)], env=env, timeout=60)
+            right = subprocess.check_output([native, bundle, hosts, str(scale)], input=events, env=env, timeout=60)
+            result = compare(io.BytesIO(left), io.BytesIO(right), steps, scale, [])
+            if result["status"] != "equal" or result["nonuniformFrames"] != steps:
+                raise ValueError(f"{scale}x fractional text: {result}")
+
+
 def render(swift, native, body):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         source = root / "ink-origin.loom"
-        bundle = root / "bundle"
         source.write_text(body)
-        subprocess.run([swift, "prepare", source, bundle], check=True)
-        hosts = root / "hosts"
-        hosts.touch()
-        events = subprocess.check_output([swift, "project", bundle, hosts])
+        bundle, _, events = prepare(swift, source)
         (root / "steps.gz").write_bytes(gzip.compress(events))
         row = dict(recorded=True, page=str(source), bundle=str(bundle), projection=str(root))
         result = page(row, swift, native, 60, root)

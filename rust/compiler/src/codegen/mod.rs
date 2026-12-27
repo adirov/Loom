@@ -1564,7 +1564,7 @@ impl<'a> Codegen<'a> {
                         self.foldable.insert(f, false);
                         return false;
                     }
-                    Instr::Call(builtin, _) if builtin.needs_environment() => {
+                    Instr::Call(builtin, count) if builtin.waits_for_page(*count) => {
                         self.foldable.insert(f, false);
                         return false;
                     }

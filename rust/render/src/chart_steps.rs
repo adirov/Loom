@@ -531,6 +531,112 @@ impl StepFills {
             let y = button.y + ((button.height - height) * 0.5).floor() + 0.5;
             drawing.label(label, button.x + 10.5, y, tint);
         }
+        if let Some(overlay) = chart.overlay {
+            if let Some(crosshair) = overlay.crosshair {
+                let color = if theme.dark { 0xbacce173 } else { 0x182d3b59 };
+                drawing.rect(
+                    Frame {
+                        x: area.x + crosshair.x,
+                        y: area.y + crosshair.y,
+                        width: crosshair.width,
+                        height: crosshair.height,
+                    },
+                    color,
+                    0.,
+                );
+            }
+            let card = packed(theme.token("card"), 1.);
+            for bullet in &overlay.bullets {
+                let Some(&series_color) = colors.get(bullet.series) else {
+                    continue;
+                };
+                let rect = Frame {
+                    x: area.x + bullet.frame.x - 1.,
+                    y: area.y + bullet.frame.y - 1.,
+                    width: bullet.frame.width + 2.,
+                    height: bullet.frame.height + 2.,
+                };
+                drawing.rect(rect, card, (rect.width * 0.5) as f32);
+                if let Some(quad) = drawing.quads.last_mut() {
+                    quad.border = 2.;
+                    quad.border_color = series_color;
+                }
+            }
+            if let Some(tip) = overlay.tooltip {
+                use loom_runtime::display::{ChartTooltipInk, ChartTooltipMark};
+                let mut failed = None;
+                let plan = tip.plan(frame.width, scale, |text, bold| {
+                    if text.is_empty() || failed.is_some() {
+                        return 0.;
+                    }
+                    match line(text, 12., if bold { 700. } else { 400. }) {
+                        Ok(label) => label.width,
+                        Err(error) => {
+                            failed = Some(error);
+                            0.
+                        }
+                    }
+                });
+                if let Some(error) = failed {
+                    return Err(error);
+                }
+                let box_frame = Frame {
+                    x: frame.x + plan.x,
+                    y: area.y + 5.,
+                    width: plan.width,
+                    height: plan.height,
+                };
+                let radius = plan.corner_radius as f32;
+                let shadow_color = if theme.dark { 0x00000059 } else { 0x00000024 };
+                drawing.commands.push(Command::Shadow(drawing.shadows.len() as u32));
+                drawing.shadows.push(crate::list::Shadow {
+                    shape: crate::list::BoxShape {
+                        frame: box_frame,
+                        radii: [radius; 4],
+                        smooth: false,
+                    },
+                    offset: [0., 2.],
+                    blur: 8.,
+                    spread: 0.,
+                    inset: false,
+                    color: shadow_color,
+                });
+                let card_alpha = if theme.dark { 0.94 } else { 0.96 };
+                let card_fill = packed(theme.token("card"), card_alpha);
+                let border_color = if theme.dark { 0xffffff24 } else { 0x00000014 };
+                drawing.rect(box_frame, card_fill, radius);
+                if let Some(quad) = drawing.quads.last_mut() {
+                    quad.border = 1.;
+                    quad.border_color = border_color;
+                }
+                let text_rgba = theme.token("text");
+                let text_tint = packed(text_rgba, 1.);
+                let soft_tint = packed(text_rgba, 0.75);
+                let resolve = |ink: ChartTooltipInk| match ink {
+                    ChartTooltipInk::Text => text_tint,
+                    ChartTooltipInk::SoftText => soft_tint,
+                    ChartTooltipInk::Secondary => secondary,
+                    ChartTooltipInk::Series(i) => colors.get(i).copied().unwrap_or(text_tint),
+                };
+                for mark in plan.marks {
+                    match mark {
+                        ChartTooltipMark::Text { text, bold, ink, baseline } => {
+                            let label = line(&text, 12., if bold { 700. } else { 400. })?;
+                            let y = box_frame.y + baseline[1] - label.ascent;
+                            drawing.label(label, box_frame.x + baseline[0], y, resolve(ink));
+                        }
+                        ChartTooltipMark::Currency { currency, ink, origin } => {
+                            drawing.currency_icon(
+                                &currency,
+                                box_frame.x + origin[0],
+                                box_frame.y + origin[1],
+                                resolve(ink),
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
         Ok(Some(drawing))
     }
 
@@ -554,12 +660,14 @@ impl StepFills {
         let mut names: Vec<String> = Vec::with_capacity(legend.chips.len());
         let mut raw_colors: Vec<String> = Vec::with_capacity(legend.chips.len());
         let mut active = Vec::with_capacity(legend.chips.len());
+        let mut shifts = Vec::with_capacity(legend.chips.len());
         let mut counts = Vec::with_capacity(legend.chips.len());
         for chip in legend.chips {
             counts.push(chip.title.chars().count() as u32);
             names.push(chip.title);
             raw_colors.push(chip.color);
             active.push(chip.active);
+            shifts.push(chip.shift);
         }
         let colors = Self::chart_colors(snapshot, &raw_colors);
         let fitted_text = |name: &str, shown: Shown| -> String {
@@ -595,13 +703,14 @@ impl StepFills {
         let opaque = |color: u32, alpha: f64| {
             (color & 0xffffff00) | (alpha.clamp(0., 1.) * 255.).round() as u32
         };
-        for ((chip, name), (&color, &is_on)) in placed
+        for (((chip, name), (&color, &is_on)), &shift) in placed
             .into_iter()
             .zip(&names)
             .zip(colors.iter().zip(&active))
+            .zip(&shifts)
         {
             let rect = Frame {
-                x: frame.x + chip.frame.x,
+                x: frame.x + chip.frame.x + shift,
                 y: frame.y + chip.frame.y,
                 width: chip.frame.width,
                 height: chip.frame.height,

@@ -33,11 +33,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     var padding: CGFloat {
         get { settings.padding }
-        set {
-            guard newValue != settings.padding else { return }
-            settings.padding = newValue
-            invalidate()
-        }
+        set { set(\.padding, newValue) }
     }
 
     func setInk(_ color: LoomColor?, in range: NSRange) {
@@ -73,18 +69,27 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         onEdit?(NSRange(location: range.location, length: length), delta, true, true)
     }
 
+    var isOneLine: Bool {
+        get { settings.isOneLine }
+        set { set(\.isOneLine, newValue) }
+    }
+
+    private func set<Value: Equatable>(_ setting: WritableKeyPath<TextEditorTypesetSettings, Value>, _ value: Value) {
+        guard value != settings[keyPath: setting] else { return }
+        settings[keyPath: setting] = value
+        invalidate()
+    }
+
+    private var shown: Range<Int> { settings.isOneLine ? 0..<min(1, entries.count) : entries.indices }
+
     var text: NSAttributedString { storage }
 
     var width: CGFloat {
         get { settings.width }
-        set {
-            guard newValue != settings.width else { return }
-            settings.width = newValue
-            invalidate()
-        }
+        set { set(\.width, newValue) }
     }
 
-    var rules: TextEditorLineRules? {
+    var rules: LoomEditorLineRules? {
         get { settings.rules }
         set {
             settings.rules = newValue
@@ -104,10 +109,6 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         storage.replaceExactly(in: range, with: text.storable)
         changesItself = false
         edited(range, length: text.length, in: region)
-    }
-
-    func setText(_ text: NSAttributedString) {
-        replace(NSRange(location: 0, length: storage.length), with: text)
     }
 
     private var characters: NSString { storage.mutableString }
@@ -180,7 +181,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     private func enumerate(_ range: NSRange, _ body: (Place, NSRange) -> Void) {
         guard range.length > 0, !entries.isEmpty else { return }
-        for index in paragraphs(from: range.location, through: NSMaxRange(range) - 1) {
+        for index in paragraphs(from: range.location, through: NSMaxRange(range) - 1).clamped(to: shown) {
             let paragraph = typeset(index), top = top(of: index)
             for window in paragraph.windows[max(0, paragraph.windows.prefixEnd { $0.start + starts[index] <= range.location } - 1)...] {
                 let start = starts[index] + window.start, first = max(0, range.location - start)
@@ -197,7 +198,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     var used: CGRect {
         if let knownUsed { return knownUsed }
         var result = CGRect.null
-        for index in entries.indices {
+        for index in shown {
             let top = top(of: index)
             result = result.union(typeset(index).used.offsetBy(dx: 0, dy: top))
         }
@@ -213,7 +214,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     private var ending: (rect: CGRect, used: CGRect)? {
         let length = storage.length
         if length > 0 {
-            guard let scalar = Unicode.Scalar(characters.character(at: length - 1)), TextEditorTypesetParagraph.lineBreaks.contains(scalar) else { return nil }
+            guard !settings.isOneLine, let scalar = Unicode.Scalar(characters.character(at: length - 1)), TextEditorTypesetParagraph.lineBreaks.contains(scalar) else { return nil }
         }
         let fields = length > 0 ? storage.attributes(at: length - 1, effectiveRange: nil) : [:]
         let style = TextEditorParagraphStyle(fields[.paragraphStyle]), size = heights.height(LoomFont.attribute(fields[.font]))
@@ -264,10 +265,6 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     func trailingX(at character: Int) -> CGFloat {
         guard let (line, _, start, _) = place(at: character), let cell = line.cell(at: character - start) else { return 0 }
         return cell.maxX
-    }
-
-    func frame(of range: NSRange) -> CGRect? {
-        segments(of: range).reduce(nil) { $0?.union($1.bounds) ?? $1.bounds }
     }
 
     func hit(_ point: CGPoint) -> (character: Int, fraction: CGFloat) {
@@ -338,7 +335,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     func flags() -> [(mark: LoomTextCheckingSession.Mark, range: NSRange)] { spelling.runs.map { ($0.value, $0.range) } }
 
     func drawn(in area: CGRect, visit: (_ line: TextEditorTypesetLine, _ start: Int, _ top: CGFloat) -> Void) {
-        for index in entries.indices {
+        for index in shown {
             let top = top(of: index)
             guard top < area.maxY else { return }
             let paragraph = typeset(index)

@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ForwardedGlassPressTests: XCTestCase {
+final class ForwardedGlassPressTests: DesktopStageTestCase {
     func testForwardedPressesOnGroupedGlass() throws {
         try checkForwardedPresses(grouped: true)
     }
@@ -20,21 +20,7 @@ final class ForwardedGlassPressTests: XCTestCase {
     }
 
     private func checkForwardedPresses(grouped: Bool, transformed: Bool = false) throws {
-        let previousSurface = LoomView.makeSurface
-        let previousNow = LoomHostMotion.now
-        let previousGlassClock = GlassClock.override
-        let previousNeedsFrame = LoomHostMotion.onNeedsFrame
-        let previousDrawsFrames = Desktop.drawsFrames
-        DesktopStage.install()
-        Desktop.drawsFrames = true
-        defer {
-            LoomView.makeSurface = previousSurface
-            LoomHostMotion.now = previousNow
-            GlassClock.override = previousGlassClock
-            LoomHostMotion.onNeedsFrame = previousNeedsFrame
-            Desktop.drawsFrames = previousDrawsFrames
-        }
-
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let size = CGSize(width: 240, height: 120)
         let window = LoomViewWindow(size: size)
         let anchor = transformed ? ".anchor(x: 0.25, y: 1)" : ""
@@ -70,7 +56,7 @@ final class ForwardedGlassPressTests: XCTestCase {
         let origin = LoomHostClock.now
         var time = 0.0
         LoomHostMotion.now = { origin + time }
-        GlassClock.override = { time }
+        hold(GlassClock.override, { time }) { GlassClock.override = $0 }
         var painted: [String: CGRect] = [:]
         surface.draw { name, canvas, rect in
             painted[name] = canvas.t.bounds(rect)

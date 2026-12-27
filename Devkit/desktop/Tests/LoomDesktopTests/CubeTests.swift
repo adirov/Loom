@@ -162,20 +162,12 @@ final class CubeTests: XCTestCase {
     }
 
     func testDesktopStageCollectsHostedStoryPagesFollowingCube() throws {
-        let drew = Desktop.drawsFrames
         DesktopStage.install()
+        defer { Desktop.leaveStage() }
         prepareDesktopText()
-        Desktop.drawsFrames = true
-        let savedNow = LoomHostMotion.now
-        var clock = savedNow()
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        var clock = LoomHostMotion.now()
         LoomHostMotion.now = { clock }
-        defer {
-            Desktop.endDocuments()
-            LoomView.makeSurface = nil
-            LoomHostMotion.now = savedNow
-            LoomHostMotion.onNeedsFrame = nil
-            Desktop.drawsFrames = drew
-        }
         let stageSize = CGSize(width: 900, height: 700)
         let window = LoomViewWindow(size: stageSize)
         let doc = try LoomCompiler.compile("""

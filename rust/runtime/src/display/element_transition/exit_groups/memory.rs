@@ -72,12 +72,27 @@ impl Memory {
 
     pub(super) fn owner(&mut self, page: &PageLayout, e: u32, host: Host) -> Option<u32> {
         let stop = host.map_or(NIL, |(host, _)| host);
-        let known = &mut self.known[e as usize];
-        if known.round != self.round || known.host != stop {
-            let owner = page.exit_owner(e, host).unwrap_or(NIL);
-            *known = Known { round: self.round, host: stop, owner, ..*known };
+        let tree = &page.layout.tree;
+        let mut at = e;
+        let owner = loop {
+            if at == NIL || at == stop {
+                break NIL;
+            }
+            let known = &self.known[at as usize];
+            if known.round == self.round && known.host == stop {
+                break known.owner;
+            }
+            if page.owns_exit(at) {
+                break at;
+            }
+            at = tree.n(at).parent;
+        };
+        let mut from = e;
+        while from != at {
+            self.known[from as usize] = Known { round: self.round, host: stop, owner, ..self.known[from as usize] };
+            from = tree.n(from).parent;
         }
-        let owner = (known.owner != NIL).then_some(known.owner);
+        let owner = (owner != NIL).then_some(owner);
         debug_assert_eq!(owner, page.exit_owner(e, host));
         owner
     }

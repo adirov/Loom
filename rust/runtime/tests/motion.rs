@@ -756,6 +756,34 @@ fn the_sides_of_a_border_move_with_their_view() {
 }
 
 #[test]
+fn a_moving_outline_keeps_the_place_of_its_resting_shape() {
+    let data = bytes(include_str!("fixtures/moving-outline.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    let mut outlines = |time: f64, turns: bool| {
+        if turns {
+            session.step(&[Event::Handler("turn", &[])]).unwrap();
+        }
+        page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        let mut elements = BTreeMap::new();
+        visit(&page, &session, page.root(), &mut elements);
+        ["moved", "keyed"].map(|id| {
+            let own = scene.commands.iter().filter(|command| command.element == elements[id]);
+            let found = own.filter_map(|command| match command.step {
+                Step::Path { frame, fits: true, .. } => Some([frame.x, frame.y, frame.width, frame.height]),
+                _ => None,
+            });
+            found.last().unwrap()
+        })
+    };
+    let [[x, y, ..], [_, below, ..]] = outlines(1.0, false);
+    outlines(1.0, true);
+    assert_eq!(outlines(1.5, false), [[x + 12.5, y + 12.5, 75.0, 75.0], [x + 25.0, below, 75.0, 75.0]]);
+    assert_eq!(outlines(2.1, false)[0], [x, y, 100.0, 100.0]);
+}
+
+#[test]
 fn key_frames_move_the_stroke_of_a_dashed_or_uneven_border() {
     let text = include_str!("fixtures/stroked-borders.txt");
     let data = bytes(text.trim_end().strip_prefix("page ").unwrap());

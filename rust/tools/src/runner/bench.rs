@@ -1,4 +1,4 @@
-use super::{Environment, Prepared, Screen, compiled, prepare};
+use super::{Prepared, Runner, Screen, compiled};
 use crate::{
     Record, Value,
     arguments::{Arguments, OPTIONS},
@@ -58,7 +58,8 @@ pub fn command(args: &[String]) -> Result<String, String> {
         .transpose()
         .map_err(|e| e.to_string())?
         .map(|file| file.with_extension("").with_extension("loom"));
-    let report = measure(&targets, fixture.as_deref(), &configured.env, runs);
+    let runner = Runner::new(&configured.env)?;
+    let report = measure(&targets, fixture.as_deref(), &runner, runs);
     if let Some(output) = parsed.values.get("--output") {
         save(Path::new(output), &crate::export::pretty(&report.value()))?;
     }
@@ -162,7 +163,7 @@ impl Report {
 fn measure(
     targets: &[(PathBuf, Option<&str>)],
     fixture: Option<&Path>,
-    env: &Environment,
+    runner: &Runner<'_>,
     runs: i64,
 ) -> Report {
     let mut report = Report {
@@ -183,7 +184,7 @@ fn measure(
         }
         let source = fs::read_to_string(file).map_err(|e| e.to_string());
         let loaded = source.and_then(|source| {
-            let (compiled, libraries) = compiled(file, &source, env, false)?;
+            let (compiled, libraries) = compiled(file, &source, runner.env, false)?;
             let document = compiled.document;
             let scenarios = Scenarios::load(fixture.unwrap_or(file))?;
             let scenario = scenarios.resolve(name.unwrap_or("default"))?.clone();
@@ -202,7 +203,8 @@ fn measure(
     }
     let mut ready = Vec::new();
     for ((id, libraries, scenario), document) in sources.iter().zip(documents) {
-        let opened = prepare(document, libraries, env, Default::default())
+        let opened = runner
+            .prepare(document, libraries, Default::default())
             .and_then(|page| time(&page, scenario).map(|_| page));
         match opened {
             Ok(page) => ready.push((id, page, scenario)),

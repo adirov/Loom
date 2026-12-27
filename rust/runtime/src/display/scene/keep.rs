@@ -1,4 +1,5 @@
 use super::{Command, Effect, Scene, SceneGradient, Scope, Step};
+use crate::display::KeptRange;
 use crate::display::list::{MAX_LAYERS, Op};
 use crate::display::mask::MaskOperand;
 use crate::display::outline::{PathSource, Traces};
@@ -243,6 +244,7 @@ impl Scene {
         while self.seen.pop_if(|seen| seen.cmd_end > at).is_some() {}
         while self.exits.unseen.pop_if(|start| *start >= at as usize).is_some() {}
         while self.loops.pop_if(|known| known.0 >= at as usize).is_some() {}
+        while self.kept_ranges.pop_if(|kept| kept.first + kept.count > at).is_some() {}
     }
 
     pub(super) fn turn_over(&mut self, keeps: bool) {
@@ -263,6 +265,14 @@ impl Scene {
 
     pub fn kept_commands(&self) -> usize {
         self.kept
+    }
+
+    pub fn turn(&self) -> u64 {
+        self.turn
+    }
+
+    pub fn kept_since(&self, turn: u64) -> &[KeptRange] {
+        if turn.checked_add(1) == Some(self.turn) { &self.kept_ranges } else { &[] }
     }
 }
 
@@ -408,6 +418,7 @@ pub(super) fn keep_scene_subtree(
     }
     let (verb_end, point_end) = into.traces.lens();
     into.kept += cmd_count;
+    into.kept_ranges.push(KeptRange { first: cmd_base, before: seen.cmd_first, count: cmd_count as u32 });
     let index = into.seen.len() as u32;
     into.seen.push(SceneSeen {
         element: e,

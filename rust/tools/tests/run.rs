@@ -172,3 +172,38 @@ fn run_keeps_the_input_when_the_journal_path_names_it() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn run_keeps_both_scenario_file_formats_when_journal_path_names_them() {
+    let root = std::env::temp_dir().join(format!("loom-run-scenario-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let page = root.join("page.loom");
+    fs::write(&page, "Text(\"hello\")").unwrap();
+
+    for (extension, fixture) in [
+        ("mock.json", r#"{"width":80,"height":40}"#),
+        ("mock.loom", r#"scenario "default" { theme("light") }"#),
+    ] {
+        let scenario = page.with_extension(extension);
+        fs::write(&scenario, fixture).unwrap();
+        let args = |journal: &Path| {
+            [
+                page.to_str().unwrap().to_owned(),
+                "--journal".into(),
+                journal.to_str().unwrap().to_owned(),
+            ]
+        };
+
+        let ordinary = root.join(format!("{extension}.journal.json"));
+        command(&args(&ordinary)).unwrap();
+        assert!(ordinary.is_file());
+
+        assert_eq!(
+            command(&args(&scenario)).unwrap_err(),
+            "the journal path would overwrite an input file"
+        );
+        assert_eq!(fs::read_to_string(&scenario).unwrap(), fixture);
+        fs::remove_file(scenario).unwrap();
+    }
+    fs::remove_dir_all(root).unwrap();
+}

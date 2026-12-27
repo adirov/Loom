@@ -17,6 +17,7 @@ pub(crate) mod numeric;
 pub(crate) mod spans;
 pub(crate) mod standard;
 pub(crate) mod text;
+pub(crate) mod text_rows;
 mod wire;
 
 use crate::binary::Constants;

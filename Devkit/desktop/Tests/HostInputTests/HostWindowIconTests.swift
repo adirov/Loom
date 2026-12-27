@@ -31,4 +31,14 @@ final class HostWindowIconTests: XCTestCase {
             XCTAssertTrue(icon.asked.isEmpty)
         }
     }
+
+    func testWithoutAChosenIconTheWindowShowsTheProgramsOwn() throws {
+        let own = Icon(512, 512), chosen = Icon(1024, 512)
+        HostWindowIcon.fallback = own
+        defer { HostWindowIcon.fallback = nil }
+        XCTAssertNotNil(HostWindowIcon.chosen(nil))
+        XCTAssertNotNil(HostWindowIcon.chosen(chosen))
+        XCTAssertEqual(own.asked, [CGSize(width: 256, height: 256)])
+        XCTAssertEqual(chosen.asked, [CGSize(width: 256, height: 128)])
+    }
 }

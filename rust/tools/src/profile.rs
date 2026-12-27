@@ -19,28 +19,35 @@ pub struct Profile {
 
 impl Profile {
     pub fn load(dir: &Path) -> Result<Self, String> {
-        Self::load_with(dir, &mut |_, _| {})
+        Self::load_with(dir, &mut |_, _| {}, &mut |_| {})
     }
 
     pub(crate) fn load_with(
         dir: &Path,
         observe: &mut impl FnMut(&Library, &Value),
+        track: &mut impl FnMut(&Path),
     ) -> Result<Self, String> {
-        let body = files::bytes(&dir.join("profile.json"), 2 << 20, false)?;
+        let manifest_path = dir.join("profile.json");
+        let body = files::bytes(&manifest_path, 2 << 20, false)?;
+        track(&manifest_path);
         std::str::from_utf8(&body).map_err(|_| "Invalid JSON")?;
         let value = json::read(&body, 65_536, 24, true).ok_or("Invalid JSON")?;
         let name = value
             .string("name")
             .ok_or("profile name must be text")?
             .into();
-        let read =
-            |p: &str| fs::read_to_string(files::profile_path(dir, p)?).map_err(|e| e.to_string());
-        let prelude = value.string("prelude").map(read).transpose()?;
-        let prelude_path = value
-            .string("prelude")
-            .map(|p| files::profile_path(dir, p))
+        let mut resolve = |raw: &str| {
+            let path = files::profile_path(dir, raw)?;
+            track(&path);
+            Ok::<_, String>(path)
+        };
+        let read = |path: &Path| fs::read_to_string(path).map_err(|e| e.to_string());
+        let prelude_path = value.string("prelude").map(&mut resolve).transpose()?;
+        let prelude = prelude_path.as_deref().map(read).transpose()?;
+        let prelude_docs = value
+            .string("preludeDocs")
+            .map(|raw| read(&resolve(raw)?))
             .transpose()?;
-        let prelude_docs = value.string("preludeDocs").map(read).transpose()?;
         let mut docs = BTreeMap::new();
         if let Some(entries) = value.field("docs").as_record() {
             for (name, path) in entries.iter() {
@@ -50,7 +57,7 @@ impl Profile {
                 {
                     docs.insert(
                         name.to_string(),
-                        read(path.as_str().ok_or("doc path must be text")?)?,
+                        read(&resolve(path.as_str().ok_or("doc path must be text")?)?)?,
                     );
                 }
             }
@@ -61,14 +68,14 @@ impl Profile {
             .as_list()
             .ok_or("profile libraries must be a list")?
         {
-            let path = files::profile_path(dir, lib.as_str().ok_or("library path must be text")?)?;
+            let path = resolve(lib.as_str().ok_or("library path must be text")?)?;
             let (lib, raw) = manifest(&path)?;
             observe(&lib, &raw);
             libraries.push(lib);
         }
         let icons = value
             .string("icons")
-            .map(|raw| icon_table(&files::profile_path(dir, raw)?))
+            .map(|raw| icon_table(&resolve(raw)?))
             .transpose()?;
         let mut modules = BTreeMap::new();
         if let Some(paths) = value.field("modules").as_record() {
@@ -81,8 +88,7 @@ impl Profile {
                 }) {
                     return Err(format!("Invalid host module {name}"));
                 }
-                let path =
-                    files::profile_path(dir, path.as_str().ok_or("module path must be text")?)?;
+                let path = resolve(path.as_str().ok_or("module path must be text")?)?;
                 let text = String::from_utf8(files::bytes(&path, 1 << 20, true)?)
                     .map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
                 modules.insert(name.to_string(), text.replace("\r\n", "\n"));
@@ -90,10 +96,13 @@ impl Profile {
         }
         let contracts = value
             .string("contracts")
-            .map(|raw| crate::catalog::load(&files::profile_path(dir, raw)?))
+            .map(|raw| crate::catalog::load(&resolve(raw)?))
             .transpose()?
             .unwrap_or_default();
-        let reference_prelude = value.string("referencePrelude").map(read).transpose()?;
+        let reference_prelude = value
+            .string("referencePrelude")
+            .map(|raw| read(&resolve(raw)?))
+            .transpose()?;
         Ok(Self {
             name,
             prelude,

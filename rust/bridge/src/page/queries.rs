@@ -1,5 +1,5 @@
 use super::{PageHandle, find, frame::Writer, host, number};
-use loom_runtime::{controls::Point, session::Input};
+use loom_runtime::{controls::Point, layout::tree::Kind, session::Input};
 
 pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let handle = find::<PageHandle>(id)?;
@@ -75,7 +75,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         }
         [Input::Text("fieldOrder")] => {
             for item in page.snapshot().ok()?.session.instances() {
-                if item.kind == loom_runtime::layout::tree::Kind::TextField as u8 {
+                if item.kind == Kind::TextField as u8 || item.kind == Kind::SearchField as u8 {
                     w.put(&item.identity.0.to_le_bytes())?;
                 }
             }
@@ -84,7 +84,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let at = u32::try_from(instance).ok()?;
             let session = page.snapshot().ok()?.session;
             let item = session.instances().get(at as usize)?;
-            if item.kind != loom_runtime::layout::tree::Kind::TextField as u8 {
+            if item.kind != Kind::TextField as u8 && item.kind != Kind::SearchField as u8 {
                 return None;
             }
             let locals = session.instance_locals(at)?;
@@ -142,6 +142,10 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("presentMoves"), Input::Bool(throughout)] => {
             live.moves.present(page, throughout, &mut w)?;
         }
+        [Input::Text("searchField"), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.put(&page.search_field_at(point).ok()??.to_le_bytes())?;
+        }
         [Input::Text("control"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
             w.byte(page.control_hit(point).ok()?.is_some().into())?;
@@ -152,19 +156,41 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 "tap" => page.control_hit(point),
                 _ => page.context_hit(point, kind == "menuText"),
             }.ok()??;
-            let at = hit.instance;
-            let frame = page.control_frame(at).ok()?;
-            let session = page.snapshot().ok()?.session;
-            let item = session.instances().get(at as usize)?;
-            let locals = session.instance_locals(at)?;
-            w.put(&item.identity.0.to_le_bytes())?;
-            w.u32(item.node.0)?;
-            w.floats(&[hit.point.x, hit.point.y, frame.x, frame.y, frame.width, frame.height])?;
-            w.count(locals.len())?;
-            for &value in locals {
-                w.value(session.values(), value, 0)?;
+            write_hit(page, hit, &mut w, false)?;
+        }
+        [Input::Text("contextMenu"), x, y, Input::Bool(text_menu)] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            match page.context_menu(point, text_menu).ok()? {
+                loom_runtime::page::ContextMenu::None => w.byte(0)?,
+                loom_runtime::page::ContextMenu::Fallback => w.byte(1)?,
+                loom_runtime::page::ContextMenu::Hit(hit) => {
+                    w.byte(2)?;
+                    write_hit(page, hit, &mut w, true)?;
+                }
             }
-            host::append_element(session, at, &mut w.0)?;
+        }
+        [Input::Text("segmentSlots"), Input::Text(id)] => {
+            write_segments(page, page.named_instance(id)?, &mut w)?;
+        }
+        [Input::Text("segmentSlots"), Input::Int(node), Input::Int(name)] => {
+            let at = {
+                let items = page.snapshot().ok()?.session.instances();
+                items.iter().enumerate().position(|(i, item)| {
+                    i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
+                })? as u32
+            };
+            write_segments(page, at, &mut w)?;
+        }
+        [Input::Text("measure"), width] => {
+            let raw = number(width)?;
+            let max_width = if raw < 0. || !raw.is_finite() { f64::INFINITY } else { raw };
+            let was = live.metrics.missing;
+            live.metrics.missing = false;
+            let size = live.page.measure_root(&mut live.metrics, loom_runtime::layout::box_model::Size { width: max_width, height: f64::INFINITY }).ok()?;
+            let missing = live.metrics.missing;
+            live.metrics.missing = was;
+            if missing || !size.width.is_finite() || !size.height.is_finite() { return None; }
+            w.floats(&[size.width, size.height])?;
         }
         [Input::Text("cursor"), x, y, Input::Bool(buttons), Input::Bool(hidden), action,
             Input::Bool(link), Input::Bool(field), Input::Bool(selectable)] => {
@@ -399,6 +425,11 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             for (at, item) in snapshot.session.instances().iter().enumerate() {
                 if let Some(list) = lazy {
                     if item.parent.is_some_and(|parent| parent >= list) {
+                        use loom_runtime::layout::tree::Kind;
+                        let kind = Kind::from_code(item.kind)?;
+                        if kind.is_input() || matches!(kind, Kind::Scene3D | Kind::Media) {
+                            return None;
+                        }
                         continue;
                     }
                     lazy = None;
@@ -442,6 +473,36 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
+fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::controls::hit::Hit, w: &mut Writer, with_segment: bool) -> Option<()> {
+    let at = hit.instance;
+    let frame = page.control_frame(at).ok()?;
+    let session = page.snapshot().ok()?.session;
+    let item = session.instances().get(at as usize)?;
+    let locals = session.instance_locals(at)?;
+    w.put(&item.identity.0.to_le_bytes())?;
+    w.u32(item.node.0)?;
+    w.floats(&[hit.point.x, hit.point.y, frame.x, frame.y, frame.width, frame.height])?;
+    if with_segment {
+        let segment = if item.kind == loom_runtime::layout::tree::Kind::Segments as u8 {
+            page.strip_slot(item.identity, hit.point.x).map_or(-1, |i| i as i64)
+        } else { -1 };
+        w.put(&segment.to_le_bytes())?;
+    }
+    w.count(locals.len())?;
+    for &value in locals { w.value(session.values(), value, 0)?; }
+    host::append_element(session, at, &mut w.0)
+}
+
+fn write_segments(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
+    let frame = page.control_frame(at).ok()?;
+    let identity = page.snapshot().ok()?.session.instances().get(at as usize)?.identity;
+    let slots = page.strip_slots(identity)?;
+    w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+    w.count(slots.len())?;
+    for s in slots { w.floats(&[s.x, s.y, s.width, s.height])?; }
+    Some(())
+}
+
 #[test]
 fn context_hits_keep_the_local_point_and_skip_disabled_rows() {
     let id = super::motion_tests::test_page(r#"state hits = 0
@@ -461,6 +522,14 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn opening_frames_require_the_editor_to_be_outside_the_virtual_rows() {
+        let id = test_page(r#"state query = ""
+ScrollView { List { for i in range(100) key i { SearchField("Name", text: $query).frame(height: 32) }.rowHeight(32) } }"#);
+        assert!(query(id, &[Input::Text("openingFrames")]).is_none());
+        assert!(crate::free(id));
+    }
 
     #[test]
     fn opening_frames_leave_out_lazy_rows_and_keep_following_siblings() {
@@ -659,5 +728,39 @@ fn holding_a_key_keeps_the_same_row_in_the_window_across_insertions() {
     assert_eq!(f64::from_le_bytes(bottom[..8].try_into().unwrap()), 0.);
     assert_eq!(i64::from_le_bytes(bottom[9..].try_into().unwrap()), 66);
     query(id,&[Input::Text("releaseRow"),scroll]).unwrap();
+    assert!(crate::free(id));
+}
+
+#[test]
+fn context_menu_handles_segments_empty_space_and_natural_measure() {
+    let document = super::motion_tests::test_document(r#"state picked = -1
+VStack(spacing: 0) {
+    Segments(titles: ["One", "Two", "Three"], selected: 0).frame(width: 240, height: 34).onMenu { picked = segment }.id("s")
+    Rect().frame(width: 240, height: 40)
+    Text("hello")
+}"#);
+    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = host::tests::hosted(&hex, 1);
+    let slots = query(id, &[Input::Text("segmentSlots"), Input::Text("s")]).unwrap();
+    let f64_at = |b: &[u8], i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    let (fx, fy) = (f64_at(&slots, 0), f64_at(&slots, 8));
+    let count = u32::from_le_bytes(slots[32..36].try_into().unwrap()) as usize;
+    assert_eq!(count, 3);
+    for expected in 0..3usize {
+        let off = 36 + expected * 32;
+        let sx = f64_at(&slots, off) + f64_at(&slots, off + 16) / 2.;
+        let hit = query(id, &[Input::Text("contextMenu"), Input::Double(fx + sx), Input::Double(fy + 17.), Input::Bool(true)]).unwrap();
+        assert_eq!(hit[0], 2);
+        assert_eq!(i64::from_le_bytes(hit[61..69].try_into().unwrap()), expected as i64);
+    }
+    let miss = query(id, &[Input::Text("contextMenu"), Input::Double(fx + 20.), Input::Double(fy + 50.), Input::Bool(true)]).unwrap();
+    assert_eq!(miss, [0]);
+    let text_fb = query(id, &[Input::Text("contextMenu"), Input::Double(fx + 120.), Input::Double(fy + 80.), Input::Bool(true)]).unwrap();
+    assert_eq!(text_fb, [1]);
+    let text_no_menu = query(id, &[Input::Text("contextMenu"), Input::Double(fx + 120.), Input::Double(fy + 80.), Input::Bool(false)]).unwrap();
+    assert_eq!(text_no_menu, [0]);
+    let measured = query(id, &[Input::Text("measure"), Input::Double(-1.)]).unwrap();
+    assert_eq!(measured.len(), 16);
+    assert!(f64_at(&measured, 0) >= 240. && f64_at(&measured, 8) >= 74.);
     assert!(crate::free(id));
 }

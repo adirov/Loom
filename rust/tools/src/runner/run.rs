@@ -316,13 +316,13 @@ pub fn command(args: &[String]) -> Result<String, String> {
     let output = crate::agent::task::standardized(Path::new(output));
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
-    if output
-        .canonicalize()
-        .ok()
-        .zip(file.canonicalize().ok())
-        .is_some_and(|(output, source)| output == source)
-    {
-        return Err("the journal path would overwrite the input source".into());
+    if let Ok(destination) = output.canonicalize() {
+        if destination == file {
+            return Err("the journal path would overwrite the input source".into());
+        }
+        if super::shot::protected_inputs(Some(&file), &parsed, &configured).contains(&destination) {
+            return Err("the journal path would overwrite an input file".into());
+        }
     }
     let env = &configured.env;
     let log = Rc::new(Log::default());

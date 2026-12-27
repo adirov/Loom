@@ -19,7 +19,7 @@ use std::{
 use webkit2gtk::{
     BackForwardListItem, FileChooserRequest, FindOptions, LoadEvent, NavigationPolicyDecision, NavigationType, NetworkError, OptionMenu, PermissionRequest, PolicyDecision, PolicyDecisionType, PolicyError,
     ResponsePolicyDecision, ScriptDialog, ScriptDialogType, URIRequest, URISchemeRequest, URISchemeResponse, UserContentInjectedFrames, UserContentManager, UserMediaPermissionRequest,
-    UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes, AuthenticationRequestExt, BackForwardListExt, HitTestResultExt, CookieManagerExt, DownloadExt, FileChooserRequestExt, FindControllerExt, NavigationPolicyDecisionExt, OptionMenuExt, PermissionRequestExt, PolicyDecisionExt, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt, UserMediaPermissionRequestExt, WebContextExt, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebViewExtManual,
+    UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes, ContextMenu, ContextMenuAction, HitTestResult, AuthenticationRequestExt, BackForwardListExt, ContextMenuExt, ContextMenuItemExt, HitTestResultExt, CookieManagerExt, DownloadExt, FileChooserRequestExt, FindControllerExt, NavigationPolicyDecisionExt, OptionMenuExt, PermissionRequestExt, PolicyDecisionExt, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt, UserMediaPermissionRequestExt, WebContextExt, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebViewExtManual,
 };
 
 const MAX_SIDE: f64 = 8192.0;
@@ -45,6 +45,7 @@ struct Page {
     failed: Cell<bool>,
     searching: Cell<Option<u64>>,
     options: RefCell<Option<OptionMenu>>,
+    commands: RefCell<Vec<Value>>,
     inner: Cell<Option<(f64, f64)>>,
 }
 
@@ -226,6 +227,7 @@ impl Page {
             failed: Cell::new(false),
             searching: Cell::new(None),
             options: RefCell::default(),
+            commands: RefCell::default(),
             inner: Cell::new(None),
         });
         page.listen(&context, &content, name, command);
@@ -427,7 +429,13 @@ impl Page {
                 with(&|page| page.tell("cursor", json!({"shape": shape})));
             }
         });
-        view.connect_context_menu(|_, _, _, _| true);
+        view.connect_context_menu({
+            let with = with.clone();
+            move |_, menu, _, target| {
+                with(&|page| page.offer_commands(menu, target));
+                true
+            }
+        });
         view.connect_show_option_menu({
             let with = with.clone();
             move |_, menu, _, area| {
@@ -436,6 +444,13 @@ impl Page {
             }
         });
         view.connect_show_notification(|_, _| true);
+        view.connect_local("key-press-event", true, |values| {
+            let step = values[1].get::<gdk::Event>().ok()?.downcast_ref::<gdk::EventKey>().and_then(input::step);
+            if let (Some(step), Ok(view)) = (step, values[0].get::<WebView>()) {
+                view.execute_editing_command(step);
+            }
+            Some(step.is_some().to_value())
+        });
         let fills = |value: bool| {
             let with = with.clone();
             move |_: &WebView| {
@@ -497,7 +512,7 @@ impl Page {
     }
 
     fn offer(self: &Rc<Self>, menu: &OptionMenu, area: &gdk::Rectangle) {
-        self.choose(None);
+        self.choose(None, "");
         let entries: Vec<Value> = (0..menu.n_items())
             .filter_map(|at| menu.item(at))
             .map(|mut item| json!({"title": item.label().unwrap_or_default().as_str(), "enabled": item.is_enabled(), "header": item.is_group_label(), "checked": item.is_selected()}))
@@ -513,7 +528,43 @@ impl Page {
         self.tell("options", json!({"entries": entries, "x": area.x(), "y": area.y(), "width": area.width(), "height": area.height()}));
     }
 
-    fn choose(&self, index: Option<u32>) {
+    fn offer_commands(self: &Rc<Self>, menu: &ContextMenu, target: &HitTestResult) {
+        self.choose(None, "");
+        let link = target.link_uri().unwrap_or_default();
+        let commands: Vec<Value> = menu
+            .items()
+            .iter()
+            .filter_map(|item| {
+                let command = match item.stock_action() {
+                    ContextMenuAction::Cut => "cut",
+                    ContextMenuAction::Copy => "copy",
+                    ContextMenuAction::Paste => "paste",
+                    ContextMenuAction::SelectAll => "selectAll",
+                    ContextMenuAction::CopyLinkToClipboard => "copyLink",
+                    _ => return None,
+                };
+                Some(json!({"command": command, "enabled": item.gaction().is_none_or(|action| action.is_enabled()), "link": link.as_str()}))
+            })
+            .collect();
+        self.commands.replace(commands.clone());
+        self.tell("options", json!({"entries": commands}));
+    }
+
+    fn edit(self: &Rc<Self>, command: &Value, pasted: &str) {
+        match text(command, "command") {
+            command @ ("cut" | "copy") => self.perform(&json!({"do": "copy", "cuts": command == "cut"})),
+            "paste" => self.view.execute_editing_command_with_argument("InsertText", pasted),
+            "selectAll" => self.view.execute_editing_command("SelectAll"),
+            "copyLink" => self.tell("copied", json!({"text": command["link"]})),
+            _ => {}
+        }
+    }
+
+    fn choose(self: &Rc<Self>, index: Option<u32>, pasted: &str) {
+        let commands = self.commands.take();
+        if let Some(command) = index.and_then(|index| commands.get(index as usize)) {
+            self.edit(command, pasted);
+        }
         let Some(menu) = self.options.take() else { return };
         if let Some(index) = index.filter(|index| *index < menu.n_items()) {
             menu.activate_item(index);
@@ -657,7 +708,7 @@ impl Page {
             }
             "insert" => view.execute_editing_command_with_argument("InsertText", text(command, "text")),
             "commit" => input::commit(view, text(command, "text")),
-            "choose" => self.choose(command["index"].as_u64().and_then(|index| u32::try_from(index).ok())),
+            "choose" => self.choose(command["index"].as_u64().and_then(|index| u32::try_from(index).ok()), text(command, "text")),
             "copy" => {
                 let (page, cuts) = (Rc::downgrade(self), command["cuts"] == true);
                 view.evaluate_javascript(scripts::SELECTED, Some(scripts::WORLD), None, gio::Cancellable::NONE, move |result| {
@@ -676,6 +727,9 @@ impl Page {
                 view.set_background_color(&gdk::RGBA::new(part(0), part(1), part(2), part(3)));
             }
             "size" => {
+                if let Some(is_dark) = command["dark"].as_bool() {
+                    window::dress(is_dark);
+                }
                 let side = |name| input::number(command, name).clamp(1.0, MAX_SIDE).round() as i32;
                 view.set_zoom_level(input::number(command, "scale").clamp(0.25, 8.0));
                 view.set_size_request(side("width"), side("height"));
@@ -695,8 +749,8 @@ impl Page {
         }
     }
 
-    fn end(&self) {
-        self.choose(None);
+    fn end(self: &Rc<Self>) {
+        self.choose(None, "");
         self.view.stop_loading();
         for question in self.questions.take().into_values() {
             match question {

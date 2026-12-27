@@ -1440,3 +1440,92 @@ fn submenu_uses_the_current_parent_and_skips_separator_rows() {
     assert!(crate::free(page));
     assert!(crate::page::menu_frame(page, 4).is_none());
 }
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct SliderBounds {
+    pub value: f64,
+    pub middle: f64,
+    pub valid: bool,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub fn slider(low: f64, high: f64, value: f64, has_mid: bool, mid: f64) -> SliderBounds {
+    let low = if low.is_finite() { low } else { 0. };
+    let high = if high.is_finite() { high } else { 1. };
+    if !(high > low) {
+        return SliderBounds::default();
+    }
+    let current = if value.is_finite() { value.clamp(low, high) } else { low };
+    let middle = if has_mid && mid.is_finite() {
+        mid.clamp(low, high)
+    } else {
+        low + (high - low) / 2.
+    };
+    SliderBounds { value: current, middle, valid: true }
+}
+
+pub fn segment_slot(x: f64, frames: &[ControlRect]) -> isize {
+    frames
+        .iter()
+        .position(|f| x >= f.x && x < f.x + f.width)
+        .map_or(-1, |i| i as isize)
+}
+
+pub fn menu_point(frame: ControlRect, has_local: bool, lx: f64, ly: f64) -> ControlRect {
+    let (x, y) = if has_local {
+        (lx, ly)
+    } else {
+        (frame.width / 2., frame.height / 2.)
+    };
+    ControlRect { x, y, width: frame.x + x, height: frame.y + y }
+}
+
+pub fn reveal_valid(values: &[f64], band: f64) -> bool {
+    values.len() >= 8
+        && values.len() <= 480
+        && values.len().is_multiple_of(4)
+        && (0. ..=1.).contains(&band)
+        && values.iter().all(|v| (0. ..=1.).contains(v))
+        && values.ends_with(&[1., 1., 1., 1.])
+}
+
+pub fn typed_span(text: &str) -> Span {
+    let Some(start) = text.find(char::is_alphanumeric) else { return Span::default() };
+    let end = text.rfind(char::is_alphanumeric).map_or(start, |i| i + text[i..].chars().next().map_or(0, char::len_utf8));
+    Span { start, end }
+}
+
+#[test]
+fn menu_control_geometry_and_validation_match_swift() {
+    let invalid = slider(2., 1., 1.5, false, 0.);
+    assert!(!invalid.valid);
+    let ok = slider(0., 2., 3., true, -1.);
+    assert!(ok.valid && ok.value == 2. && ok.middle == 0.);
+    let half = slider(1., 3., f64::NAN, false, 0.);
+    assert!(half.valid && half.value == 1. && half.middle == 2.);
+    let slots = [
+        ControlRect { x: 0., y: 0., width: 80., height: 30. },
+        ControlRect { x: 80., y: 0., width: 80., height: 30. },
+    ];
+    assert_eq!(segment_slot(79.9, &slots), 0);
+    assert_eq!(segment_slot(80., &slots), 1);
+    assert_eq!(segment_slot(160., &slots), -1);
+    let mid = menu_point(ControlRect { x: 10., y: 20., width: 100., height: 40. }, false, 0., 0.);
+    assert_eq!((mid.x, mid.y, mid.width, mid.height), (50., 20., 60., 40.));
+    let at = menu_point(ControlRect { x: 10., y: 20., width: 100., height: 40. }, true, 30., 12.);
+    assert_eq!((at.x, at.y, at.width, at.height), (30., 12., 40., 32.));
+    assert!(reveal_valid(&[0.5, 0.3, 0., 0., 1., 1., 1., 1.], 0.25));
+    assert!(!reveal_valid(&[1., 1., 1., 1.], 0.25));
+    assert!(!reveal_valid(&[0.5, 0.3, 0., 0., 1., 1., 1., 0.9], 0.25));
+    let span = typed_span(" (FoL) ");
+    assert_eq!(&" (FoL) "[span.start..span.end], "FoL");
+    let empty = typed_span(" () ");
+    assert_eq!((empty.start, empty.end), (0, 0));
+}

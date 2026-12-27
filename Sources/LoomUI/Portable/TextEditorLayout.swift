@@ -65,9 +65,15 @@ protocol TextEditorLayout: AnyObject {
 extension TextEditorLayout {
     var linePadding: CGFloat { 0 }
 
+    func setText(_ text: NSAttributedString) { replace(NSRange(location: 0, length: self.text.length), with: text) }
+
     func emptyLine(_ attributes: [NSAttributedString.Key: Any]) -> LoomEmptyLine {
         let style = TextEditorParagraphStyle(attributes[.paragraphStyle])
         return LoomEmptyLine(edge: style.edge, indent: style.firstIndent, padding: linePadding, width: width)
+    }
+
+    func frame(of range: NSRange) -> CGRect? {
+        segments(of: range).reduce(nil) { $0?.union($1.bounds) ?? $1.bounds }
     }
 
     func isRightToLeft(at index: Int) -> Bool {
@@ -87,5 +93,16 @@ extension TextEditorLayout {
             found.append(TextEditorAttachment(value: item, text: item.text, box: item.box(in: fields), range: range))
         }
         return found
+    }
+
+    func attachmentFrames(inset: CGFloat = 0, top: CGFloat = 0) -> [LoomTextAttachmentFrame] {
+        guard text.length > 0 else { return [] }
+        return attachments(in: NSRange(location: 0, length: text.length)).flatMap { found -> [LoomTextAttachmentFrame] in
+            guard let attachment = found.value as? LoomTextInlineAttachment else { return [] }
+            return (found.range.location..<NSMaxRange(found.range)).map { index in
+                let frame = found.box.frame(line: line(at: index).rect, glyph: glyphOrigin(at: index), inset: inset, top: top)
+                return LoomTextAttachmentFrame(attachment: attachment, range: NSRange(location: index, length: 1), frame: frame)
+            }
+        }
     }
 }

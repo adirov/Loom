@@ -40,7 +40,7 @@ fn short(answer: &str) -> String {
 }
 
 #[test]
-fn limits_shapes_and_columns_are_the_ones_that_swift_gave() {
+fn answers_are_the_ones_that_swift_gave() {
     let recorded = include_str!("recorded.txt").lines().map(|line| line.rsplit_once(" = ").expect("answer"));
     let cases = recorded.clone().map(|(case, _)| case.split(' ').map(whole).collect::<Vec<_>>().join(" "));
     let answers = compare::answers(&cases.collect::<Vec<_>>().join("\n"));

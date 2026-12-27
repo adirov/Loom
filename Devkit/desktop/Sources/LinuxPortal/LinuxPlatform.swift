@@ -144,7 +144,11 @@ public final class LinuxPlatform: HostServices {
         portal.map { PortalCapturePermissions(bus: $0) } ?? CapturePermissionsWithoutPortal(camera: base)
     }
 
-    @discardableResult public static func install(app: String? = nil, searchProvider: (busName: String, objectPath: String)? = nil) -> Bool {
+    @discardableResult public static func install(app: String? = nil, icon: String? = nil, searchProvider: (busName: String, objectPath: String)? = nil) -> Bool {
+        if let picture = icon.flatMap({ HostFiles.picture(at: $0, pixels: 256) }) {
+            HostWindowIcon.fallback = HostProgramIcon(picture.image)
+            HostWindowIcon.show(nil)
+        }
         if let platform = Platform.current as? LinuxPlatform, platform.reconfigureSearch(searchProvider) { return true }
         let portal = HostPortalBus.connect()
         let notifications = HostNotificationBus.connect()
@@ -167,5 +171,16 @@ public final class LinuxPlatform: HostServices {
         platform.search = HostSearchBus.install(searchProvider)
         Platform.install(platform)
         return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || keyboard != nil || previewer != nil || clipboard != nil || fprint != nil
+    }
+}
+
+private final class HostProgramIcon: PlatformApplicationIcon {
+    private let image: PlatformImage
+    var size: CGSize { CGSize(width: image.width, height: image.height) }
+
+    init(_ image: PlatformImage) { self.image = image }
+
+    func bitmap(pixelSize: CGSize) -> PlatformImage? {
+        pixelSize == size ? image : image.resized(width: Int(pixelSize.width), height: Int(pixelSize.height))
     }
 }

@@ -1,0 +1,13 @@
+state hidden = true
+state loading = false
+state revision = 0
+state loads = 0
+VStack {
+    Text("Other content")
+    VStack {
+        ScrollView {
+            Text("Short result")
+        }.frame(height: 120).loadMore(id: "items", threshold: 60, loading: loading, token: revision)
+    }.hidden(hidden)
+}
+on loadMore(id) { if id == "items" { loads = loads + 1 } }

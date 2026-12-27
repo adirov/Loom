@@ -1,0 +1,9 @@
+state member = ""
+state size = [0, 0]
+state rows = range(200)
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        for m in member == "" ? [] : [member] key m { Media(m).frame(width: size[0], height: size[1]).id(m) }
+    }.frame(width: size[0], height: size[1])
+    ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(width: 10, height: 10) }.rowHeight(10) } }.frame(width: 20, height: 20)
+}.fillWidth().fillHeight()

@@ -903,6 +903,14 @@ impl Session<'_> {
         if list.count != old_range.count {
             return Ok(false);
         }
+        let patch_base = match self.rearranged() {
+            Some(previous) if list.pending_edit.is_some()
+                && previous.from_list_ops
+                && previous.lists == [list_id]
+                && previous.dirty.is_empty()
+                && matches!(previous.order.as_slice(), [range] if *range == (0..previous.before)) => self.list_patch_base,
+            _ => self.revision,
+        };
         let list_instance = list.instance;
         let list_node = self.frame.instances[list_instance as usize].node;
         let SlotUse::OnlyList {
@@ -1815,6 +1823,13 @@ impl Session<'_> {
                             new_end: new_len,
                         };
                         (Some((e, cov)), None, None)
+                    } else if in_place_list && let Some(&first_t) = touched.first() {
+                        let e = Edit {
+                            start: first_t as usize,
+                            old_end: old_len,
+                            new_end: new_len,
+                        };
+                        (Some((e, e)), None, None)
                     } else {
                         (None, None, None)
                     }
@@ -2172,7 +2187,8 @@ impl Session<'_> {
                 );
             }
             self.frame.find_moved_rows(&self.document.constants)?;
-            if new_len != old_len || shifted_any {
+            self.list_patch_base = patch_base;
+            if new_len != old_len || shifted_any || patch_base < self.revision {
                 self.frame.rearranged = Some(Rearranged {
                     before: old_count as u32,
                     order: vec![0..old_count as u32],
@@ -2361,6 +2377,7 @@ impl Session<'_> {
         mapped_dirty.sort_unstable();
         mapped_dirty.dedup();
 
+        self.list_patch_base = patch_base;
         self.frame.rearranged = Some(Rearranged {
             before: old_count as u32,
             order,
@@ -3104,12 +3121,14 @@ mod tests {
 
                 if step % 4 == 0 {
                     let prior = fast.slot_revision(SlotId(0)).unwrap();
+                    let before = fast.revision();
                     fast.step(&[ev_ins.clone()]).unwrap();
                     assert_eq!(fast.list_edit_since(SlotId(0), prior), Some(Edit { start: cur_len, old_end: cur_len, new_end: cur_len + 1 }));
                     let inserted = fast.slot_revision(SlotId(0)).unwrap();
                     fast.step(&[ev_patch.clone()]).unwrap();
                     assert_eq!(fast.list_edit_since(SlotId(0), prior), None);
                     assert_eq!(fast.list_edit_since(SlotId(0), inserted), Some(Edit { start: patch_idx, old_end: patch_idx + 1, new_end: patch_idx + 1 }));
+                    assert!(fast.rearranged_since(before).is_some());
                     full.step(&[ev_ins, Event::Refresh]).unwrap();
                     full.step(&[ev_patch, Event::Refresh]).unwrap();
                     cur_len += 1;
@@ -3176,6 +3195,18 @@ mod tests {
                     base_range = swept_range;
                 }
             }
+
+            let before = fast.revision();
+            let record = [("id", Input::Int(cur_len as i64 + 1)), ("text", Input::Text("new"))];
+            let insert = ListOp::Insert { at: cur_len as i64, record: Input::Record(&record) };
+            fast.apply_list_ops(SlotId(0), None, &[insert]).unwrap();
+            let fields = [("text", Input::Text("visible change"))];
+            let visible = ListOp::Patch { key: Input::Int(2), fields: &fields, at: Some(1) };
+            fast.apply_list_ops(SlotId(0), None, &[visible]).unwrap();
+            assert!(!fast.rearranged_since(before).unwrap().dirty.is_empty());
+            let later = ListOp::Patch { key: Input::Int(70), fields: &fields, at: Some(69) };
+            fast.apply_list_ops(SlotId(0), None, &[later]).unwrap();
+            assert!(fast.rearranged_since(before).is_none());
         }
     }
 }

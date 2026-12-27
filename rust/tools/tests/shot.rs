@@ -241,6 +241,162 @@ fn cli_normalizes_output_paths_before_writing() {
 }
 
 #[test]
+fn cli_shot_reports_the_captured_scenario_for_each_png() {
+    let folder = std::env::temp_dir().join(format!("loom-shot-reports-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    fs::write(
+        folder.join("page.loom"),
+        r##"
+state picked = false
+Rect().background(picked ? "#266ac4" : "#dc4242").frame(width: 12, height: 8)
+    .id("tile").onTap { picked = true }
+"##,
+    )
+    .unwrap();
+    fs::write(
+        folder.join("page.mock.json"),
+        r#"{"width":12,"height":8,"scenarios":{"picked":{"theme":"dark","actions":[{"tap":"tile"}]}}}"#,
+    )
+    .unwrap();
+    let cli = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .current_dir(&folder)
+            .env("LOOM_SHOT_TREE", "1")
+            .args(["shot", "page.loom", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+    };
+
+    let single = cli(&["--scenario", "picked", "single.png"]);
+    assert_eq!(single.string("scenario"), Some("picked"));
+    assert_eq!(single.string("theme"), Some("dark"));
+    assert_eq!(single.integer("width"), Some(24));
+    assert_eq!(single.integer("height"), Some(16));
+    let single_png = std::path::Path::new(single.string("png").unwrap());
+    assert!(single_png.ends_with("single.png"));
+
+    let batch = cli(&["--all", "batch"]);
+    let batch_pngs = batch.field("png").as_list().unwrap();
+    let batch_path = |name| folder.join("batch").join(name);
+    assert_eq!(batch_pngs.len(), 3);
+    for (png, name) in batch_pngs.iter().zip([
+        "page-default.png",
+        "page-default-dark.png",
+        "page-picked.png",
+    ]) {
+        let path = std::path::Path::new(png.as_str().unwrap());
+        assert!(path.ends_with(std::path::Path::new("batch").join(name)));
+    }
+
+    for (png, color) in [
+        (single_png.to_path_buf(), "#266AC4FF"),
+        (batch_path("page-default.png"), "#DC4242FF"),
+        (batch_path("page-default-dark.png"), "#DC4242FF"),
+        (batch_path("page-picked.png"), "#266AC4FF"),
+    ] {
+        assert!(fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+        let tree =
+            json::parse(&fs::read_to_string(png.with_added_extension("json")).unwrap()).unwrap();
+        let tile = tree
+            .as_list()
+            .unwrap()
+            .iter()
+            .find(|row| row.string("id") == Some("tile"))
+            .unwrap();
+        let style = tile.field("style");
+        assert_eq!(style.string("background"), Some(color));
+        assert!(!style.contains("backgroundFrom"));
+        assert!(!tile.contains("layout"));
+        assert!(!tile.contains("tappable"));
+        let layout =
+            json::parse(&fs::read_to_string(png.with_added_extension("layout")).unwrap()).unwrap();
+        assert!(layout.as_list().unwrap().iter().any(|finding| {
+            finding.string("rule") == Some("target") && finding.string("element") == Some("tile")
+        }));
+    }
+    assert_eq!(
+        fs::read(single_png).unwrap(),
+        fs::read(batch_path("page-picked.png")).unwrap()
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn cli_rejects_blocked_shot_reports_before_replacing_pngs() {
+    let folder = std::env::temp_dir().join(format!("loom-shot-report-path-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    fs::write(
+        folder.join("page.loom"),
+        "Rect().frame(width: 8, height: 6)",
+    )
+    .unwrap();
+    fs::write(folder.join("single.png"), b"previous single").unwrap();
+    let mock = r#"{"width": 24, "height": 20}"#;
+    fs::write(folder.join("page.mock.json"), mock).unwrap();
+    fs::create_dir(folder.join("single.png.json")).unwrap();
+    fs::create_dir(folder.join("batch")).unwrap();
+    fs::write(folder.join("batch/page-default.png"), b"previous batch").unwrap();
+    fs::create_dir(folder.join("batch/page-default-dark.png.layout")).unwrap();
+    fs::create_dir(folder.join("protected")).unwrap();
+    let library_path = "protected/page-default.png.json";
+    let library = r#"{"name":"example","summary":"Test library","functions":[]}"#;
+    fs::write(folder.join(library_path), library).unwrap();
+    fs::create_dir(folder.join("host")).unwrap();
+    let profile = r#"{"name":"headless","libraries":[]}"#;
+    fs::write(folder.join("host/profile.json"), profile).unwrap();
+
+    for (args, blocked) in [
+        (&["single.png"][..], "single.png.json"),
+        (&["--all", "batch"][..], "page-default-dark.png.layout"),
+        (&["page.mock"][..], "page.mock.json"),
+        (
+            &["--all", "protected", "--library", library_path][..],
+            "page-default.png.json",
+        ),
+        (&["--profile", "host", "host/profile"][..], "profile.json"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .current_dir(&folder)
+            .env("LOOM_SHOT_TREE", "1")
+            .args(["shot", "page.loom"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains(blocked));
+    }
+    assert_eq!(
+        fs::read(folder.join("single.png")).unwrap(),
+        b"previous single"
+    );
+    assert_eq!(
+        fs::read(folder.join("batch/page-default.png")).unwrap(),
+        b"previous batch"
+    );
+    assert!(!folder.join("single.png.layout").exists());
+    assert!(!folder.join("batch/page-default.png.json").exists());
+    assert!(!folder.join("page.mock").exists());
+    assert_eq!(
+        fs::read_to_string(folder.join("page.mock.json")).unwrap(),
+        mock
+    );
+    assert!(!folder.join("protected/page-default.png").exists());
+    assert_eq!(
+        fs::read_to_string(folder.join(library_path)).unwrap(),
+        library
+    );
+    assert!(!folder.join("host/profile").exists());
+    assert_eq!(
+        fs::read_to_string(folder.join("host/profile.json")).unwrap(),
+        profile
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn hosted_shot_measures_the_final_scenario_at_capture_scale() {
     use loom_render::{list::DisplayList, runtime::Display, software::paint};
     use loom_runtime::layout::{

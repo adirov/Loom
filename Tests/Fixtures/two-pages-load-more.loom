@@ -1,0 +1,10 @@
+state loads = 0
+VStack {
+    ScrollView {
+        Text("First")
+    }.frame(height: 100).loadMore(token: 1)
+    ScrollView {
+        Text("Second")
+    }.frame(height: 100).loadMore(token: 2)
+}
+on loadMore(id) { loads = loads + 1 }

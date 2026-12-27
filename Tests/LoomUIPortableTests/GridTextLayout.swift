@@ -8,7 +8,7 @@ final class GridTextLayout: TextEditorLayout {
     var onEdit: ((NSRange, Int, Bool) -> Void)?
     var width: CGFloat = 0
     private let content = NSMutableAttributedString(string: "")
-    private var marks: [(mark: LoomTextCheckingSession.Mark, range: NSRange)] = []
+    private var marks = TextEditorMarks<LoomTextCheckingSession.Mark>()
     private(set) var underlines: [(range: NSRange, style: TextEditorUnderline)] = []
 
     var text: NSAttributedString { content }
@@ -16,10 +16,6 @@ final class GridTextLayout: TextEditorLayout {
     func replace(_ range: NSRange, with text: NSAttributedString) {
         content.replaceExactly(in: range, with: text)
         onEdit?(NSRange(location: range.location, length: text.length), text.length - range.length, true)
-    }
-
-    func setText(_ text: NSAttributedString) {
-        replace(NSRange(location: 0, length: content.length), with: text)
     }
 
     private var characters: NSString { content.string as NSString }
@@ -65,8 +61,6 @@ final class GridTextLayout: TextEditorLayout {
 
     func lineHeight(_ attributes: [NSAttributedString.Key: Any]) -> CGFloat { Self.cell.height }
 
-    func emptyLine(_ attributes: [NSAttributedString.Key: Any]) -> LoomEmptyLine { LoomEmptyLine(edge: .left, indent: 0, padding: 0, width: width) }
-
     func line(at character: Int) -> TextEditorLine {
         let row = self.row(of: character)
         let rect = self.rect(ofRow: row.index)
@@ -91,8 +85,6 @@ final class GridTextLayout: TextEditorLayout {
 
     func trailingX(at character: Int) -> CGFloat { glyphOrigin(at: character).x + Self.cell.width }
 
-    func frame(of range: NSRange) -> CGRect? { segments(of: range).first?.bounds }
-
     func hit(_ point: CGPoint) -> (character: Int, fraction: CGFloat) {
         let rows = self.rows
         let row = rows[min(max(0, Int(point.y / Self.cell.height)), rows.count - 1)]
@@ -102,9 +94,7 @@ final class GridTextLayout: TextEditorLayout {
     }
 
     func bidiLine(_ range: NSRange, in line: TextEditorLine) -> LoomBidiLine? { nil }
-    func isRightToLeft(at index: Int) -> Bool { false }
     func alignParagraphs(around range: NSRange, interfaceRightToLeft: Bool) {}
-    func aligned(_ attributes: [NSAttributedString.Key: Any], toRight: Bool) -> [NSAttributedString.Key: Any] { attributes }
 
     func word(at index: Int) -> NSRange {
         let word = LoomTextEdit(content.string, multiline: true).word(at: index)
@@ -113,25 +103,12 @@ final class GridTextLayout: TextEditorLayout {
 
     func nextWord(from index: Int, forward: Bool) -> Int { LoomTextEdit(content.string, multiline: true).word(from: index, forward: forward) }
 
-    func attachments(in range: NSRange) -> [TextEditorAttachment] {
-        var found: [TextEditorAttachment] = []
-        content.enumerateAttribute(.attachment, in: range, options: []) { value, range, _ in
-            guard let value = value as? LoomTextInlineAttachment else { return }
-            found.append(TextEditorAttachment(value: value, text: value.text, box: value.box, range: range))
-        }
-        return found
-    }
-
     func underline(_ range: NSRange, _ underline: TextEditorUnderline) { underlines.append((range, underline)) }
     func clearUnderlines() { underlines = [] }
-    func flag(_ range: NSRange, _ mark: LoomTextCheckingSession.Mark) { marks.append((mark, range)) }
-    func clearFlags(in range: NSRange) { marks.removeAll { NSIntersectionRange($0.range, range).length > 0 } }
-
-    func flagState(at index: Int) -> (state: Int, range: NSRange)? {
-        marks.first { NSLocationInRange(index, $0.range) }.map { ($0.mark.rawValue, $0.range) }
-    }
-
-    func flags() -> [(mark: LoomTextCheckingSession.Mark, range: NSRange)] { marks }
+    func flag(_ range: NSRange, _ mark: LoomTextCheckingSession.Mark) { marks.set(mark, in: range) }
+    func clearFlags(in range: NSRange) { marks.clear(range) }
+    func flagState(at index: Int) -> (state: Int, range: NSRange)? { marks.run(at: index).map { ($0.value.rawValue, $0.range) } }
+    func flags() -> [(mark: LoomTextCheckingSession.Mark, range: NSRange)] { marks.runs.map { ($0.value, $0.range) } }
 }
 
 final class GridEditor: LoomTextEditor {

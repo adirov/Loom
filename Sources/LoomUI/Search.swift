@@ -305,7 +305,7 @@ open class LoomSearchFieldBase: LoomSearchEditor {
 
 extension LoomView {
     func searchField(at p: CGPoint) -> LoomSearchField? {
-        guard searchFieldControls > 0, let e = uncoveredControl(.searchField, at: p) else { return nil }
+        guard searchFieldControls > 0, let e = rustDeferredLayout ? rustPage?.searchField(at: p) : uncoveredControl(.searchField, at: p) else { return nil }
         return (natives[ObjectIdentifier(e)] as? LoomSearchFieldControl)?.search
     }
 

@@ -75,7 +75,11 @@ final class Renderer {
     var slicedMasks: [LoomSlicedImageMask] = []
     var cubes: [ObjectIdentifier: CGFloat] = [:]
     var cubeSettles: [ObjectIdentifier: CGFloat] = [:]
-    var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
+    var glassPoolBox = LoomGlassPoolBox()
+    var glassPool: [LoomGlassKey: [LoomGlass]] {
+        get { glassPoolBox.items }
+        set { glassPoolBox.items = newValue }
+    }
     private(set) lazy var hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
     var metalGlass = LoomMetalGlassBoard()
     var glassVisible: CGRect?
@@ -1568,9 +1572,9 @@ final class Renderer {
 
     func detachesInPlace(_ removed: [Element]) -> Bool { removed.allSatisfy { transitionHost($0) == nil } }
 
-    private func startDrawing(_ asyncText: Bool, scroll: Bool, animation: Double, explicit: Bool, flushCurve: LoomCurve?, caller: StaticString = #function) {
+    private func startDrawing(_ asyncText: Bool, scroll: Bool, animation: Double, explicit: Bool, flushCurve: LoomCurve?, as reason: String? = nil, caller: StaticString = #function) {
         let view = hostView as? LoomView
-        if view?.renderer === self { view?.traceSwift(scroll ? "draw.scroll" : view?.committed == true ? "draw.update" : "draw.open", caller) }
+        if view?.renderer === self { view?.traceSwift(reason ?? (scroll ? "draw.scroll" : view?.committed == true ? "draw.update" : "draw.open"), caller) }
         view?.invalidateRenderedText()
         view?.dropStaleTextSelection()
         if !shiftedLayers.isEmpty {
@@ -1585,6 +1589,17 @@ final class Renderer {
         activeCreateMargin = asyncText ? keepMargin : createMargin
         prefetchWanted = false
         TextRasterizer.shared.asyncEnabled = asyncText
+    }
+
+    func drawHosts(_ hosts: [Element]) {
+        startDrawing(false, scroll: false, animation: 0, explicit: false, flushCurve: nil, as: "draw.host")
+        LoomLayerTransaction.begin(animated: false)
+        for e in hosts {
+            let frame = (hostView as? LoomView)?.drawnFrameInRoot(e) ?? e.frame
+            drawTree(e, host: root, offset: CGPoint(x: frame.minX - e.frame.minX, y: frame.minY - e.frame.minY), full: false)
+            e.touchToRoot()
+        }
+        endPass()
     }
 
     func renderScroll(_ scroll: Element, host: CALayer, offset: CGPoint = .zero, removed: [Element] = [], asyncText: Bool) {
@@ -4017,4 +4032,8 @@ extension Renderer: LoomPausedLayerStore {
     func notePaused(_ layer: LoomPausableLayer) {
         if let layer = layer as? CALayer { pausedLayers.add(layer) }
     }
+}
+
+final class LoomGlassPoolBox {
+    var items: [LoomGlassKey: [LoomGlass]] = [:]
 }

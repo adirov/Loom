@@ -2,10 +2,14 @@ import Foundation
 import LoomGeometry
 import LoomCore
 
-struct TextEditorLineRules {
-    var line: (_ proposed: CGRect, _ character: Int) -> CGRect = { rect, _ in rect }
-    var before: (_ character: Int) -> CGFloat = { _ in 0 }
-    var after: (_ character: Int) -> CGFloat = { _ in 0 }
+public struct LoomEditorLineRules {
+    public var line: (_ proposed: CGRect, _ character: Int) -> CGRect
+    public var before: (_ character: Int) -> CGFloat
+    public var after: (_ character: Int) -> CGFloat
+
+    public init(line: @escaping (_ proposed: CGRect, _ character: Int) -> CGRect, before: @escaping (_ character: Int) -> CGFloat, after: @escaping (_ character: Int) -> CGFloat) {
+        (self.line, self.before, self.after) = (line, before, after)
+    }
 }
 
 struct TextEditorTypesetSettings {
@@ -13,8 +17,9 @@ struct TextEditorTypesetSettings {
 
     var width: CGFloat
     var padding: CGFloat
-    var rules: TextEditorLineRules?
+    var rules: LoomEditorLineRules?
     var inks = TextEditorMarks<LoomColor>()
+    var isOneLine = false
 
     func rect(height: CGFloat, character: Int) -> CGRect {
         let full = CGRect(x: 0, y: 0, width: width > 0 ? width : Self.unlimited, height: height)

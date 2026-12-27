@@ -559,7 +559,7 @@ fn fitted(frame: Frame, mut radii: [f64; 4], curve: &str) -> Result<BoxShape, Er
 
 pub(crate) fn visible_ops(
     display: &crate::runtime::Display,
-    mut visit: impl FnMut(&DisplayLayer, crate::runtime::Op) -> Result<(), Error>,
+    mut visit: impl FnMut(u32, &DisplayLayer, crate::runtime::Op) -> Result<(), Error>,
 ) -> Result<(), Error> {
     use crate::list::MAX_COMMANDS;
     if !display.is_complete()
@@ -576,7 +576,7 @@ pub(crate) fn visible_ops(
         return Err(Error::Index);
     }
     if let Some(scene) = display.drawing() {
-        for command in &scene.commands {
+        for (index, command) in scene.commands.iter().enumerate() {
             if let loom_runtime::display::Step::Content(op) = command.step {
                 let frame = op.frame();
                 let layer = DisplayLayer {
@@ -587,7 +587,7 @@ pub(crate) fn visible_ops(
                     opacity: 1.,
                     ops: 0,
                 };
-                visit(&layer, op)?;
+                visit(index as u32, &layer, op)?;
             }
         }
         return Ok(());
@@ -603,7 +603,7 @@ pub(crate) fn visible_ops(
             .ok_or(Error::Index)?;
         if layer.opacity > 0. {
             for &op in ops {
-                visit(layer, op)?;
+                visit(u32::MAX, layer, op)?;
             }
         }
     }
