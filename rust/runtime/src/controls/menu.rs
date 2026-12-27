@@ -150,6 +150,7 @@ impl MenuText for AsciiMenuText {
         Ok(None)
     }
 }
+#[derive(Clone)]
 pub struct MenuKeyboard {
     submenus: bool,
     query: String,

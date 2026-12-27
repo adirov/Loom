@@ -108,6 +108,7 @@ pub(super) struct Source {
     scroll_snap: [f64; 2],
     lenses: Vec<(usize, Rc<Lens>)>,
     joined: Vec<Rc<Lens>>,
+    alpha: f64,
     id: u64,
     stops: Vec<(Frame, f64)>,
     items: Range<usize>,
@@ -195,6 +196,7 @@ pub(super) fn walk(
     batch: &mut Batch<'_>,
     scene: &drawing::Scene,
     scope: Range<usize>,
+    alpha: f64,
     mut draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let ghosts = batch.previous;
@@ -242,7 +244,7 @@ pub(super) fn walk(
     for (index, &cut) in cuts.iter().enumerate() {
         let before = stage(|s| s.frame.items.len());
         let after = if let Some(ghosts) = ghosts.filter(|_| !scene.exits.samples.is_empty()) {
-            ghosts.draw(scene, batch, false, Some(cut), |sample| sample.scope == Some(scope.start))?;
+            ghosts.draw(scene, batch, false, Some(cut), Some(alpha), |sample| sample.scope == Some(scope.start))?;
             stage(|s| s.frame.items.len())
         } else {
             before
@@ -293,12 +295,12 @@ pub(super) fn walk(
             .map(|(&at, &alpha)| (at - start, alpha))
             .collect();
         batch.sources.push(Source {
-            waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, stops, items: start..end,
+            waves, scroll_snap: batch.scroll_snap, lenses, joined, alpha, id: source.id, stops, items: start..end,
             arrivals, drops, shadow_alphas, scales, fades, colors, matched, saved: None,
         });
     }
     for source in sources().filter(|source| source.is_unseen) {
-        hold_unseen(batch, source, &mut draw)?;
+        hold_unseen(batch, source, alpha, &mut draw)?;
     }
     Ok(())
 }
@@ -306,6 +308,7 @@ pub(super) fn walk(
 fn hold_unseen(
     batch: &mut Batch<'_>,
     source: &drawing::ExitSource,
+    alpha: f64,
     draw: &mut impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let marks = || stage(|s| (s.frame.items.len(), s.frame.stops.len()));
@@ -322,6 +325,7 @@ fn hold_unseen(
         shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
+        alpha,
         id: source.id,
         stops: batch.stops.split_off(stops).into_iter().map(|(_, area, reach)| (area, reach)).collect(),
         scales: Vec::new(),
@@ -412,16 +416,17 @@ pub(super) fn clipped(
     scene: &drawing::Scene,
     element: u32,
     body: Range<usize>,
+    alpha: f64,
     draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !scene.exits.samples.is_empty()
         && let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0)
     {
-        groups.draw(scene, batch, true, None, |sample| sample.host == Some(element))?;
-        walk(batch, scene, body, draw)?;
-        groups.draw(scene, batch, false, None, |sample| sample.host == Some(element))
+        groups.draw(scene, batch, true, None, Some(alpha), |sample| sample.host == Some(element))?;
+        walk(batch, scene, body, alpha, draw)?;
+        groups.draw(scene, batch, false, None, Some(alpha), |sample| sample.host == Some(element))
     } else {
-        walk(batch, scene, body, draw)
+        walk(batch, scene, body, alpha, draw)
     }
 }
 
@@ -468,9 +473,9 @@ impl Groups {
         batch: &mut Batch<'_>,
         clip: Option<Frame>,
     ) -> Result<(), Error> {
-        self.draw(scene, batch, true, None, |sample| sample.host.is_none())?;
+        self.draw(scene, batch, true, None, None, |sample| sample.host.is_none())?;
         runtime_batch::submit(frame, batch, clip)?;
-        self.draw(scene, batch, false, None, |sample| sample.host.is_none())?;
+        self.draw(scene, batch, false, None, None, |sample| sample.host.is_none())?;
         runtime_batch::front(frame, scene, batch)
     }
 
@@ -480,6 +485,7 @@ impl Groups {
         batch: &mut Batch<'_>,
         sinks: bool,
         before: Option<usize>,
+        alpha: Option<f64>,
         belongs: impl Fn(&drawing::ExitSample) -> bool,
     ) -> Result<(), Error> {
         for sample in scene
@@ -514,6 +520,8 @@ impl Groups {
                 let Some(items) = record.items.get(source.items.clone()) else {
                     continue;
                 };
+                let share = alpha.map_or(1., |alpha| alpha / source.alpha);
+                let (boost, opacity) = ((pose.opacity * share).max(1.), (pose.opacity * share).min(1.));
                 let geometry = sample.geometry.filter(|_| items.iter().all(|item| {
                     matches!(&item.shape, Shape::Image(image) if image.radii == Default::default() && covers(&item.clip, &item.shape))
                 }));
@@ -528,7 +536,7 @@ impl Groups {
                     && source.colors.is_empty()
                     && source.arrivals.is_empty()
                     && source.joined.is_empty()
-                    && shadowed_image(batch, items, sample)
+                    && shadowed_image(batch, items, sample, opacity)
                 {
                     continue;
                 }
@@ -709,16 +717,16 @@ impl Groups {
                     }
                     Ok(())
                 };
-                if !transformed && !frosted && pose.opacity != 1. && super::layer::loom_fade_begin() {
+                if !transformed && !frosted && opacity != 1. && super::layer::loom_fade_begin() {
                     replay(1.)?;
-                    if !super::layer::loom_fade_end(pose.opacity as f32) {
-                        replay(pose.opacity)?;
+                    if !super::layer::loom_fade_end(opacity as f32) {
+                        replay(opacity)?;
                     }
                 } else {
                     if transformed && !soft::loom_turn_begin() {
                         return Err(Error::Effect);
                     }
-                    replay(if transformed { 1. } else { pose.opacity })?;
+                    replay(if transformed { boost } else { boost * opacity })?;
                 }
                 let scale = pose.scale as f32;
                 if transformed {
@@ -731,7 +739,7 @@ impl Groups {
                             soft::loom_turn_clip(x, y, w, h, a, b, c, d);
                         }
                     }
-                    soft::loom_turn_end(scale, 0., 0., scale, x as f32, y as f32, pose.opacity as f32);
+                    soft::loom_turn_end(scale, 0., 0., scale, x as f32, y as f32, opacity as f32);
                 }
                 if blur && !soft::loom_blur_end(pose.blur_radius as f32) {
                     return Err(Error::Effect);
@@ -742,7 +750,7 @@ impl Groups {
     }
 }
 
-fn shadowed_image(batch: &Batch<'_>, items: &[Item], sample: &drawing::ExitSample) -> bool {
+fn shadowed_image(batch: &Batch<'_>, items: &[Item], sample: &drawing::ExitSample, opacity: f64) -> bool {
     let [item] = items else { return false };
     let Shape::Image(image) = &item.shape else { return false };
     let Some(geometry) = sample.geometry else { return false };
@@ -772,7 +780,6 @@ fn shadowed_image(batch: &Batch<'_>, items: &[Item], sample: &drawing::ExitSampl
         let frame = t.bounds(shadow.frame);
         let frame = [frame.x + sample.pose.offset.x, frame.y + sample.pose.offset.y, frame.width, frame.height].map(|v| v as f32);
         let magnitude = (t.a * t.d).sqrt();
-        let opacity = sample.pose.opacity;
         if opacity != 1. && super::layer::loom_fade_begin() {
             paint(frame, magnitude, 1.);
             if super::layer::loom_fade_end(opacity as f32) {
@@ -800,7 +807,7 @@ fn shadowed_image(batch: &Batch<'_>, items: &[Item], sample: &drawing::ExitSampl
         (t.a / raster) as f32, 0., 0., (t.d / raster) as f32,
         (t.tx + sample.pose.offset.x) as f32,
         (t.ty + sample.pose.offset.y) as f32,
-        sample.pose.opacity as f32,
+        opacity as f32,
     )
 }
 
@@ -1159,6 +1166,7 @@ mod tests {
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
+            alpha: 1.,
             id: 7,
             stops: Vec::new(),
             items: 1..2,
@@ -1207,6 +1215,7 @@ mod tests {
             drops: Default::default(),
             shadow_alphas: Default::default(),
             joined: Vec::new(),
+            alpha: 1.,
             id: 42,
             stops: Vec::new(),
             items: 0..1,
@@ -1297,6 +1306,7 @@ mod tests {
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
+            alpha: 1.,
             arrivals: Vec::new(),
             shadow_alphas: Default::default(),
             scales: Vec::new(),
@@ -1327,7 +1337,7 @@ mod tests {
         });
         host::begin(viewport, 1.);
         let mut batch = Batch::new(DisplayList::default(), false);
-        groups.draw(&scene, &mut batch, false, None, |_| true).unwrap();
+        groups.draw(&scene, &mut batch, false, None, None, |_| true).unwrap();
         let direct = LoomBackdrop { blur: (blur * scale) as f32, opacity: 0.5, ..look };
         assert!(loom_backdrop(2., 2., 36., 36., 0., 0., 0., 0., direct, (&[][..]).into()));
         let built = host::end();
@@ -1391,7 +1401,7 @@ mod tests {
             batch.scroll_snap = loom_render::clip::scroll_shift(
                 loom_render::geometry::Affine::IDENTITY, [1.625; 2], scale,
             );
-            assert!(shadowed_image(&batch, std::slice::from_ref(&item), &sample));
+            assert!(shadowed_image(&batch, std::slice::from_ref(&item), &sample, sample.pose.opacity));
             let built = host::end();
             let [shadow, image] = built.items() else { panic!("expected shadow and image") };
             let Shape::Shadow(shadow, ..) = shadow.shape else { panic!("expected shadow") };
@@ -1434,6 +1444,7 @@ mod tests {
                     scroll_snap: shift(old),
                     lenses: Vec::new(),
                     joined: Vec::new(),
+                    alpha: 1.,
                     id: 42,
                     stops: Vec::new(),
                     items: 0..1,
@@ -1472,7 +1483,7 @@ mod tests {
         host::begin(rect(0., 0., 64., 64.), 1.);
         let mut batch = Batch::new(DisplayList::default(), false);
         batch.scroll_snap = shift(new);
-        groups.draw(&scene, &mut batch, false, None, |_| true).unwrap();
+        groups.draw(&scene, &mut batch, false, None, None, |_| true).unwrap();
         let built = host::end();
         host::swap(&mut local);
         assert_eq!(built.items().len(), 1);

@@ -1,9 +1,7 @@
 import Foundation
 
 package enum LoomAccessibilityValue: Equatable {
-    case text(String)
-    case number(Double)
-    case state(Bool)
+    case text(String), number(Double), state(Bool)
 
     package static func whileBusy(_ value: Self?, loading: String) -> Self? {
         switch value {
@@ -15,12 +13,8 @@ package enum LoomAccessibilityValue: Equatable {
 }
 
 public struct LoomSpokenView: Equatable {
-    public var label: String
-    public var value: String?
-    public var number: Double?
-    public var isOn: Bool?
-    public var help: String
-    public var state: LoomAccessibilityRole?
+    public var label: String, value: String? = nil, number: Double? = nil, isOn: Bool? = nil
+    public var help: String, state: LoomAccessibilityRole? = nil
     public var isContent = false
 
     public var labelWithValue: String { [label, value ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
@@ -44,20 +38,14 @@ public struct LoomSpokenView: Equatable {
 
 public struct LoomSegmentAccessibility: Equatable {
     public struct Item: Equatable {
-        public let id: String
-        public let title: String
-        public let isSelected: Bool
+        public let id: String, title: String, isSelected: Bool
 
         public init(id: String, title: String, isSelected: Bool) {
-            self.id = id
-            self.title = title
-            self.isSelected = isSelected
+            (self.id, self.title, self.isSelected) = (id, title, isSelected)
         }
     }
 
-    public let groupLabel: String?
-    public let groupValue: String
-    public let items: [Item]
+    public let groupLabel: String?, groupValue: String, items: [Item]
 
     public init(of element: Element) {
         let s = element.style

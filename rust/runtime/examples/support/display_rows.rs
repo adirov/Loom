@@ -1,9 +1,10 @@
-use loom_runtime::access::{Unattended, named_actions};
+use loom_runtime::access::{Unattended, offered_actions};
 use loom_runtime::display::{Display, Grid, Op, Pose, Rgba};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::page::{PageLayout, TextHost};
 use loom_runtime::layout::tree::bit;
 use loom_runtime::model::{Frame, Value};
+use loom_runtime::page::AccessAction;
 use loom_runtime::session::Session;
 use loom_runtime::values::Values;
 use std::collections::HashMap;
@@ -261,8 +262,12 @@ pub fn spoken(page: &mut PageLayout, session: &Session<'_>) -> Shown {
         let role = format!("{}{}", role[..1].to_lowercase(), &role[1..]);
         let truth = |v: bool| if v { "t" } else { "f" }.to_owned();
         let none = || "n".to_owned();
-        let named = named_actions(session, node.instance).unwrap();
-        let actions = named.iter().map(|a| format!("[i{},{}]", a.index, text(&a.name)));
+        let offered = offered_actions(session, page, node.instance).unwrap();
+        let names: Vec<_> = offered.iter().map(|offered| text(&offered.name)).collect();
+        let actions = offered.iter().filter_map(|offered| match offered.action {
+            AccessAction::Named(index) => Some(format!("[i{index},{}]", text(&offered.name))),
+            _ => None,
+        });
         let actions: Vec<_> = actions.collect();
         for (name, payload) in [
             ("parent", parent.to_owned()),
@@ -274,6 +279,7 @@ pub fn spoken(page: &mut PageLayout, session: &Session<'_>) -> Shown {
             ("help", text(&node.help)),
             ("enabled", truth(node.enabled)),
             ("actions", format!("[{}]", actions.join(","))),
+            ("offered", format!("[{}]", names.join(","))),
         ] {
             rows.push([found[&node.element].clone(), format!("access.{name}"), payload]);
         }

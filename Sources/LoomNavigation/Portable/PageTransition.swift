@@ -1,36 +1,28 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 public struct LoomPageMetrics: Equatable {
-    public var keepLeft: CGFloat
-    public var keepIn: Bool
-    public var insetLeft: CGFloat
-    public var fullSlide: Bool
-    public var opaque: Bool
+    public var keepLeft: CGFloat, keepIn: Bool, insetLeft: CGFloat, fullSlide: Bool, opaque: Bool
+    fileprivate var route: LoomRouteInput { .init(keep: keepLeft, inset: insetLeft, full: fullSlide) }
 
     public init(keepLeft: CGFloat = 0, keepIn: Bool = false, insetLeft: CGFloat = 0, fullSlide: Bool = false, opaque: Bool = true) {
-        self.keepLeft = keepLeft
-        self.keepIn = keepIn
-        self.insetLeft = insetLeft
-        self.fullSlide = fullSlide
-        self.opaque = opaque
+        (self.keepLeft, self.keepIn, self.insetLeft, self.fullSlide, self.opaque) = (keepLeft, keepIn, insetLeft, fullSlide, opaque)
     }
 
     public func keptLeft(in width: CGFloat) -> CGFloat {
-        NavigationLayout.evaluate("anchor", [.double(width), .double(keepLeft)]).dimension("x")
+        if loomRustControls { return loom_route_kept(keepLeft, width) }
+        return NavigationLayout.evaluate("anchor", [.double(width), .double(keepLeft)]).dimension("x")
     }
 }
 
 public struct LoomPage<View> {
-    public let view: View
-    public let backdrop: View
+    public let view: View, backdrop: View
     public var metrics: LoomPageMetrics
     public var opaque: Bool { metrics.opaque }
 
     public init(view: View, backdrop: View, opaque: Bool) {
-        self.view = view
-        self.backdrop = backdrop
-        self.metrics = LoomPageMetrics(opaque: opaque)
+        (self.view, self.backdrop, metrics) = (view, backdrop, LoomPageMetrics(opaque: opaque))
     }
 }
 
@@ -43,26 +35,21 @@ extension LoomPage where View: LoomHost {
 }
 
 public struct LoomStageGeometry: Equatable {
-    public var width: CGFloat
-    public var exitX: CGFloat
-    public var slotLeading: CGFloat
-    public var slotTrailing: CGFloat
+    public var width: CGFloat, exitX: CGFloat, slotLeading: CGFloat, slotTrailing: CGFloat
+    fileprivate var stage: LoomStageInput { .init(width: width, exitX: exitX, leading: slotLeading, trailing: slotTrailing, depth: NavigationLayout.depth) }
 
     public init(width: CGFloat, exitX: CGFloat? = nil, slotLeading: CGFloat = 0, slotTrailing: CGFloat = 0) {
-        self.width = width
-        self.exitX = exitX ?? width
-        self.slotLeading = slotLeading
-        self.slotTrailing = slotTrailing
+        (self.width, self.exitX, self.slotLeading, self.slotTrailing) = (width, exitX ?? width, slotLeading, slotTrailing)
     }
 
     private var layout: LoomRecord {
         NavigationLayout.evaluate("stage", [.double(width), .double(slotLeading), .double(slotTrailing)])
     }
 
-    public var slotWidth: CGFloat { layout.dimension("slot") }
+    public var slotWidth: CGFloat { loomRustControls ? loom_route_width(stage) : layout.dimension("slot") }
 
     public func scaled(_ base: TimeInterval) -> TimeInterval {
-        base * Double(layout.dimension("durationScale"))
+        loomRustControls ? loom_route_duration(stage, base) : base * Double(layout.dimension("durationScale"))
     }
 }
 
@@ -112,19 +99,18 @@ struct LoomPageFrameChange: Equatable {
 }
 
 public struct LoomTransitionPlan: Equatable {
-    public var incomingFrom: CGFloat
-    public var incomingTo: CGFloat
-    public var outgoingFrom: CGFloat
-    public var outgoingTo: CGFloat
+    public var incomingFrom: CGFloat, incomingTo: CGFloat, outgoingFrom: CGFloat, outgoingTo: CGFloat
 
     public init(incomingFrom: CGFloat, incomingTo: CGFloat, outgoingFrom: CGFloat, outgoingTo: CGFloat) {
-        self.incomingFrom = incomingFrom
-        self.incomingTo = incomingTo
-        self.outgoingFrom = outgoingFrom
-        self.outgoingTo = outgoingTo
+        (self.incomingFrom, self.incomingTo, self.outgoingFrom, self.outgoingTo) = (incomingFrom, incomingTo, outgoingFrom, outgoingTo)
     }
 
     init(isPush: Bool, geometry: LoomStageGeometry, incoming: LoomPageMetrics, outgoing: LoomPageMetrics, outgoingX: CGFloat, interactiveX: CGFloat?, shift: CGFloat?) {
+        if loomRustControls {
+            let p = loom_route_transition(geometry.stage, isPush, incoming.route, outgoing.route, outgoingX, interactiveX ?? .nan, shift ?? .nan)
+            (incomingFrom, incomingTo, outgoingFrom, outgoingTo) = (p.start, p.end, p.origin, p.target)
+            return
+        }
         let plan = NavigationLayout.evaluate("transition", [.bool(isPush), .double(geometry.width), .double(geometry.exitX),
             .double(geometry.slotWidth), .double(incoming.keepLeft), .double(outgoing.keepLeft), .double(incoming.insetLeft),
             .double(outgoingX), interactiveX.map { .double($0) } ?? .null, .bool(isPush ? incoming.fullSlide : outgoing.fullSlide),
@@ -138,19 +124,13 @@ public struct LoomTransitionPlan: Equatable {
 
 struct LoomSwipeBackPlan {
     struct Frame: Equatable {
-        let activeX: CGFloat
-        let previousX: CGFloat
-        let activeOpacity: Float
-        let travelled: CGFloat
+        let activeX: CGFloat, previousX: CGFloat, activeOpacity: Float, travelled: CGFloat
     }
 
     let activeRestX: CGFloat
     let coversPrevious: Bool
     var previousRestX: CGFloat { previousStart + previousInset }
-    private let width: CGFloat
-    private let previousStart: CGFloat
-    private let previousInset: CGFloat
-    private let fullSlide: Bool
+    private let width: CGFloat, previousStart: CGFloat, previousInset: CGFloat, fullSlide: Bool
 
     init(geometry: LoomStageGeometry, active: LoomPageMetrics, previous: LoomPageMetrics, shift: CGFloat?) {
         let keptLeft = active.keptLeft(in: geometry.width)

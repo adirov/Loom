@@ -1,17 +1,14 @@
+import CLoomBridge
 package struct LoomAccessibilityAction {
-    package let name: String
-    package let handler: () -> Bool
+    package let name: String, handler: () -> Bool
 
     package init(name: String, handler: @escaping () -> Bool) {
-        self.name = name
-        self.handler = handler
+        (self.name, self.handler) = (name, handler)
     }
 }
 
 public struct LoomNamedAction: Equatable {
-    public let name: String
-    public let index: Int
-    public let action: Int32
+    public let name: String, index: Int, action: Int32
 
     public static func offered(by e: Element) -> [LoomNamedAction] {
         guard let action = e.style.onAccessibilityAction, !e.style.disabled else { return [] }
@@ -21,6 +18,10 @@ public struct LoomNamedAction: Equatable {
     }
 
     public func isOffered(by e: Element) -> Bool {
+        if loomRustControls {
+            let names = Self.names(of: e)
+            return loom_access_allowed(e.style.disabled, e.style.hidden, e.style.onAccessibilityAction == action, names.indices.contains(index) && names[index] == name)
+        }
         guard !e.style.disabled, !e.style.hidden, e.style.onAccessibilityAction == action else { return false }
         let names = Self.names(of: e)
         return names.indices.contains(index) && names[index] == name
@@ -33,9 +34,13 @@ public struct LoomNamedAction: Equatable {
 }
 
 public extension Element {
-    var takesSliderSteps: Bool { kind == .slider && !style.disabled && isInteractive }
+    var takesSliderSteps: Bool { loomRustControls ? loom_access_slider(kind.rawValue, style.disabled, isInteractive) : kind == .slider && !style.disabled && isInteractive }
     func accessibilityPressAction(trust: LoomTrust) -> Int32? { trust == .app ? style.onAccessibilityPress : nil }
     func takesAccessibilityActions(interactive: Bool, trust: LoomTrust, link: Bool, hasAdjustables: Bool) -> (press: Bool, adjust: Bool, edit: Bool) {
+        if loomRustControls {
+            let a = loom_access_actions(kind.rawValue, style.disabled, interactive, isInteractive, accessibilityPressAction(trust: trust) != nil, link, hasAdjustables && style.onAccessibilityAdjust != nil)
+            return (a.press, a.adjust, a.edit)
+        }
         let steps = takesSliderSteps || kind == .stepSlider && interactive
         return ((accessibilityPressAction(trust: trust) != nil || link) ? !style.disabled : interactive, steps || hasAdjustables && style.onAccessibilityAdjust != nil && !style.disabled, steps)
     }
@@ -85,20 +90,14 @@ public enum LoomSwipeAction {
 
 package struct LoomAccessibilityActions {
     package enum Command: Equatable {
-        case move(Int)
-        case swipe(id: String, action: Int32)
-        case chart(ChartAccessibility.Step)
-        case named(LoomNamedAction)
+        case move(Int), swipe(id: String, action: Int32), chart(ChartAccessibility.Step), named(LoomNamedAction)
     }
 
     package private(set) var names: [String] = []
     package private(set) weak var row: Element?
-    private var commands: [Command] = []
-    private var controlsAt = 0
+    private var commands: [Command] = [], controlsAt = 0
 
-    package init(hostedNames: [String] = []) {
-        names = hostedNames
-    }
+    package init(hostedNames: [String] = []) { names = hostedNames }
 
     package init(for e: Element, moves: [ReorderMove.Action], charts: [(name: String, step: ChartAccessibility.Step)]) {
         let named = LoomNamedAction.offered(by: e)
@@ -122,7 +121,8 @@ package struct LoomAccessibilityActions {
     }
 
     package func selection(at value: Double, matching current: @autoclosure () -> Self) -> Command? {
-        guard let index = Int(exactly: value), commands.indices.contains(index) else { return nil }
+        let index = loomRustControls ? loom_access_index(value, commands.count) : Int(exactly: value) ?? -1
+        guard commands.indices.contains(index) else { return nil }
         let other = current()
         guard row === other.row, commands == other.commands, names == other.names else { return nil }
         return commands[index]

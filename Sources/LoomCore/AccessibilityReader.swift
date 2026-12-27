@@ -1,12 +1,20 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 
 public typealias LoomAccessibilityText = (string: NSString, links: [(range: NSRange, target: String)])
 
-public enum LoomAccessibilityRole {
+public enum LoomAccessibilityRole: UInt8 {
     case button, checkBox, radioButton, toggle, staticText, link, image, slider, levelIndicator, progressIndicator, group, row, menuItem, tabGroup, textField, radioGroup
 
+    static func decoded(_ code: UInt8) -> Self? { Self(rawValue: code) }
     public init?(named name: String) {
         guard !name.isEmpty else { return nil }
+        if loomRustControls {
+            guard name.utf8.count <= 32, let role = Self.decoded(loom_access_named(Array(name.utf8), name.utf8.count)) else { return nil }
+            self = role
+            return
+        }
         switch name {
         case "button", "buttonWithChildren": self = .button
         case "checkBox", "checkbox": self = .checkBox
@@ -26,13 +34,23 @@ public enum LoomAccessibilityRole {
         }
     }
 
-    public static func exposesChildren(named name: String) -> Bool { name == "groupWithChildren" || name == "buttonWithChildren" }
-
-    public static func exposesNestedChildren(named name: String) -> Bool { exposesChildren(named: name) || Self(named: name) == .tabGroup }
-
-    public static func isWithheld(_ role: String?, readsSensitive: @autoclosure () -> Bool) -> Bool { role == "none" || role == "sensitive" && !readsSensitive() }
+    private static func flags(_ name: String) -> UInt8 { name.isEmpty ? 0 : loom_access_flags(Array(name.utf8.prefix(33)), name.utf8.prefix(33).count) }
+    public static func exposesChildren(named name: String) -> Bool { loomRustControls ? flags(name) & 8 != 0 : name == "groupWithChildren" || name == "buttonWithChildren" }
+    public static func exposesNestedChildren(named name: String) -> Bool { loomRustControls ? flags(name) & 4 != 0 : exposesChildren(named: name) || Self(named: name) == .tabGroup }
+    public static func isWithheld(_ role: String?, readsSensitive: @autoclosure () -> Bool) -> Bool {
+        if loomRustControls { let bits = flags(role ?? ""); return bits == 1 || bits == 2 && !readsSensitive() }
+        return role == "none" || role == "sensitive" && !readsSensitive()
+    }
+    static func trimmed(_ text: String, chevrons: Bool) -> String {
+        let answer = loom_access_trim(Array(text.utf8), text.utf8.count, chevrons)
+        return (try? answer.bytes()).map { String(decoding: $0, as: UTF8.self) } ?? text
+    }
 
     public static func clippedFrame(_ frame: CGRect, visible: CGRect, clipped: Bool, includesOffscreen: Bool, trusted: Bool) -> CGRect {
+        if loomRustControls {
+            let choice = loom_access_frame(clipped, includesOffscreen, trusted, !visible.isNull && !visible.isEmpty)
+            return choice == 1 ? frame : choice == 2 ? visible : .zero
+        }
         if includesOffscreen && !clipped && trusted { return frame }
         guard !visible.isNull && !visible.isEmpty else { return .zero }
         return !clipped && trusted ? frame : visible
@@ -69,6 +87,17 @@ public extension LoomAccessibilityReader {
         let explicit = e.style.accessibilityRole
         if explicit == "none" { return nil }
         if let role = LoomAccessibilityRole(named: explicit) { return role }
+        if loomRustControls {
+            let press = pressAction(for: e) != nil
+            let role = loom_access_role(e.kind.rawValue, .init(adjust: hasAdjustables && e.style.onAccessibilityAdjust != nil, tap: e.style.onTap != nil,
+                press: press, labelled: !e.style.accessibilityLabel.isEmpty, checkmark: !e.style.checkmark.isEmpty))
+            if role == 254 { return holdsReadableViews(e) ? nil : .group }
+            guard role == 253 else { return LoomAccessibilityRole.decoded(role) }
+            let text = styledText(e)
+            parsedText = text?.string
+            return LoomAccessibilityRole.decoded(loom_access_text(offersTextActions(e), e.layoutParent?.kind == .button || e.layoutParent?.style.onTap != nil,
+                press, text?.links.isEmpty == false, e.singleLink(in: text) != nil))
+        }
         if hasAdjustables, e.style.onAccessibilityAdjust != nil, e.style.onTap == nil, pressAction(for: e) == nil { return .slider }
         switch e.kind {
         case .text:
@@ -113,6 +142,7 @@ public extension LoomAccessibilityReader {
         } else {
             raw = e.style.text
         }
+        if loomRustControls { return LoomAccessibilityRole.trimmed(raw, chevrons: false) }
         let solid = { (c: Unicode.Scalar) in (33...126).contains(c.value) || c.properties.isAlphabetic }
         guard let first = raw.unicodeScalars.first, let last = raw.unicodeScalars.last, !solid(first) || !solid(last) else { return raw }
         return raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -123,6 +153,10 @@ public extension Element {
     func singleLink(in content: @autoclosure () -> LoomAccessibilityText?) -> String? {
         guard style.onTap == nil, let text = content(), text.links.count == 1, let link = text.links.first,
               link.range.location >= 0, NSMaxRange(link.range) <= text.string.length else { return nil }
+        if loomRustControls {
+            let s = text.string as String
+            return loom_access_single_link(Array(s.utf8), s.utf8.count, link.range.location, link.range.length) ? link.target : nil
+        }
         let whole = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let part = text.string.substring(with: link.range).trimmingCharacters(in: .whitespacesAndNewlines)
         return !whole.isEmpty && part == whole ? link.target : nil

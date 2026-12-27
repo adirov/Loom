@@ -552,7 +552,17 @@ def run(program, lines, env):
     at = 0
     while at < len(lines):
         result = subprocess.run([program], input="".join(lines[at:]), capture_output=True, text=True, env=env)
-        output = result.stdout.split("\n")[:-1]
+        *output, tail = result.stdout.split("\n")
+        remaining = len(lines) - at
+        if len(output) > remaining:
+            raise RuntimeError(f"{program}: {len(output)} replies for {remaining} inputs")
+        if result.returncode == 0:
+            if tail or len(output) != remaining:
+                raise RuntimeError(
+                    f"{program}: {len(output)} complete replies for {remaining} inputs"
+                )
+        elif len(output) == remaining:
+            result.check_returncode()
         done.extend(output)
         at += len(output)
         if at < len(lines):

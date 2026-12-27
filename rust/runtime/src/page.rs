@@ -61,12 +61,15 @@ pub struct Scroll {
     pub distance: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessAction {
     Press,
     Increment,
     Decrement,
     Named(u32),
+    Swipe(u32),
+    MoveBack,
+    MoveForward,
 }
 
 pub struct Snapshot<'s, 'doc> {
@@ -88,6 +91,12 @@ struct Interaction {
     actions: Actions,
     view: ControlPage,
     revision: u64,
+}
+
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        self.session.release_row_buffers();
+    }
 }
 
 pub struct Page<'doc> {
@@ -568,6 +577,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
+        self.leave_unseen_focus(host)?;
         self.snapshot()
     }
 
@@ -585,7 +595,8 @@ impl<'doc> Page<'doc> {
         let Some(node) = self.access.get(row as usize) else {
             return Ok(false);
         };
-        if revision != self.revision || !node.enabled {
+        let on_control = matches!(action, AccessAction::Press | AccessAction::Increment | AccessAction::Decrement);
+        if revision != self.revision || on_control && !node.enabled {
             return Ok(false);
         }
         let instance = node.instance;
@@ -600,7 +611,7 @@ impl<'doc> Page<'doc> {
                 .targets
                 .get(instance as usize)
                 .ok_or(Error::InvalidReference)?;
-            if target.control.disabled || target.control.busy {
+            if on_control && target.control.disabled || target.control.busy {
                 return Ok(false);
             }
             let captured = state.controls.capture_instances(self.session.instances());
@@ -626,7 +637,10 @@ impl<'doc> Page<'doc> {
                     instance,
                     direction: -1,
                 }),
-                AccessAction::Named(index) => access::perform(&mut self.session, instance, index),
+                AccessAction::Named(_)
+                | AccessAction::Swipe(_)
+                | AccessAction::MoveBack
+                | AccessAction::MoveForward => access::perform(&mut self.session, &mut self.layout, instance, action),
             }?;
             if !performed {
                 return Ok(false);
@@ -640,6 +654,9 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
+        if matches!(result, Ok(true)) {
+            self.leave_unseen_focus(host)?;
+        }
         result
     }
 
@@ -867,7 +884,8 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
-        result
+        result?;
+        self.leave_unseen_focus(host)
     }
 
     fn advance(
@@ -933,8 +951,31 @@ impl<'doc> Page<'doc> {
         }
         if changed {
             self.present_with_field(surface, host, false, None, captured)?;
+            self.leave_unseen_focus(host)?;
         }
         Ok(())
+    }
+
+    fn leave_unseen_focus(&mut self, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        let Some(state) = &mut self.interaction else { return Ok(()) };
+        let removed = std::mem::take(&mut state.controls.focus_is_removed) && state.controls.focus.is_none();
+        let focused = state.controls.focus.and_then(|instance| self.layout.element(instance as usize));
+        if !removed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
+            return Ok(());
+        }
+        self.failed = true;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+            state.controls.set_focus(None);
+            let captured = state.controls.capture_instances(self.session.instances());
+            self.session.project(|session| {
+                state.actions.dispatch(session, state.view.targets(), &[Change::Focus(None)], |_, _, _| Tap::default())
+            })?;
+            self.present_with_field(self.surface, host, false, None, Some(captured))
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.failed = result.is_err();
+        result
     }
 
     fn present(

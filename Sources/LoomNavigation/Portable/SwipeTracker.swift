@@ -1,21 +1,13 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 public struct LoomSwipeTracker: Equatable {
-    public enum Direction: Equatable {
-        case back
-        case forward
-    }
-
-    public enum Phase: Equatable {
-        case began, changed, committed, cancelled
-    }
+    public enum Direction: Equatable { case back, forward }
+    public enum Phase: Equatable { case began, changed, committed, cancelled }
 
     struct Scroll {
-        let phase: LoomEventPhase
-        let deltaX: CGFloat
-        let deltaY: CGFloat
-        let time: TimeInterval
+        let phase: LoomEventPhase, deltaX: CGFloat, deltaY: CGFloat, time: TimeInterval
     }
 
     public static let commitFraction: CGFloat = 0.25
@@ -32,6 +24,7 @@ public struct LoomSwipeTracker: Equatable {
     private var lastTime: TimeInterval
 
     public static func fingerDelta(scrollingDeltaX: CGFloat, inverted: Bool, rightToLeft: Bool) -> CGFloat {
+        if loomRustControls { return loom_swipe_delta(scrollingDeltaX, inverted, rightToLeft) }
         let delta = inverted ? scrollingDeltaX : -scrollingDeltaX
         return rightToLeft ? -delta : delta
     }
@@ -44,7 +37,7 @@ public struct LoomSwipeTracker: Equatable {
     }
 
     public static func begins(scrollingDeltaX: CGFloat, scrollingDeltaY: CGFloat) -> Bool {
-        scrollingDeltaY == 0 && scrollingDeltaX != 0
+        loomRustControls ? loom_swipe_begins(scrollingDeltaX, scrollingDeltaY) : scrollingDeltaY == 0 && scrollingDeltaX != 0
     }
 
     public init(fingerDelta: CGFloat, at time: TimeInterval) {
@@ -71,8 +64,15 @@ public struct LoomSwipeTracker: Equatable {
         }
     }
 
+    private var sample: LoomSwipeSample { .init(distance: distance, velocity: velocity, time: lastTime, back: direction == .back, moved: moved) }
+
     public mutating func track(fingerDelta: CGFloat, at time: TimeInterval) {
         guard phase == .began || phase == .changed else { return }
+        if loomRustControls {
+            let step = loom_swipe_track(sample, fingerDelta, time)
+            (distance, velocity, lastTime, phase) = (step.distance, step.velocity, step.time, .changed)
+            return
+        }
         if moved {
             distance += direction == .back ? fingerDelta : -fingerDelta
         } else {
@@ -105,6 +105,7 @@ public struct LoomSwipeTracker: Equatable {
     }
 
     public func shouldCommit(width: CGFloat, at time: TimeInterval, cancelled: Bool, flings: Bool) -> Bool {
+        if loomRustControls { return loom_swipe_commit(sample, width, time, cancelled, flings) }
         guard width.isFinite, width > 0, distance.isFinite else { return false }
         let threshold = width * Self.commitFraction
         guard flings else { return abs(distance) > threshold }

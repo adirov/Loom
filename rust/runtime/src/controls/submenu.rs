@@ -152,13 +152,24 @@ pub fn arm(
     entries: &[Entry],
     handles_hover: bool,
 ) -> Option<Arm> {
+    arm_entry(
+        row,
+        current,
+        row.and_then(|i| entries.get(i).copied()),
+        handles_hover,
+    )
+}
+pub fn arm_entry(
+    row: Option<usize>,
+    current: Option<usize>,
+    entry: Option<Entry>,
+    handles_hover: bool,
+) -> Option<Arm> {
     if current == row {
         None
     } else if let Some(i) = row
         && handles_hover
-        && entries
-            .get(i)
-            .is_some_and(|e| e.hovers && e.selectable && e.enabled)
+        && entry.is_some_and(|e| e.hovers && e.selectable && e.enabled)
     {
         Some(Arm::Schedule(i))
     } else {
@@ -224,14 +235,22 @@ pub fn pointer_move(
     selected: Option<usize>,
     child: Option<usize>,
 ) -> PointerMove {
+    pointer_entries(rows, |i| entries.get(i).copied(), selected, child)
+}
+pub fn pointer_entries(
+    rows: Rows,
+    entry: impl Fn(usize) -> Option<Entry>,
+    selected: Option<usize>,
+    child: Option<usize>,
+) -> PointerMove {
     let hovered = rows.hovered.filter(|row| Some(*row) != child);
     PointerMove {
         highlighted: rows
             .highlighted
-            .filter(|&i| entries.get(i).is_some_and(|e| e.enabled)),
+            .filter(|&i| entry(i).is_some_and(|e| e.enabled)),
         clears_selection: selected.is_some() && hovered.is_some(),
         leaves_submenu: child.is_some() && child != rows.hovered,
-        opening: hovered.filter(|&i| entries.get(i).is_some_and(|e| e.submenu && e.enabled)),
+        opening: hovered.filter(|&i| entry(i).is_some_and(|e| e.submenu && e.enabled)),
     }
 }
 pub fn width_limit(screen_width: f64, min_width: f64) -> Option<f64> {

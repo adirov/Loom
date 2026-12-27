@@ -28,7 +28,7 @@ on swipe(delta, w, active, previous, full) {
 }
 
 on metrics() {
-    plan = ["header": 0.2, "headerCurve": "easeOut", "springCurve": "linear", "stiffness": 1000, "damping": 500, "duration": 0.5,
+    plan = ["depth": tokens.navigationDepth ?? 3, "header": 0.2, "headerCurve": "easeOut", "springCurve": "linear", "stiffness": 1000, "damping": 500, "duration": 0.5,
         "shadow": (tokens.modalShadowOpacity ?? 26) / 100, "radius": tokens.modalShadowRadius ?? 20,
         "openPosition": [20.5, 0.82], "openWidth": [22, 0.74], "openHeight": [19, 0.76],
         "closePosition": [22, 1], "closeWidth": [23, 1], "closeHeight": [21, 1]]

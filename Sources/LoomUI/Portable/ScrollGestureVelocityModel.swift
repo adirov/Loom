@@ -13,41 +13,20 @@ struct ScrollGestureVelocityModel {
     }
 
     struct Event {
-        var acceleratedDeltaX: Double
-        var acceleratedDeltaY: Double
-        var unacceleratedDeltaX: Double
-        var unacceleratedDeltaY: Double
-        var timestamp: Double
-        var phase: Phase
-        var momentumPhase: Phase
-        var scrollCount: Int
+        var acceleratedDeltaX: Double, acceleratedDeltaY: Double, unacceleratedDeltaX: Double, unacceleratedDeltaY: Double
+        var timestamp: Double, phase: Phase, momentumPhase: Phase, scrollCount: Int
 
-        init(
-            acceleratedDeltaX: Double,
-            acceleratedDeltaY: Double,
-            unacceleratedDeltaX: Double? = nil,
-            unacceleratedDeltaY: Double? = nil,
-            timestamp: Double,
-            phase: Phase,
-            momentumPhase: Phase = [],
-            scrollCount: Int = 0
-        ) {
-            self.acceleratedDeltaX = acceleratedDeltaX
-            self.acceleratedDeltaY = acceleratedDeltaY
+        init(acceleratedDeltaX: Double, acceleratedDeltaY: Double, unacceleratedDeltaX: Double? = nil, unacceleratedDeltaY: Double? = nil,
+             timestamp: Double, phase: Phase, momentumPhase: Phase = [], scrollCount: Int = 0) {
+            (self.acceleratedDeltaX, self.acceleratedDeltaY) = (acceleratedDeltaX, acceleratedDeltaY)
             self.unacceleratedDeltaX = unacceleratedDeltaX ?? acceleratedDeltaX
             self.unacceleratedDeltaY = unacceleratedDeltaY ?? acceleratedDeltaY
-            self.timestamp = timestamp
-            self.phase = phase
-            self.momentumPhase = momentumPhase
-            self.scrollCount = scrollCount
+            (self.timestamp, self.phase, self.momentumPhase, self.scrollCount) = (timestamp, phase, momentumPhase, scrollCount)
         }
     }
 
     struct Consumed: Equatable {
-        var deltaX: Double
-        var deltaY: Double
-        var velocityX: Double
-        var velocityY: Double
+        var deltaX: Double, deltaY: Double, velocityX: Double, velocityY: Double
     }
 
     struct VelocityFilter {
@@ -244,31 +223,18 @@ struct ScrollGestureVelocityModel {
 struct ScrollTrackpadGestureModel {
     struct Tick: Equatable {
         var consumed: ScrollGestureVelocityModel.Consumed
-        var filteredDeltaY: Double
-        var filteredVelocityY: Double
-        var canonicalOrigin: Double
-        var releaseVelocity: Double
-        var isStretched: Bool
-        var appliedDelta: Bool
+        var filteredDeltaY: Double, filteredVelocityY: Double, canonicalOrigin: Double, releaseVelocity: Double
+        var isStretched: Bool, appliedDelta: Bool
     }
 
-    private(set) var monitor: ScrollGestureVelocityModel
-    private(set) var rubberBand: ScrollRubberBandModel
+    private(set) var monitor: ScrollGestureVelocityModel, rubberBand: ScrollRubberBandModel
     var geometry: ScrollRubberBandModel.Geometry
-    private(set) var canonicalOrigin: Double
-    private(set) var releaseVelocity: Double
-    private(set) var isStretched: Bool
+    private(set) var canonicalOrigin: Double, releaseVelocity: Double, isStretched: Bool
 
-    init(
-        origin: Double,
-        geometry: ScrollRubberBandModel.Geometry,
-        initialDeltaX: Double,
-        initialDeltaY: Double,
-        timestamp: Double,
-        predominantAxisMode: ScrollGestureVelocityModel.PredominantAxisMode = .perEvent,
-        hyperbolicCoefficient: Double = ScrollRubberBandModel.trackpadHyperbolicCoefficient,
-        pointsPerPixel: Double = ScrollRubberBandModel.defaultPointsPerPixel
-    ) {
+    init(origin: Double, geometry: ScrollRubberBandModel.Geometry, initialDeltaX: Double, initialDeltaY: Double, timestamp: Double,
+         predominantAxisMode: ScrollGestureVelocityModel.PredominantAxisMode = .perEvent,
+         hyperbolicCoefficient: Double = ScrollRubberBandModel.trackpadHyperbolicCoefficient,
+         pointsPerPixel: Double = ScrollRubberBandModel.defaultPointsPerPixel) {
         monitor = ScrollGestureVelocityModel(initialDeltaX: initialDeltaX, initialDeltaY: initialDeltaY, timestamp: timestamp, predominantAxisMode: predominantAxisMode)
         rubberBand = ScrollRubberBandModel(geometry: geometry, scrollPosition: origin, hyperbolicCoefficient: hyperbolicCoefficient, pointsPerPixel: pointsPerPixel)
         self.geometry = geometry

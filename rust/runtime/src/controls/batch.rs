@@ -403,6 +403,7 @@ pub struct Controls {
     press_handler: Option<(u32, Point)>,
     finger: FingerDrag,
     pub focus: Option<u32>,
+    pub(crate) focus_is_removed: bool,
     pub(crate) pending_field: Option<usize>,
     changes: Vec<Change>,
 }
@@ -1805,7 +1806,7 @@ impl Controls {
         });
     }
 
-    fn set_focus(&mut self, next: Option<u32>) {
+    pub(crate) fn set_focus(&mut self, next: Option<u32>) {
         if self.focus != next {
             self.pending_field = None;
             self.focus = next;
@@ -2033,6 +2034,7 @@ impl Controls {
         self.hover_color = color;
         self.pinches[0].instance = magnify;
         self.pinches[1].instance = rotate;
+        self.focus_is_removed |= self.focus.is_some() && focus.is_none();
         self.focus = focus;
         self.hover = hover;
         if let Some((p, id)) = self.press.as_mut().zip(press) {

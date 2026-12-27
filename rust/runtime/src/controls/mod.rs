@@ -47,6 +47,7 @@ mod row_press;
 pub mod scroll;
 mod scroll_bar;
 pub mod search;
+pub mod shown_text;
 pub mod secret;
 pub mod seek;
 pub mod segments;

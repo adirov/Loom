@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomGeometry
 
 public struct LoomScrollRequest: Equatable, Sendable {
@@ -55,26 +56,30 @@ public struct LoomScrollRequest: Equatable, Sendable {
     }
 }
 
+extension LoomControlRect {
+    package init(_ rect: CGRect) { self.init(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height) }
+}
+
 public enum LoomScrollTargeting {
+    private static func code(_ anchor: String) -> UInt32 { loom_scroll_anchor(Array(anchor.utf8.prefix(9)), anchor.utf8.prefix(9).count) }
+
     public static func clampedOffset(_ offset: CGFloat, contentLength: CGFloat, viewportLength: CGFloat) -> CGFloat {
         min(max(0, offset), max(0, contentLength - viewportLength))
     }
 
     public static func isEndAnchor(_ anchor: String) -> Bool {
+        if loomRustControls { return code(anchor) == 3 }
         switch anchor {
         case "bottom", "trailing", "end": return true
         default: return false
         }
     }
 
-    public static func revealRowOffset(
-        rowFrame: CGRect,
-        viewportFrame: CGRect,
-        scrollOffsetY: CGFloat,
-        insetTop: CGFloat,
-        insetBottom: CGFloat,
-        gap: CGFloat
-    ) -> CGFloat? {
+    public static func revealRowOffset(rowFrame: CGRect, viewportFrame: CGRect, scrollOffsetY: CGFloat, insetTop: CGFloat, insetBottom: CGFloat, gap: CGFloat) -> CGFloat? {
+        if loomRustControls {
+            let y = loom_scroll_reveal(.init(rowFrame), .init(viewportFrame), scrollOffsetY, insetTop, insetBottom, gap)
+            return y.isNaN ? nil : y
+        }
         if rowFrame.minY >= viewportFrame.minY + insetTop,
            rowFrame.maxY <= viewportFrame.maxY - insetBottom {
             return nil
@@ -82,19 +87,14 @@ public enum LoomScrollTargeting {
         return rowFrame.minY - viewportFrame.minY + scrollOffsetY - insetTop - gap
     }
 
-    public static func elementTargetOffset(
-        elementFrame: CGRect,
-        viewportFrame: CGRect,
-        scrollOffset: CGPoint,
-        viewportSize: CGSize,
-        insetTop: CGFloat,
-        insetBottom: CGFloat,
-        horizontal: Bool,
-        rightToLeft: Bool,
-        isPager: Bool,
-        anchor: String,
-        offset: CGFloat
-    ) -> CGFloat? {
+    public static func elementTargetOffset(elementFrame: CGRect, viewportFrame: CGRect, scrollOffset: CGPoint, viewportSize: CGSize,
+                                           insetTop: CGFloat, insetBottom: CGFloat, horizontal: Bool, rightToLeft: Bool, isPager: Bool,
+                                           anchor: String, offset: CGFloat) -> CGFloat? {
+        if loomRustControls {
+            let content = LoomControlRect(x: scrollOffset.x, y: scrollOffset.y, width: viewportSize.width, height: viewportSize.height)
+            let value = loom_scroll_target(.init(elementFrame), .init(viewportFrame), content, insetTop, insetBottom, horizontal, rightToLeft, isPager, code(anchor), offset)
+            return value.isNaN ? nil : value
+        }
         let start = horizontal
             ? elementFrame.minX - viewportFrame.minX + scrollOffset.x
             : elementFrame.minY - viewportFrame.minY + scrollOffset.y - insetTop

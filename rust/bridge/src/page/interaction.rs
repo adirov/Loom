@@ -184,7 +184,16 @@ pub(crate) fn accessibility_action(
                 };
                 Some((action, tap))
             }
-            (3, &[index]) => Some((AccessAction::Named(integer(index)?), Tap::default())),
+            (3..=5, &[index]) => {
+                let action = match (action, integer(index)?) {
+                    (3, index) => AccessAction::Named(index),
+                    (4, place) => AccessAction::Swipe(place),
+                    (_, 0) => AccessAction::MoveBack,
+                    (_, 1) => AccessAction::MoveForward,
+                    _ => return None,
+                };
+                Some((action, Tap::default()))
+            }
             _ => None,
         })?;
         let handle = find::<PageHandle>(id)?;

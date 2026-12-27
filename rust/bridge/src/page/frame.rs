@@ -1,5 +1,6 @@
 use loom_runtime::{
-    access::named_actions,
+    access::offered_actions,
+    page::AccessAction,
     display::Op,
     host::Effect,
     model::{Frame, Value},
@@ -334,10 +335,18 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.rect(layer.clip)?;
         }
         w.byte(node.focused as u8)?;
-        let actions = named_actions(s.session, node.instance).ok()?;
+        let actions = offered_actions(s.session, s.layout, node.instance).ok()?;
         w.count(actions.len())?;
         for action in actions {
-            w.u32(action.index)?;
+            let (kind, index) = match action.action {
+                AccessAction::Named(index) => (3, index),
+                AccessAction::Swipe(place) => (4, place),
+                AccessAction::MoveBack => (5, 0),
+                AccessAction::MoveForward => (5, 1),
+                AccessAction::Press | AccessAction::Increment | AccessAction::Decrement => return None,
+            };
+            w.byte(kind)?;
+            w.u32(index)?;
             w.string(&action.name)?;
         }
     }

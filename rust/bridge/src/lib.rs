@@ -193,6 +193,11 @@ pub use picture::with_decoded_picture;
 
 mod picture_layer;
 mod clock;
+mod scroll;
+mod menu;
+mod find_text;
+mod access;
+mod navigation;
 mod glass;
 mod tiled;
 mod gltf;

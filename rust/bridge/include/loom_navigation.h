@@ -1,0 +1,27 @@
+#ifndef LOOM_NAVIGATION_H
+#define LOOM_NAVIGATION_H
+#include "loom_scroll.h"
+
+typedef struct { double width, exitX, leading, trailing, depth; } LoomStageInput;
+typedef struct { double keep, inset; bool full; } LoomRouteInput;
+typedef struct { double start, end, origin, target; } LoomRoutePositions;
+typedef struct { double active, previous; float opacity; } LoomSwipePositions;
+typedef struct { double distance, velocity, time; bool back, moved; } LoomSwipeSample;
+double loom_route_kept(double keep, double width);
+double loom_route_width(LoomStageInput stage);
+double loom_route_duration(LoomStageInput stage, double base);
+double loom_route_x(double x, double width, double container, bool rtl);
+double loom_route_retreat(double width, double depth, bool full, double shift);
+LoomRoutePositions loom_route_transition(LoomStageInput stage, bool push, LoomRouteInput incoming, LoomRouteInput outgoing, double from, double interactive, double shift);
+LoomSwipePositions loom_route_swipe(double width, double depth, double delta, double active, double previous, bool full);
+bool loom_swipe_begins(double x, double y);
+double loom_swipe_delta(double x, bool inverted, bool rtl);
+LoomSwipeSample loom_swipe_track(LoomSwipeSample state, double delta, double now);
+bool loom_swipe_commit(LoomSwipeSample state, double width, double now, bool cancelled, bool flings);
+double loom_reveal_center(double viewport, double top, double bottom, double content, double scale, double row, double height);
+typedef struct { double top, bottom, x, y; bool horizontal, hold, grid; } LoomDragInput;
+bool loom_reorder_lift(LoomDragInput drag, double x, double y);
+bool loom_reorder_hold(LoomDragInput drag, double x, double y);
+LoomControlRect loom_reorder_position(LoomDragInput drag, double x, double y, double ox, double oy, double cx, double cy, double start);
+double loom_reorder_scroll(LoomDragInput drag, double x, double y, LoomControlRect frame);
+#endif

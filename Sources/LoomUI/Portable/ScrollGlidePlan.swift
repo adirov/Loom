@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 @_exported import enum LoomCore.LoomGlideFollow
@@ -19,6 +20,11 @@ public enum LoomLayerScrolling {
     static let glideRampStep: Double = 0.1
 
     @_spi(LoomTools) public static func wheelDistance(_ event: LoomInputEvent, strip: Element? = nil) -> CGFloat {
+        if loomRustControls {
+            return loom_wheel_distance(event.scrollingDeltaX, event.scrollingDeltaY, event.hasPreciseScrollingDeltas, strip != nil,
+                                       Double(strip?.scrollPosition ?? 0), Double(strip?.furthestScrollOffset ?? 0), strip?.style.stripWheel ?? false,
+                                       strip?.style.stripPassesWheel ?? false, strip?.rightToLeft ?? false, strip?.isPager ?? false)
+        }
         var delta = event.scrollingDeltaY
         if let strip, !event.hasPreciseScrollingDeltas, abs(delta) >= abs(event.scrollingDeltaX), let distance = strip.passingWheelDistance(delta) {
             return distance * stripLineScroll
@@ -70,23 +76,19 @@ enum LoomScrollCourse {
 }
 
 struct LoomTrackingBlend {
-    let from: CGFloat
-    let begin: TimeInterval
-    let duration: TimeInterval
+    let from: CGFloat, begin: TimeInterval, duration: TimeInterval
 
     var end: TimeInterval { begin + duration }
 
     func remaining(at t: TimeInterval) -> CGFloat {
+        if loomRustControls { return loom_tracking_blend(from, begin, duration, t) }
         guard duration > 0 else { return 0 }
         return from * CGFloat(1 - min(max((t - begin) / duration, 0), 1))
     }
 }
 
 struct LoomGlideTrack {
-    var times: [TimeInterval]
-    var offsets: [CGFloat]
-    var position: CGFloat
-    var translation: CGFloat = 0
+    var times: [TimeInterval], offsets: [CGFloat], position: CGFloat, translation: CGFloat = 0
 
     func offset(at t: TimeInterval) -> CGFloat {
         guard let first = times.first, let last = offsets.last else { return -position }
@@ -107,23 +109,14 @@ struct LoomGlideTrack {
 
 final class LoomLayerGlide {
     weak var element: Element?
-    var owned = false
-    var settingModel = false
-    var based = false
+    var owned = false, settingModel = false, based = false
     var plan: LoomGlidePlan?
-    var base: CGFloat = 0
-    var lastModel: CGFloat = 0
-    var lastMaxY: CGFloat = 0
-    var issued = false
-    var reason = "release"
-    var projectsLazyRows = false
+    var base: CGFloat = 0, lastModel: CGFloat = 0, lastMaxY: CGFloat = 0
+    var issued = false, reason = "release", projectsLazyRows = false
     var reachFraction: Double = 1
-    var projectedUntil: TimeInterval?
-    var releaseAfterImpact = false
-    var issuedEnd: CGFloat?
+    var projectedUntil: TimeInterval?, releaseAfterImpact = false, issuedEnd: CGFloat?
     var now: (() -> TimeInterval)?
-    private(set) var issues = 0
-    private(set) var shifted: CGFloat = 0
+    private(set) var issues = 0, shifted: CGFloat = 0
 
     var wantsFrame: Bool { owned }
 
@@ -132,14 +125,8 @@ final class LoomLayerGlide {
     func noteShift(_ d: CGFloat) { shifted += d }
 
     func release() {
-        owned = false
-        based = false
-        plan = nil
-        issued = false
-        issuedEnd = nil
-        projectedUntil = nil
-        reachFraction = 1
-        releaseAfterImpact = false
+        (owned, based, issued, releaseAfterImpact) = (false, false, false, false)
+        (plan, issuedEnd, projectedUntil, reachFraction) = (nil, nil, nil, 1)
         LoomTraceClock.glideActive = false
     }
 }

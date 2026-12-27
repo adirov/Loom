@@ -1,49 +1,33 @@
+import CLoomBridge
 import Foundation
 
 public struct ReorderDrag {
-    public enum Phase {
-        case waiting
-        case dragging
-        case landing
-    }
-
-    static let gridSlop: CGFloat = 4
-    static let holdSlop: CGFloat = 2
-
-    public let from: Int
-    let range: ClosedRange<Int>
-    let rowTop: CGFloat
-    let rowBottom: CGFloat
-    public let horizontal: Bool
-    public let grid: Bool
-    let lazy: Bool
-    public let hold: Bool
+    public enum Phase { case waiting, dragging, landing }
+    static let gridSlop: CGFloat = 4, holdSlop: CGFloat = 2
+    public let from: Int, horizontal: Bool, grid: Bool, hold: Bool
+    let range: ClosedRange<Int>, rowTop: CGFloat, rowBottom: CGFloat, lazy: Bool
     public private(set) var phase = Phase.waiting
     public private(set) var hole: Int
-    private(set) var down: CGPoint
-    private(set) var pointer: CGPoint
+    private(set) var down: CGPoint, pointer: CGPoint
     public private(set) var origin: CGPoint = .zero
     private var followed = false
 
     init(from: Int, range: ClosedRange<Int>, down: CGPoint, row: CGRect, horizontal: Bool, hold: Bool, grid: Bool, lazy: Bool) {
-        self.from = from
-        self.range = range
-        self.horizontal = horizontal
-        self.hold = hold
-        self.grid = grid
-        self.lazy = lazy
-        rowTop = horizontal ? row.minX : row.minY
-        rowBottom = horizontal ? row.maxX : row.maxY
-        hole = from
-        pointer = down
-        self.down = down
+        (self.from, self.range, self.horizontal, self.hold, self.grid, self.lazy) = (from, range, horizontal, hold, grid, lazy)
+        (rowTop, rowBottom) = horizontal ? (row.minX, row.maxX) : (row.minY, row.maxY)
+        (hole, pointer, self.down) = (from, down, down)
     }
 
+    private var drag: LoomDragInput { .init(top: rowTop, bottom: rowBottom, x: down.x, y: down.y, horizontal: horizontal, hold: hold, grid: grid) }
     public var isActive: Bool { phase != .waiting }
     public var isLanding: Bool { phase == .landing }
     public var hasMoved: Bool { hole != from }
 
     public mutating func startsLift(at point: CGPoint) -> Bool {
+        if loomRustControls {
+            if hold { pointer = point }
+            return loom_reorder_lift(drag, point.x, point.y)
+        }
         if hold {
             pointer = point
             return false
@@ -54,6 +38,7 @@ public struct ReorderDrag {
     }
 
     public mutating func finishHold() -> Bool {
+        if loomRustControls { guard loom_reorder_hold(drag, pointer.x, pointer.y) else { return false }; down = pointer; return true }
         guard abs(pointer.x - down.x) <= Self.holdSlop, abs(pointer.y - down.y) <= Self.holdSlop else { return false }
         down = pointer
         return true
@@ -69,6 +54,10 @@ public struct ReorderDrag {
     mutating func moveHole(to index: Int) { hole = index }
 
     public func position(at point: CGPoint, from current: CGPoint, contentStart: CGFloat?) -> CGPoint {
+        if loomRustControls {
+            let p = loom_reorder_position(drag, point.x, point.y, origin.x, origin.y, current.x, current.y, contentStart ?? .nan)
+            return CGPoint(x: p.x, y: p.y)
+        }
         if grid { return CGPoint(x: (origin.x + point.x - down.x).rounded(), y: (origin.y + point.y - down.y).rounded()) }
         if horizontal { return CGPoint(x: max(contentStart ?? -.infinity, (rowTop + point.x - down.x).rounded()), y: current.y) }
         return CGPoint(x: current.x, y: max(contentStart ?? 0, (rowTop + point.y - down.y).rounded()))
@@ -80,6 +69,7 @@ public struct ReorderDrag {
     }
 
     public func autoscroll(at point: CGPoint, in frame: CGRect) -> CGFloat {
+        if loomRustControls { return loom_reorder_scroll(drag, point.x, point.y, .init(frame)) }
         let (main, start, end) = horizontal ? (point.x, frame.minX, frame.maxX) : (point.y, frame.minY, frame.maxY)
         return main < start ? main - start : max(0, main - end)
     }

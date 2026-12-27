@@ -668,6 +668,54 @@ fn a_glyph_range_draws_only_its_part_of_the_text() {
     }
 }
 
+#[test]
+fn a_view_leaves_inside_a_see_through_or_blurred_container() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d040008000573686f776e08737472656e67746804736f6674072330306666303007236666303030300e7c666164652f31",
+        "2f6c696e6561720a746f704c656164696e67000301020204000000000000e03f0303000003010100010101010102000611000311",
+        "0005040a0003500b00035000110004110005050a0003280b000328330005060013000001010f0001260100010202000302000507",
+        "1601014d01020200030200010200050701040500000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let leave = |before: [f64; 2], last: [f64; 2], after: [f64; 2]| {
+        let mut capture = Capture::open(40., 40., 1.).unwrap();
+        let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
+        let mut host = NativeHost::default();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        let mut shown = |is_shown, [strength, soft]: [f64; 2], now| {
+            surface.now = now;
+            let state = [StateInput::Bool(is_shown), StateInput::Double(strength), StateInput::Double(soft)];
+            let events: Vec<_> = state.into_iter().enumerate().map(|(slot, value)| PageEvent::Set(SlotId(slot as u32), value)).collect();
+            let snapshot = page.step(&events, &[], surface, &mut host).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let picture = capture.expose().unwrap();
+            [picture.get_pixel(8, 8).0, picture.get_pixel(32, 32).0].map(|[r, g, b, _]| [r, g, b])
+        };
+        shown(true, before, 1.);
+        shown(true, last, 2.);
+        shown(false, after, 3.);
+        [shown(false, after, 3.5), shown(false, after, 4.5)]
+    };
+    let near = |shown: [[[u8; 3]; 2]; 2], expected: [[[u8; 3]; 2]; 2]| {
+        let colors = shown.as_flattened().as_flattened().iter().zip(expected.as_flattened().as_flattened());
+        assert!(colors.into_iter().all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (half, whole) = ([0, 128, 0], [0, 255, 0]);
+    near(leave([0.5, 0.], [0.5, 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([0.5, 0.], [0.5, 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 0.], [1., 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([1., 1.], [1., 1.], [1., 1.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 1.], [1., 1.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    for before in [[0.5, 0.], [1., 1.]] {
+        near(leave(before, [1., 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    }
+}
+
 fn clicked_link(page: &mut Page<'_>, surface: PageSurface, measure: &mut DesktopMeasurer, x: f64, y: f64) -> Option<String> {
     use loom_render::runtime::{PageInput, Point, Tap, TimedInput};
     let point = Point { x, y };

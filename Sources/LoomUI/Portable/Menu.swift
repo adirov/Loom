@@ -45,13 +45,8 @@ public final class LoomMenuPresenter {
         public var fill: LoomColor
         public var cornerRadius: CGFloat
         public init(backdrop: LoomMenuPanel.Backdrop, dark: Bool, fill: LoomColor, cornerRadius: CGFloat = LoomMenuPanel.cornerRadius, rim: Bool = true, consumeOutsideClick: Bool = false, keyboardSubmenus: Bool = false) {
-            self.backdrop = backdrop
-            self.dark = dark
-            self.fill = fill
-            self.cornerRadius = cornerRadius
-            self.rim = rim
-            self.consumeOutsideClick = consumeOutsideClick
-            self.keyboardSubmenus = keyboardSubmenus
+            (self.backdrop, self.dark, self.fill, self.cornerRadius) = (backdrop, dark, fill, cornerRadius)
+            (self.rim, self.consumeOutsideClick, self.keyboardSubmenus) = (rim, consumeOutsideClick, keyboardSubmenus)
         }
     }
 
@@ -63,18 +58,11 @@ public final class LoomMenuPresenter {
         var parentRow: Int?
         var source: AnyObject?
         var loading: LoomMenuSubtree.SubmenuLoad?
-        var selected: Int?
-        var hovered: Int?
-        var submenuTimer: Timer?
-        var hoverArmed: Int?
-        var hoverTimer: Timer?
+        var selected: Int?, hovered: Int?, hoverArmed: Int?
+        var submenuTimer: Timer?, hoverTimer: Timer?
 
         init(entries: [LoomMenuEntry], window: LoomMenuWindow, surface: LoomMenuSurface, content: LoomView, parentRow: Int?) {
-            self.entries = entries
-            self.window = window
-            self.surface = surface
-            self.content = content
-            self.parentRow = parentRow
+            (self.entries, self.window, self.surface, self.content, self.parentRow) = (entries, window, surface, content, parentRow)
         }
 
         var frame: CGRect {
@@ -94,11 +82,7 @@ public final class LoomMenuPresenter {
         public var shown: ((CGFloat) -> Void)?
 
         public init(view: LoomHost, size: CGSize? = nil, extra: CGFloat = 0, appear: ((CGPoint) -> Void)? = nil, shown: ((CGFloat) -> Void)? = nil) {
-            self.view = view
-            self.size = size ?? view.frame.size
-            self.extra = extra
-            self.appear = appear
-            self.shown = shown
+            (self.view, self.size, self.extra, self.appear, self.shown) = (view, size ?? view.frame.size, extra, appear, shown)
         }
     }
 

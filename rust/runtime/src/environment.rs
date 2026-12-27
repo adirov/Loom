@@ -168,7 +168,7 @@ impl<'a> Environment<'a> {
         self
     }
 
-    fn translation(&self, key: &str) -> Option<&str> {
+    pub(crate) fn translation(&self, key: &str) -> Option<&str> {
         self.strings
             .get(key)
             .copied()

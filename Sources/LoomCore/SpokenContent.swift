@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 extension Value {
@@ -12,9 +13,7 @@ extension Value {
 }
 
 public struct LoomSpokenContent {
-    public private(set) var parts: [String] = []
-    public private(set) var help = ""
-    public private(set) var state: (kind: LoomAccessibilityRole, on: Bool)?
+    public private(set) var parts: [String] = [], help = "", state: (kind: LoomAccessibilityRole, on: Bool)?
 
     public init() {}
 
@@ -50,10 +49,12 @@ public struct LoomSpokenContent {
     }
 
     public static func isChevron(_ character: Character) -> Bool {
-        character == ">" || character == "›" || character == "→" || character == "❯"
+        if loomRustControls { return character.unicodeScalars.count == 1 && loom_access_chevron(character.unicodeScalars.first?.value ?? 0) }
+        return character == ">" || character == "›" || character == "→" || character == "❯"
     }
 
     public static func trimmed(_ text: String) -> String {
+        if loomRustControls { return LoomAccessibilityRole.trimmed(text, chevrons: true) }
         var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
         while let last = result.last, isChevron(last), result.count > 1 {
             result.removeLast()

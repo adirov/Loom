@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomScrollNavigationPlan: Equatable, Sendable {
@@ -5,15 +6,8 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     public static let settleTolerance: CGFloat = 0.5
     public static let trailPadding: Double = 0.05
 
-    public let origin: CGFloat
-    public let far: Bool
-    public let settleMayNear: Bool
-    public let resetsResiduals: Bool
-    public let farFrom: CGFloat
-    public let nearFromPosition: CGFloat
-    public let trailFrom: CGFloat
-    public let trailUntil: Double
-    public let isBottomTarget: Bool
+    public let origin: CGFloat, far: Bool, settleMayNear: Bool, resetsResiduals: Bool
+    public let farFrom: CGFloat, nearFromPosition: CGFloat, trailFrom: CGFloat, trailUntil: Double, isBottomTarget: Bool
 
     public static func spring(duration: Double, settle: Double = LoomScrollNavigationPlan.settle) -> LoomCurve {
         let w = settle / max(0.05, duration)
@@ -25,17 +19,12 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     }
 
     public static func clampedTarget(_ y: CGFloat, maxOffset: CGFloat) -> CGFloat {
-        min(max(0, y), maxOffset)
+        loomRustControls ? loom_scroll_clamped(y, maxOffset) : min(max(0, y), maxOffset)
     }
 
-    public static func shouldIgnoreUnanimatedOverscroll(
-        animated: Bool,
-        overscrollY: CGFloat,
-        currentOffset: CGFloat,
-        target: CGFloat,
-        maxOffset: CGFloat
-    ) -> Bool {
-        !animated && overscrollY != 0 && abs(target - min(max(0, currentOffset), maxOffset)) <= settleTolerance
+    public static func shouldIgnoreUnanimatedOverscroll(animated: Bool, overscrollY: CGFloat, currentOffset: CGFloat, target: CGFloat, maxOffset: CGFloat) -> Bool {
+        if loomRustControls { return loom_scroll_ignore(animated, overscrollY, currentOffset, target, maxOffset) }
+        return !animated && overscrollY != 0 && abs(target - min(max(0, currentOffset), maxOffset)) <= settleTolerance
     }
 
     public static func shouldIgnoreUnanimatedOverscroll(for scroll: Element, animated: Bool, target: CGFloat) -> Bool {
@@ -49,20 +38,16 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     }
 
     public static func isSettled(_ currentOffset: CGFloat, target: CGFloat) -> Bool {
-        abs(currentOffset - target) <= settleTolerance
+        loomRustControls ? loom_scroll_settled(currentOffset, target) : abs(currentOffset - target) <= settleTolerance
     }
 
-    public static func plan(
-        oldOffset: CGFloat,
-        presentedOffset: CGFloat,
-        target: CGFloat,
-        viewportHeight: CGFloat,
-        maxOffset: CGFloat,
-        replacing: Bool,
-        contentPositionY: CGFloat,
-        duration: Double,
-        now: Double
-    ) -> LoomScrollNavigationPlan {
+    public static func plan(oldOffset: CGFloat, presentedOffset: CGFloat, target: CGFloat, viewportHeight: CGFloat, maxOffset: CGFloat,
+                            replacing: Bool, contentPositionY: CGFloat, duration: Double, now: Double) -> LoomScrollNavigationPlan {
+        if loomRustControls {
+            let p = loom_scroll_jump(oldOffset, presentedOffset, target, viewportHeight, maxOffset, replacing, contentPositionY, duration, now)
+            return .init(origin: p.origin, far: p.far, settleMayNear: p.mayNear, resetsResiduals: p.reset, farFrom: p.farFrom,
+                         nearFromPosition: p.nearFrom, trailFrom: p.trailFrom, trailUntil: p.trailUntil, isBottomTarget: p.bottom)
+        }
         let distance = abs(presentedOffset - target)
         let origin = replacing ? presentedOffset : oldOffset
         let far = distance > viewportHeight
@@ -72,17 +57,8 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
         let farFrom = min(max(0, presentedOffset < target ? target - viewportHeight : target + viewportHeight), maxOffset)
         let trailFrom = far && !settleMayNear ? farFrom : origin
         let nearFromPosition = replacing ? -presentedOffset : contentPositionY
-        return LoomScrollNavigationPlan(
-            origin: origin,
-            far: far,
-            settleMayNear: settleMayNear,
-            resetsResiduals: resetsResiduals,
-            farFrom: farFrom,
-            nearFromPosition: nearFromPosition,
-            trailFrom: trailFrom,
-            trailUntil: now + duration + trailPadding,
-            isBottomTarget: isBottomTarget
-        )
+        return .init(origin: origin, far: far, settleMayNear: settleMayNear, resetsResiduals: resetsResiduals, farFrom: farFrom,
+                     nearFromPosition: nearFromPosition, trailFrom: trailFrom, trailUntil: now + duration + trailPadding, isBottomTarget: isBottomTarget)
     }
 
     public func resolvedAfterSettle(presentedOffset: CGFloat, settledOffset: CGFloat, viewportHeight: CGFloat) -> Bool {
@@ -95,6 +71,7 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     }
 
     public static func displacement(from: CGFloat, to: CGFloat, contentsScale: CGFloat) -> CGFloat {
+        if loomRustControls { return loom_scroll_displacement(from, to, contentsScale) }
         let scale = max(1, contentsScale)
         return ((from * scale).rounded() - (to * scale).rounded()) / scale
     }

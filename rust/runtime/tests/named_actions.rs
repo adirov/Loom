@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::{
-    access::{AccessHost, named_actions},
+    access::{AccessHost, offered_actions},
     controls::actions::Tap,
     layout::{
         box_model::Size,
@@ -36,8 +36,13 @@ fn surface() -> Surface {
     }
 }
 
-fn document() -> Vec<u8> {
-    let hex = include_str!("fixtures/named-actions.txt").trim();
+const NAMES: &str = include_str!("fixtures/named-actions.txt");
+const SWIPES: &str = include_str!("fixtures/swipe-actions.txt");
+const MOVES: &str = include_str!("fixtures/row-moves.txt");
+const LIST: &str = include_str!("fixtures/list-moves.txt");
+
+fn document(hex: &str) -> Vec<u8> {
+    let hex = hex.trim();
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
 }
 
@@ -53,18 +58,44 @@ impl Screen<'_> {
     fn offers(&self, label: &str) -> Vec<(u32, String)> {
         let view = self.0.snapshot().unwrap();
         let node = view.access.iter().find(|node| node.label == label).unwrap();
-        let actions = named_actions(view.session, node.instance).unwrap();
-        actions.into_iter().map(|action| (action.index, action.name)).collect()
+        let actions = offered_actions(view.session, view.layout, node.instance).unwrap();
+        let named = actions.into_iter().filter_map(|offered| match offered.action {
+            AccessAction::Named(index) => Some((index, offered.name)),
+            _ => None,
+        });
+        named.collect()
     }
 
-    fn perform(&mut self, (revision, row): (u64, u32), index: u32) -> bool {
-        let action = AccessAction::Named(index);
+    fn all(&self, label: &str) -> Vec<(AccessAction, String)> {
+        let view = self.0.snapshot().unwrap();
+        let node = view.access.iter().find(|node| node.label == label).unwrap();
+        let actions = offered_actions(view.session, view.layout, node.instance).unwrap();
+        actions.into_iter().map(|offered| (offered.action, offered.name)).collect()
+    }
+
+    fn perform(&mut self, row: (u64, u32), index: u32) -> bool {
+        self.run(row, AccessAction::Named(index))
+    }
+
+    fn act(&mut self, label: &str, action: AccessAction) -> bool {
+        self.run(self.row(label), action)
+    }
+
+    fn labels(&self) -> Vec<String> {
+        self.0.snapshot().unwrap().access.iter().map(|node| node.label.clone()).collect()
+    }
+
+    fn run(&mut self, (revision, row): (u64, u32), action: AccessAction) -> bool {
         self.0.accessibility_action(revision, row, action, Tap::default(), &mut Host).unwrap()
     }
 
     fn chosen(&self) -> String {
+        self.state(0)
+    }
+
+    fn state(&self, slot: usize) -> String {
         let session = self.0.snapshot().unwrap().session;
-        session.values().text(session.state()[0]).unwrap()
+        session.values().text(session.state()[slot]).unwrap()
     }
 
     fn set(&mut self, slot: u32, value: Input<'_>) {
@@ -78,7 +109,7 @@ fn offered(names: &[(u32, &str)]) -> Vec<(u32, String)> {
 
 #[test]
 fn names_keep_their_place_and_empty_ones_are_left_out() {
-    let data = document();
+    let data = document(NAMES);
     for trust in [Trust::Untrusted, Trust::User, Trust::App] {
         let page = Page::open_bytes(&data, trust, &[], &[], surface(), &mut Host).unwrap();
         let mut screen = Screen(page);
@@ -108,7 +139,7 @@ fn names_keep_their_place_and_empty_ones_are_left_out() {
 
 #[test]
 fn a_name_that_changed_a_disabled_view_and_a_waiting_one_do_nothing() {
-    let data = document();
+    let data = document(NAMES);
     let page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Host).unwrap();
     let mut screen = Screen(page);
     let before = screen.row("card");
@@ -134,4 +165,114 @@ fn a_name_that_changed_a_disabled_view_and_a_waiting_one_do_nothing() {
     let ready = screen.row("inside");
     assert!(screen.perform(ready, 0));
     assert_eq!(screen.chosen(), "open");
+}
+
+fn listed(actions: &[(AccessAction, &str)]) -> Vec<(AccessAction, String)> {
+    actions.iter().map(|&(action, name)| (action, name.to_owned())).collect()
+}
+
+#[test]
+fn a_row_offers_its_swipes_to_itself_and_to_the_views_inside() {
+    use AccessAction::{Named, Swipe};
+    let data = document(SWIPES);
+    for trust in [Trust::Untrusted, Trust::User, Trust::App] {
+        let page = Page::open_bytes(&data, trust, &[], &[], surface(), &mut Host).unwrap();
+        let mut screen = Screen(page);
+        let row = listed(&[(Swipe(0), "Pin"), (Swipe(1), "Read"), (Swipe(2), "Mute"), (Swipe(3), "Delete")]);
+        assert_eq!(screen.all("Still"), row);
+        let inside = [(Swipe(0), "Pin"), (Swipe(1), "Read"), (Swipe(3), "Delete"), (Named(0), "Mute")];
+        assert_eq!(screen.all("Anna"), listed(&inside));
+        assert_eq!(screen.all("Own"), listed(&[(Swipe(0), "Archive")]));
+        assert_eq!(screen.all("Dragged"), []);
+        assert_eq!(screen.all("Alone"), []);
+        for (label, action, chosen) in [
+            ("Still", Swipe(0), "pin"),
+            ("Still", Swipe(3), "delete"),
+            ("Anna", Swipe(1), "Read"),
+            ("Anna", Named(0), "named"),
+            ("Own", Swipe(0), "own"),
+            ("Still", Swipe(2), "mute"),
+        ] {
+            assert!(screen.act(label, action), "{label}");
+            assert_eq!(screen.chosen(), chosen);
+        }
+        for (label, action) in [("Anna", Swipe(2)), ("Still", Swipe(4)), ("Dragged", Swipe(0)), ("Alone", Swipe(0))] {
+            assert!(!screen.act(label, action), "{label}");
+        }
+        assert_eq!(screen.chosen(), "mute");
+    }
+}
+
+#[test]
+fn swipes_follow_their_titles_and_stop_with_the_row() {
+    use AccessAction::Swipe;
+    let data = document(SWIPES);
+    let page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Host).unwrap();
+    let mut screen = Screen(page);
+    let before = screen.row("Still");
+    screen.set(1, Input::Bool(false));
+    assert_eq!(screen.all("Still"), listed(&[(Swipe(1), "Read"), (Swipe(2), "Mute"), (Swipe(3), "Delete")]));
+    assert!(!screen.run(before, Swipe(1)));
+    assert!(!screen.act("Still", Swipe(0)));
+    for slot in [2, 3] {
+        screen.set(slot, Input::Bool(true));
+        assert_eq!(screen.all("Still"), []);
+        assert!(!screen.act("Still", Swipe(1)));
+        screen.set(slot, Input::Bool(false));
+    }
+    assert_eq!(screen.chosen(), "");
+    assert!(screen.act("Still", Swipe(1)));
+    assert_eq!(screen.chosen(), "Read");
+}
+
+#[test]
+fn rows_move_by_one_and_stay_beside_a_row_that_does_not() {
+    use AccessAction::{MoveBack, MoveForward};
+    let data = document(MOVES);
+    let page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Host).unwrap();
+    let mut screen = Screen(page);
+    let (up, down) = ((MoveBack, "Move Up"), (MoveForward, "Move Down"));
+    assert_eq!(screen.all("a"), listed(&[down]));
+    assert_eq!(screen.all("b"), listed(&[up, down]));
+    assert_eq!(screen.all("d"), listed(&[up]));
+    assert_eq!(screen.all("one"), listed(&[(MoveForward, "Move Later")]));
+    assert_eq!(screen.all("two"), listed(&[(MoveBack, "Move Earlier")]));
+    assert!(screen.act("b", MoveForward));
+    assert_eq!(screen.labels(), ["a", "c", "b", "d", "one", "two"]);
+    assert_eq!(screen.state(2), "1 2");
+    assert!(!screen.act("a", MoveBack));
+    assert!(!screen.act("d", MoveForward));
+    screen.set(1, Input::Text("b"));
+    assert_eq!(screen.all("b"), []);
+    assert_eq!(screen.all("c"), listed(&[up]));
+    assert_eq!(screen.all("d"), []);
+    assert!(!screen.act("c", MoveForward));
+    assert!(screen.act("two", MoveBack));
+    assert_eq!(screen.labels(), ["a", "c", "b", "d", "two", "one"]);
+    assert_eq!(screen.state(2), "tab 1 0");
+}
+
+#[test]
+fn a_long_list_moves_rows_inside_a_section_and_past_its_built_rows() {
+    use AccessAction::{MoveBack, MoveForward};
+    let data = document(LIST);
+    let page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Host).unwrap();
+    let mut screen = Screen(page);
+    for (row, moves) in [(0, &[][..]), (1, &[]), (2, &[]), (3, &[]), (4, &[MoveForward]), (5, &[MoveBack, MoveForward])] {
+        let offered = screen.all(&format!("row {row}"));
+        assert_eq!(offered.into_iter().map(|(action, _)| action).collect::<Vec<_>>(), moves, "{row}");
+    }
+    let last = screen.labels().pop().unwrap();
+    let at: u32 = last[4..].parse().unwrap();
+    assert!(at < 199);
+    assert_eq!(screen.all(&last).len(), 2);
+    screen.set(1, Input::Int(i64::from(at) + 1));
+    let before = screen.labels();
+    assert!(screen.act(&last, MoveForward));
+    assert_eq!(screen.chosen(), "");
+    assert_eq!(screen.labels()[..before.len()], before);
+    screen.set(1, Input::Int(1));
+    assert!(screen.act(&last, MoveForward));
+    assert_eq!(screen.chosen(), format!("{at} {}", at + 1));
+    assert!(screen.labels().contains(&format!("row {}", at + 1)));
 }

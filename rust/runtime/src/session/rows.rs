@@ -367,6 +367,10 @@ impl Session<'_> {
         self.frame.lists.len() == 1 && self.frame.lists.contains_key(&id)
     }
 
+    pub(crate) fn translation(&self, key: &str) -> Option<&str> {
+        self.hosts.environment.as_deref()?.translation(key)
+    }
+
     pub fn lazy_rows(&self, id: InstanceId) -> Option<(u32, Range<u32>)> {
         self.frame
             .lists

@@ -177,22 +177,34 @@ impl PageLayout {
         shown.extend(left);
         for list in shown {
             let identity = self.identity(list);
-            let Some((_, now)) = session.lazy_rows(identity) else { continue };
+            if session.lazy_rows(identity).is_none() {
+                continue;
+            }
             let Some(row) = session.row_with_id(identity, id)? else { continue };
-            let mut built = session.retained_rows(identity).unwrap_or_default().to_vec();
-            built.extend(now);
-            built.push(row);
-            built.sort_unstable();
-            let (range, retained) = split(built, &(row..row + 1));
-            session.step(&[Event::RowsWith(identity, range, &retained)])?;
-            self.note(session);
-            self.learn(session)?;
-            self.sync_rows(session)?;
-            self.flights.built = true;
-            let made = self.live(identity).and_then(|e| built_row(&self.layout.tree, e, row));
-            return Ok(made.map(|e| self.identity(e)));
+            return self.build_row_at(session, identity, row);
         }
         Ok(None)
+    }
+
+    pub(crate) fn build_row_at(
+        &mut self,
+        session: &mut Session<'_>,
+        list: InstanceId,
+        row: u32,
+    ) -> Result<Option<InstanceId>> {
+        let Some((_, now)) = session.lazy_rows(list) else { return Ok(None) };
+        let mut built = session.retained_rows(list).unwrap_or_default().to_vec();
+        built.extend(now);
+        built.push(row);
+        built.sort_unstable();
+        let (range, retained) = split(built, &(row..row + 1));
+        session.step(&[Event::RowsWith(list, range, &retained)])?;
+        self.note(session);
+        self.learn(session)?;
+        self.sync_rows(session)?;
+        self.flights.built = true;
+        let made = self.live(list).and_then(|e| built_row(&self.layout.tree, e, row));
+        Ok(made.map(|e| self.identity(e)))
     }
 
     fn pending_reveal(&mut self, list: u32) -> Option<u32> {

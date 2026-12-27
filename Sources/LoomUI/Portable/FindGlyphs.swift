@@ -1,9 +1,7 @@
 import Foundation
 
 struct LoomGlyphClusters {
-    private let indices: [Int]
-    private let end: Int
-    private let ends: [Int: Int]?
+    private let indices: [Int], end: Int, ends: [Int: Int]?
 
     init(_ indices: [Int], in run: Range<Int>) {
         self.indices = indices
@@ -25,16 +23,12 @@ struct LoomGlyphClusters {
 
 struct LoomFindGlyphSource {
     struct Ink {
-        let position: CGPoint
-        let advance: CGFloat
-        let ascent: CGFloat
-        let descent: CGFloat
+        let position: CGPoint, advance: CGFloat, ascent: CGFloat, descent: CGFloat
     }
 
     private static let replacement = "\u{fffc}"
 
-    private let string: NSString
-    private let excluded: IndexSet
+    private let string: NSString, excluded: IndexSet
 
     init(_ string: NSString, without ranges: [NSRange]) {
         self.string = string

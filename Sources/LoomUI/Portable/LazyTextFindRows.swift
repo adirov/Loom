@@ -2,11 +2,8 @@ import Foundation
 import LoomCore
 
 struct LoomLazyTextFindRow {
-    let key: Value
-    let texts: LoomRenderedTextSnapshot
-    let paths: [[Int]?]
-    let words: [LoomTextFindWord]
-    let glyphs: Int
+    let key: Value, texts: LoomRenderedTextSnapshot, paths: [[Int]?]
+    let words: [LoomTextFindWord], glyphs: Int
 
     fileprivate var size: Int {
         texts.segments.reduce(64) { $0 + $1.sourceRange.length + 64 } + words.reduce(0) { $0 + $1.text.utf8.count + 64 }
@@ -14,28 +11,18 @@ struct LoomLazyTextFindRow {
 }
 
 struct LoomLazyTextFindBasis: Equatable {
-    private let scope: LoomTextFindScope
-    private let inputs: [Value]
-    private let font: FontSpec
-    private let foreground: ColorRef?
-    private let locale: Locale?
-    private let timeZone: TimeZone?
-    private let themeIdentity: Int
-    private let fontsRevision: Int
-    private let scale: CGFloat
-    private let visibilityGeneration: UInt64
+    private let scope: LoomTextFindScope, inputs: [Value]
+    private let font: FontSpec, foreground: ColorRef?
+    private let locale: Locale?, timeZone: TimeZone?
+    private let themeIdentity: Int, fontsRevision: Int
+    private let scale: CGFloat, visibilityGeneration: UInt64
 
     init(of list: Element, scope: LoomTextFindScope, in view: LoomView) {
-        self.scope = scope
-        inputs = view.runtime.textProjectionInputs(for: list)
-        font = list.effectiveFont
-        foreground = list.effectiveForeground
-        locale = view.runtime.environment?.loomLocale
-        timeZone = view.runtime.environment?.loomTimeZone
-        themeIdentity = view.theme.identity
-        fontsRevision = LoomTextMetrics.fontsRevision
-        scale = view.layoutEngine.scale
-        visibilityGeneration = view.textVisibilityGeneration
+        (self.scope, inputs) = (scope, view.runtime.textProjectionInputs(for: list))
+        (font, foreground) = (list.effectiveFont, list.effectiveForeground)
+        (locale, timeZone) = (view.runtime.environment?.loomLocale, view.runtime.environment?.loomTimeZone)
+        (themeIdentity, fontsRevision) = (view.theme.identity, LoomTextMetrics.fontsRevision)
+        (scale, visibilityGeneration) = (view.layoutEngine.scale, view.textVisibilityGeneration)
     }
 }
 
@@ -48,8 +35,7 @@ final class LoomLazyTextFindRows {
     private var room = maximumSize
 
     init(of list: Element, on basis: LoomLazyTextFindBasis) {
-        self.list = list
-        self.basis = basis
+        (self.list, self.basis) = (list, basis)
     }
 
     func holds(for list: Element, on basis: LoomLazyTextFindBasis) -> Bool {

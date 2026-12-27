@@ -37,17 +37,21 @@ struct LoomRustPacket {
         ]
     }
 
-    static func column(_ items: [Value], _ field: Int) -> [UInt8]? {
-        var out: [UInt8] = [0x4c, 0x50, 0x49, 0x32, 6], shapes: [LoomShape] = []
-        out.reserveCapacity(9 + 4 * items.count)
+    static func column(_ items: [Value], _ field: Int, into out: inout [UInt8]) -> Bool {
+        guard case let .record(first)? = items.first, field < first.count else { return false }
+        var shapes: [LoomShape] = [], width = 3
+        if case let .string(text) = first.values[field] { width = text.utf8.count + 4 }
+        out.removeAll(keepingCapacity: true)
+        out.reserveCapacity(min(2 << 20, 9 + width * items.count))
+        out.append(contentsOf: [0x4c, 0x50, 0x49, 0x32, 6])
         appendNumber(UInt32(items.count), to: &out)
         for case let .record(row) in items {
-            guard field < row.count else { return nil }
-            switch row.values[field] { case .list, .record, .spans: return nil; default: break }
+            guard field < row.count else { return false }
+            switch row.values[field] { case .list, .record, .spans: return false; default: break }
             append(row.values[field], to: &out, compact: true, shapes: &shapes)
-            if out.count > 2 << 20 { return nil }
+            if out.count > 2 << 20 { return false }
         }
-        return out
+        return true
     }
     static func snapshot(_ items: [Value]) -> [UInt8]? {
         guard case let .record(first)? = items.first, first.count > 0, first.count <= 32 else { return nil }
@@ -576,24 +580,20 @@ final class LoomRustPage {
         var r = reader
         guard let slot = r.count(), let start = r.count(), let count = r.count(), r.isAtEnd else { return }
         if snapshot && count == 0 {
-            let reply: [UInt8]
             if start == 0 {
                 guard slot < view.runtime.slots.count, case let .list(items) = view.runtime.slots[slot], let bytes = LoomRustPacket.snapshot(items) else { return }
                 snapshots[slot] = items
-                reply = bytes
-            } else {
-                guard let items = snapshots[slot], let bytes = LoomRustPacket.column(items, start - 1) else { return }
-                reply = bytes
+                _ = LoomRustReply(request, bytes, bytes.count)
+            } else if let items = snapshots[slot], LoomRustPacket.column(items, start - 1, into: &chunkBytes) {
+                _ = LoomRustReply(request, chunkBytes, chunkBytes.count)
             }
-            _ = LoomRustReply(request, reply, reply.count)
             return
         }
         let items: [Value]
-        if snapshot { guard let rows = snapshots[slot] else { return }; items = rows }
+        if snapshot, let rows = snapshots[slot] { items = rows }
         else {
-            guard slot < view.runtime.slots.count, case let .list(rows) = view.runtime.slots[slot] else { return }
-            snapshots[slot] = nil
-            items = rows
+            guard !snapshot, slot < view.runtime.slots.count, case let .list(rows) = view.runtime.slots[slot] else { return }
+            snapshots[slot] = nil; items = rows
         }
         guard start <= items.count, count <= items.count - start else { return }
         let n = LoomRustPacket.encodeChunk(items, range: start ..< start + count, into: &chunkBytes, shapes: &chunkShapes)

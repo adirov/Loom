@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -11,41 +12,37 @@ public struct LoomScroller {
     public static let hold = 1.0
     public static let fade = 0.3
 
-    private let start: CGFloat
-    private let track: CGFloat
-    private let visible: CGFloat
-    private let content: CGFloat
-
+    private let start: CGFloat, track: CGFloat, visible: CGFloat, content: CGFloat
+    private var bar: LoomScrollBar { .init(start: start, track: track, visible: visible, content: content) }
     public init(start: CGFloat, track: CGFloat, visible: CGFloat, content: CGFloat) {
-        self.start = start
-        self.track = track
-        self.visible = visible
-        self.content = content
+        (self.start, self.track, self.visible, self.content) = (start, track, visible, content)
     }
-
-    public var isNeeded: Bool { content > visible + 1 }
-
+    public var isNeeded: Bool { loomRustControls ? loom_bar_needed(bar) : content > visible + 1 }
     private var end: CGFloat { content - visible }
 
     public static func strength(after age: Double) -> Double { strength(after: age, hold: hold, fade: fade) }
 
     public static func strength(after age: Double, hold: Double, fade: Double) -> Double {
+        if loomRustControls { return loom_bar_strength(age, hold, fade) }
         guard fade > 0 else { return age < hold ? 1 : 0 }
         return max(0, min(1, (hold + fade - age) / fade))
     }
 
     public func length(at offset: CGFloat) -> CGFloat {
+        if loomRustControls { return loom_bar_length(bar, offset) }
         let full = min(track, max(Self.shortest, track * visible / content))
         let past = max(0, -offset, offset - end)
         return max(min(full, Self.squeezed), full - past)
     }
 
     public func position(at offset: CGFloat, length: CGFloat) -> CGFloat {
-        start + (track - length) * min(1, max(0, offset / end))
+        if loomRustControls { return loom_bar_position(bar, offset, length) }
+        return start + (track - length) * min(1, max(0, offset / end))
     }
 
     public func offset(dragging point: CGFloat, grab: CGFloat, length: CGFloat) -> CGFloat {
-        min(1, max(0, (point - start - length * grab) / max(1, track - length))) * end
+        if loomRustControls { return loom_bar_offset(bar, point, grab, length) }
+        return min(1, max(0, (point - start - length * grab) / max(1, track - length))) * end
     }
 }
 
@@ -54,7 +51,10 @@ public enum LoomScrollerPress: Equatable {
     case pages(CGFloat)
 
     public init(at point: CGFloat, knob: CGFloat, length: CGFloat, jumps: Bool, page: CGFloat) {
-        if point >= knob, point <= knob + length {
+        if loomRustControls {
+            let result = loom_bar_press(point, knob, length, jumps, page)
+            self = result.holds ? .holds(grab: result.amount, moves: result.moves) : .pages(result.amount)
+        } else if point >= knob, point <= knob + length {
             self = .holds(grab: (point - knob) / length, moves: false)
         } else if jumps {
             self = .holds(grab: 0.5, moves: true)

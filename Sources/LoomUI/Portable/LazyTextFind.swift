@@ -2,16 +2,11 @@ import Foundation
 import LoomCore
 
 public struct LoomTextFindLocation: Hashable {
-    fileprivate let list: ObjectIdentifier
-    fileprivate let key: Value
-    fileprivate let path: [Int]
-    fileprivate let range: NSRange
-    fileprivate let text: String
+    fileprivate let list: ObjectIdentifier, key: Value, path: [Int], range: NSRange, text: String
 }
 
 public struct LoomLazyTextMatch: Hashable {
-    fileprivate let search: UUID
-    fileprivate let index: Int
+    fileprivate let search: UUID, index: Int
 }
 
 public final class LoomLazyTextSearch {
@@ -27,28 +22,17 @@ public final class LoomLazyTextSearch {
     public var totalRows: Int { buffer.totalRows }
 
     private let id = UUID()
-    private weak var view: LoomView?
-    private weak var list: Element?
-    private weak var runtime: LoomRuntime?
-    private let scope: LoomTextFindScope
-    private let themeIdentity: Int
-    private let visibilityGeneration: UInt64
-    private let viewSize: CGSize
-    private let query: String
-    private let projection: LoomTextFindProjection
+    private weak var view: LoomView?, list: Element?, runtime: LoomRuntime?
+    private let scope: LoomTextFindScope, themeIdentity: Int, visibilityGeneration: UInt64
+    private let viewSize: CGSize, query: String, projection: LoomTextFindProjection
     private var buffer: LoomLazyTextFindBuffer
     private var retainsSelection = true
 
     fileprivate init(view: LoomView, list: Element, query: String, projection: LoomTextFindProjection) {
-        self.view = view
-        self.list = list
-        self.runtime = view.runtime
-        self.scope = LoomTextFindScope(of: list, in: view.runtime)
-        self.themeIdentity = view.theme.identity
-        self.visibilityGeneration = view.textVisibilityGeneration
-        self.viewSize = view.bounds.size
-        self.query = query
-        self.projection = projection
+        (self.view, self.list, runtime) = (view, list, view.runtime)
+        scope = LoomTextFindScope(of: list, in: view.runtime)
+        (themeIdentity, visibilityGeneration) = (view.theme.identity, view.textVisibilityGeneration)
+        (viewSize, self.query, self.projection) = (view.bounds.size, query, projection)
         self.buffer = LoomLazyTextFindBuffer(totalRows: list.rowCount, emptyQuery: query.isEmpty)
         view.activeTextSearches += 1
     }

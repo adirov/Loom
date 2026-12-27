@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 package struct LoomMenuSizing {
@@ -11,6 +12,12 @@ package struct LoomMenuSizing {
     }
 
     package init(natural: CGSize, minWidth: CGFloat, maxHeight: CGFloat, screenHeight: CGFloat, screenWidth: CGFloat, entries: [LoomMenuEntry]) {
+        if loomRustControls {
+            let limits = entries.compactMap(\.menuHeightLimit).map { Double($0) }
+            let result = loom_menu_size(natural.width, natural.height, minWidth, maxHeight, screenWidth, screenHeight, limits, limits.count)
+            (size, scrolls) = (CGSize(width: result.width, height: result.height), result.scrolls)
+            return
+        }
         let heightLimit = entries.reduce(min(maxHeight, screenHeight - Self.screenMargin)) { limit, entry in
             guard let cap = entry.menuHeightLimit, cap > 0 else { return limit }
             return min(limit, cap)
@@ -35,6 +42,14 @@ public enum LoomMenuSubtree {
     public enum Activation: Equatable { case ignore, pick, submenu(SubmenuFocus) }
 
     public static func activation(_ entry: LoomMenuEntry, byMouse: Bool) -> Activation {
+        if loomRustControls {
+            switch loom_menu_activate(entry.menuFlags, byMouse) {
+            case 1: return .pick
+            case 2: return .submenu(.pointer)
+            case 3: return .submenu(.keyboard)
+            default: return .ignore
+            }
+        }
         guard entry.selectable, entry.enabled else { return .ignore }
         if entry.hasSubmenu, !(byMouse && entry.picksWithSubmenu) {
             return .submenu(byMouse ? .pointer : .keyboard)
@@ -49,10 +64,7 @@ public enum LoomMenuSubtree {
         private let keyboardRevision: Int
 
         package init(row: Int, entry: LoomMenuEntry, keyboardRevision: Int) {
-            self.row = row
-            title = entry.title
-            source = entry.source
-            self.keyboardRevision = keyboardRevision
+            (self.row, title, source, self.keyboardRevision) = (row, entry.title, entry.source, keyboardRevision)
         }
 
         package func accept(_ submenu: [LoomMenuEntry], in entries: [LoomMenuEntry], loading: inout SubmenuLoad?) -> Bool {
@@ -81,11 +93,7 @@ public enum LoomMenuSubtree {
     }
 
     package struct Update {
-        package var dismissFrom: Int?
-        package var child: Int?
-        package var selected: Int?
-        package var gainedSelected: Int?
-        package var gainedHovered: Int?
+        package var dismissFrom: Int? = nil, child: Int? = nil, selected: Int? = nil, gainedSelected: Int? = nil, gainedHovered: Int? = nil
         package var clearSelection = false
         package var clearHover = false
     }
@@ -122,6 +130,10 @@ public enum LoomMenuSubtree {
     public enum Arm: Equatable { case cancel, schedule(Int) }
 
     public static func arm(_ row: Int?, current: Int?, entries: [LoomMenuEntry], handlesHover: Bool) -> Arm? {
+        if loomRustControls {
+            let result = loom_menu_arm(row.flatMap { entries.indices.contains($0) ? entries[$0].menuFlags : nil } ?? 0, row ?? -1, current ?? -1, handlesHover)
+            return result == -2 ? nil : result < 0 ? .cancel : .schedule(result)
+        }
         guard current != row else { return nil }
         guard let row, handlesHover, entries.indices.contains(row), entries[row].hovers, entries[row].selectable, entries[row].enabled else { return .cancel }
         return .schedule(row)
@@ -155,6 +167,11 @@ public enum LoomMenuSubtree {
     }
 
     public static func pointerMove(over rows: (hovered: Int?, highlighted: Int?), entries: [LoomMenuEntry], selected: Int?, childRow: Int?) -> PointerMove {
+        if loomRustControls {
+            let move = loom_menu_move(rows.hovered.map { entries[$0].menuFlags } ?? 0, rows.highlighted.map { entries[$0].menuFlags } ?? 0, rows.hovered ?? -1, rows.highlighted ?? -1, selected ?? -1, childRow ?? -1)
+            return .init(highlighted: move.highlighted < 0 ? nil : move.highlighted, clearsSelection: move.clear,
+                         leavesSubmenu: move.leave, opening: move.opening < 0 ? nil : move.opening)
+        }
         var move = PointerMove(highlighted: rows.highlighted.flatMap { entries[$0].enabled ? $0 : nil }, leavesSubmenu: childRow != nil && childRow != rows.hovered)
         guard let hovered = rows.hovered, hovered != childRow else { return move }
         move.clearsSelection = selected != nil

@@ -362,6 +362,38 @@ impl PageLayout {
         })
     }
 
+    pub(crate) fn chosen_part(&mut self, e: u32) -> Option<u32> {
+        let mut owner = e;
+        while self.layout.tree.n(owner).kind.transparent() {
+            owner = self.layout.host(owner)?;
+        }
+        let tree = &mut self.layout.tree;
+        let at = match tree.n(owner).kind {
+            Kind::Fits => tree.n(owner).choice as usize,
+            _ if tree.is_pager(owner) => tree.selected_page(owner),
+            _ => return None,
+        };
+        let laid = tree.laid(owner);
+        Some(if at < laid.len() { tree.id(laid, at) } else { NIL })
+    }
+
+    pub(crate) fn is_out_of_sight(&mut self, e: u32) -> bool {
+        let mut child = e;
+        loop {
+            if self.layout.tree.style(child).has(flag::HIDDEN) {
+                return true;
+            }
+            let above = self.layout.tree.n(child).parent;
+            if above == NIL {
+                return false;
+            }
+            if self.chosen_part(above).is_some_and(|chosen| !self.holds(child, chosen)) {
+                return true;
+            }
+            child = above;
+        }
+    }
+
     pub(super) fn is_left_out(&self, e: u32, hidden: bool) -> bool {
         let tree = &self.layout.tree;
         let mut child = e;

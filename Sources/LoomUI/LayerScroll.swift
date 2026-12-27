@@ -14,8 +14,7 @@ final class LoomLayerScrollMotion {
         var dy: CGFloat
     }
 
-    static let idleHold: TimeInterval = 0.1
-    static let gestureHold: TimeInterval = 0.5
+    static let idleHold: TimeInterval = 0.1, gestureHold: TimeInterval = 0.5
     static let rateHoldKey = "loom.gesture.rate"
     static let rateHoldSpan: TimeInterval = 1
     static var holdsGestureRate = ProcessInfo.processInfo.environment["LOOM_GESTURE_RATE"] != "0"
@@ -23,34 +22,26 @@ final class LoomLayerScrollMotion {
     private(set) weak var view: LoomView?
     private var states: [ObjectIdentifier: State] = [:]
     private var stopFrames: (() -> Void)?
-    private var framesPrimed = false
-    private weak var rateHold: ScrollLayer?
-    private var rateHoldEnd: TimeInterval = 0
-    private var lastDirectStep: TimeInterval = 0
+    private var framesPrimed = false, tracking = false
+    private weak var rateHold: ScrollLayer?, hovered: ScrollLayer?
+    private var rateHoldEnd: TimeInterval = 0, lastDirectStep: TimeInterval = 0
     weak var latched: Element?
     private var knobDrag: (element: Element, grabFraction: CGFloat)?
-    private weak var hovered: ScrollLayer?
     var pending: Pending?
-    private var tracking = false
     var gliding = false
     var lastInput: TimeInterval = 0
     private var lastTouch: TimeInterval = 0
     let glide = LoomLayerGlide()
-    var trackpad: ScrollTrackpadGestureModel?
-    weak var trackpadElement: Element?
-    weak var touchedScroll: Element?
-    weak var movedUnderPointer: Element?
-    var trackpadGestureEnded = false
-    var trackpadDirty = false
+    var trackpad: LoomTrackpad?
+    weak var trackpadElement: Element?, touchedScroll: Element?, movedUnderPointer: Element?
+    var trackpadGestureEnded = false, trackpadDirty = false
     private weak var wheeled: Element?
     private var wheelEnd: DispatchWorkItem?
     var scheduleLiveEndWork: (Double, DispatchWorkItem) -> Void = {
         DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
     }
 
-    init(view: LoomView) {
-        self.view = view
-    }
+    init(view: LoomView) { self.view = view }
 
     deinit {
         stopFrames?()
@@ -143,14 +134,11 @@ final class LoomLayerScrollMotion {
     private func gestureStep(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         guard let view else { return false }
         let phase = event.eventPhase
-        if phase.contains(.ended) || phase.contains(.cancelled) { touchedScroll = nil }
+        let lifted = phase.contains(.ended) || phase.contains(.cancelled), touchDown = phase.contains(.mayBegin) || phase.contains(.began)
+        if lifted { touchedScroll = nil }
         let bouncing = view.scrollElasticity != .none
-        if phase.contains(.began) || phase.contains(.mayBegin) {
-            latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing)
-        }
+        if touchDown { latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing) }
         guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered, e.frame.height > 0 else { return false }
-        let lifted = phase.contains(.ended) || phase.contains(.cancelled)
-        let touchDown = phase.contains(.mayBegin) || phase.contains(.began)
         let deferredStart = phase == .began && view.canDeferToFrames && defersGestureStart
         if touchDown, !lifted {
             view.catchNavigation(e)

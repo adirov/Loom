@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomCore
 import Foundation
 
 protocol FindEntry {
@@ -22,6 +24,10 @@ struct FindRegistry<Entry: FindEntry> {
 
     func entry(for match: LoomRenderedTextMatch) -> Entry? {
         let id = match.segmentID, range = match.range
+        if loomRustControls {
+            let limit = entries.indices.contains(id.index) ? entries[id.index].sourceRange.length : 0
+            return loom_find_entry(id.generation == generation, id.index, entries.count, range.location, range.length, limit) ? entries[id.index] : nil
+        }
         guard id.generation == generation, entries.indices.contains(id.index), range.location >= 0, range.length > 0 else { return nil }
         let entry = entries[id.index]
         guard range.location <= entry.sourceRange.length, range.length <= entry.sourceRange.length - range.location else { return nil }
@@ -57,13 +63,18 @@ struct FindRegistry<Entry: FindEntry> {
 }
 
 struct FindTextFacts {
-    var isLaidOut = true
-    var isSecret = false
-    var isEmpty = false
-    var isDisplayed = true
-    var isPlain = true
+    var isLaidOut = true, isSecret = false, isEmpty = false, isDisplayed = true, isPlain = true
 
     func omission(clip: () -> CGRect?) -> (omitted: LoomRenderedTextSnapshot.Omission?, clip: CGRect?) {
+        if loomRustControls {
+            switch loom_find_omission(isLaidOut, isSecret, isEmpty, isDisplayed, isPlain) {
+            case 0: return (nil, nil)
+            case 1: return (.unrealizedContent, nil)
+            case 3: if let frame = clip() { return (nil, frame) }
+            default: break
+            }
+            return (.unsupportedContent, nil)
+        }
         guard !isSecret else { return (nil, nil) }
         guard isLaidOut else { return (.unrealizedContent, nil) }
         guard isDisplayed else { return (isEmpty ? nil : .unrealizedContent, nil) }

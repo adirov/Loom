@@ -9,18 +9,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description="Give Rust and Swift the same paths, pictures and tables and compare every bit and refusal.")
-parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
-parser.add_argument("parts", nargs="*", help="only these parts: paths, pictures, tables, scaling, effects, texts")
-args = parser.parse_args()
-out = args.out.resolve()
-out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
 root = crate.parents[1]
-suffix = ".exe" if os.name == "nt" else ""
-swift_program = out / f"swift-reference{suffix}"
-rust_program = out / "target" / "release" / "examples" / f"compare{suffix}"
-env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 
 
 def build():
@@ -54,18 +44,31 @@ def build():
                    check=True, cwd=out)
 
 
+def read_answers(data: bytes, name: str, expected: int) -> list[bytes]:
+    at, results = 0, []
+    while at < len(data):
+        if len(data) - at < 4:
+            raise SystemExit(f"{name}: truncated length of answer {len(results) + 1}")
+        size, = struct.unpack_from("<I", data, at)
+        start = at + 4
+        end = start + size
+        if end > len(data):
+            raise SystemExit(
+                f"{name}: truncated answer {len(results) + 1}, "
+                f"expected {size} bytes, got {len(data) - start}"
+            )
+        results.append(data[start:end])
+        at = end
+    if len(results) != expected:
+        raise SystemExit(f"{name}: {len(results)} answers for {expected} cases")
+    return results
+
+
 def answers(program, name, cases):
     source, target = out / f"{name}.cases", out / f"{name}.answers"
     source.write_bytes(b"".join(kind + struct.pack("<I", len(data)) + data for kind, data in cases))
     subprocess.run([program, source, target], check=True)
-    data, at, results = target.read_bytes(), 0, []
-    while at < len(data):
-        size, = struct.unpack_from("<I", data, at)
-        results.append(data[at + 4:at + 4 + size])
-        at += 4 + size
-    if len(results) != len(cases):
-        raise SystemExit(f"{name}: {len(results)} answers for {len(cases)} cases")
-    return results
+    return read_answers(target.read_bytes(), name, len(cases))
 
 
 def compare(name, cases, seen=lambda data, answer: answer):
@@ -440,8 +443,20 @@ def compare_texts():
     compare("masks of keyframes", [(b"k", mask_case()) for _ in range(60_000)])
 
 
-build()
-for part, run in (("paths", compare_paths), ("pictures", compare_pictures), ("tables", compare_tables), ("scaling", compare_scaling), ("effects", compare_effects), ("texts", compare_texts)):
-    if part in args.parts or not args.parts:
-        rng.seed(f"3954 {part}")
-        run()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Give Rust and Swift the same paths, pictures and tables and compare every bit and refusal.")
+    parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
+    parser.add_argument("parts", nargs="*", help="only these parts: paths, pictures, tables, scaling, effects, texts")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    suffix = ".exe" if os.name == "nt" else ""
+    swift_program = out / f"swift-reference{suffix}"
+    rust_program = out / "target" / "release" / "examples" / f"compare{suffix}"
+    env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
+
+    build()
+    for part, run in (("paths", compare_paths), ("pictures", compare_pictures), ("tables", compare_tables), ("scaling", compare_scaling), ("effects", compare_effects), ("texts", compare_texts)):
+        if part in args.parts or not args.parts:
+            rng.seed(f"3954 {part}")
+            run()

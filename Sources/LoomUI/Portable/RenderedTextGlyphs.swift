@@ -1,10 +1,15 @@
+import CLoomBridge
+import LoomBridge
+import LoomCore
 import Foundation
 import LoomGeometry
 
-struct LoomFindGlyph {
-    let range: NSRange
-    let rect: CGRect
-    let line: Int
+typealias LoomFindGlyph = LoomShownGlyph
+
+extension LoomShownGlyph {
+    init(range: NSRange, rect: CGRect, line: Int) { self.init(start: range.location, length: range.length, box: .init(rect), line: line) }
+    var range: NSRange { NSRange(location: start, length: length) }
+    var rect: CGRect { CGRect(x: box.x, y: box.y, width: box.width, height: box.height) }
 }
 
 struct LoomFindGlyphGroup {
@@ -12,7 +17,7 @@ struct LoomFindGlyphGroup {
     private var inSourceOrder = true
 
     mutating func append(_ glyph: LoomFindGlyph) {
-        if let last = glyphs.last, last.range.location > glyph.range.location || NSMaxRange(last.range) > NSMaxRange(glyph.range) {
+        if !loomRustControls, let last = glyphs.last, last.range.location > glyph.range.location || NSMaxRange(last.range) > NSMaxRange(glyph.range) {
             inSourceOrder = false
         }
         glyphs.append(glyph)
@@ -20,6 +25,15 @@ struct LoomFindGlyphGroup {
 
     func forEachSegment(_ visit: (NSRange, LoomFindGlyphGroup) -> Void) {
         guard let first = glyphs.first else { return }
+        if loomRustControls {
+            guard let parts = try? loom_find_segments(glyphs, glyphs.count).numbers(), let count = parts.first.map(Int.init), count > 0 else { return }
+            var groups = Array(repeating: LoomFindGlyphGroup(), count: count)
+            for (i, group) in parts.dropFirst(1 + 2 * count).enumerated() { groups[Int(group)].append(glyphs[i]) }
+            for i in groups.indices {
+                visit(NSRange(location: Int(parts[2 * i + 1]), length: Int(parts[2 * i + 2])), count == 1 ? self : groups[i])
+            }
+            return
+        }
         var available = IndexSet()
         var span = first.range
         for glyph in glyphs.dropFirst() {
@@ -47,7 +61,15 @@ struct LoomFindGlyphGroup {
         }
     }
 
+    private func matching(_ range: NSRange, joined: Bool) -> [LoomFindGlyph] {
+        var result = Array(repeating: LoomFindGlyph(), count: glyphs.count)
+        let n = loom_find_glyphs(glyphs, glyphs.count, range.location, range.length, joined, &result, glyphs.count)
+        result.removeLast(result.count - n)
+        return result
+    }
+
     func rects(in range: NSRange) -> [CGRect] {
+        if loomRustControls { return matching(range, joined: true).map(\.rect) }
         let glyphs = visibleGlyphs(in: range).sorted { $0.line == $1.line ? $0.rect.minX < $1.rect.minX : $0.line < $1.line }
         var result: [CGRect] = []
         var previousLine: Int?
@@ -63,6 +85,7 @@ struct LoomFindGlyphGroup {
     }
 
     func visibleGlyphs(in range: NSRange) -> [LoomFindGlyph] {
+        if loomRustControls { return matching(range, joined: false) }
         guard range.length > 0 else { return [] }
         guard inSourceOrder else {
             return glyphs.filter { NSIntersectionRange($0.range, range).length > 0 && $0.rect.width > 0 }

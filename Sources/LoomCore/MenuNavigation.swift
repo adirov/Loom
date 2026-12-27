@@ -1,30 +1,25 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomMenuEntry {
-    public var title: String
-    public var enabled: Bool
-    public var separator: Bool
-    public var key: String
-    public var submenu: [LoomMenuEntry]
-    public var data: Value
-    public var id = Value.null
-    public var menuHeightLimit: CGFloat?
-    public var hovers: Bool
-    public var source: AnyObject?
-    public var inert = false
-    public var picksWithSubmenu = false
+    public var title: String, enabled: Bool, separator: Bool, key: String
+    public var submenu: [LoomMenuEntry], data: Value, id = Value.null, menuHeightLimit: CGFloat?
+    public var hovers: Bool, source: AnyObject?, inert = false, picksWithSubmenu = false
     public var loadSubmenu: ((@escaping ([LoomMenuEntry]) -> Void) -> Void)?
 
     public init(title: String, enabled: Bool = true, separator: Bool = false, key: String = "", submenu: [LoomMenuEntry] = [], data: Value = .null, hovers: Bool = false, source: AnyObject? = nil, loadSubmenu: ((@escaping ([LoomMenuEntry]) -> Void) -> Void)? = nil) {
-        self.title = title
-        self.enabled = enabled
-        self.separator = separator
-        self.key = key
-        self.submenu = submenu
-        self.data = data
-        self.hovers = hovers
-        self.source = source
-        self.loadSubmenu = loadSubmenu
+        (self.title, self.enabled, self.separator, self.key) = (title, enabled, separator, key)
+        (self.submenu, self.data, self.hovers, self.source, self.loadSubmenu) = (submenu, data, hovers, source, loadSubmenu)
+    }
+
+    var menuFlags: UInt8 {
+        var bits: UInt8 = separator ? 1 : 0
+        if inert { bits |= 2 }
+        if enabled { bits |= 4 }
+        if hasSubmenu { bits |= 8 }
+        if picksWithSubmenu { bits |= 16 }
+        if hovers { bits |= 32 }
+        return bits
     }
 
     public var selectable: Bool { !separator && !inert }
@@ -35,9 +30,8 @@ public struct LoomMenuEntry {
         hasSubmenu && self.source === source && (source != nil || self.title == title)
     }
 
-    public var searchable: String {
-        title.filter { $0.isASCII || !$0.unicodeScalars.contains(where: \.properties.isEmoji) }.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    var titleWithoutEmoji: String { title.filter { $0.isASCII || !$0.unicodeScalars.contains(where: \.properties.isEmoji) } }
+    public var searchable: String { titleWithoutEmoji.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
 
     public static func purify(_ entries: [LoomMenuEntry]) -> [LoomMenuEntry] {
         var result: [LoomMenuEntry] = []
@@ -62,6 +56,10 @@ public enum LoomMenuNavigation {
     }
 
     public static func step(_ entries: [LoomMenuEntry], from selected: Int?, forward: Bool, wrap: Bool) -> Int? {
+        if loomRustControls {
+            let row = loom_menu_step(entries.map(\.menuFlags), entries.count, selected ?? -1, forward, wrap)
+            return row < 0 ? nil : row
+        }
         var index = selected ?? (forward ? -1 : entries.count)
         for _ in entries.indices {
             index += forward ? 1 : -1
@@ -84,7 +82,7 @@ public enum LoomMenuNavigation {
     }
 
     package struct ReturnKey {
-        private let prefix: String
+        let prefix: String
 
         package init(control: Bool, option: Bool, shift: Bool, command: Bool) {
             var prefix = ""

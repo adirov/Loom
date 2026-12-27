@@ -1117,7 +1117,7 @@ impl PageLayout {
         self.bound[element as usize].identity
     }
 
-    pub(super) fn live(&self, id: InstanceId) -> Option<u32> {
+    pub(crate) fn live(&self, id: InstanceId) -> Option<u32> {
         if self.by_identity_synced {
             return self.by_identity.get(&id).copied();
         }
