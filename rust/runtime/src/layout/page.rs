@@ -245,6 +245,7 @@ pub struct PageLayout {
     pub(crate) animates: bool,
     pub(crate) load_more: super::load_more::LoadMore,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
+    pub(crate) page_offset: Option<f64>,
     pub(crate) game_queries: Option<crate::host::GameLink>,
     pub(crate) physics_heard: crate::display::PhysicsHeard,
     pub(crate) physics_trust: crate::model::Trust,
@@ -331,6 +332,7 @@ impl Default for PageLayout {
             animates: false,
             load_more: Default::default(),
             sprite_notes: Vec::new(),
+            page_offset: None,
             game_queries: None,
             physics_heard: Default::default(),
             physics_trust: crate::model::Trust::Untrusted,
@@ -830,7 +832,7 @@ impl PageLayout {
         moved
     }
 
-    fn first_scroll(&self, e: u32) -> Option<u32> {
+    pub(crate) fn first_scroll(&self, e: u32) -> Option<u32> {
         let tree = &self.layout.tree;
         match tree.n(e).kind {
             Kind::Scroll => Some(e),

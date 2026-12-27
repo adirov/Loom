@@ -60,6 +60,7 @@ pub(crate) mod key {
     pub const CUBE: u16 = 183;
     pub const GAME: u16 = 219;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
+    pub const SCROLL_PATH: u16 = 293;
 }
 
 const MODES: [&str; 19] = [
@@ -227,6 +228,7 @@ pub struct Effects {
     pub(crate) text_path: Option<Box<super::TextPath>>,
     pub(super) one_sided: bool,
     pub(super) cube: Option<Box<super::cube::Cube>>,
+    pub(crate) scroll_path: Option<Arc<super::scroll_path::ScrollPath>>,
     pub missing: u16,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
@@ -820,6 +822,7 @@ impl Effects {
                 | key::BACKFACE
                 | key::CUBE
                 | key::ALPHA_MORPHOLOGY
+                | key::SCROLL_PATH
         )
     }
 
@@ -1089,6 +1092,7 @@ impl Effects {
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
                     found.cube = Some(Box::new(super::cube::Cube::read(&fields)?));
                 }
+                key::SCROLL_PATH => found.scroll_path = super::scroll_path::ScrollPath::read(&fields)?.map(Arc::new),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
                 key::PARTICLES => {
@@ -1176,7 +1180,7 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.matrix.is_some() || self.cube.is_some() || self.tilt.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+        self.motions.is_some() || self.scroll_path.is_some() || self.matrix.is_some() || self.cube.is_some() || self.tilt.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
     }
 }
 

@@ -767,7 +767,7 @@ final class LoomRustPage {
     }
 
     private func onlyScrolls(_ surface: [Value]) -> Bool {
-        guard isLive, !routesChanged, view.runtime.slots == sent, surface.count == self.surface.count,
+        guard isLive, !routesChanged, !view.runtime.document.hasScrollPaths, view.runtime.slots == sent, surface.count == self.surface.count,
               surface.indices.allSatisfy({ $0 == 2 || surface[$0] == self.surface[$0] }) else { return false }
         var moved: (instance: Int, distance: CGFloat)?
         let deferred = view.rustDeferredLayout
