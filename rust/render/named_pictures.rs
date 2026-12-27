@@ -156,6 +156,12 @@ struct Hold {
     origin: Origin,
 }
 
+struct AnimatedImage {
+    instance: u32,
+    handle: u32,
+    stamp: u32,
+}
+
 #[derive(Default)]
 pub struct NamedPictures {
     session: u64,
@@ -174,7 +180,7 @@ pub struct NamedPictures {
     revision: Option<Revision>,
     absent: HashMap<Asked, Rc<Cell<u64>>>,
     arrivals: u64,
-    animated: Vec<(u32, u32)>,
+    animated: Vec<AnimatedImage>,
 }
 
 impl NamedPictures {
@@ -330,7 +336,7 @@ impl NamedPictures {
                 for picture in pictures {
                     let handle = picture.handle;
                     if handle != previous && super::read(handle, |m| m.frames > 1 && m.duration > 0.) {
-                        self.animated.push((instance, handle));
+                        self.animated.push(AnimatedImage { instance, handle, stamp: 0 });
                     }
                     previous = handle;
                 }
@@ -340,12 +346,12 @@ impl NamedPictures {
         Ok(())
     }
 
-    pub fn advance(&self, rows: &mut PageImages, time: f64) -> bool {
-        let mut playing = false;
-        for &(instance, handle) in &self.animated {
-            playing |= rows.set_picture_time(instance, handle, time);
+    pub fn advance(&mut self, rows: &mut PageImages, time: f64, players: &mut super::media_players::MediaPlayers) {
+        for image in &mut self.animated {
+            if rows.set_picture_time(image.instance, image.handle, time) {
+                players.play_image(image.handle, &mut image.stamp);
+            }
         }
-        playing
     }
 
     pub fn answer_inline(&mut self, rows: &mut PageImages, scale: f64) -> Result<(), Error> {

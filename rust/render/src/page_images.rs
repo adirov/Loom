@@ -491,10 +491,11 @@ impl PageImages {
         self.revision = Some(stamp);
         Ok(true)
     }
+
     pub fn placed_pictures(&self) -> impl Iterator<Item = (u32, &[Picture])> {
-        self.instances.iter().filter_map(|&(instance, slot)| {
-            Some((instance, self.drawings[slot?].list().pictures))
-        })
+        self.instances
+            .iter()
+            .filter_map(|&(instance, slot)| Some((instance, self.drawings[slot?].list().pictures)))
     }
 
     pub fn set_picture_time(&mut self, instance: u32, handle: u32, time: f64) -> bool {

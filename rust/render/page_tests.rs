@@ -1317,7 +1317,12 @@ fn host_pictures<T>(
     with_host_picture(decoded.handle().unwrap(), picture, || [1., 2.].map(render))
 }
 
-fn timed_picture(kind: loom_render::Kind, file: &str) -> [(Revision, f64); 4] {
+fn timed_picture(
+    native: &mut NativePage,
+    kind: loom_render::Kind,
+    file: &str,
+    start: f64,
+) -> [(Revision, f64, bool); 4] {
     use loom_render::runtime::Snapshot;
 
     let _guard = media::tests::exclusive();
@@ -1343,11 +1348,10 @@ fn timed_picture(kind: loom_render::Kind, file: &str) -> [(Revision, f64); 4] {
         &mut NativeHost::default(),
     )
     .unwrap();
-    let mut native = NativePage::default();
     let samples = with_host_picture(id, [64., 48.], || {
-        [0., 0.4, 1., 2.].map(|seconds| {
+        [0., 0.4, 1., 2.].map(|elapsed| {
             let snapshot = Snapshot {
-                seconds,
+                seconds: start + elapsed,
                 ..page.snapshot().unwrap()
             };
             let scene = native.proof_scene(&snapshot).unwrap();
@@ -1363,7 +1367,7 @@ fn timed_picture(kind: loom_render::Kind, file: &str) -> [(Revision, f64); 4] {
                     .pictures[0]
             };
             assert_eq!(picture.handle, id);
-            (scene.revision(), picture.time)
+            (scene.revision(), picture.time, native.plays())
         })
     });
     media::loom_image_close(id);
@@ -1372,8 +1376,10 @@ fn timed_picture(kind: loom_render::Kind, file: &str) -> [(Revision, f64); 4] {
 
 #[test]
 fn a_media_frame_changes_the_scene_even_when_the_layout_stays_the_same() {
-    let [first, third, last, rested] = timed_picture(loom_render::Kind::Media, "sample.gif");
+    let mut native = NativePage::default();
+    let [first, third, last, rested] = timed_picture(&mut native, loom_render::Kind::Media, "sample.gif", 0.);
     assert!(first.1 < 0.1 && (0.3..0.6).contains(&third.1) && (0.6..1.).contains(&last.1));
+    assert!(first.2 && third.2 && !last.2);
     assert_ne!(first.0, third.0);
     assert_ne!(third.0, last.0);
     assert_eq!(last, rested);
@@ -1381,9 +1387,48 @@ fn a_media_frame_changes_the_scene_even_when_the_layout_stays_the_same() {
 
 #[test]
 fn a_plain_animated_image_follows_the_paint_time_on_a_cached_page() {
-    let samples = timed_picture(loom_render::Kind::Image, "sample-animated.webp");
-    assert_eq!(samples.map(|(_, time)| time), [0., 0.4, 1., 2.]);
+    let mut native = NativePage::default();
+    let samples = timed_picture(&mut native, loom_render::Kind::Image, "sample-animated.webp", 0.);
+    assert_eq!(samples.map(|(_, time, _)| time), [0., 0.4, 1., 2.]);
     assert_ne!(samples[0].0, samples[1].0);
+    assert!(samples.iter().all(|sample| sample.2));
+    let still = timed_picture(&mut native, loom_render::Kind::Image, "sample.webp", 0.);
+    assert!(still.iter().all(|sample| !sample.2 && sample.0 == still[0].0));
+}
+
+#[test]
+fn another_page_with_the_same_element_starts_its_own_playback() {
+    let mut native = NativePage::default();
+    let first = timed_picture(&mut native, loom_render::Kind::Media, "sample.gif", 0.);
+    let second = timed_picture(&mut native, loom_render::Kind::Media, "sample.gif", 3.);
+    assert_eq!(first[0].1, second[0].1);
+    assert!(second[0].2);
+}
+
+#[test]
+fn the_last_decode_replaces_the_old_frame_without_restarting_playback() {
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample.gif"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let mut players = resources::MediaPlayers::default();
+    let draw = |time| media::image_data(id, time, 64., 48., 0, 1., 1.);
+    players.begin(0., true, [7].into_iter());
+    let first = players.time(7, "gif:a:once", id);
+    media::tests::wait_until(|| draw(first).is_some());
+    let stamp = media::loom_image_stamp(id);
+    players.begin(2., true, [7].into_iter());
+    let last = players.time(7, "gif:a:once", id);
+    let old = draw(last).unwrap();
+    assert!(!players.moves() && players.waits(true));
+    media::tests::wait_until(|| media::loom_image_stamp(id) != stamp);
+    assert!(!players.moves() && !players.waits(true));
+    players.begin(3., true, [7].into_iter());
+    assert_eq!(players.time(7, "gif:a:once", id), last);
+    assert!(!players.moves() && players.waits(true));
+    assert!(old.as_bytes(0).unwrap() != draw(last).unwrap().as_bytes(0).unwrap());
+    media::loom_image_close(id);
 }
 
 fn picture_place(draw: &media::Draw) -> [f32; 4] {

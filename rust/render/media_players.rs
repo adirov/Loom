@@ -13,6 +13,7 @@ struct Player {
 
 #[derive(Default)]
 pub struct MediaPlayers {
+    session: u64,
     players: HashMap<u64, Player>,
     timelines: HashMap<u32, MediaTimeline>,
     turn: u64,
@@ -23,6 +24,14 @@ pub struct MediaPlayers {
 }
 
 impl MediaPlayers {
+    pub fn set_session(&mut self, session: u64) {
+        if self.session != session {
+            self.players.clear();
+            self.timelines.clear();
+            self.session = session;
+        }
+    }
+
     pub fn begin(&mut self, now: f64, is_active: bool, elements: impl Iterator<Item = u64>) {
         if !self.players.is_empty() {
             let mut elements = elements;
@@ -66,9 +75,15 @@ impl MediaPlayers {
         timeline.time(shown.frame)
     }
 
-    pub fn play_images(&mut self) {
+    pub(super) fn play_image(&mut self, image: u32, stamp: &mut u32) {
         self.moves = true;
-        self.generation = self.generation.wrapping_add(1);
+        let (current, needs_frame) = super::read(image, |m| {
+            (m.stamp, m.needs(super::playback_tick(self.now, m.duration)))
+        });
+        if current != *stamp || needs_frame {
+            *stamp = current;
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     pub fn generation(&self) -> u64 {
