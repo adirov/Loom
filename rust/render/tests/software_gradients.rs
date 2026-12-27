@@ -246,3 +246,46 @@ fn the_shimmer_band_keeps_its_color_as_it_leaves_the_box() {
         );
     }
 }
+
+#[test]
+fn gradients_and_solid_boxes_cover_the_same_corners() {
+    for scale in [1., 2.] {
+        for (radii, smooth) in [
+            ([3.; 4], true),
+            ([1., 2., 3., 4.], false),
+            ([0., 0., 3., 0.], false),
+            ([6., 1., 0., 0.], false),
+        ] {
+            let draw = |gradient| {
+                let list = DisplayList {
+                    commands: &[Command::Quad(0)],
+                    quads: &[Quad {
+                        shape: BoxShape {
+                            radii,
+                            smooth,
+                            ..shape(12., 8.)
+                        },
+                        color: 0xffffffff,
+                        gradient,
+                        ..Quad::default()
+                    }],
+                    stops: &stops(255),
+                    ..DisplayList::default()
+                };
+                paint(surface(12., 8., scale), list, &Display::default()).unwrap()
+            };
+            let solid = draw(None);
+            let shaded = draw(Some(gradient(45.)));
+            assert_ne!(solid.bgra(), shaded.bgra());
+            assert!(
+                solid
+                    .bgra()
+                    .iter()
+                    .skip(3)
+                    .step_by(4)
+                    .eq(shaded.bgra().iter().skip(3).step_by(4)),
+                "{radii:?} at {scale}x"
+            );
+        }
+    }
+}

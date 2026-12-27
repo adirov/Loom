@@ -1,5 +1,5 @@
 use super::{
-    Affine, Area, CornerClip, Edges, Error, PaintError, Painter, PictureLayer, Place, Quad, Round,
+    Affine, Area, BoxShape, Edges, Error, PaintError, Painter, PictureLayer, Place, Quad, Round,
     RoundedRect,
 };
 use crate::list::{ColorStop, Gradient, GradientPicture, frame_ok};
@@ -20,47 +20,24 @@ impl Painter<'_> {
             [stop] => quad.color = stop.color,
             [first, .., last] if first.at >= last.at => quad.color = last.color,
             [first, .., last] => {
-                let shape = if quad.shape.radii == [0.; 4] && !self.rounded_clip {
-                    let rect = Edges::frame(quad.shape.frame).device(self.scale, true);
-                    if !frame_ok(rect.points(1.)) {
-                        return Err(Error::Geometry.into());
-                    }
-                    RoundedRect {
-                        rect,
-                        ..RoundedRect::default()
-                    }
-                } else {
-                    self.shape(quad.shape)?
-                };
-                let part = shape.rect.intersect(clip);
-                if !part.positive() {
-                    return Ok(());
-                }
-                let frame = shape.rect.points(1.);
-                let (dx, dy) = match gradient.angle.rem_euclid(360.) {
-                    0. => (0., -frame.height),
-                    90. => (frame.width, 0.),
-                    180. => (0., frame.height),
-                    270. => (-frame.width, 0.),
-                    angle => {
-                        let (sin, cos) = f64::from(angle).to_radians().sin_cos();
-                        (frame.width * sin, -frame.height * cos)
-                    }
-                };
-                let scale = (dx.abs() + dy.abs()) / (dx * dx + dy * dy);
-                let at = |stop: f32| {
-                    let t = (f64::from(stop) - 0.5) * scale;
-                    [0.5 + dx * t, 0.5 + dy * t]
-                };
-                draw(
-                    image,
-                    shape,
-                    part,
-                    stops,
-                    Spread::Axial,
-                    at(first.at),
-                    at(last.at),
-                )?;
+                self.fill_gradient(image, quad.shape, clip, stops, |[width, height]| {
+                    let (dx, dy) = match gradient.angle.rem_euclid(360.) {
+                        0. => (0., -height),
+                        90. => (width, 0.),
+                        180. => (0., height),
+                        270. => (-width, 0.),
+                        angle => {
+                            let (sin, cos) = f64::from(angle).to_radians().sin_cos();
+                            (width * sin, -height * cos)
+                        }
+                    };
+                    let scale = (dx.abs() + dy.abs()) / (dx * dx + dy * dy);
+                    let at = |stop: f32| {
+                        let t = (f64::from(stop) - 0.5) * scale;
+                        [0.5 + dx * t, 0.5 + dy * t]
+                    };
+                    (Spread::Axial, at(first.at), at(last.at))
+                })?;
                 if quad.border == 0. || quad.border_color & 255 == 0 {
                     return Ok(());
                 }
@@ -76,14 +53,12 @@ impl Painter<'_> {
         picture: GradientPicture,
         clip: Edges,
     ) -> Result<(), PaintError> {
-        let shape = self.shape(picture.shape)?;
         let stops = picture
             .gradient
             .stops
             .slice(self.list.stops)
             .ok_or(Error::Index)?;
-        let part = shape.rect.intersect(clip);
-        if stops.is_empty() || !part.positive() {
+        if stops.is_empty() {
             return Ok(());
         }
         let Some(place) = picture.placement(Affine::IDENTITY, 1.) else {
@@ -98,91 +73,109 @@ impl Painter<'_> {
             (Spread::Conic, [x, y])
         };
         let end = [start[0] + delta[0], start[1] + delta[1]];
-        draw(image, shape, part, stops, spread, start, end)
+        self.fill_gradient(image, picture.shape, clip, stops, |_| (spread, start, end))
     }
-}
 
-fn draw(
-    image: &mut PictureLayer,
-    shape: RoundedRect,
-    part: Edges,
-    stops: &[ColorStop],
-    spread: Spread,
-    start: [f64; 2],
-    end: [f64; 2],
-) -> Result<(), PaintError> {
-    let frame = shape.rect.points(1.);
-    let area = Area {
-        columns: part.left.floor() as i64..part.right.ceil() as i64,
-        rows: part.top.floor() as i64..part.bottom.ceil() as i64,
-    };
-    let inverse = Place {
-        a: 1.,
-        b: 0.,
-        c: 0.,
-        d: 1.,
-        tx: -frame.x,
-        ty: -frame.y,
-    };
-    let mut colors = [[0.; 4]; 256];
-    let mut places = [0.; 256];
-    let first = f64::from(stops[0].at);
-    let span = f64::from(stops[stops.len() - 1].at) - first;
-    let mut previous = 0.;
-    for (i, stop) in stops.iter().enumerate() {
-        let [r, g, b, a] = stop.color.to_be_bytes().map(|v| f32::from(v) / 255.);
-        colors[i] = [b, g, r, a];
-        let at = f64::from(stop.at);
-        let t = if spread == Spread::Axial {
-            (at - first) / span
-        } else {
-            at
-        };
-        previous = t.clamp(previous, 1.);
-        places[i] = previous;
-    }
-    let gradient = Ramp {
-        spread,
-        size: [frame.width, frame.height],
-        start,
-        end,
-        colors: &colors[..stops.len()],
-        places: Some(&places[..stops.len()]),
-    };
-    let [tl, tr, br, bl] = shape.radii;
-    let radii = [tl, tr, bl, br];
-    let radius = radii.into_iter().fold(0., f64::max);
-    let round = Round {
-        middle: gradient.size.map(|v| v / 2.),
-        size: gradient.size,
-        radius,
-        corners: radii.map(|r| r == radius),
-        unit: 1.,
-    };
-    let paint = |layer: &mut PictureLayer| {
-        layer
-            .ink()
-            .canvas_mut()
-            .draw_gradient(&gradient, &area, &inverse, &round);
-    };
-    if radii.iter().all(|&r| r == radius || r == 0.) {
-        paint(image);
-    } else {
-        let mut layer = PictureLayer::covering(part.points(1.))?;
-        paint(&mut layer);
-        for (i, &r) in radii.iter().enumerate() {
-            if r > 0. && r != radius && !radii[..i].contains(&r) {
-                layer.keep_corners(
-                    CornerClip {
-                        frame,
-                        radius: r,
-                        corners: radii.map(|v| v == r),
-                    },
-                    Affine::IDENTITY,
-                )?;
+    fn fill_gradient(
+        &self,
+        image: &mut PictureLayer,
+        bounds: BoxShape,
+        clip: Edges,
+        stops: &[ColorStop],
+        axis: impl FnOnce([f64; 2]) -> (Spread, [f64; 2], [f64; 2]),
+    ) -> Result<(), PaintError> {
+        let shape = if bounds.radii == [0.; 4] && !self.rounded_clip {
+            let rect = Edges::frame(bounds.frame).device(self.scale, true);
+            if !frame_ok(rect.points(1.)) {
+                return Err(Error::Geometry.into());
             }
+            RoundedRect {
+                rect,
+                ..RoundedRect::default()
+            }
+        } else {
+            self.shape(bounds)?
+        };
+        let part = shape.rect.intersect(clip);
+        if !part.positive() {
+            return Ok(());
         }
-        image.composite(&layer, 1.)?;
+        let frame = shape.rect.points(1.);
+        let size = [frame.width, frame.height];
+        let (spread, start, end) = axis(size);
+        let area = Area {
+            columns: part.left.floor() as i64..part.right.ceil() as i64,
+            rows: part.top.floor() as i64..part.bottom.ceil() as i64,
+        };
+        let inverse = Place {
+            a: 1.,
+            b: 0.,
+            c: 0.,
+            d: 1.,
+            tx: -frame.x,
+            ty: -frame.y,
+        };
+        let mut colors = [[0.; 4]; 256];
+        let mut places = [0.; 256];
+        let first = f64::from(stops[0].at);
+        let span = f64::from(stops[stops.len() - 1].at) - first;
+        let mut previous = 0.;
+        for (i, stop) in stops.iter().enumerate() {
+            let [r, g, b, a] = stop.color.to_be_bytes().map(|v| f32::from(v) / 255.);
+            colors[i] = [b, g, r, a];
+            let at = f64::from(stop.at);
+            let t = if spread == Spread::Axial {
+                (at - first) / span
+            } else {
+                at
+            };
+            previous = t.clamp(previous, 1.);
+            places[i] = previous;
+        }
+        let gradient = Ramp {
+            spread,
+            size,
+            start,
+            end,
+            colors: &colors[..stops.len()],
+            places: Some(&places[..stops.len()]),
+        };
+        let [tl, tr, br, bl] = shape.radii;
+        let radii = [tl, tr, bl, br];
+        let radius = radii.into_iter().fold(0., f64::max);
+        let masked = bounds.needs_contour() || radii.iter().any(|&r| r != radius && r != 0.);
+        let round = Round {
+            middle: gradient.size.map(|v| v / 2.),
+            size: gradient.size,
+            radius,
+            corners: radii.map(|r| !masked && r == radius),
+            continuous: shape.smooth,
+            unit: 1.,
+        };
+        let paint = |layer: &mut PictureLayer| {
+            layer
+                .ink()
+                .canvas_mut()
+                .draw_gradient(&gradient, &area, &inverse, &round);
+        };
+        if masked {
+            let mut layer = PictureLayer::covering(part.points(1.))?;
+            let mut mask = layer.empty();
+            self.quad(
+                &mut mask,
+                Quad {
+                    shape: bounds,
+                    color: 0xffffffff,
+                    ..Quad::default()
+                },
+                part,
+            )?;
+            paint(&mut layer);
+            layer.keep_alpha(&mask)?;
+            image.composite(&layer, 1.)?;
+        } else {
+            paint(image);
+        }
+        Ok(())
     }
-    Ok(())
 }
