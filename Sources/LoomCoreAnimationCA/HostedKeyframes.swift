@@ -527,9 +527,7 @@ public final class LoomRowMotion {
                         holdInner(layer, start: start, end: to.minY, captured: previous.inner, root: root, shift: held)
                     }
                 }
-                if fades {
-                    fadeIn(layer)
-                }
+                if fades { fadeIn(layer) }
             }
             if let height = step.clipsFrom {
                 let row = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: -held)
@@ -545,9 +543,7 @@ public final class LoomRowMotion {
                         animate(layer, from: old, to: target.frame, root: root, entering: entering, resizes: false)
                     }
                 }
-                if fades {
-                    fadeIn(layer)
-                }
+                if fades { fadeIn(layer) }
             }
         }
         for id in motion.fadeOut where targets[id] == nil {
@@ -569,8 +565,8 @@ public final class LoomRowMotion {
         layer.add(Self.opacity(from: 0, to: layer.opacity, duration: policy.duration), forKey: Self.fadeKey)
     }
 
-    package static func cancelEntrance(of element: Element, in view: some LoomRowMotionHost) {
-        let layers = renderLayers(in: element)
+    package static func cancelEntrance(of element: Element, in view: some LoomRowMotionHost, shownBy shown: [CALayer]?) {
+        let layers = shown ?? renderLayers(in: element)
         for layer in layers + nativeLayers(in: element, view: view, rowLayers: layers) {
             for key in [fadeKey, positionKey, enterKey, boundsKey] { layer.removeAnimation(forKey: key) }
         }

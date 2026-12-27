@@ -170,8 +170,7 @@ pub(super) struct Layout<'a> {
 }
 
 impl Layout<'_> {
-    pub(super) fn bands(&self, request: &TextRequest<'_>) -> Vec<Band> {
-        let [x, y] = request.block_origin(self.size);
+    pub(super) fn bands(&self, [x, y]: [f64; 2]) -> Vec<Band> {
         let moved = |band: &Band| Band { origin: [band.origin[0] + x, band.origin[1] + y], ..*band };
         self.bands.iter().map(moved).collect()
     }
@@ -194,8 +193,8 @@ impl Layout<'_> {
         block: &ShapedText,
         output: &mut TextOutput<'_>,
     ) -> Result<Vec<Band>, Error> {
-        let bands = self.bands(request);
         let [x, y] = request.block_origin(self.size);
+        let bands = self.bands([x, y]);
         let Some(frame) = self.frame(x, &bands) else {
             return Ok(bands);
         };

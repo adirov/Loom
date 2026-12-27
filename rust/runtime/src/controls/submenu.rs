@@ -4,6 +4,7 @@ use crate::model::Frame;
 pub const OPEN_DELAY: f64 = 0.157;
 pub const CLOSE_DELAY: f64 = 0.1;
 pub const HOVER_DELAY: f64 = 0.5;
+const SCREEN_MARGIN: f64 = 200.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
@@ -233,20 +234,26 @@ pub fn pointer_move(
         opening: hovered.filter(|&i| entries.get(i).is_some_and(|e| e.submenu && e.enabled)),
     }
 }
+pub fn width_limit(screen_width: f64, min_width: f64) -> Option<f64> {
+    (screen_width.is_finite() && screen_width > 0.)
+        .then(|| swift_max(min_width, screen_width - SCREEN_MARGIN))
+}
 pub fn size(
     natural: Point,
     min_width: f64,
     max_height: f64,
-    screen_height: f64,
+    screen: Point,
     limits: impl IntoIterator<Item = f64>,
 ) -> (Point, bool) {
     let limit = limits
         .into_iter()
         .filter(|v| *v > 0.)
-        .fold(swift_min(max_height, screen_height - 200.), swift_min);
+        .fold(swift_min(max_height, screen.y - SCREEN_MARGIN), swift_min);
+    let wanted = swift_max(min_width, natural.x);
+    let width = width_limit(screen.x, min_width).map_or(wanted, |limit| swift_min(wanted, limit));
     (
         Point {
-            x: swift_max(min_width, natural.x),
+            x: width,
             y: swift_min(natural.y, limit),
         },
         natural.y > limit,
@@ -319,7 +326,8 @@ mod tests {
     }
     #[test]
     fn sizing_and_pointer_insets() {
-        let (s, scroll) = size(Point { x: 50., y: 100. }, 100., 120., 300., [80., 0.]);
+        let screen = Point { x: 400., y: 300. };
+        let (s, scroll) = size(Point { x: 50., y: 100. }, 100., 120., screen, [80., 0.]);
         assert!(scroll);
         assert_eq!(s, Point { x: 100., y: 80. });
         assert_eq!(
@@ -334,6 +342,23 @@ mod tests {
                 highlighted: None
             }
         );
+    }
+    #[test]
+    fn a_menu_is_at_most_as_wide_as_the_screen_lets_it() {
+        let wide = Point { x: 500., y: 40. };
+        for (screen, limit) in [
+            (900., Some(700.)),
+            (350., Some(150.)),
+            (250., Some(100.)),
+            (0., None),
+            (f64::INFINITY, None),
+        ] {
+            assert_eq!(width_limit(screen, 100.), limit);
+            let screen = Point { x: screen, y: 900. };
+            let (s, scroll) = size(wide, 100., 600., screen, []);
+            assert_eq!(s.x, limit.map_or(500., |limit| limit.min(500.)));
+            assert_eq!((s.y, scroll), (40., false));
+        }
     }
     #[test]
     fn update_and_dismissal() {

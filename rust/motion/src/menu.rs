@@ -92,6 +92,9 @@ pub fn resized_frame(f: Rect, s: Size) -> Rect {
     Rect { origin: Point { x: f.min_x(), y: f.max_y() - s.height - 2. * INSET }, size: surface_size(s) }
 }
 pub fn constrained(mut r: Rect, v: Rect, top: bool) -> Rect {
+    if r.width() > v.width() {
+        r.size.width = v.width()
+    }
     if r.max_x() > v.max_x() {
         r.origin.x = v.max_x() - r.width()
     }

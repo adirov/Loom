@@ -50,7 +50,7 @@ pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
-pub use element_transition::{Departure, ExitGroups, ExitPlacementSample, ExitSample, ExitShadowSample};
+pub use element_transition::{Departure, ExitGroups, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
 pub use keyframes::{ExitOpacity, ExitScale};
 pub use motion::ExitColor;
 pub use voice_blob::LeavingWave;

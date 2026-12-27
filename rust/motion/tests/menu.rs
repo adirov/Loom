@@ -155,6 +155,23 @@ fn testOnlyTheResizedMenuIsRaisedToTheLowerScreenEdge() {
     }
 }
 #[test]
+fn testConstrainedShrinksMenusWiderThanTheVisibleFrame() {
+    let wide = r(100., 200., 900., S.height);
+    assert_eq!(constrained(wide, V, false), r(100., 200., V.width(), S.height));
+    assert_eq!(constrained(frame(200., 200.), V, false), frame(200., 200.))
+}
+#[test]
+fn testSubmenuPlacementStaysInsideANarrowVisibleFrame() {
+    let narrow = r(100., 50., 300., 600.);
+    let reach = narrow.inset(-INSET, -INSET);
+    for size in [S, s(500., 140.)] {
+        let proposed = submenu_frame(r(270., 400., 80., 30.), s(80., 30.), size, false);
+        let turned = adjusted(proposed, narrow, false, Some(r(250., 250., 120., 260.)), false);
+        let frame = constrained(turned, reach, false);
+        assert!(frame.min_x() >= reach.min_x() && frame.max_x() <= reach.max_x(), "{frame:?}")
+    }
+}
+#[test]
 fn testAMenuTurnsBackAtTheEdgeOfItsWindow() {
     assert_eq!(fit(40., 120., 400., 0.), 40.);
     assert_eq!(fit(350., 120., 400., 0.), 230.);

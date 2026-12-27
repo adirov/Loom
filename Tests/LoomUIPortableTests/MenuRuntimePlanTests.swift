@@ -33,4 +33,10 @@ final class MenuRuntimePlanTests: XCTestCase {
         XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: 200, screenHeight: 900, screenWidth: 350), CGSize(width: 150, height: 200))
         XCTAssertEqual(view.runtime.value(of: "scrolls"), .bool(true))
     }
+
+    func testAMenuWhoseRowsFillTheWidthIsNotAsWideAsTheScreen() throws {
+        let document = try LoomCompiler.compile("HStack(spacing: 0) { Rect().frame(width: 120, height: 30) Spacer() }")
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app)
+        XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: 600, screenHeight: 900, screenWidth: 900), CGSize(width: 120, height: 30))
+    }
 }

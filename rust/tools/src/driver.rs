@@ -28,6 +28,7 @@ pub fn handles(args: &[String]) -> bool {
                     | "graph"
                     | "new"
                     | "drive"
+                    | "bench"
                     | "survey"
                     | "test"
                     | "skin-check"
@@ -149,6 +150,9 @@ pub fn run(args: &[String]) -> ExitCode {
         [cmd, args @ ..] if cmd == "diff" => command_result(args, crate::elements::command(args)),
         [cmd, args @ ..] if cmd == "graph" => {
             command_result(args, crate::runner::graph::command(args))
+        }
+        [cmd, args @ ..] if cmd == "bench" => {
+            command_result(args, crate::runner::bench::command(args))
         }
         [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {

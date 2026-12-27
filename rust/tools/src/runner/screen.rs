@@ -19,6 +19,7 @@ use loom_runtime::{
         keyboard::{KeyChord, SHIFT},
         page::ControlPage,
     },
+    display::{Display, Grid, Stage},
     document::decode,
     environment::{Answer, Environment, FactHost, Query},
     host::{Binding, Effect, Kind},
@@ -276,14 +277,31 @@ impl Screen<'_> {
         })
     }
 
+    fn reduces_motion(&self) -> bool {
+        self.scenario
+            .libraries
+            .get("motion.reduced")
+            .is_some_and(Value::is_truthy)
+    }
+    pub(super) fn frame(&mut self, millis: f64) -> Result<(), String> {
+        self.time += millis;
+        self.runtime
+            .step(&[Event::Clock(self.time / 1000.)])
+            .map_err(|e| error(self.doc, e))?;
+        self.record()
+    }
+    pub(super) fn draw(&mut self, display: &mut Display) {
+        let mut stage = Stage::at(self.time / 1000.);
+        stage.reduces_motion = self.reduces_motion();
+        let size = self.viewport.size;
+        self.viewport
+            .page
+            .display_at(stage, size, Grid::default(), display);
+    }
     pub(super) fn layout(&mut self) -> Result<(), String> {
         for _ in 0..32 {
             let revision = self.runtime.revision();
-            let reduces_motion = self
-                .scenario
-                .libraries
-                .get("motion.reduced")
-                .is_some_and(Value::is_truthy);
+            let reduces_motion = self.reduces_motion();
             self.viewport
                 .show(&mut self.runtime, self.time / 1000., reduces_motion)?;
             if revision != self.runtime.revision() {

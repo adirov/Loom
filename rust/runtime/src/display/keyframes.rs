@@ -664,6 +664,10 @@ impl ExitOpacity {
         (initial > 0.001).then_some(Self { track, initial })
     }
 
+    pub(super) fn unseen(track: Playing) -> Self {
+        Self { track, initial: 1. }
+    }
+
     fn value(track: &Playing, time: f64) -> Option<f64> {
         Some(
             track

@@ -1,6 +1,6 @@
 mod exit_groups;
-pub use exit_groups::{ExitGroups, ExitPlacementSample, ExitShadowSample, Sample as ExitSample};
-use super::{Grid, Stage, motion::FRAME};
+pub use exit_groups::{ExitGroups, ExitPlacementSample, ExitShadowSample, Sample as ExitSample, Source as ExitSource};
+use super::{Grid, Stage, keyframes::Channel, motion::FRAME};
 use crate::{
     hashing::Map,
     identity::InstanceId,
@@ -137,6 +137,12 @@ impl PageLayout {
             }
             row = parent;
         }
+    }
+
+    pub(super) fn returns_while_leaving(&self, e: u32) -> bool {
+        self.layout.tree.n(e).kind != Kind::Media
+            && (self.entrances.has_style(e) || self.leaves_alone(e))
+            && self.movers.channel_track(e, Channel::Opacity).is_some()
     }
 
     fn entrance_silenced(&self, e: u32) -> bool {

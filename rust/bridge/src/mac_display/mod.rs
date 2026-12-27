@@ -860,7 +860,7 @@ impl Presenter {
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
-        let mut clip_borders = std::collections::HashSet::new();
+        let mut absorbed = std::collections::HashSet::new();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
         let mut dust_budget = particles::PIXEL_BUDGET;
@@ -886,7 +886,7 @@ impl Presenter {
                 groups.pop();
             }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
-            if i < painted || clip_borders.remove(&i) {
+            if i < painted || absorbed.remove(&i) {
                 continue;
             }
             let mut panel = match cmd.step {
@@ -1104,7 +1104,7 @@ impl Presenter {
                 {
                     style.args[0] = metrics.stroke(stroke.width);
                     style.args[1..5].copy_from_slice(&stroke.color);
-                    clip_borders.insert(edge);
+                    absorbed.insert(edge);
                 }
             };
             let shimmer_band = (!outside_shimmers.contains(&cmd.element))
@@ -1517,7 +1517,7 @@ impl Presenter {
                     style.color = color;
                     style.args[..4].copy_from_slice(&disc_color);
                     style.args[5] = scale;
-                    clip_borders.insert(i + 1);
+                    absorbed.insert(i + 1);
                 }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
@@ -1750,7 +1750,7 @@ impl Presenter {
                                         style.flags |= 2;
                                         style.color = bg_color;
                                     }
-                                    clip_borders.insert(i + 1);
+                                    absorbed.insert(i + 1);
                                 }
                                 if slider_linear
                                     && let Value::Record(record) = prop_value(169)
@@ -1791,7 +1791,7 @@ impl Presenter {
                                 {
                                     style.args[0] = metrics.stroke(stroke.width);
                                     style.args[1..5].copy_from_slice(&stroke.color);
-                                    clip_borders.insert(stop as usize);
+                                    absorbed.insert(stop as usize);
                                 }
                             }
                             if path_corners {
@@ -1811,6 +1811,15 @@ impl Presenter {
                             node.resource = s.resources;
                         }
                         Effect::Composite(_) => {
+                            if item.kind == Kind::RadialProgress as u8
+                                && let Some((offset, group)) = scene.commands.get(i + 1..stop as usize)?.iter()
+                                    .enumerate().find(|(_, part)| matches!(part.step, Step::Group { .. }))
+                                && group.element == cmd.element
+                                && matches!(group.step, Step::Group { effect: Effect::Mix(Mixing::DestinationOut), end } if end == stop)
+                            {
+                                absorbed.insert(i + 1 + offset);
+                                continue;
+                            }
                             style.kind = 5;
                             style.args[0] = 1.;
                         }

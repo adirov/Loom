@@ -25,6 +25,65 @@ static FREQUENT: [Class; 0x3400] = {
     classes
 };
 
+static PLAIN: [u64; 0x800] = {
+    let mut bits = [u64::MAX; 0x800];
+    let mut edge = 0;
+    while edge + 1 < EDGES.len() {
+        if matches!(Class::of(EDGES[edge]), Class::Mark | Class::Spacing | Class::Prepending) {
+            bits = without(bits, u32::from_le_bytes(EDGES[edge]) >> 3, u32::from_le_bytes(EDGES[edge + 1]) >> 3);
+        }
+        edge += 1;
+    }
+    bits = without(bits, 0xd, 0xe);
+    bits = without(bits, 0x1100, 0x1200);
+    bits = without(bits, 0xa960, 0xa980);
+    bits = without(bits, 0xd7b0, 0xd800);
+    without(bits, 0x1f1e6, 0x1f200)
+};
+
+const fn without(mut bits: [u64; 0x800], mut at: u32, end: u32) -> [u64; 0x800] {
+    while at < end && at < 0x20000 {
+        bits[at as usize / 64] &= !(1 << (at % 64));
+        at += 1;
+    }
+    bits
+}
+
+static LEADS: [u8; 0x100] = {
+    let mut lengths = [0; 0x100];
+    let mut lead = 0xc2;
+    while lead < 0xf0 {
+        let (length, mut place, end) =
+            if lead < 0xe0 { (2, lead & 31, (lead & 31) + 1) } else { (3, (lead & 15) * 64, (lead & 15) * 64 + 64) };
+        while place < end && PLAIN[place] == u64::MAX {
+            place += 1;
+        }
+        if place == end {
+            lengths[lead] = length;
+        }
+        lead += 1;
+    }
+    lengths
+};
+
+#[inline]
+fn plain_length(text: &[u8]) -> usize {
+    let holds = |place: usize, last: u8| PLAIN.get(place).is_some_and(|bits| bits >> (last & 63) & 1 != 0);
+    let part = |byte: u8| usize::from(byte & 63);
+    match *text {
+        [lead, ..] if lead.is_ascii() => usize::from(lead != b'\r'),
+        [lead, ..] if LEADS[usize::from(lead)] != 0 => usize::from(LEADS[usize::from(lead)]),
+        [lead @ 0xc2..=0xdf, last, ..] if holds(part(lead & 31), last) => 2,
+        [lead @ 0xe0..=0xef, middle, last, ..] if holds(part(lead & 15) << 6 | part(middle), last) => 3,
+        [lead @ 0xf0..=0xff, second, third, last, ..]
+            if holds(part(lead & 7) << 12 | part(second) << 6 | part(third), last) =>
+        {
+            4
+        }
+        _ => 0,
+    }
+}
+
 impl Class {
     const fn of(edge: [u8; 4]) -> Self {
         match edge[0] & 7 {
@@ -87,11 +146,12 @@ pub fn splits_between(before: char, after: char) -> bool {
 
 #[inline]
 pub fn character_length(text: &str) -> usize {
-    match text.as_bytes() {
-        [first, second, ..] if first.is_ascii() && second.is_ascii() => {
-            1 + usize::from(*first == b'\r' && *second == b'\n')
-        }
-        _ => long_character_length(text),
+    let bytes = text.as_bytes();
+    let length = plain_length(bytes);
+    if length != 0 && (length == bytes.len() || plain_length(&bytes[length..]) != 0) {
+        length
+    } else {
+        long_character_length(text)
     }
 }
 
@@ -125,10 +185,34 @@ fn long_character_length(text: &str) -> usize {
 }
 
 pub fn characters(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
+    let (mut rest, mut length) = (text, plain_length(text.as_bytes()));
     std::iter::from_fn(move || {
-        let (first, after) = rest.split_at(character_length(rest));
-        rest = after;
+        let mut next = plain_length(&rest.as_bytes()[length..]);
+        if length == 0 || next == 0 && length < rest.len() {
+            length = long_character_length(rest);
+            next = plain_length(&rest.as_bytes()[length..]);
+        }
+        let (first, after) = rest.split_at(length);
+        (rest, length) = (after, next);
         (!first.is_empty()).then_some(first)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_letters_end_where_the_rules_end_them() {
+        for c in '\0'..='\u{20001}' {
+            let text = format!("{c}й{c}\u{301}{c}\u{200d}{c}🇷{c}\u{1100}{c}\u{ac01}{c}क{c}");
+            let mut rest = &text[..];
+            for character in characters(&text) {
+                let length = long_character_length(rest);
+                assert_eq!((character.len(), character_length(rest)), (length, length), "{text:?}");
+                rest = &rest[length..];
+            }
+            assert!(rest.is_empty());
+        }
+    }
 }

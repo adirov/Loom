@@ -152,10 +152,13 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn block_shift(&self, width: f64) -> f64 {
+        block_shift((self.inner.width - width).max(0.), self.alignment, self.smooth_fonts)
+    }
+
     pub fn block_origin(&self, size: crate::runtime::Size) -> [f64; 2] {
         let mut origin = self.origin(size.height);
-        let free = (self.inner.width - size.width).max(0.);
-        origin[0] += block_shift(free, self.alignment, self.smooth_fonts);
+        origin[0] += self.block_shift(size.width);
         origin
     }
 

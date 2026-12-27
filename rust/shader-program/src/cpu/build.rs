@@ -116,6 +116,7 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         arguments: b.arguments,
         dirty: true,
         prepared_mask: 0,
+        settled: settled::is_settled(p),
         slopes: false,
     })
 }

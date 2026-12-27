@@ -40,6 +40,7 @@ struct Place {
 
 pub struct Source {
     pub scope: usize,
+    pub is_unseen: bool,
     scale: Option<ExitScale>,
     motion: Option<ExitMotion>,
     host: Host,
@@ -167,18 +168,26 @@ struct Active {
     motion: Option<ExitMotion>,
     parent: Host,
     origin: [f64; 2],
-    followers: Followers,
     waves: Vec<u64>,
 }
 
 struct OrderedExit {
     exit: HostedExit<Active>,
+    followers: Followers,
+    place: (usize, bool),
+    order: Order,
+}
+
+#[derive(Clone, Copy)]
+struct Order {
+    painted: usize,
     parent: Host,
     rank: usize,
 }
 
 #[derive(Default)]
 pub struct ExitGroups {
+    pub unseen: Vec<usize>,
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
     pub skipped: Vec<(u64, u32)>,
@@ -189,7 +198,7 @@ pub struct ExitGroups {
     pending: Vec<(usize, usize, Host, Host)>,
     chain: Vec<u32>,
     open: Vec<(u32, Option<usize>)>,
-    trails: Vec<(Option<u32>, Followers)>,
+    orders: Vec<Order>,
     taken: Vec<(u64, u32)>,
     taken_parts: Vec<(u64, u32, Option<u32>)>,
     screen: Option<(InstanceId, Size, Grid)>,
@@ -202,7 +211,7 @@ impl PageLayout {
         !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates
     }
 
-    fn exit_scale(&self, command: &Command, element: u32, time: f64, fill: Option<Frame>) -> Option<ExitScale> {
+    fn exit_scale(&self, command: &Command, before: &[Command], element: u32, time: f64, fill: Option<Frame>) -> Option<ExitScale> {
         if self.movers.motions.is_empty() {
             return None;
         }
@@ -230,14 +239,18 @@ impl PageLayout {
         {
             return None;
         }
-        let [cx, cy] = if let Some(frame) = fill {
+        let [x, y] = if let Some(frame) = fill {
             self.pivot(element, frame)
         } else {
             let node = self.layout.tree.n(element);
-            let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, true));
+            let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, false));
             [x + frame.x + frame.width / 2., y + frame.y + frame.height / 2.]
         };
-        ExitScale::capture(track, time, [t.tx + t.a * cx, t.ty + t.d * cy])
+        let center = before.iter().rev().fold(Affine::moved(x, y).then(t), |center, outer| match outer.step {
+            Step::Group { effect: Effect::Transform(t), end } if end as usize > before.len() => center.then(t),
+            _ => center,
+        });
+        ExitScale::capture(track, time, [center.tx, center.ty])
     }
 
     fn exit_geometry(&self, element: u32, frame: Frame, commands: &[Command], departure: &Departure) -> Option<Box<ExitPlacement>> {
@@ -490,7 +503,7 @@ impl ExitGroups {
         self.samples.clear();
         self.waves.clear();
         self.skipped.clear();
-        self.trails.clear();
+        self.orders.clear();
         self.sources.clear();
         self.places = Vec::new();
         self.places_sorted = true;
@@ -519,7 +532,7 @@ impl ExitGroups {
         self.samples.clear();
         self.skipped.clear();
         self.waves.clear();
-        self.trails.clear();
+        self.orders.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
@@ -560,6 +573,7 @@ impl ExitGroups {
         for (_, _, arrival) in &mut self.taken_parts {
             *arrival = None;
         }
+        let known = self.active.len();
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
@@ -589,21 +603,19 @@ impl ExitGroups {
                 motion: source.motion.take(),
                 parent: source.parent,
                 origin,
-                followers: followers(&places, source),
                 waves: std::mem::take(&mut source.waves),
             };
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(page), data, now) {
-                let parent = source.parent.filter(|_| !source.departure.sinks && !source.departure.lifts);
-                let mut next = OrderedExit { exit, parent, rank: 0 };
-                if let Some((owner, _)) = parent {
-                    let rank = places.iter().take_while(|place| place.start < source.start)
-                        .filter(|place| place.scope == source.scope && place.parent == owner).count();
-                    next.rank = rank;
-                    for slot in self.active.iter_mut().filter(|entry| entry.parent == parent && entry.rank > rank) {
-                        std::mem::swap(slot, &mut next);
+                let (start, rank) = match source.parent {
+                    _ if source.departure.lifts => (usize::MAX, usize::MAX),
+                    Some((owner, _)) => {
+                        let earlier = places.iter().take_while(|place| place.start < source.start);
+                        (source.start, earlier.filter(|place| place.scope == source.scope && place.parent == owner).count())
                     }
-                }
-                self.active.push(next);
+                    None => (source.start, 0),
+                };
+                let order = Order { painted: self.active.len(), parent: source.parent, rank };
+                self.active.push(OrderedExit { exit, followers: followers(&places, source), place: (start, true), order });
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
                 for &(_, matched) in &source.matched {
                     if let Some(new) = page.matching.taker(matched)
@@ -612,6 +624,13 @@ impl ExitGroups {
                         self.taken_parts.push((source.id, matched, Some(new)));
                     }
                 }
+            }
+        }
+        if self.active.len() > known {
+            let mut painted: Vec<_> = self.active.iter().enumerate().map(|(at, entry)| (entry.place, entry.order.painted, at)).collect();
+            painted.sort_unstable();
+            for (painted, (_, _, at)) in painted.into_iter().enumerate() {
+                self.active[at].order.painted = painted;
             }
         }
         self.active.retain_mut(|entry| {
@@ -655,7 +674,6 @@ impl ExitGroups {
                             before: None,
                             scope: None,
                         });
-                        self.trails.push((entry.parent.map(|(owner, _)| owner), active.followers.clone()));
                     }
                 },
             ) && gone
@@ -737,15 +755,21 @@ impl ExitGroups {
                     open.clear();
                     continue;
                 }
-                let scaling = commands.get(start..at).and_then(|steps| {
+                let is_unseen = self.unseen.binary_search(&start).is_ok();
+                let fade = if is_unseen {
+                    page.movers.channel_track(command.element, Channel::Opacity).map(ExitOpacity::unseen)
+                } else {
+                    commands.get(start..at).and_then(|steps| page.exit_fade(steps, now))
+                };
+                let fade = fade.map(|fade| (start..at, fade));
+                let hidden = is_unseen.then_some(command.element);
+                let shown = start + usize::from(is_unseen);
+                let command = commands.get(shown).unwrap_or(command);
+                let scaling = commands.get(shown..at).and_then(|steps| {
                     let ([fill] | [_, fill]) = steps else { return None };
                     let Step::Fill { shell, .. } = fill.step else { return None };
-                    page.exit_scale(command, fill.element, now, Some(shell.frame))
+                    page.exit_scale(command, &commands[..start], fill.element, now, Some(shell.frame))
                 });
-                let fade = commands
-                    .get(start..at)
-                    .and_then(|steps| page.exit_fade(steps, now))
-                    .map(|fade| (start..at, fade));
                 let color = commands.get(start..at).and_then(|steps| page.exit_color(steps, now)).map(|color| (start..at, color));
                 let kept = open.iter().zip(chain.iter().rev()).take_while(|((element, _), owner)| element == *owner).count();
                 open.truncate(kept);
@@ -765,6 +789,7 @@ impl ExitGroups {
                 for &element in chain.iter().rev().skip(kept) {
                     let index = self.source(page, element, commands, (first, host), start..at, now);
                     if let Some(source) = index.and_then(|index| self.sources.get_mut(index)) {
+                        source.is_unseen = hidden == Some(element);
                         if command.element != source.element && let Some(scale) = &scaling {
                             source.scales.push((start..at, scale.clone()));
                         }
@@ -787,7 +812,7 @@ impl ExitGroups {
         for &(at, id) in waves {
             let at = at as usize;
             for source in self.sources.iter_mut().filter(|source| (source.start..source.end).contains(&at)) {
-                let around = commands.get(source.start..at).unwrap_or_default();
+                let around = commands.get(source.start + usize::from(source.is_unseen)..at).unwrap_or_default();
                 if !around.iter().any(|c| c.step.is_layer() && matches!(c.step, Step::Group { end, .. } if end as usize > at)) {
                     source.waves.push(id);
                 }
@@ -796,14 +821,24 @@ impl ExitGroups {
         if !self.samples.is_empty() {
             self.places.sort_by_key(|place| place.start);
             self.places_sorted = true;
-            for (sample, (parent, trail)) in self.samples.iter_mut().zip(&self.trails).filter(|(sample, _)| !sample.sinks) {
-                let place = trail.iter().find_map(|&(element, id)| {
+            let mut active = self.active.iter_mut();
+            for sample in &mut self.samples {
+                let Some(entry) = active.find(|entry| entry.exit.id() == sample.id) else { break };
+                self.orders.push(entry.order);
+                if sample.sinks {
+                    continue;
+                }
+                let place = entry.followers.iter().find_map(|&(element, id)| {
                     self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)
-                }).map(|next| match parent {
-                    Some(owner) if *owner != next.parent => sibling_start(page, &self.places, *owner, next),
+                }).map(|next| match entry.order.parent {
+                    Some((owner, _)) if owner != next.parent => sibling_start(page, &self.places, owner, next),
                     _ => next,
                 });
                 (sample.before, sample.scope) = place.map(|place| (place.start, place.scope)).unzip();
+                entry.place = (sample.before.unwrap_or(usize::MAX), false);
+            }
+            if self.samples.len() > 1 {
+                arrange(&mut self.samples, &self.orders);
             }
         } else {
             self.places_sorted = self.places.len() <= 1;
@@ -846,7 +881,8 @@ impl ExitGroups {
         let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| page.content_origin(parent, true));
         let frame = page.shown_frame_at(element, parent_origin);
-        let steps = commands.get(range.clone())?;
+        let is_unseen = self.unseen.binary_search(&range.start).is_ok();
+        let steps = commands.get(range.start + usize::from(is_unseen)..range.end)?;
         let motion = if let Some(placement) = page.exit_geometry(element, frame, steps, &departure) {
             Some(ExitMotion::Geometry(placement))
         } else if !page.movers.motions.is_empty()
@@ -858,9 +894,10 @@ impl ExitGroups {
             None
         };
         self.sources.push(Source {
-            scale: page.exit_scale(steps.first()?, element, now, None),
+            scale: page.exit_scale(steps.first()?, &commands[..range.start], element, now, None),
             motion,
             scope,
+            is_unseen: false,
             host,
             parent,
             parent_origin,
@@ -908,6 +945,20 @@ fn only_shifts(steps: &[Command]) -> bool {
     let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
     let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_), .. });
     (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
+}
+
+fn arrange(samples: &mut [Sample], orders: &[Order]) {
+    let place = |sample: &Sample| (sample.host, sample.scope, sample.before);
+    let mut order: Vec<_> = (0..samples.len()).filter(|&at| !samples[at].sinks).collect();
+    order.sort_by_key(|&at| (place(&samples[at]), orders[at].painted));
+    for siblings in order.chunk_by_mut(|&a, &b| place(&samples[a]) == place(&samples[b]) && orders[a].parent == orders[b].parent) {
+        siblings.sort_by_key(|&at| (orders[at].rank, at));
+    }
+    let sorted: Vec<_> = order.iter().map(|&at| samples[at]).collect();
+    order.sort_by_key(|&at| (place(&samples[at]), at));
+    for (slot, sample) in order.into_iter().zip(sorted) {
+        samples[slot] = sample;
+    }
 }
 
 fn sibling_start<'a>(page: &PageLayout, places: &'a [Place], parent: u32, next: &'a Place) -> &'a Place {

@@ -16,8 +16,8 @@ public enum LoomMenuLayout {
     }
 
     public static func measure(_ view: LoomView, maxHeight: CGFloat, screenHeight: CGFloat, screenWidth: CGFloat = .infinity, entries: [LoomMenuEntry] = []) -> CGSize {
-        let maxLayoutWidth = LoomMenuSizing.widthLimit(screenWidth: screenWidth, minWidth: minWidth) ?? .infinity
-        let natural = naturalSize(view, maxWidth: maxLayoutWidth)
+        let free = naturalSize(view), limit = LoomMenuSizing.widthLimit(screenWidth: screenWidth, minWidth: minWidth) ?? .infinity
+        let natural = free.width > limit ? naturalSize(view, maxWidth: limit) : free
         let sizing = LoomMenuSizing(natural: natural, minWidth: minWidth, maxHeight: maxHeight, screenHeight: screenHeight, screenWidth: screenWidth, entries: entries)
         if let scrolls = view.runtime.value(of: "scrolls"), scrolls.isTruthy != sizing.scrolls {
             view.runtime.set("scrolls", .bool(sizing.scrolls))

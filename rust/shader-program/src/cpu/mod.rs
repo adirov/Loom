@@ -4,6 +4,7 @@ mod build;
 mod fast;
 mod math;
 mod pack;
+mod settled;
 use crate::*;
 use math::Kernel;
 use std::ops::Range;
@@ -94,6 +95,7 @@ pub struct Machine<const N: usize = 8> {
     arguments: [Option<usize>; 8],
     dirty: bool,
     prepared_mask: u32,
+    settled: bool,
     slopes: bool,
 }
 
@@ -198,16 +200,17 @@ impl<const N: usize> Machine<N> {
         if active == 0 {
             return;
         }
-        if self.dirty || self.prepared_mask != active {
-            let mut flow = Flow::new(active);
+        let lanes = if self.settled { full } else { active };
+        if self.dirty || self.prepared_mask != lanes {
+            let mut flow = Flow::new(lanes);
             run(&self.prepare, &self.code, 0..self.prepare.len(), &self.frames, &mut self.registers, &mut flow, sampler);
             self.dirty = false;
-            self.prepared_mask = active;
+            self.prepared_mask = lanes;
         }
-        if active == full {
+        if lanes == full {
             if let Some(ref fast) = self.fast {
                 let entry_end = self.entry().body.end;
-                fast::run_fast(fast, &self.code, entry_end, &self.frames, &mut self.registers, sampler);
+                fast::run_fast(fast, &self.code, entry_end, &self.frames, &mut self.registers, active, sampler);
                 return;
             }
         }

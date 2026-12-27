@@ -1947,23 +1947,15 @@ public final class LoomRuntime {
     }
 
     private func pruneLazyLists() {
-        let lists = lazyLists
-        var kept: [Element] = []
-        var removed = false
-        for (index, list) in lists.enumerated() {
-            var x = list
-            while let p = x.parent { x = p }
-            if x === root {
-                if removed { kept.append(list) }
-                continue
-            }
+        var kept: [Element]?
+        for (index, list) in lazyLists.enumerated() {
+            var ancestor = list
+            while let parent = ancestor.parent { ancestor = parent }
+            if ancestor === root { kept?.append(list); continue }
             retireLazyList(list)
-            if !removed {
-                kept = Array(lists.prefix(index))
-                removed = true
-            }
+            if kept == nil { kept = Array(lazyLists.prefix(index)) }
         }
-        if removed { editLazyLists { $0 = kept } }
+        if let kept { editLazyLists { $0 = kept } }
     }
 
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
@@ -1994,8 +1986,7 @@ public final class LoomRuntime {
     private func supportsLazyRowResourceKey(_ node: Node) -> Bool {
         guard let key = node.prop(.key) else { return true }
         switch key {
-        case .constant:
-            return true
+        case .constant: return true
         case let .expr(index):
             let item = Int32(node.locals)
             return exprs[Int(index)].code.allSatisfy { instruction in
@@ -2005,8 +1996,7 @@ public final class LoomRuntime {
                 default: return true
                 }
             }
-        default:
-            return false
+        default: return false
         }
     }
 
@@ -2019,9 +2009,7 @@ public final class LoomRuntime {
         guard let resources = lazyRowResources, !resources.removals.isEmpty else { return false }
         let count = removed.count
         let present = Set(removed.map { ObjectIdentifier($0) })
-        for (id, removal) in resources.removals where !present.contains(id) {
-            removed.append(removal.root)
-        }
+        for (id, removal) in resources.removals where !present.contains(id) { removed.append(removal.root) }
         return removed.count != count
     }
 
@@ -2184,15 +2172,12 @@ public final class LoomRuntime {
         let count = removeCounting(row)
         dropGeometryTargets(in: row)
         guard lazyRowResources == nil, !row.subtreeDeps.intersects(changed) else { return }
-        guard !document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row)) else { return }
-        guard !runsExclusiveAction(row) else { return }
+        guard canPark(row) else { return }
         retiringLazyRows[ObjectIdentifier(row)] = (list, count)
     }
 
     private static func hasNoRenderObject(_ e: Element) -> Bool {
-        guard e.renderObject == nil else { return false }
-        for child in e.children where !hasNoRenderObject(child) { return false }
-        return true
+        e.renderObject == nil && e.children.allSatisfy(hasNoRenderObject)
     }
 
     public func parkDetachedLazyRows(_ removed: [Element]) {
@@ -2206,30 +2191,27 @@ public final class LoomRuntime {
             guard list.lazyState.isRegisteredLazyList, list.rowCount > 0, row.parent == nil,
                   !row.subtreeDeps.intersects(activeSlotChanges), !row.subtreeDeps.intersects(changedSlots),
                   LoomRuntime.hasNoRenderObject(row) else { continue }
-            let id = ObjectIdentifier(list)
-            let structure = rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
-            var pool = parkedLazyRows.removeValue(forKey: id) ?? []
-            let limit = parkedLazyRowLimit(for: list)
-            if pool.count < limit {
-                pool.append(ParkedLazyRow(row: row, structure: structure, elementCount: entry.count))
-            } else {
-                discardNestedParkedLazyRows(row)
-            }
-            parkedLazyRows[id] = pool
-            parkedLazyRowNodes[id] = list.node
+            park(row, in: list, count: entry.count, scrolledAway: false)
         }
     }
 
     private func parkLazyRow(_ row: Element, list: Element) {
         let count = removeCounting(row, scrolledAway: true)
         dropGeometryTargets(in: row)
-        guard !document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row)) else { return }
-        guard !runsExclusiveAction(row) else { return }
-        let id = ObjectIdentifier(list)
+        guard canPark(row) else { return }
+        park(row, in: list, count: count, scrolledAway: true)
+    }
+
+    private func canPark(_ row: Element) -> Bool {
+        (!document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row))) && !runsExclusiveAction(row)
+    }
+
+    private func park(_ row: Element, in list: Element, count: Int, scrolledAway: Bool) {
+        let id = ObjectIdentifier(list), limit = parkedLazyRowLimit(for: list)
+        if !scrolledAway, (parkedLazyRows[id]?.count ?? 0) >= limit { discardNestedParkedLazyRows(row); return }
         let structure = !hasLazyRowResources(for: list) && rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
         var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(ParkedLazyRow(row: row, structure: structure, elementCount: count))
-        let limit = parkedLazyRowLimit(for: list)
         if pool.count > limit {
             let extra = pool.count - limit
             for dropped in pool.prefix(extra) { discardNestedParkedLazyRows(dropped.row) }
@@ -2346,15 +2328,11 @@ public final class LoomRuntime {
 
     private func rebindLazyRow(_ row: Element, elementCount: Int, list: Element, node: Node, item: Value, index: Int, changed: SlotSet) {
         lazyRowResources?.recycle(row)
-        dropPendingRemoved(row)
+        if let index = pending.removed.lastIndex(where: { $0 === row }) { pending.removed.remove(at: index) }
         liveElements += elementCount
         prepareReboundLazyRow(row)
         row.parent = list
-        let scope = row.scope
-        let base = Int(node.locals)
-        scope.copyPrefix(from: list.scope, count: base)
-        scope.set(base, item)
-        scope.set(base + 1, .int(index))
+        let scope = rowScope(list, node: node, item: item, index: index, reusing: row.scope)
         row.key = rowKey(node, scope: scope, item: item)
         prepareLazyRowResources(row, list: list, item: item)
         let earlierValueChanges = valueChanges.count
@@ -2409,16 +2387,6 @@ public final class LoomRuntime {
         resources.preparing = true
         binding.prepare(lifetime, item)
         resources.preparing = false
-    }
-
-    private func dropPendingRemoved(_ row: Element) {
-        guard !pending.removed.isEmpty else { return }
-        var list: [Element] = []
-        swap(&list, &pending.removed)
-        if let index = list.lastIndex(where: { $0 === row }) {
-            list.remove(at: index)
-        }
-        swap(&list, &pending.removed)
     }
 
     private func refreshReboundLazyRow(_ row: Element, elementCount: Int) {
@@ -2491,18 +2459,7 @@ public final class LoomRuntime {
 
     public func rowTemplateHasConditionals(_ nodeId: Int32) -> Bool {
         if let cached = lazyRowHasConditionals[nodeId] { return cached }
-        var found = false
-        func walk(_ id: Int32) {
-            guard !found else { return }
-            let child = nodes[Int(id)]
-            if child.kind == .conditional {
-                found = true
-                return
-            }
-            if child.kind == .forEach { return }
-            for grandchild in child.children { walk(grandchild) }
-        }
-        for child in nodes[Int(nodeId)].children { walk(child) }
+        let found = nodes[Int(nodeId)].children.contains(where: nodeHasConditionals)
         lazyRowHasConditionals[nodeId] = found
         return found
     }
@@ -2533,24 +2490,14 @@ public final class LoomRuntime {
     private func nodeHasConditionals(_ nodeId: Int32) -> Bool {
         if let cached = subtreeHasConditionals[nodeId] { return cached }
         let node = nodes[Int(nodeId)]
-        var found = node.kind == .conditional
-        if !found && node.kind != .forEach {
-            for child in node.children where nodeHasConditionals(child) {
-                found = true
-                break
-            }
-        }
+        let found = node.kind == .conditional || node.kind != .forEach && node.children.contains(where: nodeHasConditionals)
         subtreeHasConditionals[nodeId] = found
         return found
     }
 
     private func plannedLazyRowStructure(_ list: Element, node: Node, item: Value, index: Int) -> LazyRowStructure? {
-        let base = Int(node.locals)
-        let needed = base + 2
-        let scope = structureProbeScope(at: 0, capacity: needed)
-        scope.copyPrefix(from: list.scope, count: base)
-        scope.set(base, item)
-        scope.set(base + 1, .int(index))
+        let probe = structureProbeScope(at: 0, capacity: Int(node.locals) + 2)
+        let scope = rowScope(list, node: node, item: item, index: index, reusing: probe)
         var maxDepth = 0
         defer {
             for depth in 0...maxDepth {
@@ -2608,14 +2555,10 @@ public final class LoomRuntime {
 
     private func plannedCondition(_ node: Node, scope: LocalScope) -> Bool {
         switch node.prop(.condition) {
-        case let .constant(value):
-            return value.isTruthy
-        case let .expr(index):
-            return eval(index, scope).isTruthy
-        case let .binding(slot):
-            return slots.indices.contains(Int(slot)) ? slots[Int(slot)].isTruthy : false
-        default:
-            return false
+        case let .constant(value): return value.isTruthy
+        case let .expr(index): return eval(index, scope).isTruthy
+        case let .binding(slot): return slots.indices.contains(Int(slot)) && slots[Int(slot)].isTruthy
+        default: return false
         }
     }
     private struct SelectorView {
@@ -5598,21 +5541,13 @@ public final class LoomRuntime {
     public func rowKeys(_ fe: Element) -> [Value] {
         guard fe.isLazy else { return [] }
         let node = nodes[Int(fe.node)]
-        return forEachItems(fe, node: node).enumerated().map { index, item in
-            rowKey(node, locals: rowLocals(fe, node: node, item: item, index: index), item: item)
-        }
+        return rowKeys(fe, node: node, items: forEachItems(fe, node: node))
     }
 
     public struct RowKeyIndices {
-        private let items: [Value]
-        private let order: [Int]?
+        fileprivate let items: [Value]
+        fileprivate let order: [Int]?
         public let indices: [Value: Int]
-
-        fileprivate init(items: [Value], order: [Int]?, indices: [Value: Int]) {
-            self.items = items
-            self.order = order
-            self.indices = indices
-        }
 
         fileprivate func covers(_ items: [Value], order: [Int]?) -> Bool { self.order == order && self.items == items }
     }
@@ -5901,9 +5836,9 @@ public final class LoomRuntime {
         }
     }
 
-    private func rowScope(_ e: Element, node: Node, item: Value, index: Int) -> LocalScope {
+    private func rowScope(_ e: Element, node: Node, item: Value, index: Int, reusing existing: LocalScope? = nil) -> LocalScope {
         let base = Int(node.locals)
-        let scope = LocalScope.make(capacity: base + 2)
+        let scope = existing ?? LocalScope.make(capacity: base + 2)
         scope.copyPrefix(from: e.scope, count: base)
         scope.set(base, item)
         scope.set(base + 1, .int(index))

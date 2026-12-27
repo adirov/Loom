@@ -11,7 +11,7 @@ enum LoomRustCompare {
         var opacity: Float = 1
     }
 
-    private struct Picture {
+    struct Picture {
         let context: CGContext
         let width: Int
         let height: Int

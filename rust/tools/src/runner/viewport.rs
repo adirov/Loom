@@ -107,6 +107,11 @@ impl Viewport {
             .element(i)
             .is_some_and(|e| self.page.scroll_by(e, distance))
     }
+    pub fn furthest(&self, i: usize) -> f64 {
+        self.page
+            .element(i)
+            .map_or(0., |e| self.page.layout.tree.max_offset(e))
+    }
     pub fn position(&self, i: usize) -> f64 {
         let Some(e) = self.page.element(i) else {
             return 0.;

@@ -1,18 +1,16 @@
 import argparse
+import io
 import os
 import random
 import re
 import statistics
 import struct
 import subprocess
-import sys
+import tarfile
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-import swift_bridge
-
-parser = argparse.ArgumentParser(description="Make Aseprite files with a program, then parse, compose every frame and build the sprite sheet with Swift and Rust in turns on one core: time, peak memory and page faults.")
+parser = argparse.ArgumentParser(description="Generate Aseprite files and compare the original Swift implementation and current Rust on one core: parse, compose every frame, and build the sprite sheet.")
 parser.add_argument("out", type=Path, help="directory for build products and the sprite files")
 parser.add_argument("--runs", type=int, default=3, help="rounds of Swift and Rust in turns")
 parser.add_argument("--repeats", type=int, default=5, help="repetitions of one stage in one program run")
@@ -23,21 +21,36 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+swift_reference = "d190a4e6e413d63fc66375c9331dc7fefa5fc6b2"
+swift_modules = (
+    ("LoomWireBytes", ["ByteWords.swift", "LoomInflater.swift", "WireBytes.swift"]),
+    ("LoomGame", ["Sprites.swift", "PixelArt.swift"]),
+)
+archive = subprocess.run(
+    ["git", "archive", swift_reference, "Sources/LoomAsepriteImport",
+     *(f"Sources/{module}/{name}" for module, names in swift_modules for name in names)],
+    cwd=crate.parents[1], capture_output=True,
+)
+if archive.returncode:
+    parser.exit(1, f"Could not archive Swift reference {swift_reference}. "
+                   f"Fetch this revision if it is missing.\n{archive.stderr.decode(errors='replace')}")
+with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as source_archive:
+    source_archive.extractall(out / "swift-reference", filter="data")
+sources = out / "swift-reference" / "Sources"
+print(f"Swift reference {swift_reference}", flush=True)
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
 swift_program = out / "swift-bench"
 rust_program = out / "target" / "release" / "examples" / "bench"
-flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules"), *swift_bridge.include(out / "target")]
-bridge = swift_bridge.build(out / "target", [swiftc, *flags])
+flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules")]
 objects = []
-for module, names in (("LoomWireBytes", ["LoomInflater.swift", "WireBytes.swift"]), ("LoomGame", ["Sprites.swift", "PixelArt.swift"])):
+for module, names in swift_modules:
     obj = out / f"{module}.o"
     subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", module,
                     "-emit-module-path", out / f"{module}.swiftmodule", *[sources / module / name for name in names], "-o", obj], check=True, cwd=out)
     objects.append(obj)
 (out / "main.swift").write_text((crate / "bench.swift").read_text())
-subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomAsepriteImport").glob("*.swift")), out / "main.swift", *objects, *bridge, "-o", swift_program],
+subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomAsepriteImport").glob("*.swift")), out / "main.swift", *objects, "-o", swift_program],
                check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "bench"], env=env, check=True)
 

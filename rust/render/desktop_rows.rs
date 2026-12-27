@@ -586,7 +586,7 @@ impl<'t> Laid<'t> {
         }
         let mut widths = Vec::new();
         let measured = self.measured(&mut widths, request.inner.width)?;
-        let bands = self.bands(request, &measured)?;
+        let bands = self.bands(measured.origin(request), request, &measured)?;
         let holds = |frame: loom_render::Frame| {
             (frame.x..frame.x + frame.width).contains(&x) && (frame.y..frame.y + frame.height).contains(&y)
         };
@@ -631,14 +631,15 @@ impl<'t> Laid<'t> {
 
     fn bands(
         &self,
+        origin: [f64; 2],
         request: &loom_render::page_text::TextRequest<'_>,
         measured: &resources::Measured<'_>,
     ) -> Result<Vec<loom_render::inline::Band>, Error> {
         if let Some(quote) = &self.quote {
-            return Ok(quote.bands(request));
+            return Ok(quote.bands(origin));
         }
         let mut bands = Vec::new();
-        measured.bands(measured.origin(request), request.alignment, request.natural, &mut bands)?;
+        measured.bands(origin, request.alignment, request.natural, &mut bands)?;
         Ok(bands)
     }
 
@@ -928,7 +929,7 @@ pub(super) fn shape<'a>(
     };
     if !marks.is_empty() || !emoji.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
         if quote.is_none() {
-            bands = laid.bands(request, &measured)?;
+            bands = laid.bands(measured.origin(request), request, &measured)?;
         }
         let metrics = laid.line_metrics()?;
         super::desktop_highlights::paint(
@@ -944,9 +945,9 @@ pub(super) fn shape<'a>(
         laid.lines(&metrics, &bands)
             .spoilers(spoilers, fixed.unwrap_or(*height), |frame| output.spoiler(frame))?;
         let mut pictures = Vec::new();
-        let base = measured.origin(request);
+        let base = request.origin(measured.size.height);
+        bands = laid.bands([request.block_shift(measured.size.width), 0.], request, &measured)?;
         for (band, (ascent, descent)) in bands.iter_mut().zip(metrics) {
-            band.origin = [band.origin[0] - base[0], band.origin[1] - base[1]];
             (band.ascent, band.descent) = (ascent, descent);
         }
         block.inline_pictures(marks, &bands, &mut pictures, |_, frame| {
@@ -1425,6 +1426,51 @@ mod tests {
         assert!(emoji[1].2.width > emoji[0].2.width);
         assert_eq!(drawn.iter().map(|picture| picture.0).collect::<Vec<_>>(), [0, 1, 2, 1, 2]);
         assert!(drawn.iter().all(|picture| picture.1 == Some(picture.0)));
+    }
+
+    #[test]
+    fn a_picture_in_a_text_stands_at_whole_points_wherever_its_line_starts() {
+        use loom_render::{
+            list::Trust,
+            page_images::{ImageAsset, PageImages},
+            page_text::PageText,
+            runtime::{Align, Page, PageSurface, Size},
+        };
+        crate::desktop::text::tests::install_bundled();
+        let hex = "4c4f4f4d0600090004746578740341622005696d6167650473746172012a042063642005656d6f6a6909656d6f6a693a6f6e650301010203010207010000000000010300037d00060408000502080105040505080005060802050805051900031a0a0003900300000000070000";
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let surface = PageSurface { viewport: Size { width: 300., height: 400. }, ..PageSurface::default() };
+        let mut measure = super::super::DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let star = ImageAsset { handle: 1, size: Size { width: 16., height: 16. }, tint: None, time: 0., grows: 1., viewport: None };
+        let mut cache = Paragraphs::default();
+        let mut plain = None;
+        PageText::default()
+            .prepare_layers(&snapshot, |_, _, mut request, output| {
+                let mut theme = snapshot.layout.theme.clone();
+                request.inner.width = 201.5;
+                for (alignment, smooth) in [(Align::Start, false), (Align::Center, false), (Align::Center, true), (Align::End, false)] {
+                    (request.alignment, request.smooth_fonts) = (alignment, smooth);
+                    for step in 0..60 {
+                        [request.inner.x, request.inner.y] = [f64::from(step) / 4., f64::from(step) * 0.7];
+                        let known = output.written_pictures().len();
+                        let resolve = |batch: &mut PageImages| batch.answer_inline(|_| Ok(Some(ImageAsset { ..star }))).map(|_| ());
+                        shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, None, None, 1., resolve, |_, _| Ok(()))?;
+                        let lead = (f64::from(output.written_lines().last().unwrap().x) - request.inner.x).floor();
+                        let places: Vec<_> = output.written_pictures()[known..]
+                            .iter()
+                            .map(|picture| [picture.image.x - request.inner.x - lead, picture.image.y - request.inner.y])
+                            .map(|place| place.map(|at| (at * 1000.).round()))
+                            .collect();
+                        assert_eq!(places.len(), 2);
+                        assert_eq!(&places, plain.get_or_insert_with(|| places.clone()), "{alignment:?} {smooth} {step}");
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(plain.is_some());
     }
 
     #[test]

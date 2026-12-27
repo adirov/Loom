@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod bench;
 mod commands;
 pub mod contracts;
 pub mod drive;
@@ -268,6 +269,29 @@ pub fn run(
         ));
     }
     Ok(report)
+}
+
+fn document<'a>(
+    file: &Path,
+    source: &str,
+    env: &'a Environment,
+) -> Result<(Document, std::borrow::Cow<'a, Libraries>), String> {
+    let root = files::module_root(file);
+    let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
+    let libraries = registry(file, env)?;
+    let options = Options {
+        libraries: &libraries,
+        trust: env.trust,
+        prelude: env.prelude.as_ref(),
+        resolver: Some(&resolve),
+        source_id: file.to_str(),
+        lints: false,
+        pixels: false,
+    };
+    let document = files::compile_file(source.trim_start_matches('\u{feff}'), &options, false)
+        .map_err(|e| e.to_string())?
+        .document;
+    Ok((document, libraries))
 }
 
 fn registry<'a>(

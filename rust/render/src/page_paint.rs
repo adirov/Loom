@@ -254,7 +254,11 @@ impl<'a> PagePaint<'a> {
             let mut transform = crate::geometry::Affine::IDENTITY;
             let mut opacity = 1.;
             let mut stack: Vec<(usize, crate::geometry::Affine, f64)> = Vec::new();
+            let mut hidden_until = 0;
             for (index, command) in drawing.commands.iter().enumerate() {
+                if index < hidden_until {
+                    continue;
+                }
                 while let Some(&(end, saved_t, saved_a)) = stack.last() {
                     if end > index {
                         break;
@@ -277,6 +281,9 @@ impl<'a> PagePaint<'a> {
                                 ty: t.ty,
                             };
                             transform = next.then(transform);
+                        }
+                        crate::drawing::Effect::Opacity(_) if drawing.exits.unseen.binary_search(&index).is_ok() => {
+                            hidden_until = end as usize;
                         }
                         crate::drawing::Effect::Opacity(by) => {
                             stack.push((end as usize, transform, opacity));
