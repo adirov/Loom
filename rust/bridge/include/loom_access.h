@@ -5,7 +5,7 @@ LoomBridgeAnswer loom_access_trim(const uint8_t *_Nonnull text, size_t length, b
 bool loom_access_single_link(const uint8_t *_Nonnull text, size_t length, intptr_t start, intptr_t count);
 bool loom_access_chevron(uint32_t point);
 uint8_t loom_access_flags(const uint8_t *_Nonnull name, size_t length);
-uint8_t loom_access_frame(bool clipped, bool offscreen, bool trusted, bool visible);
+uint8_t loom_access_shown_frame(bool clipped, bool offscreen, bool trusted, bool visible);
 bool loom_access_allowed(bool disabled, bool hidden, bool handler, bool offered);
 bool loom_access_slider(uint8_t kind, bool disabled, bool interactive);
 intptr_t loom_access_index(double index, size_t length);
@@ -18,4 +18,6 @@ uint8_t loom_access_text(bool actions, bool parentPress, bool press, bool links,
 LoomAccessActions loom_access_actions(uint8_t kind, bool disabled, bool interactive, bool slider, bool press, bool link, bool adjust);
 uint8_t loom_access_part(uint8_t kind, bool hidden, bool sensitive, bool reads, bool owns, bool native, bool scroll, bool pager);
 double loom_access_distance(double start, double end, double low, double high);
+LoomBridgeAnswer loom_access_tree(uint64_t id, bool sensitive);
+uint8_t loom_access_press(bool disabled, bool text, bool link, bool handler, bool single, bool field, bool toggle);
 #endif

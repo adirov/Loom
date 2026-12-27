@@ -135,7 +135,7 @@ impl<'a> PagePaint<'a> {
             return Err(Error::Index);
         }
         let props = self.properties(layer)?;
-        let name = self.text(last(props, 29))?;
+        let name = self.text(last(props, layout.state_image(layer.element).unwrap_or(29)))?;
         let mode = self.text(last(props, 126))?;
         let placement = crate::placement::Placement::parse(&mode).unwrap_or_default();
         let paint = layout.paint(layer.element);

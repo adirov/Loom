@@ -128,12 +128,7 @@ impl Scene {
             },
         );
         let rng = &mut self.rng;
-        let mut random = || {
-            *rng ^= *rng << 13;
-            *rng ^= *rng >> 7;
-            *rng ^= *rng << 17;
-            (*rng % 10000) as f32 / 10000.
-        };
+        let mut random = || particle_random(rng);
         for cmd in commands {
             match cmd {
                 Command::Sprite(_) => (),

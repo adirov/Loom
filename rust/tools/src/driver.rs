@@ -31,6 +31,7 @@ pub fn handles(args: &[String]) -> bool {
                     | "bench"
                     | "survey"
                     | "test"
+                    | "task"
                     | "skin-check"
                     | "mcp"
                     | "lsp"
@@ -102,8 +103,13 @@ pub fn run(args: &[String]) -> ExitCode {
         };
     }
     match args {
-        [cmd, args @ ..] if cmd == "tool" || cmd == "tools" => {
-            match crate::agent::command(cmd, args) {
+        [cmd, args @ ..] if matches!(cmd.as_str(), "tool" | "tools" | "task") => {
+            let result = if cmd == "task" {
+                crate::agent::task::command(args)
+            } else {
+                crate::agent::command(cmd, args)
+            };
+            match result {
                 Ok((text, ok)) => {
                     println!("{text}");
                     if ok {
@@ -112,6 +118,7 @@ pub fn run(args: &[String]) -> ExitCode {
                         ExitCode::FAILURE
                     }
                 }
+                Err(e) if cmd == "task" => command_result(args, Err(e)),
                 Err(e) => command_result(&[], Err(e)),
             }
         }

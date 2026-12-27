@@ -1,0 +1,99 @@
+boxes 8 6 16/6,17,0,23 40/17,17,0,16 16/41,10,42,0 40/30,12,29,0
+ZStack {
+    Rect().frame(width: 8, height: 6).background("#FF0000")
+    Rect().frame(width: 4, height: 4).background("#0000FF")
+}.frame(width: 8, height: 6).cornerRadius(2).clip().border("#00FF00", width: 1).opacity(0.5)
+
+clip 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+ZStack {
+    ZStack {
+        Rect().frame(width: 8, height: 6).background("#FF0000")
+    }.frame(width: 6, height: 4).clip()
+}.frame(width: 8, height: 6)
+
+border-1 8 6 0/0,0,0,0 0/0,0,0,0 4/1,1,0,0 0/0,0,0,0
+Rect().frame(width: 8, height: 6).background("#FF0000").border("#00FF00",width: 1)
+
+empty-opacity 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+ZStack { Rect().frame(width: 0, height: 0) }.frame(width: 8, height: 6).opacity(0.5)
+
+fade 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+ZStack {
+    Rect().frame(width: 8, height: 6).background("#FF0000")
+    Rect().frame(width: 4, height: 4).background("#0000FF")
+}.frame(width: 8, height: 6).opacity(0.5)
+
+half-pixel-clip 8 6 0/0,0,0,0 0/0,0,0,0 11/0,1,1,0 0/0,0,0,0
+ZStack {
+    ZStack {
+        Rect().frame(width: 8, height: 6).background("#FF0000")
+    }.frame(width: 6.5, height: 4.5).clip()
+}.frame(width: 8, height: 6)
+
+fractional-box 8 6 11/1,1,0,1 0/0,0,0,0 1/1,1,0,0 0/0,0,0,0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 6.5, height: 4.5).background("#FF0000").border("#00FF00",width: 1.5)
+}.frame(width: 8, height: 6)
+
+border-over-half-red 8 6 0/0,0,0,0 0/0,0,0,0 4/1,1,0,0 0/0,0,0,0
+Rect().frame(width: 8, height: 6).background("#FF000080").border("#00FF00",width: 1)
+
+odd-clip 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+ZStack {
+    ZStack {
+        Rect().frame(width: 8, height: 6).background("#FF0000")
+    }.frame(width: 7, height: 5).clip()
+}.frame(width: 8, height: 6)
+
+fractional-box-in-rounded-clip 8 6 4/48,48,0,17 9/55,23,0,55 19/192,192,192,0 9/13,56,54,0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 6.5, height: 4.5).background("#FF0000").border("#00FF00",width: 1.5)
+}.frame(width: 8, height: 6).cornerRadius(2).clip()
+
+nested-clips 11 9 28/23,0,0,23 44/24,0,0,24 28/0,9,9,0 60/0,13,13,0
+ZStack { ZStack { Rect().frame(width: 11, height: 9).background("#FF0000") }.frame(width: 11, height: 9).cornerRadius(4).clip() }.frame(width: 9, height: 9).cornerRadius(3).clip()
+
+nested-opacity 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+ZStack { ZStack { Rect().frame(width: 8, height: 6).background("#FF0000") }.frame(width: 8, height: 6).opacity(0.5) }.frame(width: 8, height: 6).opacity(0.5)
+
+four-radii 11 9 13/33,0,0,33 29/33,0,0,33 16/0,24,24,0 36/0,24,24,0
+Rect().frame(width: 11, height: 9).background("#FF0000").cornerRadius(topLeading: 1, topTrailing: 2, bottomLeading: 3, bottomTrailing: 4)
+
+four-radii-clip 11 9 13/33,0,0,33 29/33,0,0,33 16/0,24,24,0 36/0,24,24,0
+ZStack { Rect().frame(width: 11, height: 9).background("#FF0000") }.frame(width: 11, height: 9).cornerRadius(topLeading: 1, topTrailing: 2, bottomLeading: 3, bottomTrailing: 4).clip()
+
+border-1.5 8 6 6/1,1,0,0 0/0,0,0,0 4/1,1,0,0 0/0,0,0,0
+Rect().frame(width: 8, height: 6).background("#FF0000").border("#00FF00",width: 1.5)
+
+radius-20 11 9 20/33,0,0,33 56/30,0,0,30 34/0,9,9,0 52/0,17,17,0
+Rect().frame(width: 11, height: 9).background("#FF0000").cornerRadius(20)
+
+round 8 6 12/33,0,0,33 22/23,0,0,23 12/0,24,24,0 28/0,13,13,0
+Rect().frame(width: 8, height: 6).background("#FF0000").cornerRadius(2)
+
+rounded-clip 8 6 12/33,0,0,33 22/23,0,0,23 12/0,24,24,0 28/0,13,13,0
+ZStack {
+    Rect().frame(width: 8, height: 6).background("#FF0000")
+    Rect().frame(width: 4, height: 4).background("#0000FF")
+}.frame(width: 8, height: 6).cornerRadius(2).clip()
+
+rounded-border 8 6 16/12,33,0,45 40/34,34,0,32 16/41,19,44,0 40/24,24,21,0
+Rect().frame(width: 8, height: 6).background("#FF0000").cornerRadius(2).border("#00FF00",width: 1)
+
+solid 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+Rect().frame(width: 8, height: 6).background("#FF0000")
+
+border-0.5 8 6 8/1,1,0,0 0/0,0,0,0 24/49,49,0,0 4/1,1,0,0
+Rect().frame(width: 8, height: 6).background("#FF0000").border("#00FF00",width: 0.5)
+
+border-3 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+Rect().frame(width: 8, height: 6).background("#FF0000").border("#00FF00",width: 3)
+
+border-5 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+Rect().frame(width: 8, height: 6).background("#FF0000").border("#00FF00",width: 5)
+
+one-square-corner 11 9 12/33,0,0,33 26/25,0,0,25 15/0,24,24,0 33/0,14,14,0
+Rect().frame(width: 11, height: 9).background("#FF0000").cornerRadius(topLeading: 0, topTrailing: 2, bottomLeading: 3, bottomTrailing: 4)
+
+zero-opacity 8 6 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0 0/0,0,0,0
+ZStack { Rect().frame(width: 4, height: 4).background("#0000FF").shadow(1) }.frame(width: 8, height: 6).opacity(0)

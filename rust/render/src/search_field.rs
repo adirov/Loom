@@ -105,6 +105,15 @@ impl SearchField {
         }
     }
 
+    pub fn magnifier(images: &[Picture], icons: &[IconMark]) -> Option<usize> {
+        let drawn = icons.iter().position(|mark| mark.icon == SearchIcon::Magnifier);
+        drawn.map(|at| images.len() + at).or(images.len().checked_sub(1))
+    }
+
+    pub fn query_area(&self, output: &crate::page_text::TextOutput<'_>) -> Frame {
+        Self::clip(self.frame, self.rtl, self.model.loading, output.written_pictures(), output.written_icons())
+    }
+
     pub fn icon(
         request: &TextRequest<'_>,
         name: &'static str,
@@ -237,6 +246,13 @@ mod tests {
             grows: 0.,
         };
         let icons = [picture(13.), picture(12.)];
+        let mark = |icon| IconMark { icon, frame: bounds, color: 0 };
+        let (clear, magnifier) = (mark(SearchIcon::Clear), mark(SearchIcon::Magnifier));
+        assert_eq!(SearchField::magnifier(&icons, &[]), Some(1));
+        assert_eq!(SearchField::magnifier(&icons[..1], &[clear]), Some(0));
+        assert_eq!(SearchField::magnifier(&icons[..1], &[magnifier]), Some(1));
+        assert_eq!(SearchField::magnifier(&[], &[clear, magnifier]), Some(1));
+        assert_eq!(SearchField::magnifier(&[], &[]), None);
         assert_eq!(SearchField::clip(bounds, false, false, &icons[..1], &[]), bounds);
         let loading = SearchField::clip(bounds, false, true, &icons[..1], &[]);
         assert_eq!(loading, Frame { x: 68., width: 113., ..bounds });

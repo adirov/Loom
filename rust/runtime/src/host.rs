@@ -98,7 +98,11 @@ pub(crate) fn library_answer(
 pub trait SceneHost: LibraryHost {
     fn wants_frame(&self, _ticks: bool, _fixed: bool) -> bool { true }
     fn time(&self) -> f64 { 0. }
+    fn listener(&self) -> Option<([[f32; 3]; 3], bool)> { None }
+    fn sound_position(&self, _identity: u64) -> Option<[f32; 3]> { None }
     fn take_host_tick(&self) -> Option<f64> { None }
+    fn host_fixed(&self, _now: f64) -> Option<f64> { None }
+    fn pointer(&self, _point: [f64; 2], _phase: u32) -> Option<(String, [f64; 3])> { None }
     fn action(&self, _name: &str, _args: &[Value], _values: Values<'_>) {}
     fn advance(
         &self,
@@ -136,6 +140,8 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("p2d.place", Kind::Action, 3, 4),
         ("p2d.gravity", Kind::Action, 2, 2),
         ("p2d.wake", Kind::Action, 0, 0),
+        ("p2d.burst", Kind::Action, 2, 6),
+        ("p2d.confetti", Kind::Action, 0, 2),
         ("p2d.reset", Kind::Action, 0, 0),
         ("p2d.motor", Kind::Action, 2, 2),
         ("p2d.force", Kind::Action, 3, 5),

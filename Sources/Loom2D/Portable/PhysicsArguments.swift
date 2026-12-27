@@ -4,18 +4,11 @@ import LoomSIMD
 import LoomUI
 
 struct P2Configuration: Equatable {
-    var scale: Float = 50
-    var gravity = V2(0, 1500)
-    var bounds = true
-    var paused = false
-    var pauseAnimations = false
-    var substeps = 4
-    var hz: Float = 120
-    var displayHz: Double = 0
-    var seed: UInt64 = 1
-    var maxBodies = 4000
-    var inertia: Float = 0
-    var continuous = false
+    var scale: Float = 50, gravity = V2(0, 1500), bounds = true
+    var paused = false, pauseAnimations = false
+    var substeps = 4, hz: Float = 120, displayHz: Double = 0
+    var seed: UInt64 = 1, maxBodies = 4000
+    var inertia: Float = 0, continuous = false
 
     init() {}
 
@@ -58,13 +51,8 @@ struct P2Configuration: Equatable {
 }
 
 struct P2BodyPlan {
-    let type: P2BodyType
-    let isPlatformer: Bool
-    let drag: Bool
-    let breakImpulse: Float
-    let body: P2BodyDef
-    let shape: P2ShapeDef
-    let geometry: P2Geometry
+    let type: P2BodyType, isPlatformer: Bool, drag: Bool, breakImpulse: Float
+    let body: P2BodyDef, shape: P2ShapeDef, geometry: P2Geometry
 
     static func isLetters(_ body: Value) -> Bool {
         guard case let .record(r) = body else { return false }

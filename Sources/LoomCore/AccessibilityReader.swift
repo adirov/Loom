@@ -48,7 +48,7 @@ public enum LoomAccessibilityRole: UInt8 {
 
     public static func clippedFrame(_ frame: CGRect, visible: CGRect, clipped: Bool, includesOffscreen: Bool, trusted: Bool) -> CGRect {
         if loomRustControls {
-            let choice = loom_access_frame(clipped, includesOffscreen, trusted, !visible.isNull && !visible.isEmpty)
+            let choice = loom_access_shown_frame(clipped, includesOffscreen, trusted, !visible.isNull && !visible.isEmpty)
             return choice == 1 ? frame : choice == 2 ? visible : .zero
         }
         if includesOffscreen && !clipped && trusted { return frame }

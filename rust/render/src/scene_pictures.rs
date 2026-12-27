@@ -417,6 +417,10 @@ impl ScenePictures {
                             more: false,
                             host_ticks: false,
                             pending: None,
+                            fixed: None,
+                            origin: snapshot.layout.element_origin(cmd.element),
+                            press: None,
+                            hover: String::new(),
                         }))),
                     });
                     self.retained.len() - 1
@@ -441,6 +445,7 @@ impl ScenePictures {
                 world.document.driver.glyph_mask = self.glyph_mask;
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
+                world.origin = snapshot.layout.element_origin(cmd.element);
                 let panels: Vec<_> = {
                     let drawn = world
                         .document

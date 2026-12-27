@@ -4,27 +4,18 @@ import LoomCore
 import LoomGame
 
 struct P3NavAgent {
-    var path: [F3]
-    var index: Int
-    var speed: Float
+    var path: [F3], index: Int, speed: Float
     var id: String
 }
 
 final class Scene3DGame {
-    var rig = LoomCameraRig()
-    var rigged = false
-    var lastTarget: F3?
-    var followTarget: F3?
-    var followSettled = true
+    var rig = LoomCameraRig(), rigged = false
+    var lastTarget: F3?, followTarget: F3?, followSettled = true
     var cameraOverride: (eye: F3, target: F3, up: F3, fov: Float?)?
-    var nav: LoomNavMesh?
-    var navSignature = 0
-    var navPolygons: [[F3]] = []
-    var path: [F3] = []
-    var fixedTicking = false
-    var budget = LoomTickBudget()
-    var navGrids: [String: NavGrid3D] = [:]
-    var navBudget = NavBudget3D()
+    var nav: LoomNavMesh?, navSignature = 0
+    var navPolygons: [[F3]] = [], path: [F3] = []
+    var fixedTicking = false, budget = LoomTickBudget()
+    var navGrids: [String: NavGrid3D] = [:], navBudget = NavBudget3D()
 }
 
 extension Scene3DModel {

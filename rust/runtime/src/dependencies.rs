@@ -85,6 +85,11 @@ impl Dependencies {
         &rest[..rest.partition_point(|c| c.property < properties.end)]
     }
 
+    pub(crate) fn find(&self, property: usize) -> Option<usize> {
+        let at = self.consumers.partition_point(|consumer| consumer.property < property);
+        self.consumers.get(at).is_some_and(|consumer| consumer.property == property).then_some(at)
+    }
+
     pub(crate) fn copy(&mut self, consumer: &Consumer, instance: u32, property: usize) {
         self.insert(instance, property, consumer.source, consumer.reads.clone());
     }
@@ -170,6 +175,15 @@ impl Dependencies {
                 self.consumers.sort_by_key(|consumer| consumer.property);
             }
         }
+        self.index();
+    }
+
+    pub(crate) fn sort(&mut self) {
+        self.consumers.sort_by_key(|consumer| consumer.property);
+        self.index();
+    }
+
+    fn index(&mut self) {
         self.by_slot.iter_mut().for_each(Vec::clear);
         for (index, consumer) in self.consumers.iter().enumerate() {
             for slot in consumer.reads.slots() {

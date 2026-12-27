@@ -169,7 +169,7 @@ impl Turn<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn follow(
+    pub(super) fn follow(
         &mut self,
         list: u32,
         node: Node,

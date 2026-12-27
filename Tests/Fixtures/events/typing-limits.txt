@@ -1,0 +1,175 @@
+== the longest text of a field
+> {"at": 0.0, "kind": "open", "about": "the longest text of a field"}
+  reads.code ""
+  reads.digits ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "focus", "id": "code"}
+  focus code
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: code"
+> {"at": 0.2, "kind": "type", "text": "12345"}
+  ! change "code" "1"
+  ! change "code" "12"
+  ! change "code" "123"
+  ! change "code" "1234"
+  ! change "code" "12345"
+  text "12345"
+  selection 5 5
+  undo 1
+  reads.code "12345"
+  reads.last "Last: 12345"
+> {"at": 0.3, "kind": "type", "text": "6"}
+> {"at": 0.4, "kind": "key", "key": "home"}
+  selection 0 0
+> {"at": 0.5, "kind": "type", "text": "0"}
+> {"at": 0.6, "kind": "key", "key": "delete"}
+  ! change "code" "2345"
+  text "2345"
+  undo 2
+  reads.code "2345"
+  reads.last "Last: 2345"
+> {"at": 0.7, "kind": "type", "text": "👨\u200d👩\u200d👧"}
+  ! change "code" "👨\u{200d}👩\u{200d}👧2345"
+  text "👨\u{200d}👩\u{200d}👧2345"
+  selection 8 8
+  undo 3
+  reads.code "👨\u{200d}👩\u{200d}👧2345"
+  reads.last "Last: 👨\u{200d}👩\u{200d}👧2345"
+> {"at": 0.8, "kind": "type", "text": "9"}
+> {"at": 0.9, "kind": "key", "key": "a", "modifiers": ["ctrl"]}
+  selection 0 12
+> {"at": 1.0, "kind": "paste", "text": "abcdefgh"}
+  ! change "code" "abcde"
+  text "abcde"
+  selection 5 5
+  undo 4
+  reads.code "abcde"
+  reads.last "Last: abcde"
+> {"at": 1.1, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "code" "👨\u{200d}👩\u{200d}👧2345"
+  text "👨\u{200d}👩\u{200d}👧2345"
+  selection 0 12
+  undo 3
+  redo true
+  reads.code "👨\u{200d}👩\u{200d}👧2345"
+  reads.last "Last: 👨\u{200d}👩\u{200d}👧2345"
+> {"at": 1.2, "kind": "key", "key": "a", "modifiers": ["ctrl"]}
+> {"at": 1.3, "kind": "paste", "text": "🇩🇪🇫🇷e\u0301xyz"}
+  ! change "code" "🇩🇪🇫🇷e\u{301}xy"
+  text "🇩🇪🇫🇷e\u{301}xy"
+  selection 12 12
+  undo 4
+  redo false
+  reads.code "🇩🇪🇫🇷e\u{301}xy"
+  reads.last "Last: 🇩🇪🇫🇷e\u{301}xy"
+
+== a composition longer than the field allows
+> {"at": 1.4, "kind": "open", "about": "a composition longer than the field allows"}
+  reads.code ""
+  reads.digits ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.5, "kind": "set", "state": "code", "to": "1234"}
+  reads.code "1234"
+> {"at": 1.6, "kind": "focus", "id": "code"}
+  focus code
+  text "1234"
+  selection 4 4
+  undo 0
+  redo false
+  reads.focused "Focus: code"
+> {"at": 1.7, "kind": "mark", "text": "abc"}
+  text "1234abc"
+  selection 7 7
+  marked 4 7
+  reads.code "1234abc"
+> {"at": 1.8, "kind": "mark", "text": "abcd"}
+  text "1234abcd"
+  selection 8 8
+  marked 4 8
+  reads.code "1234abcd"
+> {"at": 1.9, "kind": "insert", "text": "xyz"}
+  ! change "code" "1234x"
+  text "1234x"
+  selection 5 5
+  undo 1
+  reads.code "1234x"
+  reads.last "Last: 1234x"
+  marked -
+> {"at": 2.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "code" "1234"
+  text "1234"
+  selection 4 4
+  undo 0
+  redo true
+  reads.code "1234"
+  reads.last "Last: 1234"
+
+== only digits are taken
+> {"at": 2.1, "kind": "open", "about": "only digits are taken"}
+  reads.code ""
+  reads.digits ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 2.2, "kind": "focus", "id": "digits"}
+  focus digits
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: digits"
+> {"at": 2.3, "kind": "type", "text": "1a2"}
+  ! change "digits" "1"
+  ! change "digits" "12"
+  text "12"
+  selection 2 2
+  undo 1
+  reads.digits "12"
+  reads.last "Last: 12"
+> {"at": 2.4, "kind": "paste", "text": "3b"}
+> {"at": 2.5, "kind": "paste", "text": "45"}
+  ! change "digits" "1245"
+  text "1245"
+  selection 4 4
+  undo 2
+  reads.digits "1245"
+  reads.last "Last: 1245"
+> {"at": 2.6, "kind": "paste", "text": "٣"}
+  ! change "digits" "12453"
+  text "12453"
+  selection 5 5
+  undo 3
+  reads.digits "12453"
+  reads.last "Last: 12453"
+> {"at": 2.7, "kind": "mark", "text": "x"}
+  text "12453x"
+  selection 6 6
+  marked 5 6
+  reads.digits "12453x"
+> {"at": 2.8, "kind": "insert", "text": "x"}
+  text "12453"
+  selection 5 5
+  reads.digits "12453"
+  marked -
+> {"at": 2.9, "kind": "mark", "text": "6"}
+  text "124536"
+  selection 6 6
+  marked 5 6
+  reads.digits "124536"
+> {"at": 3.0, "kind": "insert", "text": "6"}
+  ! change "digits" "124536"
+  undo 4
+  reads.last "Last: 124536"
+  marked -
+> {"at": 3.1, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "digits" "12453"
+  text "12453"
+  selection 5 5
+  undo 3
+  redo true
+  reads.digits "12453"
+  reads.last "Last: 12453"

@@ -1,0 +1,6 @@
+state on = false
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: on ? 200 : 80, height: on ? 40 : 90).background("#336699").border("#cc3333", leading: 4, bottom: 6).animation(duration: 1, curve: "linear").id("box")
+    Rect().frame(width: on ? 200 : 80, height: 20).background("#336699").cornerRadius(4).border("#cc3333", top: on ? 6 : 2).animation(duration: 1, curve: "linear").id("line")
+}.fillWidth()
+on turn(n) { on = n > 0 }

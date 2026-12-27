@@ -11,6 +11,8 @@ mod load_more;
 mod focus_outline;
 pub use focus_outline::SEARCH_SLIDE;
 pub mod page;
+mod pointed;
+pub use pointed::Pointed;
 mod opening;
 mod overscan;
 pub mod request;

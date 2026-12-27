@@ -39,6 +39,7 @@ enum FastOp {
     Branch,
     Jump,
     Fallback,
+    Sample,
     Return,
 }
 
@@ -474,6 +475,11 @@ pub(super) fn compile(code: &[Op], entry: &Frame, num_regs: usize) -> Option<Arc
     if !compile_range(code, entry.body.clone(), num_regs, entry.result..entry.result + entry.width, &mut out) {
         return None;
     }
+    for step in &mut out {
+        if step.op == FastOp::Fallback && matches!(code[step.a as usize], Op::Sample(..)) {
+            step.op = FastOp::Sample
+        }
+    }
     Some(out.into())
 }
 
@@ -681,6 +687,11 @@ pub(super) fn run_fast<const N: usize>(
             FastOp::Fallback => {
                 if !run_fallback(code, a..b, entry_end, frames, r, active, sample) {
                     return;
+                }
+            }
+            FastOp::Sample => {
+                if let Op::Sample(tex, dst, uv, lod) = code[a] {
+                    read_texture(r, (tex, dst, uv, lod), active, sample)
                 }
             }
             FastOp::Return => return,

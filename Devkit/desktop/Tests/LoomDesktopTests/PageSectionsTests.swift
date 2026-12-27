@@ -55,9 +55,7 @@ final class PageSectionsTests: DocumentsCase {
         return try XCTUnwrap(Desktop.layers.last as? DocumentPage)
     }
 
-    override func press(_ name: String) throws { try press(name, 0) }
-
-    private func press(_ name: String, _ modifiers: UInt32) throws {
+    override func press(_ name: String, _ modifiers: UInt32 = 0) throws {
         key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers)
         settle()
     }

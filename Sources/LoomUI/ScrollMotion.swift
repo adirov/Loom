@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -17,17 +18,19 @@ extension LoomView {
                 completion(e.map { LoomScrollNavigationPlan.isSettled($0.scrollOffset.y, target: target) } ?? false)
             }
         }
-        if animated, duration > 0, target == old, let flight = scrollFlight(of: e) {
+        let decision = loomRustControls ? loom_scroll_decision(target, old, animated, duration) : nil
+        let by = decision.map { CGFloat($0.moveBy) } ?? (target - old)
+        if decision?.wait ?? (animated && duration > 0 && target == old), let flight = scrollFlight(of: e) {
             finish(after: flight.remaining)
             return
         }
-        guard animated, duration > 0, let layer = e.renderObject as? ScrollLayer, target != old else {
+        guard decision?.fly ?? (animated && duration > 0 && target != old), let layer = e.renderObject as? ScrollLayer else {
             if let layer = e.renderObject as? ScrollLayer,
                LoomScrollMotionPlan.shouldCancelActiveNavigation(animated: animated, duration: duration, hasActiveNavigation: layer.activeNavigation != nil) {
                 layer.cancelReveal()
                 layer.dropResiduals()
             }
-            moveScroll(e, by: target - old)
+            moveScroll(e, by: by)
             completion?(true)
             return
         }
@@ -39,7 +42,7 @@ extension LoomView {
             layer.dropResiduals()
         }
         layer.extendTrail(plan.trailFrom, target, until: plan.trailUntil)
-        navigateScroll(e, by: target - old)
+        navigateScroll(e, by: by)
         let far = plan.resolvedAfterSettle(presentedOffset: presented, settledOffset: e.scrollOffset.y, viewportHeight: viewport)
         if plan.settleMayNear && far {
             layer.cancelReveal()
@@ -63,7 +66,7 @@ extension LoomView {
 
     public func scrollFlight(of e: Element) -> (from: CGFloat, remaining: Double)? {
         guard let layer = e.renderObject as? ScrollLayer, let flight = layer.activeNavigation else { return nil }
-        return (e.scrollOffset.y + layer.residualOffsetY(), LoomScrollNavigationPlan.flightRemaining(end: flight.end, now: layer.localTime))
+        return (LoomScrollMotionPlan.resolvedVisibleOffsetY(scrollOffsetY: e.scrollOffset.y, hasActiveNavigation: true, residualOffsetY: layer.residualOffsetY()), LoomScrollNavigationPlan.flightRemaining(end: flight.end, now: layer.localTime))
     }
 
     public func restingScrollOffset(of e: Element) -> CGFloat { e.scrollOffset.y }
@@ -81,7 +84,7 @@ extension LoomView {
     public func visualScrollOffset(of e: Element) -> CGPoint {
         guard let layer = e.renderObject as? ScrollLayer else { return e.scrollOffset }
         if layer.activeNavigation != nil {
-            return CGPoint(x: e.scrollOffset.x, y: e.scrollOffset.y + layer.residualOffsetY())
+            return CGPoint(x: e.scrollOffset.x, y: visibleOffsetY(e))
         }
         let position = layer.content.presentation()?.position ?? layer.content.position
         return CGPoint(x: -position.x, y: -position.y)

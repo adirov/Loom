@@ -1,0 +1,104 @@
+state log = ""
+state shown = true
+state moved = false
+state first = false
+state busy = true
+
+VStack(spacing: 0, alignment: .leading) {
+    HStack(spacing: 0) {
+        Rect().frame(width: 60, height: 40).id("tap").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " tap(\(x),\(y))" }
+        Rect().frame(width: 60, height: 40).id("hold").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " tap(\(x),\(y))" }
+            .onLongPress { log = log + " hold" }
+        Rect().frame(width: 60, height: 40).id("twice").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " tap(\(x),\(y))" }
+            .onDoubleTap { log = log + " twice(\(x),\(y))" }
+        Rect().frame(width: 60, height: 40).id("early").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " tap(\(x),\(y))" }.tapOnPress()
+        Rect().frame(width: 60, height: 40).id("slow").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " tap(\(x),\(y))" }
+            .onLongPress(delay: 1) { log = log + " hold" }
+    }
+    HStack(spacing: 0) {
+        Rect().frame(width: 60, height: 40).id("off").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " tap(\(x),\(y))" }
+            .onLongPress { log = log + " hold" }
+            .onDoubleTap { log = log + " twice(\(x),\(y))" }
+            .onPress { log = log + " press(\(pressed),\(x),\(y))" }
+            .onHover { log = log + " hover(\(hovering))" }
+            .disabled(true)
+        Button("") { log = log + " button" }.frame(width: 60, height: 40).id("button").hoverColor("#ff0000").pressColor("#00ff00")
+        Button("") { log = log + " button" }.frame(width: 60, height: 40).id("dead").hoverColor("#ff0000").pressColor("#00ff00")
+            .onDoubleTap { log = log + " twice(\(x),\(y))" }
+            .disabled(true)
+        Rect().frame(width: 60, height: 40).id("busy").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " tap(\(x),\(y))" }
+            .onLongPress { log = log + " hold" }
+            .onPress { log = log + " press(\(pressed),\(x),\(y))" }
+            .onHover { log = log + " hover(\(hovering))" }
+            .busy(busy)
+        Rect().frame(width: 60, height: 40).id("double").hoverColor("#ff0000").pressColor("#00ff00")
+            .onDoubleTap { log = log + " twice(\(x),\(y))" }
+    }
+    HStack(spacing: 0) {
+        Rect().frame(width: 60, height: 40).id("press").hoverColor("#ff0000").pressColor("#00ff00")
+            .onPress { log = log + " press(\(pressed),\(x),\(y))" }
+        Rect().frame(width: 60, height: 40).id("both").hoverColor("#ff0000").pressColor("#00ff00")
+            .onPress { log = log + " press(\(pressed),\(x),\(y))" }
+            .onTap { log = log + " tap(\(x),\(y))" }
+            .onLongPress { log = log + " hold" }
+        Rect().frame(width: 60, height: 40).id("enter").hoverColor("#ff0000").pressColor("#00ff00")
+            .onHover { log = log + " hover(\(hovering))" }
+        Rect().frame(width: 60, height: 40).id("point").hoverColor("#ff0000").pressColor("#00ff00")
+            .onHover { log = log + " hover(\(hovering),\(x),\(y))" }
+        Rect().frame(width: 60, height: 40).id("only").hoverColor("#ff0000").pressColor("#00ff00")
+            .onLongPress { log = log + " hold" }
+    }
+    HStack(spacing: 0) {
+        HStack(spacing: 0) {
+            Spacer()
+            Rect().frame(width: 60, height: 20).id("inner").hoverColor("#0000ff").pressColor("#ffff00")
+                .onTap { log = log + " inner(\(x),\(y))" }
+                .onHover { log = log + " in(\(hovering))" }
+        }
+        .frame(width: 180, height: 40).id("row").hoverColor("#ff0000").pressColor("#00ff00")
+        .onTap { log = log + " row(\(x),\(y))" }
+        .onLongPress { log = log + " hold" }
+        .onDoubleTap { log = log + " twice(\(x),\(y))" }
+        .onPress { log = log + " press(\(pressed),\(x),\(y))" }
+        .onHover { log = log + " over(\(hovering))" }
+        Spacer().frame(width: 60, height: 40).id("empty")
+        Text(log).lineLimit(1).frame(width: 60, height: 40).id("log")
+    }
+    HStack(spacing: 0) {
+        if first { Spacer().frame(width: 60, height: 40).id("first") }
+        if shown {
+            Rect().frame(width: 60, height: 40).id("leaves").hoverColor("#ff0000").pressColor("#00ff00")
+                .onPress { log = log + " press(\(pressed),\(x),\(y))"; if pressed { shown = false } }
+                .onTap { log = log + " tap(\(x),\(y))" }
+                .onHover { log = log + " hover(\(hovering))" }
+        }
+        Rect().frame(width: 60, height: 40).id("next").hoverColor("#ff0000").pressColor("#00ff00")
+            .onTap { log = log + " next(\(x),\(y))" }
+            .onHover { log = log + " nextover(\(hovering))" }
+        Rect().frame(width: 60, height: 40).id("pushes").hoverColor("#ff0000").pressColor("#00ff00")
+            .onPress { log = log + " press(\(pressed),\(x),\(y))"; first = pressed }
+            .onTap { log = log + " tap(\(x),\(y))" }
+        Rect().frame(width: 60, height: 40).id("held").hoverColor("#ff0000").pressColor("#00ff00")
+            .onLongPress { log = log + " hold"; first = true }
+            .onTap { log = log + " tap(\(x),\(y))" }
+    }
+    ScrollView {
+        VStack(spacing: 0) {
+            for i in range(0, 8) key i {
+                Rect().frame(width: 300, height: 40).id("line-\(i)").hoverColor("#ff0000").pressColor("#00ff00")
+                    .onTap { log = log + " line\(i)(\(x),\(y))" }
+                    .onLongPress { log = log + " hold\(i)" }
+                    .onPress { log = log + " press\(i)(\(pressed),\(x),\(y))" }
+                    .onHover { log = log + " over\(i)(\(hovering))" }
+            }
+        }
+    }.frame(width: 300, height: 100).id("list")
+}
+.frame(width: 300, height: 300, alignment: .topLeading)

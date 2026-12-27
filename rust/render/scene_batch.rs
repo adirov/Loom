@@ -23,7 +23,7 @@ use super::{
 use loom_render::{
     Kind,
     drawing::{
-        self, BackdropFilter, Cap, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
+        self, BackdropFilter, Cap, Cover, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
         Mixing, Replicas, Scene, Shell, Step, Stroke, effect_reach,
     },
 };
@@ -116,6 +116,7 @@ struct Painter<'a> {
     departing: Vec<bool>,
     image_blur: Option<(u32, Picture, f64)>,
     blurs: usize,
+    slides: bool,
 }
 
 pub(super) struct Trace {
@@ -571,6 +572,7 @@ impl<'a> Painter<'a> {
             image_blur: None,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
+            slides: !scene.exits.slides.is_empty(),
         };
         let canvas = Canvas {
             t,
@@ -591,7 +593,7 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         canvas: Canvas,
     ) -> Result<(), Error> {
-        if batch.hosted_depth > 0 || self.scene.swap_parts().is_empty() {
+        if batch.hosted_depth > 0 || self.scene.swap_parts().is_empty() && !self.slides {
             return self.walk_steps(batch, range, canvas);
         }
         batch.marks.depth += 1;
@@ -705,26 +707,21 @@ impl Painter<'_> {
             [x * t.a + y * t.c, x * t.b + y * t.d]
         };
         let card = || {
-            let commands = &self.scene.commands[at..end];
-            let mut card = commands
-                .iter()
-                .take_while(|c| c.element == commands[0].element)
-                .find_map(|c| match c.step {
-                    Step::Fill { shell, .. }
-                    | Step::Shade { shell, .. }
-                    | Step::Group {
-                        effect: Effect::Clip(shell),
-                        ..
-                    } => Some(shape(shell)),
-                    _ => None,
-                })
-                .unwrap_or_else(|| BoxShape {
-                    frame: self.bounds(at..end),
-                    ..Default::default()
-                });
-            card.frame = canvas.t.bounds(card.frame);
-            card.radii = card.radii.map(|r| r * canvas.t.magnitude() as f32);
-            card
+            let own = self.scene.commands[at].element;
+            let (mut place, mut alpha) = (canvas.t, canvas.alpha);
+            for command in self.scene.commands[at..end].iter().take_while(|c| c.element == own) {
+                match command.step {
+                    Step::Group { effect: Effect::Transform(t), end: last } if last as usize == end => place = placed(t).then(place),
+                    Step::Group { effect: Effect::Opacity(by), end: last } if last as usize == end => alpha *= by,
+                    Step::Group { end: last, .. } if last as usize == end => {}
+                    _ => break,
+                }
+            }
+            let mut card = shape(swap.shell);
+            card.frame = place.bounds(card.frame);
+            let scale = place.magnitude();
+            card.radii = card.radii.map(|r| r * scale as f32);
+            super::swap_groups::Card { shape: card, scale, alpha }
         };
         let card = swap
             .motion
@@ -2629,11 +2626,11 @@ impl Painter<'_> {
             blur,
             saturation,
             brightness,
-            fade: None,
             tone,
             darken: clear,
             tint: tint.unwrap_or(clear),
-            plate: None,
+            cover: Cover::Plain(clear),
+            corner: 0.,
         }
     }
 
@@ -2644,12 +2641,12 @@ impl Painter<'_> {
         shell: Shell,
         filter: BackdropFilter,
     ) -> Result<(), Error> {
-        if self.frosted(batch, canvas, shell, filter) {
+        if filter.blurs() && self.frosted(batch, canvas, shell, filter) {
             return Ok(());
         }
         filter
-            .plate
-            .map_or(Ok(()), |plate| fill(batch, canvas, shape(shell), plate))
+            .covered(shell, false)
+            .map_or(Ok(()), |(shell, color)| fill(batch, canvas, shape(shell), color))
     }
 
     fn frosted(
@@ -2676,7 +2673,7 @@ impl Painter<'_> {
             return true;
         }
         let [a, b, c, d] = own.radii;
-        let edge = filter.fade.map_or(0., |fade| {
+        let edge = filter.fade().map_or(0., |fade| {
             let edge = fade.edge.max(1.).min(shell.frame.height) * magnitude;
             if fade.rises { -edge } else { edge }
         });
@@ -2728,3 +2725,7 @@ impl Frost {
         loom_backdrop(x, y, w, h, a, b, c, d, look, FADE_LEVELS.as_slice().into())
     }
 }
+
+#[cfg(test)]
+#[path = "cover_tests.rs"]
+mod cover_tests;

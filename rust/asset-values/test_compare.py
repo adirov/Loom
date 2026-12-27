@@ -1,7 +1,8 @@
+import struct
 import unittest
 from unittest.mock import patch
 
-from compare import measure
+from compare import REFUSED, measure, replies
 
 
 @patch("compare.os.name", "posix")
@@ -22,6 +23,34 @@ class StoreTimingTests(unittest.TestCase):
             with self.subTest(rounds=rounds, output=output), self.assertRaises(SystemExit):
                 timed.return_value = output, b"", "0.00", 1024
                 measure("store", 43, "file", rounds)
+
+
+class ReplyTests(unittest.TestCase):
+    def test_valid_records(self):
+        for swift in (False, True):
+            with self.subTest(swift=swift):
+                flag = b"\x01" if swift else b""
+                records = struct.pack("<I", REFUSED) + struct.pack("<I", 0) + flag + struct.pack("<I", 1) + flag + b"a"
+                self.assertEqual(replies(records, swift), [(None, True), (b"", True), (b"a", True)])
+        self.assertEqual(replies(struct.pack("<I", 1) + b"\x00a", True), [(b"a", False)])
+
+    def test_short_final_payload(self):
+        for swift in (False, True):
+            with self.subTest(swift=swift):
+                flag = b"\x01" if swift else b""
+                records = struct.pack("<II", REFUSED, 5) + flag + b"a"
+                with self.assertRaisesRegex(SystemExit, "expected 5 reply bytes.*got 1"):
+                    replies(records, swift)
+
+    def test_partial_length(self):
+        for count in (1, 2, 3):
+            with self.subTest(count=count), self.assertRaisesRegex(SystemExit, "incomplete reply length"):
+                replies(struct.pack("<I", REFUSED) + bytes(count), False)
+
+    def test_bad_swift_order(self):
+        for flag in (b"", b"\x02"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(SystemExit, "missing or invalid order flag"):
+                replies(struct.pack("<I", 0) + flag, True)
 
 
 if __name__ == "__main__":

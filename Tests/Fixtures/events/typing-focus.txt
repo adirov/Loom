@@ -1,0 +1,263 @@
+== a field disappears while it has the focus
+> {"at": 0.0, "kind": "open", "about": "a field disappears while it has the focus"}
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "focus", "id": "extra"}
+  ! focus "extra" true
+  focus extra
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: extra"
+> {"at": 0.2, "kind": "type", "text": "one"}
+  ! change "extra" "o"
+  ! change "extra" "on"
+  ! change "extra" "one"
+  text "one"
+  selection 3 3
+  undo 1
+  reads.extra "one"
+  reads.last "Last: one"
+> {"at": 0.3, "kind": "set", "state": "shown", "to": false}
+  ! focus "extra" false
+  reads.focused "Focus:"
+  focus -
+  reads.extra -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 0.4, "kind": "type", "text": "x"}
+> {"at": 0.5, "kind": "set", "state": "shown", "to": true}
+  reads.extra "one"
+> {"at": 0.6, "kind": "type", "text": "y"}
+> {"at": 0.7, "kind": "focus", "id": "extra"}
+  ! focus "extra" true
+  focus extra
+  text "one"
+  selection 3 3
+  undo 0
+  redo false
+  reads.focused "Focus: extra"
+> {"at": 0.8, "kind": "key", "key": "backspace"}
+  ! change "extra" "on"
+  text "on"
+  selection 2 2
+  undo 1
+  reads.extra "on"
+  reads.last "Last: on"
+> {"at": 0.9, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "extra" "one"
+  text "one"
+  selection 3 3
+  undo 0
+  redo true
+  reads.extra "one"
+  reads.last "Last: one"
+
+== a field disappears during a composition
+> {"at": 1.0, "kind": "open", "about": "a field disappears during a composition"}
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.1, "kind": "focus", "id": "extra"}
+  ! focus "extra" true
+  focus extra
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: extra"
+> {"at": 1.2, "kind": "type", "text": "a"}
+  ! change "extra" "a"
+  text "a"
+  selection 1 1
+  undo 1
+  reads.extra "a"
+  reads.last "Last: a"
+> {"at": 1.3, "kind": "mark", "text": "ni"}
+  ! change "extra" "ani"
+  text "ani"
+  selection 3 3
+  marked 1 3
+  reads.extra "ani"
+  reads.last "Last: ani"
+> {"at": 1.4, "kind": "set", "state": "shown", "to": false}
+  ! focus "extra" false
+  reads.focused "Focus:"
+  focus -
+  marked -
+  reads.extra -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 1.5, "kind": "set", "state": "shown", "to": true}
+  reads.extra "ani"
+> {"at": 1.6, "kind": "focus", "id": "extra"}
+  ! focus "extra" true
+  focus extra
+  text "ani"
+  selection 3 3
+  undo 0
+  redo false
+  reads.focused "Focus: extra"
+> {"at": 1.7, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+
+== a field in a dialog
+> {"at": 1.8, "kind": "open", "about": "a field in a dialog"}
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.9, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 2.0, "kind": "type", "text": "one"}
+  ! change "name" "o"
+  ! change "name" "on"
+  ! change "name" "one"
+  text "one"
+  selection 3 3
+  undo 1
+  reads.name "one"
+  reads.last "Last: one"
+> {"at": 2.1, "kind": "set", "state": "asks", "to": true}
+  reads.reason ""
+> {"at": 2.2, "kind": "focus", "id": "reason"}
+  ! focus "name" false
+  ! focus "reason" true
+  focus reason
+  text ""
+  selection 0 0
+  undo 0
+  reads.focused "Focus: reason"
+> {"at": 2.3, "kind": "type", "text": "two"}
+  ! change "reason" "t"
+  ! change "reason" "tw"
+  ! change "reason" "two"
+  text "two"
+  selection 3 3
+  undo 1
+  reads.last "Last: two"
+  reads.reason "two"
+> {"at": 2.4, "kind": "key", "key": "left"}
+  selection 2 2
+> {"at": 2.5, "kind": "set", "state": "asks", "to": false}
+  ! focus "reason" false
+  reads.focused "Focus:"
+  focus -
+  reads.reason -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 2.6, "kind": "type", "text": "x"}
+> {"at": 2.7, "kind": "set", "state": "asks", "to": true}
+  reads.reason "two"
+> {"at": 2.8, "kind": "focus", "id": "reason"}
+  ! focus "reason" true
+  focus reason
+  text "two"
+  selection 3 3
+  undo 0
+  redo false
+  reads.focused "Focus: reason"
+> {"at": 2.9, "kind": "type", "text": "z"}
+  ! change "reason" "twoz"
+  text "twoz"
+  selection 4 4
+  undo 1
+  reads.last "Last: twoz"
+  reads.reason "twoz"
+> {"at": 3.0, "kind": "focus"}
+  ! focus "reason" false
+  reads.focused "Focus:"
+  focus -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 3.1, "kind": "type", "text": "w"}
+
+== the focus moves between fields
+> {"at": 3.2, "kind": "open", "about": "the focus moves between fields"}
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.3, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 3.4, "kind": "type", "text": "ab"}
+  ! change "name" "a"
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.name "ab"
+  reads.last "Last: ab"
+> {"at": 3.5, "kind": "mark", "text": "ni"}
+  ! change "name" "abni"
+  text "abni"
+  selection 4 4
+  marked 2 4
+  reads.name "abni"
+  reads.last "Last: abni"
+> {"at": 3.6, "kind": "focus", "id": "message"}
+  ! focus "name" false
+  focus message
+  text ""
+  selection 0 0
+  undo 0
+  reads.focused "Focus: message"
+  marked -
+> {"at": 3.7, "kind": "type", "text": "c"}
+  ! change "message" "c"
+  text "c"
+  selection 1 1
+  undo 1
+  reads.message "c"
+  reads.last "Last: c"
+> {"at": 3.8, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "abni"
+  selection 4 4
+  undo 0
+  reads.focused "Focus: name"
+> {"at": 3.9, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+> {"at": 4.0, "kind": "type", "text": "d"}
+  ! change "name" "abnid"
+  text "abnid"
+  selection 5 5
+  undo 1
+  reads.name "abnid"
+  reads.last "Last: abnid"
+> {"at": 4.1, "kind": "key", "key": "escape"}
+  ! focus "name" false
+  reads.focused "Focus:"
+  focus -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 4.2, "kind": "type", "text": "e"}

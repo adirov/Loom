@@ -638,7 +638,7 @@ impl PageLayout {
         let glass = self
             .effects
             .get(&tabs.group)
-            .and_then(|effects| effects.glass)
+            .and_then(|effects| effects.glass())
             .filter(|glass| glass.lens);
         let frame = Frame {
             x: shown.frame.x + x,

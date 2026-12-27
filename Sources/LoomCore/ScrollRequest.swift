@@ -3,20 +3,13 @@ import LoomGeometry
 
 public struct LoomScrollRequest: Equatable, Sendable {
     public enum Target: Equatable, Sendable {
-        case anchor(String, offset: CGFloat)
-        case reveal(gap: CGFloat)
-        case offset(CGFloat)
-        case by(CGFloat)
+        case anchor(String, offset: CGFloat), reveal(gap: CGFloat), offset(CGFloat), by(CGFloat)
     }
 
-    public let id: String
-    public let target: Target
-    public let animated: Bool
+    public let id: String, target: Target, animated: Bool
 
     public init(id: String, target: Target, animated: Bool) {
-        self.id = id
-        self.target = target
-        self.animated = animated
+        (self.id, self.target, self.animated) = (id, target, animated)
     }
 
     public static let actions: [String: ([Value]) -> LoomScrollRequest?] = [
@@ -64,7 +57,7 @@ public enum LoomScrollTargeting {
     private static func code(_ anchor: String) -> UInt32 { loom_scroll_anchor(Array(anchor.utf8.prefix(9)), anchor.utf8.prefix(9).count) }
 
     public static func clampedOffset(_ offset: CGFloat, contentLength: CGFloat, viewportLength: CGFloat) -> CGFloat {
-        min(max(0, offset), max(0, contentLength - viewportLength))
+        loomRustControls ? loom_scroll_offset(offset, contentLength, viewportLength) : min(max(0, offset), max(0, contentLength - viewportLength))
     }
 
     public static func isEndAnchor(_ anchor: String) -> Bool {

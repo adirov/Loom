@@ -3,6 +3,12 @@ use crate::Trust;
 pub const PALETTE: [u32; 8] = [
     0xff3b30, 0xff9500, 0xffcc00, 0x34c759, 0x007aff, 0xaf52de, 0xff2d55, 0x5ac8fa,
 ];
+pub fn particle_random(rng: &mut u64) -> f32 {
+    *rng ^= *rng << 13;
+    *rng ^= *rng >> 7;
+    *rng ^= *rng << 17;
+    (*rng % 10000) as f32 / 10000.
+}
 pub fn particle_limit(trust: Trust, budget: Option<usize>) -> usize {
     budget.unwrap_or(usize::MAX).min(match trust {
         Trust::Untrusted => 300,

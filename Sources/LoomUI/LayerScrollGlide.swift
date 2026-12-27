@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 import LoomCore
@@ -23,22 +24,14 @@ extension LoomLayerScrollMotion {
     func blendPacedStep(_ e: Element, from before: CGFloat, by dy: CGFloat?) {
         guard let view, !view.rustDeferredLayout, let clock = view.frameClock, let layer = e.renderObject as? ScrollLayer,
               LoomScrollGlideTimingPlan.shouldBlendPacedStep(
-                glideOwned: glide.owned,
-                rateDivisor: clock.rateDivisor,
-                framePeriod: clock.framePeriod,
-                hasGlideTrack: layer.glideTrack != nil,
-                overscrollY: e.overscrollY
-              ) else { return }
+                glideOwned: glide.owned, rateDivisor: clock.rateDivisor, framePeriod: clock.framePeriod,
+                hasGlideTrack: layer.glideTrack != nil, overscrollY: e.overscrollY) else { return }
         let moved = e.scrollOffset.y - before
         guard LoomScrollGlideTimingPlan.matchesPacedDelta(moved: moved, requested: dy) else { return }
         let now = LoomHostClock.now
         let target = LoomScrollGlideTimingPlan.advancedFrameTarget(target: clock.frameTarget, now: now, period: clock.framePeriod)
         reportGlidePath(of: layer, e)
         layer.blendTracking(by: moved, from: LoomScrollGlideTimingPlan.pacedBlendStart(target: target, framePeriod: clock.framePeriod, rateDivisor: clock.rateDivisor, now: now), duration: clock.framePeriod)
-    }
-
-    func glidePlan(_ e: Element, _ layer: ScrollLayer, at t: TimeInterval, from y: CGFloat, velocity v: CGFloat) -> LoomGlidePlan {
-        track(e).glide(at: t, from: y, velocity: v, scale: layer.contentsScale, frames: glideFrames(at: t))
     }
 
     func glideFrames(at t: TimeInterval) -> LoomGlideFrames {
@@ -51,14 +44,16 @@ extension LoomLayerScrollMotion {
 
     func tickGlide() -> Bool {
         guard glide.owned else { return false }
-        guard let e = glide.element, e.rendered, let layer = e.renderObject as? ScrollLayer else {
+        let deferred = view?.rustDeferredLayout == true
+        let layer = deferred && !glide.issued ? nil : glide.element?.renderObject as? ScrollLayer
+        guard let e = glide.element, e.rendered, deferred || layer != nil else {
             LoomGlideTrace.log("stop reason=element-gone")
-            if let layer = glide.element?.renderObject as? ScrollLayer { layer.dropGlide() }
+            layer?.dropGlide()
             finishGlideStream()
             return false
         }
         let t = glideTime
-        if glide.issued, layer.glideTrack == nil {
+        if glide.issued, layer?.glideTrack == nil {
             if LoomGlideTrace.enabled, let view { LoomGlideTrace.log("stop reason=dropped-by-residual-freeze model=\(LoomGlideTrace.f(e.scrollOffset.y)) shown=\(LoomGlideTrace.f(view.glideShown(e).shown))") }
             finishGlideStream()
             return false
@@ -70,12 +65,12 @@ extension LoomLayerScrollMotion {
             stopGlide(touching: false, reason: "edge-moved-during-impact")
             return true
         }
-        if let until = glide.projectedUntil, layer.glideTrack != nil,
+        if let until = glide.projectedUntil, layer?.glideTrack != nil,
            LoomScrollGlideTimingPlan.shouldRefreshLookahead(now: t, projectionInterval: LoomLayerScrolling.projectionInterval, reachFraction: glide.reachFraction, projectedUntil: until) {
             glide.issued = false
             glide.reason = "lookahead"
         }
-        if glide.reachFraction < 1, layer.glideTrack != nil {
+        if glide.reachFraction < 1, layer?.glideTrack != nil {
             glide.reachFraction = min(1, glide.reachFraction + LoomLayerScrolling.glideRampStep)
             glide.issued = false
             glide.reason = "ramp"
@@ -85,35 +80,35 @@ extension LoomLayerScrollMotion {
             return false
         }
         lastInput = LoomHostClock.now
-        if t >= plan.finish {
+        let tick = plan.tick(at: t, current: e.scrollOffset.y, limit: maxY, prepare: !glide.based)
+        if tick?.done ?? (t >= plan.finish) {
             glide.based = false
             LoomGlideTrace.log("finish rest=\(LoomGlideTrace.f(plan.rest)) model=\(LoomGlideTrace.f(e.scrollOffset.y))")
-            layer.dropGlide()
+            layer?.dropGlide()
             glide.issued = false
-            _ = setGlideModel(e, plan.rest, maxY: maxY)
+            _ = setGlideModel(e, plan.rest, maxY: maxY, tick: tick)
             glide.lastModel = e.scrollOffset.y
             glide.plan = nil
             finishGlideStream()
             return true
         }
-        let y = plan.offset(at: t)
-        let rustDeferred = view?.rustDeferredLayout == true
-        if !rustDeferred {
+        let y = tick.map { CGFloat($0.offset) } ?? plan.offset(at: t)
+        if !deferred, let layer {
             if glide.based { layer.glideLead = y - glide.base }
             updateLookahead(layer, plan, at: t, model: y)
         }
         glide.settingModel = true
-        let inner = setGlideModel(e, y, maxY: maxY, prepare: !glide.based)
+        let inner = setGlideModel(e, y, maxY: maxY, prepare: !glide.based, tick: tick)
         glide.settingModel = false
         rebaseGlide(e, layer, by: inner)
         glide.lastModel = e.scrollOffset.y
         guard let current = glide.plan else { return true }
-        if !rustDeferred {
+        if !deferred, let layer {
             if !glide.issued || layer.glideTrack == nil { issueGlide(current, on: e, layer, at: min(t, glide.now?() ?? LoomHostClock.now)) }
             layer.holdGlidePins(model: e.scrollOffset.y)
             layer.syncIndicatorGlide()
         }
-        if LoomGlideTrace.enabled, let view {
+        if LoomGlideTrace.enabled, let view, let layer {
             let o = view.glideShown(e)
             let readAt = LoomHostClock.now
             let frameOffset = layer.glideTrack.map {
@@ -159,12 +154,8 @@ extension LoomLayerScrollMotion {
     private func lookahead(_ plan: LoomGlidePlan, at t: TimeInterval, model y: CGFloat, fraction: Double) -> CGFloat {
         let interval = LoomLayerScrolling.projectionInterval * fraction
         return LoomScrollGlideTimingPlan.lookaheadReach(
-            travel: abs(plan.offset(at: t + interval) - y),
-            speed: plan.speed(at: t),
-            interval: interval,
-            remainingDistance: abs(plan.rest - y),
-            forward: plan.rest >= y
-        )
+            travel: abs(plan.offset(at: t + interval) - y), speed: plan.speed(at: t), interval: interval,
+            remainingDistance: abs(plan.rest - y), forward: plan.rest >= y)
     }
 
     private func updateLookahead(_ layer: ScrollLayer, _ plan: LoomGlidePlan, at t: TimeInterval, model y: CGFloat) {
@@ -172,7 +163,7 @@ extension LoomLayerScrollMotion {
         layer.reachGlide(lookahead(plan, at: t, model: y, fraction: glide.reachFraction), behind: plan.offset(at: now) - y, from: y)
     }
 
-    func rebaseGlide(_ e: Element, _ layer: ScrollLayer, by delta: CGFloat? = nil) {
+    func rebaseGlide(_ e: Element, _ layer: ScrollLayer?, by delta: CGFloat? = nil) {
         guard glide.owned, glide.element === e, !glide.settingModel else { return }
         let moved = delta ?? (e.scrollOffset.y - glide.lastModel)
         let maxY = e.maxScrollOffset
@@ -184,19 +175,14 @@ extension LoomLayerScrollMotion {
         guard let plan = glide.plan else { return }
         let shifted = plan.translated(by: moved, maxY: maxY)
         glide.plan = shifted
-        if layer.glideTrack != nil {
+        if let layer, layer.glideTrack != nil {
             layer.glideTrack?.translation += moved
             layer.glideTrack?.position -= moved
             let now = glide.now?() ?? LoomHostClock.now
             switch LoomScrollGlideTimingPlan.rebaseAction(
-                oldBounceTime: plan.bounceTime,
-                newBounceTime: shifted.bounceTime,
-                oldRest: plan.rest,
-                newRest: shifted.rest,
-                moved: moved,
-                isBouncing: plan.isBouncing(at: now),
-                projectsLazyRows: glide.projectsLazyRows
-            ) {
+                oldBounceTime: plan.bounceTime, newBounceTime: shifted.bounceTime, oldRest: plan.rest,
+                newRest: shifted.rest, moved: moved, isBouncing: plan.isBouncing(at: now),
+                projectsLazyRows: glide.projectsLazyRows) {
             case .releaseAfterImpact:
                 glide.releaseAfterImpact = true
             case .reissueAtEdge:
@@ -214,11 +200,10 @@ extension LoomLayerScrollMotion {
         }
     }
 
-    private func setGlideModel(_ e: Element, _ y: CGFloat, maxY: CGFloat, prepare: Bool = false) -> CGFloat {
-        let clamped = min(max(0, y), maxY)
+    private func setGlideModel(_ e: Element, _ y: CGFloat, maxY: CGFloat, prepare: Bool = false, tick: LoomGlideTick? = nil) -> CGFloat {
         var inner: CGFloat = 0
-        if y == clamped {
-            if prepare || e.scrollOffset.y != y || e.overscrollY != 0 {
+        if !(tick?.elastic ?? (y != min(max(0, y), maxY))) {
+            if tick?.position ?? (prepare || e.scrollOffset.y != y || e.overscrollY != 0) {
                 e.scrollOffset.y = y
                 place(e, y, force: true)
                 inner = e.scrollOffset.y - y
@@ -237,16 +222,16 @@ extension LoomLayerScrollMotion {
             let o = view.glideShown(e)
             LoomGlideTrace.log("stop reason=\(reason()) touching=\(touching) at=\(LoomGlideTrace.f(glide.plan?.offset(at: glideTime) ?? e.scrollOffset.y)) model=\(LoomGlideTrace.f(o.model)) shown=\(LoomGlideTrace.f(o.shown))")
         }
-        let element = glide.element
-        let shift = (element?.scrollOffset.y ?? 0) - glide.lastModel
+        let element = glide.element, previous = glide.lastModel
+        let layer = view?.rustDeferredLayout == true && !glide.issued ? nil : element?.renderObject as? ScrollLayer
         glide.release()
-        guard let e = element, e.rendered, let layer = e.renderObject as? ScrollLayer else { return }
+        guard let e = element, e.rendered, layer != nil || view?.rustDeferredLayout == true else { return }
         let s = state(e)
         let now = sampleTime ?? glide.now?() ?? LoomHostClock.now
-        let y = layer.glideTrack.map { $0.offset(at: layer.content.convertTime(now, from: nil)) + shift } ?? e.scrollOffset.y
+        let y = layer.flatMap { layer in layer.glideTrack.map { $0.offset(at: layer.content.convertTime(now, from: nil)) + (e.scrollOffset.y - previous) } } ?? e.scrollOffset.y
         let maxY = e.maxScrollOffset
         LoomFrameCommit.frame(bracket: true) {
-            layer.dropGlide()
+            layer?.dropGlide()
             _ = setGlideModel(e, y, maxY: maxY)
         }
         latched = nil

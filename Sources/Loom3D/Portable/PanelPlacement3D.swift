@@ -4,10 +4,7 @@ import LoomCore
 
 struct PanelPlacement {
     let matrix: M4
-    let visible: Bool
-    let depth: Float
-    let behind: Bool
-    let texture: Bool
+    let visible: Bool, depth: Float, behind: Bool, texture: Bool
     var hittable: Bool { visible && !behind }
 
     static let defaultPointsPerUnit: Float = 100

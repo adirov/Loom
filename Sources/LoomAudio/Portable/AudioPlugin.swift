@@ -62,12 +62,9 @@ public final class LoomAudioPlugin {
         weak var element: Element?
         var key: String, name = ""
         var loop = false, playing = true
-        var trigger: Value = .null
-        var hasTrigger = false
+        var trigger: Value = .null, hasTrigger = false
         var volume: Float = 1, pitch: Float = 1
-        var fade: Double = 0.05
-        var looping = false
-        var seen = 0
+        var fade: Double = 0.05, looping = false, seen = 0
     }
 
     struct Loading {
@@ -83,25 +80,19 @@ public final class LoomAudioPlugin {
 
     weak var view: LoomAudioHost?
     public let session: LoomAudioSession
-    let trust: LoomTrust
-    let limits: LoomAudioTrustLimits
+    let trust: LoomTrust, limits: LoomAudioTrustLimits
     let hasSoundProps: Bool, hasAudioProps: Bool, needsSpatialElements: Bool
-    var pageListener: SIMD3<Float>?
-    var configValue: Value = .null
-    var config: LoomAudioConfiguration
+    var pageAction: ((String, [Value]) -> Bool)?
+    var pageListener: SIMD3<Float>?, page3D = false
+    var configValue: Value = .null, config: LoomAudioConfiguration
     var overrides = LoomAudioVolumes()
-    var emitters: [ObjectIdentifier: Emitter] = [:]
-    var renderPass = 0
-    var spatial: [LoomSpatialAudioSource] = []
-    var spatial3D: LoomSpatialAudioSource?
+    var emitters: [ObjectIdentifier: Emitter] = [:], renderPass = 0
+    var spatial: [LoomSpatialAudioSource] = [], spatial3D: LoomSpatialAudioSource?
     weak var listenerElement: Element?, configElement: Element?
     var stopFrames: (() -> Void)?, watchdog: (() -> Void)?
-    var missing: Set<String> = []
-    var nextEmitter = 0
-    var declaredMusic = ""
-    var heldScope: String?
-    var loading: [Int: Loading] = [:]
-    var nextLoading = 0
+    var missing: Set<String> = [], nextEmitter = 0
+    var declaredMusic = "", heldScope: String?
+    var loading: [Int: Loading] = [:], nextLoading = 0
 
     public init(view: LoomAudioHost, engine: LoomAudioEngine = .shared) {
         self.view = view
@@ -112,7 +103,7 @@ public final class LoomAudioPlugin {
         let doc = view.runtime.document
         hasSoundProps = doc.uses(.sound)
         hasAudioProps = doc.uses(.audio)
-        needsSpatialElements = hasSoundProps && doc.uses(.scene3d, .physics) || doc.functions.contains("audio.playOn") || doc.functions.contains("audio.start")
+        needsSpatialElements = hasSoundProps && doc.uses(.physics) || doc.functions.contains("audio.playOn") || doc.functions.contains("audio.start")
         var s = session.settings
         s.maxVoices = limits.voices
         s.maxVolume = limits.volume
@@ -351,7 +342,7 @@ public final class LoomAudioPlugin {
     }
 
     func updateListener() {
-        if let s3 = spatial3D {
+        if !page3D, let s3 = spatial3D {
             if var l = s3.spatialListener() {
                 if let le = listenerElement, s3.spatialContains(le), let p = s3.spatialPosition(of: le) { l.position = p }
                 session.setListener3D(l)
@@ -445,6 +436,7 @@ public final class LoomAudioPlugin {
 
     public func perform(_ name: String, _ args: [Value]) {
         guard allowed || name == "audio.pause" || name == "audio.resume" || name.hasPrefix("audio.stop") || name == "audio.volume" else { return }
+        if pageAction?(name, args) == true { return }
         let text = { (i: Int) -> String in i < args.count ? (args[i].asString ?? "") : "" }
         switch name {
         case "audio.play":
@@ -456,7 +448,7 @@ public final class LoomAudioPlugin {
             guard args.count > 1, case let .list(items) = args[1], items.count >= 2 else { return }
             let c = items.prefix(3).map { Float($0.asDouble ?? 0) }
             guard c.allSatisfy({ $0.isFinite }) else { return }
-            let is3D = c.count == 3 && spatial3D != nil
+            let is3D = c.count == 3 && (page3D || spatial3D != nil)
             let point = SIMD3(c[0], c[1], c.count == 3 ? c[2] : 0)
             let vol = args.finiteFloat(at: 2) ?? 1, pitch = args.finiteFloat(at: 3) ?? 1
             load(text(0), volume: vol, pitch: pitch) { [weak self] clip, _ in

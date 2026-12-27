@@ -243,6 +243,7 @@ pub struct ImageItem<'a> {
 pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
+    pub nearest_rows_only: bool,
     pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
     pub(super) openings: Vec<super::opening::Opening>,
@@ -299,6 +300,9 @@ pub struct PageLayout {
     pub(crate) physics_heard: crate::display::PhysicsHeard,
     pub(crate) physics_trust: crate::model::Trust,
     pub(crate) limits: MotionLimits,
+    pub(super) pointed: super::Pointed,
+    pub(super) is_pointed: bool,
+    pub(super) state_images: Map<u32, u16>,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
     pub(super) root: u32,
@@ -316,6 +320,7 @@ pub struct PageLayout {
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
     keys: Map<u32, (u64, Vec<u64>)>,
+    row_buffers: Option<RowLayoutBuffers>,
     pub(super) targets: Vec<Target>,
     pub(super) facts: Map<InstanceId, Learned>,
     inputs: Map<u32, RowInputs>,
@@ -333,12 +338,71 @@ pub struct PageLayout {
 
 static PAGES: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Default)]
+struct RowLayoutBuffers {
+    bound: Vec<Bound>,
+    paints: Vec<Paint>,
+    nodes: Vec<super::tree::Node>,
+    elements: Vec<u32>,
+    heights: Vec<f64>,
+    offsets: Vec<f64>,
+    keys: Vec<u64>,
+    facts: Vec<u64>,
+}
+
+thread_local! {
+    static ROW_LAYOUT: std::cell::Cell<Option<RowLayoutBuffers>> = const { std::cell::Cell::new(None) };
+}
+
+impl PageLayout {
+    pub(crate) fn reuse_row_buffers(&mut self) {
+        if let Ok(Some(mut buffers)) = ROW_LAYOUT.try_with(std::cell::Cell::take) {
+            self.layout.tree.nodes = std::mem::take(&mut buffers.nodes);
+            self.bound = std::mem::take(&mut buffers.bound);
+            self.paints = std::mem::take(&mut buffers.paints);
+            self.row_buffers = Some(buffers);
+        }
+    }
+
+    pub(crate) fn release_row_buffers(&mut self) {
+        let tree = &mut self.layout.tree;
+        let Some(rows) = tree.largest_rows() else { return };
+        let Some((_, keys)) = self.keys.values_mut().max_by_key(|(_, keys)| keys.capacity()) else { return };
+        fn cleared<T>(source: &mut Vec<T>) -> Vec<T> {
+            source.clear();
+            std::mem::take(source)
+        }
+        let mut buffers = RowLayoutBuffers {
+            elements: cleared(&mut rows.elements),
+            heights: cleared(&mut rows.heights),
+            offsets: cleared(&mut rows.offsets),
+            keys: cleared(keys),
+            ..Default::default()
+        };
+        if let Some(learned) = self.facts.values_mut().max_by_key(|v| v.facts.keys.capacity()) {
+            buffers.facts = cleared(&mut learned.facts.keys);
+        }
+        buffers.nodes = cleared(&mut tree.nodes);
+        buffers.paints = cleared(&mut self.paints);
+        buffers.bound = cleared(&mut self.bound);
+        let bytes = buffers.nodes.capacity() * size_of::<super::tree::Node>()
+            + buffers.bound.capacity() * size_of::<Bound>()
+            + buffers.paints.capacity() * size_of::<Paint>()
+            + buffers.elements.capacity() * size_of::<u32>()
+            + (buffers.offsets.capacity() + buffers.heights.capacity() + buffers.keys.capacity() + buffers.facts.capacity()) * 8;
+        if bytes <= 512 * 1024 {
+            let _ = ROW_LAYOUT.try_with(|slot| slot.set(Some(buffers)));
+        }
+    }
+}
+
 impl Default for PageLayout {
     fn default() -> Self {
         Self {
             layout: Layout::default(),
             row_keep: None,
             overscan: None,
+            nearest_rows_only: false,
             builds_rows_later: false,
             openings: Vec::new(),
             theme: Theme::standard(false),
@@ -391,6 +455,9 @@ impl Default for PageLayout {
             game_queries: None,
             physics_heard: Default::default(),
             physics_trust: crate::model::Trust::Untrusted,
+            pointed: Default::default(),
+            is_pointed: false,
+            state_images: Default::default(),
             limits: MotionLimits::TRUSTED,
             turn: 0,
             scene_turn: 0,
@@ -411,6 +478,7 @@ impl Default for PageLayout {
             lists: Vec::new(),
             margins: Margins::default(),
             keys: Map::default(),
+            row_buffers: None,
             targets: Vec::new(),
             facts: Map::default(),
             inputs: Map::default(),
@@ -591,7 +659,7 @@ pub(super) fn describe(
     } else {
         None
     };
-    if tilt.is_some() { effects.get_or_insert_default().tilt = tilt.map(std::sync::Arc::new); }
+    if tilt.is_some() { effects.get_or_insert_default().extra_mut().tilt = tilt.map(std::sync::Arc::new); }
     if loading_chart.is_some() {
         effects.get_or_insert_default().loading_chart = loading_chart;
     }
@@ -1267,7 +1335,12 @@ impl PageLayout {
                 None => {
                     self.versions += 1;
                     self.relearned = true;
-                    Learned { facts: session.row_facts(id)?, edit, in_place: false, revision, version: self.versions }
+                    let mut facts = RowFacts::default();
+                    if let Some(buffers) = &mut self.row_buffers {
+                        facts.keys = std::mem::take(&mut buffers.facts);
+                    }
+                    session.follow_facts(id, &mut facts, None)?;
+                    Learned { facts, edit, in_place: false, revision, version: self.versions }
                 }
             };
             if let Some(edit) = edit
@@ -1337,6 +1410,9 @@ impl PageLayout {
         if self.revision == 0 {
             self.blend_paths = Some(std::sync::Arc::clone(&facts.blend_paths));
             self.margins = Margins::read(session)?;
+            if self.nearest_rows_only {
+                self.margins.keep_nearest();
+            }
             self.layout.fractional_frames = self.margins.fractional;
             if let Some(duration) = self.margins.structural {
                 self.structural_animation = duration;
@@ -1598,7 +1674,7 @@ impl PageLayout {
         }
     }
 
-    fn refresh(&mut self, session: &Session<'_>, index: usize) -> Result<()> {
+    pub(super) fn refresh(&mut self, session: &Session<'_>, index: usize) -> Result<()> {
         let e = self.elements[index];
         let instance = &session.instances()[index];
         let props = instance
@@ -1689,9 +1765,12 @@ impl PageLayout {
         e: u32,
         kind: Kind,
         props: &[EvaluatedProperty],
-        next: super::templates::FastDescribed,
+        mut next: super::templates::FastDescribed,
         owned_style: bool,
     ) -> Result<()> {
+        if self.is_pointed {
+            self.wear_state(session, instance, e, kind, props, &mut next.paint)?;
+        }
         self.bound[e as usize].dynamic_layer = next.dynamic_layer;
         let mut side = self.bound[e as usize].side;
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
@@ -1738,8 +1817,8 @@ impl PageLayout {
             }
         }
         if kind == Kind::Text {
-            self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path.as_deref()));
-            self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll.as_deref()));
+            self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path()));
+            self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll()));
             if next.has_text_morph
                 && matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph")
             {
@@ -1944,8 +2023,14 @@ impl PageLayout {
         if fresh {
             if *laid != version { tree.forget_laid(e); }
             let rows = tree.make_lazy(e);
-            rows.elements = vec![NIL; count];
-            rows.heights = (0..count).map(hint).collect();
+            if count >= 256 && let Some(buffers) = self.row_buffers.take() {
+                rows.elements = buffers.elements;
+                rows.heights = buffers.heights;
+                rows.offsets = buffers.offsets;
+                *known = buffers.keys;
+            }
+            rows.elements.resize(count, NIL);
+            rows.heights.extend((0..count).map(hint));
             tree.mark(e, true, ParentChange::None);
         } else if changed {
             tree.forget_laid(e);

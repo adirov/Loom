@@ -13,7 +13,24 @@ pub struct Edit {
 pub struct Fix(pub Vec<Edit>);
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct TypeCompletion {
+    pub fields: Vec<(String, String)>,
+    pub is_enum: bool,
+}
+
+impl TypeCompletion {
+    pub const MARKER: &str = "@loomCompleteMember";
+
+    pub(crate) fn report(fields: Vec<(String, String)>, is_enum: bool) -> CompileError {
+        let mut error = CompileError::new("member completion", 0, 0);
+        error.completion = Some(Box::new(Self { fields, is_enum }));
+        error
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CompileError {
+    pub completion: Option<Box<TypeCompletion>>,
     pub message: String,
     pub line: u32,
     pub column: u32,
@@ -28,6 +45,7 @@ pub struct CompileError {
 impl CompileError {
     pub fn new(message: impl Into<String>, line: u32, column: u32) -> Self {
         CompileError {
+            completion: None,
             message: message.into(),
             line,
             column,
@@ -47,6 +65,9 @@ impl CompileError {
 
 impl fmt::Display for CompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(info) = &self.completion {
+            return write!(f, "TypeCompletion(fields: {:?}, isEnum: {})", info.fields, info.is_enum);
+        }
         write!(f, "{}:{}: {}", self.line, self.column, self.message)
     }
 }

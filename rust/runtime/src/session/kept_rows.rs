@@ -37,6 +37,7 @@ pub(super) struct LazyChecks {
 pub(super) struct Plans {
     pub(super) rows: RefCell<HashMap<NodeId, RowPlan>>,
     pub elements: RefCell<kept_elements::Elements>,
+    pub headers: HashMap<NodeId, std::sync::Arc<row_facts::HeaderPlan>>,
     pub slot_uses: RefCell<HashMap<(NodeId, SlotId, Option<Box<str>>), patch_rows::SlotUse>>,
     pub locals: RefCell<Vec<kept_elements::Locals>>,
     compared: RefCell<Vec<(Value, Value, bool)>>,
@@ -251,6 +252,10 @@ impl RowPlan {
     }
 }
 
+pub(super) fn is_only_local(node: &Node, scope: usize, key: u16) -> bool {
+    node.kind == 28 && node.properties.count == 1 && node.locals as usize == scope && key == 39
+}
+
 pub(super) fn is_strict(kind: u8, key: u16) -> bool {
     kind == 28 || matches!(key, 39 | 40 | 276 | 290)
 }
@@ -267,7 +272,7 @@ pub(super) struct Checked {
     source: PropertyValue,
     property: usize,
     value: Value,
-    reads: Option<Vec<SlotId>>,
+    reads: Vec<SlotId>,
 }
 
 fn span(items: &[Instance], of: fn(&Instance) -> TableRange) -> Range<usize> {
@@ -445,18 +450,15 @@ impl<'a> Turn<'a, '_> {
             if same {
                 self.state.arena.rewind(mark);
             }
-            let reads = if strict {
+            if strict {
                 self.state.dependencies.require_rebuild(&self.state.reads);
-                None
-            } else {
-                Some(self.state.reads.clone())
-            };
+            }
             checked.push(Checked {
                 instance: index,
                 source: source.value,
                 property,
                 value: if same { known } else { value },
-                reads,
+                reads: self.state.reads.clone(),
             });
         }
         Ok(Some(checked))
@@ -529,12 +531,10 @@ impl<'a> Turn<'a, '_> {
         Ok(())
     }
 
-    fn keep_checked(&mut self, next: Checked, instance_shift: i64, property_shift: i64) {
+    fn keep_checked(&mut self, mut next: Checked, instance_shift: i64, property_shift: i64) {
         let property = (next.property as i64 + property_shift) as usize;
         self.state.properties[property].value = next.value;
-        if let Some(mut reads) = next.reads {
-            let instance = (i64::from(next.instance) + instance_shift) as u32;
-            self.state.dependencies.add(instance, property, next.source, &mut reads);
-        }
+        let instance = (i64::from(next.instance) + instance_shift) as u32;
+        self.state.dependencies.add(instance, property, next.source, &mut next.reads);
     }
 }

@@ -1,9 +1,9 @@
-use super::Stage;
+use super::{Shell, Stage};
 use crate::{
     hashing::Map,
     identity::InstanceId,
     layout::{page::PageLayout, tree::{NIL, bit}},
-    model::TableRange,
+    model::{Frame, TableRange},
 };
 use loom_motion::{Curve, digit, is_format};
 use std::sync::Arc;
@@ -169,9 +169,10 @@ pub struct Swap {
     pub id: u64,
     pub turn: u32,
     pub base: [f64; 2],
+    pub shell: Shell,
     pub size: [f64; 2],
     pub motion: Option<Motion>,
-    pub snapshot: Option<(crate::model::Frame, bool)>,
+    pub snapshot: Option<(Frame, bool)>,
     pub live: bool,
 }
 
@@ -265,7 +266,7 @@ impl Swaps {
         stage: Stage,
         start: usize,
         base: [f64; 2],
-        size: [f64; 2],
+        frame: Frame,
     ) -> Option<(usize, bool)> {
         let watched = page.watched.get(&element)?;
         if self.table.len() >= LIMIT || !stage.time.is_finite() {
@@ -292,7 +293,7 @@ impl Swaps {
         });
         let height = match watched {
             Watched::Text { text, .. } if text.is_empty() => 0.,
-            _ => size[1],
+            _ => frame.height,
         };
         self.table.push(Swap {
             range: TableRange {
@@ -302,7 +303,8 @@ impl Swaps {
             id: id.0,
             turn: track.turn,
             base,
-            size: [size[0], height],
+            shell: Shell { frame, radii: [0.; 4], smooth: false },
+            size: [frame.width, height],
             motion,
             snapshot: None,
             live: false,
@@ -310,8 +312,9 @@ impl Swaps {
         Some((self.table.len() - 1, motion.is_some()))
     }
 
-    pub(super) fn close(&mut self, index: usize, end: usize, snapshot: Option<(crate::model::Frame, bool)>) {
+    pub(super) fn close(&mut self, index: usize, end: usize, shell: Shell, snapshot: Option<(Frame, bool)>) {
         if let Some(swap) = self.table.get_mut(index) {
+            swap.shell = shell;
             swap.snapshot = snapshot;
             swap.range.count = (end as u32).saturating_sub(swap.range.start);
         }
@@ -334,8 +337,12 @@ impl PageLayout {
         child.map(|child| (child, guarded))
     }
 
+    pub(super) fn swaps_children(&self, container: u32) -> bool {
+        matches!(self.watched.get(&container), Some(Watched::Children { .. }))
+    }
+
     pub(super) fn part_swap(&self, container: u32, swap: usize, first: usize, commands: &[super::Command], into: &mut Swaps) {
-        if !matches!(self.watched.get(&container), Some(Watched::Children { .. })) {
+        if !self.swaps_children(container) {
             return;
         }
         let mut last = [None::<(usize, u32)>; 2];

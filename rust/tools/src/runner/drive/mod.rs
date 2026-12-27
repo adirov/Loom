@@ -1,6 +1,6 @@
 mod command;
 mod report;
-mod validation;
+pub(super) mod validation;
 use super::{Environment, Screen, document, prepare, values::export};
 use crate::{
     Record, Value, files, json,

@@ -1,11 +1,9 @@
+import CLoomBridge
+import LoomCore
 import Foundation
 
 public enum LoomContextMenuKeyEquivalent: String {
-    case none = ""
-    case cmds = "⌘S"
-    case cmdc = "⌘C"
-    case cmde = "⌘E"
-    case cmdr = "⌘R"
+    case none = "", cmds = "⌘S", cmdc = "⌘C", cmde = "⌘E", cmdr = "⌘R"
 }
 
 enum LoomMenuVisibilityPolicy {
@@ -19,7 +17,7 @@ enum LoomMenuVisibilityPolicy {
 
     static func visibleBounds(betterInside: Bool, isFullScreen: Bool, ownerFrame: @autoclosure () -> CGRect,
                               screenVisibleFrame: @autoclosure () -> CGRect) -> CGRect {
-        betterInside || isFullScreen ? ownerFrame() : screenVisibleFrame()
+        (loomRustControls ? loom_menu_owner(betterInside, isFullScreen) : betterInside || isFullScreen) ? ownerFrame() : screenVisibleFrame()
     }
 
     static func title(_ title: String, removeTail: Bool) -> String {

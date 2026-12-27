@@ -1,0 +1,18 @@
+state moved = false
+state shown = true
+state shift = 0
+state alone = false
+ZStack(alignment: .topLeading) {
+    Rect().fill("#ffffff").frame(width: 100, height: 60)
+    if shown && !alone {
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#0000ff").frame(width: 10, height: 10)
+            }.frame(width: 20, height: 20).margin(leading: moved ? 60 : 20).animation(duration: 1, curve: "linear")
+            Rect().fill("#ff0000").frame(width: moved ? 80 : 40, height: 20).margin(top: 30).animation(duration: 1, curve: "linear")
+        }.frame(width: 100, height: 60).margin(leading: moved ? shift : 0).animation(duration: 1, curve: "linear").transition("|fade/1/linear")
+    }
+    if shown && alone {
+        Rect().fill("#ff0000").frame(width: moved ? 60 : 20, height: 20).margin(leading: moved ? shift : 0).animation(duration: 1, curve: "linear").transition("|fade/1/linear")
+    }
+}.frame(width: 100, height: 60)

@@ -57,11 +57,6 @@ class DocumentMenuCase: DocumentsCase {
     ["Reply", ["separator": true], ["title": "Info", "header": true], ["title": "Pin", "id": "pin", "enabled": false], ["title": "Mute", "id": "mute", "items": [["title": "Hour", "id": 60], ["title": "Day", "id": 1440]]], ["title": "Delete", "id": "delete", "destructive": true]]
     """
 
-    func click(_ p: CGPoint, button: UInt32) {
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), button, 1, 0) }
-        draw()
-    }
-
     func openMenu() {
         click(spot, button: 1)
         draw(after: 1)
@@ -88,10 +83,7 @@ class DocumentMenuCase: DocumentsCase {
     }
 
     func keys(_ names: String..., modifiers: UInt32 = 0) throws {
-        for name in names {
-            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers)
-            draw()
-        }
+        for name in names { try press(name, modifiers) }
     }
 
     func type(_ text: String) {
@@ -137,6 +129,23 @@ final class DocumentMenuTests: DocumentMenuCase {
         XCTAssertEqual(delivered(), ["opened", "closed"])
         click(CGPoint(x: 440, y: 380))
         XCTAssertEqual(delivered().last, "tap")
+    }
+
+    func testTheHoverIsUnderThePointerAfterTheMenuCloses() throws {
+        let row = "Rect().fillWidth().frame(height: 50).hoverColor(\"text@0.1\").onMenu { ui.menu(\"picked\", [[\"title\": \"A\", \"items\": [\"B\"]]]) }.id(\"row.\\(i)\")"
+        try open("on picked(id) { }\nVStack(spacing: 0) { for i in range(0, 7) key i { \(row) } }.fillHeight(alignment: .top)")
+        try XCTUnwrap(Desktop.documents).window.root.addSubview(TestSheet(frame: CGRect(x: 400, y: 0, width: 80, height: 50)))
+        draw()
+        for (path, id, opensSubmenu, clicks) in [([325], "row.6", false, false), ([325], "row.6", true, true), ([375], nil, true, false), ([375], nil, false, true), ([325, 25], nil, false, false), ([325, 25], nil, false, true), ([], nil, false, false)] as [([CGFloat], String?, Bool, Bool)] {
+            openMenu()
+            if opensSubmenu { try keys("down", "right") }
+            for y in path { move(to: CGPoint(x: 440, y: y)) }
+            if path.isEmpty { mouse(3, 0, 0, 0, 1, 0) }
+            if clicks, let y = path.last { click(CGPoint(x: 440, y: y)) } else { for _ in levels { try keys("escape") } }
+            rest(0.1)
+            XCTAssertNil(menu)
+            XCTAssertEqual(top?.painter.hoverColored?.style.id, id, "\(path) \(opensSubmenu) \(clicks)")
+        }
     }
 
     func testAnAwaitedMenuReturnsThePickOrNil() throws {

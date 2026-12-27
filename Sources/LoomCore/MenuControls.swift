@@ -1,13 +1,8 @@
 import Foundation
 
 public struct LoomMenuSlider: Equatable {
-    public let min: Double
-    public let max: Double
-    public let value: Double
-    public let mid: Double?
-    public let icon: String
-    public let iconOff: String
-    public let onChange: String?
+    public let min: Double, max: Double, value: Double, mid: Double?
+    public let icon: String, iconOff: String, onChange: String?
 
     public init(min: Double, max: Double, value: Double, mid: Double? = nil, icon: String = "", iconOff: String = "", onChange: String? = nil) {
         (self.min, self.max, self.value, self.mid, self.icon, self.iconOff, self.onChange) = (min, max, value, mid, icon, iconOff, onChange)
@@ -32,10 +27,7 @@ public struct LoomMenuSlider: Equatable {
 public struct LoomMenuTile: Equatable {
     public enum Kind: Equatable { case media, image, icon }
 
-    public let id: Value
-    public let label: String
-    public let source: String
-    public let kind: Kind
+    public let id: Value, label: String, source: String, kind: Kind
     public let size: Double
 
     public init(id: Value, label: String, source: String, kind: Kind, size: Double) {
@@ -60,9 +52,7 @@ public struct LoomMenuTile: Equatable {
 }
 
 public struct LoomMenuAnchorPlacement: Equatable {
-    public let trailingAnchor: String
-    public let anchorX: Double
-    public let anchorY: Double
+    public let trailingAnchor: String, anchorX: Double, anchorY: Double
 
     public init(trailingAnchor: String, anchorX: Double, anchorY: Double) {
         (self.trailingAnchor, self.anchorX, self.anchorY) = (trailingAnchor, anchorX, anchorY)

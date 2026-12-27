@@ -1,0 +1,35 @@
+{
+  "about": "A paste into a field with one line and into one with several",
+  "page": {
+    "loom": [
+      "state name = \"\"",
+      "state message = \"\"",
+      "state last = \"\"",
+      "ZStack {",
+      "    VStack(spacing: 4) {",
+      "        TextField(\"Name\", text: $name).id(\"name\").frame(width: 280).onChange { last = newValue; emit(\"change\", \"name\", newValue) }.onFocus { emit(\"focus\", \"name\", focused) }",
+      "        TextField(\"Message\", text: $message).id(\"message\").lineLimit(4).frame(width: 280).onChange { last = newValue; emit(\"change\", \"message\", newValue) }.onTap { emit(\"send\", message); message = \"\" }",
+      "        Text(\"Last: \" + last).id(\"last\")",
+      "        Text(\"Focus: \" + focusedField).id(\"focused\")",
+      "    }",
+      "}"
+    ],
+    "width": 300, "height": 480
+  },
+  "frames": 78,
+  "events": [
+    {"at": 0.0, "kind": "open", "about": "a paste into one line"},
+    {"at": 0.1, "kind": "focus", "id": "name"},
+    {"at": 0.2, "kind": "paste", "text": "one\r\ntwo\n\nthree\n"},
+    {"at": 0.3, "kind": "paste", "text": "\n"},
+    {"at": 0.4, "kind": "paste", "text": "\tfour\u2028five"},
+    {"at": 0.5, "kind": "open", "about": "a paste into several lines"},
+    {"at": 0.6, "kind": "focus", "id": "message"},
+    {"at": 0.7, "kind": "paste", "text": "one\r\ntwo\n\nthree\n"},
+    {"at": 0.8, "kind": "key", "key": "up"},
+    {"at": 0.9, "kind": "key", "key": "home"},
+    {"at": 1.0, "kind": "type", "text": "x"},
+    {"at": 1.1, "kind": "key", "key": "z", "modifiers": ["ctrl"]},
+    {"at": 1.2, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ]
+}

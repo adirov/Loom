@@ -261,18 +261,18 @@ fn delayed_path_replicas_match_slow_path_and_share_path_entry() {
         let child = *elements.iter().find(|&&e| page.layout.n(e).kind == Kind::Circle).unwrap();
         let root = page.root();
         let mut parent_fx = Effects::default();
-        parent_fx.replicas = Some(Replicas {
+        parent_fx.extra_mut().replicas = Some(Box::new(Replicas {
             count: 30,
             offset: [0.0, 0.0],
             rotation: 12.0,
             scale: 1.0,
             opacity_step: 0.0,
             delay: 0.025,
-        });
+        }));
         let mut child_fx = Effects::default();
-        child_fx.path = Some(Arc::from("M30 1A29 29 0 1 1 30 59A29 29 0 1 1 30 1"));
+        child_fx.extra_mut().path = Some(Arc::from("M30 1A29 29 0 1 1 30 59A29 29 0 1 1 30 1"));
         child_fx.original_size = true;
-        child_fx.line.trim = Some([0.0, 0.0333]);
+        child_fx.extra_mut().line.get_or_insert_default().trim = Some([0.0, 0.0333]);
         child_fx.motions = Some(crate::display::motion::Motions {
             keyframes: Some(keys),
             ..Default::default()

@@ -1537,6 +1537,9 @@ impl Session<'_> {
                                 let c = turn.state.dependencies.consumer(id);
                                 (c.instance, c.property, c.source)
                             };
+                            if inst_idx == list_instance {
+                                continue;
+                            }
                             let mut row_at = inst_idx;
                             let mut found_row_start = None;
                             while let Some(parent) = turn.state.instances[row_at as usize].parent {

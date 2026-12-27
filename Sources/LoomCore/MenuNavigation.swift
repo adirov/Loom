@@ -22,12 +22,12 @@ public struct LoomMenuEntry {
         return bits
     }
 
-    public var selectable: Bool { !separator && !inert }
+    public var selectable: Bool { loomRustControls ? loom_menu_selectable(separator, inert) : !separator && !inert }
 
-    public var hasSubmenu: Bool { !submenu.isEmpty || loadSubmenu != nil }
+    public var hasSubmenu: Bool { loomRustControls ? loom_menu_has_submenu(submenu.isEmpty, loadSubmenu != nil) : !submenu.isEmpty || loadSubmenu != nil }
 
     package func opensSubmenu(titled title: String, from source: AnyObject?) -> Bool {
-        hasSubmenu && self.source === source && (source != nil || self.title == title)
+        loomRustControls ? loom_menu_opens(hasSubmenu, self.source === source, source != nil, self.title == title) : hasSubmenu && self.source === source && (source != nil || self.title == title)
     }
 
     var titleWithoutEmoji: String { title.filter { $0.isASCII || !$0.unicodeScalars.contains(where: \.properties.isEmoji) } }
@@ -47,13 +47,9 @@ public struct LoomMenuEntry {
 }
 
 public enum LoomMenuNavigation {
-    public static func next(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
-        step(entries, from: selected, forward: true, wrap: false)
-    }
+    public static func next(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? { step(entries, from: selected, forward: true, wrap: false) }
 
-    public static func previous(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
-        step(entries, from: selected, forward: false, wrap: false)
-    }
+    public static func previous(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? { step(entries, from: selected, forward: false, wrap: false) }
 
     public static func step(_ entries: [LoomMenuEntry], from selected: Int?, forward: Bool, wrap: Bool) -> Int? {
         if loomRustControls {
@@ -72,13 +68,21 @@ public enum LoomMenuNavigation {
         return nil
     }
 
+    private static func matching(_ entries: [LoomMenuEntry], kind: UInt8, selected: Int? = nil, repeated: Bool = false, plain: Bool = true, test: (LoomMenuEntry) -> Bool) -> Int? {
+        let rows = entries.map { $0.menuFlags | (test($0) ? 64 : 0) }
+        let row = loom_menu_match(rows, rows.count, kind, selected ?? -1, repeated, plain)
+        return row < 0 ? nil : row
+    }
+
     public static func search(_ entries: [LoomMenuEntry], query: String, enabledOnly: Bool = false) -> Int? {
         let query = query.lowercased()
+        if loomRustControls { return matching(entries, kind: enabledOnly ? 1 : 0) { $0.searchable.hasPrefix(query) } }
         return entries.firstIndex(where: { $0.selectable && (!enabledOnly || $0.enabled) && $0.searchable.hasPrefix(query) })
     }
 
     public static func keyEquivalent(_ entries: [LoomMenuEntry], key: String) -> Int? {
-        entries.lastIndex(where: { $0.selectable && $0.enabled && $0.key == key })
+        if loomRustControls { return matching(entries, kind: 2) { $0.key == key } }
+        return entries.lastIndex(where: { $0.selectable && $0.enabled && $0.key == key })
     }
 
     package struct ReturnKey {
@@ -108,12 +112,16 @@ public enum LoomMenuNavigation {
         package func match(in entries: [LoomMenuEntry]) -> Int? {
             let enter = prefix + "⌤"
             let returnKey = prefix + "↩"
+            if loomRustControls { return matching(entries, kind: 3) { $0.key == returnKey || $0.key == enter } }
             return entries.firstIndex { entry in
                 entry.selectable && entry.enabled && !entry.hasSubmenu && (entry.key == returnKey || entry.key == enter)
             }
         }
 
         package func selection(in entries: [LoomMenuEntry], selected: Int?, isRepeat: Bool) -> Int? {
+            if loomRustControls {
+                return matching(entries, kind: 4, selected: selected, repeated: isRepeat, plain: prefix.isEmpty) { $0.key == prefix + "↩" || $0.key == prefix + "⌤" }
+            }
             if let row = match(in: entries) { return isRepeat ? nil : row }
             guard prefix.isEmpty, let selected, entries.indices.contains(selected),
                   entries[selected].selectable, entries[selected].enabled else { return nil }

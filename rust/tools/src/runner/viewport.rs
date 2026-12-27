@@ -12,23 +12,28 @@ use loom_runtime::{
     session::Session,
 };
 
+pub(super) fn measure(text: &str, max_width: f64) -> (f64, usize) {
+    let columns = (max_width / 7.).floor().max(1.) as usize;
+    let mut width = 0;
+    let mut lines = 0;
+    for line in text.split('\n') {
+        let count = line.chars().count();
+        width = width.max(count.min(columns));
+        lines += count.div_ceil(columns).max(1);
+    }
+    (width as f64 * 7., lines)
+}
+
 struct Fallback;
 impl TextHost for Fallback {
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
-        let columns = (max_width / 7.).floor().max(1.) as usize;
-        let mut width = 0;
-        let mut lines = 0;
-        for line in item.text.split('\n') {
-            let count = line.chars().count();
-            width = width.max(count.min(columns));
-            lines += count.div_ceil(columns).max(1);
-        }
+        let (width, mut lines) = measure(item.text, max_width);
         if item.line_limit > 0 {
             lines = lines.min(item.line_limit as usize)
         }
         TextAnswer {
             size: Size {
-                width: (width as f64 * 7.).min(max_width.max(0.)),
+                width: width.min(max_width.max(0.)),
                 height: lines as f64 * 16.,
             },
             reusable: true,

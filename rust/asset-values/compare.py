@@ -62,14 +62,21 @@ def run(program, cases):
 
 def replies(output, has_flag):
     place, result = 0, []
+    driver = "Swift" if has_flag else "Rust"
     while place < len(output):
+        if len(output) - place < 4:
+            raise SystemExit(f"{driver}: incomplete reply length at byte {place}")
         size, = struct.unpack_from("<I", output, place)
         place += 4
         if size == REFUSED:
             result.append((None, True))
             continue
+        if has_flag and (place == len(output) or output[place] not in (0, 1)):
+            raise SystemExit(f"{driver}: missing or invalid order flag at byte {place}")
         flag = output[place] == 1 if has_flag else True
         place += has_flag
+        if size > len(output) - place:
+            raise SystemExit(f"{driver}: expected {size} reply bytes at byte {place}, got {len(output) - place}")
         result.append((output[place:place + size], flag))
         place += size
     return result

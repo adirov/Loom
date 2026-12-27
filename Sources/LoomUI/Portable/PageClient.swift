@@ -48,7 +48,7 @@ public extension LoomView {
         if rustPage?.isLive == true, let source = attachmentLayer(for: element), let layer, source.isDescendant(of: layer) {
             return layer.convert(source.bounds, from: source)
         }
-        if rustPage?.isLive == true { wakeSwiftLayout(); return self.element(id: id).map(rect(of:)) }
+        if rustPage?.isLive == true { return self.element(id: id).map(rect(of:)) }
         #endif
         return rect(of: element)
     }

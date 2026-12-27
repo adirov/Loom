@@ -5,8 +5,7 @@ public final class PanelPicture3D {
     let rasterAsset = RasterAsset3D()
     private static let maxSide = 1 << 22
 
-    public let width: Int
-    public let height: Int
+    public let width: Int, height: Int
     let texels: [SIMD4<UInt8>]
     let extent: SIMD2<Float>
 
@@ -18,10 +17,8 @@ public final class PanelPicture3D {
 }
 
 struct PanelQuad3D {
-    let node: Node3D
-    let world: M4
-    let bevel: Float
-    let picture: PanelPicture3D
+    let node: Node3D, world: M4
+    let bevel: Float, picture: PanelPicture3D
 
     var isLit: Bool { node.material != RasterSurface3D.unlit }
 }

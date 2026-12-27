@@ -13,11 +13,9 @@ final class LoomAudioVoice {
     let player: LoomAudioPlayer
     let spatial: Bool
     var is3D = false, active = false, loop = false
-    var clip: LoomAudioClip?
-    var key = ""
+    var clip: LoomAudioClip?, key = ""
     weak var element: AnyObject?
-    var position: SIMD3<Float>?
-    var positional = false
+    var position: SIMD3<Float>?, positional = false
     var volume: Float = 1, pan: Float = 0, pitch: Float = 1, gain: Float = 1
     var clipEnds = 0.0, began = 0.0, remaining = 0.0
     var serial = 0
@@ -55,14 +53,10 @@ public final class LoomAudioSession {
     private(set) var userPaused = false, gamePaused = false, hidden = false
     let graph: LoomAudioGraph
     var voices: [LoomAudioVoice] = [], decks: [LoomAudioVoice] = []
-    var deck = 0
-    var musicName = ""
-    var musicTarget: Float = 1, musicLoop = true
+    var deck = 0, musicName = "", musicTarget: Float = 1, musicLoop = true
     var musicFade: (start: Double, length: Double, from: [Float], to: [Float])?
-    var listener2D = SIMD3<Float>(0, 0, 0)
-    var listener3D = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
-    var serial = 0
-    var attached = false, closed = false
+    var listener2D = SIMD3<Float>(0, 0, 0), listener3D = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
+    var serial = 0, attached = false, closed = false
     static let voiceLimit = 32
     static let deckCount = 2
     var pausedAt = 0.0
@@ -70,8 +64,7 @@ public final class LoomAudioSession {
         engine.refreshPendingStarts()
         return paused ? pausedAt : engine.now
     }
-    public var position: ((AnyObject) -> SIMD3<Float>?)?
-    public var is3D: ((AnyObject) -> Bool)?
+    public var position: ((AnyObject) -> SIMD3<Float>?)?, is3D: ((AnyObject) -> Bool)?
 
     public init(engine: LoomAudioEngine = .shared) {
         self.engine = engine

@@ -425,7 +425,7 @@ impl FrameState {
     }
 
     pub(super) fn return_to(&mut self, marks: Marks) {
-        self.arena.rewind(marks.arena);
+        self.arena.rewind_to(marks.arena);
         self.instances.truncate(marks.instances);
         self.properties.truncate(marks.properties);
         self.locals.truncate(marks.locals);

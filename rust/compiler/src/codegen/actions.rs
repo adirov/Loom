@@ -35,6 +35,13 @@ impl Codegen<'_> {
         index
     }
 
+    pub(super) fn changed_slot(&self, name: &str, loc: Location, scope: &Scope) -> Result<i32> {
+        if scope.lookup_mutable(name).is_some() {
+            return Err(error(format!("{name} is a local var here; assign it a new value with ="), Some(loc)));
+        }
+        self.slot(name, loc, scope)
+    }
+
     pub(super) fn slot(&self, name: &str, l: Location, scope: &Scope) -> Result<i32> {
         if scope.declares_let(name) { return Err(error(format!("{name} is a let; declare it with var to change it"), Some(l))); }
         if let Some(bound) = bound_state(name, scope) {
@@ -75,7 +82,7 @@ impl Codegen<'_> {
         })
     }
 
-    fn target_type(&self, name: &str, scope: &Scope) -> Option<&LoomType> {
+    pub(super) fn target_type(&self, name: &str, scope: &Scope) -> Option<&LoomType> {
         self.state_type(bound_state(name, scope).as_deref().unwrap_or(name))
     }
 
@@ -182,18 +189,18 @@ impl Codegen<'_> {
                     if let Some(ty) = self.target_type(name, &scope) {
                         self.require_type(&Ast::Literal(Value::Bool(false)), ty, &scope, Some(*l), 0)?;
                     }
-                    ops.push(ActionOp::Toggle { slot: self.slot(name, *l, &scope)? });
+                    ops.push(ActionOp::Toggle { slot: self.changed_slot(name, *l, &scope)? });
                 }
                 Stmt::Append(name, e, l) => {
                     self.note_parameter(e, name, true, &scope);
                     if let Some(element) = self.target_type(name, &scope).and_then(|t| t.element()) {
                         self.require_type(e, element, &scope, Some(*l), 0)?;
                     }
-                    let slot = self.slot(name, *l, &scope)?;
+                    let slot = self.changed_slot(name, *l, &scope)?;
                     ops.push(ActionOp::Append { slot, expr: self.expr_ref(e, &scope)? });
                 }
                 Stmt::Remove(name, e, l) => {
-                    let slot = self.slot(name, *l, &scope)?;
+                    let slot = self.changed_slot(name, *l, &scope)?;
                     ops.push(ActionOp::Remove { slot, index: self.expr_ref(e, &scope)? });
                 }
                 Stmt::SetIndex(name, i, e, l) => {
@@ -211,7 +218,7 @@ impl Codegen<'_> {
                             self.require_type(e, expected, &scope, Some(*l), 0)?;
                         }
                     }
-                    let slot = self.slot(name, *l, &scope)?;
+                    let slot = self.changed_slot(name, *l, &scope)?;
                     let index = self.expr_ref(i, &scope)?;
                     ops.push(ActionOp::SetIndex { slot, index, expr: self.expr_ref(e, &scope)? });
                 }
@@ -239,7 +246,7 @@ impl Codegen<'_> {
                             }
                         }
                     }
-                    let slot = self.slot(name, *l, &scope)?;
+                    let slot = self.changed_slot(name, *l, &scope)?;
                     let index = self.field_index_ref(i.as_ref(), &scope)?;
                     ops.push(ActionOp::SetField {
                         slot,

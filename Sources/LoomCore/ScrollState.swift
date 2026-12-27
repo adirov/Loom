@@ -1,48 +1,26 @@
 import Foundation
 
-public enum ScrollDirection {
-    case top
-    case bottom
-    case none
-}
+public enum ScrollDirection { case top, bottom, none }
 
 public struct ScrollPosition: Equatable {
-    public let rect: CGRect
-    public let visibleRows: NSRange
-    public let direction: ScrollDirection
+    public let rect: CGRect, visibleRows: NSRange, direction: ScrollDirection
 
     public init(_ rect: CGRect = .zero, _ direction: ScrollDirection = .none, _ visibleRows: NSRange = NSRange(location: NSNotFound, length: 0)) {
-        self.rect = rect
-        self.visibleRows = visibleRows
-        self.direction = direction
+        (self.rect, self.visibleRows, self.direction) = (rect, visibleRows, direction)
     }
 }
 
-public enum TableSavingSide: Equatable {
-    case lower
-    case upper
-    case aroundIndex(AnyHashable)
-}
+public enum TableSavingSide: Equatable { case lower, upper, aroundIndex(AnyHashable) }
 
 public struct TableScrollFocus: Equatable {
-    public static func == (lhs: TableScrollFocus, rhs: TableScrollFocus) -> Bool {
-        lhs.focus == rhs.focus
-    }
+    public static func == (lhs: TableScrollFocus, rhs: TableScrollFocus) -> Bool { lhs.focus == rhs.focus }
 
-    public let focus: Bool
-    public let string: String?
-    public let range: NSRange?
-    public let innerId: AnyHashable?
-    public let action: (() -> Void)?
+    public let focus: Bool, string: String?, range: NSRange?, innerId: AnyHashable?, action: (() -> Void)?
 
     public var isWholeRow: Bool { innerId == nil && string == nil }
 
     public init(focus: Bool, string: String? = nil, range: NSRange? = nil, innerId: AnyHashable? = nil, action: (() -> Void)? = nil) {
-        self.focus = focus
-        self.action = action
-        self.string = string
-        self.range = range
-        self.innerId = innerId
+        (self.focus, self.action, self.string, self.range, self.innerId) = (focus, action, string, range, innerId)
     }
 }
 

@@ -6,6 +6,7 @@ pub mod drive;
 pub mod expression;
 mod lookup;
 mod mocks;
+pub mod preview;
 mod screen;
 pub mod strings;
 mod values;

@@ -225,7 +225,7 @@ fn header(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
-fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
+pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
     let values = session.values();
     let name = |id: u32| {
         session

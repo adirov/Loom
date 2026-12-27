@@ -243,3 +243,20 @@ impl DragInput {
             .map_or(0., |drag| drag.autoscroll(Point { x, y }, frame.into()))
     }
 }
+
+impl DragInput {
+    pub fn springs(self, followed: bool) -> bool {
+        !followed && self.drag().is_some_and(|mut d| d.springs())
+    }
+}
+
+pub fn reorder_offset(index: isize, delta: isize, low: isize, high: isize) -> isize {
+    let (Ok(i), Ok(lo), Ok(hi)) = (
+        usize::try_from(index),
+        usize::try_from(low),
+        usize::try_from(high),
+    ) else {
+        return -1;
+    };
+    loom_runtime::controls::reorder::offset(i, delta, &(lo..=hi)).map_or(-1, |i| i as isize)
+}

@@ -44,9 +44,7 @@ public struct LoomSpokenContent {
         }
     }
 
-    public func named(_ label: String) -> (label: String, details: [String]) {
-        label.isEmpty ? (parts.first ?? "", Array(parts.dropFirst())) : (label, [])
-    }
+    public func named(_ label: String) -> (label: String, details: [String]) { label.isEmpty ? (parts.first ?? "", Array(parts.dropFirst())) : (label, []) }
 
     public static func isChevron(_ character: Character) -> Bool {
         if loomRustControls { return character.unicodeScalars.count == 1 && loom_access_chevron(character.unicodeScalars.first?.value ?? 0) }

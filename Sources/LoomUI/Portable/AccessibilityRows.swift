@@ -12,13 +12,9 @@ public struct LoomHostedAccessibilityList {
 }
 
 extension LoomView {
-    private var eligibleHostedAccessibilityList: LoomHostedAccessibilityList? {
-        !usesAppKitAccessibility && trust == .app ? hostedAccessibilityList : nil
-    }
+    private var eligibleHostedAccessibilityList: LoomHostedAccessibilityList? { !usesAppKitAccessibility && trust == .app ? hostedAccessibilityList : nil }
 
-    var hostedListHidesAccessibilityParent: Bool {
-        eligibleHostedAccessibilityList?.isEnabled() == false
-    }
+    var hostedListHidesAccessibilityParent: Bool { eligibleHostedAccessibilityList?.isEnabled() == false }
 
     var activeHostedAccessibilityList: LoomHostedAccessibilityList? {
         guard let list = eligibleHostedAccessibilityList, list.isEnabled() else { return nil }

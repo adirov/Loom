@@ -1,7 +1,9 @@
+import CLoomBridge
 import LoomGeometry
 
 extension Element {
     public func leadingScrollOffset(_ x: CGFloat) -> CGFloat {
+        if loomRustControls { return loom_scroll_leading(x, furthestScrollOffset, kind == .hscroll, rightToLeft, isPager) }
         guard kind == .hscroll, rightToLeft, !isPager else { return x }
         return furthestScrollOffset - x
     }
@@ -137,7 +139,7 @@ public final class LoomLoadMoreTracker {
     public init() {}
 
     public func check(_ runtime: LoomRuntime, scrolled: Element? = nil, request: (String) -> Void) {
-        guard runtime.hasLoadMore else { return }
+        guard runtime.pageSession == nil, runtime.hasLoadMore else { return }
         if generation != runtime.scrollTargetGeneration {
             find(below: runtime.root)
             generation = runtime.scrollTargetGeneration

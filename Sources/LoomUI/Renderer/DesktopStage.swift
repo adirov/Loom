@@ -1104,6 +1104,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
     private var menuPresses: Set<UInt32> = []
     private var untouchedSelection: String?
+    private var pointerBesideMenu: CGPoint?
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
@@ -1341,6 +1342,10 @@ public final class DesktopStage: LoomWindowSystem {
         followText()
         LoomView.updateWaiting()
         follow(active: Screen.isWindowActive())
+        if let p = pointerBesideMenu, !LoomMenuPresenter.isShown {
+            pointerBesideMenu = nil
+            screen.hoverAfterScroll(p)
+        }
         var placed: [Placed] = []
         screen.isShielded = isExcluded
         inPlace = [:]
@@ -2021,6 +2026,7 @@ public final class DesktopStage: LoomWindowSystem {
             hoveredPane = nil
             return false
         }
+        pointerBesideMenu = nil
         if kind == 1, Self.announcePress(button, at: p, in: window) { return true }
         if hoveredPane !== hit { screen.exit() }
         hoveredPane = hit
@@ -2177,7 +2183,9 @@ public final class DesktopStage: LoomWindowSystem {
             if kind == 1, selectedText() != untouchedSelection { untouchedSelection = nil }
             if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
         }
-        return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
+        let isBesideMenu = LoomMenuPresenter.isShown, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
+        if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && kind < 3 ? p : nil }
+        return isTaken && kind < 3 && !showsMenu
     }
 
     private func selectedText(in editor: Editor? = nil) -> String? {

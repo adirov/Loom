@@ -197,3 +197,20 @@ fn list_without_a_vertical_scroll_warns_only_for_external_pages() {
         }
     }
 }
+
+#[test]
+fn repeated_generic_bindings_count_towards_the_work_limit() {
+    let source = |n| format!(
+        "func wide<T>(x: T) -> [T: T]? = null\ncomponent C(a: number?) {{ Text(\"a\") }}\nC(a: {}1{})",
+        "wide(".repeat(n), ")".repeat(n)
+    );
+    assert_eq!(check(&source(26), Trust::App).unwrap_err(), "3:1: the document takes more than 10000000 steps to compile");
+    assert!(check(&source(4), Trust::App).unwrap_err().contains("expected"));
+}
+
+#[test]
+fn conditional_chains_have_a_separate_limit() {
+    let chain = |n| format!("state x = 1\nText(str({}0))", "x == 0 ? 0 : ".repeat(n));
+    check(&chain(200), Trust::App).unwrap();
+    assert!(check(&chain(1025), Trust::App).unwrap_err().ends_with("more than 1024 chained conditionals in one expression"));
+}

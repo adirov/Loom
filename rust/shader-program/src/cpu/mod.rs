@@ -132,6 +132,11 @@ impl<const N: usize> Machine<N> {
         program.validate()?;
         build::compile(program)
     }
+    pub fn without_steps(program: &Program) -> Result<Self> {
+        let mut machine = Self::new(program)?;
+        machine.settled = settled::is_settled(program);
+        Ok(machine)
+    }
     pub fn with_slopes(program: &Program) -> Result<Self> {
         if N % 4 != 0 {
             return Err("expected two rows of an even number of shader lanes".into());
@@ -184,6 +189,16 @@ impl<const N: usize> Machine<N> {
                 self.registers[at + n..at + count].fill([0.; N]);
             }
             self.dirty |= !varying(i);
+        }
+    }
+    pub fn set_fours(&mut self, i: Input, values: &[[f32; 4]]) {
+        if let Some(at) = self.inputs[i as usize] {
+            for (lanes, v) in self.registers[at..at + i.ty().components()].iter_mut().zip(values) {
+                for four in lanes.as_chunks_mut().0 {
+                    *four = *v
+                }
+            }
+            self.dirty |= !varying(i)
         }
     }
     pub fn set_argument(&mut self, i: usize, value: [f32; 4]) {
@@ -294,6 +309,24 @@ fn store<const N: usize>(r: &mut [Lanes<N>], dst: usize, src: usize, n: usize, m
     }
 }
 
+fn read_texture<const N: usize>(
+    r: &mut [Lanes<N>],
+    (tex, dst, uv, lod): (Image, usize, usize, Option<usize>),
+    mut mask: u32,
+    sample: &mut Sampler<'_>,
+) {
+    let (x, y, level) = (r[uv], r[uv + 1], lod.map(|at| r[at]));
+    while mask != 0 {
+        let i = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        let detail = level.map_or_else(|| Detail::between([&x, &y], i), |level| Detail::Level(level[i]));
+        let v = sample(tex, [x[i], y[i]], detail);
+        for (j, x) in v.into_iter().enumerate() {
+            r[dst + j][i] = x
+        }
+    }
+}
+
 fn run<const N: usize>(
     code: &[Op],
     functions: &[Op],
@@ -328,19 +361,7 @@ fn run<const N: usize>(
                     r[dst + k] = std::array::from_fn(|i| r[offsets[i] + k][i])
                 }
             }
-            Op::Sample(tex, dst, uv, lod) => {
-                let (x, y, level) = (r[uv], r[uv + 1], lod.map(|at| r[at]));
-                let mut mask = flow.active;
-                while mask != 0 {
-                    let i = mask.trailing_zeros() as usize;
-                    mask &= mask - 1;
-                    let detail = level.map_or_else(|| Detail::between([&x, &y], i), |level| Detail::Level(level[i]));
-                    let v = sample(tex, [x[i], y[i]], detail);
-                    for (j, x) in v.into_iter().enumerate() {
-                        r[dst + j][i] = x
-                    }
-                }
-            }
+            Op::Sample(tex, dst, uv, lod) => read_texture(r, (tex, dst, uv, lod), flow.active, sample),
             Op::Store(dst, src, n) => store(r, dst, src, n, flow.store_mask::<N>()),
             Op::Scatter(ref assignment) => {
                 let offsets: [usize; N] = std::array::from_fn(|i| {

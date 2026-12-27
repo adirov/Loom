@@ -1,0 +1,691 @@
+use super::changes::identical;
+use super::kept_elements::{Elements, LOCALS, UNSURE};
+use super::kept_rows::Uses;
+use super::*;
+use crate::dependencies::Reads;
+use crate::document::Instruction;
+
+pub(super) fn read_slots(doc: &Document<'_>, value: PropertyValue, slots: &mut Vec<SlotId>) -> Result<()> {
+    let mut left = Vec::new();
+    match value {
+        PropertyValue::Expression(expression) => left.push(expression),
+        PropertyValue::Binding(slot) => slots.push(slot),
+        _ => (),
+    }
+    let mut at = 0;
+    while let Some(&expression) = left.get(at) {
+        at += 1;
+        for op in Uses::code(doc, expression)? {
+            match *op {
+                Instruction::Slot(slot) => slots.push(slot),
+                Instruction::Apply(next, _) | Instruction::Each(_, next, _) if !left.contains(&next) => left.push(next),
+                _ => (),
+            }
+        }
+    }
+    Ok(())
+}
+
+enum Undo {
+    Property(usize, Value),
+    Local(usize, Value),
+    Row(u32, Option<u32>),
+}
+
+struct Splice {
+    owner: u32,
+    end: u32,
+    with: Vec<Range<u32>>,
+}
+
+struct NewList {
+    id: InstanceId,
+    count: u32,
+    window: rows::Window,
+    items: Value,
+}
+
+struct NewConsumer {
+    instance: u32,
+    property: usize,
+    source: PropertyValue,
+    reads: Vec<SlotId>,
+}
+
+struct Revision {
+    elements: Elements,
+    due: Vec<(u32, usize, Option<usize>)>,
+    undo: Vec<Undo>,
+    reads: Vec<(usize, Reads)>,
+    consumers: Vec<NewConsumer>,
+    changed: Vec<u32>,
+    splices: Vec<Splice>,
+    lists: Vec<NewList>,
+    places: bool,
+    remaining: usize,
+}
+
+#[derive(Clone, Default)]
+struct Moved {
+    locals: u128,
+    values: Vec<(u8, Value)>,
+}
+
+impl Moved {
+    fn put(&mut self, local: usize, value: Value) -> Result<()> {
+        let local = u8::try_from(local).map_err(|_| Error::Limit("locals"))?;
+        self.locals |= 1 << local.min(LOCALS);
+        self.values.push((local, value));
+        Ok(())
+    }
+}
+
+impl Revision {
+    fn new(plans: &mut kept_rows::Plans) -> Self {
+        Self {
+            elements: plans.elements.take(),
+            due: Vec::new(),
+            undo: Vec::new(),
+            reads: Vec::new(),
+            consumers: Vec::new(),
+            changed: Vec::new(),
+            splices: Vec::new(),
+            lists: Vec::new(),
+            places: false,
+            remaining: crate::values::STRING_BYTES,
+        }
+    }
+
+    fn due(&self, range: Range<u32>) -> Range<usize> {
+        let first = self.due.partition_point(|due| due.0 < range.start);
+        first..first + self.due[first..].partition_point(|due| due.0 < range.end)
+    }
+
+    fn order(&self, range: Range<u32>, before: u32, order: &mut Vec<Range<u32>>) {
+        let mut from = range.start;
+        loop {
+            let at = self.splices.partition_point(|splice| splice.owner < from);
+            let Some(splice) = self.splices.get(at).filter(|splice| splice.owner < range.end) else { break };
+            join(order, from..splice.owner + 1, before);
+            for rows in &splice.with {
+                if rows.start < before {
+                    self.order(rows.clone(), before, order);
+                } else {
+                    join(order, rows.clone(), before);
+                }
+            }
+            from = splice.end;
+        }
+        join(order, from..range.end, before);
+    }
+}
+
+fn join(order: &mut Vec<Range<u32>>, range: Range<u32>, before: u32) {
+    match order.last_mut() {
+        _ if range.is_empty() => (),
+        Some(last) if last.end == range.start && range.start != before => last.end = range.end,
+        _ => order.push(range),
+    }
+}
+
+impl Turn<'_, '_> {
+    fn end_of(&self, at: u32) -> u32 {
+        let inner = self.state.instances[at as usize + 1..].iter();
+        at + 1 + inner.take_while(|i| i.parent.is_some_and(|parent| parent >= at)).count() as u32
+    }
+
+    fn depth_of(&self, at: u32) -> usize {
+        let mut depth = 0;
+        let mut above = self.state.instances[at as usize].parent;
+        while let Some(parent) = above {
+            let instance = &self.state.instances[parent as usize];
+            depth += usize::from(instance.row_index.is_none());
+            above = instance.parent;
+        }
+        depth
+    }
+
+    fn with_ids<T>(&mut self, ids: Identities, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let outer = std::mem::replace(&mut self.ids, ids);
+        let result = work(self);
+        let next = self.ids.next();
+        self.ids = outer;
+        self.ids.advance(next);
+        result
+    }
+
+    fn revise(&mut self, revision: &mut Revision, written: &[SlotId]) -> Result<bool> {
+        for &id in self.state.dependencies.affected_by(written).iter() {
+            let consumer = self.state.dependencies.consumer(id);
+            revision.due.push((consumer.instance, consumer.property, Some(id)));
+        }
+        if self.is_watched_change(revision) {
+            return Ok(false);
+        }
+        self.ask_again(revision)?;
+        revision.due.sort_unstable();
+        revision.due.dedup();
+        self.revise_all(revision, 0..self.state.instances.len() as u32, &Moved::default())
+    }
+
+    fn is_watched_change(&mut self, revision: &mut Revision) -> bool {
+        (0..revision.due.len()).any(|due| {
+            let (at, property, consumer) = revision.due[due];
+            if self.state.properties[property].key != 276 {
+                return false;
+            }
+            let instance = self.state.instances[at as usize];
+            let offset = property - instance.properties.start as usize;
+            let Some(&node) = self.doc.tree.node(instance.node) else { return true };
+            let (reads, consumers) = (revision.reads.len(), revision.consumers.len());
+            let value = self.revalue(revision, at, property, node, offset, consumer, None);
+            revision.reads.truncate(reads);
+            revision.consumers.truncate(consumers);
+            !matches!(value, Ok(None))
+        })
+    }
+
+    fn ask_again(&mut self, revision: &mut Revision) -> Result<()> {
+        for (at, instance) in self.state.instances.iter().enumerate() {
+            if instance.properties.count == 0 {
+                continue;
+            }
+            let reads = revision.elements.reads(self.doc, instance.node)?;
+            if !reads.outside {
+                continue;
+            }
+            let first = reads.first;
+            for offset in 0..instance.properties.count as usize {
+                if revision.elements.properties[first + offset].slots & UNSURE != 0 {
+                    let property = instance.properties.start as usize + offset;
+                    revision.due.push((at as u32, property, self.state.dependencies.find(property)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn revise_all(&mut self, revision: &mut Revision, range: Range<u32>, moved: &Moved) -> Result<bool> {
+        let mut at = range.start;
+        while at < range.end {
+            if moved.values.is_empty() {
+                match revision.due.get(revision.due.partition_point(|due| due.0 < at)) {
+                    Some(due) if due.0 < range.end => at = due.0,
+                    _ => break,
+                }
+            }
+            match self.revise_one(revision, at, moved)? {
+                Some(next) => at = next,
+                None => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    fn scope_of(&self, locals: TableRange) -> Result<Vec<Value>> {
+        if locals.count == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(locals.slice(&self.state.locals).ok_or(Error::InvalidReference)?.to_vec())
+    }
+
+    fn put_locals(&mut self, revision: &mut Revision, at: u32, moved: &Moved) {
+        let locals = self.state.instances[at as usize].locals;
+        for &(local, value) in &moved.values {
+            if u32::from(local) < locals.count {
+                let place = locals.start as usize + usize::from(local);
+                let old = std::mem::replace(&mut self.state.locals[place], value);
+                revision.undo.push(Undo::Local(place, old));
+            }
+        }
+    }
+
+    fn revise_one(&mut self, revision: &mut Revision, at: u32, moved: &Moved) -> Result<Option<u32>> {
+        let instance = self.state.instances[at as usize];
+        let node = *self.doc.tree.node(instance.node).ok_or(Error::InvalidReference)?;
+        if matches!(instance.kind, 16 | 28) && u32::from(node.locals) < instance.locals.count {
+            return Ok(None);
+        }
+        let moves = !moved.values.is_empty();
+        if moves {
+            self.put_locals(revision, at, moved);
+        }
+        if instance.properties.count == 0 {
+            return Ok(Some(at + 1));
+        }
+        let due = revision.due(at..at + 1);
+        let reads_moved = moves && revision.elements.reads(self.doc, instance.node)?.locals & moved.locals != 0;
+        if due.is_empty() && !reads_moved {
+            return Ok(Some(at + 1));
+        }
+        match node.kind {
+            28 => self.revise_scope(revision, at, node, moved, due),
+            16 => self.revise_list(revision, at, node, moved, due),
+            kind => {
+                let start = instance.properties.start as usize;
+                let mut flips = false;
+                for offset in 0..instance.properties.count as usize {
+                    if let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, due.clone())?
+                        && let Some((old, new)) = self.revalue(revision, at, start + offset, node, offset, consumer, None)?
+                    {
+                        match self.state.properties[start + offset].key {
+                            276 => return Ok(None),
+                            38 if kind == 15 => flips = self.values().truth(old)? != self.values().truth(new)?,
+                            _ => (),
+                        }
+                    }
+                }
+                if flips { self.flip(revision, at, node) } else { Ok(Some(at + 1)) }
+            }
+        }
+    }
+
+    fn is_due(
+        &self,
+        revision: &mut Revision,
+        node: NodeId,
+        start: usize,
+        offset: usize,
+        moved: u128,
+        due: Range<usize>,
+    ) -> Result<Option<Option<usize>>> {
+        if let Some(due) = revision.due[due].iter().find(|due| due.1 == start + offset) {
+            return Ok(Some(due.2));
+        }
+        let first = revision.elements.reads(self.doc, node)?.first;
+        Ok((revision.elements.properties[first + offset].locals & moved != 0).then(|| self.state.dependencies.find(start + offset)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn revalue(
+        &mut self,
+        revision: &mut Revision,
+        at: u32,
+        property: usize,
+        node: Node,
+        offset: usize,
+        consumer: Option<usize>,
+        scope: Option<&[Value]>,
+    ) -> Result<Option<(Value, Value)>> {
+        let properties = node.properties.slice(&self.doc.tree.properties).ok_or(Error::InvalidReference)?;
+        let source = properties.get(offset).ok_or(Error::InvalidReference)?;
+        self.budget.charge(1)?;
+        self.state.reads.clear();
+        let mark = self.state.arena.mark();
+        let value = match source.value {
+            PropertyValue::Expression(expression) => match scope {
+                Some(scope) => self.eval(expression, scope)?,
+                None => {
+                    let locals = self.state.instances[at as usize].locals;
+                    self.eval_scope(expression, &[], Some(locals))?
+                }
+            },
+            PropertyValue::Binding(slot) => {
+                self.state.reads.push(slot);
+                *self.state.slots.get(slot.0 as usize).ok_or(Error::InvalidReference)?
+            }
+            _ => return Ok(None),
+        };
+        let scope = self.state.instances[at as usize].locals.count as usize;
+        if kept_rows::is_strict(node.kind, source.key) && !kept_rows::is_only_local(&node, scope, source.key) {
+            self.state.dependencies.require_rebuild(&self.state.reads);
+        }
+        match consumer {
+            Some(id) => {
+                let known = self.state.dependencies.consumer(id);
+                revision.reads.extend(known.updated_reads(&mut self.state.reads).map(|reads| (id, reads)));
+            }
+            None if self.state.reads.is_empty() => (),
+            None => revision.consumers.push(NewConsumer {
+                instance: at,
+                property,
+                source: source.value,
+                reads: self.state.reads.clone(),
+            }),
+        }
+        let known = self.state.properties[property].value;
+        if identical(self.values(), known, value, &mut revision.remaining) == Some(true) {
+            self.state.arena.rewind_to(mark);
+            return Ok(None);
+        }
+        self.state.properties[property].value = value;
+        revision.undo.push(Undo::Property(property, known));
+        if source.key != 38 && revision.changed.last() != Some(&at) {
+            revision.changed.push(at);
+        }
+        Ok(Some((known, value)))
+    }
+
+    fn revise_scope(
+        &mut self,
+        revision: &mut Revision,
+        at: u32,
+        node: Node,
+        moved: &Moved,
+        due: Range<usize>,
+    ) -> Result<Option<u32>> {
+        let instance = self.state.instances[at as usize];
+        let start = instance.properties.start as usize;
+        let count = instance.properties.count as usize;
+        let mut scope = self.scope_of(instance.locals)?;
+        let base = node.locals as usize;
+        scope.resize(base, Value::Null);
+        let mut inner = std::borrow::Cow::Borrowed(moved);
+        for offset in 0..count {
+            if let Some(consumer) = self.is_due(revision, instance.node, start, offset, inner.locals, due.clone())?
+                && let Some((_, new)) = self.revalue(revision, at, start + offset, node, offset, consumer, Some(&scope))?
+            {
+                inner.to_mut().put(base + offset, new)?;
+            }
+            scope.push(self.state.properties[start + offset].value);
+        }
+        let std::borrow::Cow::Owned(inner) = inner else { return Ok(Some(at + 1)) };
+        let end = self.end_of(at);
+        Ok(self.revise_all(revision, at + 1..end, &inner)?.then_some(end))
+    }
+
+    fn flip(&mut self, revision: &mut Revision, at: u32, node: Node) -> Result<Option<u32>> {
+        let end = self.end_of(at);
+        let from = self.state.instances.len() as u32;
+        self.state.leaving += (end - at - 1) as usize;
+        let depth = self.depth_of(at);
+        let mut scope = self.scope_of(self.state.instances[at as usize].locals)?;
+        let condition = self.state.instances[at as usize].properties.slice(&self.state.properties);
+        let condition = condition.and_then(|all| all.iter().rfind(|p| p.key == 38)).map_or(Value::Null, |p| p.value);
+        self.with_ids(Identities::new(self.ids.next()), |turn| turn.build_branch(at, node, condition, &mut scope, depth))?;
+        let (known, new) = self.state.instances.split_at(from as usize);
+        let nodes = |all: &'_ [Instance]| all.iter().filter(|i| i.parent == Some(at)).map(|i| i.node).collect::<Vec<_>>();
+        let known = nodes(&known[at as usize + 1..end as usize]);
+        if nodes(new).iter().any(|node| known.contains(node)) {
+            return Ok(None);
+        }
+        revision.splices.push(Splice { owner: at, end, with: vec![from..self.state.instances.len() as u32] });
+        Ok(Some(end))
+    }
+
+    fn revise_list(
+        &mut self,
+        revision: &mut Revision,
+        at: u32,
+        node: Node,
+        moved: &Moved,
+        due: Range<usize>,
+    ) -> Result<Option<u32>> {
+        let instance = self.state.instances[at as usize];
+        let start = instance.properties.start as usize;
+        let mut follows = false;
+        for offset in 0..instance.properties.count as usize {
+            let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, due.clone())? else {
+                continue;
+            };
+            let key = self.state.properties[start + offset].key;
+            follows |= key == 40
+                || self.revalue(revision, at, start + offset, node, offset, consumer, None)?.is_some() && key == 39;
+        }
+        if !follows {
+            return Ok(Some(at + 1));
+        }
+        let end = self.end_of(at);
+        let mut old = Vec::new();
+        for row in at + 1..end {
+            if self.state.instances[row as usize].parent == Some(at) {
+                old.push(row);
+            }
+        }
+        old.push(end);
+        let row = |(place, &row): (usize, &u32)| Instance {
+            parent: (place > 0).then_some(0),
+            ..self.state.instances[row as usize]
+        };
+        let known: Vec<_> = std::iter::once(&at).chain(&old[..old.len() - 1]).enumerate().map(row).collect();
+        let mut ids = Identities::resume(self.ids.next(), &known, self.values(), None)?;
+        ids.assign(&known, 0, self.values())?;
+        let items = self.state.properties[start..start + instance.properties.count as usize].iter().rfind(|p| p.key == 39);
+        let items = items.map_or(Value::Null, |p| p.value);
+        let (items, count) = self.items(items)?;
+        let scope = self.scope_of(instance.locals)?;
+        let depth = self.depth_of(at);
+        let with = self.with_ids(ids, |turn| {
+            let list = turn.state.lists.get(&instance.identity).map(|list| (list.window.clone(), (list.count, list.items)));
+            let window = match list {
+                Some((window, before)) => {
+                    let window = turn.follow(at, node, items, &scope, window, before, count)?;
+                    revision.lists.push(NewList { id: instance.identity, count, window: window.clone(), items });
+                    window
+                }
+                None => rows::Window { range: 0..count, ..Default::default() },
+            };
+            turn.revise_rows(revision, at, node, items, scope, depth, &window, &old, moved)
+        })?;
+        let Some(with) = with else { return Ok(None) };
+        let known = old.windows(2).map(|rows| rows[0]..rows[1]);
+        if !with.iter().cloned().eq(known) {
+            revision.splices.push(Splice { owner: at, end, with });
+        }
+        Ok(Some(end))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn revise_rows(
+        &mut self,
+        revision: &mut Revision,
+        list: u32,
+        node: Node,
+        items: Value,
+        mut scope: Vec<Value>,
+        depth: usize,
+        window: &rows::Window,
+        old: &[u32],
+        moved: &Moved,
+    ) -> Result<Option<Vec<Range<u32>>>> {
+        let children = node.children.slice(&self.doc.tree.children).ok_or(Error::InvalidReference)?;
+        let index = self.state.instances[list as usize].node;
+        let base = node.locals as usize;
+        let mut with = Vec::with_capacity(old.len());
+        for place in window.indices() {
+            self.state.reads.clear();
+            let key = self.row(node, items, place, &mut scope)?;
+            self.state.dependencies.require_rebuild(&self.state.reads);
+            let row = self.add(index, 19, Some(list), &scope, Some((place, key)))?;
+            let Some(known) = self.ids.found() else {
+                for &child in children {
+                    self.build(child, Some(row), &mut scope, depth + 1)?;
+                }
+                with.push(row..self.state.instances.len() as u32);
+                continue;
+            };
+            let locals = self.state.instances[row as usize].locals.start as usize;
+            self.state.instances.truncate(row as usize);
+            self.state.locals.truncate(locals);
+            let rows = old[known - 1]..old[known];
+            let before = self.state.instances[rows.start as usize];
+            if before.locals.count as usize != scope.len() {
+                return Ok(None);
+            }
+            if before.row_index != Some(place) {
+                self.state.instances[rows.start as usize].row_index = Some(place);
+                revision.undo.push(Undo::Row(rows.start, before.row_index));
+                revision.places = true;
+            }
+            let mut inner = std::borrow::Cow::Borrowed(moved);
+            for local in base..scope.len() {
+                let known = self.state.locals[before.locals.start as usize + local];
+                if identical(self.values(), known, scope[local], &mut revision.remaining) != Some(true) {
+                    inner.to_mut().put(local, scope[local])?;
+                }
+            }
+            if !inner.values.is_empty() {
+                self.put_locals(revision, rows.start, &inner);
+            }
+            if !self.revise_all(revision, rows.start + 1..rows.end, &inner)? {
+                return Ok(None);
+            }
+            with.push(rows);
+        }
+        Ok(Some(with))
+    }
+}
+
+impl FrameState {
+    fn undo(&mut self, revision: &mut Revision) {
+        for change in revision.undo.drain(..).rev() {
+            match change {
+                Undo::Property(at, value) => self.properties[at].value = value,
+                Undo::Local(at, value) => self.locals[at] = value,
+                Undo::Row(at, index) => self.instances[at as usize].row_index = index,
+            }
+        }
+    }
+
+    fn accept(&mut self, revision: &mut Revision, before: u32) {
+        for (id, reads) in revision.reads.drain(..) {
+            self.dependencies.replace(id, reads);
+        }
+        let scattered = !revision.consumers.is_empty();
+        for mut new in revision.consumers.drain(..) {
+            self.dependencies.add(new.instance, new.property, new.source, &mut new.reads);
+        }
+        let mut changed = std::mem::take(&mut revision.changed);
+        changed.sort_unstable();
+        changed.dedup();
+        self.local_plan = None;
+        self.rearranged = None;
+        self.reused.clear();
+        self.kept.clear();
+        if scattered {
+            self.dependencies.sort();
+        }
+        if revision.splices.is_empty() && !revision.places {
+            self.changed = Some(changed);
+            self.altered = None;
+        } else {
+            revision.splices.sort_unstable_by_key(|splice| splice.owner);
+            let mut order = Vec::new();
+            revision.order(0..before, before, &mut order);
+            self.note_kept(revision, &order, before);
+            if !revision.splices.is_empty() {
+                let map = self.arrange(&order, order.iter().map(|range| range.len()).sum());
+                changed = changed.into_iter().filter_map(|at| map.place(at)).collect();
+            }
+            self.changed = None;
+            self.altered = Some(changed);
+        }
+        for new in revision.lists.drain(..) {
+            if let Some(list) = self.lists.get_mut(&new.id) {
+                if list.pending_edit.take().is_some() && list.seen == Some((list.items, list.count)) {
+                    list.seen = None;
+                }
+                list.pending_touched = None;
+                (list.count, list.window, list.items, list.patched) = (new.count, new.window, new.items, None);
+            }
+        }
+    }
+
+    fn note_kept(&mut self, revision: &Revision, order: &[Range<u32>], before: u32) {
+        let mut opened = vec![false; before as usize];
+        let lists = self.lists.values().map(|list| list.instance).filter(|&list| list < before);
+        for owner in revision.splices.iter().map(|splice| splice.owner).chain(lists) {
+            let mut above = Some(owner);
+            while let Some(at) = above
+                && !std::mem::replace(&mut opened[at as usize], true)
+            {
+                above = self.instances[at as usize].parent;
+            }
+        }
+        let mut place = 0;
+        for range in order {
+            let mut at = range.start;
+            while range.start < before && at < range.end {
+                let root = at;
+                at += 1;
+                if opened[root as usize] {
+                    continue;
+                }
+                while at < range.end && self.instances[at as usize].parent.is_some_and(|parent| parent >= root) {
+                    at += 1;
+                }
+                if at > root + 1 {
+                    self.kept.push(Kept {
+                        start: (place + root + 1 - range.start) as usize,
+                        from: root as usize + 1,
+                        count: (at - root - 1) as usize,
+                        lists: false,
+                    });
+                }
+            }
+            place += range.end - range.start;
+        }
+    }
+}
+
+impl Session<'_> {
+    pub(super) fn revise_tree(&mut self, next: &mut FrameState, calls: &mut crate::vm::Calls) -> Result<bool> {
+        let mut written = next.written.clone();
+        written.sort_unstable_by_key(|slot| slot.0);
+        written.dedup();
+        let mut revision = Revision::new(&mut self.plans);
+        self.frame.trade_values(next);
+        let marks = self.frame.marks();
+        let before = self.frame.instances.len() as u32;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut budget = Budget::for_trust(self.trust);
+            budget.swap_calls_with(calls);
+            let mut turn = Turn {
+                ids: Identities::new(self.next_identity),
+                windows: HashMap::new(),
+                animation_ms: 0,
+                action_steps: 0,
+                handler_depth: 0,
+                exclusive: None,
+                prior: None,
+                target: None,
+                before: None,
+                patched: None,
+                doc: &self.document,
+                hosts: &self.hosts,
+                trust: self.trust,
+                state: &mut self.frame,
+                budget,
+            };
+            turn.state.arena.begin_build();
+            let done = turn.revise(&mut revision, &written);
+            turn.budget.swap_calls_with(calls);
+            match done {
+                Err(Error::Limit(_)) => Ok(None),
+                done => done.map(|done| done.then(|| turn.ids.next())),
+            }
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.frame.arena.end_build();
+        self.frame.leaving = 0;
+        match result {
+            Ok(Some(next_identity)) => {
+                self.next_identity = next_identity;
+                self.frame.accept(&mut revision, before);
+            }
+            _ => {
+                self.frame.undo(&mut revision);
+                self.frame.return_to(marks);
+                self.frame.trade_values(next);
+            }
+        }
+        self.plans.elements.replace(revision.elements);
+        result.map(|done| done.is_some())
+    }
+
+    pub(super) fn finish_revision(&mut self) -> Result<()> {
+        self.frame.find_moved_rows(&self.document.constants)?;
+        let edited: Vec<_> = self
+            .frame
+            .lists
+            .iter()
+            .map(|(&id, list)| Ok((id, self.frame.is_edited_in_place(&self.document.constants, list.items)?)))
+            .collect::<Result<_>>()?;
+        for (id, is_edited_in_place) in edited {
+            if let Some(list) = self.frame.lists.get_mut(&id) {
+                list.is_edited_in_place = is_edited_in_place;
+            }
+        }
+        Ok(())
+    }
+}

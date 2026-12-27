@@ -1,0 +1,139 @@
+== a search field
+> {"at": 0.0, "kind": "open", "about": "a search field"}
+  reads.name ""
+  reads.find ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "focus", "id": "find"}
+  ! focus "find" true
+  focus find
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: find"
+> {"at": 0.2, "kind": "type", "text": " "}
+> {"at": 0.3, "kind": "type", "text": "one"}
+  ! change "find" "o"
+  ! change "find" "on"
+  ! change "find" "one"
+  text "one"
+  selection 3 3
+  undo 1
+  reads.find "one"
+  reads.last "Last: one"
+> {"at": 0.4, "kind": "type", "text": " "}
+  text "one "
+  selection 4 4
+  reads.find "one "
+> {"at": 0.5, "kind": "type", "text": "two"}
+  ! change "find" "one t"
+  ! change "find" "one tw"
+  ! change "find" "one two"
+  text "one two"
+  selection 7 7
+  reads.find "one two"
+  reads.last "Last: one two"
+> {"at": 0.6, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 4 4
+> {"at": 0.7, "kind": "key", "key": "backspace"}
+  ! change "find" "onetwo"
+  text "onetwo"
+  selection 3 3
+  undo 2
+  reads.find "onetwo"
+  reads.last "Last: onetwo"
+> {"at": 0.8, "kind": "paste", "text": "\n"}
+> {"at": 0.9, "kind": "paste", "text": "a\nb"}
+  ! change "find" "onea btwo"
+  text "onea btwo"
+  selection 6 6
+  undo 3
+  reads.find "onea btwo"
+  reads.last "Last: onea btwo"
+> {"at": 1.0, "kind": "key", "key": "enter"}
+> {"at": 1.1, "kind": "key", "key": "escape"}
+  ! change "find" ""
+  ! focus "find" false
+  reads.find ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+  focus -
+  redo -
+  selection -
+  text -
+  undo -
+
+== a search is left and opened again
+> {"at": 1.2, "kind": "open", "about": "a search is left and opened again"}
+  reads.name ""
+  reads.find ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.3, "kind": "focus", "id": "find"}
+  ! focus "find" true
+  focus find
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: find"
+> {"at": 1.4, "kind": "type", "text": "one "}
+  ! change "find" "o"
+  ! change "find" "on"
+  ! change "find" "one"
+  text "one "
+  selection 4 4
+  undo 1
+  reads.find "one "
+  reads.last "Last: one"
+> {"at": 1.5, "kind": "focus", "id": "name"}
+  ! focus "find" true
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  reads.focused "Focus: name"
+> {"at": 1.6, "kind": "focus", "id": "find"}
+  ! focus "name" false
+  ! focus "find" true
+  focus find
+  text "one "
+  selection 4 4
+  reads.focused "Focus: find"
+> {"at": 1.7, "kind": "type", "text": "x"}
+  ! change "find" "one x"
+  text "one x"
+  selection 5 5
+  undo 1
+  reads.find "one x"
+  reads.last "Last: one x"
+> {"at": 1.8, "kind": "set", "state": "find", "to": ""}
+  text ""
+  selection 0 0
+  undo 0
+  reads.find ""
+> {"at": 1.9, "kind": "type", "text": "y"}
+  ! change "find" "y"
+  text "y"
+  selection 1 1
+  undo 1
+  reads.find "y"
+  reads.last "Last: y"
+> {"at": 2.0, "kind": "focus"}
+  ! focus "find" true
+  reads.focused "Focus:"
+  focus -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 2.1, "kind": "focus", "id": "find"}
+  ! focus "find" true
+  focus find
+  text "y"
+  selection 1 1
+  undo 0
+  redo false
+  reads.focused "Focus: find"

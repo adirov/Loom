@@ -19,11 +19,30 @@ pub(super) struct Live {
     pub more: bool,
     pub host_ticks: bool,
     pub pending: Option<f64>,
+    pub fixed: Option<Fixed>,
+    pub origin: [f64; 2],
+    pub press: Option<[f64; 2]>,
+    pub hover: String,
+}
+
+#[derive(Default)]
+pub(super) struct Fixed {
+    elapsed: Option<f64>,
+    steps: std::collections::VecDeque<Option<(f64, f64)>>,
+    began: Option<std::time::Instant>,
 }
 
 impl SceneHost for World {
     fn time(&self) -> f64 {
         self.0.lock().map_or(0., |w| (w.document.driver.time * 10000.).round() / 10000.)
+    }
+
+    fn listener(&self) -> Option<([[f32; 3]; 3], bool)> {
+        self.0.lock().ok()?.document.driver.listener()
+    }
+
+    fn sound_position(&self, identity: u64) -> Option<[f32; 3]> {
+        self.0.lock().ok()?.document.driver.sound_position(identity)
     }
 
     fn take_host_tick(&self) -> Option<f64> {
@@ -32,11 +51,64 @@ impl SceneHost for World {
         world.pending.take()
     }
 
+    fn pointer(&self, point: [f64; 2], phase: u32) -> Option<(String, [f64; 3])> {
+        let mut world = self.0.lock().ok()?;
+        let local = [point[0] - world.origin[0], point[1] - world.origin[1]];
+        let inside = (0..2).all(|i| (0.0..f64::from(world.size[i])).contains(&local[i]));
+        match phase {
+            0 => {
+                world.press = inside.then_some(local);
+                inside.then_some((String::new(), [0.; 3]))
+            }
+            1 | 2 => {
+                let start = world.press.take()?;
+                if (local[0] - start[0]).hypot(local[1] - start[1]) > 4. { return None; }
+                if phase == 1 { world.press = Some(start); return None; }
+                world.document.pointer_hit(start, false)
+            }
+            3 if world.press.is_none() => {
+                let hit = inside.then(|| world.document.pointer_hit(local, true)).flatten().unwrap_or_default();
+                if world.hover == hit.0 { return None; }
+                world.hover.clone_from(&hit.0);
+                Some(hit)
+            }
+            _ => None,
+        }
+    }
+
+    fn host_fixed(&self, now: f64) -> Option<f64> {
+        let mut world = self.0.lock().ok()?;
+        let Live { fixed, document, clock, moved, .. } = &mut *world;
+        let state = fixed.get_or_insert_with(Fixed::default);
+        if now == 0. || document.driver.paused { return None; }
+        let driver = &mut document.driver;
+        if let Some(began) = state.began.take() {
+            driver.scene.set_tick_time(None);
+            driver.budget.record(began.elapsed().as_secs_f64() * 1000.);
+            driver.scene.step_physics();
+        } else if state.elapsed.is_none() {
+            let dt = clock.tick(now);
+            if dt <= 0. { return None; }
+            *moved = true;
+            state.elapsed = Some(dt);
+            state.steps.extend(driver.scene.fixed_steps(dt.min(0.1)));
+        }
+        while let Some(step) = state.steps.pop_front() {
+            if let Some((time, interval)) = step && !driver.budget.frozen {
+                driver.scene.set_tick_time(Some(time));
+                state.began = Some(std::time::Instant::now());
+                return Some(interval);
+            }
+            driver.scene.step_physics();
+        }
+        None
+    }
+
     fn wants_frame(&self, ticks: bool, fixed: bool) -> bool {
         self.0.lock().is_ok_and(|world| {
             let driver = &world.document.driver;
             world.more || world.moved || !driver.paused &&
-                (world.lively || fixed || (ticks || world.host_ticks) && driver.ticking)
+                (world.lively || fixed || world.fixed.is_some() || (ticks || world.host_ticks) && driver.ticking)
         })
     }
 
@@ -55,7 +127,7 @@ impl SceneHost for World {
         fixed_tick: Option<&mut dyn FnMut(f64) -> Result<()>>,
     ) -> Result<Option<f64>> {
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
-        let dt = world.clock.tick(now);
+        let dt = world.fixed.as_mut().and_then(|s| s.elapsed.take()).unwrap_or_else(|| world.clock.tick(now));
         if dt <= 0. || world.document.driver.paused {
             return Ok(None);
         }

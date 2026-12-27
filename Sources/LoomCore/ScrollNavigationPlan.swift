@@ -2,20 +2,22 @@ import CLoomBridge
 import Foundation
 
 public struct LoomScrollNavigationPlan: Equatable, Sendable {
-    public static let settle: Double = 9.23
-    public static let settleTolerance: CGFloat = 0.5
-    public static let trailPadding: Double = 0.05
+    public static let settle: Double = 9.23, settleTolerance: CGFloat = 0.5, trailPadding: Double = 0.05
 
     public let origin: CGFloat, far: Bool, settleMayNear: Bool, resetsResiduals: Bool
     public let farFrom: CGFloat, nearFromPosition: CGFloat, trailFrom: CGFloat, trailUntil: Double, isBottomTarget: Bool
 
     public static func spring(duration: Double, settle: Double = LoomScrollNavigationPlan.settle) -> LoomCurve {
+        if loomRustControls {
+            let spring = loom_scroll_spring(duration, settle)
+            return LoomCurve(kind: .spring(mass: 1, stiffness: spring.x, damping: spring.y), duration: duration, delay: 0)
+        }
         let w = settle / max(0.05, duration)
         return LoomCurve(kind: .spring(mass: 1, stiffness: w * w, damping: 2 * w), duration: duration, delay: 0)
     }
 
     public static func maxOffset(contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
-        max(0, contentHeight - viewportHeight)
+        loomRustControls ? loom_scroll_max(contentHeight, viewportHeight) : max(0, contentHeight - viewportHeight)
     }
 
     public static func clampedTarget(_ y: CGFloat, maxOffset: CGFloat) -> CGFloat {
@@ -61,13 +63,19 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
                      nearFromPosition: nearFromPosition, trailFrom: trailFrom, trailUntil: now + duration + trailPadding, isBottomTarget: isBottomTarget)
     }
 
+    private var jump: LoomJumpPlan {
+        .init(origin: origin, farFrom: farFrom, nearFrom: nearFromPosition, trailFrom: trailFrom, trailUntil: trailUntil,
+              far: far, mayNear: settleMayNear, reset: resetsResiduals, bottom: isBottomTarget)
+    }
+
     public func resolvedAfterSettle(presentedOffset: CGFloat, settledOffset: CGFloat, viewportHeight: CGFloat) -> Bool {
+        if loomRustControls { return loom_scroll_far(jump, presentedOffset, settledOffset, viewportHeight) }
         guard settleMayNear else { return far }
         return abs(presentedOffset - settledOffset) > viewportHeight
     }
 
     public func startPosition(far resolvedFar: Bool) -> CGFloat {
-        resolvedFar ? -farFrom : nearFromPosition
+        loomRustControls ? loom_scroll_start(jump, resolvedFar) : resolvedFar ? -farFrom : nearFromPosition
     }
 
     public static func displacement(from: CGFloat, to: CGFloat, contentsScale: CGFloat) -> CGFloat {
@@ -77,10 +85,10 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     }
 
     public static func remainingDuration(deadline: Double?, now: Double, fallbackDuration: Double) -> Double {
-        deadline.map { $0 - now } ?? fallbackDuration
+        loomRustControls ? loom_scroll_remaining(deadline ?? 0, now, fallbackDuration, deadline != nil) : deadline.map { $0 - now } ?? fallbackDuration
     }
 
     public static func flightRemaining(end: Double, now: Double) -> Double {
-        max(0, end - now)
+        loomRustControls ? loom_scroll_left(end, now) : max(0, end - now)
     }
 }

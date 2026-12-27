@@ -1,0 +1,314 @@
+# a click
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+up 30 20 | tap(30,20) | - | tap
+# let go outside
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+drag 30 39 | | tap | -
+drag 30 45 | | - | -
+up 30 45 | | - | -
+# out and back in
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+drag 30 100 | | - | press
+drag 31 21 | | tap | -
+up 31 21 | | - | tap
+# moved two points
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+drag 32 20 | | tap | -
+up 32 20 | tap(32,20) | - | tap
+# moved three points
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+drag 33 20 | | tap | -
+up 33 20 | | - | tap
+# moved four points
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+drag 34 20 | | tap | -
+up 34 20 | | - | tap
+# moved four points and back
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+drag 34 20 | | tap | -
+drag 30 20 | | tap | -
+up 30 20 | | - | tap
+# held without a handler for it
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+wait 0.5 | | tap | -
+up 30 20 | tap(30,20) | - | tap
+# held
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+wait 0.5 | hold | hold | -
+up 90 20 | | - | hold
+# held too short
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+wait 0.3 | | hold | -
+up 90 20 | tap(30,20) | - | hold
+# held after two points
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+drag 92 20 | | hold | -
+wait 0.5 | hold | hold | -
+up 92 20 | | - | hold
+# held after three points
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+drag 93 20 | | hold | -
+wait 0.5 | | hold | -
+up 93 20 | | - | hold
+# held after four points
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+drag 94 20 | | hold | -
+wait 0.5 | | hold | -
+up 94 20 | | - | hold
+# held after four points and back
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+drag 94 20 | | hold | -
+drag 90 20 | | hold | -
+wait 0.5 | | hold | -
+up 90 20 | | - | hold
+# held, then moved
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+wait 0.5 | hold | hold | -
+drag 95 20 | | hold | -
+up 95 20 | | - | hold
+# held, then let go outside
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+wait 0.5 | hold | hold | -
+drag 30 100 | | - | press
+up 30 100 | | - | press
+# held outside
+move 90 20 | | - | hold
+down 90 20 | | hold | -
+drag 90 100 | | - | both
+wait 0.5 | | - | both
+drag 90 20 | | hold | -
+up 90 20 | | - | hold
+# held with a longer delay
+move 270 20 | | - | slow
+down 270 20 | | slow | -
+wait 0.5 | | slow | -
+wait 0.6 | hold | slow | -
+up 270 20 | | - | slow
+# let go before the longer delay
+move 270 20 | | - | slow
+down 270 20 | | slow | -
+wait 0.5 | | slow | -
+up 270 20 | tap(30,20) | - | slow
+# held where only a hold is heard
+move 270 100 | | - | only
+down 270 100 | | only | -
+wait 0.5 | hold | only | -
+up 270 100 | | - | only
+# clicked where only a hold is heard
+move 270 100 | | - | only
+down 270 100 | | only | -
+up 270 100 | | - | only
+# two clicks
+move 150 20 | | - | twice
+down 150 20 | | twice | -
+up 150 20 | tap(30,20) | - | twice
+again 150 20 150 20 2 | twice(30,20) tap(30,20) | - | twice
+# three clicks
+move 150 20 | | - | twice
+down 150 20 | | twice | -
+up 150 20 | tap(30,20) | - | twice
+again 150 20 150 20 2 | twice(30,20) tap(30,20) | - | twice
+again 150 20 150 20 3 | tap(30,20) | - | twice
+# the second click is dragged
+move 150 20 | | - | twice
+down 150 20 | | twice | -
+up 150 20 | tap(30,20) | - | twice
+again 150 20 155 20 2 | | - | twice
+# the second click is let go outside
+move 150 20 | | - | twice
+down 150 20 | | twice | -
+up 150 20 | tap(30,20) | - | twice
+again 150 20 210 20 2 | | - | early
+# two clicks where only they are heard
+move 270 60 | | - | double
+down 270 60 | | - | double
+up 270 60 | | - | double
+again 270 60 270 60 2 | twice(30,20) | - | double
+# a click that runs on the press
+move 210 20 | | - | early
+down 210 20 | tap(30,20) | early | -
+up 210 20 | | - | early
+# a click that runs on the press and is let go outside
+move 210 20 | | - | early
+down 210 20 | tap(30,20) | early | -
+drag 210 100 | hover(true,30,20) | - | point
+up 210 100 | | - | point
+# two clicks that run on the press
+move 210 20 | | - | early
+down 210 20 | tap(30,20) | early | -
+up 210 20 | | - | early
+again 210 20 210 20 2 | tap(30,20) | - | early
+# a disabled view
+move 30 60 | | - | -
+down 30 60 | | off | -
+up 30 60 | tap(30,20) | - | -
+again 30 60 30 60 2 | tap(30,20) | - | -
+# a button
+move 90 60 | | - | button
+down 90 60 | | button | -
+up 90 60 | button | - | button
+# a disabled button
+move 150 60 | | - | -
+down 150 60 | | - | -
+up 150 60 | | - | -
+again 150 60 150 60 2 | | - | -
+# a busy view
+move 210 60 | | - | -
+down 210 60 | | - | -
+wait 0.5 | | - | -
+up 210 60 | | - | -
+down 210 60 | | - | -
+up 210 60 | | - | -
+# a press is told
+move 30 100 | | - | press
+down 30 100 | press(true,30,20) | - | press
+drag 35 105 | | - | press
+drag 100 100 | | - | press
+up 100 100 | press(false,100,20) | - | press
+# a press and a click are told
+move 90 100 | | - | both
+down 90 100 | press(true,30,20) | both | -
+up 90 100 | press(false,30,20) tap(30,20) | - | both
+# a press and a hold are told
+move 90 100 | | - | both
+down 90 100 | press(true,30,20) | both | -
+wait 0.5 | hold | both | -
+up 90 100 | press(false,30,20) | - | both
+# a press and a drag out are told
+move 90 100 | | - | both
+down 90 100 | press(true,30,20) | both | -
+drag 90 20 | | - | hold
+up 90 20 | press(false,30,-60) | - | hold
+# in and out
+move 150 20 | | - | twice
+move 150 100 | hover(true) | - | enter
+move 155 105 | | - | enter
+move 210 100 | hover(false) hover(true,30,20) | - | point
+move 215 101 | hover(true,35,21) | - | point
+move 270 100 | hover(false,90,20) | - | only
+# in and out while a button is held
+move 30 20 | | - | tap
+down 30 20 | | tap | -
+drag 150 100 | hover(true) | - | enter
+drag 210 100 | hover(false) hover(true,30,20) | - | point
+drag 215 100 | hover(true,35,20) | - | point
+drag 30 20 | hover(false,-150,-60) | tap | -
+up 30 20 | | - | tap
+# held where the pointer is told
+move 210 100 | hover(true,30,20) | - | point
+down 210 100 | hover(true,30,20) | - | point
+drag 212 101 | hover(true,32,21) | - | point
+up 212 101 | | - | point
+# a row with a button in it: the row
+move 30 140 | over(true) | - | row
+down 30 140 | press(true,30,20) | row | -
+up 30 140 | press(false,30,20) row(30,20) | - | row
+# a row with a button in it: the button
+move 150 140 | in(true) | - | inner
+down 150 140 | press(true,150,20) | inner | -
+up 150 140 | press(false,150,20) inner(30,10) | - | inner
+# a row with a button in it: the button is held
+move 150 140 | in(true) | - | inner
+down 150 140 | press(true,150,20) | inner | -
+wait 0.5 | | inner | -
+up 150 140 | press(false,150,20) inner(30,10) | - | inner
+# a row with a button in it: the row is held
+move 30 140 | over(true) | - | row
+down 30 140 | press(true,30,20) | row | -
+wait 0.5 | hold | row | -
+up 30 140 | press(false,30,20) | - | row
+# a row with a button in it: from the row to the button
+move 115 140 | over(true) | - | row
+down 115 140 | press(true,115,20) | row | -
+drag 121 140 | over(false) in(true) | row | inner
+up 121 140 | press(false,121,20) | - | inner
+# a row with a button in it: two points from the row to the button
+move 119 140 | over(true) | - | row
+down 119 140 | press(true,119,20) | row | -
+drag 121 140 | over(false) in(true) | row | inner
+up 121 140 | press(false,121,20) row(121,20) | - | inner
+# a row with a button in it: two clicks on the button
+move 150 140 | in(true) | - | inner
+down 150 140 | press(true,150,20) | inner | -
+up 150 140 | press(false,150,20) inner(30,10) | - | inner
+again 150 140 150 140 2 | press(true,150,20) press(false,150,20) twice(150,20) inner(30,10) | - | inner
+# a row with a button in it: two clicks on the row
+move 30 140 | over(true) | - | row
+down 30 140 | press(true,30,20) | row | -
+up 30 140 | press(false,30,20) row(30,20) | - | row
+again 30 140 30 140 2 | press(true,30,20) press(false,30,20) twice(30,20) row(30,20) | - | row
+# a row with a button in it: over both
+move 30 140 | over(true) | - | row
+move 150 140 | over(false) in(true) | - | inner
+move 150 125 | in(false) over(true) | - | row
+move 210 140 | over(false) | - | -
+# a view that goes away under the press
+move 30 180 | hover(true) | - | leaves
+down 30 180 | press(true,30,20) hover(false) nextover(true) | - | next
+up 30 180 | | - | next
+move 31 180 | | - | next
+# a view that is pushed away by its press
+move 150 180 | | - | pushes
+down 150 180 | press(true,30,20) | pushes | -
+up 150 180 | press(false,-30,20) | - | pushes
+move 151 180 | | - | pushes
+# a view that is pushed away by its hold
+move 210 180 | | - | held
+down 210 180 | | held | -
+wait 0.5 | hold | held | -
+up 210 180 | | - | held
+move 211 180 | | - | pushes
+# a line of a list
+move 150 220 | over0(true) | - | line-0
+down 150 220 | press0(true,150,20) | line-0 | -
+up 150 220 | press0(false,150,20) line0(150,20) | - | line-0
+# the list moves under the press
+move 150 220 | over0(true) | - | line-0
+down 150 220 | press0(true,150,20) | line-0 | -
+wheel 150 220 -25 | over0(false) over1(true) | line-0 | line-1
+up 150 220 | press0(false,150,45) | - | line-1
+move 151 220 | | - | line-1
+# the list moves under the pointer
+move 150 220 | over0(true) | - | line-0
+wheel 150 220 -25 | over0(false) over1(true) | - | line-1
+move 151 220 | | - | line-1
+# the list moves under a hold
+move 150 220 | over0(true) | - | line-0
+down 150 220 | press0(true,150,20) | line-0 | -
+wheel 150 220 -25 | over0(false) over1(true) | line-0 | line-1
+wait 0.5 | hold0 | line-0 | line-1
+up 150 220 | press0(false,150,45) | - | line-1
+# the edges of a view
+move 59 20 | | - | tap
+down 59 20 | | tap | -
+up 59 20 | tap(59,20) | - | tap
+move 60 20 | | - | hold
+down 60 20 | | hold | -
+up 60 20 | tap(0,20) | - | hold
+move 60 39 | | - | hold
+down 60 39 | | hold | -
+up 60 39 | tap(0,39) | - | hold
+move 60 40 | | - | button
+down 60 40 | | button | -
+up 60 40 | button | - | button
+# nothing under the press
+move 210 140 | | - | -
+down 210 140 | | - | -
+drag 150 140 | in(true) | - | -
+up 150 140 | | - | -

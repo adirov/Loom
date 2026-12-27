@@ -10,13 +10,13 @@ pub fn all(screen: &Screen, rows: &[Row]) -> Vec<Finding> {
     issues
 }
 
-fn channels(color: loom_runtime::display::Rgba) -> [u32; 4] {
+pub(in crate::runner) fn channels(color: loom_runtime::display::Rgba) -> [u32; 4] {
     color.map(|c| (c.clamp(0., 1.) * 255.).round() as u32)
 }
-fn composite(ink: [u32; 4], paper: [u32; 3]) -> [u32; 3] {
+pub(in crate::runner) fn composite(ink: [u32; 4], paper: [u32; 3]) -> [u32; 3] {
     [0, 1, 2].map(|i| (ink[i] * ink[3] + paper[i] * (255 - ink[3]) + 127) / 255)
 }
-fn luminance(rgb: [u32; 3]) -> f64 {
+pub(in crate::runner) fn luminance(rgb: [u32; 3]) -> f64 {
     rgb.into_iter()
         .zip([0.2126, 0.7152, 0.0722])
         .map(|(byte, weight)| {

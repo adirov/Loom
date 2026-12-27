@@ -31,7 +31,7 @@ pub use morphology::{AlphaFilter, Morphology};
 mod ink;
 pub use ink::{InkPlan, InkStep};
 mod backdrop;
-pub use backdrop::{BackdropFilter, Fade};
+pub use backdrop::{BackdropFilter, Cover, Fade};
 pub use effects::Replicas;
 mod pie;
 pub use pie::PieLabels;
@@ -52,7 +52,7 @@ mod element_transition;
 pub(crate) use element_transition::Entrances;
 pub use element_transition::{Departure, ExitGroups, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
 pub use keyframes::{ExitOpacity, ExitScale};
-pub use motion::ExitColor;
+pub use motion::{ExitColor, ExitSlides, Slid};
 pub use voice_blob::LeavingWave;
 mod keyframes;
 mod letters;
@@ -129,6 +129,6 @@ impl crate::layout::page::PageLayout {
 
     pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
         self.movers.shown(element).and_then(|shown| shown.trim)
-            .or_else(|| self.effects.get(&element)?.line.trim)
+            .or_else(|| self.effects.get(&element)?.line().trim)
     }
 }

@@ -1,6 +1,6 @@
 use super::{Scene, scene::Pen};
 use crate::hashing::WordHasher;
-use crate::model::TableRange;
+use crate::model::{Frame, TableRange};
 use loom_vectors::path::{CLOSE, CUBIC, LINE, MAX_BYTES, MOVE, Path, read};
 use std::cell::RefCell;
 use std::hash::Hasher;
@@ -188,6 +188,14 @@ impl Tracer<'_> {
 
     pub(super) fn close(&mut self) {
         self.put(CLOSE, []);
+    }
+
+    pub(super) fn rect(&mut self, Frame { x, y, width, height }: Frame) {
+        self.start([x, y]);
+        self.line([x + width, y]);
+        self.line([x + width, y + height]);
+        self.line([x, y + height]);
+        self.close();
     }
 }
 

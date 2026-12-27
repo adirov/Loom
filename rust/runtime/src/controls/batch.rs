@@ -1952,7 +1952,20 @@ pub struct CapturedInstances {
     ids: [Option<crate::identity::InstanceId>; 15],
 }
 
+impl CapturedInstances {
+    pub fn pointed(&self) -> crate::layout::Pointed {
+        let [.., colored, _, content, pressed, _, _] = self.ids;
+        crate::layout::Pointed { pressed, colored, content }
+    }
+}
+
 impl Controls {
+    pub fn pointed(&self, instances: &[crate::session::Instance]) -> crate::layout::Pointed {
+        let [pressed, colored, content] = [self.press_look, self.hover_color, self.hover_content]
+            .map(|index| instances.get(index? as usize).map(|instance| instance.identity));
+        crate::layout::Pointed { pressed, colored, content }
+    }
+
     pub fn capture_instances(&self, instances: &[crate::session::Instance]) -> CapturedInstances {
         let (scroll, momentum) = self.scroll.indices();
         let active = [

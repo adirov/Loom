@@ -1,6 +1,6 @@
 use super::{Departure, ExitStyle, FRAME, Grid, InstanceId, Kind, NIL, PageLayout, Side, Size, Stage};
 use crate::display::{
-    ExitColor, ExitOpacity, Op, Rgba, Turn,
+    ExitColor, ExitOpacity, ExitSlides, Op, Rgba, Turn,
     affine::Affine,
     keyframes::{Channel, ExitScale, Playing},
     motion::{ExitGeometry, Track},
@@ -50,6 +50,7 @@ pub struct Source {
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
     pub colors: Vec<(Range<usize>, ExitColor)>,
     pub matched: Vec<(Range<usize>, u32)>,
+    pub slides: Range<usize>,
     waves: Vec<u64>,
     pub id: u64,
     pub start: usize,
@@ -205,8 +206,16 @@ pub struct ExitGroups {
     dressed: Vec<u32>,
     dresses: Vec<u32>,
     screen: Option<(InstanceId, Size, Grid)>,
-    time: f64,
+    pub time: f64,
+    known: [usize; 2],
+    pub slides: Arc<ExitSlides>,
     memory: memory::Memory,
+}
+
+impl Source {
+    fn is_carried(&self) -> bool {
+        matches!(self.motion, Some(ExitMotion::Translation(_)))
+    }
 }
 
 impl PageLayout {
@@ -510,6 +519,7 @@ impl ExitGroups {
         self.dressed.clear();
         self.dresses.clear();
         self.sources.clear();
+        self.slides = Default::default();
         self.places = Vec::new();
         self.places_sorted = true;
         self.active.clear();
@@ -835,6 +845,9 @@ impl ExitGroups {
         }
         self.dressed.sort_unstable();
         self.dressed.dedup();
+        if tracks {
+            self.follow(page, commands, changed);
+        }
         if !self.samples.is_empty() {
             self.places.sort_by_key(|place| place.start);
             self.places_sorted = true;
@@ -891,6 +904,35 @@ impl ExitGroups {
         }
     }
 
+    fn follow(&mut self, page: &PageLayout, commands: &[Command], changed: bool) {
+        let movers = &page.movers;
+        let was = std::mem::replace(&mut self.known, [movers.runs, commands.len()]);
+        let turned = was != self.known || changed || movers.is_turned || !movers.glides;
+        if (!movers.glides || !turned) && self.slides.is_empty() {
+            return;
+        }
+        let keeps = !turned && self.sources.len() == self.memory.former.len()
+            && self.sources.iter_mut().zip(&self.memory.former).all(|(source, old)| {
+                source.slides = old.slides.clone();
+                old.id == source.id && old.start == source.start && old.end == source.end && old.is_carried() == source.is_carried()
+            });
+        debug_assert!(!keeps || self.slides.fits(commands));
+        if keeps {
+            return;
+        }
+        let mut slides = Arc::try_unwrap(std::mem::take(&mut self.slides)).unwrap_or_default();
+        slides.clear();
+        self.memory.stir(page);
+        for source in &mut self.sources {
+            source.slides = if movers.glides && self.memory.is_stirred(source.element) {
+                slides.capture(page, commands, source.start..source.end, source.element, source.is_carried())
+            } else {
+                0..0
+            };
+        }
+        self.slides = Arc::new(slides);
+    }
+
     fn source(
         &mut self,
         page: &PageLayout,
@@ -935,6 +977,7 @@ impl ExitGroups {
             fades: Vec::new(),
             colors: Vec::new(),
             matched: Vec::new(),
+            slides: 0..0,
             waves: Vec::new(),
             id: departure.element.0,
             start: range.start,

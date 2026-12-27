@@ -2,6 +2,7 @@
 
 pub(crate) mod audio;
 mod frame;
+mod state;
 pub(crate) mod host;
 mod input;
 pub(crate) mod interaction;
@@ -1041,8 +1042,13 @@ pub(crate) fn open_hosted(
                 return refuse("the opening call is incomplete".into());
             };
             let opened = packet(config, |root| {
-                let &[settings, bindings, slots, colors, backdrop] = list(root)? else {
+                let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
+                };
+                let deferred = match mode {
+                    [] => false,
+                    [Input::Bool(true)] => true,
+                    _ => return None,
                 };
                 let edges = insets(settings)?;
                 let rows = host_rows(settings)?;
@@ -1133,7 +1139,7 @@ pub(crate) fn open_hosted(
                     slots: &streamed,
                     fetch: &mut fetch,
                 });
-                let page = Page::open_hosted_with_chunks(
+                let page = Page::prepare_hosted(
                     document,
                     access,
                     &initial,
@@ -1144,6 +1150,7 @@ pub(crate) fn open_hosted(
                     edges,
                     rows,
                     (backdrop, phase),
+                    deferred,
                     &mut metrics,
                 );
                 Some(page.map(|page| LivePage {
@@ -1422,10 +1429,45 @@ pub fn with_page_snapshot<T>(
     Some(work(snapshot))
 }
 
+pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
+    bytes(|| {
+        if phase >= 4 {
+            let (name, label, fields) = with_page_snapshot(id, |s| {
+                s.display.drawing()?.physics_pointer(phase, [x, y], |key| {
+                    let index = s.session.instances().iter().position(|i| i.identity == key)?;
+                    Some(s.layout.element_origin(s.layout.element(index)?))
+                })
+            })??;
+            let mut out = frame::Writer(Vec::new());
+            out.string(name)?;
+            let named = matches!(name, "drag" | "drop");
+            let n = match name { "tap" | "drag" => 2, "drop" => 4, _ => 0 };
+            out.count(n + usize::from(named))?;
+            if named {
+                out.byte(5)?;
+                out.string(&label)?;
+            }
+            for &field in &fields[..n] {
+                out.byte(4)?;
+                out.floats(&[field])?;
+            }
+            return Some(out.0);
+        }
+        let (name, point) = with_page_snapshot(id, |s| s.session.scene_pointer([x, y], phase))??;
+        let mut out = frame::Writer(Vec::new());
+        out.string(&name)?;
+        out.floats(&point)?;
+        Some(out.0)
+    })
+}
+
 pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| packet(data?, |request| {
         let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
         with_page_snapshot(id, |snapshot| {
+            if *action && name.starts_with("audio.") {
+                return audio::command(&snapshot, name, args);
+            }
             snapshot.session.scene_call(name, args, *action, |values, value| {
                 let mut out = frame::Writer(Vec::new());
                 out.value(values, value, 0)?;
@@ -1473,6 +1515,60 @@ pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
                 Some(w.0)
             })?
         })
+    })
+}
+
+pub(crate) fn spoken_tree(id:u64,sensitive:bool)->LoomBridgeAnswer {
+    bytes(||{
+        let handle=find::<PageHandle>(id)?;
+        let mut guard=handle.try_lock().ok()?;
+        let live=guard.as_mut()?;
+        struct SpokenHost(bool);
+        impl AccessHost for SpokenHost {
+            fn reads_sensitive(&self)->bool{self.0}
+        }
+        live.page.snapshot().ok()?;
+        let nodes=live.page.spoken_nodes(&SpokenHost(sensitive)).ok()?;
+        let snapshot=live.page.snapshot().ok()?;
+        let instances=snapshot.session.instances();
+        let mut out=frame::Writer(Vec::new());
+        out.count(nodes.len())?;
+        for node in &nodes {
+            use loom_runtime::access::Role;
+            let index=node.instance as usize;
+            let instance=instances.get(index)?;
+            out.u32(instance.node.0)?;
+            out.u32(crate::mac_display::name(instances,index))?;
+            out.u32(node.parent.unwrap_or(u32::MAX))?;
+            let role=if node.role==Role::Toggle {Role::CheckBox} else {node.role};
+            out.byte(role as u8)?;
+            out.byte(u8::from(node.enabled))?;
+            out.string(&node.help)?;
+            if let Some(on)=node.on {
+                let mut label=node.label.clone();
+                if let Some(value)=node.value.as_ref().filter(|v| !v.is_empty()) {
+                    if !label.is_empty(){label.push_str(", ");}
+                    label.push_str(value);
+                }
+                out.string(&label)?;
+                out.byte(if on {4}else{3})?;
+            }else{
+                out.string(&node.label)?;
+                if let Some(value)=&node.value{
+                    out.byte(1)?;
+                    out.string(value)?;
+                }else if let Some(number)=node.number{
+                    out.byte(2)?;
+                    out.floats(&[number])?;
+                }else if role==Role::StaticText {
+                    out.byte(1)?;
+                    out.string(&node.label)?;
+                }else{
+                    out.byte(0)?;
+                }
+            }
+        }
+        Some(out.0)
     })
 }
 
@@ -1534,6 +1630,11 @@ pub(crate) enum Output {
 }
 
 pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBridgeAnswer {
+    if let Some(data) = commands.and_then(|v| v.strip_prefix(b"LPS1"))
+        && matches!(output, Output::Advance)
+    {
+        return state::request(id, data);
+    }
     let result = (|| {
         let data = commands?;
         let handle = find::<PageHandle>(id)?;

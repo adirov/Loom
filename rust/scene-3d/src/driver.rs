@@ -133,6 +133,21 @@ impl Driver {
     pub fn mesh(&mut self, id: u32, asset: Option<&loom_raster_3d::Mesh>) -> bool {
         self.picture.mesh(id, asset)
     }
+    pub fn listener(&self) -> Option<([V; 3], bool)> {
+        let (projection, _) = self.view?;
+        let eye = self.picture.scene.view.eye;
+        let forward = cross(projection.up, projection.right);
+        let up = if forward[1].abs() > 0.999 { [0., 0., -1.] } else { [0., 1., 0.] };
+        let axes = [eye, forward, up];
+        axes.iter().flatten().all(|v| v.is_finite()).then_some((axes, self.paused))
+    }
+
+    pub fn sound_position(&self, identity: u64) -> Option<V> {
+        let snapshot = self.scene.snapshot();
+        let point = xyz(snapshot.get(snapshot.authored(identity)?)?.world[3]);
+        point.iter().all(|v| v.is_finite()).then_some(point)
+    }
+
     pub fn fixed_navigation(&mut self, h: f32, physics: &mut impl Physics) {
         self.walks.clear();
         self.navigation

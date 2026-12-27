@@ -153,12 +153,22 @@ pub(super) struct Screen<'a> {
     pending: Vec<Pending>,
     keyboard: Option<Box<Keyboard>>,
     time: f64,
+    pub opened: std::time::Instant,
 }
 
 impl Screen<'_> {
     pub fn run<T>(
         p: &Prepared,
         scenario: &Scenario,
+        play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        Self::run_rows(p, scenario, false, play)
+    }
+
+    pub fn run_rows<T>(
+        p: &Prepared,
+        scenario: &Scenario,
+        nearest_only: bool,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         let doc = &p.compiled;
@@ -270,7 +280,9 @@ impl Screen<'_> {
                 pending: vec![],
                 keyboard: None,
                 time: 0.,
+                opened: std::time::Instant::now(),
             };
+            screen.viewport.page.nearest_rows_only = nearest_only;
             screen.record()?;
             screen.advance(0.)?;
             play(&mut screen)

@@ -42,8 +42,7 @@ public final class LoomMenuPresenter {
     public struct Style {
         public var backdrop: LoomMenuPanel.Backdrop
         public var dark, rim, consumeOutsideClick, keyboardSubmenus: Bool
-        public var fill: LoomColor
-        public var cornerRadius: CGFloat
+        public var fill: LoomColor, cornerRadius: CGFloat
         public init(backdrop: LoomMenuPanel.Backdrop, dark: Bool, fill: LoomColor, cornerRadius: CGFloat = LoomMenuPanel.cornerRadius, rim: Bool = true, consumeOutsideClick: Bool = false, keyboardSubmenus: Bool = false) {
             (self.backdrop, self.dark, self.fill, self.cornerRadius) = (backdrop, dark, fill, cornerRadius)
             (self.rim, self.consumeOutsideClick, self.keyboardSubmenus) = (rim, consumeOutsideClick, keyboardSubmenus)
@@ -52,11 +51,8 @@ public final class LoomMenuPresenter {
 
     final class Level {
         var entries: [LoomMenuEntry]
-        let window: LoomMenuWindow
-        let surface: LoomMenuSurface
-        let content: LoomView
-        var parentRow: Int?
-        var source: AnyObject?
+        let window: LoomMenuWindow, surface: LoomMenuSurface, content: LoomView
+        var parentRow: Int?, source: AnyObject?
         var loading: LoomMenuSubtree.SubmenuLoad?
         var selected: Int?, hovered: Int?, hoverArmed: Int?
         var submenuTimer: Timer?, hoverTimer: Timer?
@@ -75,44 +71,31 @@ public final class LoomMenuPresenter {
 
     public struct TopPanel {
         public let view: LoomHost
-        public var size: CGSize
-        public var extra: CGFloat
+        public var size: CGSize, extra: CGFloat
         public var alignsToOuterFrame = false
-        public var appear: ((CGPoint) -> Void)?
-        public var shown: ((CGFloat) -> Void)?
+        public var appear: ((CGPoint) -> Void)?, shown: ((CGFloat) -> Void)?
 
         public init(view: LoomHost, size: CGSize? = nil, extra: CGFloat = 0, appear: ((CGPoint) -> Void)? = nil, shown: ((CGFloat) -> Void)? = nil) {
             (self.view, self.size, self.extra, self.appear, self.shown) = (view, size ?? view.frame.size, extra, appear, shown)
         }
     }
 
-    public static let topPanelOverlap = LoomMenuPlacement.topPanelOverlap
-    public static let topPanelDrop = LoomMenuPlacement.topPanelDrop
-    public static let submenuDelay: Double = LoomMenuSubtree.openDelay
-    public static let submenuCancelDelay: Double = LoomMenuSubtree.closeDelay
-    public static let searchReset: Double = LoomMenuKeyboard.searchReset
-    public static let hoverDelay: Double = LoomMenuSubtree.hoverDelay
+    public static let topPanelOverlap = LoomMenuPlacement.topPanelOverlap, topPanelDrop = LoomMenuPlacement.topPanelDrop
+    public static let submenuDelay: Double = LoomMenuSubtree.openDelay, submenuCancelDelay: Double = LoomMenuSubtree.closeDelay
+    public static let searchReset: Double = LoomMenuKeyboard.searchReset, hoverDelay: Double = LoomMenuSubtree.hoverDelay
 
-    public let style: Style
-    public let appearMode: AppearMode
-    public var name: String?
-    public var maxHeight: CGFloat
-    public var betterInside = false
-    public var bottomAnchor = false
-    public var staysAtTrigger = false
+    public let style: Style, appearMode: AppearMode
+    public var name: String?, maxHeight: CGFloat
+    public var betterInside = false, bottomAnchor = false, staysAtTrigger = false
     public var anchorRect: CGRect?
-    public var blocksParentInput = false
-    public var usesWindowKeyboardRouting = false
+    public var blocksParentInput = false, usesWindowKeyboardRouting = false
     public var onPick: (([Int]) -> Void)?
     public var onHover: (([Int], LoomMenuEntry) -> Void)?
-    public var onClose: (() -> Void)?
-    public var onShow: (() -> Void)?
-    public var onLevel: ((LoomView, AnyObject?) -> Void)?
-    public var onLoadMore: ((AnyObject?) -> Void)?
+    public var onClose: (() -> Void)?, onShow: (() -> Void)?
+    public var onLevel: ((LoomView, AnyObject?) -> Void)?, onLoadMore: ((AnyObject?) -> Void)?
     public var onEvent: ((String, [Value]) -> Bool)?
     public var shouldPick: (([Int], LoomMenuEntry) -> Bool)?
-    public var rootSource: AnyObject?
-    public var firstRow: Int?
+    public var rootSource: AnyObject?, firstRow: Int?
     public var announceAccessibility: ((LoomView) -> Void)?
     public weak var morphOwner: LoomHost?
     public var topPanel: TopPanel?
@@ -126,40 +109,26 @@ public final class LoomMenuPresenter {
     private var topPanelShown = false
     private weak var parentWindow: LoomHostWindow?
     private weak var parentView: LoomHost?
-    private var monitor: LoomEventMonitor?
-    private var openingPress: LoomOpeningPress?
+    private var monitor: LoomEventMonitor?, openingPress: LoomOpeningPress?
     private var tick: Timer?
-    private var interacted = false
-    private var keyboardRevision = 0
+    private var interacted = false, keyboardRevision = 0
     private var keyboard: LoomMenuKeyboard
-    private var queryTimer: Timer?
-    private var entriesRevision = 0
-    private var hoverCloseTimer: Timer?
+    private var queryTimer: Timer?, entriesRevision = 0, hoverCloseTimer: Timer?
     public private(set) var isClosed = false
     public private(set) var pickedRow: (entry: LoomMenuEntry, content: LoomView, rect: CGRect)?
 
     private static var shown: [Weak] = []
 
-    private struct Weak {
-        weak var presenter: LoomMenuPresenter?
-    }
+    private struct Weak { weak var presenter: LoomMenuPresenter? }
 
     public init(entries: [LoomMenuEntry], style: Style, appearMode: AppearMode = .click, maxHeight: CGFloat? = nil, makeContent: @escaping (Value) -> LoomView) {
-        self.entries = LoomMenuEntry.purify(entries)
-        self.style = style
-        self.keyboard = LoomMenuKeyboard(submenus: style.keyboardSubmenus)
-        self.appearMode = appearMode
-        self.maxHeight = maxHeight ?? appearMode.maxHeight
-        self.makeContent = makeContent
+        (self.entries, self.style, keyboard) = (LoomMenuEntry.purify(entries), style, LoomMenuKeyboard(submenus: style.keyboardSubmenus))
+        (self.appearMode, self.maxHeight, self.makeContent) = (appearMode, maxHeight ?? appearMode.maxHeight, makeContent)
     }
 
-    deinit {
-        teardown()
-    }
+    deinit { teardown() }
 
-    public static var isShown: Bool {
-        isShown(excluding: [])
-    }
+    public static var isShown: Bool { isShown(excluding: []) }
 
     public static func isShown(excluding names: [String]) -> Bool {
         LoomMenuVisibilityPolicy.isShown(shown, excluding: names) { item in

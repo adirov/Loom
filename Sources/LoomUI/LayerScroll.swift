@@ -1,11 +1,11 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 final class LoomLayerScrollMotion {
     final class State {
         weak var element: Element?
-        var live = false
-        var liveEnd: DispatchWorkItem?
+        var live = false, liveEnd: DispatchWorkItem?
         init(_ e: Element) { element = e }
     }
 
@@ -15,8 +15,7 @@ final class LoomLayerScrollMotion {
     }
 
     static let idleHold: TimeInterval = 0.1, gestureHold: TimeInterval = 0.5
-    static let rateHoldKey = "loom.gesture.rate"
-    static let rateHoldSpan: TimeInterval = 1
+    static let rateHoldKey = "loom.gesture.rate", rateHoldSpan: TimeInterval = 1
     static var holdsGestureRate = ProcessInfo.processInfo.environment["LOOM_GESTURE_RATE"] != "0"
 
     private(set) weak var view: LoomView?
@@ -27,9 +26,7 @@ final class LoomLayerScrollMotion {
     private var rateHoldEnd: TimeInterval = 0, lastDirectStep: TimeInterval = 0
     weak var latched: Element?
     private var knobDrag: (element: Element, grabFraction: CGFloat)?
-    var pending: Pending?
-    var gliding = false
-    var lastInput: TimeInterval = 0
+    var pending: Pending?, gliding = false, lastInput: TimeInterval = 0
     private var lastTouch: TimeInterval = 0
     let glide = LoomLayerGlide()
     var trackpad: LoomTrackpad?
@@ -51,9 +48,7 @@ final class LoomLayerScrollMotion {
     }
 
     var isMoving: Bool { stopFrames != nil }
-
     var holdsRate: Bool { rateHold?.holdsRate == true }
-
     private var framesTicking: Bool { stopFrames != nil && framesPrimed }
 
     var course: (scroll: Element, path: LoomScrollCourse)? {
@@ -65,10 +60,10 @@ final class LoomLayerScrollMotion {
 
     func state(_ e: Element) -> State {
         let id = ObjectIdentifier(e)
-        if let s = states[id], s.element === e { return s }
-        let s = State(e)
-        states[id] = s
-        return s
+        if let state = states[id], state.element === e { return state }
+        let state = State(e)
+        states[id] = state
+        return state
     }
 
     func track(_ e: Element) -> LoomScrollStretch.Track { .init(e, bounces: view.map { $0.scrollElasticity != .none } ?? false) }
@@ -76,17 +71,18 @@ final class LoomLayerScrollMotion {
     func wheel(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         defer { refreshHover() }
         if LoomGlideTrace.enabled { traceInput(event) }
-        if event.eventPhase.isEmpty, event.eventMomentum.isEmpty { touchedScroll = nil }
-        if absorbSystemMomentum(event) { return true }
-        let gesture = event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty
+        let policy = loomRustControls ? loom_wheel_policy(UInt64(event.eventPhase.rawValue), UInt64(event.eventMomentum.rawValue),
+            event.hasPreciseScrollingDeltas, view?.canDeferToFrames == true, defersGestureStart) : nil
+        if policy?.clearTouch ?? (event.eventPhase.isEmpty && event.eventMomentum.isEmpty) { touchedScroll = nil }
+        if absorbSystemMomentum(event, policy) { return true }
+        let gesture = policy?.gesture ?? (event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty)
         if !gesture, glide.owned { stopGlide(touching: false, reason: "wheel") }
         func step() -> Bool {
-            gesture ? gestureStep(event, at: p, scrolling: target) : wheelStep(event, at: p, scrolling: target)
+            gesture ? gestureStep(event, policy, at: p, scrolling: target) : wheelStep(event, at: p, scrolling: target)
         }
-        if deferredToFrames(event) { return step() }
+        if policy?.deferred ?? deferredToFrames(event) { return step() }
         var handled = false
-        let clock = view?.frameClock
-        let started = clock?.paces == true ? LoomHostClock.now : 0
+        let clock = view?.frameClock, started = clock?.paces == true ? LoomHostClock.now : 0
         LoomFrameCommit.frame(bracket: event.scrollingDeltaY != 0) { handled = step() }
         if started > 0 { clock?.noteWork(LoomHostClock.now - started) }
         return handled
@@ -98,9 +94,7 @@ final class LoomLayerScrollMotion {
         return steady && view.canDeferToFrames
     }
 
-    private var defersGestureStart: Bool {
-        LoomLayerScrollMotion.holdsGestureRate && framesTicking
-    }
+    private var defersGestureStart: Bool { Self.holdsGestureRate && framesTicking }
 
     private func wheelStep(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         guard let view else { return false }
@@ -111,14 +105,16 @@ final class LoomLayerScrollMotion {
         lastInput = LoomHostClock.now
         if view.canDeferToFrames {
             if let p = pending, p.element === e {
-                var queued = p.dy
-                if (queued < 0 && dy > 0) || (queued > 0 && dy < 0) {
-                    let maximum = e.maxScrollOffset
-                    let residual = (e.renderObject as? ScrollLayer)?.residualOffsetY() ?? 0
-                    let offset = min(max(0, e.scrollOffset.y + residual), maximum)
-                    queued = min(max(queued, -offset), maximum - offset)
-                }
-                pending?.dy = queued + dy
+                let queued = p.dy
+                if loomRustControls ? loom_wheel_reversed(queued, dy) : ((queued < 0 && dy > 0) || (queued > 0 && dy < 0)) {
+                    let residual = view.rustDeferredLayout ? 0 : (e.renderObject as? ScrollLayer)?.residualOffsetY() ?? 0
+                    let shown = e.scrollOffset.y + residual, maximum = e.maxScrollOffset
+                    if loomRustControls { pending?.dy = CGFloat(loom_wheel_queue(queued, dy, shown, maximum)) }
+                    else {
+                        let offset = min(max(0, shown), maximum)
+                        pending?.dy = min(max(queued, -offset), maximum - offset) + dy
+                    }
+                } else { pending?.dy = queued + dy }
             } else {
                 flush()
                 pending = Pending(element: e, dy: dy)
@@ -131,15 +127,17 @@ final class LoomLayerScrollMotion {
         return true
     }
 
-    private func gestureStep(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+    private func gestureStep(_ event: LoomInputEvent, _ policy: LoomWheelPolicy?, at p: CGPoint, scrolling target: Element?) -> Bool {
         guard let view else { return false }
         let phase = event.eventPhase
-        let lifted = phase.contains(.ended) || phase.contains(.cancelled), touchDown = phase.contains(.mayBegin) || phase.contains(.began)
+        let lifted = policy?.lifted ?? (phase.contains(.ended) || phase.contains(.cancelled))
+        let touchDown = policy?.touchDown ?? (phase.contains(.mayBegin) || phase.contains(.began))
+        let began = policy?.began ?? phase.contains(.began)
         if lifted { touchedScroll = nil }
         let bouncing = view.scrollElasticity != .none
         if touchDown { latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing) }
         guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered, e.frame.height > 0 else { return false }
-        let deferredStart = phase == .began && view.canDeferToFrames && defersGestureStart
+        let deferredStart = policy?.deferStart ?? (phase == .began && view.canDeferToFrames && defersGestureStart)
         if touchDown, !lifted {
             view.catchNavigation(e)
             touchedScroll = e
@@ -150,7 +148,7 @@ final class LoomLayerScrollMotion {
         lastInput = LoomHostClock.now
         lastTouch = glideTime
         let sample = event.loomTrackpadSample
-        if phase.contains(.mayBegin) {
+        if policy?.mayBegin ?? phase.contains(.mayBegin) {
             beginTrackpad(e, sample)
             if LoomLayerScrollMotion.holdsGestureRate, view.canDeferToFrames {
                 tracking = true
@@ -158,16 +156,16 @@ final class LoomLayerScrollMotion {
             }
             return true
         }
-        if phase.contains(.began) || trackpad == nil || trackpadElement !== e || trackpadGestureEnded {
+        if began || trackpad == nil || trackpadElement !== e || trackpadGestureEnded {
             beginTrackpad(e, sample)
         } else {
             trackpad?.receive(sample)
         }
-        if phase.contains(.began) {
+        if began {
             tracking = true
             beginLive(s, e)
         }
-        if deferredStart || (phase == .changed && view.canDeferToFrames && !stepsDirectly) {
+        if deferredStart || ((policy?.deferChange ?? (phase == .changed && view.canDeferToFrames)) && !stepsDirectly) {
             trackpadDirty = true
             startFrames()
             return true
@@ -185,6 +183,7 @@ final class LoomLayerScrollMotion {
 
     private var stepsDirectly: Bool {
         guard !framesPrimed, pending == nil, !trackpadDirty, let clock = view?.frameClock else { return false }
+        if loomRustControls { return loom_wheel_direct(clock.framePeriod, Double(clock.rateDivisor), LoomHostClock.now - lastDirectStep) }
         let native = clock.framePeriod > 0 ? clock.framePeriod / Double(max(1, clock.rateDivisor)) : 1.0 / 120
         return LoomHostClock.now - lastDirectStep >= native * 0.75
     }
@@ -217,7 +216,7 @@ final class LoomLayerScrollMotion {
         view.scrollByUser(e, by: dy)
         view.scrollMotionStep = false
         movedUnderPointer = e
-        (e.renderObject as? ScrollLayer)?.flashIndicator()
+        if !view.rustDeferredLayout { (e.renderObject as? ScrollLayer)?.flashIndicator() }
     }
 
     private func reportWheel(_ e: Element) {
@@ -272,29 +271,24 @@ final class LoomLayerScrollMotion {
 
     private func tickStep(_ dt: Double) {
         defer { refreshHover() }
-        let paced = pendingStep
-        let traced = LoomGlideTrace.enabled
-        let began = traced ? LoomHostClock.now : 0
+        let paced = pendingStep, traced = LoomGlideTrace.enabled, began = traced ? LoomHostClock.now : 0
         flush()
         let flushed = traced ? LoomHostClock.now : 0
-        var active = false
-        for (id, s) in states {
-            if s.element == nil {
-                s.liveEnd?.cancel()
-                states[id] = nil
-            }
+        for (id, s) in states where s.element == nil {
+            s.liveEnd?.cancel()
+            states[id] = nil
         }
         let reaped = traced ? LoomHostClock.now : 0
-        if tickGlide() { active = true }
+        let active = tickGlide()
         let glided = traced ? LoomHostClock.now : 0
         if let paced { blendPacedStep(paced.element, from: paced.offset, by: paced.dy) }
         if traced, LoomHostClock.now - began > 0.004 {
             LoomGlideTrace.log("scroll.tick total=\(String(format: "%.2f", (LoomHostClock.now - began) * 1000)) flush=\(String(format: "%.2f", (flushed - began) * 1000)) glide=\(String(format: "%.2f", (glided - reaped) * 1000)) blend=\(String(format: "%.2f", (LoomHostClock.now - glided) * 1000))")
         }
-        let hold = tracking || gliding ? LoomLayerScrollMotion.gestureHold : LoomLayerScrollMotion.idleHold
-        if !active, pending == nil, !trackpadDirty, LoomHostClock.now - lastInput > hold {
-            tracking = false
-            gliding = false
+        let busy = active || pending != nil || trackpadDirty, elapsed = LoomHostClock.now - lastInput
+        if loomRustControls ? loom_wheel_idle(busy, tracking || gliding, elapsed, Self.gestureHold, Self.idleHold)
+            : (!busy && elapsed > (tracking || gliding ? Self.gestureHold : Self.idleHold)) {
+            (tracking, gliding) = (false, false)
             releaseGestureRate()
             stopFrames?()
             stopFrames = nil
@@ -304,7 +298,7 @@ final class LoomLayerScrollMotion {
     }
 
     func holdGestureRate(_ e: Element) {
-        guard LoomLayerScrollMotion.holdsGestureRate, let view, let layer = e.renderObject as? ScrollLayer else { return }
+        guard LoomLayerScrollMotion.holdsGestureRate, let view, !view.rustDeferredLayout, let layer = e.renderObject as? ScrollLayer else { return }
         let now = LoomHostClock.now, span = LoomLayerScrollMotion.rateHoldSpan
         if rateHold === layer, now < rateHoldEnd - span / 2, layer.holdsRate { return }
         if rateHold !== layer { releaseGestureRate() }
@@ -362,9 +356,18 @@ final class LoomLayerScrollMotion {
         }
     }
 
-    private func scrollerTarget(at p: CGPoint) -> (Element, ScrollLayer, LoomScrollTrack, CGRect)? {
-        guard let view, let e = view.layerScrollTarget(at: p), let l = e.renderObject as? ScrollLayer,
-              !l.horizontal, l.showsIndicator, let track = l.scrollTrack(contentSize: e.contentSize) else { return nil }
+    private func scroller(_ e: Element, in view: LoomView) -> (ScrollLayer?, LoomScrollTrack)? {
+        if view.rustDeferredLayout {
+            guard e.kind != .hscroll, e.style.scrollIndicators else { return nil }
+            return LoomScrollTrack(width: e.frame.width, height: e.frame.height, contentHeight: e.contentSize.height, scrollerInsets: e.shownScrollerInsets,
+                chromeInsets: (e.contentInsetTop, e.contentInsetBottom), style: LoomScrollIndicator.style, minimumTrack: LoomScroller.shortest).map { (nil, $0) }
+        }
+        guard let layer = e.renderObject as? ScrollLayer, !layer.horizontal, layer.showsIndicator else { return nil }
+        return layer.scrollTrack(contentSize: e.contentSize).map { (layer, $0) }
+    }
+
+    private func scrollerTarget(at p: CGPoint) -> (Element, ScrollLayer?, LoomScrollTrack, CGRect)? {
+        guard let view, let e = view.layerScrollTarget(at: p), let (l, track) = scroller(e, in: view) else { return nil }
         let r = view.rect(of: e)
         guard track.contains(CGPoint(x: p.x - r.minX, y: p.y - r.minY), at: e.scrollOffset.y) else { return nil }
         return (e, l, track, r)
@@ -385,8 +388,8 @@ final class LoomLayerScrollMotion {
             hovered?.setIndicatorExpanded(false)
             hovered = l
         }
-        l.setIndicatorExpanded(true)
-        let knob = track.rect(at: e.scrollOffset.y, expanded: l.indicatorExpanded, scale: max(1, l.contentsScale)).offsetBy(dx: r.minX, dy: r.minY)
+        l?.setIndicatorExpanded(true)
+        let knob = track.rect(at: e.scrollOffset.y, expanded: l?.indicatorExpanded ?? true, scale: max(1, l?.contentsScale ?? view.renderer.scale)).offsetBy(dx: r.minX, dy: r.minY)
         switch LoomScrollerPress(at: p.y, knob: knob.minY, length: knob.height, jumps: LoomView.input.modifiers.contains(.option), page: e.pageDistance) {
         case let .holds(grab, moves):
             knobDrag = (e, grab)
@@ -400,17 +403,17 @@ final class LoomLayerScrollMotion {
     func scrollerMouseDragged(at p: CGPoint) -> Bool {
         guard let view, let drag = knobDrag else { return false }
         let e = drag.element
-        guard let l = e.renderObject as? ScrollLayer, let track = l.scrollTrack(contentSize: e.contentSize) else { knobDrag = nil; return false }
-        let offset = track.offset(at: p.y - view.rect(of: e).minY, grab: drag.grabFraction, from: e.scrollOffset.y, scale: max(1, l.contentsScale))
+        guard let (l, track) = scroller(e, in: view) else { knobDrag = nil; return false }
+        let offset = track.offset(at: p.y - view.rect(of: e).minY, grab: drag.grabFraction, from: e.scrollOffset.y, scale: max(1, l?.contentsScale ?? view.renderer.scale))
         view.scroll(e, toOffset: offset, animated: false)
-        l.showIndicator()
+        l?.showIndicator()
         return true
     }
 
     func scrollerMouseUp(at p: CGPoint) -> Bool {
         guard let drag = knobDrag else { return false }
         knobDrag = nil
-        (drag.element.renderObject as? ScrollLayer)?.flashIndicator()
+        if view?.rustDeferredLayout != true { (drag.element.renderObject as? ScrollLayer)?.flashIndicator() }
         hover(at: p)
         return true
     }
@@ -418,8 +421,8 @@ final class LoomLayerScrollMotion {
     func keyDown(_ event: LoomInputEvent) -> Bool {
         guard let view, let name = LoomKeyNames.navigation(event.keyCode), let e = view.layerScrollTarget(at: nil),
               let step = LoomFocusedControlKey.scrollStep(for: name, back: event.eventModifiers.contains(.shift), page: e.pageDistance) else { return false }
-        view.scroll(e, toOffset: min(max(0, e.scrollOffset.y + step), e.maxScrollOffset), animated: !event.isARepeat)
-        (e.renderObject as? ScrollLayer)?.flashIndicator()
+        view.scroll(e, toOffset: e.clampedScrollOffset(e.scrollOffset.y + step), animated: !event.isARepeat)
+        if !view.rustDeferredLayout { (e.renderObject as? ScrollLayer)?.flashIndicator() }
         return true
     }
 }
@@ -447,7 +450,7 @@ extension LoomView {
     }
 
     func didAutoscroll(_ e: Element) {
-        (e.renderObject as? ScrollLayer)?.flashIndicator()
+        if !rustDeferredLayout { (e.renderObject as? ScrollLayer)?.flashIndicator() }
     }
 
     var handlesLiveScroll: Bool { runtime.hasHandler(Self.liveScrollHandler) }

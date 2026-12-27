@@ -326,7 +326,7 @@ impl Codegen<'_> {
             while i < list.len() && props.len() < 64 {
                 let View::Local(name, e, l, declared) = &list[i] else { break };
                 if self.branches.tracking() {
-                    inner.0.let_values.borrow_mut().insert(name.clone(), e.clone());
+                    inner.0.let_values.borrow_mut().insert(loom_strings::canonical(name).into_owned(), e.clone());
                 }
                 if let Some(declared) = declared {
                     self.validate_type(declared, Some(*l), &BTreeSet::new())?;
@@ -386,6 +386,45 @@ impl Codegen<'_> {
             node = &self.nodes[node.children[0] as usize];
         }
         i32::from(node.locals) + node.props.len() as i32
+    }
+
+    fn field_event(m: &Modifier) -> bool {
+        m.name == "onFocus" || (m.name == "onChange" && !m.args.iter().any(|a| a.label.as_deref() == Some("of")))
+    }
+
+    fn only_field(&self, target: i32, locals: i32, modifiers: &[Modifier]) -> Option<(i32, i32)> {
+        if !modifiers.iter().any(Self::field_event) {
+            return None;
+        }
+        let mut pending = vec![(target, locals, false)];
+        let mut found = None;
+        while let Some((index, mut active, repeated)) = pending.pop() {
+            let node = &self.nodes[index as usize];
+            if matches!(node.kind, NodeKind::TextField | NodeKind::SearchField | NodeKind::TokenField | NodeKind::CodeField) {
+                if index == target || repeated || found.is_some() {
+                    return None;
+                }
+                found = Some((index, active));
+                continue;
+            }
+            if node.kind == NodeKind::Bind {
+                active = active.max(i32::from(node.locals) + node.props.len() as i32);
+            }
+            let repeated = repeated || node.kind == NodeKind::ForEach;
+            pending.extend(node.children.iter().map(|&child| (child, active, repeated)));
+        }
+        found
+    }
+
+    fn replace_modified(&mut self, index: i32, mut node: Node, loc: Location) -> Result<()> {
+        check_tap_point(node.kind, &node.props, loc)?;
+        check_secret_field(node.kind, &node.props, loc)?;
+        check_secret_text(node.kind, &node.props, loc)?;
+        check_scroll_insets(node.kind, &node.props, loc)?;
+        node.props = dedupe(node.props);
+        let old = std::mem::replace(&mut self.nodes[index as usize], node);
+        if self.notes.is_none() { self.repeated.replace(index, old); }
+        Ok(())
     }
 
     pub(super) fn modifier_target(&mut self, index: i32) -> i32 {
@@ -907,7 +946,6 @@ impl Codegen<'_> {
         check_tap_point(kind, &props, loc)?;
         check_secret_field(kind, &props, loc)?;
         check_secret_text(kind, &props, loc)?;
-        check_flips(kind, &props, loc)?;
         check_scroll_insets(kind, &props, loc)?;
         let mut index = self.add(Node::new(kind, dedupe(props), child_indices));
         self.note_timeline(&modifiers[..split], index, scope);
@@ -1178,11 +1216,22 @@ impl Codegen<'_> {
             let mut node = self.nodes[target as usize].clone();
             self.lint_frame_padding(&modifiers[..split]);
             let mut added: Vec<(String, Vec<Prop>)> = Vec::new();
-            let modifier_scope = if target_locals > scope.local_count() { scope.child() } else { scope.clone() };
-            if !modifier_scope.same(scope) {
-                modifier_scope.set_local_count(target_locals);
-            }
+            let scoped = |count| {
+                if count <= scope.local_count() { return scope.clone() }
+                let child = scope.child();
+                child.set_local_count(count);
+                child
+            };
+            let modifier_scope = scoped(target_locals);
+            let mut field = self.only_field(target, target_locals, &modifiers[..split])
+                .map(|(index, locals)| (index, self.nodes[index as usize].clone(), scoped(locals)));
             for m in &modifiers[..split] {
+                if let Some((_, routed, field_scope)) = &mut field
+                    && (m.name == "id" || Self::field_event(m))
+                {
+                    self.modifier(m, &mut routed.props, field_scope)?;
+                    continue;
+                }
                 let before = node.props.len();
                 self.modifier(m, &mut node.props, &modifier_scope)?;
                 if node.kind.is_transparent() {
@@ -1192,15 +1241,11 @@ impl Codegen<'_> {
             if !added.is_empty() {
                 self.lint_transparent_modifiers(&added, &node.props, &comp.name, node.kind, scope, loc);
             }
-            check_tap_point(node.kind, &node.props, loc)?;
-            check_secret_field(node.kind, &node.props, loc)?;
-            check_secret_text(node.kind, &node.props, loc)?;
-            check_flips(node.kind, &node.props, loc)?;
-            check_scroll_insets(node.kind, &node.props, loc)?;
-            node.props = dedupe(node.props);
-            let old = std::mem::replace(&mut self.nodes[target as usize], node);
-            if self.notes.is_none() { self.repeated.replace(target, old); }
+            self.replace_modified(target, node, loc)?;
             self.note_timeline(&modifiers[..split], target, scope);
+            if let Some((index, routed, _)) = field {
+                self.replace_modified(index, routed, loc)?;
+            }
             if split < modifiers.len() {
                 out = vec![self.masked(out[0], &modifiers[split..], scope)?];
             }
@@ -1474,8 +1519,8 @@ impl Codegen<'_> {
             return Err(error(format!("slot {name} must be inside a component"), loc));
         }
         let slots = scope.slots_in_scope();
-        let Some((slots, (parameters, body))) = slots.and_then(|s| {
-            let binding = s.bindings.get(name).map(|b| (b.parameters.clone(), b.body.clone()));
+        let Some((slots, (parameters, body, binding_loc))) = slots.and_then(|s| {
+            let binding = s.bindings.get(name).map(|b| (b.parameters.clone(), b.body.clone(), b.loc));
             binding.map(|b| (s, b))
         }) else {
             let Some(fallback) = fallback else {
@@ -1486,10 +1531,10 @@ impl Codegen<'_> {
             };
             return self.views(fallback, scope);
         };
-        self.expansion("slot", name, loc)?;
+        self.expansion("slot", name, Some(binding_loc))?;
         slots.unused.borrow_mut().remove(name);
         if parameters.len() != arguments.len() {
-            return Err(error(format!("slot {name} takes {} parameters", arguments.len()), loc));
+            return Err(error(format!("slot {name} takes {} parameters", arguments.len()), Some(binding_loc)));
         }
         if arguments.is_empty() && slots.scope.local_count() == scope.local_count() {
             return self.views(&body, &slots.scope);
@@ -1827,19 +1872,6 @@ fn check_secret_field(kind: NodeKind, props: &[Prop], loc: Location) -> Result<(
     if props.iter().any(|p| p.key == PropKey::Binding) {
         return Err(error(
             format!(".secretField keeps the text out of state: leave out text: / code: on this {}", kind.name()),
-            Some(loc),
-        ));
-    }
-    Ok(())
-}
-
-fn check_flips(kind: NodeKind, props: &[Prop], loc: Location) -> Result<()> {
-    if !props.iter().any(|p| p.key == PropKey::FlipsForRightToLeft) {
-        return Ok(());
-    }
-    if matches!(kind, NodeKind::Text | NodeKind::TextField | NodeKind::SearchField) {
-        return Err(error(
-            format!(".flipsForRightToLeft mirrors icons, and a {} has glyphs, which never mirror", kind.name()),
             Some(loc),
         ));
     }

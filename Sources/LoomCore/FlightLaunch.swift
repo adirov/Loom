@@ -2,16 +2,11 @@ import Foundation
 import LoomGeometry
 
 public struct LoomFlightDrop {
-    public var scale: CGFloat
-    public var duration: Double
-    public var fadeDuration: Double
-    public var spring: Bool
+    public var scale: CGFloat, duration: Double, fadeDuration: Double, spring: Bool
 
     public init(scale: CGFloat = 1, duration: Double = 0.15, fadeDuration: Double? = nil, spring: Bool = false) {
-        self.scale = scale
-        self.duration = max(0.01, duration)
-        self.fadeDuration = max(0.01, fadeDuration ?? duration)
-        self.spring = spring
+        (self.scale, self.spring) = (scale, spring)
+        (self.duration, self.fadeDuration) = (max(0.01, duration), max(0.01, fadeDuration ?? duration))
     }
 
     public static let fade = LoomFlightDrop()
@@ -23,9 +18,7 @@ public struct LoomFlightDrop {
 
 extension LoomFlightDrop {
     package struct Track: Equatable {
-        package let keyPath: String
-        package let to: CGFloat
-        package let curve: LoomCurve
+        package let keyPath: String, to: CGFloat, curve: LoomCurve
     }
 
     package var tracks: [Track] {
@@ -45,29 +38,16 @@ extension LoomFlightDrop {
 }
 
 public struct LoomFlightLaunch {
-    public var id: String
-    public var frame: CGRect
-    public var cornerRadius: CGFloat
-    public var snapshot: LoomPixelImage?
-    public var snapshotFrame: CGRect?
-    public var anchors: [String: CGPoint]
-    public var parks: Bool
-    public var timeout: Double
-    public var drop: LoomFlightDrop
+    public var id: String, frame: CGRect, cornerRadius: CGFloat
+    public var snapshot: LoomPixelImage?, snapshotFrame: CGRect?, anchors: [String: CGPoint]
+    public var parks: Bool, timeout: Double, drop: LoomFlightDrop
     public weak var conceals: LoomHostLayer?
 
     public init(id: String, frame: CGRect, cornerRadius: CGFloat = 0, snapshot: LoomPixelImage? = nil, snapshotFrame: CGRect? = nil,
                 anchors: [String: CGPoint] = [:], parks: Bool = false, timeout: Double = 1, drop: LoomFlightDrop = .fade, conceals: LoomHostLayer? = nil) {
-        self.id = id
-        self.frame = frame
-        self.cornerRadius = cornerRadius
-        self.snapshot = snapshot
-        self.snapshotFrame = snapshotFrame
-        self.anchors = anchors
-        self.parks = parks
-        self.timeout = timeout
-        self.drop = drop
-        self.conceals = conceals
+        (self.id, self.frame, self.cornerRadius) = (id, frame, cornerRadius)
+        (self.snapshot, self.snapshotFrame, self.anchors) = (snapshot, snapshotFrame, anchors)
+        (self.parks, self.timeout, self.drop, self.conceals) = (parks, timeout, drop, conceals)
     }
 
     public var isVisible: Bool { frame.width > 0 && frame.height > 0 }
@@ -91,15 +71,12 @@ public struct LoomFlightLaunch {
 }
 
 public struct LoomFlightTarget {
-    public let hold: Double
-    public let standsIn: Bool
+    public let hold: Double, standsIn: Bool
     private let inset: CGRect?
 
     package init(_ value: Value) {
         guard case let .record(fields) = value else {
-            hold = 0.5
-            standsIn = false
-            inset = nil
+            (hold, standsIn, inset) = (0.5, false, nil)
             return
         }
         hold = fields["hold"]?.asDouble.flatMap { $0.isFinite ? min(5, max(0, $0)) : nil } ?? 0.5
@@ -116,32 +93,25 @@ public struct LoomFlightTarget {
 
 public struct LoomFlightArrival {
     public struct Spot {
-        public let element: Element
-        public let frame: CGRect
-        public let target: LoomFlightTarget
+        public let element: Element, frame: CGRect, target: LoomFlightTarget
         package let content: CGRect
 
         package init(element: Element, frame: CGRect) {
-            self.element = element
-            self.frame = frame
+            (self.element, self.frame) = (element, frame)
             target = LoomFlightTarget(element.style.flightTarget)
             content = target.content(in: frame)
         }
     }
 
     package let spots: [Spot]
-    package let source: CGRect
-    package let snapshot: CGRect
+    package let source: CGRect, snapshot: CGRect
     package let anchors: [String: CGPoint]
     public let since: TimeInterval
     package let union: CGRect
 
     package init(spots: [Spot], source: CGRect, snapshot: CGRect, anchors: [String: CGPoint], since: TimeInterval) {
-        self.spots = spots
-        self.source = source
-        self.snapshot = snapshot
-        self.anchors = anchors
-        self.since = since
+        (self.spots, self.source, self.snapshot) = (spots, source, snapshot)
+        (self.anchors, self.since) = (anchors, since)
         union = spots.reduce(CGRect.null) { $0.union($1.content) }
     }
 

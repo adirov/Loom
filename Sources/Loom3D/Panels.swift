@@ -333,15 +333,10 @@ extension LoomScenePlugin {
 }
 
 final class PanelTexture {
-    var surfaces: [IOSurface] = []
-    var textures: [MTLTexture] = []
+    var surfaces: [IOSurface] = [], textures: [MTLTexture] = []
     var current = -1
-    var pixelWidth = 0
-    var pixelHeight = 0
-    var scale: CGFloat = 0
-    var dirty = true
-    var animateUntil: Double = 0
-    var rasters = 0
+    var pixelWidth = 0, pixelHeight = 0, scale: CGFloat = 0
+    var dirty = true, animateUntil: Double = 0, rasters = 0
 
     var bytes: Int { pixelWidth * pixelHeight * 4 * surfaces.count }
 

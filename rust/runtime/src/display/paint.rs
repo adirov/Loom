@@ -41,6 +41,7 @@ pub struct Paint {
     pub natural: bool,
     pub insets: bool,
     pub masks: bool,
+    pub has_state: bool,
 }
 
 impl Default for Paint {
@@ -61,6 +62,7 @@ impl Default for Paint {
             natural: false,
             insets: false,
             masks: false,
+            has_state: false,
         }
     }
 }
@@ -191,7 +193,7 @@ impl Paint {
     pub(crate) fn apply_effects(&mut self, effects: Option<&super::effects::Effects>) {
         if let Some(effects) = effects {
             self.masks = effects.is_mask;
-            if effects.segments.as_deref().is_some_and(|segments| segments.disabled) {
+            if effects.segments().as_deref().is_some_and(|segments| segments.disabled) {
                 self.opacity *= super::segments::DISABLED_OPACITY;
             }
         }

@@ -3,7 +3,7 @@ use super::super::exit_picture;
 use super::{Departure, NIL, PageLayout, Source};
 use crate::binary::DecodeProfile;
 use crate::display::timing::MotionLimits;
-use crate::display::{Affine, Command, Effect, Effects, Op, Scene, Step, Theme, motion::Motions};
+use crate::display::{Affine, Command, Effect, Effects, ExitSlides, Op, Scene, Step, Theme, motion::Motions};
 use crate::document::decode;
 use crate::layout::box_model::Size;
 use crate::layout::engine::TextAnswer;
@@ -59,12 +59,13 @@ fn departure(d: &Departure, time: f64) -> String {
     format!("{:?} {:?} {} {} {} {style} {poses:?}", d.element, d.owner, d.sinks, d.lifts, d.settled)
 }
 
-fn source(s: &Source, time: f64) -> String {
+fn source(s: &Source, slides: &ExitSlides, time: f64) -> String {
     let later = [0.0, 0.1, 0.45].map(|later| time + later);
     let fades: Vec<_> = s.fades.iter().map(|(range, fade)| (range, later.map(|at| fade.factor(at)))).collect();
     let scale = s.scale.as_ref().map(|scale| later.map(|at| scale.sample(at)));
     let place = (s.scope, s.start, s.end, s.element, s.id, s.host, s.parent, s.frame);
-    format!("{place:?} {fades:?} {:?} {scale:?} {}", s.matched, departure(&s.departure, time))
+    let slides: Vec<_> = slides.places(s.slides.clone()).map(|(part, at)| (at, later.map(|now| slides.at(part, time, now)))).collect();
+    format!("{place:?} {fades:?} {:?} {scale:?} {slides:?} {}", s.matched, departure(&s.departure, time))
 }
 
 impl<'a> Shown<'a> {
@@ -104,7 +105,7 @@ impl<'a> Shown<'a> {
         let exits = &self.scene.exits;
         let samples = exits.samples.iter().map(|s| (s.zoom, s.host, s.time, s.id, s.frame, s.pose, s.sinks));
         let samples: Vec<_> = samples.collect();
-        let sources = exits.sources.iter().map(|s| source(s, time)).collect();
+        let sources = exits.sources.iter().map(|s| source(s, &exits.slides, time)).collect();
         (sources, format!("{samples:?} {} {:?}", exits.active.len(), self.scene.wake))
     }
 }
@@ -208,6 +209,31 @@ fn a_departing_group_keeps_moving_to_its_last_layout_frame() {
     assert_eq!(sample.pose.offset.x, 0.);
     assert!(geometry.frame.x > captured.x && geometry.frame.x < captured.x + 40.);
     assert!((geometry.delta.tx - (geometry.frame.x - captured.x)).abs() < 1e-9);
+}
+
+#[test]
+fn a_motion_that_turns_without_a_new_layout_is_remembered_as_it_goes_now() {
+    let bytes = page();
+    let [remembered, fresh] = [false, true].map(|forgets| {
+        let mut shown = Shown::open(&bytes, forgets);
+        shown.act(Act::Do("flip"));
+        shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+        shown.draw(0.0);
+        let element = shown.scene.exits.sources.iter().map(|source| source.element)
+            .find(|&element| shown.page.layout.n(element).kind == Kind::HStack).unwrap();
+        let model = shown.page.layout.n(element).frame;
+        let motions = Motions { duration: 0.5, ..Default::default() };
+        shown.page.effects.insert(element, Effects { motions: Some(motions), ..Default::default() }.into());
+        for (x, time) in [(0., 1.0), (40., 1.1), (90., 1.2), (20., 1.3)] {
+            shown.page.layout.tree.put(element, Frame { x: model.x + x, ..model });
+            shown.page.repaint(element);
+            shown.draw(time);
+        }
+        let exits = &shown.scene.exits;
+        assert!(!exits.slides.is_empty());
+        exits.sources.iter().map(|s| source(s, &exits.slides, 1.3)).collect::<Vec<_>>()
+    });
+    assert_eq!(remembered, fresh);
 }
 
 #[test]

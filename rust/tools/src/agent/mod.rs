@@ -1,3 +1,5 @@
+pub mod task;
+
 use crate::{
     Record, Value,
     arguments::{Arguments, Configured},

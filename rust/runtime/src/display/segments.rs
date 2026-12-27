@@ -242,7 +242,7 @@ impl SegmentTitles {
 
 impl PageLayout {
     pub fn segment_titles(&self, element: u32) -> Option<(&SegmentTitles, bool)> {
-        let titles = self.effects.get(&element)?.segments.as_deref()?;
+        let titles = self.effects.get(&element)?.segments()?;
         let node = self.layout.tree.nodes.get(element as usize)?;
         Some((titles, node.has(bit::RTL)))
     }

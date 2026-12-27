@@ -1,10 +1,7 @@
 import LoomCore
 
 struct LoomAudioTrustLimits: Equatable {
-    let voices: Int
-    let volume: Float
-    let emitters: Int
-    let allowsMusic: Bool
+    let voices: Int, volume: Float, emitters: Int, allowsMusic: Bool
 
     init(_ trust: LoomTrust) {
         switch trust {
@@ -48,16 +45,10 @@ struct LoomAudioVolumes: Equatable {
 }
 
 struct LoomAudioConfiguration: Equatable {
-    let volumes: LoomAudioVolumes
-    let voices: Int
-    let range: Float?
-    let rolloff: Float
-    let hrtf: Bool
-    let paused: Bool
-    let listener: String
-    let music: String?
-    let loopMusic: Bool
-    let crossfade: Double
+    let volumes: LoomAudioVolumes, voices: Int
+    let range: Float?, rolloff: Float, hrtf: Bool
+    let paused: Bool, listener: String
+    let music: String?, loopMusic: Bool, crossfade: Double
 
     init(_ value: Value, limits: LoomAudioTrustLimits) {
         let record: LoomRecord? = { if case let .record(record) = value { return record }; return nil }()

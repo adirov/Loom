@@ -65,6 +65,7 @@ public struct ReorderDrag {
 
     public mutating func springsToPointer() -> Bool {
         defer { followed = true }
+        if loomRustControls { return loom_reorder_spring(drag, followed) }
         return !followed && !grid && !(horizontal && hold)
     }
 
@@ -113,6 +114,10 @@ public enum ReorderMove: CaseIterable {
     }
 
     public static func destination(from index: Int, by offset: Int, in range: ClosedRange<Int>) -> Int? {
+        if loomRustControls {
+            let target = loom_reorder_offset(index, offset, range.lowerBound, range.upperBound)
+            return target < 0 ? nil : target
+        }
         let target = index + offset
         return range.contains(target) ? target : nil
     }

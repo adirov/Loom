@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -52,7 +53,7 @@ final class LoomLazyTextFindRows {
     func keep(_ row: LoomLazyTextFindRow, at index: Int) {
         room += rows.removeValue(forKey: index)?.size ?? 0
         let size = row.size
-        guard row.texts.isComplete, size <= room else { return }
+        guard loomRustControls ? loom_find_keep(row.texts.isComplete, size, room) : (row.texts.isComplete && size <= room) else { return }
         room -= size
         rows[index] = row
     }

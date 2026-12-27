@@ -822,6 +822,10 @@ impl Tree {
         self.n(e).kind == Kind::ForEach && self.scroll(e).is_some_and(|s| s.rows != NIL)
     }
 
+    pub(super) fn largest_rows(&mut self) -> Option<&mut super::rows::Rows> {
+        self.rows.items.iter_mut().max_by_key(|rows| rows.elements.capacity())
+    }
+
     pub fn make_lazy(&mut self, e: u32) -> &mut super::rows::Rows {
         if self.own_scroll(e).rows == NIL {
             let rows = self.rows.insert(Default::default());

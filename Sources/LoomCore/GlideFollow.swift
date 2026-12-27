@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum LoomGlideFollow {
@@ -39,22 +40,18 @@ public enum LoomGlideFollow {
 
 package struct LoomGlideTrail: Equatable {
     package enum Step: Equatable {
-        case stop
-        case keep
+        case stop, keep
         case shift(CGFloat, LoomGlideTrail)
         case install(LoomGlideTrail)
     }
 
-    package let times: [TimeInterval]
-    package let positions: [CGFloat]
-    package let base: CGFloat
-    package let begin: TimeInterval
-    package let span: TimeInterval
+    package let times: [TimeInterval], positions: [CGFloat], base: CGFloat, begin: TimeInterval, span: TimeInterval
 
     package var keyTimes: [Double] { times.map { ($0 - times[0]) / span } }
 
     package func matches(_ times: [TimeInterval], _ values: [CGFloat], base: CGFloat) -> Bool {
         guard times.count == self.times.count, values.count == positions.count else { return false }
+        if loomRustControls { return times.indices.allSatisfy { loom_trail_match(times[$0], self.times[$0], values[$0], positions[$0], base) } }
         for index in times.indices where abs(times[index] - self.times[index]) > 0.000001 || abs(values[index] + base - positions[index]) > 0.001 {
             return false
         }
@@ -64,9 +61,9 @@ package struct LoomGlideTrail: Equatable {
     package static func step(from current: LoomGlideTrail?, times: [TimeInterval], values: [CGFloat], base: CGFloat, begin: (TimeInterval) -> TimeInterval) -> Step {
         guard let first = times.first, let last = times.last, values.contains(where: { abs($0) > 0.01 }) else { return .stop }
         if let current, current.matches(times, values, base: base) {
-            let shift = current.base - base
+            let shift = loomRustControls ? CGFloat(loom_trail_step(base, current.base)) : current.base - base
             return shift == 0 ? .keep : .shift(shift, current)
         }
-        return .install(LoomGlideTrail(times: times, positions: values.map { $0 + base }, base: base, begin: begin(first), span: max(last - first, 1.0 / 240)))
+        return .install(LoomGlideTrail(times: times, positions: values.map { $0 + base }, base: base, begin: begin(first), span: loomRustControls ? loom_trail_span(last, first) : max(last - first, 1.0 / 240)))
     }
 }

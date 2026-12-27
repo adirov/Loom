@@ -86,6 +86,15 @@ final class RustSceneLayerTests: Loom3DTestCase {
         update(view); try assertSceneIsSeen(view, plugin, "no change")
     }
 
+    func testPanelContentsDoNotStartTheSwiftScene() throws {
+        let (view, plugin) = try open("Panel3D(.texture, width: 2) { Rect().fill(.red).frame(width: 40, height: 40) }.frame(width: 40, height: 40).material(.unlit)")
+        XCTAssertTrue(view.rustDeferredLayout)
+        XCTAssertTrue(plugin.usesPageScene)
+        XCTAssertNil(plugin.legacyScene)
+        XCTAssertNil(plugin.container)
+        XCTAssertFalse(try isSeen(plugin, in: view))
+    }
+
     func testAPlainSceneStaysWithRust() throws {
         let (view, plugin) = try open("Mesh(.box).material(.unlit(\"#ff8800\"))")
         for _ in 1 ... 2 {

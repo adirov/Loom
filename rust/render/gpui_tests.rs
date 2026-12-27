@@ -1161,7 +1161,7 @@ mod hosted_tests;
 mod vector_tests;
 
 #[path = "page_tests.rs"]
-mod page_tests;
+pub(super) mod page_tests;
 
 #[test]
 fn retained_text_pieces_reassemble_the_original_line() {

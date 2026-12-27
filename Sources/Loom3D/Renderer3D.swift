@@ -22,9 +22,7 @@ extension ModelTexture3D {
 }
 
 final class GPUMesh: TerrainUpload3D {
-    let vertices: MTLBuffer
-    let indices: MTLBuffer
-    let indexCount: Int
+    let vertices: MTLBuffer, indices: MTLBuffer, indexCount: Int
 
     let primitive: MTLPrimitiveType
     let indexType: MTLIndexType
@@ -57,9 +55,7 @@ final class GPUMesh: TerrainUpload3D {
 }
 
 final class GPUSkinnedMesh: ModelUpload3D {
-    let vertices: MTLBuffer
-    let indices: MTLBuffer
-    let indexCount: Int
+    let vertices: MTLBuffer, indices: MTLBuffer, indexCount: Int
 
     init?(_ submesh: ModelSubmesh3D, device: MTLDevice) {
         guard !submesh.indices.isEmpty, !submesh.vertices.isEmpty,
@@ -110,15 +106,12 @@ extension ModelSubmesh3D {
 
 struct Instance3D {
     var m: M4
-    var color: UInt32
-    var params: UInt32
-    var boneOffset: UInt32 = 0
-    var boneCount: UInt32 = 0
+    var color: UInt32, params: UInt32
+    var boneOffset: UInt32 = 0, boneCount: UInt32 = 0
 }
 
 struct ModelSurface3D {
-    var glow = F4.zero
-    var mode = F4(-1, 0, 0, 0)
+    var glow = F4.zero, mode = F4(-1, 0, 0, 0)
 
     enum Part { case plain, solid, clear }
 
@@ -137,19 +130,14 @@ struct ModelSurface3D {
 struct PanelDraw {
     var instance: Instance3D
     var texture: MTLTexture
-    var bevel: Float = 0
-    var shade: Float = 1
+    var bevel: Float = 0, shade: Float = 1
 }
 
 struct Uniforms3D {
-    var viewProj = M4(diagonal: F4(1, 1, 1, 1))
-    var lightViewProj = M4(diagonal: F4(1, 1, 1, 1))
+    var viewProj = M4(diagonal: F4(1, 1, 1, 1)), lightViewProj = M4(diagonal: F4(1, 1, 1, 1))
     var camPos = F4(0, 0, 0, 0)
-    var lightDir = F4(0, -1, 0, 0)
-    var lightColor = F4(0, 0, 0, 0)
-    var ambient = F4(0, 0, 0, 0)
-    var fogColor = F4(0, 0, 0, 0)
-    var fog = F4(0, 0, 0, 0)
+    var lightDir = F4(0, -1, 0, 0), lightColor = F4(0, 0, 0, 0), ambient = F4(0, 0, 0, 0)
+    var fogColor = F4(0, 0, 0, 0), fog = F4(0, 0, 0, 0)
     var pointPos: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     var pointColor: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     var clock = F4.zero
@@ -157,24 +145,15 @@ struct Uniforms3D {
     var shadow = F4(0, 0.0015, 0.65, 1)
     var occluders = SIMD64<Float>()
     var pushers = SIMD16<Float>()
-    var camRight = F4(1, 0, 0, 0)
-    var camUp = F4(0, 1, 0, 0)
-    var wind = F4.zero
-    var weather = F4(0, 0, 1, 0)
-    var clouds = F4.zero
-    var cloudDrift = F4.zero
-    var phases = F4.zero
+    var camRight = F4(1, 0, 0, 0), camUp = F4(0, 1, 0, 0)
+    var wind = F4.zero, weather = F4(0, 0, 1, 0)
+    var clouds = F4.zero, cloudDrift = F4.zero, phases = F4.zero
 }
 
 public struct Frame3DStats {
-    public var drawCalls = 0
-    public var instances = 0
-    public var culled = 0
-    public var triangles = 0
-    public var skipped = 0
+    public var drawCalls = 0, instances = 0, culled = 0, triangles = 0, skipped = 0
     public var gpuMs: Double = 0
-    public var drawableBytes = 0
-    public var drawableWaitMs: Double = 0
+    public var drawableBytes = 0, drawableWaitMs: Double = 0
 }
 
 struct GlyphResources {
@@ -182,10 +161,8 @@ struct GlyphResources {
     let pipelines: GlyphPipelineSet?
     let grassGBuffer: MTLRenderPipelineState?
     let vignette: MTLRenderPipelineState?
-    let particles: MTLRenderPipelineState?
-    let particlesGBuffer: MTLRenderPipelineState?
-    let shadowCutout: MTLRenderPipelineState?
-    let shadowCutoutModel: MTLRenderPipelineState?
+    let particles: MTLRenderPipelineState?, particlesGBuffer: MTLRenderPipelineState?
+    let shadowCutout: MTLRenderPipelineState?, shadowCutoutModel: MTLRenderPipelineState?
 }
 
 struct GlyphPipelineSet {

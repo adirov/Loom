@@ -127,7 +127,7 @@ impl PageLayout {
     }
 
     pub(crate) fn path_shift(&self, e: u32) -> Option<PathShift> {
-        let path = self.effects.get(&e)?.scroll_path.as_ref()?;
+        let path = self.effects.get(&e)?.scroll_path()?;
         path.change(self.page_offset?, self.layout.tree.n(e).has(bit::MIRRORED))
     }
 }

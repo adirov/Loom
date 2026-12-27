@@ -1,0 +1,33 @@
+{
+  "about": "The page writes into the field that has the focus",
+  "page": {
+    "loom": [
+      "state name = \"\"",
+      "state last = \"\"",
+      "ZStack {",
+      "    VStack(spacing: 4) {",
+      "        TextField(\"Name\", text: $name).id(\"name\").frame(width: 280).onChange { last = newValue; emit(\"change\", \"name\", newValue) }.onFocus { emit(\"focus\", \"name\", focused) }",
+      "        Text(\"Last: \" + last).id(\"last\")",
+      "        Text(\"Focus: \" + focusedField).id(\"focused\")",
+      "    }",
+      "}"
+    ],
+    "width": 300, "height": 480
+  },
+  "frames": 78,
+  "events": [
+    {"at": 0.0, "kind": "open", "about": "the page writes into the field"},
+    {"at": 0.1, "kind": "set", "state": "name", "to": "1234"},
+    {"at": 0.2, "kind": "focus", "id": "name"},
+    {"at": 0.3, "kind": "select", "from": 2, "to": 2},
+    {"at": 0.4, "kind": "set", "state": "name", "to": "12 34"},
+    {"at": 0.5, "kind": "type", "text": "x"},
+    {"at": 0.6, "kind": "key", "key": "z", "modifiers": ["ctrl"]},
+    {"at": 0.7, "kind": "set", "state": "name", "to": "other"},
+    {"at": 0.8, "kind": "key", "key": "z", "modifiers": ["ctrl"]},
+    {"at": 0.9, "kind": "select", "from": 1, "to": 3},
+    {"at": 1.0, "kind": "set", "state": "name", "to": "OTHER"},
+    {"at": 1.1, "kind": "set", "state": "name", "to": "e\u0301"},
+    {"at": 1.2, "kind": "set", "state": "name", "to": "é"}
+  ]
+}

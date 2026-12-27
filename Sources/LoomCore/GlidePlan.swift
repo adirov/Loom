@@ -1,27 +1,21 @@
 import CLoomBridge
 import LoomBridge
 import Foundation
+import LoomGeometry
 
-package let loomRustControls = ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
+package let loomRustControls = loomRustGeometry
 
 package struct LoomGlideFrames: Equatable {
     static let fallbackPeriod: TimeInterval = 1.0 / 60
 
-    package let phase: TimeInterval
-    package let period: TimeInterval
+    package let phase: TimeInterval, period: TimeInterval
 
     package init(phase: TimeInterval, period: TimeInterval) {
-        self.phase = phase
-        self.period = period.isFinite && period > 0 ? period : Self.fallbackPeriod
+        (self.phase, self.period) = (phase, period.isFinite && period > 0 ? period : Self.fallbackPeriod)
     }
 
-    func frame(_ index: Double) -> TimeInterval {
-        phase + index * period
-    }
-
-    func nearestIndex(to t: TimeInterval) -> Double {
-        ((t - phase) / period).rounded()
-    }
+    func frame(_ index: Double) -> TimeInterval { phase + index * period }
+    func nearestIndex(to t: TimeInterval) -> Double { ((t - phase) / period).rounded() }
 }
 
 package struct LoomGlidePlan {
@@ -131,6 +125,10 @@ package struct LoomGlidePlan {
         if let rust { return rust.use { loom_glide_speed($0, t) } }
         guard t < finish else { return 0 }
         return CGFloat(abs(momentum.speed(at: max(0, t - anchorTime))))
+    }
+
+    package func tick(at t: Double, current: CGFloat, limit: CGFloat, prepare: Bool) -> LoomGlideTick? {
+        rust?.use { loom_glide_tick($0, t, current, limit, prepare) }
     }
 
     package func offset(at t: TimeInterval) -> CGFloat {

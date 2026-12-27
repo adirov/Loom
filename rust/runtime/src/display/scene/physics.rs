@@ -1,4 +1,6 @@
 mod commands;
+mod confetti;
+mod grab;
 pub(crate) mod events;
 mod layers;
 pub(in crate::display) mod links;
@@ -98,6 +100,7 @@ enum Shape {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::display) struct Body {
     kind: BodyType,
+    drag: bool,
     platformer: Option<platformer::Spec>,
     shape: Option<Shape>,
     radius: Option<f32>,
@@ -138,6 +141,7 @@ impl Body {
         let shape = f.input("shape")?;
         Ok(Self {
             kind,
+            drag: flag(f, "drag", false)?,
             platformer: if name.text() == Some("platformer") { Some(platformer::Spec::read(f)?) } else { None },
             shape: shape.text().map(|name| match name {
                 "circle" => Shape::Circle,
@@ -219,6 +223,8 @@ pub(crate) struct Simulations {
     first: Option<InstanceId>,
     primary: Option<InstanceId>,
     pub heard: events::Heard,
+    host_tick: bool,
+    pending_tick: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -232,6 +238,19 @@ impl super::Scene {
     pub(crate) fn physics_worlds(&self) -> Option<Arc<std::sync::Mutex<Simulations>>> {
         let held = self.simulations.lock().is_ok_and(|sims| !sims.worlds.is_empty());
         held.then(|| self.simulations.clone())
+    }
+
+    pub fn take_physics_tick(&self) -> Option<f64> {
+        let mut sims = self.simulations.lock().ok()?;
+        sims.host_tick = !sims.heard.has("tick");
+        sims.pending_tick.take()
+    }
+
+    pub(crate) fn host_physics_moving(&self) -> bool {
+        self.simulations.lock().is_ok_and(|sims| {
+            sims.host_tick && sims.primary.and_then(|id| sims.worlds.get(&id))
+                .is_some_and(|sim| !sim.config.paused && sim.config.time_scale > 0.)
+        })
     }
 
     pub fn physics_ticks(&self, now: f64) -> Option<PhysicsTicks> {
@@ -267,6 +286,8 @@ struct Simulation {
     heard: events::Heard,
     was_awake: bool,
     last_tick: f64,
+    grab: Option<grab::Grab>,
+    confetti: confetti::Confetti,
     shown_alpha: f32,
     started: bool,
 }
@@ -418,7 +439,7 @@ impl Simulations {
                 soft.drawn = false;
             }
             let active = !sim.config.paused
-                && (sim.world.awake_body_count() > 0 || sim.softs_move() || sim.heard.keeps_time());
+                && (sim.world.awake_body_count() > 0 || sim.softs_move() || sim.heard.keeps_time() || sim.confetti.active());
             if active {
                 sim.started = true;
             }
@@ -441,6 +462,7 @@ impl Simulation {
     }
 
     fn step(&mut self) {
+        self.confetti.step(self.clock.dt() as f32, &self.config, self.size[1]);
         self.step_controllers();
         self.couple(self.clock.dt() as f32);
         self.world.step(self.clock.dt() as f32, self.config.substeps);
@@ -541,6 +563,8 @@ impl Simulation {
             soft_limit: if trust == Trust::Untrusted { 96 } else { 384 },
             soft_time: 0.,
             soft_alpha: 1.,
+            grab: None,
+            confetti: confetti::Confetti::new(trust, config.seed),
             shown_alpha: 1.,
             started: false,
             heard: Default::default(),
@@ -559,6 +583,9 @@ impl Simulation {
     }
 
     fn remove(&mut self, id: InstanceId) {
+        if self.grab.as_ref().is_some_and(|g| g.body == Some(id)) {
+            self.release_grab();
+        }
         if let Some(m) = self.members.remove(&id) {
             self.controllers.remove(m.id);
             self.untie(|owner, target| owner == m.id || target == Some(m.id));
@@ -668,6 +695,7 @@ mod tests {
     fn moving() -> Body {
         Body {
             kind: BodyType::Dynamic,
+            drag: false,
             platformer: None,
             shape: Some(Shape::Rounded),
             radius: Some(2.),
@@ -708,6 +736,51 @@ mod tests {
         worlds
             .place(WORLD, ITEM, item(None), V2::ZERO, 0.)
             .unwrap()
+    }
+
+    #[test]
+    fn dragging_a_body_moves_the_joint_and_releases_it_on_drop_or_removal() {
+        let mut sims = Simulations::default();
+        let mut box_item = item(None);
+        box_item.body.drag = true;
+        sims.begin(WORLD, FRAME, config(), Trust::App, 0.);
+        sims.place(WORLD, ITEM, box_item, V2::new(0.12, 0.12), 0.).unwrap();
+        sims.finish();
+        let scene = super::super::Scene {
+            simulations: Arc::new(std::sync::Mutex::new(sims)),
+            ..Default::default()
+        };
+        let send = |phase: u32, x| scene.physics_pointer(phase | 16, [x, 36.], |_| Some([20., 30.]));
+        assert!(send(4, 5.).is_none());
+        assert_eq!(send(4, 26.).unwrap().0, "");
+        let held = || scene.simulations.lock().unwrap().worlds[&WORLD].grab.as_ref().and_then(|g| g.joint);
+        assert!(held().is_some());
+        assert_eq!(send(5, 29.).unwrap().0, "");
+        assert_eq!(send(5, 34.).unwrap().0, "drag");
+        assert_eq!(send(6, 39.).unwrap().0, "drop");
+        assert!(held().is_none());
+        assert!(send(6, 39.).is_none());
+        assert!(send(4, 26.).is_some());
+        scene.simulations.lock().unwrap().worlds.get_mut(&WORLD).unwrap().remove(ITEM);
+        assert!(held().is_none());
+    }
+
+    #[test]
+    fn host_ticks_keep_an_empty_physics_container_alive_only_while_enabled() {
+        let mut sims = Simulations::default();
+        let frame = FRAME;
+        let mut cfg = config();
+        let id = InstanceId(41);
+        sims.begin(id, frame, cfg.clone(), Trust::App, 0.);
+        sims.finish();
+        let mut scene = super::super::Scene::default();
+        scene.simulations = Arc::new(std::sync::Mutex::new(sims));
+        assert!(!scene.host_physics_moving());
+        assert_eq!(scene.take_physics_tick(), None);
+        assert!(scene.host_physics_moving());
+        cfg.paused = true;
+        scene.simulations.lock().unwrap().begin(id, frame, cfg, Trust::App, 1.);
+        assert!(!scene.host_physics_moving());
     }
 
     #[test]

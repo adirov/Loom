@@ -3,16 +3,10 @@ import LoomCore
 import LoomSIMD
 
 struct SceneCamera3D: Equatable {
-    var kind = "perspective"
-    var fov: Float = 50
-    var size: Float = 10
-    var position = F3(0, 6, 10)
-    var target = F3(0, 0, 0)
-    var follow = ""
-    var offset = F3(0, 7, 7)
-    var smoothing: Float = 0.15
-    var ortho = false
-    var shift = SIMD2<Float>(0, 0)
+    var kind = "perspective", fov: Float = 50, size: Float = 10
+    var position = F3(0, 6, 10), target = F3(0, 0, 0)
+    var follow = "", offset = F3(0, 7, 7), smoothing: Float = 0.15
+    var ortho = false, shift = SIMD2<Float>(0, 0)
 
     init(_ value: Value? = nil) {
         if case let .record(fields)? = value {

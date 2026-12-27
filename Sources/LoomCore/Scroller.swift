@@ -3,17 +3,12 @@ import Foundation
 import LoomGeometry
 
 public struct LoomScroller {
-    public static let reach: CGFloat = 12
-    public static let shortest: CGFloat = 24
-    public static let squeezed: CGFloat = 8
-    public static let width: CGFloat = 3
-    public static let hoverWidth: CGFloat = 7
-    public static let inset: CGFloat = 2
-    public static let hold = 1.0
-    public static let fade = 0.3
+    public static let reach: CGFloat = 12, shortest: CGFloat = 24, squeezed: CGFloat = 8
+    public static let width: CGFloat = 3, hoverWidth: CGFloat = 7, inset: CGFloat = 2
+    public static let hold = 1.0, fade = 0.3
 
     private let start: CGFloat, track: CGFloat, visible: CGFloat, content: CGFloat
-    private var bar: LoomScrollBar { .init(start: start, track: track, visible: visible, content: content) }
+    fileprivate var bar: LoomScrollBar { .init(start: start, track: track, visible: visible, content: content) }
     public init(start: CGFloat, track: CGFloat, visible: CGFloat, content: CGFloat) {
         (self.start, self.track, self.visible, self.content) = (start, track, visible, content)
     }
@@ -73,6 +68,13 @@ public struct LoomScrollTrack {
                  chromeInsets: (top: CGFloat, bottom: CGFloat), style: LoomScrollIndicator.Style?, margin: CGFloat = 0,
                  fixedWidths: (resting: CGFloat, expanded: CGFloat)? = nil, minimumTrack: CGFloat = 0, offset: CGFloat = 0) {
         (self.width, self.style, self.fixedWidths, self.offset) = (width, style, fixedWidths, offset)
+        if loomRustControls {
+            let result = loom_indicator_track(LoomScrollIndicator.indicator(style), height, contentHeight, scrollerInsets.top, scrollerInsets.bottom, chromeInsets.top, chromeInsets.bottom, margin, minimumTrack)
+            guard result.needed else { return nil }
+            (top, length) = (CGFloat(result.top), CGFloat(result.length))
+            scroller = LoomScroller(start: result.start, track: result.track, visible: height, content: contentHeight)
+            return
+        }
         let insets: (top: CGFloat, bottom: CGFloat) = style != nil ? LoomScrollIndicator.trackInsets(scroller: scrollerInsets, chrome: chromeInsets, style: style) : (max(0, scrollerInsets.top), max(0, scrollerInsets.bottom))
         (top, length) = (insets.top, height - insets.top - insets.bottom)
         scroller = LoomScroller(start: top + margin, track: minimumTrack > 0 ? max(minimumTrack, length - margin * 2) : length - margin * 2, visible: height, content: contentHeight)
@@ -83,18 +85,28 @@ public struct LoomScrollTrack {
                   scrollerInsets: element.shownScrollerInsets, chromeInsets: (element.contentInsetTop, element.contentInsetBottom),
                   style: style, margin: margin, fixedWidths: fixedWidths, offset: element.scrollOffset.y)
     }
+    private func indicator(_ value: CGFloat?) -> LoomIndicatorKnob {
+        .init(bar: scroller.bar, style: LoomScrollIndicator.indicator(style), width: width,
+              normal: Double(fixedWidths?.resting ?? .nan), hover: Double(fixedWidths?.expanded ?? .nan), offset: Double(value ?? offset))
+    }
     public var knob: CGRect { rect(expanded: false) }
     public func rect(at offset: CGFloat? = nil, expanded: Bool, scale: CGFloat? = nil) -> CGRect {
+        if loomRustControls {
+            let rect = loom_indicator_frame(indicator(offset), expanded, Double(scale ?? .nan))
+            return CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+        }
         let at = offset ?? self.offset, rawLength = scroller.length(at: at), height = scale.map { (rawLength * $0).rounded() / $0 } ?? rawLength
         let rawY = scroller.position(at: at, length: height), y = scale.map { (rawY * $0).rounded() / $0 } ?? rawY
         let w = fixedWidths.map { expanded ? $0.expanded : $0.resting } ?? LoomScrollIndicator.width(expanded: expanded, style: style)
         return CGRect(x: width - LoomScrollIndicator.inset(style: style) - w, y: y, width: w, height: height)
     }
     public func contains(_ point: CGPoint, at offset: CGFloat? = nil) -> Bool {
+        if loomRustControls { return loom_indicator_contains(indicator(offset), point.x, point.y, top, length) }
         let edge = width - LoomScroller.reach, left = style == nil ? edge : min(edge, rect(at: offset, expanded: false).minX, rect(at: offset, expanded: true).minX)
         return point.x >= left && point.x <= width && point.y >= top && point.y < top + length
     }
     public func offset(at y: CGFloat, grab: CGFloat, from offset: CGFloat? = nil, scale: CGFloat? = nil) -> CGFloat {
-        scroller.offset(dragging: y, grab: grab, length: rect(at: offset, expanded: false, scale: scale).height)
+        if loomRustControls { return loom_indicator_drag(indicator(offset), y, grab, Double(scale ?? .nan)) }
+        return scroller.offset(dragging: y, grab: grab, length: rect(at: offset, expanded: false, scale: scale).height)
     }
 }

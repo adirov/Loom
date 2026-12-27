@@ -1,9 +1,7 @@
 import Foundation
 
 public struct LoomScrollDestination {
-    public let scroll: Element
-    public let offset: CGFloat
-    public let sticksToBottom: Bool
+    public let scroll: Element, offset: CGFloat, sticksToBottom: Bool
 }
 
 public extension LoomScrollRequest {
@@ -37,29 +35,16 @@ public extension LoomScrollRequest {
         case let .anchor(anchor, offset):
             guard let scroll = nearest(to: element, where: { $0.kind.isScroll }),
                   let target = LoomScrollTargeting.elementTargetOffset(
-                    elementFrame: frame(element),
-                    viewportFrame: frame(scroll),
-                    scrollOffset: scroll.scrollOffset,
-                    viewportSize: scroll.frame.size,
-                    insetTop: scroll.contentInsetTop,
-                    insetBottom: scroll.contentInsetBottom,
-                    horizontal: scroll.kind == .hscroll,
-                    rightToLeft: scroll.rightToLeft,
-                    isPager: scroll.isPager,
-                    anchor: anchor,
-                    offset: offset
-                  ) else { return nil }
+                    elementFrame: frame(element), viewportFrame: frame(scroll), scrollOffset: scroll.scrollOffset,
+                    viewportSize: scroll.frame.size, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom,
+                    horizontal: scroll.kind == .hscroll, rightToLeft: scroll.rightToLeft, isPager: scroll.isPager,
+                    anchor: anchor, offset: offset) else { return nil }
             return .init(scroll: scroll, offset: target, sticksToBottom: false)
         case let .reveal(gap):
             guard let scroll = nearest(to: element, where: { $0.kind == .scroll }),
                   let target = LoomScrollTargeting.revealRowOffset(
-                    rowFrame: frame(element),
-                    viewportFrame: frame(scroll),
-                    scrollOffsetY: scroll.scrollOffset.y,
-                    insetTop: scroll.contentInsetTop,
-                    insetBottom: scroll.contentInsetBottom,
-                    gap: gap
-                  ) else { return nil }
+                    rowFrame: frame(element), viewportFrame: frame(scroll), scrollOffsetY: scroll.scrollOffset.y,
+                    insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, gap: gap) else { return nil }
             return .init(scroll: scroll, offset: target, sticksToBottom: false)
         }
     }

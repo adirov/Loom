@@ -26,6 +26,19 @@ impl ProjectivePose {
             && self.yx == 0.
     }
 
+    pub(super) fn bounds(self, frame: Frame) -> Frame {
+        let Point { x, y } = self.center;
+        crate::display::Affine {
+            a: self.xx,
+            b: self.xy,
+            c: self.yx,
+            d: self.yy,
+            tx: x - self.xx * x - self.yx * y + self.tx,
+            ty: y - self.xy * x - self.yy * y + self.ty,
+        }
+        .bounds(frame)
+    }
+
     fn unpose(self, p: Point, plugin: bool) -> Option<Point> {
         let center = self.center;
         if self.xw == 0. && self.yw == 0. && self.tw == 1. {

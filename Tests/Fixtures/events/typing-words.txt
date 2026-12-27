@@ -1,0 +1,172 @@
+== word by word to the left
+> {"at": 0.0, "kind": "open", "about": "word by word to the left"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "set", "state": "name", "to": "one two, three-four  five_six 7.5 don't"}
+  reads.name "one two, three-four  five_six 7.5 don't"
+> {"at": 0.2, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one two, three-four  five_six 7.5 don't"
+  selection 39 39
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.3, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 34 34
+> {"at": 0.4, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 30 30
+> {"at": 0.5, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 21 21
+> {"at": 0.6, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 15 15
+> {"at": 0.7, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 9 9
+> {"at": 0.8, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 4 4
+> {"at": 0.9, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 0 0
+> {"at": 1.0, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+> {"at": 1.1, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+> {"at": 1.2, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+
+== words are erased from the end
+> {"at": 1.3, "kind": "open", "about": "words are erased from the end"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.4, "kind": "set", "state": "name", "to": "one two, three-four  five_six 7.5 don't"}
+  reads.name "one two, three-four  five_six 7.5 don't"
+> {"at": 1.5, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one two, three-four  five_six 7.5 don't"
+  selection 39 39
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 1.6, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" "one two, three-four  five_six 7.5 "
+  text "one two, three-four  five_six 7.5 "
+  selection 34 34
+  undo 1
+  reads.name "one two, three-four  five_six 7.5 "
+  reads.last "Last: one two, three-four  five_six 7.5"
+> {"at": 1.7, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" "one two, three-four  five_six "
+  text "one two, three-four  five_six "
+  selection 30 30
+  reads.name "one two, three-four  five_six "
+  reads.last "Last: one two, three-four  five_six"
+> {"at": 1.8, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" "one two, three-four  "
+  text "one two, three-four  "
+  selection 21 21
+  reads.name "one two, three-four  "
+  reads.last "Last: one two, three-four"
+> {"at": 1.9, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" "one two, three-"
+  text "one two, three-"
+  selection 15 15
+  reads.name "one two, three-"
+  reads.last "Last: one two, three-"
+> {"at": 2.0, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" "one two, "
+  text "one two, "
+  selection 9 9
+  reads.name "one two, "
+  reads.last "Last: one two,"
+> {"at": 2.1, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" "one "
+  text "one "
+  selection 4 4
+  reads.name "one "
+  reads.last "Last: one"
+> {"at": 2.2, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  reads.name ""
+  reads.last "Last:"
+> {"at": 2.3, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "one two, three-four  five_six 7.5 don't"
+  text "one two, three-four  five_six 7.5 don't"
+  selection 39 39
+  undo 0
+  redo true
+  reads.name "one two, three-four  five_six 7.5 don't"
+  reads.last "Last: one two, three-four  five_six 7.5 don't"
+> {"at": 2.4, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 1
+  redo false
+  reads.name ""
+  reads.last "Last:"
+
+== words are chosen to the left
+> {"at": 2.5, "kind": "open", "about": "words are chosen to the left"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 2.6, "kind": "set", "state": "name", "to": "one two three"}
+  reads.name "one two three"
+> {"at": 2.7, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one two three"
+  selection 13 13
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 2.8, "kind": "key", "key": "left", "modifiers": ["ctrl", "shift"]}
+  selection 13 8
+> {"at": 2.9, "kind": "key", "key": "left", "modifiers": ["ctrl", "shift"]}
+  selection 13 4
+> {"at": 3.0, "kind": "key", "key": "left", "modifiers": ["shift"]}
+  selection 13 3
+> {"at": 3.1, "kind": "type", "text": "x"}
+  ! change "name" "onex"
+  text "onex"
+  selection 4 4
+  undo 1
+  reads.name "onex"
+  reads.last "Last: onex"
+> {"at": 3.2, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "one two three"
+  text "one two three"
+  selection 13 3
+  undo 0
+  redo true
+  reads.name "one two three"
+  reads.last "Last: one two three"
+
+== a word before an emoji
+> {"at": 3.3, "kind": "open", "about": "a word before an emoji"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.4, "kind": "set", "state": "name", "to": "hello 👍👍"}
+  reads.name "hello 👍👍"
+> {"at": 3.5, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "hello 👍👍"
+  selection 10 10
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 3.6, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 0 0
+> {"at": 3.7, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+> {"at": 3.8, "kind": "key", "key": "end"}
+  selection 10 10
+> {"at": 3.9, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 1
+  reads.name ""
+> {"at": 4.0, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}

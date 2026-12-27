@@ -9,15 +9,13 @@ import LoomCore
 public enum LoomScrollElasticity { case automatic, none }
 
 public enum LoomLayerScrolling {
-    static let lineScroll: CGFloat = 24
-    static let stripLineScroll: CGFloat = 12
+    static let lineScroll: CGFloat = 24, stripLineScroll: CGFloat = 12
     static let liveEndDelay: Double = 0.05
     static let scrollSettle = LoomScrollNavigationPlan.settle
     static let logsMomentum = ProcessInfo.processInfo.environment["LOOM_MOMENTUM_LOG"] == "1"
     public static var glideLookahead: CGFloat = 0.25
     static var projectionInterval: TimeInterval { max(1.0 / 60, glideLookahead.isFinite ? glideLookahead : 0.25) }
-    static let glideRampStart: Double = 0.1
-    static let glideRampStep: Double = 0.1
+    static let glideRampStart: Double = 0.1, glideRampStep: Double = 0.1
 
     @_spi(LoomTools) public static func wheelDistance(_ event: LoomInputEvent, strip: Element? = nil) -> CGFloat {
         if loomRustControls {
@@ -91,6 +89,10 @@ struct LoomGlideTrack {
     var times: [TimeInterval], offsets: [CGFloat], position: CGFloat, translation: CGFloat = 0
 
     func offset(at t: TimeInterval) -> CGFloat {
+        if loomRustControls {
+            let i = loom_glide_index(times, times.count, offsets.count, t)
+            return loom_glide_value(i < 0 ? .nan : Double(offsets[i]), translation, position, .nan)
+        }
         guard let first = times.first, let last = offsets.last else { return -position }
         if t < first { return offsets[0] + translation }
         if t >= times[times.count - 1] { return last + translation }
@@ -103,7 +105,11 @@ struct LoomGlideTrack {
     }
 
     func residualPositionY(at t: TimeInterval, lead: CGFloat) -> CGFloat {
-        lead - offset(at: t) - position
+        if loomRustControls {
+            let i = loom_glide_index(times, times.count, offsets.count, t)
+            return loom_glide_value(i < 0 ? .nan : Double(offsets[i]), translation, position, lead)
+        }
+        return lead - offset(at: t) - position
     }
 }
 

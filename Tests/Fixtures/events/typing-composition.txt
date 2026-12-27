@@ -1,0 +1,327 @@
+== composition of japanese
+> {"at": 0.0, "kind": "open", "about": "composition of japanese"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "set", "state": "name", "to": "ab"}
+  reads.name "ab"
+> {"at": 0.2, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.3, "kind": "key", "key": "left"}
+  selection 1 1
+> {"at": 0.4, "kind": "mark", "text": "に"}
+  ! change "name" "aにb"
+  text "aにb"
+  selection 2 2
+  marked 1 2
+  reads.name "aにb"
+  reads.last "Last: aにb"
+> {"at": 0.5, "kind": "mark", "text": "にほ"}
+  ! change "name" "aにほb"
+  text "aにほb"
+  selection 3 3
+  marked 1 3
+  reads.name "aにほb"
+  reads.last "Last: aにほb"
+> {"at": 0.6, "kind": "mark", "text": "日本", "selected": [0, 1]}
+  ! change "name" "a日本b"
+  text "a日本b"
+  selection 1 2
+  reads.name "a日本b"
+  reads.last "Last: a日本b"
+> {"at": 0.7, "kind": "mark", "text": "日本", "selected": [1, 2]}
+  selection 2 3
+> {"at": 0.8, "kind": "insert", "text": "日本"}
+  selection 3 3
+  undo 1
+  marked -
+> {"at": 0.9, "kind": "type", "text": "x"}
+  ! change "name" "a日本xb"
+  text "a日本xb"
+  selection 4 4
+  undo 2
+  reads.name "a日本xb"
+  reads.last "Last: a日本xb"
+> {"at": 1.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "a日本b"
+  text "a日本b"
+  selection 3 3
+  undo 1
+  redo true
+  reads.name "a日本b"
+  reads.last "Last: a日本b"
+> {"at": 1.1, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "ab"
+  text "ab"
+  selection 1 1
+  undo 0
+  reads.name "ab"
+  reads.last "Last: ab"
+> {"at": 1.2, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "a日本b"
+  text "a日本b"
+  selection 3 3
+  undo 1
+  reads.name "a日本b"
+  reads.last "Last: a日本b"
+
+== a composition is cancelled
+> {"at": 1.3, "kind": "open", "about": "a composition is cancelled"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.4, "kind": "set", "state": "name", "to": "ab"}
+  reads.name "ab"
+> {"at": 1.5, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 1.6, "kind": "select", "from": 0, "to": 1}
+  selection 0 1
+> {"at": 1.7, "kind": "mark", "text": "ni"}
+  ! change "name" "nib"
+  text "nib"
+  selection 2 2
+  marked 0 2
+  reads.name "nib"
+  reads.last "Last: nib"
+> {"at": 1.8, "kind": "mark", "text": "nih"}
+  ! change "name" "nihb"
+  text "nihb"
+  selection 3 3
+  marked 0 3
+  reads.name "nihb"
+  reads.last "Last: nihb"
+> {"at": 1.9, "kind": "insert", "text": ""}
+  ! change "name" "b"
+  text "b"
+  selection 0 0
+  undo 1
+  reads.name "b"
+  reads.last "Last: b"
+  marked -
+> {"at": 2.0, "kind": "mark", "text": "ni"}
+  ! change "name" "nib"
+  text "nib"
+  selection 2 2
+  marked 0 2
+  reads.name "nib"
+  reads.last "Last: nib"
+> {"at": 2.1, "kind": "mark", "text": ""}
+  ! change "name" "b"
+  text "b"
+  selection 0 0
+  reads.name "b"
+  reads.last "Last: b"
+  marked -
+> {"at": 2.2, "kind": "mark", "text": "ni"}
+  ! change "name" "nib"
+  text "nib"
+  selection 2 2
+  marked 0 2
+  reads.name "nib"
+  reads.last "Last: nib"
+> {"at": 2.3, "kind": "unmark"}
+  undo 2
+  marked -
+> {"at": 2.4, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "b"
+  text "b"
+  selection 0 0
+  undo 1
+  redo true
+  reads.name "b"
+  reads.last "Last: b"
+
+== undo during a composition
+> {"at": 2.5, "kind": "open", "about": "undo during a composition"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 2.6, "kind": "set", "state": "name", "to": "ab"}
+  reads.name "ab"
+> {"at": 2.7, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 2.8, "kind": "mark", "text": "ni"}
+  ! change "name" "abni"
+  text "abni"
+  selection 4 4
+  marked 2 4
+  reads.name "abni"
+  reads.last "Last: abni"
+> {"at": 2.9, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  reads.name "ab"
+  reads.last "Last: ab"
+  marked -
+> {"at": 3.0, "kind": "type", "text": "x"}
+  ! change "name" "abx"
+  text "abx"
+  selection 3 3
+  undo 1
+  reads.name "abx"
+  reads.last "Last: abx"
+> {"at": 3.1, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 0
+  redo true
+  reads.name "ab"
+  reads.last "Last: ab"
+
+== backspace during a composition
+> {"at": 3.2, "kind": "open", "about": "backspace during a composition"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.3, "kind": "set", "state": "name", "to": "ab"}
+  reads.name "ab"
+> {"at": 3.4, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 3.5, "kind": "mark", "text": "ni"}
+  ! change "name" "abni"
+  text "abni"
+  selection 4 4
+  marked 2 4
+  reads.name "abni"
+  reads.last "Last: abni"
+> {"at": 3.6, "kind": "key", "key": "backspace"}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  reads.name "ab"
+  reads.last "Last: ab"
+  marked -
+
+== keys during a composition
+> {"at": 3.7, "kind": "open", "about": "keys during a composition"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.8, "kind": "set", "state": "name", "to": "ab"}
+  reads.name "ab"
+> {"at": 3.9, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 4.0, "kind": "mark", "text": "ni"}
+  ! change "name" "abni"
+  text "abni"
+  selection 4 4
+  marked 2 4
+  reads.name "abni"
+  reads.last "Last: abni"
+> {"at": 4.1, "kind": "key", "key": "left"}
+  selection 3 3
+  undo 1
+  marked -
+> {"at": 4.2, "kind": "mark", "text": "ni"}
+  ! change "name" "abnnii"
+  text "abnnii"
+  selection 5 5
+  marked 3 5
+  reads.name "abnnii"
+  reads.last "Last: abnnii"
+> {"at": 4.3, "kind": "key", "key": "escape"}
+  ! change "name" "abni"
+  text "abni"
+  selection 3 3
+  reads.name "abni"
+  reads.last "Last: abni"
+  marked -
+> {"at": 4.4, "kind": "mark", "text": "ni"}
+  ! change "name" "abnnii"
+  text "abnnii"
+  selection 5 5
+  marked 3 5
+  reads.name "abnnii"
+  reads.last "Last: abnnii"
+> {"at": 4.5, "kind": "key", "key": "enter"}
+  undo 2
+  marked -
+> {"at": 4.6, "kind": "mark", "text": "ni"}
+  ! change "name" "abnninii"
+  text "abnninii"
+  selection 7 7
+  marked 5 7
+  reads.name "abnninii"
+  reads.last "Last: abnninii"
+> {"at": 4.7, "kind": "key", "key": "delete"}
+  ! change "name" "abnnini"
+  text "abnnini"
+  undo 4
+  reads.name "abnnini"
+  reads.last "Last: abnnini"
+  marked -
+> {"at": 4.8, "kind": "mark", "text": "ni"}
+  ! change "name" "abnninini"
+  text "abnninini"
+  selection 9 9
+  marked 7 9
+  reads.name "abnninini"
+  reads.last "Last: abnninini"
+> {"at": 4.9, "kind": "key", "key": "home"}
+  selection 0 0
+  undo 5
+  marked -
+
+== the page changes the text during a composition
+> {"at": 5.0, "kind": "open", "about": "the page changes the text during a composition"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 5.1, "kind": "set", "state": "name", "to": "ab"}
+  reads.name "ab"
+> {"at": 5.2, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 5.3, "kind": "mark", "text": "ni"}
+  ! change "name" "abni"
+  text "abni"
+  selection 4 4
+  marked 2 4
+  reads.name "abni"
+  reads.last "Last: abni"
+> {"at": 5.4, "kind": "set", "state": "name", "to": "xyz"}
+> {"at": 5.5, "kind": "insert", "text": "你"}
+  ! change "name" "ab你"
+  text "ab你"
+  selection 3 3
+  undo 1
+  reads.name "ab你"
+  reads.last "Last: ab你"
+  marked -

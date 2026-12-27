@@ -231,6 +231,9 @@ impl NodeTemplates {
         );
         let slot = match built {
             Ok(Some(built)) => {
+                if self.templates.is_empty() && session.has_lazy_rows() {
+                    self.templates.reserve(self.slots.len().div_ceil(2).min(64));
+                }
                 self.templates.push(built);
                 self.templates.len() as u32
             }

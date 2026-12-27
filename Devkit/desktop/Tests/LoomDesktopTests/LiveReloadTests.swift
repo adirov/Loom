@@ -4,58 +4,41 @@ import LoomCore
 @testable import LoomNavigation
 import XCTest
 
-final class LiveReloadTests: XCTestCase {
-    private var folder = URL(fileURLWithPath: NSTemporaryDirectory())
-    private let size = CGSize(width: 480, height: 640)
-    private var time = 0.0
-    private var notes: [String] = []
+final class LiveReloadTests: DocumentsCase {
     private var live: LiveReload?
     private var holdsCompiles = false
     private var held: [() -> Void] = []
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        Log.record = { self.notes.append($0) }
+        try super.setUpWithError()
+        folder = folder.resolvingSymlinksInPath()
         (LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (false, true)
         prepareDesktopText()
-        time = HeldClock.start
     }
 
     override func tearDownWithError() throws {
         (live, Desktop.live, Desktop.layersChanged) = (nil, nil, nil)
-        for (id, window) in Desktop.windows where id != 0 {
-            window.ended()
-            Desktop.windows[id] = nil
-        }
-        Desktop.endDocuments()
-        HeldClock.letGo()
-        Log.record = nil
-        (LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (nil, false)
-        try FileManager.default.removeItem(at: folder)
+        try super.tearDownWithError()
     }
 
-    private func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+    override func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
 
-    private func write(_ name: String, _ text: String, atomically: Bool = true) throws {
+    override func write(_ name: String, _ text: String) throws { try write(name, text, atomically: true) }
+
+    private func write(_ name: String, _ text: String, atomically: Bool) throws {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent(name).deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(toFile: path(name), atomically: atomically, encoding: .utf8)
     }
 
-    private func start(_ options: String...) throws {
-        Desktop.screen = try Desktop.start(with: Screen(Options([path("page.loom"), "--watch"] + options)))
-        draw()
+    override func start(_ name: String = "page.loom", _ options: [String] = []) throws {
+        try super.start(name, ["--watch"] + options)
         live = LiveReload(compile: { [unowned self] work in if holdsCompiles { held.append(work) } else { work() } }, deliver: { $0() })
         let opened = page
         live?.look()
         XCTAssertTrue(page === opened, "nothing has changed yet")
     }
 
-    private func draw() {
-        time += 0.02
-        LoomHostMotion.now = { [unowned self] in time }
-        frame(Float(size.width), Float(size.height), 1, time)
-    }
+    override func draw(after seconds: Double = 0) { super.draw(after: seconds + 0.02) }
 
     private func reload() {
         live?.look()
@@ -68,16 +51,11 @@ final class LiveReloadTests: XCTestCase {
         reload()
     }
 
-    private func tap(_ id: String) throws {
-        let p = try XCTUnwrap(Desktop.holder(of: id)).tapPoint(id)
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
-        draw()
-    }
+    override var page: Screen? { Desktop.layers.first?.screen ?? Desktop.screen }
 
-    private var page: Screen? { Desktop.layers.first?.screen ?? Desktop.screen }
-    private var top: Screen? { Desktop.layers.last?.screen }
+    override func element(_ id: String) throws -> Element { try element(id, in: page) }
 
-    private func element(_ id: String, in screen: Screen? = nil) throws -> Element { try XCTUnwrap((screen ?? page)?.element(withId: id), id) }
+    private func element(_ id: String, in screen: Screen?) throws -> Element { try XCTUnwrap(screen?.element(withId: id), id) }
 
     private func text(_ id: String) throws -> String { try element(id).style.text }
 
@@ -107,7 +85,7 @@ final class LiveReloadTests: XCTestCase {
         try write("prelude.loom", "let word = \"Bundled\"")
         try write("page.loom", Self.counter("\\(word)"))
         try write("mine/components.loom", "let word = \"Mine\"")
-        try start("--prelude", path("prelude.loom"), "--overrides", path("mine"))
+        try start("page.loom", ["--prelude", path("prelude.loom"), "--overrides", path("mine")])
         XCTAssertEqual(try text("label"), "Mine 0")
         try tap("add")
         try save("mine/components.loom", "let word = \"Changed\"")
@@ -239,7 +217,7 @@ final class LiveReloadTests: XCTestCase {
         try write("themes.json", theme("#ff0000"))
         try write("Localizable.strings", #""greeting" = "Old greeting";"#)
         try write("page.mock.json", #"{"state": {"name": "Old name"}}"#)
-        try start("--prelude", path("prelude.loom"), "--theme", path("themes.json"))
+        try start("page.loom", ["--prelude", path("prelude.loom"), "--theme", path("themes.json")])
         XCTAssertEqual(try ["tile", "header", "bar", "greeting", "name"].map(text), ["Old tile", "Old header", "Old bar", "Old greeting", "Old name"])
 
         try save("parts.loom", #"component Tile() { Text("New tile").id("tile") }"#)
@@ -328,7 +306,7 @@ final class LiveReloadTests: XCTestCase {
         try write("page.loom", Self.counter("Page", #"on show() { emit("open", "card") }"#))
         try write("card.loom", "meta presentation = \"modal\"\n" + Self.counter("Card"))
         try write("prelude.loom", #"component Header() { Text("Header") }"#)
-        try start("--prelude", path("prelude.loom"))
+        try start("page.loom", ["--prelude", path("prelude.loom")])
         XCTAssertEqual(page?.send("show"), true)
         draw()
         try save("card.loom", "VStack {")
@@ -342,7 +320,7 @@ final class LiveReloadTests: XCTestCase {
         try write("page.loom", "VStack { Bar() }")
         try write("prelude.loom", "")
         try write("families/bars.loom", #"component Bar() { Text("Bar").id("bar") }"#)
-        try start("--prelude", path("prelude.loom"))
+        try start("page.loom", ["--prelude", path("prelude.loom")])
         try write("families/tiles.loom", #"component Tile() { Text("Tile").id("tile") }"#)
         try save("page.loom", "VStack { Bar(); Tile() }")
         XCTAssertEqual(try text("tile"), "Tile")

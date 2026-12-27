@@ -8,6 +8,7 @@ mod shader_tests;
 #[cfg(test)]
 mod slide_tests;
 mod particles;
+pub(crate) mod panels;
 pub(crate) mod files;
 mod places;
 mod slide;
@@ -177,6 +178,8 @@ struct Presenter {
     slide: Option<slide::Plan>,
     pictures: loom_render::scene_pictures::ScenePictures,
     files: files::Files,
+    panels: panels::Panels,
+    in_panel: bool,
     scene: Scene,
     reason: String,
     spare: Tree,
@@ -212,8 +215,38 @@ fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
     }
 }
 
+type SceneBuffers = (Vec<(u64, Node)>, Vec<Place>, Vec<loom_runtime::display::Command>);
+
+thread_local! {
+    static SCENE_BUFFERS: std::cell::Cell<Option<SceneBuffers>> = const { std::cell::Cell::new(None) };
+}
+
+impl Drop for Presenter {
+    fn drop(&mut self) {
+        let tree = &mut self.previous;
+        let bytes = tree.nodes.capacity() * size_of::<(u64, Node)>()
+            + tree.places.capacity() * size_of::<Place>()
+            + self.scene.commands.capacity() * size_of::<loom_runtime::display::Command>();
+        if bytes == 0 || bytes > 256 * 1024 {
+            return;
+        }
+        tree.nodes.clear();
+        tree.places.clear();
+        self.scene.commands.clear();
+        let _ = SCENE_BUFFERS.try_with(|slot| slot.set(Some((
+            std::mem::take(&mut tree.nodes),
+            std::mem::take(&mut tree.places),
+            std::mem::take(&mut self.scene.commands),
+        ))));
+    }
+}
+
 fn open() -> LoomBridgeAnswer {
-    keep(|_| 0, || Some(Mutex::new(Presenter::default())))
+    let mut presenter = Presenter::default();
+    if let Ok(Some(buffers)) = SCENE_BUFFERS.try_with(std::cell::Cell::take) {
+        (presenter.spare.nodes, presenter.spare.places, presenter.scene.commands) = buffers;
+    }
+    keep(|_| 0, || Some(Mutex::new(presenter)))
 }
 
 pub(crate) type Sink =
@@ -528,7 +561,7 @@ struct LayerKeys {
     sides: bool,
 }
 
-fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
+pub(crate) fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
     const PLACES: u32 = 12;
     let row = |at: usize| {
         let mut found = None;
@@ -796,7 +829,9 @@ impl Presenter {
             }
         }
         self.pictures.leaves_files = !self.files.enabled;
-        if self.pictures.prepare_with_sprites(&s, scale, false, |_, _| Ok(None), |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
+        if !self.in_panel && self.pictures.prepare_with_sprites(&s, scale, false, |instance, factor| {
+            if self.files.enabled { self.panels.texture(&s, instance, factor) } else { Ok(None) }
+        }, |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
             self.reason = "3D scene picture unavailable".into();
             return None;
         }
@@ -890,7 +925,7 @@ impl Presenter {
                 continue;
             }
             let mut panel = match cmd.step {
-                Step::Backdrop { shell, filter } if filter.plate.is_some() => Some(shell),
+                Step::Backdrop { shell, filter } if filter.plate().is_some() => Some(shell),
                 _ => None,
             };
             if let Some(&end) = glass.get(&i) {
@@ -1322,7 +1357,7 @@ impl Presenter {
                         filter.saturation,
                         filter.brightness,
                     ]);
-                    if let Some(fade) = filter.fade {
+                    if let Some(fade) = filter.fade() {
                         let edge = fade.edge.min(shell.frame.height).max(0.);
                         style.args[3] = if fade.rises { -edge } else { edge };
                     }
@@ -2462,7 +2497,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
             return Some((stamp, None));
         }
         let state = &mut *state;
+        if state.stamp.is_none_or(|stamp| stamp.0 != s.session_id) { state.panels = Default::default(); }
         state.files.prepare(&s, &mut state.pictures, ctx, sink);
+        state.panels.begin();
         Some((stamp, Some(state.collect(s, scale, &mut command)?)))
     });
     let Some(Some((stamp, next))) = snapshot else {
@@ -2479,6 +2516,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         return None;
     };
     let Some(mut next) = next else { return Some(0) };
+    state.panels.submit(ctx, sink);
     let slid = state.slide.take();
     let slid = |id| slid.as_ref().is_some_and(|plan| plan.moved(id));
     let state = &mut *state;

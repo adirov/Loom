@@ -3,10 +3,13 @@ import Foundation
 
 package struct LoomMenuSizing {
     package static let screenMargin: CGFloat = 200
-    package let scrolls: Bool
-    package let size: CGSize
+    package let scrolls: Bool, size: CGSize
 
     package static func widthLimit(screenWidth: CGFloat, minWidth: CGFloat) -> CGFloat? {
+        if loomRustControls {
+            let width = loom_menu_width(screenWidth, minWidth)
+            return width.isNaN ? nil : CGFloat(width)
+        }
         guard screenWidth.isFinite, screenWidth > 0 else { return nil }
         return max(minWidth, screenWidth - screenMargin)
     }
@@ -29,14 +32,9 @@ package struct LoomMenuSizing {
 }
 
 public enum LoomMenuSubtree {
-    public static let openDelay = 0.157
-    public static let closeDelay = 0.1
-    public static let hoverDelay = 0.5
-    public static let minWidth: CGFloat = 100
-    public static let clickMaxHeight: CGFloat = 600
-    public static let hoverMaxHeight: CGFloat = 288
-    public static let cornerRadius: CGFloat = 12
-    public static let submenuAppearScale: CGFloat = 0.55
+    public static let openDelay = 0.157, closeDelay = 0.1, hoverDelay = 0.5
+    public static let minWidth: CGFloat = 100, clickMaxHeight: CGFloat = 600, hoverMaxHeight: CGFloat = 288
+    public static let cornerRadius: CGFloat = 12, submenuAppearScale: CGFloat = 0.55
 
     public enum SubmenuFocus { case pointer, keyboard }
     public enum Activation: Equatable { case ignore, pick, submenu(SubmenuFocus) }
@@ -70,10 +68,27 @@ public enum LoomMenuSubtree {
         package func accept(_ submenu: [LoomMenuEntry], in entries: [LoomMenuEntry], loading: inout SubmenuLoad?) -> Bool {
             guard loading === self else { return false }
             loading = nil
+            if loomRustControls {
+                guard entries.indices.contains(row) else { return false }
+                let entry = entries[row]
+                return loom_menu_loaded(row, entry.menuFlags, !submenu.isEmpty, entry.source === source, source != nil, entry.title == title)
+            }
             return !submenu.isEmpty && entries.indices.contains(row) && entries[row].opensSubmenu(titled: title, from: source)
         }
 
         package func focus(keyboardRevision: Int, hovered: @autoclosure () -> Int?, selected: @autoclosure () -> Int?) -> SubmenuFocus? {
+            if loomRustControls {
+                var hover = -2, selection = -2
+                while true {
+                    switch loom_menu_focus(row, self.keyboardRevision, keyboardRevision, hover, selection) {
+                    case 1: return .pointer
+                    case 2: return .keyboard
+                    case 3: hover = max(-1, hovered() ?? -1)
+                    case 4: selection = max(-1, selected() ?? -1)
+                    default: return nil
+                    }
+                }
+            }
             if self.keyboardRevision == keyboardRevision, hovered() == row { return .pointer }
             return selected() == row ? .keyboard : nil
         }
@@ -94,11 +109,22 @@ public enum LoomMenuSubtree {
 
     package struct Update {
         package var dismissFrom: Int? = nil, child: Int? = nil, selected: Int? = nil, gainedSelected: Int? = nil, gainedHovered: Int? = nil
-        package var clearSelection = false
-        package var clearHover = false
+        package var clearSelection = false, clearHover = false
     }
 
     package static func update(entries: [LoomMenuEntry], previous: [LoomMenuEntry], index: Int, childRow: Int?, selected: Int?, hovered: Int?) -> Update {
+        if loomRustControls {
+            var ids: [Value: UInt64] = [.null: 0], titles: [String: UInt64] = [:]
+            func identity(_ entry: LoomMenuEntry) -> LoomMenuIdentity {
+                let id = ids[entry.id] ?? UInt64(ids.count), title = titles[entry.title] ?? UInt64(titles.count)
+                (ids[entry.id], titles[entry.title]) = (id, title)
+                return .init(id: id, title: title, source: entry.source.map { UInt64(UInt(bitPattern: ObjectIdentifier($0))) } ?? 0, flags: entry.menuFlags)
+            }
+            let plan = loom_menu_changes(entries.map(identity), entries.count, previous.map(identity), previous.count, index, childRow ?? -1, selected ?? -1, hovered ?? -1)
+            func value(_ row: Int) -> Int? { row < 0 ? nil : row }
+            return .init(dismissFrom: value(plan.dismiss), child: value(plan.child), selected: value(plan.selected), gainedSelected: value(plan.gainedSelected),
+                         gainedHovered: value(plan.gainedHovered), clearSelection: plan.clearSelection, clearHover: plan.clearHover)
+        }
         if entries.isEmpty, index > 0 { return Update(dismissFrom: index) }
         func moved(_ row: Int?) -> Int? {
             row.flatMap { row in previous.indices.contains(row) && previous[row].id != .null ? entries.firstIndex { $0.id == previous[row].id } : row }
@@ -119,6 +145,11 @@ public enum LoomMenuSubtree {
     }
 
     package static func path(levels: some BidirectionalCollection<Int?>, row: Int) -> [Int] {
+        if loomRustControls {
+            var path = levels.map { Int64($0 ?? -1) } + [0]
+            let length = loom_menu_path(&path, path.count, row)
+            return path.prefix(length).map { Int($0) }
+        }
         var path = [row]
         for parent in levels.reversed() {
             guard let parent else { break }
@@ -140,16 +171,31 @@ public enum LoomMenuSubtree {
     }
 
     package static func dismiss(from index: Int, count: Int, parentSelection: @autoclosure () -> Int?, parentRow: @autoclosure () -> Int?) -> Bool? {
+        if loomRustControls {
+            var row = -2, selected = -2
+            while true {
+                switch loom_menu_dismiss(index, count, selected, row) {
+                case 2: row = max(-1, parentRow() ?? -1)
+                case 3: selected = max(-1, parentSelection() ?? -1)
+                case let result: return result < 0 ? nil : result != 0
+                }
+            }
+        }
         guard index > 0, index < count else { return nil }
         guard let row = parentRow() else { return false }
         return parentSelection() == row
     }
 
     public static func pointerRows(rects: (Int) -> CGRect?, entries: [LoomMenuEntry], at point: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
-        var hovered: Int?
-        var highlighted: Int?
+        var hovered: Int?, highlighted: Int?
         for index in entries.indices where entries[index].selectable {
             guard let rect = rects(index) else { continue }
+            if loomRustControls {
+                let hit = loom_menu_row(index, .init(rect), point.x, point.y, includingHighlight, hovered ?? -1, highlighted ?? -1)
+                (hovered, highlighted) = (hit.hovered < 0 ? nil : hit.hovered, hit.highlighted < 0 ? nil : hit.highlighted)
+                if hit.stop { break }
+                continue
+            }
             if hovered == nil, rect.contains(point) { hovered = index }
             if includingHighlight, highlighted == nil, rect.insetBy(dx: 5, dy: 1).contains(point) {
                 highlighted = index
@@ -160,10 +206,7 @@ public enum LoomMenuSubtree {
     }
 
     public struct PointerMove: Equatable {
-        public var highlighted: Int?
-        public var clearsSelection = false
-        public var leavesSubmenu = false
-        public var opening: Int?
+        public var highlighted: Int? = nil, clearsSelection = false, leavesSubmenu = false, opening: Int? = nil
     }
 
     public static func pointerMove(over rows: (hovered: Int?, highlighted: Int?), entries: [LoomMenuEntry], selected: Int?, childRow: Int?) -> PointerMove {

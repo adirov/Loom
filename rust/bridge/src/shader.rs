@@ -15,7 +15,7 @@ enum Cpu {
 impl Cpu {
     fn new(program: &Program) -> Result<Self, String> {
         Ok(match program.kind {
-            Kind::Material => Self::Four(Machine::new(program)?),
+            Kind::Material => Self::Four(Machine::without_steps(program)?),
             _ => Self::Eight(Machine::new(program)?),
         })
     }
@@ -269,14 +269,7 @@ fn set<const N: usize>(m: &mut Machine<N>, mut changes: u64, values: &[f32]) -> 
             let i = bit - 8;
             let input = Input::ALL[i];
             let at = 8 + 4 * i;
-            let mut lanes = [[0.; N]; 9];
-            let rows = &mut lanes[..input.ty().components()];
-            for (row, v) in rows.iter_mut().zip(&slots[at..]) {
-                for four in row.as_chunks_mut().0 {
-                    *four = *v;
-                }
-            }
-            m.set_lanes(input, rows);
+            m.set_fours(input, &slots[at..]);
         }
     }
     true

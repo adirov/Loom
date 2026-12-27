@@ -7,9 +7,7 @@ public struct PanelProjection3D {
         public let a, b, c, d, tx, ty: Double
     }
 
-    private let across: SIMD4<Double>
-    private let down: SIMD4<Double>
-    private let origin: SIMD4<Double>
+    private let across: SIMD4<Double>, down: SIMD4<Double>, origin: SIMD4<Double>
 
     init(_ matrix: M4, frame: CGRect) {
         let c = matrix.columns

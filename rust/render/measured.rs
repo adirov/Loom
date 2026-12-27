@@ -9,7 +9,7 @@ use loom_render::{
 pub struct Measured<'a> {
     block: &'a ShapedText,
     pub(in crate::desktop) size: Size,
-    reach: f64,
+    pub(in crate::desktop) reach: f64,
     flow: TextFlow<'a>,
     ascent: f64,
     descent: f64,

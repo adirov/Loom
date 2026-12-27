@@ -1,0 +1,52 @@
+== the page writes into the field
+> {"at": 0.0, "kind": "open", "about": "the page writes into the field"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "set", "state": "name", "to": "1234"}
+  reads.name "1234"
+> {"at": 0.2, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "1234"
+  selection 4 4
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.3, "kind": "select", "from": 2, "to": 2}
+  selection 2 2
+> {"at": 0.4, "kind": "set", "state": "name", "to": "12 34"}
+  text "12 34"
+  reads.name "12 34"
+> {"at": 0.5, "kind": "type", "text": "x"}
+  ! change "name" "12x 34"
+  text "12x 34"
+  selection 3 3
+  undo 1
+  reads.name "12x 34"
+  reads.last "Last: 12x 34"
+> {"at": 0.6, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "12 34"
+  text "12 34"
+  selection 2 2
+  undo 0
+  redo true
+  reads.name "12 34"
+  reads.last "Last: 12 34"
+> {"at": 0.7, "kind": "set", "state": "name", "to": "other"}
+  text "other"
+  selection 5 5
+  redo false
+  reads.name "other"
+> {"at": 0.8, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+> {"at": 0.9, "kind": "select", "from": 1, "to": 3}
+  selection 1 3
+> {"at": 1.0, "kind": "set", "state": "name", "to": "OTHER"}
+  text "OTHER"
+  selection 5 5
+  reads.name "OTHER"
+> {"at": 1.1, "kind": "set", "state": "name", "to": "e\u0301"}
+  text "e\u{301}"
+  selection 2 2
+  reads.name "e\u{301}"
+> {"at": 1.2, "kind": "set", "state": "name", "to": "é"}

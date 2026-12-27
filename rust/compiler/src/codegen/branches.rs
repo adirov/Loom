@@ -33,7 +33,7 @@ impl Reads {
 #[derive(Default)]
 pub(super) struct Branches {
     pub(super) view_names: Cell<usize>,
-    reads: HashMap<Branch, Rc<Reads>>,
+    reads: HashMap<Branch, Option<Rc<Reads>>>,
     seen: HashSet<Place>,
     names: HashSet<(Branch, Vec<String>)>,
     active: Vec<Rc<Reads>>,
@@ -108,7 +108,7 @@ impl Branches {
     }
 
     fn names(&self, branch: Branch, scope: &Scope) -> Option<Vec<String>> {
-        let names = self.reads.get(&branch)?.ids.borrow();
+        let names = self.reads.get(&branch)?.as_ref()?.ids.borrow();
         if names.is_empty() {
             return None;
         }
@@ -127,13 +127,14 @@ impl Branches {
         }
         *budget -= 1;
         if let Ast::Ident(name, _) = e {
-            if let Some((value, origin)) = scope.lookup_param(name) {
-                self.follow(&value, &origin, budget);
-            } else {
+            let param = scope.lookup_param(name);
+            if param.is_none() {
                 scope.lookup_local(name);
-                if let Some((value, origin)) = scope.let_value(name) {
-                    self.follow(&value, &origin, budget);
-                }
+            }
+            if let Some((value, origin)) = scope.let_value(name) {
+                self.follow(&value, &origin, budget);
+            } else if let Some((value, origin)) = param {
+                self.follow(&value, &origin, budget);
             }
         }
         visit_children(e, |child| self.follow(child, scope, budget));
@@ -146,9 +147,13 @@ impl Branches {
         for reads in &self.active {
             reads.tracking_ids.set(true);
         }
-        self.follow(e, scope, &mut 1024);
+        let mut budget = 1024;
+        self.follow(e, scope, &mut budget);
         for reads in &self.active {
             reads.tracking_ids.set(false);
+            if budget == 0 {
+                reads.ids.borrow_mut().extend(reads.params.borrow().iter().cloned());
+            }
         }
     }
 
@@ -181,6 +186,7 @@ impl Branches {
         let mut needed = scope
             .slots_in_scope()
             .is_some_and(|slots| slots.unused.borrow().iter().any(|name| declares_slot(name, body)));
+        let Some(reads) = reads else { return needed };
         if !needed && !reads.ids.borrow().is_empty() {
             for name in reads.ids.borrow().iter() {
                 self.note_name(&Ast::Ident(name.clone(), Location::default()), scope);
@@ -199,6 +205,7 @@ impl Branches {
 
 impl Scope {
     fn let_value(&self, name: &str) -> Option<(Ast, Scope)> {
+        let name = &*loom_strings::canonical(name);
         if let Some(value) = self.0.let_values.borrow().get(name) {
             return Some((value.clone(), self.clone()));
         }
@@ -215,14 +222,14 @@ impl Codegen<'_> {
             return self.views(body, scope);
         }
         let reads = Rc::new(Reads::default());
-        self.branches.reads.insert(branch, reads.clone());
+        self.branches.reads.insert(branch, None);
         self.branches.active.push(reads.clone());
         let mut inner = scope.child();
         if let Some(data) = Rc::get_mut(&mut inner.0) {
             data.reads = Some(reads);
         }
         let result = self.views(body, &inner);
-        self.branches.active.pop();
+        self.branches.reads.insert(branch, self.branches.active.pop());
         result
     }
 

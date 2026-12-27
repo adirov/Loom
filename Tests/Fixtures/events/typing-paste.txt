@@ -1,0 +1,94 @@
+== a paste into one line
+> {"at": 0.0, "kind": "open", "about": "a paste into one line"}
+  reads.name ""
+  reads.message ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.2, "kind": "paste", "text": "one\r\ntwo\n\nthree\n"}
+  ! change "name" "one two three"
+  text "one two three"
+  selection 13 13
+  undo 1
+  reads.name "one two three"
+  reads.last "Last: one two three"
+> {"at": 0.3, "kind": "paste", "text": "\n"}
+> {"at": 0.4, "kind": "paste", "text": "\tfour\u2028five"}
+  ! change "name" "one two three\tfour five"
+  text "one two three\tfour five"
+  selection 23 23
+  undo 2
+  reads.name "one two three\tfour five"
+  reads.last "Last: one two three\tfour five"
+
+== a paste into several lines
+> {"at": 0.5, "kind": "open", "about": "a paste into several lines"}
+  reads.name ""
+  reads.message ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.6, "kind": "focus", "id": "message"}
+  focus message
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: message"
+> {"at": 0.7, "kind": "paste", "text": "one\r\ntwo\n\nthree\n"}
+  ! change "message" "one\ntwo\n\nthree\n"
+  text "one\ntwo\n\nthree\n"
+  selection 15 15
+  undo 1
+  caret 4 0
+  reads.message "one\ntwo\n\nthree\n"
+  reads.last "Last: one\ntwo\n\nthree"
+  ? line.0 0>3
+  ? line.1 4>7
+  ? line.2 8>8
+  ? line.3 9>14
+  ? line.4 15>15
+> {"at": 0.8, "kind": "key", "key": "up"}
+  selection 9 9
+  caret 3 0
+> {"at": 0.9, "kind": "key", "key": "home"}
+> {"at": 1.0, "kind": "type", "text": "x"}
+  ! change "message" "one\ntwo\n\nxthree\n"
+  text "one\ntwo\n\nxthree\n"
+  selection 10 10
+  undo 2
+  caret 3 1
+  reads.message "one\ntwo\n\nxthree\n"
+  reads.last "Last: one\ntwo\n\nxthree"
+  ? line.3 9>15
+  ? line.4 16>16
+> {"at": 1.1, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "message" "one\ntwo\n\nthree\n"
+  text "one\ntwo\n\nthree\n"
+  selection 9 9
+  undo 1
+  redo true
+  caret 3 0
+  reads.message "one\ntwo\n\nthree\n"
+  reads.last "Last: one\ntwo\n\nthree"
+  ? line.3 9>14
+  ? line.4 15>15
+> {"at": 1.2, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "message" ""
+  text ""
+  selection 0 0
+  undo 0
+  reads.message ""
+  reads.last "Last:"
+  ? line.0 -
+  ? line.1 -
+  ? line.2 -
+  ? line.3 -
+  ? line.4 -
+  caret -

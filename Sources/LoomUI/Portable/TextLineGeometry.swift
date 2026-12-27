@@ -1,11 +1,9 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 struct TextLineGeometry<Line: LoomLineGeometry> {
-    let lines: [Line]
-    let origins: [CGPoint]
-    let lineHeight: CGFloat
-    let string: NSString
+    let lines: [Line], origins: [CGPoint], lineHeight: CGFloat, string: NSString
     var skipsTokens = false
 
     func frame(ofLine i: Int) -> CGRect {
@@ -68,9 +66,25 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
             let words = [anchor, cursor].map { end -> NSRange in
                 let range = lines[end.line].characterRange
                 let index = character(under: end.point.x - (dragX?(end.line) ?? origins[end.line].x), in: lines[end.line])
+                if loomRustControls { return word(loom_selection_word(index, range.location, NSMaxRange(range), string.length)) }
                 return word(min(max(range.location, min(index, NSMaxRange(range) - 1)), string.length - 1))
             }
+            if loomRustControls {
+                let r = loom_selection_union(words[0].location, NSMaxRange(words[0]), words[1].location, NSMaxRange(words[1]))
+                return NSRange(location: r.start, length: r.end - r.start)
+            }
             return NSUnionRange(words[0], words[1])
+        }
+        if loomRustControls {
+            func hit(_ i: Int, _ point: CGPoint) -> Int { lines[i].character(at: CGPoint(x: point.x - (dragX?(i) ?? origins[i].x), y: point.y)) }
+            let a = hit(anchor.line, start), b = hit(cursor.line, current)
+            var part = LoomShownRange(start: NSNotFound, end: NSNotFound)
+            for i in min(anchor.line, cursor.line)...max(anchor.line, cursor.line) {
+                let range = lines[i].characterRange
+                part = loom_selection_piece(part, i, range.location, NSMaxRange(range), anchor.line, a, cursor.line, b)
+                guard part.start >= 0 else { return selected }
+            }
+            return NSRange(location: part.start, length: part.end - part.start)
         }
         let reversed = cursor.line < anchor.line
         let first = reversed ? cursor : anchor

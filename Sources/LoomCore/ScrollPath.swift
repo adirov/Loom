@@ -3,16 +3,11 @@ import LoomGeometry
 
 public struct LoomScrollPath: Equatable {
     public struct Pose: Equatable {
-        public var x: CGFloat = 0
-        public var y: CGFloat = 0
-        public var scale: CGFloat = 1
-        public var opacity: CGFloat = 1
+        public var x: CGFloat = 0, y: CGFloat = 0, scale: CGFloat = 1, opacity: CGFloat = 1
     }
 
     public struct Change: Equatable {
-        public let move: CGPoint
-        public let scale: CGFloat
-        public let opacity: CGFloat?
+        public let move: CGPoint, scale: CGFloat, opacity: CGFloat?
 
         init(from base: Pose, to shown: Pose) {
             move = CGPoint(x: shown.x - base.x, y: shown.y - base.y)
@@ -27,16 +22,10 @@ public struct LoomScrollPath: Equatable {
     }
 
     public struct Track: Equatable {
-        public let times: [TimeInterval]
-        public let moves: [CGPoint]
-        public let scales: [CGFloat]?
-        public let opacities: [CGFloat]?
+        public let times: [TimeInterval], moves: [CGPoint], scales: [CGFloat]?, opacities: [CGFloat]?
     }
 
-    public let offset: CGFloat
-    public let stops: [CGFloat]
-    public let poses: [Pose]
-    public let isMirrored: Bool
+    public let offset: CGFloat, stops: [CGFloat], poses: [Pose], isMirrored: Bool
 
     public init?(_ element: Element) { self.init(element.style.scrollPath, mirrored: element.mirroredInParent) }
 
@@ -51,10 +40,7 @@ public struct LoomScrollPath: Equatable {
             for index in list.indices { poses[index][keyPath: key] = list[index] }
         }
         if mirrored { for index in poses.indices { poses[index].x = -poses[index].x } }
-        self.offset = CGFloat(offset)
-        self.stops = stops
-        self.poses = poses
-        isMirrored = mirrored
+        (self.offset, self.stops, self.poses, isMirrored) = (CGFloat(offset), stops, poses, mirrored)
     }
 
     public var fades: Bool { poses.contains { $0.opacity != poses[0].opacity } }

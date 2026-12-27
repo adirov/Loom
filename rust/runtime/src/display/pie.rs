@@ -95,7 +95,7 @@ impl Command {
         else {
             return None;
         };
-        let pie = page.effects.get(&self.element)?.pie.as_ref()?;
+        let pie = page.effects.get(&self.element)?.pie()?;
         let paint = page.paints.get(self.element as usize)?;
         let layout = pie.layout(frame);
         let origin = layout.chart_frame();

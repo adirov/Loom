@@ -13,6 +13,7 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         p,
         code: vec![],
         prepare: vec![],
+        shared: vec![],
         calls: vec![vec![]; p.functions.len()],
         pure,
         owner: None,
@@ -87,6 +88,7 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     let settled = constants.len();
     let mut prepare: Vec<Op> = constants
         .into_iter()
+        .chain(b.shared)
         .chain(b.prepare)
         .filter(|(owner, _)| owner.is_none_or(|i| used[i]))
         .map(|(_, op)| op)
@@ -105,6 +107,7 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     run(&prepare, &b.code, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
     prepare.drain(..settled);
     let fast = b.frames.last().and_then(|entry| fast::compile(&b.code, entry, registers.len()));
+    let steps = b.code.iter().any(|op| matches!(op, Op::Sample(.., None)));
     Ok(Machine {
         kind: p.kind,
         code: b.code.into(),
@@ -116,7 +119,7 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         arguments: b.arguments,
         dirty: true,
         prepared_mask: 0,
-        settled: settled::is_settled(p),
+        settled: settled::is_settled(p) && !steps,
         slopes: false,
     })
 }
@@ -207,6 +210,7 @@ struct Builder<'a> {
     p: &'a Program,
     code: Vec<Op>,
     prepare: Vec<(Option<usize>, Op)>,
+    shared: Vec<(Option<usize>, Op)>,
     calls: Vec<Vec<usize>>,
     pure: Vec<bool>,
     owner: Option<usize>,
@@ -533,7 +537,7 @@ impl Builder<'_> {
                         }
                         self.arguments[k] = Some(at + k * 4);
                     }
-                    self.prepare.extend(prior);
+                    self.shared = std::mem::replace(&mut self.prepare, prior);
                     (self.owner, self.idle) = (owner, idle);
                     self.dynamic_arguments = Some(at);
                     at

@@ -81,6 +81,7 @@ impl Profile {
         let mut document = match result {
             Ok(compiled) => compiled.document,
             Err(e) if e.module_warnings.is_some() => return Ok(output),
+            Err(e) if e.completion.is_some() => return Err(format!("{file_name}: error: {e}")),
             Err(e) => {
                 let file = e.file.as_deref().unwrap_or(&file_name);
                 return Err(format!("{file}:{}:{}: error: {}", e.line, e.column, e.message));

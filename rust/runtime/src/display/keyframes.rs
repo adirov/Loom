@@ -111,14 +111,14 @@ pub struct Keyframes {
     options: KeyframeOptions,
     numbers: Vec<Numbers>,
     colors: Vec<Colors>,
-    matrices: Option<Matrices>,
-    pub(super) path: Option<super::motion::path_motion::PathTrack>,
-    rect_mask: Option<super::rect_mask::RectMask>,
-    round_mask: Option<super::rect_mask::RoundMask>,
+    matrices: Option<Box<Matrices>>,
+    pub(super) path: Option<Box<super::motion::path_motion::PathTrack>>,
+    rect_mask: Option<Box<super::rect_mask::RectMask>>,
+    round_mask: Option<Box<super::rect_mask::RoundMask>>,
     restart: u64,
     settle: f64,
-    letters: Option<Letters>,
-    pub(super) timeline: Option<Timeline>,
+    letters: Option<Box<Letters>>,
+    pub(super) timeline: Option<Box<Timeline>>,
     pub(super) is_sampled: bool,
     follows: bool,
     keeps_awake: bool,
@@ -410,8 +410,8 @@ impl Keyframes {
             only_numbers: plain && letters.is_none() && timeline.is_none() && !is_sampled,
             follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,
             keeps_awake: ["params", "events", "copies", "timeline"].into_iter().any(has),
-            letters,
-            timeline,
+            letters: letters.map(Box::new),
+            timeline: timeline.map(Box::new),
             is_sampled,
             is_partial,
             drives_control,
@@ -419,10 +419,10 @@ impl Keyframes {
             options,
             numbers,
             colors,
-            matrices,
-            rect_mask,
-            round_mask,
-            path,
+            matrices: matrices.map(Box::new),
+            rect_mask: rect_mask.map(Box::new),
+            round_mask: round_mask.map(Box::new),
+            path: path.map(Box::new),
             restart,
         })
     }
@@ -511,13 +511,13 @@ impl Playing {
     }
 
     pub fn matrix(&self, progress: f64) -> Option<Matrix> {
-        let Matrices { frames, segments, .. } = self.source.matrices.as_ref()?;
+        let Matrices { frames, segments, .. } = self.source.matrices.as_deref()?;
         let part = segments.sample(progress)?;
         Some(frames[part.from].interpolated(frames[part.to], part.fraction))
     }
 
     pub(super) fn slide_with_matrix(&self, turn: &mut super::motion::Turn, progress: f64) {
-        let Some(Matrices { offsets, segments, .. }) = &self.source.matrices else { return };
+        let Some(Matrices { offsets, segments, .. }) = self.source.matrices.as_deref() else { return };
         for (offset, values) in turn.offset.iter_mut().zip(offsets) {
             if let Some(values) = values {
                 *offset += Track { values, segments }.value(progress);

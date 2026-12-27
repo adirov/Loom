@@ -1,0 +1,367 @@
+== word by word to the right
+> {"at": 0.0, "kind": "open", "about": "word by word to the right"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "set", "state": "name", "to": "one two, three-four  five_six 7.5 don't"}
+  reads.name "one two, three-four  five_six 7.5 don't"
+> {"at": 0.2, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one two, three-four  five_six 7.5 don't"
+  selection 39 39
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.3, "kind": "key", "key": "home"}
+  selection 0 0
+> {"at": 0.4, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 4 4
+> {"at": 0.5, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 7 7
+> {"at": 0.6, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 9 9
+> {"at": 0.7, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 14 14
+> {"at": 0.8, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 15 15
+> {"at": 0.9, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 21 21
+> {"at": 1.0, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 30 30
+> {"at": 1.1, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 34 34
+> {"at": 1.2, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 39 39
+> {"at": 1.3, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+
+== words are erased to the right
+> {"at": 1.4, "kind": "open", "about": "words are erased to the right"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.5, "kind": "set", "state": "name", "to": "one two, three-four  five"}
+  reads.name "one two, three-four  five"
+> {"at": 1.6, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one two, three-four  five"
+  selection 25 25
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 1.7, "kind": "key", "key": "home"}
+  selection 0 0
+> {"at": 1.8, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" "two, three-four  five"
+  text "two, three-four  five"
+  undo 1
+  reads.name "two, three-four  five"
+  reads.last "Last: two, three-four  five"
+> {"at": 1.9, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" ", three-four  five"
+  text ", three-four  five"
+  reads.name ", three-four  five"
+  reads.last "Last: , three-four  five"
+> {"at": 2.0, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" "three-four  five"
+  text "three-four  five"
+  reads.name "three-four  five"
+  reads.last "Last: three-four  five"
+> {"at": 2.1, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" "-four  five"
+  text "-four  five"
+  reads.name "-four  five"
+  reads.last "Last: -four  five"
+> {"at": 2.2, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" "four  five"
+  text "four  five"
+  reads.name "four  five"
+  reads.last "Last: four  five"
+> {"at": 2.3, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "one two, three-four  five"
+  text "one two, three-four  five"
+  undo 0
+  redo true
+  reads.name "one two, three-four  five"
+  reads.last "Last: one two, three-four  five"
+> {"at": 2.4, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+
+== words are chosen to the right
+> {"at": 2.5, "kind": "open", "about": "words are chosen to the right"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 2.6, "kind": "set", "state": "name", "to": "one  two three"}
+  reads.name "one  two three"
+> {"at": 2.7, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one  two three"
+  selection 14 14
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 2.8, "kind": "key", "key": "home"}
+  selection 0 0
+> {"at": 2.9, "kind": "key", "key": "right", "modifiers": ["ctrl", "shift"]}
+  selection 0 5
+> {"at": 3.0, "kind": "key", "key": "right", "modifiers": ["ctrl", "shift"]}
+  selection 0 9
+> {"at": 3.1, "kind": "key", "key": "left", "modifiers": ["ctrl", "shift"]}
+  selection 0 5
+> {"at": 3.2, "kind": "key", "key": "right", "modifiers": ["shift"]}
+  selection 0 6
+> {"at": 3.3, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 9 9
+
+== a word after an emoji
+> {"at": 3.4, "kind": "open", "about": "a word after an emoji"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.5, "kind": "set", "state": "name", "to": "👍👍 hello 👨\u200d👩\u200d👧x"}
+  reads.name "👍👍 hello 👨\u{200d}👩\u{200d}👧x"
+> {"at": 3.6, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "👍👍 hello 👨\u{200d}👩\u{200d}👧x"
+  selection 20 20
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 3.7, "kind": "key", "key": "home"}
+  selection 0 0
+> {"at": 3.8, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 5 5
+> {"at": 3.9, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 11 11
+> {"at": 4.0, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 19 19
+> {"at": 4.1, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 20 20
+> {"at": 4.2, "kind": "key", "key": "home"}
+  selection 0 0
+> {"at": 4.3, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" "hello 👨\u{200d}👩\u{200d}👧x"
+  text "hello 👨\u{200d}👩\u{200d}👧x"
+  undo 1
+  reads.name "hello 👨\u{200d}👩\u{200d}👧x"
+  reads.last "Last: hello 👨\u{200d}👩\u{200d}👧x"
+> {"at": 4.4, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" "👨\u{200d}👩\u{200d}👧x"
+  text "👨\u{200d}👩\u{200d}👧x"
+  reads.name "👨\u{200d}👩\u{200d}👧x"
+  reads.last "Last: 👨\u{200d}👩\u{200d}👧x"
+
+== words across lines to the right
+> {"at": 4.5, "kind": "open", "about": "words across lines to the right"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 4.6, "kind": "set", "state": "note", "to": "one\n\n two\nthree"}
+  reads.note "one\n\n two\nthree"
+> {"at": 4.7, "kind": "focus", "id": "note"}
+  focus note
+  text "one\n\n two\nthree"
+  selection 15 15
+  undo 0
+  redo false
+  caret 3 5
+  reads.focused "Focus: note"
+  ? line.0 0>3
+  ? line.1 4>4
+  ? line.2 5>9
+  ? line.3 10>15
+> {"at": 4.8, "kind": "select", "from": 0, "to": 0}
+  selection 0 0
+  caret 0 0
+> {"at": 4.9, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 3 3
+  caret 0 3
+> {"at": 5.0, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 4 4
+  caret 1 0
+> {"at": 5.1, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 5 5
+  caret 2 0
+> {"at": 5.2, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 6 6
+  caret 2 1
+> {"at": 5.3, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 9 9
+  caret 2 4
+> {"at": 5.4, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 10 10
+  caret 3 0
+
+== a word deleted to the right stops at the line
+> {"at": 5.5, "kind": "open", "about": "a word deleted to the right stops at the line"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 5.6, "kind": "set", "state": "note", "to": "one two\n three"}
+  reads.note "one two\n three"
+> {"at": 5.7, "kind": "focus", "id": "note"}
+  focus note
+  text "one two\n three"
+  selection 14 14
+  undo 0
+  redo false
+  caret 1 6
+  reads.focused "Focus: note"
+  ? line.0 0>7
+  ? line.1 8>14
+> {"at": 5.8, "kind": "select", "from": 4, "to": 4}
+  selection 4 4
+  caret 0 4
+> {"at": 5.9, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "note" "one \n three"
+  text "one \n three"
+  undo 1
+  reads.note "one \n three"
+  reads.last "Last: one \n three"
+  ? line.0 0>4
+  ? line.1 5>11
+> {"at": 6.0, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "note" "one  three"
+  text "one  three"
+  reads.note "one  three"
+  reads.last "Last: one  three"
+  ? line.0 -
+  ? line.1 -
+  caret -
+> {"at": 6.1, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "note" "one three"
+  text "one three"
+  reads.note "one three"
+  reads.last "Last: one three"
+
+== up and down by paragraphs
+> {"at": 6.2, "kind": "open", "about": "up and down by paragraphs"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 6.3, "kind": "set", "state": "note", "to": "one\n\ntwo two\nthree"}
+  reads.note "one\n\ntwo two\nthree"
+> {"at": 6.4, "kind": "focus", "id": "note"}
+  focus note
+  text "one\n\ntwo two\nthree"
+  selection 18 18
+  undo 0
+  redo false
+  caret 3 5
+  reads.focused "Focus: note"
+  ? line.0 0>3
+  ? line.1 4>4
+  ? line.2 5>12
+  ? line.3 13>18
+> {"at": 6.5, "kind": "key", "key": "up", "modifiers": ["ctrl"]}
+  selection 13 13
+  caret 3 0
+> {"at": 6.6, "kind": "key", "key": "up", "modifiers": ["ctrl"]}
+  selection 5 5
+  caret 2 0
+> {"at": 6.7, "kind": "key", "key": "up", "modifiers": ["ctrl"]}
+  selection 4 4
+  caret 1 0
+> {"at": 6.8, "kind": "key", "key": "up", "modifiers": ["ctrl"]}
+  selection 0 0
+  caret 0 0
+> {"at": 6.9, "kind": "key", "key": "down", "modifiers": ["ctrl"]}
+  selection 4 4
+  caret 1 0
+> {"at": 7.0, "kind": "key", "key": "down", "modifiers": ["ctrl"]}
+  selection 5 5
+  caret 2 0
+> {"at": 7.1, "kind": "key", "key": "down", "modifiers": ["ctrl", "shift"]}
+  selection 5 13
+  caret 3 0
+> {"at": 7.2, "kind": "key", "key": "down", "modifiers": ["ctrl"]}
+  selection 18 18
+  caret 3 5
+> {"at": 7.3, "kind": "key", "key": "up", "modifiers": ["ctrl", "shift"]}
+  selection 18 13
+  caret 3 0
+
+== up and down in one line
+> {"at": 7.4, "kind": "open", "about": "up and down in one line"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 7.5, "kind": "set", "state": "name", "to": "one two"}
+  reads.name "one two"
+> {"at": 7.6, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "one two"
+  selection 7 7
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 7.7, "kind": "key", "key": "up", "modifiers": ["ctrl"]}
+  selection 0 0
+> {"at": 7.8, "kind": "key", "key": "down", "modifiers": ["ctrl"]}
+  selection 7 7
+> {"at": 7.9, "kind": "key", "key": "up"}
+  selection 0 0
+> {"at": 8.0, "kind": "key", "key": "down"}
+  selection 7 7
+> {"at": 8.1, "kind": "key", "key": "up", "modifiers": ["shift"]}
+  selection 7 0
+
+== words of right to left text
+> {"at": 8.2, "kind": "open", "about": "words of right to left text"}
+  reads.name ""
+  reads.note ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 8.3, "kind": "set", "state": "name", "to": "שלום עולם טוב"}
+  reads.name "שלום עולם טוב"
+> {"at": 8.4, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "שלום עולם טוב"
+  selection 13 13
+  undo 0
+  redo false
+  caret 0 0
+  reads.focused "Focus: name"
+  ? line.0 rtl 13<0
+> {"at": 8.5, "kind": "key", "key": "home"}
+  selection 0 0
+  caret 0 13
+> {"at": 8.6, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 5 5
+  caret 0 8
+> {"at": 8.7, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 10 10
+  caret 0 3
+> {"at": 8.8, "kind": "key", "key": "left", "modifiers": ["ctrl"]}
+  selection 13 13
+  caret 0 0
+> {"at": 8.9, "kind": "key", "key": "right", "modifiers": ["ctrl"]}
+  selection 10 10
+  caret 0 3
+> {"at": 9.0, "kind": "key", "key": "right", "modifiers": ["ctrl", "shift"]}
+  selection 10 5
+  caret 0 8
+> {"at": 9.1, "kind": "key", "key": "home"}
+  selection 0 0
+  caret 0 13
+> {"at": 9.2, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "name" "עולם טוב"
+  text "עולם טוב"
+  undo 1
+  caret 0 8
+  reads.name "עולם טוב"
+  reads.last "Last: עולם טוב"
+  ? line.0 rtl 8<0

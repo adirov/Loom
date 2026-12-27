@@ -1,0 +1,12 @@
+state shown = false
+on show() { shown = true }
+ZStack {
+    if shown {
+        ZStack {
+            Rect().frame(width: 40, height: 40).color("#ffffff").transition("fade/0.2|fade/0.2")
+            ZStack {
+                Media("video").frame(width: 20, height: 20)
+            }.frame(width: 20, height: 20).transition("fade/0.2|fade/0.2")
+        }.frame(width: 40, height: 40).transition("none|fade/0.2")
+    }
+}

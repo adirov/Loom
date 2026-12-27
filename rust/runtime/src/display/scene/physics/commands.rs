@@ -482,6 +482,13 @@ impl Simulations {
             }
             return;
         }
+        if matches!(name, "p2d.burst" | "p2d.confetti") {
+            let burst = name == "p2d.burst";
+            let requested = text(values, args, if burst { 5 } else { 1 }).and_then(crate::layout::page::label);
+            let world = ids.iter().find(|&id| requested.is_some() && self.worlds.get(id).is_some_and(|s| s.confetti.label == requested)).unwrap_or(&ids[0]);
+            if let Some(sim) = self.worlds.get_mut(world) { sim.confetti.emit(burst, args, values); }
+            return;
+        }
         let target = text(values, args, 0);
         let chosen = target
             .and_then(|label| {
@@ -527,6 +534,7 @@ mod tests {
     fn box_body(kind: BodyType) -> Body {
         Body {
             kind,
+            drag: false,
             platformer: None,
             shape: None,
             radius: None,

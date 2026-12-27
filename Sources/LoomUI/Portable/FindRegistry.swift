@@ -54,7 +54,7 @@ struct FindRegistry<Entry: FindEntry> {
     }
 
     mutating func startNotifying(_ isObserved: Bool) -> Bool {
-        guard isObserved, !isNotifying else { return false }
+        guard loomRustControls ? loom_find_notify(isObserved, isNotifying) : (isObserved && !isNotifying) else { return false }
         isNotifying = true
         return true
     }

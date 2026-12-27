@@ -757,6 +757,7 @@ id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gra
 
 @implementation LoomMacDisplay {
     uint64_t _handle, _presentingPage;
+    LoomMacDisplay *_panel;
     BOOL _enabled;
     CALayer *_root;
     CALayer *_lowerRoot;
@@ -1073,6 +1074,42 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                   const LayerStyle *s, const uint8_t *bytes, size_t length, const uint64_t *children, size_t count) {
     LoomMacDisplay *display = (__bridge LoomMacDisplay *)(void *)context;
     CGRect frame = CGRectMake(s->frame[0] + s->shift[0],s->frame[1] + s->shift[1],s->frame[2],s->frame[3]);
+    if (event == 23) {
+        if (display->_panel || !loom_ca_scene_asset || s->args[0] < 1 || s->args[1] < 1 || s->args[0] > 2048 || s->args[1] > 2048 || !(s->args[2] > 0)) return false;
+        CALayer *root = CALayer.layer;
+        root.frame = CGRectMake(0,0,s->args[0]/s->args[2],s->args[1]/s->args[2]);
+        LoomMacDisplay *panel = [[LoomMacDisplay alloc] initWithRoot:root];
+        panel->_presentingPage = display->_presentingPage;
+        panel.maskImage = display.maskImage;
+        panel.resourceContent = display.resourceContent;
+        panel.resourceLayer = display.resourceLayer;
+        panel.shaderSource = display.shaderSource;
+        panel.bindDeferredPaint = display.bindDeferredPaint;
+        display->_panel = panel;
+        return true;
+    }
+    if (event == 24 || event == 25) {
+        LoomMacDisplay *panel = display->_panel;
+        display->_panel = nil;
+        if (!panel || event == 25) return true;
+        size_t w = s->args[0], h = s->args[1];
+        CGFloat scale = s->args[2];
+        void (^changed)(void) = display.sceneChanged;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CGContextRef bitmap = CGBitmapContextCreate(NULL, w, h, 8, w * 4, srgbSpace(), kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+            if (!bitmap) return;
+            CGContextTranslateCTM(bitmap,0,h);
+            CGContextScaleCTM(bitmap,scale,-scale);
+            [panel->_lowerRoot renderInContext:bitmap];
+            [panel->_root renderInContext:bitmap];
+            [panel->_upperRoot renderInContext:bitmap];
+            bool loaded = loom_ca_scene_asset(identifier,w,h,CGBitmapContextGetData(bitmap),w*h*4);
+            CGContextRelease(bitmap);
+            if (loaded && changed) changed();
+        });
+        return true;
+    }
+    if (display->_panel) display = display->_panel;
     switch (event) {
         case 20: return display.sceneModel && loom_ca_scene_asset;
         case 21: {

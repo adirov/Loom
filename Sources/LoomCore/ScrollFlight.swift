@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 package struct LoomScrollFlight {
@@ -5,8 +6,7 @@ package struct LoomScrollFlight {
 
     package static let timing = LoomTiming.named("easeOut")
 
-    package var to: CGFloat
-    package var shown: CGFloat
+    package var to: CGFloat, shown: CGFloat
     package let endsAtBottom: Bool
     package private(set) var parts: [Part]
 
@@ -29,6 +29,7 @@ package struct LoomScrollFlight {
     }
 
     package func destination(in scroll: Element, aim: CGFloat? = nil) -> CGFloat {
+        if loomRustControls { return loom_scroll_destination(to, shown, scroll.scrollPosition, scroll.furthestScrollOffset, endsAtBottom, aim ?? 0, aim != nil) }
         if endsAtBottom, aim == nil { return scroll.furthestScrollOffset }
         return scroll.clampedScrollOffset(aim ?? to + (scroll.scrollPosition - shown))
     }

@@ -1,0 +1,195 @@
+== backspace over emoji
+> {"at": 0.0, "kind": "open", "about": "backspace over emoji"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.2, "kind": "insert", "text": "a👨\u200d👩\u200d👧\u200d👦🇩🇪👋\ud83c\udffd❤\ufe0f1\ufe0f\u20e3b"}
+  ! change "name" "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}b"
+  text "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}b"
+  selection 26 26
+  undo 1
+  reads.name "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}b"
+  reads.last "Last: a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}b"
+> {"at": 0.3, "kind": "key", "key": "backspace"}
+  ! change "name" "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}"
+  text "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}"
+  selection 25 25
+  undo 2
+  reads.name "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}"
+  reads.last "Last: a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}1\u{fe0f}\u{20e3}"
+> {"at": 0.4, "kind": "key", "key": "backspace"}
+  ! change "name" "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}"
+  text "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}"
+  selection 22 22
+  reads.name "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}"
+  reads.last "Last: a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}❤\u{fe0f}"
+> {"at": 0.5, "kind": "key", "key": "backspace"}
+  ! change "name" "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}"
+  text "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}"
+  selection 20 20
+  reads.name "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}"
+  reads.last "Last: a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪👋\u{1f3fd}"
+> {"at": 0.6, "kind": "key", "key": "backspace"}
+  ! change "name" "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪"
+  text "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪"
+  selection 16 16
+  reads.name "a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪"
+  reads.last "Last: a👨\u{200d}👩\u{200d}👧\u{200d}👦🇩🇪"
+> {"at": 0.7, "kind": "key", "key": "backspace"}
+  ! change "name" "a👨\u{200d}👩\u{200d}👧\u{200d}👦"
+  text "a👨\u{200d}👩\u{200d}👧\u{200d}👦"
+  selection 12 12
+  reads.name "a👨\u{200d}👩\u{200d}👧\u{200d}👦"
+  reads.last "Last: a👨\u{200d}👩\u{200d}👧\u{200d}👦"
+> {"at": 0.8, "kind": "key", "key": "backspace"}
+  ! change "name" "a"
+  text "a"
+  selection 1 1
+  reads.name "a"
+  reads.last "Last: a"
+> {"at": 0.9, "kind": "key", "key": "backspace"}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  reads.name ""
+  reads.last "Last:"
+
+== delete over emoji
+> {"at": 1.0, "kind": "open", "about": "delete over emoji"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.1, "kind": "set", "state": "name", "to": "🇩🇪🇫🇷👨\u200d👩\u200d👧👋\ud83c\udffd❤\ufe0fb"}
+  reads.name "🇩🇪🇫🇷👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+> {"at": 1.2, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "🇩🇪🇫🇷👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+  selection 23 23
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 1.3, "kind": "key", "key": "home"}
+  selection 0 0
+> {"at": 1.4, "kind": "key", "key": "delete"}
+  ! change "name" "🇫🇷👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+  text "🇫🇷👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+  undo 1
+  reads.name "🇫🇷👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+  reads.last "Last: 🇫🇷👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+> {"at": 1.5, "kind": "key", "key": "delete"}
+  ! change "name" "👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+  text "👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+  reads.name "👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+  reads.last "Last: 👨\u{200d}👩\u{200d}👧👋\u{1f3fd}❤\u{fe0f}b"
+> {"at": 1.6, "kind": "key", "key": "delete"}
+  ! change "name" "👋\u{1f3fd}❤\u{fe0f}b"
+  text "👋\u{1f3fd}❤\u{fe0f}b"
+  reads.name "👋\u{1f3fd}❤\u{fe0f}b"
+  reads.last "Last: 👋\u{1f3fd}❤\u{fe0f}b"
+> {"at": 1.7, "kind": "key", "key": "delete"}
+  ! change "name" "❤\u{fe0f}b"
+  text "❤\u{fe0f}b"
+  reads.name "❤\u{fe0f}b"
+  reads.last "Last: ❤\u{fe0f}b"
+> {"at": 1.8, "kind": "key", "key": "delete"}
+  ! change "name" "b"
+  text "b"
+  reads.name "b"
+  reads.last "Last: b"
+> {"at": 1.9, "kind": "key", "key": "delete"}
+  ! change "name" ""
+  text ""
+  reads.name ""
+  reads.last "Last:"
+
+== the caret passes an emoji in one step
+> {"at": 2.0, "kind": "open", "about": "the caret passes an emoji in one step"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 2.1, "kind": "set", "state": "name", "to": "a👨\u200d👩\u200d👧🇩🇪🇫🇷👋\ud83c\udffdb"}
+  reads.name "a👨\u{200d}👩\u{200d}👧🇩🇪🇫🇷👋\u{1f3fd}b"
+> {"at": 2.2, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "a👨\u{200d}👩\u{200d}👧🇩🇪🇫🇷👋\u{1f3fd}b"
+  selection 22 22
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 2.3, "kind": "key", "key": "left"}
+  selection 21 21
+> {"at": 2.4, "kind": "key", "key": "left"}
+  selection 17 17
+> {"at": 2.5, "kind": "key", "key": "left"}
+  selection 13 13
+> {"at": 2.6, "kind": "key", "key": "left"}
+  selection 9 9
+> {"at": 2.7, "kind": "key", "key": "left"}
+  selection 1 1
+> {"at": 2.8, "kind": "key", "key": "left"}
+  selection 0 0
+> {"at": 2.9, "kind": "key", "key": "right"}
+  selection 1 1
+> {"at": 3.0, "kind": "key", "key": "right"}
+  selection 9 9
+> {"at": 3.1, "kind": "key", "key": "right"}
+  selection 13 13
+> {"at": 3.2, "kind": "key", "key": "right", "modifiers": ["shift"]}
+  selection 13 17
+> {"at": 3.3, "kind": "key", "key": "right", "modifiers": ["shift"]}
+  selection 13 21
+> {"at": 3.4, "kind": "type", "text": "x"}
+  ! change "name" "a👨\u{200d}👩\u{200d}👧🇩🇪xb"
+  text "a👨\u{200d}👩\u{200d}👧🇩🇪xb"
+  selection 14 14
+  undo 1
+  reads.name "a👨\u{200d}👩\u{200d}👧🇩🇪xb"
+  reads.last "Last: a👨\u{200d}👩\u{200d}👧🇩🇪xb"
+
+== a skin tone typed after a hand joins it
+> {"at": 3.5, "kind": "open", "about": "a skin tone typed after a hand joins it"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.6, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 3.7, "kind": "insert", "text": "👋"}
+  ! change "name" "👋"
+  text "👋"
+  selection 2 2
+  undo 1
+  reads.name "👋"
+  reads.last "Last: 👋"
+> {"at": 3.8, "kind": "insert", "text": "\ud83c\udffd"}
+  ! change "name" "👋\u{1f3fd}"
+  text "👋\u{1f3fd}"
+  selection 4 4
+  reads.name "👋\u{1f3fd}"
+  reads.last "Last: 👋\u{1f3fd}"
+> {"at": 3.9, "kind": "key", "key": "left"}
+  selection 0 0
+> {"at": 4.0, "kind": "key", "key": "right"}
+  selection 4 4
+> {"at": 4.1, "kind": "key", "key": "backspace"}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 2
+  reads.name ""
+  reads.last "Last:"

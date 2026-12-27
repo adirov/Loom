@@ -16,6 +16,41 @@ struct Column {
     position: usize,
     data: Vec<u8>,
     offsets: Vec<u32>,
+    ends: Vec<u32>,
+    spans: Vec<Span>,
+}
+
+struct Span {
+    first: usize,
+    offset: usize,
+    width: usize,
+}
+
+impl Span {
+    fn offset(&self, index: usize) -> usize {
+        self.offset + (index - self.first) * self.width
+    }
+}
+
+impl crate::values::Values<'_> {
+    pub fn snapshot_slot(self, value: Value) -> Option<SlotId> {
+        let Value::List(range) = value else { return None };
+        let rows = self.list(range).ok()?;
+        let &Value::Record(first) = rows.first()? else { return None };
+        let (source, _) = self.arena.lazy_row(first)?;
+        let snapshot = source.data.snapshot.as_ref()?;
+        if rows.len() != snapshot.count {
+            return None;
+        }
+        for (index, &row) in rows.iter().enumerate() {
+            let Value::Record(id) = row else { return None };
+            let (backing, position) = self.arena.lazy_row(id)?;
+            if !Arc::ptr_eq(source, backing) || position != index {
+                return None;
+            }
+        }
+        Some(snapshot.slot)
+    }
 }
 
 impl Snapshot {
@@ -148,11 +183,15 @@ impl Snapshot {
         if data.len() > 2 * STRING_BYTES {
             return None;
         }
-        let mut cursor = Cursor(data.strip_prefix(b"LPI2\x06")?);
+        let runs = data.starts_with(b"LPR1\x06");
+        let mut cursor = Cursor(if runs { &data[5..] } else { data.strip_prefix(b"LPI2\x06")? });
         if cursor.count()? != self.count {
             return None;
         }
-        let mut offsets = Vec::with_capacity(self.count);
+        let mut offsets = Vec::new();
+        let mut spans = Vec::<Span>::new();
+        let mut ends = Vec::new();
+        let mut repeated_bytes = 0;
         let mut stats = PassStats::default();
         let mut nested = NestedShapes::default();
         let mut shapes = WireShapes::default();
@@ -161,10 +200,25 @@ impl Snapshot {
             if i % CHUNK_ROWS == 0 {
                 stats = PassStats::default();
             }
+            if runs {
+                if ends.last().is_some_and(|&end| i < end as usize) {
+                    stats.amounts.bytes += repeated_bytes;
+                    if stats.amounts.bytes > self.bounds[i / CHUNK_ROWS].1 {
+                        return None;
+                    }
+                    continue;
+                }
+                let end = i + 1 + cursor.byte()? as usize;
+                if end > self.count {
+                    return None;
+                }
+                ends.push(end as u32);
+            }
+            let before = stats.amounts.bytes;
             if !matches!(cursor.0.first(), Some(0..=5 | 8 | 10..=12)) {
                 return None;
             }
-            offsets.push((data.len() - cursor.0.len()) as u32);
+            let offset = data.len() - cursor.0.len();
             cursor.pass_inline_value(
                 5,
                 2,
@@ -175,6 +229,25 @@ impl Snapshot {
                 true,
                 None,
             )?;
+            if runs || !offsets.is_empty() {
+                offsets.push(offset as u32);
+            } else {
+                let width = data.len() - cursor.0.len() - offset;
+                if spans.last().is_none_or(|s| s.width != width) {
+                    if spans.len() == 8 {
+                        offsets.reserve_exact(self.count);
+                        for (n, span) in spans.iter().enumerate() {
+                            let end = spans.get(n + 1).map_or(i, |s| s.first);
+                            offsets.extend((span.first..end).map(|row| span.offset(row) as u32));
+                        }
+                        spans.clear();
+                        offsets.push(offset as u32);
+                    } else {
+                        spans.push(Span { first: i, offset, width });
+                    }
+                }
+            }
+            repeated_bytes = stats.amounts.bytes - before;
             if stats.amounts.bytes > self.bounds[i / CHUNK_ROWS].1 {
                 return None;
             }
@@ -183,6 +256,8 @@ impl Snapshot {
             position,
             data,
             offsets,
+            ends,
+            spans,
         })
     }
 
@@ -232,10 +307,14 @@ impl Snapshot {
 
 impl Column {
     fn value(&self, index: usize) -> Option<&[u8]> {
-        let end = self
-            .offsets
-            .get(index + 1)
-            .map_or(self.data.len(), |&i| i as usize);
+        if !self.spans.is_empty() {
+            let span = self.spans.iter().rev().find(|s| s.first <= index)?;
+            let start = span.offset(index);
+            return self.data.get(start..start + span.width);
+        }
+        let runs = !self.ends.is_empty();
+        let index = if runs { self.ends.partition_point(|&end| end as usize <= index) } else { index };
+        let end = self.offsets.get(index + 1).map_or(self.data.len(), |&i| i as usize - usize::from(runs));
         self.data.get(*self.offsets.get(index)? as usize..end)
     }
 }
@@ -311,6 +390,61 @@ mod tests {
     }
 
     #[test]
+    fn repeated_labels_keep_exact_slices_and_validate_each_block() {
+        let project = |body: &[u8]| {
+            let mut packet = b"LPR1\x06".to_vec();
+            packet.extend(256u32.to_le_bytes());
+            packet.extend(body);
+            Snapshot {
+                read: Arc::new(move |_, _, _| Some(packet.clone())),
+                slot: SlotId(3),
+                count: 256,
+                names: vec!["day".into()].into_boxed_slice(),
+                bounds: vec![(64, 192); 8],
+                columns: OnceLock::new(),
+            }.project(0)
+        };
+        let labels = project(&[32, 12, 1, b'a', 222, 12, 1, b'b']).unwrap();
+        for i in 0..256 {
+            assert_eq!(labels.value(i).unwrap(), &[12, 1, if i < 33 { b'a' } else { b'b' }]);
+        }
+        assert!(labels.value(256).is_none());
+        assert!(project(&[255, 8]).is_some());
+        assert!(project(&[254, 8]).is_none());
+        assert!(project(&[0, 8, 255, 8]).is_none());
+        assert!(project(&[255, 8, 8]).is_none());
+        assert!(project(&[255, 12, 1, 255]).is_none());
+        assert!(project(&[255, 9]).is_none());
+        assert!(project(&[30, 8, 224, 12, 7, 65, 65, 65, 65, 65, 65, 65]).is_none());
+    }
+
+    #[test]
+    fn projection_handles_fixed_widths_switches_and_dense_offsets() {
+        for switches in [0, 1, 7, 8, 9, 255] {
+            let mut data = list(256);
+            let mut values = Vec::new();
+            for i in 0..256 {
+                let bytes = if i.min(switches) % 2 == 0 { vec![8] } else { vec![10, i as u8] };
+                data.extend_from_slice(&bytes);
+                values.push(bytes);
+            }
+            let snapshot = Snapshot {
+                read: Arc::new(move |_, _, _| Some(data.clone())),
+                slot: SlotId(3),
+                count: 256,
+                names: vec!["id".into()].into_boxed_slice(),
+                bounds: vec![(64, 192); 8],
+                columns: OnceLock::new(),
+            };
+            let column = snapshot.project(0).unwrap();
+            for (i, value) in values.iter().enumerate().rev() {
+                assert_eq!(column.value(i), Some(value.as_slice()));
+            }
+            assert!(column.value(256).is_none());
+        }
+    }
+
+    #[test]
     fn projection_leaves_rows_on_host_and_fetches_each_chunk_once() {
         let calls = Arc::new(AtomicUsize::new(0));
         let mut arena = Arena::default();
@@ -329,6 +463,9 @@ mod tests {
             constants: &constants,
             arena: &arena,
         };
+        assert_eq!(view.snapshot_slot(Value::List(range)), Some(SlotId(3)));
+        let partial = TableRange { count: 255, ..range };
+        assert_eq!(view.snapshot_slot(Value::List(partial)), None);
         let rows = view.list(range).unwrap();
         let Value::Record(first) = rows[0] else {
             panic!()
@@ -347,6 +484,16 @@ mod tests {
         }
         assert_eq!(calls.load(Relaxed), 2);
         assert_eq!(arena.materialized_chunks(), 2);
+        let mut edited = rows.to_vec();
+        edited.swap(112, 113);
+        let reordered = arena.list(&edited).unwrap();
+        edited[112] = Value::Null;
+        let replaced = arena.list(&edited).unwrap();
+        let view = Values { constants: &constants, arena: &arena };
+        assert_eq!(view.snapshot_slot(reordered), None);
+        assert_eq!(view.snapshot_slot(replaced), None);
+        assert_eq!(view.snapshot_slot(Value::List(range)), Some(SlotId(3)));
+        assert_eq!(calls.load(Relaxed), 2);
     }
 
     #[test]

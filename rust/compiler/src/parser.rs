@@ -83,6 +83,7 @@ pub struct Parser {
     module_aliases: BTreeSet<String>,
     enum_names: BTreeSet<String>,
     depth: usize,
+    conditional_chain: usize,
     errors: Option<Vec<CompileError>>,
     environment_slots: Vec<(String, Location)>,
     return_chain_too_long: bool,
@@ -128,6 +129,7 @@ impl Parser {
             module_aliases: BTreeSet::new(),
             enum_names: BTreeSet::new(),
             depth: 0,
+            conditional_chain: 0,
             errors: None,
             environment_slots: Vec::new(),
             return_chain_too_long: false,
@@ -1031,7 +1033,11 @@ impl Parser {
             let loc = Some(self.loc());
             let label = self.take_label();
             let value =
-                if self.is_symbol("{") { ArgValue::Action(self.action_block()?) } else { ArgValue::Expr(self.expr()?) };
+                if self.is_symbol("{") && !self.is_symbol_at("...", 1) {
+                    ArgValue::Action(self.action_block()?)
+                } else {
+                    ArgValue::Expr(self.expr()?)
+                };
             args.push(Arg { loc, label, value });
             self.comma_or(")")?;
         }
@@ -1439,12 +1445,20 @@ impl Parser {
             return Ok(condition);
         }
         self.next();
-        self.nested(|parser| {
-            let a = parser.expr()?;
-            parser.expect(":")?;
-            let b = parser.expr()?;
-            Ok(Expr::Ternary(Box::new(condition), Box::new(a), Box::new(b)))
-        })
+        if self.conditional_chain >= 1024 {
+            return Err(self.error("more than 1024 chained conditionals in one expression"));
+        }
+        self.conditional_chain += 1;
+        let result = self.conditional_branches(condition);
+        self.conditional_chain -= 1;
+        result
+    }
+
+    fn conditional_branches(&mut self, condition: Expr) -> Result<Expr> {
+        let a = self.expr()?;
+        self.expect(":")?;
+        let b = self.expr()?;
+        Ok(Expr::Ternary(Box::new(condition), Box::new(a), Box::new(b)))
     }
 
     fn operator(&self) -> Option<&'static (&'static str, BinaryOp, u8)> {
@@ -1919,9 +1933,9 @@ impl Parser {
                 let element = parser.type_name()?;
                 let declared = if parser.is_symbol(":") {
                     parser.next();
-                    LoomType::Dictionary(Box::new(element), Box::new(parser.type_name()?))
+                    LoomType::Dictionary(element.into(), parser.type_name()?.into())
                 } else {
-                    LoomType::List(Box::new(element))
+                    LoomType::List(element.into())
                 };
                 parser.expect("]")?;
                 declared
@@ -1936,7 +1950,7 @@ impl Parser {
             };
             if parser.is_symbol("?") {
                 parser.next();
-                return Ok(LoomType::Optional(Box::new(declared)));
+                return Ok(LoomType::Optional(declared.into()));
             }
             Ok(declared)
         })

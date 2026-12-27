@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::{BinaryOp, TimerKind, UnaryOp, Value};
 
@@ -234,9 +235,9 @@ pub struct ModuleImport {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum LoomType {
     Named(String),
-    List(Box<LoomType>),
-    Dictionary(Box<LoomType>, Box<LoomType>),
-    Optional(Box<LoomType>),
+    List(Arc<LoomType>),
+    Dictionary(Arc<LoomType>, Arc<LoomType>),
+    Optional(Arc<LoomType>),
     Null,
     Unknown,
 }

@@ -1,0 +1,205 @@
+== undo goes back by stretches of typing
+> {"at": 0.0, "kind": "open", "about": "undo goes back by stretches of typing"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.2, "kind": "type", "text": "one"}
+  ! change "name" "o"
+  ! change "name" "on"
+  ! change "name" "one"
+  text "one"
+  selection 3 3
+  undo 1
+  reads.name "one"
+  reads.last "Last: one"
+> {"at": 0.3, "kind": "type", "text": " two"}
+  ! change "name" "one "
+  ! change "name" "one t"
+  ! change "name" "one tw"
+  ! change "name" "one two"
+  text "one two"
+  selection 7 7
+  reads.name "one two"
+  reads.last "Last: one two"
+> {"at": 0.4, "kind": "key", "key": "backspace"}
+  ! change "name" "one tw"
+  text "one tw"
+  selection 6 6
+  undo 2
+  reads.name "one tw"
+  reads.last "Last: one tw"
+> {"at": 0.5, "kind": "key", "key": "backspace"}
+  ! change "name" "one t"
+  text "one t"
+  selection 5 5
+  reads.name "one t"
+  reads.last "Last: one t"
+> {"at": 0.6, "kind": "type", "text": "ree"}
+  ! change "name" "one tr"
+  ! change "name" "one tre"
+  ! change "name" "one tree"
+  text "one tree"
+  selection 8 8
+  undo 3
+  reads.name "one tree"
+  reads.last "Last: one tree"
+> {"at": 0.7, "kind": "key", "key": "left"}
+  selection 7 7
+> {"at": 0.8, "kind": "type", "text": "x"}
+  ! change "name" "one trexe"
+  text "one trexe"
+  selection 8 8
+  undo 4
+  reads.name "one trexe"
+  reads.last "Last: one trexe"
+> {"at": 0.9, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "one tree"
+  text "one tree"
+  selection 7 7
+  undo 3
+  redo true
+  reads.name "one tree"
+  reads.last "Last: one tree"
+> {"at": 1.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "one t"
+  text "one t"
+  selection 5 5
+  undo 2
+  reads.name "one t"
+  reads.last "Last: one t"
+> {"at": 1.1, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "one two"
+  text "one two"
+  selection 7 7
+  undo 1
+  reads.name "one two"
+  reads.last "Last: one two"
+> {"at": 1.2, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 0
+  reads.name ""
+  reads.last "Last:"
+> {"at": 1.3, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+> {"at": 1.4, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "one two"
+  text "one two"
+  selection 7 7
+  undo 1
+  reads.name "one two"
+  reads.last "Last: one two"
+> {"at": 1.5, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "one t"
+  text "one t"
+  selection 5 5
+  undo 2
+  reads.name "one t"
+  reads.last "Last: one t"
+> {"at": 1.6, "kind": "type", "text": "z"}
+  ! change "name" "one tz"
+  text "one tz"
+  selection 6 6
+  undo 3
+  redo false
+  reads.name "one tz"
+  reads.last "Last: one tz"
+> {"at": 1.7, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+> {"at": 1.8, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "one t"
+  text "one t"
+  selection 5 5
+  undo 2
+  redo true
+  reads.name "one t"
+  reads.last "Last: one t"
+
+== undo after a paste
+> {"at": 1.9, "kind": "open", "about": "undo after a paste"}
+  reads.name ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 2.0, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 2.1, "kind": "type", "text": "ab"}
+  ! change "name" "a"
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.name "ab"
+  reads.last "Last: ab"
+> {"at": 2.2, "kind": "paste", "text": "cd"}
+  ! change "name" "abcd"
+  text "abcd"
+  selection 4 4
+  undo 2
+  reads.name "abcd"
+  reads.last "Last: abcd"
+> {"at": 2.3, "kind": "type", "text": "ef"}
+  ! change "name" "abcde"
+  ! change "name" "abcdef"
+  text "abcdef"
+  selection 6 6
+  undo 3
+  reads.name "abcdef"
+  reads.last "Last: abcdef"
+> {"at": 2.4, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "abcd"
+  text "abcd"
+  selection 4 4
+  undo 2
+  redo true
+  reads.name "abcd"
+  reads.last "Last: abcd"
+> {"at": 2.5, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.name "ab"
+  reads.last "Last: ab"
+> {"at": 2.6, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 0
+  reads.name ""
+  reads.last "Last:"
+> {"at": 2.7, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+> {"at": 2.8, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.name "ab"
+  reads.last "Last: ab"
+> {"at": 2.9, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "abcd"
+  text "abcd"
+  selection 4 4
+  undo 2
+  reads.name "abcd"
+  reads.last "Last: abcd"
+> {"at": 3.0, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "abcdef"
+  text "abcdef"
+  selection 6 6
+  undo 3
+  redo false
+  reads.name "abcdef"
+  reads.last "Last: abcdef"

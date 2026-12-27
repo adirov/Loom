@@ -559,6 +559,9 @@ impl Codegen<'_> {
                     ops.push(ActionOp::CancelTimer { expr: self.expr_ref(&Ast::Ident(name.clone(), *loc), &scope)? });
                 }
                 Stmt::Assign(name, e, loc) => {
+                    if !scope.declares_let(name) && let Some(ty) = self.target_type(name, &scope) {
+                        self.require_type(e, ty, &scope, Some(*loc), 0)?;
+                    }
                     if contains_await(e) {
                         let (pre, e) = self.lower_expr(e)?;
                         ops.extend(self.compile_lowered(
@@ -586,7 +589,7 @@ impl Codegen<'_> {
                     }
                     ops.push(self.assignment(name, &combined, &scope, *loc)?);
                 }
-                Stmt::Toggle(name, loc) => ops.push(ActionOp::Toggle { slot: self.slot(name, *loc, &scope)? }),
+                Stmt::Toggle(name, loc) => ops.push(ActionOp::Toggle { slot: self.changed_slot(name, *loc, &scope)? }),
                 Stmt::Append(name, e, loc) => {
                     if contains_await(e) {
                         let (pre, e) = self.lower_expr(e)?;
@@ -599,7 +602,7 @@ impl Codegen<'_> {
                         return Ok(ops);
                     }
                     self.note_parameter(e, name, true, &scope);
-                    let slot = self.slot(name, *loc, &scope)?;
+                    let slot = self.changed_slot(name, *loc, &scope)?;
                     ops.push(ActionOp::Append { slot, expr: self.expr_ref(e, &scope)? });
                 }
                 Stmt::Remove(name, e, loc) => {
@@ -613,7 +616,7 @@ impl Codegen<'_> {
                         )?);
                         return Ok(ops);
                     }
-                    let slot = self.slot(name, *loc, &scope)?;
+                    let slot = self.changed_slot(name, *loc, &scope)?;
                     ops.push(ActionOp::Remove { slot, index: self.expr_ref(e, &scope)? });
                 }
                 Stmt::SetIndex(name, i, e, loc) => {
@@ -629,7 +632,7 @@ impl Codegen<'_> {
                         )?);
                         return Ok(ops);
                     }
-                    let slot = self.slot(name, *loc, &scope)?;
+                    let slot = self.changed_slot(name, *loc, &scope)?;
                     let index = self.expr_ref(i, &scope)?;
                     ops.push(ActionOp::SetIndex { slot, index, expr: self.expr_ref(e, &scope)? });
                 }
@@ -642,7 +645,7 @@ impl Codegen<'_> {
                         ops.extend(self.compile_lowered(stmts(pre, set), &scope, tail, ctx)?);
                         return Ok(ops);
                     }
-                    let slot = self.slot(name, *loc, &scope)?;
+                    let slot = self.changed_slot(name, *loc, &scope)?;
                     let index = self.field_index_ref(i.as_ref(), &scope)?;
                     ops.push(ActionOp::SetField {
                         slot,
@@ -936,7 +939,12 @@ impl Codegen<'_> {
         if callee.local_count() + af.params.len() as i32 > MAX_LOCALS {
             return Err(Self::locals_error(loc));
         }
+        let types = self.file.function_types.get(name).map(|t| t.parameters.clone()).unwrap_or_default();
         for (param, arg) in af.params.iter().zip(args) {
+            if let Some(ty) = types.get(param) {
+                self.require_type(arg, ty, caller, Some(loc), 0)?;
+                callee.set_type(param, Some(ty.clone()));
+            }
             ops.push(ActionOp::SetLocal { index: callee.local_count(), expr: self.expr_ref(arg, caller)? });
             callee.bind_local(param, false);
             callee.mark_let(param);

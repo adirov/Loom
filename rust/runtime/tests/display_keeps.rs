@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Display, DisplayLayer, Grid, Scene, Stage, Theme};
+use loom_runtime::display::{Display, DisplayLayer, Grid, Scene, Stage, Step, Theme};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -673,4 +673,20 @@ fn a_tile_leaving_a_blurred_list_keeps_fading_inside_its_clip() {
     }
     shown.present(2.0);
     assert!(shown.display.drawing().unwrap().exits.samples.is_empty());
+}
+
+#[test]
+fn a_hosted_view_isnt_asked_for_while_its_entrance_is_unseen() {
+    let bytes = page(include_str!("fixtures/display-hidden-entrance.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.session.step(&[Event::Handler("show", &[])]).unwrap();
+    let seen = [1.0, 1.0, 1.016].map(|now| {
+        shown.present(now);
+        let commands = &shown.display.drawing().unwrap().commands;
+        let fills = commands.iter().filter(|command| matches!(command.step, Step::Fill { .. })).count();
+        let hosted = commands.iter().filter(|command| matches!(command.step, Step::Control { kind: Kind::Media, .. })).count();
+        (fills, hosted)
+    });
+    assert_eq!(seen, [(1, 0), (1, 0), (1, 1)]);
 }

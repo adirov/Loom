@@ -10,6 +10,7 @@ pub mod bindings;
 pub mod border;
 pub use loom_runtime::{display as drawing, layout::tree::Kind};
 pub mod extent;
+pub mod field_view;
 pub mod glass;
 pub mod inline;
 pub mod list;
@@ -35,6 +36,7 @@ pub mod scene_drawing;
 mod path_lens;
 pub mod scene_lens;
 pub mod scene_pictures;
+pub mod software;
 pub mod step_fills;
 
 mod scene_masks;

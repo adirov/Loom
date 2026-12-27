@@ -13,10 +13,7 @@ public final class LoomAudioClip {
         case kept(LoomBridgeObject)
     }
 
-    public let name: String
-    public let channels: Int
-    public let sourceFrames: Int
-    public let sourceRate: Int
+    public let name: String, channels: Int, sourceFrames: Int, sourceRate: Int
     private(set) var storage: Storage
     private weak var copy: LoomBridgeObject?
     private var smallCopy: LoomBridgeObject?
@@ -153,16 +150,11 @@ public enum LoomAudioLibrary {
         let name: String
     }
 
-    private static var registered: [String: LoomAudioClip] = [:]
-    private static var registeredPayloads: [String: Data] = [:]
-    private static var cache: [Key: LoomAudioClip] = [:]
-    private static var order: [Key] = []
-    private static var cachedBytes = 0
-    private static var referencedBytes = 0
+    private static var registered: [String: LoomAudioClip] = [:], registeredPayloads: [String: Data] = [:]
+    private static var cache: [Key: LoomAudioClip] = [:], order: [Key] = []
+    private static var cachedBytes = 0, referencedBytes = 0
     private static var scopeHolds: [String: Int] = [:]
-    static let maxCachedBytes = 24 << 20
-    static let maxReferencedBytes = 128 << 20
-    static let syncBuildBytes = 384 << 10
+    static let maxCachedBytes = 24 << 20, maxReferencedBytes = 128 << 20, syncBuildBytes = 384 << 10
     static let persistentScopes: Set<String> = ["builtin", "app"]
     private static var pending: [Key: [(LoomAudioClip?) -> Void]] = [:]
     static let buildQueue = DispatchQueue(label: "loom.audio.build", qos: .userInitiated)

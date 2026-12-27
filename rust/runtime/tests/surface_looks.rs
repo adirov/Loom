@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Command, Effect, Fade, GradientShape, GradientSpace, Grid, HostWallpaper, Scene, Stage, Step};
+use loom_runtime::display::{
+    BackdropFilter, Command, Effect, Fade, GradientShape, GradientSpace, Grid, HostWallpaper, Scene, Shell, Stage, Step,
+};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -130,15 +132,47 @@ fn a_material_blurs_tints_and_has_a_solid_plate() {
     let ink = 13.0 / 255.0;
     assert_eq!((dark.saturation, dark.tone), (2.4, [ink, ink, ink, 0.7]));
     let plate = [ink + (1.0 - ink) * red[3], ink - ink * red[3], ink - ink * red[3], 1.0];
-    assert_eq!(dark.plate, Some(plate));
+    assert_eq!(dark.plate(), Some(plate));
     page.set(1, Input::Text("variableBlur"));
     page.at(2.0);
     let fading = filter(&page).unwrap();
-    assert_eq!((fading.blur, fading.fade, fading.plate), (5.0, Some(Fade { edge: 12.0, rises: true }), None));
+    assert_eq!((fading.blur, fading.fade(), fading.plate()), (5.0, Some(Fade { edge: 12.0, rises: true }), None));
     page.set(1, Input::Text("menu"));
     page.scene.set_reduced_transparency(true);
     page.at(3.0);
     assert!(filter(&page).is_none());
+}
+
+#[test]
+fn a_backdrop_that_cannot_blur_is_a_plate_in_the_color_of_the_theme() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    page.set(1, Input::Text("fog"));
+    page.at(0.0);
+    let (shell, filter) = page.scene.commands.iter().find_map(|c| match c.step {
+        Step::Backdrop { shell, filter } => Some((shell, filter)),
+        _ => None,
+    }).unwrap();
+    assert!(!filter.blurs());
+    let [r, g, b, a] = page.layout.theme.token("card");
+    let own = Shell { radii: [5.0; 4], ..shell };
+    assert_eq!(filter.covered(shell, false), Some((own, [r, g, b, a * 0.9])));
+    assert_eq!(filter.covered(shell, true), Some((own, [r, g, b, a])));
+    let half = shell.frame.width.min(shell.frame.height) / 2.0;
+    for (corner, radius) in [(3.0, 3.0), (900.0, half), (0.0, 0.0)] {
+        let (covered, _) = BackdropFilter { corner, ..filter }.covered(shell, false).unwrap();
+        assert_eq!((covered.radii, covered.frame), ([radius; 4], shell.frame));
+    }
+    let round = Shell { radii: [7.0; 4], ..shell };
+    assert_eq!(BackdropFilter { corner: 3.0, ..filter }.covered(round, false).unwrap().0, round);
+    page.scene.set_reduced_transparency(true);
+    page.at(1.0);
+    assert!(page.scene.commands.iter().any(|c| matches!(c.step, Step::Fill { color, .. } if color == [r, g, b, a])));
+    let fills = |page: &Page| page.scene.commands.iter().filter(|c| matches!(c.step, Step::Fill { .. })).count();
+    let covered = fills(&page);
+    page.set(1, Input::Text("variableBlur"));
+    page.at(2.0);
+    assert_eq!(fills(&page), covered - 1);
 }
 
 #[test]

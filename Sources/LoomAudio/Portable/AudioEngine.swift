@@ -8,8 +8,7 @@ public final class LoomAudioEngine {
 
     let driver: LoomAudioDriver
     public let offline: Bool
-    public private(set) var renderedFrames: Int = 0
-    public private(set) var starts = 0
+    public private(set) var renderedFrames: Int = 0, starts = 0
     public var idleStopSeconds = 4.0
     private struct Member { weak var session: LoomAudioSession? }
     private var members: [ObjectIdentifier: Member] = [:]
@@ -18,19 +17,11 @@ public final class LoomAudioEngine {
     var failed: Bool { driver.failed }
     private var serviced: [ObjectIdentifier: () -> Void] = [:]
     private struct PendingStart {
-        let player: LoomAudioPlayer
-        let persists: Bool
-        let began: Double
-        let wanted: () -> Bool
+        let player: LoomAudioPlayer, persists: Bool, began: Double, wanted: () -> Bool
     }
-    private var pendingStarts: [PendingStart] = []
-    private var startPoll: (() -> Void)?
-    private var pollsSlowly = false
-    private var restarted = 0.0
+    private var pendingStarts: [PendingStart] = [], startPoll: (() -> Void)?, pollsSlowly = false, restarted = 0.0
     public private(set) var droppedStarts = 0
-    static let offlineChunk = 1024
-    static let startWaitSeconds = 2.0
-    static let startRetrySeconds = 1.0
+    static let offlineChunk = 1024, startWaitSeconds = 2.0, startRetrySeconds = 1.0
 
     func join(_ session: LoomAudioSession) {
         members[ObjectIdentifier(session)] = Member(session: session)

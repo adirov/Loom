@@ -190,6 +190,7 @@ mod tests {
         };
         let body = Body {
             kind: BodyType::Kinematic,
+            drag: false,
             platformer: Some(Spec {
                 keys: true,
                 values: [None; OPTIONS.len()],

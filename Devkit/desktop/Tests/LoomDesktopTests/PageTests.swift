@@ -947,8 +947,7 @@ final class PageTests: DocumentsCase {
         _ = try paintedData(size) { _ in
             self.draw()
             guard let text = page.screen.elementFrame("total") else { return }
-            for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
-            self.draw()
+            self.click(CGPoint(x: text.minX + 2, y: 64 + text.midY), clicks: 2)
         }
         XCTAssertEqual(page.screen.selectedText, "Six")
         XCTAssertFalse(page.isSearching)
@@ -965,15 +964,13 @@ final class PageTests: DocumentsCase {
                 _ = try paintedData(size) { _ in
                     self.draw()
                     guard let text = page.screen.elementFrame("total") else { return }
-                    for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
-                    self.draw()
+                    self.click(CGPoint(x: text.minX + 2, y: 64 + text.midY), clicks: 2)
                 }
                 XCTAssertEqual(page.screen.selectedText, "Six")
             } else {
                 try press("tab")
             }
-            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "f"))), 18)
-            draw()
+            try press("f", 18)
             rest()
             type("a")
             XCTAssertTrue(page.isSearching)
@@ -1023,8 +1020,7 @@ final class PageTests: DocumentsCase {
         on key(name) { if name == "search" { searching = !searching } else if name == "up" || name == "escape" && query == "ab" { keys = keys + name + " " } else { ui.pass() } }
         """, pass: true)
         func control(_ letter: String) throws {
-            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: letter))), 18)
-            draw()
+            try press(letter, 18)
             rest()
         }
         try control("f")

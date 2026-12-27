@@ -1166,7 +1166,7 @@ impl PageLayout {
             self.effects.get(&e).map(std::sync::Arc::as_ref)
         };
         let linear_slider = initial_effects
-            .and_then(|fx| fx.slider.as_ref())
+            .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
         let mut sides = if hidden || transparent || empty(frame) && !linear_slider {
             NOWHERE
@@ -1266,7 +1266,7 @@ impl PageLayout {
                     });
                 }
             }
-            Kind::Divider => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
+            Kind::Divider if !paint.has_state => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
             _ => {
                 let color = crate::controls::field_display::surface(kind, paint.background, theme)
                     .or_else(|| shown(paint.background));
@@ -1284,7 +1284,7 @@ impl PageLayout {
                 }
             }
         }
-        if kind != Kind::Divider {
+        if kind != Kind::Divider || paint.has_state {
             ops.extend(self.content_op(e, kind, paint, frame, foreground, grid));
         }
         if paint.border > 0.0 {

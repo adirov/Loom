@@ -61,6 +61,7 @@ class DocumentsCase: XCTestCase {
     override func tearDownWithError() throws {
         for (id, window) in Desktop.windows where id != 0 {
             window.perform { Desktop.endDocuments() }
+            window.ended()
             Desktop.windows[id] = nil
         }
         Desktop.window = Desktop.main
@@ -105,15 +106,15 @@ class DocumentsCase: XCTestCase {
         draw()
     }
 
-    func click(_ p: CGPoint) {
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
+    func click(_ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) {
+        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), kind == 0 ? 0 : button, clicks, 0) }
         draw()
     }
 
     func tap(_ id: String) throws { click(try XCTUnwrap(Desktop.holder(of: id)).tapPoint(id)) }
 
-    func press(_ name: String) throws {
-        key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), 0)
+    func press(_ name: String, _ modifiers: UInt32 = 0) throws {
+        key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers)
         draw()
     }
 

@@ -5,21 +5,21 @@ use crate::dependencies::Consumer;
 use crate::document::Instruction;
 use crate::vm::IMAGE_SIZE;
 
-const LOCALS: u8 = 127;
-const UNSURE: u64 = 1 << 63;
+pub(super) const LOCALS: u8 = 127;
+pub(super) const UNSURE: u64 = 1 << 63;
 
 #[derive(Clone, Copy, Default)]
-struct Own {
-    slots: u64,
-    locals: u128,
+pub(super) struct Own {
+    pub slots: u64,
+    pub locals: u128,
 }
 
 #[derive(Default)]
-struct Reads {
+pub(super) struct Reads {
     slots: Vec<SlotId>,
-    locals: u128,
-    outside: bool,
-    first: usize,
+    pub locals: u128,
+    pub outside: bool,
+    pub first: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -31,7 +31,7 @@ pub(super) struct Needs {
 #[derive(Default)]
 pub(super) struct Elements {
     reads: Vec<Option<Box<Reads>>>,
-    properties: Vec<Own>,
+    pub properties: Vec<Own>,
     written: Vec<SlotId>,
     uses: Option<Uses>,
     pub needs: Vec<Needs>,
@@ -119,6 +119,19 @@ impl Reads {
 }
 
 impl Elements {
+    pub(super) fn reads(&mut self, doc: &Document<'_>, id: NodeId) -> Result<&Reads> {
+        if self.reads.is_empty() {
+            self.reads.resize_with(doc.tree.nodes.len(), || None);
+        }
+        let known = self.reads.get_mut(id.0 as usize).ok_or(Error::InvalidReference)?;
+        if known.is_none() {
+            let uses = self.uses.get_or_insert_with(|| Uses::new(usize::MAX));
+            let node = doc.tree.node(id).ok_or(Error::InvalidReference)?;
+            *known = Some(Box::new(Reads::of(doc, node, uses, &mut self.properties)?));
+        }
+        known.as_deref().ok_or(Error::InvalidReference)
+    }
+
     pub(super) fn look(&mut self, doc: &Document<'_>, old: &FrameState, written: &[SlotId]) -> Option<()> {
         self.needs.clear();
         if !old.orders.is_empty() {
@@ -129,7 +142,6 @@ impl Elements {
         self.written.sort_unstable_by_key(|slot| slot.0);
         self.written.dedup();
         let none = Needs { locals: 0, refused: false };
-        self.reads.resize_with(doc.tree.nodes.len(), || None);
         self.needs.resize(old.instances.len(), none);
         let lists = old.lists.values().map(|list| list.instance);
         for instance in lists.chain(old.watches.iter().map(|watch| watch.instance)) {
@@ -140,12 +152,8 @@ impl Elements {
         }
         for (at, instance) in old.instances.iter().enumerate().rev() {
             let node = doc.tree.node(instance.node)?;
-            let known = self.reads.get_mut(instance.node.0 as usize)?;
-            if known.is_none() {
-                let uses = self.uses.get_or_insert_with(|| Uses::new(usize::MAX));
-                *known = Some(Box::new(Reads::of(doc, node, uses, &mut self.properties).ok()?));
-            }
-            let reads = known.as_ref()?;
+            self.reads(doc, instance.node).ok()?;
+            let reads = self.reads[instance.node.0 as usize].as_ref()?;
             let needs = &mut self.needs[at];
             needs.locals |= reads.locals;
             needs.refused |= reads.outside

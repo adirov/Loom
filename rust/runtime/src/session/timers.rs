@@ -20,6 +20,10 @@ pub(super) struct Timers {
 }
 
 impl Timers {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

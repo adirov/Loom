@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -7,13 +8,14 @@ enum LoomLazyTextFindSupport {
 
     static func place(_ root: Element, width: CGFloat, with layout: LayoutEngine) -> CGSize? {
         let measured = layout.size(root, CGSize(width: width, height: .infinity))
-        guard measured.width.isFinite, measured.height.isFinite, measured.height > 0, measured.height <= maxRowHeight else { return nil }
+        guard loomRustControls ? loom_find_measure(measured.width, measured.height) : (measured.width.isFinite && measured.height.isFinite && measured.height > 0 && measured.height <= maxRowHeight) else { return nil }
         let size = CGSize(width: width, height: measured.height)
         layout.place(root, CGRect(origin: .zero, size: size))
         return size
     }
 
     static func supportsKind(_ kind: NodeKind, isPager: Bool, width: Double?, height: Double?) -> Bool {
+        if loomRustControls { return loom_find_supports(kind.rawValue, isPager, width ?? .nan, height ?? .nan) }
         switch kind {
         case .list, .hlist:
             return true
@@ -30,21 +32,11 @@ enum LoomLazyTextFindSupport {
     }
 
     static func supportsStyle(
-        secretTextEmpty: Bool,
-        counterEmpty: Bool,
-        rollIsNull: Bool,
-        hasNonShapeEffects: Bool,
-        hasKeyframes: Bool,
-        aboveNatives: Bool,
-        belowNatives: Bool
+        secretTextEmpty: Bool, counterEmpty: Bool, rollIsNull: Bool, hasNonShapeEffects: Bool,
+        hasKeyframes: Bool, aboveNatives: Bool, belowNatives: Bool
     ) -> Bool {
-        secretTextEmpty
-            && counterEmpty
-            && rollIsNull
-            && !hasNonShapeEffects
-            && !hasKeyframes
-            && !aboveNatives
-            && !belowNatives
+        if loomRustControls { return loom_find_style(secretTextEmpty, counterEmpty, rollIsNull, hasNonShapeEffects, hasKeyframes, aboveNatives, belowNatives) }
+        return secretTextEmpty && counterEmpty && rollIsNull && !hasNonShapeEffects && !hasKeyframes && !aboveNatives && !belowNatives
     }
 
     static func supports(_ root: Element, hasImage: (String) -> Bool, isHostText: (Value) -> Bool) -> Bool {

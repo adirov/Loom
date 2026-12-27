@@ -260,6 +260,10 @@ impl Identities {
         self.next
     }
 
+    pub(crate) fn advance(&mut self, next: u64) {
+        self.next = next;
+    }
+
     fn row(&self, known: &Known) -> Option<&[u8]> {
         known
             .row

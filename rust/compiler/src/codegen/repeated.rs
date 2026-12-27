@@ -39,6 +39,7 @@ enum Reference {
 
 impl Scope {
     fn reference(&self, name: &str) -> Option<Reference> {
+        let name = &*loom_strings::canonical(name);
         if let Some(&local) = self.0.locals.borrow().get(name) {
             return Some(Reference::Local(local));
         }
@@ -175,7 +176,7 @@ impl Repeated {
         let mut args = Vec::with_capacity(comp.params.len() + 1);
         for (name, _) in &comp.params {
             let params = scope.0.params.borrow();
-            let (e, origin) = params.get(name)?;
+            let (e, origin) = params.get(loom_strings::canonical(name).as_ref())?;
             let value = self.number(e, origin, &[], &mut budget);
             if budget < 0 {
                 *work = 1024;

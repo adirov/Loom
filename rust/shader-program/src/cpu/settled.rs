@@ -65,7 +65,8 @@ fn reads(e: &Expr, known: Option<&[bool]>) -> bool {
         Expr::Argument(a) | Expr::Unary(_, a) | Expr::Convert(_, a) | Expr::Swizzle(a, _) => reads(a, known),
         Expr::Binary(_, a, b) | Expr::Index(a, b) => reads(a, known) && reads(b, known),
         Expr::Select(c, a, b) => reads(c, known) && reads(a, known) && reads(b, known),
-        Expr::Intrinsic(Intrinsic::Dfdx | Intrinsic::Dfdy | Intrinsic::Fwidth, _) | Expr::Sample(..) => false,
+        Expr::Intrinsic(Intrinsic::Dfdx | Intrinsic::Dfdy | Intrinsic::Fwidth, _) => false,
+        Expr::Sample(_, uv, level) => reads(uv, known) && level.as_ref().is_none_or(|e| reads(e, known)),
         Expr::Call(_, args) | Expr::Intrinsic(_, args) | Expr::Construct(_, args) => {
             args.iter().all(|a| reads(a, known))
         }

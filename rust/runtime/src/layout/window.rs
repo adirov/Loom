@@ -46,6 +46,11 @@ impl Margins {
         Ok(margins)
     }
 
+    pub fn keep_nearest(&mut self) {
+        self.list = Some(ROW_PADDING);
+        self.grid = None;
+    }
+
     fn ahead(self, grid: bool) -> f64 {
         let asked = if grid { self.grid.or(self.list) } else { self.list };
         asked.map_or(STANDARD_AHEAD, |a| a.max(ROW_PADDING))
