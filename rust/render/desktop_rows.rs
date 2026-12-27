@@ -691,9 +691,13 @@ impl<'t> Laid<'t> {
     }
 
     fn line_metrics(&self) -> Result<Vec<(f64, f64)>, Error> {
-        let ends = self.rows[1..].iter().map(|row| row.bytes.start).chain([self.end]);
-        let metrics = |(row, end)| super::desktop_highlights::line_metrics(&self.spans, row, end, self.font);
-        self.rows.iter().zip(ends).map(metrics).collect()
+        (0..self.rows.len()).map(|line| self.metrics_of(line)).collect()
+    }
+
+    fn metrics_of(&self, line: usize) -> Result<(f64, f64), Error> {
+        let row = self.rows.get(line).ok_or(Error::Index)?;
+        let end = self.rows.get(line + 1).map_or(self.end, |next| next.bytes.start);
+        super::desktop_highlights::line_metrics(&self.spans, row, end, self.font)
     }
 
     fn lines<'a>(
@@ -919,7 +923,7 @@ pub(super) fn lay<'a>(
     }
     let indent = FirstLineIndent::new(indent, width, request.indents_from_right);
     let quotes = super::desktop_quotes::Quotes { ranges: &quotes, length: bytes.count };
-    let (mut rows, token_color, cut_width, narrowest, end) = rows(
+    let (mut rows, token_color, cut_width, narrowest, mut end) = rows(
         cache,
         &request.text,
         &spans,
@@ -963,6 +967,10 @@ pub(super) fn lay<'a>(
             Ok::<_, Error>(layout)
         })
         .transpose()?;
+    if let Some(shown) = quotes.as_ref().map(|quotes| quotes.lines()).filter(|shown| *shown < rows.len()) {
+        end = rows[shown].bytes.start;
+        rows.truncate(shown);
+    }
     Ok(Laid {
         counts,
         cut_width,
@@ -1082,7 +1090,7 @@ pub(super) fn shape<'a>(
             &metrics,
             &bands,
             fixed.unwrap_or(*height),
-            measured.origin(request)[0],
+            request.inner.x,
             output,
         )?;
         laid.lines(&metrics, &bands)
@@ -1208,7 +1216,10 @@ pub(super) fn shape<'a>(
     } else if laid.counts {
         measured.paint_at(measured.origin(request), request.alignment, request.natural, output)?;
     } else if quotes.is_none() {
-        measured.paint(request, output)?;
+        measured.paint(request, |line| laid.metrics_of(line).ok(), output)?;
+    }
+    if let Some(quotes) = quotes {
+        quotes.fit(request, |line| laid.metrics_of(line).ok(), output);
     }
     if let Some(quotes) = laid.quotes {
         headers.extend(quotes.boxes.into_iter().filter_map(|part| part.title).map(|title| title.block));

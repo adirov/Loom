@@ -668,7 +668,7 @@ mod tests {
                     } else {
                         block
                             .layout(&mut Vec::new(), 200., grid, indent, false)?
-                            .paint(&request, output)?;
+                            .paint(&request, |_| None, output)?;
                     }
                     labels.begin(Environment {
                         session: 1,

@@ -287,6 +287,10 @@ pub(super) struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
+    pub(super) fn lines(&self) -> usize {
+        self.bands.len()
+    }
+
     pub(super) fn bands(&self, [x, y]: [f64; 2], request: &TextRequest<'_>) -> Vec<Band> {
         let shift = |line: &MeasuredLine, left: f64| {
             let free = self.size.width - line.width - left;
@@ -341,18 +345,23 @@ impl<'a> Layout<'a> {
         for (index, band) in bands.iter().enumerate() {
             output.line(line(block.handle(), index as u32, band.origin))?;
         }
-        output.fit(
-            Frame {
-                x,
-                y,
-                width: self.size.width,
-                height: self.size.height,
-            },
-            bands
-                .iter()
-                .map(|b| (b.origin[1] - b.ascent, b.origin[1] + b.descent)),
-        );
         Ok(bands)
+    }
+
+    pub(super) fn fit(
+        &self,
+        request: &TextRequest<'_>,
+        metrics: impl Fn(usize) -> Option<(f64, f64)>,
+        output: &mut TextOutput<'_>,
+    ) {
+        let [x, y] = request.block_origin(self.size);
+        let Size { width, height } = self.size;
+        let lines = self.bands.iter().enumerate().map(|(index, band)| {
+            let baseline = band.origin[1] + y;
+            let (ascent, descent) = metrics(index).unwrap_or((band.ascent, band.descent));
+            (baseline - ascent, baseline + descent)
+        });
+        output.fit(Frame { x, y, width, height }, lines);
     }
 
     pub(super) fn icons(

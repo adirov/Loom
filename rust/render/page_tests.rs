@@ -245,7 +245,7 @@ fn measured_page_text_reaches_the_window_and_its_retained_scene() {
                 indent(request.inner.width),
                 false,
             )?;
-            measured.paint(&request, output)?;
+            measured.paint(&request, |_| None, output)?;
             painted.push(request.text);
             Ok(())
         })
@@ -2379,6 +2379,40 @@ fn ink_areas(picture: &image::RgbaImage, ink: [u8; 3]) -> Vec<[u32; 4]> {
     areas
 }
 
+fn differs_from_swift(pages: &str, look: impl Fn(&image::RgbaImage) -> Vec<(&'static str, Vec<[u32; 4]>)>) -> (usize, Vec<String>) {
+    crate::desktop::text::tests::install_bundled();
+    let mut capture = Capture::open(200., 300., 1.).unwrap();
+    let (mut count, mut wrong) = (0, Vec::new());
+    for part in pages.split("page ").skip(1) {
+        let mut lines = part.lines();
+        let [page_name, direction, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
+        let answers: HashMap<_, _> = lines.map(|line| line.split_once(' ').unwrap()).collect();
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let viewport = Size { width: 200., height: 300. };
+        let surface = PageSurface { viewport, right_to_left: direction == "rtl", ..Default::default() };
+        let mut measure = DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        count += 1;
+        let scene = match native.proof_scene(&page.snapshot().unwrap()) {
+            Ok(scene) => scene,
+            Err(error) => {
+                wrong.push(format!("{page_name}: {error}"));
+                continue;
+            }
+        };
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        for (name, areas) in look(&capture.expose().unwrap()) {
+            let ours: Vec<_> = areas.iter().map(|area| area.map(|side| side.to_string()).join(",")).collect();
+            let swift = answers.get(name).copied().unwrap_or_default();
+            if ours.join(" ") != swift {
+                wrong.push(format!("{page_name} {name}: {ours:?} {swift}"));
+            }
+        }
+    }
+    (count, wrong)
+}
+
 #[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
 fn the_emoji_and_pictures_of_a_text_are_drawn_where_swift_draws_them() {
@@ -2397,33 +2431,28 @@ fn the_emoji_and_pictures_of_a_text_are_drawn_where_swift_draws_them() {
     let pixels: Vec<_> = (0..32 * 24).flat_map(|at| { let [r, g, b] = ink(at); [r, g, b, 255] }).collect();
     let picture = resources::DecodedPicture::rgba(32, 24, &pixels).unwrap();
     PICTURE.set(picture.handle().unwrap());
-    let mut capture = Capture::open(200., 300., 1.).unwrap();
-    let mut wrong = Vec::new();
-    let pages = include_str!("tests/inline_pictures.txt").split("page ").skip(1);
-    for part in pages.clone() {
-        let mut lines = part.lines();
-        let [name, direction, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
-        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
-        let viewport = Size { width: 200., height: 300. };
-        let surface = PageSurface { viewport, right_to_left: direction == "rtl", ..Default::default() };
-        let mut measure = DesktopMeasurer::new(1.);
-        loom_host_page_image_source(Some(supply));
-        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
-        let mut native = NativePage::default();
-        let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
-        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
-        loom_host_page_image_source(None);
-        let shown = capture.expose().unwrap();
-        let answers: HashMap<_, _> = lines.map(|line| line.split_once(' ').unwrap()).collect();
-        for (name_of_ink, ink) in INKS {
-            let ours: Vec<_> = ink_areas(&shown, ink).iter().map(|area| area.map(|side| side.to_string()).join(",")).collect();
-            let swift = answers.get(name_of_ink).copied().unwrap_or_default();
-            if ours.join(" ") != swift {
-                wrong.push(format!("{name} {name_of_ink}: {ours:?} {swift}"));
-            }
+    loom_host_page_image_source(Some(supply));
+    let (pages, wrong) = differs_from_swift(include_str!("tests/inline_pictures.txt"), |shown| {
+        INKS.map(|(name, ink)| (name, ink_areas(shown, ink))).to_vec()
+    });
+    loom_host_page_image_source(None);
+    assert_eq!((pages, wrong), (37, Vec::new()));
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn the_backgrounds_and_the_cut_of_a_text_are_where_swift_has_them() {
+    let _guard = media::tests::exclusive();
+    let (pages, wrong) = differs_from_swift(include_str!("tests/text_marks.txt"), |shown| {
+        let mut letters: Option<[u32; 4]> = None;
+        for (x, y, _) in shown.enumerate_pixels().filter(|(_, _, pixel)| pixel.0[0] > 64) {
+            let [left, top, right, bottom] = letters.unwrap_or([x, y, x, y]);
+            letters = Some([left.min(x), top.min(y), right.max(x), bottom.max(y)]);
         }
-    }
-    assert_eq!((pages.count(), wrong), (37, Vec::new()));
+        let letters = letters.map(|[left, top, right, bottom]| [left, top, right + 1 - left, bottom + 1 - top]);
+        vec![("blue", ink_areas(shown, [0, 0, 255])), ("letters", letters.into_iter().collect())]
+    });
+    assert_eq!((pages, wrong), (31, Vec::new()));
 }
 
 #[test]
