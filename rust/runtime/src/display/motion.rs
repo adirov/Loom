@@ -351,6 +351,7 @@ pub(crate) struct Motion {
     sides: Option<Box<MovingSides>>,
     paint: u32,
     pub lent: bool,
+    unseen: bool,
     shown: Option<Shown>,
     center: Track<[f64; 2]>,
     size: Track<Lengths<2>>,
@@ -533,6 +534,7 @@ impl Motion {
             sides: traits.sides.map(|sides| Box::new(MovingSides::new(sides, [width, height]))),
             paint: 0,
             lent: false,
+            unseen: false,
             shown: None,
             center: Track::new([x + width / 2.0, y + height / 2.0]),
             size: Track::new(Lengths([width, height])),
@@ -791,9 +793,9 @@ impl Movers {
         if self.painted < self.motions.len() {
             let paint = self.paint;
             self.motions.retain(|&e, motion| {
-                let stays = motion.paint == paint || motion.repeating().is_some_and(|keys| {
+                let stays = !motion.unseen && (motion.paint == paint || motion.repeating().is_some_and(|keys| {
                     effects.get(&e).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()) == Some(keys)
-                });
+                }));
                 if !stays && motion.lent {
                     dropped(e);
                 }
@@ -915,13 +917,20 @@ impl Movers {
 
     pub fn add(&mut self, e: u32, mut motion: Motion) {
         motion.paint = self.paint;
-        if self.motions.insert(e, Box::new(motion)).is_none_or(|old| old.paint != self.paint) {
+        if self.motions.insert(e, Box::new(motion)).is_none_or(|old| old.paint != self.paint || old.unseen) {
             self.painted += 1;
         }
     }
 
     pub fn covers(&self, e: u32) -> bool {
         self.lending && (self.motions.contains_key(&e) || self.updates.left.contains_key(&e))
+    }
+
+    pub(super) fn leave_unseen(&mut self, e: u32) {
+        if let Some(motion) = self.motions.get_mut(&e).filter(|motion| motion.paint == self.paint && !motion.unseen) {
+            motion.unseen = true;
+            self.painted -= 1;
+        }
     }
 
     pub fn forget(&mut self, e: u32) {
@@ -931,7 +940,7 @@ impl Movers {
 
     fn drop(&mut self, e: u32) {
         if !self.motions.is_empty()
-            && self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint)
+            && self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint && !motion.unseen)
         {
             self.painted -= 1;
         }

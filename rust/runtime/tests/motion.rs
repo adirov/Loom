@@ -291,7 +291,9 @@ fn a_new_layer_fades_in_with_its_update() {
     let mut elements = BTreeMap::new();
     visit(&page, &session, page.root(), &mut elements);
     page.scene_at(Stage::at(1.1), VIEWPORT, Grid::default(), &mut scene);
-    assert!(scene.commands.iter().all(|command| command.element != elements["plain"]));
+    assert!(scene.commands.iter().any(|command| {
+        command.element == elements["plain"] && matches!(command.step, Step::Group { effect: Effect::Opacity(0.0), .. })
+    }));
     let mut opacity = |time, name| {
         page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
         scene.commands.iter().find_map(|command| match command.step {
@@ -402,7 +404,7 @@ fn an_animated_insertion_moves_its_neighbours() {
     };
     assert_eq!(draw(&mut session, 1.0), (Some(70.0), None));
     session.step(&[Event::Handler("show", &[])]).unwrap();
-    assert_eq!(draw(&mut session, 1.1), (Some(70.0), None));
+    assert_eq!(draw(&mut session, 1.1), (Some(70.0), Some(0.0)));
     let (y, fade) = draw(&mut session, 1.2);
     assert!(y.is_some_and(|y| y > 80.0 && y < 110.0));
     assert!(fade.is_some_and(|fade| fade > 0.2 && fade < 0.8));
