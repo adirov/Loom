@@ -4,7 +4,7 @@ use super::super::{
 use super::{
     Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, soft, stage,
 };
-use loom_render::drawing;
+use loom_render::{drawing, motion::element_transition::Pose};
 use std::{ops::Range, rc::Rc};
 
 pub(super) struct Lens {
@@ -116,6 +116,7 @@ pub(super) struct Source {
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
     saved: Option<Rc<Recorded>>,
+    entered: Option<Pose>,
 }
 
 impl Source {
@@ -223,7 +224,7 @@ pub(super) fn walk(
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
-        batch.sources.push(captured(batch, source.id, start..end, base, Marked { joined, arrivals, fades, colors, matched }));
+        batch.sources.push(captured(batch, source.id, start..end, base, Marked { joined, arrivals, fades, colors, matched, entered: source.entered }));
     }
     Ok(())
 }
@@ -235,11 +236,12 @@ struct Marked {
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
+    entered: Option<Pose>,
 }
 
 fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, base: usize, marked: Marked) -> Source {
     let Range { start, end } = items;
-    let Marked { joined, arrivals, fades, colors, matched } = marked;
+    let Marked { joined, arrivals, fades, colors, matched, entered } = marked;
     let is_drawn = |(at, wave): &&(usize, Wave)| {
         (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
     };
@@ -257,6 +259,7 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, base: usize, marked
         colors,
         matched,
         saved: None,
+        entered,
     }
 }
 
@@ -441,13 +444,12 @@ impl Groups {
             .iter()
             .filter(|s| s.sinks == sinks && s.before == before && belongs(s))
         {
-            let pose = sample.pose;
-            let rect = sample.frame;
             for (source, record) in self
                 .previous
                 .iter()
                 .filter(|(source, _)| source.id == sample.id)
             {
+                let pose = source.entered.map_or(sample.pose, |drawn| sample.pose.since(drawn));
                 let Some(items) = record.items.get(source.items.clone()) else {
                     continue;
                 };
@@ -1094,6 +1096,7 @@ mod tests {
             colors: Vec::new(),
             matched: vec![(1..2, 42)],
             saved: None,
+            entered: None,
         }];
         preserve(&mut sources);
         STAGE.with_borrow_mut(|s| s.frame.items.clear());
@@ -1136,6 +1139,7 @@ mod tests {
             fades: Vec::new(),
             matched: Vec::new(),
             saved: None,
+            entered: None,
         };
         let groups = Groups { previous: vec![(source, recorded)] };
         let mut scene = DrawingScene::default();
@@ -1224,6 +1228,7 @@ mod tests {
             colors: Vec::new(),
             matched: Vec::new(),
             saved: None,
+            entered: None,
         };
         let groups = Groups { previous: vec![(source, recorded)] };
         let mut scene = drawing::Scene::default();
@@ -1305,6 +1310,7 @@ mod tests {
                     colors: Vec::new(),
                     matched: Vec::new(),
                     saved: None,
+                    entered: None,
                 },
                 recorded,
             )],

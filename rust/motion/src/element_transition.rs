@@ -147,6 +147,16 @@ impl Pose {
     pub fn blur(self, base: f64, limit: f64) -> f64 {
         min(limit, max(0., base * self.blur_own + self.blur_radius))
     }
+
+    pub fn since(self, drawn: Self) -> Self {
+        let scale = self.scale / drawn.scale;
+        Self {
+            opacity: self.opacity / drawn.opacity,
+            scale,
+            offset: Point { x: self.offset.x - scale * drawn.offset.x, y: self.offset.y - scale * drawn.offset.y },
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
