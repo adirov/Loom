@@ -254,10 +254,6 @@ pub(super) fn spans<'a>(
         if shown < 1. {
             spoilers.push(range);
         }
-        if shown == 0. {
-            face.color &= 0xffffff00;
-        }
-        let hidden = face.color & 255 == 0;
         if !ink.is_empty() || link.is_some() {
             let own = !ink.is_empty();
             if !own {
@@ -279,9 +275,9 @@ pub(super) fn spans<'a>(
                 theme.color(color, if own { "text" } else { "accent" }),
                 1.,
             );
-            if hidden {
-                face.color &= 0xffffff00;
-            }
+        }
+        if shown == 0. {
+            face.color &= 0xffffff00;
         }
         if !image.is_empty() || !emoji.is_empty() {
             let is_emoji = image.is_empty();

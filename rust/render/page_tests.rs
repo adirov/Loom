@@ -1811,6 +1811,31 @@ fn the_letters_of_a_text_stand_where_swift_shows_them() {
 }
 
 #[test]
+fn colored_words_of_a_clear_text_are_drawn() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let [clear, pieces] = [
+        "4c4f4f4d06000c000474657874086e6f7468696e672005636f6c6f7207236666303030300372656404206e6f20046c696e6b0161092330303030303030300a746f704c656164696e6707236666666666660301010203010207010000000000020300037d00060408000502080105040505080005060802050805071900031a12000509000200040200050a0a000398020b0003301100050b0100010000070000",
+        "4c4f4f4d06000d0005636f6c6f72047465787409233030303030303030086e6f7468696e672007236666303030300372656404206e6f20046c696e6b016107233030303030300a746f704c656164696e670723666666666666020201020208020000000000020300037d0006040800050305040800050505060800050305070801050905081900031a1200050a000200040200050b0a000398020b0003301100050c0100010000070000",
+    ].map(|hex| {
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let mut capture = Capture::open(140., 24., 1.).unwrap();
+        let mut measure = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 140., height: 24. }, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let snapshot = page.step(&[], &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    });
+    let is_red = |pixel: &image::Rgba<u8>| pixel[0] > 200 && pixel[1] < 120 && pixel[2] < 120;
+    let is_blue = |pixel: &image::Rgba<u8>| pixel[2] > 200 && pixel[0] < 120;
+    assert!(clear.pixels().any(is_red) && clear.pixels().any(is_blue));
+    assert!(clear == pieces);
+}
+
+#[test]
 fn a_legacy_strike_is_one_bar_over_the_text() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
