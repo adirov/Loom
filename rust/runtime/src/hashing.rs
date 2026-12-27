@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 pub type Map<K, V> = HashMap<K, V, BuildHasherDefault<WordHasher>>;
+pub type Set<K> = HashSet<K, BuildHasherDefault<WordHasher>>;
 
 #[derive(Default, Clone, Copy)]
 pub struct WordHasher(u64);

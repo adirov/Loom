@@ -1916,3 +1916,20 @@
   menu.0.row.3 -
   menu.0.row.4 -
   menu.0.row.5 -
+
+== a zero-width space before Copy does not send Return to Cut
+> {"at": 11.0, "kind": "open", "about": "a zero-width space before Copy does not send Return to Cut"}
+> {"at": 11.0, "kind": "menu", "rows": "space", "style": "document"}
+> {"at": 11.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 66
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+> {"at": 11.0, "kind": "type", "text": "c"}
+  menu.0.lit 0
+> {"at": 11.0, "kind": "key", "key": "enter"}
+  ! pick 0
+  ! close
+  menu.0 -
+  menu.0.lit -
+  menu.0.row.0 -
+  menu.0.row.1 -

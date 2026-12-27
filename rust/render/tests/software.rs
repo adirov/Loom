@@ -1392,3 +1392,216 @@ fn a_hosted_page_is_drawn_at_the_corner_of_its_host_and_cut_by_its_frame() {
     );
     assert_eq!(hosting(2., 1., [2.5, 1.]).unwrap().bgra().as_chunks::<4>().0[2 * 16 + 5], red);
 }
+
+fn boxed(shape: BoxShape, color: u32, border: f32, border_color: u32, scale: f32) -> Result<loom_render::picture_layer::PictureLayer, PaintError> {
+    let quads = [Quad { shape, color, border, border_color, gradient: None }];
+    let list = DisplayList {
+        commands: &[Command::Quad(0)],
+        quads: &quads,
+        ..Default::default()
+    };
+    paint(surface(scale), list, &Display::default())
+}
+
+/// The window's `continuous_corner_sdf`, for the point mirrored into the
+/// bottom right quadrant, written out again from its description.
+fn shader_distance(from: [f64; 2], half: [f64; 2], radius: f64) -> f64 {
+    let reach = 1.528665 - 1.;
+    let (mut square, mut slope) = (0., 0.);
+    for axis in 0..2 {
+        let circle = from[axis] / radius + 1.;
+        let bend = ((1.14 - reach - circle) / 1.14).clamp(0., 1.);
+        let curve = (circle + bend * bend * (0.28182 + bend * (0.672913 - 0.426068 * bend * bend))).max(0.);
+        let steep = 1. - bend * (0.494421 + bend * (1.770824 - 1.868719 * bend * bend));
+        let arc = circle.max(0.);
+        let mix = ((half[axis] / radius - 1.) / reach).clamp(0., 1.);
+        square += arc * arc * (1. - mix) + curve * curve * mix;
+        slope += (arc * (1. - mix) + curve * steep * mix) / radius;
+    }
+    if square == 0. {
+        return from[0].max(from[1]);
+    }
+    (square - square.sqrt()) / slope
+}
+
+/// The coverage of the pixel at (`x`, `y`) by a box of half sides `half` around
+/// `middle`, with corners of `radius` pixels.
+fn continuous_alpha(x: usize, y: usize, middle: [f64; 2], half: [f64; 2], radius: f64) -> f64 {
+    let from = [
+        ((x as f64 + 0.5) - middle[0]).abs() - half[0],
+        ((y as f64 + 0.5) - middle[1]).abs() - half[1],
+    ];
+    (0.5 - shader_distance(from, half, radius)).clamp(0., 1.)
+}
+
+#[test]
+fn continuous_corners_follow_the_curve_of_the_window_shader_at_both_scales() {
+    for scale in [1usize, 2] {
+        let half = [4. * scale as f64, 3. * scale as f64];
+        let shape = BoxShape { frame: frame(), radii: [3.; 4], smooth: true };
+        let image = boxed(shape, 0x000000ff, 0., 0, scale as f32).unwrap();
+        let circular = boxed(BoxShape { smooth: false, ..shape }, 0x000000ff, 0., 0, scale as f32).unwrap();
+        let alpha = |image: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 8 * scale + x][3];
+        let mut differs = false;
+        for y in 0..6 * scale {
+            for x in 0..8 * scale {
+                let expected = continuous_alpha(x, y, half, half, 3. * scale as f64);
+                let got = f64::from(alpha(&image, x, y)) / 255.;
+                assert!((got - expected).abs() <= 1.5 / 255., "{x},{y} at {scale}x: {got} against {expected}");
+                differs |= alpha(&image, x, y) != alpha(&circular, x, y);
+            }
+        }
+        assert!(differs, "the curve is not the circle");
+        assert_eq!(alpha(&image, 4 * scale, 3 * scale), 255);
+        assert!(alpha(&image, 0, 0) < 64);
+    }
+}
+
+#[test]
+fn a_continuous_border_is_the_ring_between_the_outer_and_the_inner_curve() {
+    let shape = BoxShape { frame: frame(), radii: [3.; 4], smooth: true };
+    for scale in [1usize, 2] {
+        let s = scale as f64;
+        let image = boxed(shape, 0x00ff00ff, 1., 0xff0000ff, scale as f32).unwrap();
+        let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 8 * scale + x];
+        let width = (1. * s - 0.5).ceil().max(1.);
+        let half = [4. * s, 3. * s];
+        let inside = [half[0] - width, half[1] - width];
+        for y in 0..6 * scale {
+            for x in 0..8 * scale {
+                let whole = continuous_alpha(x, y, half, half, 3. * s);
+                let hole = continuous_alpha(x, y, half, inside, 3. * s - width);
+                let got = px(x, y);
+                // the fill and then the ring are laid one after the other
+                let seen = whole + whole * (1. - hole) * (1. - whole);
+                assert!((f64::from(got[3]) / 255. - seen).abs() <= 2. / 255., "{x},{y}: {got:?} against {seen}");
+                if whole == 1. {
+                    // the border is red where the inner curve does not cover
+                    let red = 255. * (1. - hole);
+                    assert!((f64::from(got[2]) - red).abs() <= 2., "{x},{y}: {got:?} against {red}");
+                }
+            }
+        }
+        // green inside
+        assert_eq!(px(4 * scale, 3 * scale), [0, 255, 0, 255]);
+    }
+}
+
+#[test]
+fn a_wide_corner_is_drawn_as_the_curve_the_window_draws_not_cut_to_fit() {
+    use loom_render::list::PathStyle::{Fill, Stroke};
+    let radii = [3.5f32, 3.5, 0., 0.];
+    let shape = BoxShape { frame: frame(), radii, smooth: false };
+    assert!(shape.needs_contour());
+    for scale in [1f32, 2.] {
+        let mut outline = loom_render::stroke::Stroke::default();
+        loom_render::border::contour(&mut outline, frame(), radii.map(f64::from), 0.5522847498);
+        let filled = boxed(shape, 0x000000ff, 0., 0, scale).unwrap();
+        let path = drawn(Fill { even_odd: false }, &outline.verbs, &outline.points, scale).unwrap();
+        assert_eq!(filled.bgra(), path.bgra());
+        // not the corner of a radius cut to fit the height
+        let cut = boxed(BoxShape { radii: radii.map(|r| r.min(3.)), ..shape }, 0x000000ff, 0., 0, scale).unwrap();
+        assert_ne!(filled.bgra(), cut.bgra());
+        // the border is a stroke along the outline moved in by half of it
+        let both = boxed(shape, 0, 1., 0x000000ff, scale).unwrap();
+        let mut inset = loom_render::stroke::Stroke::default();
+        let inner = Frame { x: 0.5, y: 0.5, width: 7., height: 5. };
+        loom_render::border::contour(&mut inset, inner, radii.map(|r| (f64::from(r) - 0.5).max(0.)), 0.5522847498);
+        let dash = loom_render::TableRange { start: 0, count: 0 };
+        let line = Stroke { width: 1., miter: 4., cap: 0, join: 0, dash };
+        let ring = drawn(line, &inset.verbs, &inset.points, scale).unwrap();
+        assert_eq!(both.bgra(), ring.bgra());
+    }
+}
+
+#[test]
+fn an_inline_vector_is_drawn_into_its_frame_with_the_opacity_of_its_layer() {
+    use loom_render::{
+        list::Trust,
+        runtime::{Bindings, DisplayLayer, Op},
+        vector::{VectorPaint, VectorPicture},
+    };
+    struct Pictures(Vec<VectorPicture<'static>>);
+    impl Bindings for Pictures {
+        fn vector_source(&self, _: &DisplayLayer) -> Option<(&[VectorPicture<'_>], Trust)> {
+            Some((&self.0, Trust::App))
+        }
+    }
+    // a square of 4 x 4 in a view box of 2 x 2
+    let mut source = VectorPicture {
+        view_box: [0., 0., 2., 2.],
+        verbs: vec![0, 1, 1, 1, 4].into(),
+        ..Default::default()
+    };
+    source.nodes.to_mut().resize_with(1, Default::default);
+    let node = &mut source.nodes.to_mut()[0];
+    node.end = 1;
+    node.verb_count = 5;
+    node.fill_opacity = 1.;
+    node.fill = VectorPaint::Color(0xff0000ff);
+    node.stroke = VectorPaint::None;
+    for v in [0., 0., 2., 0., 2., 2., 0., 2.] {
+        source.points.push(v);
+    }
+    for v in [1., 0., 0., 1., 0., 0.] {
+        source.transforms.push(v);
+    }
+    let resources = Pictures(vec![source]);
+    let at = |x, y, width, height| Frame { x, y, width, height };
+    for (scale, opacity, expected) in [(1usize, 1., [0, 0, 255, 255]), (2, 1., [0, 0, 255, 255]), (1, 0.5, [0, 0, 128, 128])] {
+        let mut display = Display::default();
+        let layer = DisplayLayer {
+            element: 0,
+            instance: 0,
+            frame: frame(),
+            clip: frame(),
+            opacity,
+            ops: 0,
+        };
+        display.layers.push(layer);
+        display.ops.push(Op::Vector { frame: at(2., 1., 4., 4.), picture: 0, color: [0.; 4], tint: None });
+        let list = DisplayList {
+            commands: &[Command::Layers(loom_render::TableRange { start: 0, count: 1 })],
+            ..Default::default()
+        };
+        let image = paint_with_text(
+            surface(scale as f32),
+            list,
+            RuntimeFrame { display: &display, resources: &resources },
+            &Letters,
+        )
+        .unwrap();
+        let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 8 * scale + x];
+        for (x, y, inside) in [(2, 1, true), (5, 4, true), (6, 1, false), (1, 1, false), (2, 5, false)] {
+            let got = px(x * scale + if inside && x == 5 { scale - 1 } else { 0 }, y * scale + if inside && y == 4 { scale - 1 } else { 0 });
+            assert_eq!(got, if inside { expected } else { [0; 4] }, "{x},{y} at {scale}x");
+        }
+    }
+}
+
+#[test]
+fn corners_the_page_resolves_are_drawn_like_a_box_with_those_radii() {
+    use loom_render::runtime::{Bindings, DisplayLayer, Op};
+    struct Resolved;
+    impl Bindings for Resolved {
+        fn corners(&self, _: &DisplayLayer) -> Result<([f32; 4], bool), Error> {
+            Ok(([3.; 4], true))
+        }
+    }
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer { element: 0, instance: 0, frame: frame(), clip: frame(), opacity: 1., ops: 0 });
+    display.ops.push(Op::Corners { frame: frame(), color: [0., 0., 0., 1.] });
+    let list = DisplayList {
+        commands: &[Command::Layers(loom_render::TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    for scale in [1f32, 2.] {
+        let image = paint_with_text(surface(scale), list, RuntimeFrame { display: &display, resources: &Resolved }, &Letters).unwrap();
+        let shape = BoxShape { frame: frame(), radii: [3.; 4], smooth: true };
+        assert_eq!(image.bgra(), boxed(shape, 0x000000ff, 0., 0, scale).unwrap().bgra());
+    }
+    assert_eq!(
+        paint(surface(1.), list, &display).err(),
+        Some(PaintError::Invalid(Error::Resource))
+    );
+}

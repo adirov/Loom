@@ -1,0 +1,10 @@
+state lift = 0
+ZStack(alignment: .topLeading) {
+    for p in [[0, 9], [10, 29], [30, 90]] key p[0] {
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Media("live:" + str(p[0])).frame(width: 36, height: 36).id("photo:" + str(p[0])) }
+                .frame(width: 36, height: 36).offset(x: 5).animation(duration: 0, curve: "easeOut")
+        }.frame(width: 200, height: 36).transition("none").rowPin(id: str(p[0]), from: p[0], to: p[1], line: 40, edge: .bottom, top: 2, bottom: 3)
+    }
+    Media("composer:field").frame(width: 90, height: 20).margin(leading: 60, top: 120 - lift).id("input.text")
+}.fillWidth().fillHeight()

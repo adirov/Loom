@@ -835,6 +835,7 @@ impl Paces {
 #[derive(Default)]
 pub(crate) struct Movers {
     pub motions: Map<u32, Box<Motion>>,
+    spare: Vec<Box<Motion>>,
     pub paint: u32,
     pub(super) painted: usize,
     pub(super) runs: usize,
@@ -877,15 +878,17 @@ impl Movers {
     pub fn begin(&mut self, size: [f64; 2], effects: &super::EffectTable, tree: &mut Tree) {
         if self.painted < self.motions.len() {
             let paint = self.paint;
-            self.motions.retain(|&e, motion| {
+            for (_, motion) in self.motions.extract_if(|&e, motion| {
                 let stays = !motion.unseen && (motion.paint == paint || motion.repeating().is_some_and(|keys| {
                     effects.get(&e).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()) == Some(keys)
                 }));
                 if !stays && motion.lent {
                     tree.forget_reach(e);
                 }
-                stays
-            });
+                !stays
+            }) {
+                Self::recycle(&mut self.spare, motion);
+            }
         }
         if !self.clocks.is_empty() {
             let unseen = self.motions.iter().filter(|(_, motion)| motion.paint != self.paint).map(|(&e, _)| e);
@@ -1040,9 +1043,31 @@ impl Movers {
         self.motions.get(&e).filter(|motion| motion.paint == self.paint)?.looped.as_ref()
     }
 
+    fn recycle(spare: &mut Vec<Box<Motion>>, mut motion: Box<Motion>) {
+        if spare.len() < 32 {
+            motion.keyed_path = None;
+            motion.matrix = None;
+            motion.letters = None;
+            motion.path = None;
+            motion.sides = None;
+            motion.shader = None;
+            motion.depth = None;
+            motion.playing = None;
+            motion.looped = None;
+            motion.followed = None;
+            spare.push(motion);
+        }
+    }
+
     pub fn add(&mut self, e: u32, mut motion: Motion) {
         motion.paint = self.paint;
-        if self.motions.insert(e, Box::new(motion)).is_none_or(|old| old.paint != self.paint || old.unseen) {
+        let motion = if let Some(mut slot) = self.spare.pop() {
+            *slot = motion;
+            slot
+        } else {
+            Box::new(motion)
+        };
+        if self.motions.insert(e, motion).is_none_or(|old| old.paint != self.paint || old.unseen) {
             self.painted += 1;
         }
     }
@@ -1069,10 +1094,11 @@ impl Movers {
     }
 
     fn drop(&mut self, e: u32) {
-        if !self.motions.is_empty()
-            && self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint && !motion.unseen)
-        {
-            self.painted -= 1;
+        if !self.motions.is_empty() && let Some(motion) = self.motions.remove(&e) {
+            if motion.paint == self.paint && !motion.unseen {
+                self.painted -= 1;
+            }
+            Self::recycle(&mut self.spare, motion);
         }
     }
 }
@@ -1630,4 +1656,27 @@ impl PageLayout {
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {
         self.movers.begin(size, &self.effects, &mut self.layout.tree);
     }
+}
+
+#[test]
+fn a_recycled_motion_releases_its_path_and_forgets_the_previous_element() {
+    let mut page = PageLayout::default();
+    let first = page.layout.tree.create_default(Kind::Circle);
+    let next = page.layout.tree.create_default(Kind::Circle);
+    for e in [first, next] {
+        page.paints.push(Default::default());
+        page.layout.tree.put(e, Frame { x: 0.0, y: 0.0, width: 40.0, height: 20.0 });
+    }
+    page.record(first, false);
+    let path: Arc<str> = Arc::from("M0 0L40 20");
+    page.movers.motions.get_mut(&first).unwrap().keyed_path = Some(path.clone());
+    page.movers.forget(first);
+    assert_eq!(Arc::strong_count(&path), 1);
+    assert_eq!(page.movers.painted, 0);
+    assert_eq!(page.movers.spare.len(), 1);
+    page.record(next, true);
+    assert!(page.movers.spare.is_empty());
+    assert_eq!(page.movers.painted, 1);
+    assert!(!page.movers.motions[&next].lent);
+    assert!(page.movers.keyed_path(next).is_none());
 }

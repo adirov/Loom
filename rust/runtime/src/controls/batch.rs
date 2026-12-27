@@ -259,6 +259,7 @@ pub enum Input<'a> {
     CancelPress,
     ReportSteps,
     Leave,
+    HoldShift,
     DragBegin {
         point: Point,
     },
@@ -568,6 +569,10 @@ pub struct Controls {
     pub(crate) focus_is_removed: bool,
     pub(crate) pending_field: Option<usize>,
     pub(crate) tips: Option<TooltipState>,
+    pub(crate) bars: super::scroll_bar::Bars,
+    bar_time: f64,
+    bars_are_frozen: bool,
+    holds_shift: bool,
     changes: Vec<Change>,
 }
 
@@ -700,6 +705,7 @@ impl Controls {
         self.changes.clear();
         self.links.begin_batch();
         self.pending_field = None;
+        self.bar_time = events.first().map_or(self.bar_time, |input| input.time);
         self.follow_steps(scene, events);
         let mut is_held = false;
         for (position, input) in events.iter().enumerate() {
@@ -713,6 +719,8 @@ impl Controls {
             }
             let rolls = matches!(input.event, Input::Wheel { .. });
             self.links.follow(&input.event);
+            self.bar_time = input.time;
+            self.aim_bar(scene, input.event, is_held);
             if let Some(tips) = &mut self.tips
                 && input.event.closes_tooltip()
             {
@@ -725,6 +733,9 @@ impl Controls {
                 continue;
             }
             if self.follow_bar(scene, input.event) {
+                if let Input::Release { point, .. } = input.event {
+                    self.show_bar(scene, Some(point));
+                }
                 continue;
             }
             match input.event {
@@ -1298,6 +1309,7 @@ impl Controls {
                 }
                 Input::RevealFocus => {
                     if let Some(id) = self.focus {
+                        let scrolled = self.bars.scrolled;
                         scene.reveal_focus(id, |scene, instance, delta| {
                             if let Some(s) = scene.targets[instance as usize].scroll.as_mut()
                                 && s.move_by(delta)
@@ -1307,6 +1319,7 @@ impl Controls {
                                 self.publish_scroll(scene, instance, state);
                             }
                         });
+                        self.bars.scrolled = scrolled;
                     }
                 }
                 Input::Wheel {
@@ -1428,6 +1441,7 @@ impl Controls {
                         }
                     }
                 }
+                Input::HoldShift => {}
                 Input::RollsWheel(rolls) => {
                     self.rolls_wheel = rolls;
                     if !rolls {
@@ -1751,14 +1765,42 @@ impl Controls {
         matches!(&self.press, Some(p) if matches!(p.tracking, Tracking::Bar(..)))
     }
 
+    fn aim_bar(&mut self, scene: &Scene<'_>, event: Input<'_>, is_held: bool) {
+        self.holds_shift &= matches!(event, Input::Press { .. } | Input::ClickPress { .. });
+        match event {
+            Input::MovePress { .. } | Input::DragMove { .. } => self.bars_are_frozen = !self.holds_bar(),
+            Input::Release { .. } | Input::CancelPress => self.bars_are_frozen = false,
+            Input::Hover { point, content_changed, .. } => {
+                self.bars_are_frozen &= content_changed || is_held;
+                self.show_bar(scene, Some(point));
+            }
+            Input::Leave => self.show_bar(scene, None),
+            Input::HoldShift => self.holds_shift = true,
+            _ => {}
+        }
+    }
+
+    fn show_bar(&mut self, scene: &Scene<'_>, point: Option<Point>) {
+        if !self.holds_bar() {
+            let point = point.filter(|_| !self.bars_are_frozen);
+            let found = point.and_then(|point| scene.bar_at(&mut self.walk, point));
+            self.bars.show(found.map(|bar| scene.targets[bar.0 as usize].identity), self.bar_time);
+        }
+    }
+
     fn press_bar(&mut self, scene: &mut Scene<'_>, point: Point, time: f64) -> bool {
         let Some((instance, y, mut s, bar)) = scene.bar_at(&mut self.walk, point) else {
             return false;
         };
         let length = bar.length(s.value);
         let knob = bar.position(s.value, length);
-        let grab = match Scroller::press(y, knob, length, false, s.page_length) {
-            ScrollerPress::Holds { grab, .. } => Some(grab),
+        let grab = match Scroller::press(y, knob, length, std::mem::take(&mut self.holds_shift), s.page_length) {
+            ScrollerPress::Holds { grab, moves } => {
+                if moves {
+                    s.settle(bar.offset(y, grab, length));
+                }
+                Some(grab)
+            }
             ScrollerPress::Pages(distance) => {
                 s.move_by(distance);
                 None
@@ -1772,6 +1814,7 @@ impl Controls {
             due: None,
         });
         self.drag = None;
+        self.bars.shown = Some(scene.targets[instance as usize].identity);
         self.move_scroll(scene, instance, s);
         self.hover(scene, point, None, false, true, time);
         true
@@ -2205,6 +2248,9 @@ impl Controls {
     }
 
     fn publish_scroll(&mut self, scene: &mut Scene<'_>, instance: u32, s: ScrollPosition) {
+        if !s.horizontal {
+            self.bars.scrolled = Some((scene.targets[instance as usize].identity, self.bar_time));
+        }
         if let Some(node) = scene.tree.nodes.get_mut(instance as usize) {
             let offset = node.scroll_offset.get_or_insert_default();
             if s.horizontal {

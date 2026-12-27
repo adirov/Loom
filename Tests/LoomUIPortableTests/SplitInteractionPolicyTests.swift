@@ -28,9 +28,6 @@ final class SplitInteractionPolicyTests: XCTestCase {
         XCTAssertFalse(Policy.slides(animated: true, visible: true, resizing: false, reduced: reduced()))
         XCTAssertEqual(calls, 1)
         XCTAssertTrue(Policy.slides(animated: true, visible: true, resizing: false, reduced: false))
-        let p = CGPoint(x: 10, y: 7)
-        XCTAssertNil(Policy.previous(single: true, origin: p, presentation: nil, oldLeading: 2, leading: 2, position: p))
-        XCTAssertEqual(Policy.previous(single: true, origin: p, presentation: .zero, oldLeading: 8, leading: 2, position: p), CGPoint(x: 6, y: 7))
     }
 
     func testSidebarAndResizeCursor() {

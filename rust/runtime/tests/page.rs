@@ -622,12 +622,11 @@ fn page_scroll_uses_the_frame_clock_and_stops_on_manual_scroll_or_reduced_motion
             &mut host,
         )
         .unwrap();
-    assert!(!stopped.moves_on);
     let offset = scroll_place(&stopped).1;
-    assert_eq!(
-        scroll_place(&page.step(&[], &[], time(2.), &mut host).unwrap()).1,
-        offset
-    );
+    assert!(!page.motion_schedule().0);
+    let later = page.step(&[], &[], time(2.5), &mut host).unwrap();
+    assert!(!later.moves_on);
+    assert_eq!(scroll_place(&later).1, offset);
     assert!(
         page.step(&[glide()], &[], time(3.), &mut host)
             .unwrap()

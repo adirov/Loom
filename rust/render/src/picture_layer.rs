@@ -12,6 +12,8 @@ pub struct CornerClip {
     pub frame: Frame,
     pub radius: f64,
     pub corners: [bool; 4],
+    /// The corners follow the continuous curve.
+    pub smooth: bool,
 }
 
 impl CornerClip {
@@ -33,6 +35,7 @@ impl CornerClip {
             radius: self.radius,
             corners: self.corners,
             unit,
+            continuous: self.smooth,
         }
     }
 }
@@ -159,6 +162,7 @@ impl PictureLayer {
             frame,
             radius: 0.,
             corners: [false; 4],
+            smooth: false,
         }
         .round(unit)?;
         let clip = clip.map(|c| c.coverage(unit));

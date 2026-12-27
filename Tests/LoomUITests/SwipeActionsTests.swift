@@ -271,9 +271,7 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertEqual(s.motion.state, .filling, "the archive action fills")
     }
 
-    func testTapOnButtonAndCloseFreesLayers() throws {
-        let (view, window, box) = try make()
-        defer { window.close() }
+    private func open(_ view: LoomView) throws -> LoomSwipeSession {
         XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 30), direction: -1))
         view.updateReveal(translation: -150, velocity: 0)
         view.endReveal(translation: -150, velocity: 0)
@@ -281,6 +279,13 @@ final class SwipeActionsTests: XCTestCase {
         Self.waitForSimulation()
         s.catchUp(to: CACurrentMediaTime() + 5)
         view.settleReveal(s, s.time)
+        return s
+    }
+
+    func testTapOnButtonAndCloseFreesLayers() throws {
+        let (view, window, box) = try make()
+        defer { window.close() }
+        let s = try open(view)
         let pin = s.buttons[0]
         XCTAssertGreaterThan(pin.slot.opacity, 0.1)
         let p = view.content.convert(CGPoint(x: pin.slot.frame.midX, y: pin.slot.frame.midY), from: s.container)
@@ -298,13 +303,7 @@ final class SwipeActionsTests: XCTestCase {
     func testACloseActionRunsOncePerOpenSwipe() throws {
         let (view, window, box) = try make()
         defer { window.close() }
-        XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 30), direction: -1))
-        view.updateReveal(translation: -150, velocity: 0)
-        view.endReveal(translation: -150, velocity: 0)
-        let s = try XCTUnwrap(view.revealSession)
-        Self.waitForSimulation()
-        s.catchUp(to: CACurrentMediaTime() + 5)
-        view.settleReveal(s, s.time)
+        let s = try open(view)
         let pin = s.buttons[0]
         let p = view.content.convert(CGPoint(x: pin.slot.frame.midX, y: pin.slot.frame.midY), from: s.container)
         for _ in 0..<2 {
@@ -320,13 +319,7 @@ final class SwipeActionsTests: XCTestCase {
         let source = "state pending = false\n" + Self.source.replacingOccurrences(of: action, with: action + ".busy(pending)")
         let (view, window, box) = try make(source: source)
         defer { window.close() }
-        XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 30), direction: -1))
-        view.updateReveal(translation: -150, velocity: 0)
-        view.endReveal(translation: -150, velocity: 0)
-        let s = try XCTUnwrap(view.revealSession)
-        Self.waitForSimulation()
-        s.catchUp(to: CACurrentMediaTime() + 5)
-        view.settleReveal(s, s.time)
+        let s = try open(view)
         view.runtime.set("pending", .bool(true))
         view.updateNow()
         XCTAssertTrue(view.revealSession === s)

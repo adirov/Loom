@@ -1,6 +1,6 @@
 use super::{Departure, ExitStyle, FRAME, Grid, InstanceId, Kind, NIL, PageLayout, Side, Size, Stage, sides};
 use crate::display::{
-    ExitColor, ExitOpacity, ExitSlides, Op, Rgba, Turn,
+    ExitColor, ExitOpacity, ExitSlides, MaskKind, Op, Rgba, Turn,
     affine::Affine,
     keyframes::{Channel, ExitScale, Playing},
     motion::{ExitGeometry, Track},
@@ -700,7 +700,7 @@ impl ExitGroups {
         !self.active.is_empty()
     }
 
-    pub(crate) fn leaves_from(&self, element: u32) -> bool {
+    pub fn leaves_from(&self, element: u32) -> bool {
         let hosted = |host: Host| host.is_some_and(|(host, _)| host == element);
         self.sources.iter().any(|source| hosted(source.host) || hosted(source.parent))
             || self.samples.iter().any(|sample| sample.host == Some(element))
@@ -1323,12 +1323,14 @@ struct Look {
 }
 
 fn dressed(steps: &[Command]) -> Option<Look> {
-    let first = steps.first()?;
-    let (mut content, mut is_dressed, mut is_turned, mut is_clear, mut is_clipped) = (0, false, false, true, false);
+    let [Command { element: own, step: Step::Group { end: last, .. }, .. }, ..] = steps else { return None };
+    let start = (*last as usize).checked_sub(steps.len())?;
+    let (mut content, mut until) = (0, steps.len());
+    let (mut is_dressed, mut is_turned, mut is_clear, mut is_clipped) = (false, false, true, false);
     while !is_clipped
         && let Some(Command { element, step: Step::Group { effect, end }, .. }) = steps.get(content)
-        && *element == first.element
-        && matches!(first.step, Step::Group { end: last, .. } if last == *end)
+        && element == own
+        && end == last
     {
         match effect {
             Effect::Transform(by) if content == 0 => {
@@ -1338,6 +1340,12 @@ fn dressed(steps: &[Command]) -> Option<Look> {
             Effect::Mix(_) | Effect::Project { .. } if is_turned => return None,
             Effect::Opacity(by) => (is_dressed, is_clear) = (true, is_clear && *by == 1.),
             Effect::Blur(_) => (is_dressed, is_clear) = (true, false),
+            Effect::Mask { kind, stencil, .. } => {
+                (is_dressed, is_clear) = (true, false);
+                if *kind == MaskKind::Content {
+                    until = until.min((*stencil as usize).checked_sub(start)?);
+                }
+            }
             Effect::Clip(_) if is_dressed => (is_clipped, is_clear) = (true, false),
             _ => break,
         }
@@ -1346,27 +1354,25 @@ fn dressed(steps: &[Command]) -> Option<Look> {
     if !is_dressed {
         return None;
     }
-    let clip = if is_clipped { None } else { own_clip(steps, content) };
+    let clip = if is_clipped { None } else { own_clip(steps.get(..until)?, *own, start, content) };
     Some(Look {
         is_turned,
         is_clipped: is_clipped || clip.is_some(),
         is_clear: is_clear && clip.is_none(),
-        content: clip.unwrap_or(content..steps.len()),
+        content: clip.unwrap_or(content..until),
     })
 }
 
-fn own_clip(steps: &[Command], mut at: usize) -> Option<Range<usize>> {
-    let [Command { element: own, step: Step::Group { end: last, .. }, .. }, ..] = steps else { return None };
-    let start = (*last as usize).checked_sub(steps.len())?;
+fn own_clip(steps: &[Command], own: u32, start: usize, mut at: usize) -> Option<Range<usize>> {
     while let Some(Command { element, step, .. }) = steps.get(at)
-        && element == own
+        && *element == own
     {
         let end = match step {
             Step::Group { end, .. } => (*end as usize).checked_sub(start)?.max(at + 1),
             _ => at + 1,
         };
         if matches!(step, Step::Group { effect: Effect::Clip(_), .. }) {
-            let is_last = steps.get(end..)?.iter().all(|command| command.element == *own);
+            let is_last = steps.get(end..)?.iter().all(|command| command.element == own);
             return is_last.then_some(at + 1..end);
         }
         at = end;
@@ -1376,7 +1382,7 @@ fn own_clip(steps: &[Command], mut at: usize) -> Option<Range<usize>> {
 
 fn only_shifts(steps: &[Command]) -> bool {
     let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
-    let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_), .. });
+    let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Mask { .. }, .. });
     (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
 }
 

@@ -117,6 +117,7 @@ impl Painter<'_> {
                         frame: bounds.intersect(rect).points(1.),
                         radius: f64::from(radius) * self.scale,
                         corners: [true; 4],
+                        smooth: false,
                     },
                     Affine::IDENTITY,
                 )?;

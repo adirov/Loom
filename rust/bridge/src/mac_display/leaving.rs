@@ -1,9 +1,9 @@
 use super::{Node, Planes, ROOTS, Style, Tree, UPPER_ROOT, is_root, tree::Place};
 use loom_motion::element_transition::Pose;
-use loom_runtime::display::{Affine, Effect, ExitSample, Scene, Step};
-use loom_runtime::hashing::Map;
+use loom_runtime::display::{Affine, Effect, ExitSample, MaskKind, Scene, Step};
+use loom_runtime::hashing::{Map, Set};
 use loom_runtime::model::Frame;
-use std::{collections::HashSet, ops::Range};
+use std::ops::Range;
 
 const OWN: u64 = 1 << 63;
 const KEPT: u32 = 1 << 30;
@@ -12,7 +12,18 @@ const TURN: u32 = 6;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Spot {
     End(u32),
+    Masked,
     Before,
+}
+
+impl Spot {
+    fn order(self) -> u8 {
+        match self {
+            Self::End(_) => 0,
+            Self::Masked => 1,
+            Self::Before => 2,
+        }
+    }
 }
 
 struct Part {
@@ -60,16 +71,20 @@ fn spot(sample: &ExitSample, scene: &Scene, spaces: &[Space]) -> (usize, Spot, A
     let body = &scene.commands[..scene.body()];
     let host = sample.host.and_then(|host| {
         body.iter().enumerate().rev().find_map(|(at, command)| match command.step {
-            Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Transform(_), end } if command.element == host => {
-                Some((at, end as usize, command.instance))
+            Step::Group { effect: Effect::Mask { kind: MaskKind::Content, stencil, .. }, end } if command.element == host => {
+                Some((at, end as usize, command.instance, (stencil < end).then_some(stencil as usize)))
+            }
+            Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Transform(_) | Effect::Mask { .. }, end } if command.element == host => {
+                Some((at, end as usize, command.instance, None))
             }
             _ => None,
         })
     });
     match host {
+        Some((at, _, _, Some(stencil))) if !sample.sinks || at + 1 == stencil => (stencil, Spot::Masked, inside(stencil)),
         Some((at, ..)) if sample.sinks => (at + 1, Spot::Before, inside(at + 1)),
         None if sample.sinks => (0, Spot::Before, inside(0)),
-        Some((at, end, instance)) => (end, Spot::End(instance), space(spaces, |range| range.start <= at && end <= range.end)),
+        Some((at, end, instance, _)) => (end, Spot::End(instance), space(spaces, |range| range.start <= at && end <= range.end)),
         None => (body.len(), Spot::Before, inside(body.len())),
     }
 }
@@ -105,7 +120,7 @@ fn parts(id: u64, former: &Tree, planes: usize, parents: &mut Map<u64, u64>) -> 
     if parents.is_empty() {
         parents.extend(former.nodes.iter().flat_map(|(id, node)| node.children.iter().map(move |&child| (child, *id))));
     }
-    let own: HashSet<_> = nodes.iter().map(|&at| former.nodes[at].0).collect();
+    let own: Set<_> = nodes.iter().map(|&at| former.nodes[at].0).collect();
     let styles: Map<u64, &Style> = former.nodes.iter().filter(|(_, node)| node.style.kind == TURN).map(|(id, node)| (*id, &node.style)).collect();
     for at in nodes {
         let id = former.nodes[at].0;
@@ -138,7 +153,7 @@ impl<'a> Leaving<'a> {
                 (!parts.is_empty()).then_some(Leaf { at, spot, space, sample, entered, parts })
             })
             .collect();
-        leaves.sort_by_key(|leaf| (leaf.at, leaf.spot == Spot::Before));
+        leaves.sort_by_key(|leaf| (leaf.at, leaf.spot.order()));
         Self { leaves, next: 0 }
     }
 
@@ -155,9 +170,9 @@ impl<'a> Leaving<'a> {
         groups: &[(usize, usize, usize)],
         canvas: Frame,
         reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
-        stencils: &std::collections::HashMap<usize, usize>,
+        stencils: &Map<usize, usize>,
     ) -> Option<()> {
-        while let Some(leaf) = self.leaves.get_mut(self.next).filter(|leaf| leaf.at <= at && (has_closed || leaf.spot != Spot::Before)) {
+        while let Some(leaf) = self.leaves.get_mut(self.next).filter(|leaf| leaf.at <= at && (has_closed || leaf.spot.order() == 0)) {
             self.next += 1;
             let ends = |instance: u32| {
                 let same = |group: &(usize, usize, usize)| tree.nodes.get(group.1).is_some_and(|(_, node)| node.instance == instance);
@@ -165,7 +180,7 @@ impl<'a> Leaving<'a> {
             };
             let inside = match leaf.spot {
                 Spot::End(instance) => ends(instance),
-                Spot::Before => None,
+                Spot::Masked | Spot::Before => None,
             };
             let depth = inside.unwrap_or(groups.len() - 1);
             let &(_, around, plane) = groups.get(depth)?;
@@ -198,7 +213,7 @@ impl<'a> Leaving<'a> {
                 let (place, id) = reserve(leaf.sample.id | OWN, kind + 6)?;
                 tree.add(id, Node { instance: u32::MAX, style, ..Node::default() }, place);
                 tree.push_child(parent, id)?;
-                if stencils.get(&parent).is_some_and(|&start| at < start) {
+                if stencils.get(&parent).is_some_and(|&start| at < start || at == start && leaf.spot != Spot::Before) {
                     tree.nodes[parent].1.style.args[0] += 1.;
                 }
                 part.holder = Some(tree.nodes.len() - 1);
@@ -221,7 +236,7 @@ impl<'a> Leaving<'a> {
             let id = leaf.sample.id;
             leaf.parts.into_iter().filter_map(move |part| Some((id, part.holder?, part)))
         });
-        let mut taken: Option<HashSet<usize>> = None;
+        let mut taken: Option<Set<usize>> = None;
         let mut ordinal = 0;
         for (id, holder, mut part) in parts {
             if part.is_new {
@@ -230,13 +245,13 @@ impl<'a> Leaving<'a> {
             }
             let matched = former.matched.iter().filter(|matched| matched.0 == id);
             if !scene.exits.skipped.is_empty() {
-                let skipped: HashSet<_> = matched.clone().filter(|matched| scene.exits.skipped.contains(&(id, matched.2))).map(|matched| matched.1).collect();
+                let skipped: Set<_> = matched.clone().filter(|matched| scene.exits.skipped.contains(&(id, matched.2))).map(|matched| matched.1).collect();
                 part.nodes.retain(|&at| !skipped.contains(&former.nodes[at].0));
             }
             tree.matched.extend(matched);
             tree.entered.extend(former.entered.iter().find(|entered| entered.0 == id && tree.entered.iter().all(|known| known.0 != id)));
-            let own: HashSet<_> = part.nodes.iter().map(|&at| former.nodes[at].0).collect();
-            let inner: HashSet<_> = part.nodes.iter().flat_map(|&at| &former.nodes[at].1.children).copied().collect();
+            let own: Set<_> = part.nodes.iter().map(|&at| former.nodes[at].0).collect();
+            let inner: Set<_> = part.nodes.iter().flat_map(|&at| &former.nodes[at].1.children).copied().collect();
             let start = tree.nodes.len();
             for &at in &part.nodes {
                 let (id, node) = &former.nodes[at];

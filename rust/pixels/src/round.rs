@@ -11,6 +11,8 @@ pub struct Round {
     pub radius: f64,
     pub corners: [bool; 4],
     pub unit: f64,
+    /// Corners follow Core Animation's continuous curve instead of a circle.
+    pub continuous: bool,
 }
 
 impl Round {
@@ -24,6 +26,12 @@ impl Round {
         }
         let corner = if point[1] < self.middle[1] { 0 } else { 2 } + if point[0] < self.middle[0] { 0 } else { 1 };
         let radius = if self.corners[corner] { self.radius() } else { 0.0 };
+        if self.continuous && radius > 0.0 {
+            let half = [self.size[0] / 2.0, self.size[1] / 2.0];
+            let from_corner = [0, 1].map(|axis| (point[axis] - self.middle[axis]).abs() - half[axis]);
+            let distance = continuous_distance(from_corner, half, radius);
+            return most(0.0, least(1.0, 0.5 - distance * self.unit)) as f32;
+        }
         let past = |axis: usize| (point[axis] - self.middle[axis]).abs() - (self.size[axis] / 2.0 - radius);
         let (across, down) = (past(0), past(1));
         let farther = most(across, down);
@@ -62,6 +70,12 @@ impl Round {
             let start = (low as i64).clamp(columns.start, columns.end);
             start..(high as i64).clamp(start, columns.end)
         };
+        if self.continuous && self.radius() > 0.0 && self.corners.contains(&true) {
+            // The curve is not a circle: every pixel that the box touches is evaluated, and the
+            // scaled distance is shorter than the true one by up to the square root of two.
+            let outer = within([2.0 * soft + slack[0], 2.0 * soft + slack[1]]);
+            return [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), columns.start..columns.start];
+        }
         let both = slack[0] + slack[1];
         let past = (lines[1][1] + lines[1][2] - self.middle[1]).abs() - self.size[1] / 2.0;
         let arc = |radius: f64, edge: f64, past: f64| match (past + radius, radius + edge) {
@@ -85,6 +99,40 @@ impl Round {
         let inner = if first.end - first.start > second.end - second.start { first } else { second };
         [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), inner]
     }
+}
+
+/// How far from a corner a continuous curve leaves the edge, in radii.
+const CONTINUOUS_CORNER_REACH: f64 = 1.528665;
+
+/// The signed distance from a point to the edge of a box whose corners follow
+/// Core Animation's continuous curve, scaled so that `0.5 - distance` is the
+/// coverage of a pixel; the scale is the sum of the gradient's components, not
+/// its length. `from_corner` is the vector from the corner to the point, with
+/// the point mirrored into the bottom right quadrant. The curve is a circle
+/// whose coordinates bend near the edges, so that it leaves an edge
+/// `CONTINUOUS_CORNER_REACH` radii before the corner; along a side whose half
+/// is shorter than that reach, it blends with the circle. This is
+/// `continuous_corner_sdf` of the window's shader.
+fn continuous_distance(from_corner: [f64; 2], half: [f64; 2], radius: f64) -> f64 {
+    let extension = CONTINUOUS_CORNER_REACH - 1.0;
+    let mut square = 0.0;
+    let mut slope = 0.0;
+    for axis in 0..2 {
+        let circle = from_corner[axis] / radius + 1.0;
+        let bend = ((1.14 - extension - circle) / 1.14).clamp(0.0, 1.0);
+        let bend_squared = bend * bend;
+        let curve = (circle + bend_squared * (0.28182 + bend * (0.672913 - 0.426068 * bend_squared))).max(0.0);
+        let curve_slope = 1.0 - bend * (0.494421 + bend * (1.770824 - 1.868719 * bend_squared));
+        let arc = circle.max(0.0);
+        let blend = ((half[axis] / radius - 1.0) / extension).clamp(0.0, 1.0);
+        let mix = |from: f64, to: f64| from + (to - from) * blend;
+        square += mix(arc * arc, curve * curve);
+        slope += mix(arc, curve * curve_slope) / radius;
+    }
+    if square == 0.0 {
+        return most(from_corner[0], from_corner[1]);
+    }
+    (square - square.sqrt()) / slope
 }
 
 pub fn round_coverage(area: &Area, inverse: &Place, outer: &Round, inner: Option<&Round>) -> Runs {
@@ -138,6 +186,7 @@ mod tests {
                 radius: part(-5.0, 25.0),
                 corners: std::array::from_fn(|_| part(0.0, 1.0) < 0.8),
                 unit: [1.0, 0.5, 2.0, 1e-3][part(0.0, 3.0) as usize],
+                continuous: part(0.0, 1.0) < 0.3,
             };
             let shapes = [round(), round()];
             let [across, down] = [part(-2.0, 2.0), part(-2.0, 2.0)];

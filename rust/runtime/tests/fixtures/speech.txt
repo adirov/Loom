@@ -1,0 +1,620 @@
+page
+0.25|4294967291|000|Cleo;|-|-|1:Cleo|2.25
+0.25|4294967292|000||-|-|1:Cleo|2.25
+0.25|4294967293|000||-|-|1:Cleo|2.25
+0.25|4294967294|000||-|-|1:Cleo|2.25
+0.375|4294967294|000|Ann;Ann;;Cleo;;;Cleo;Ben;Cleo;|-|-|1:Cleo 2:Ann 3:Ann 4:Cleo 5:Cleo 6:Ben 7:Cleo|2.25
+0.4375|4294967294|000|;Ann;Ann;Ben;Cleo;Ben;Cleo;Ann;Ann;|-|-|8:Ann 9:Ann 10:Ben 11:Cleo 12:Ben 13:Cleo 14:Ann 15:Ann|2.4375
+0.9375|4294967294|000|Ann;Ben;Ben;Ann;;Cleo;Cleo;Cleo;Ann;|-|-|16:Ann 17:Ben 18:Ben 19:Ann 20:Cleo 21:Cleo 22:Cleo 23:Ann|2.9375
+1.0|4294967294|100||-|1.25|16:Ann 17:Ben 18:Ben 19:Ann 20:Cleo 21:Cleo 22:Cleo 23:Ann|2.9375
+1.0|4294967295|110|Ann;Ben;Cleo;Ben;;Ann;Ann;;Cleo;|-|1.25|23:Ann 24:Ann 25:Ben 26:Cleo 27:Ben 28:Ann 29:Ann 30:Cleo|2.9375
+1.5|0|110||Loading|-|23:Ann 24:Ann 25:Ben 26:Cleo 27:Ben 28:Ann 29:Ann 30:Cleo|2.9375
+3.5|1|100||Loading|-||-
+5.5|2|100||Loading|-||-
+7.5|3|110||Loading|-||-
+8.0|3|110|;Ann;;Ann;Ben;;Cleo;Cleo;;|Loading|-|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo|10.0
+8.125|3|110|Cleo;|Loading|-|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo|10.0
+8.25|4|000||Done|10.25|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo|10.0
+8.375|4|000|Ann;|Done|10.25|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo 37:Ann|10.0
+8.875|4|000||Done|10.25|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo 37:Ann|10.0
+9.125|6|010|Cleo;|-|-|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo 37:Ann 38:Cleo|10.0
+9.25|6|010||-|-|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo 37:Ann 38:Cleo|10.0
+9.375|7|010||-|-|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo 37:Ann 38:Cleo|10.0
+9.875|8|110||-|10.125|31:Ann 32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo 37:Ann 38:Cleo|10.0
+9.9375|9|110|Cleo;|-|10.125|32:Ann 33:Ben 34:Cleo 35:Cleo 36:Cleo 37:Ann 38:Cleo 39:Cleo|10.0
+10.0625|9|110|Cleo;Ben;Ben;;Ann;Cleo;;Cleo;Ben;|-|10.125|39:Cleo 40:Cleo 41:Ben 42:Ben 43:Ann 44:Cleo 45:Cleo 46:Ben|11.9375
+12.0625|9|110||Loading|-||-
+12.125|10|010||-|-||-
+12.25|12|010||-|-||-
+12.5|12|011||-|-||-
+14.5|12|010||-|-||-
+14.625|12|010||-|-||-
+page
+0.0625|4294967292|100|Ann;|-|0.3125|1:Ann|2.0625
+0.125|4294967293|100||-|0.3125|1:Ann|2.0625
+0.125|4294967294|100||-|0.3125|1:Ann|2.0625
+2.125|4294967295|000|Ann;|-|-|2:Ann|4.125
+2.375|0|010||-|-|2:Ann|4.125
+2.625|0|011|;Cleo;Ann;Ann;Cleo;Ann;Ben;Ben;Ann;|-|-|3:Cleo 4:Ann 5:Ann 6:Cleo 7:Ann 8:Ben 9:Ben 10:Ann|4.625
+4.625|1|100||-|4.875||-
+4.75|1|100|Ben;Ben;Cleo;Ben;Ann;Ben;;Ben;;|-|4.875|11:Ben 12:Ben 13:Cleo 14:Ben 15:Ann 16:Ben 17:Ben|6.75
+5.25|1|100||Loading|-|11:Ben 12:Ben 13:Cleo 14:Ben 15:Ann 16:Ben 17:Ben|6.75
+5.3125|1|100||Loading|-|11:Ben 12:Ben 13:Cleo 14:Ben 15:Ann 16:Ben 17:Ben|6.75
+5.4375|1|010||-|-|11:Ben 12:Ben 13:Cleo 14:Ben 15:Ann 16:Ben 17:Ben|6.75
+5.5625|2|010||-|-|11:Ben 12:Ben 13:Cleo 14:Ben 15:Ann 16:Ben 17:Ben|6.75
+6.0625|2|010|Ben;Cleo;;;Cleo;Cleo;Cleo;Ben;;|-|-|16:Ben 17:Ben 18:Ben 19:Cleo 20:Cleo 21:Cleo 22:Cleo 23:Ben|6.75
+8.0625|3|100||-|8.3125||-
+8.0625|4|100|Ann;|-|8.3125|24:Ann|10.0625
+8.5625|4|000|Ben;Ben;Ben;Cleo;Ann;Ann;Ann;Ann;Cleo;|-|-|26:Ben 27:Ben 28:Cleo 29:Ann 30:Ann 31:Ann 32:Ann 33:Cleo|10.5625
+8.6875|5|000||-|-|26:Ben 27:Ben 28:Cleo 29:Ann 30:Ann 31:Ann 32:Ann 33:Cleo|10.5625
+10.6875|6|100|Ben;;Ben;Ben;;Ann;Ann;Ben;Cleo;|-|10.9375|34:Ben 35:Ben 36:Ben 37:Ann 38:Ann 39:Ben 40:Cleo|12.6875
+12.6875|6|100||Loading|-||-
+12.8125|7|100||Loading|-||-
+13.0625|7|100|;|Loading|-||-
+13.1875|8|110||Loading|-||-
+15.1875|9|110|Cleo;|Loading|-|41:Cleo|17.1875
+15.1875|9|000||Done|17.1875|41:Cleo|17.1875
+15.25|9|100|;|Done|15.5|41:Cleo|17.1875
+15.25|9|000||Done|17.1875|41:Cleo|17.1875
+15.75|9|000|Cleo;|Done|17.1875|41:Cleo 42:Cleo|17.1875
+15.8125|9|100||Done|16.0625|41:Cleo 42:Cleo|17.1875
+15.9375|9|100||Done|16.0625|41:Cleo 42:Cleo|17.1875
+16.0|9|100||Done|16.0625|41:Cleo 42:Cleo|17.1875
+page
+2.0|4294967291|110|Cleo;|-|2.25|1:Cleo|4.0
+4.0|4294967291|100||Loading|-||-
+4.5|4294967292|100|;|Loading|-||-
+5.0|4294967292|100|Ben;Ann;;;Ben;Ben;Ben;Ann;;|Loading|-|2:Ben 3:Ann 4:Ben 5:Ben 6:Ben 7:Ann|7.0
+5.0625|4294967293|100|;Ben;;Ann;Cleo;Ann;Ann;Cleo;Ann;|Loading|-|7:Ann 8:Ben 9:Ann 10:Cleo 11:Ann 12:Ann 13:Cleo 14:Ann|7.0
+5.5625|4294967293|110|Cleo;|Loading|-|8:Ben 9:Ann 10:Cleo 11:Ann 12:Ann 13:Cleo 14:Ann 15:Cleo|7.0625
+5.6875|4294967294|010||-|-|8:Ben 9:Ann 10:Cleo 11:Ann 12:Ann 13:Cleo 14:Ann 15:Cleo|7.0625
+6.1875|4294967294|110|Cleo;Cleo;;Ann;Cleo;Cleo;Ann;Ann;Ann;|-|6.4375|16:Cleo 17:Cleo 18:Ann 19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann|8.1875
+6.6875|4294967295|110||Loading|-|16:Cleo 17:Cleo 18:Ann 19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann|8.1875
+7.1875|1|110|;|-|7.4375|16:Cleo 17:Cleo 18:Ann 19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann|8.1875
+7.4375|2|010|Cleo;|-|-|17:Cleo 18:Ann 19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann 24:Cleo|8.1875
+7.4375|3|010|Ann;|-|-|18:Ann 19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann 24:Cleo 25:Ann|8.1875
+7.4375|4|010||-|-|18:Ann 19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann 24:Cleo 25:Ann|8.1875
+7.9375|4|110||-|8.1875|18:Ann 19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann 24:Cleo 25:Ann|8.1875
+8.0|5|010|Ann;|-|-|19:Cleo 20:Cleo 21:Ann 22:Ann 23:Ann 24:Cleo 25:Ann 26:Ann|8.1875
+10.0|6|010|Cleo;Ben;Ben;Cleo;Cleo;Ben;Ann;;Ann;|-|-|27:Cleo 28:Ben 29:Ben 30:Cleo 31:Cleo 32:Ben 33:Ann 34:Ann|12.0
+12.0|7|010||-|-||-
+12.25|8|000||-|-||-
+12.375|10|101||-|12.625||-
+12.375|10|010|Ann;;Cleo;Ann;;Cleo;Ann;Cleo;Ann;|-|-|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+12.375|11|110||-|12.625|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+12.5|12|110||-|12.625|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+12.625|12|010||-|-|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+12.875|12|010||-|-|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+13.375|12|000|;|-|-|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+13.875|13|110||-|14.125|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+13.875|13|110||-|14.125|35:Ann 36:Cleo 37:Ann 38:Cleo 39:Ann 40:Cleo 41:Ann|14.375
+14.375|14|100|Ben;|Loading|-|42:Ben|16.375
+14.4375|14|000||Done|16.4375|42:Ben|16.375
+14.5|14|000||Done|16.4375|42:Ben|16.375
+page
+0.5|4294967291|010||-|-||-
+0.5|4294967292|000||-|-||-
+1.0|4294967293|010||-|-||-
+1.0|4294967293|010||-|-||-
+1.5|4294967294|000|;|-|-||-
+1.625|4294967295|010||-|-||-
+1.625|0|110||-|1.875||-
+1.875|1|110||Loading|-||-
+1.9375|1|010|;Ann;;;;Ann;Ann;Ann;Cleo;|-|-|1:Ann 2:Ann 3:Ann 4:Ann 5:Cleo|3.9375
+2.1875|3|110|;|-|2.4375|1:Ann 2:Ann 3:Ann 4:Ann 5:Cleo|3.9375
+4.1875|4|010||-|-||-
+4.6875|5|010|Ann;|-|-|6:Ann|6.6875
+5.1875|6|110||-|5.4375|6:Ann|6.6875
+5.6875|7|110||Loading|-|6:Ann|6.6875
+5.8125|7|110||Loading|-|6:Ann|6.6875
+7.8125|8|010|Ben;Ben;Ben;Ann;;Ann;Ben;Ben;Ben;|-|-|7:Ben 8:Ben 9:Ben 10:Ann 11:Ann 12:Ben 13:Ben 14:Ben|9.8125
+7.9375|9|010||-|-|7:Ben 8:Ben 9:Ben 10:Ann 11:Ann 12:Ben 13:Ben 14:Ben|9.8125
+8.0|10|011|;|-|-||-
+8.5|11|111||-|8.75||-
+8.75|12|100||Loading|-||-
+8.75|12|100||Loading|-||-
+8.875|12|000||Done|10.875||-
+9.125|12|100||Done|9.375||-
+9.125|13|100|Ben;|Done|9.375|15:Ben|11.125
+9.25|15|100||-|9.5|15:Ben|11.125
+9.25|16|100|Ben;|-|9.5|15:Ben 16:Ben|11.125
+9.75|17|100|Cleo;|Loading|-|15:Ben 16:Ben 17:Cleo|11.125
+11.75|17|100||Loading|-||-
+11.75|17|000||Done|13.75||-
+11.8125|17|000||Done|13.75||-
+page
+0.125|4294967290|000|;Ann;;Cleo;;;Cleo;Ben;;|-|-|1:Ann 2:Cleo 3:Cleo 4:Ben|2.125
+0.1875|4294967290|100||-|0.4375|1:Ann 2:Cleo 3:Cleo 4:Ben|2.125
+0.1875|4294967291|100|Cleo;|-|0.4375|1:Ann 2:Cleo 3:Cleo 4:Ben 5:Cleo|2.125
+0.4375|4294967291|100|;;Ben;Cleo;Ben;Cleo;Ben;Ann;Ben;|Loading|-|5:Cleo 6:Ben 7:Cleo 8:Ben 9:Cleo 10:Ben 11:Ann 12:Ben|2.1875
+0.5|4294967291|000|Cleo;Ann;Cleo;Ann;Ann;Cleo;Cleo;Ann;Cleo;|Done|2.5|14:Ann 15:Cleo 16:Ann 17:Ann 18:Cleo 19:Cleo 20:Ann 21:Cleo|2.5
+1.0|4294967291|000||Done|2.5|14:Ann 15:Cleo 16:Ann 17:Ann 18:Cleo 19:Cleo 20:Ann 21:Cleo|2.5
+1.125|4294967292|100||Done|1.375|14:Ann 15:Cleo 16:Ann 17:Ann 18:Cleo 19:Cleo 20:Ann 21:Cleo|2.5
+1.625|4294967294|000|;|-|-|14:Ann 15:Cleo 16:Ann 17:Ann 18:Cleo 19:Cleo 20:Ann 21:Cleo|2.5
+1.6875|0|100||-|1.9375|14:Ann 15:Cleo 16:Ann 17:Ann 18:Cleo 19:Cleo 20:Ann 21:Cleo|2.5
+3.6875|0|100||Loading|-||-
+3.8125|1|000|Ben;|Done|5.8125|22:Ben|5.8125
+3.875|1|000|Ben;|Done|5.8125|22:Ben 23:Ben|5.8125
+3.9375|2|100|Ann;Cleo;Ben;Cleo;Ann;Ben;Ben;;;|Done|4.1875|23:Ben 24:Ann 25:Cleo 26:Ben 27:Cleo 28:Ann 29:Ben 30:Ben|5.875
+5.9375|4|000||-|-||-
+6.0|6|100||-|6.25||-
+6.5|6|100|Cleo;;;;Ben;Cleo;Ben;Ben;;|Loading|-|31:Cleo 32:Ben 33:Cleo 34:Ben 35:Ben|8.5
+6.5625|6|100|Ben;|Loading|-|31:Cleo 32:Ben 33:Cleo 34:Ben 35:Ben 36:Ben|8.5
+7.0625|6|100||Loading|-|31:Cleo 32:Ben 33:Cleo 34:Ben 35:Ben 36:Ben|8.5
+7.0625|6|100|;|Loading|-|31:Cleo 32:Ben 33:Cleo 34:Ben 35:Ben 36:Ben|8.5
+7.3125|7|000||Done|9.3125|31:Cleo 32:Ben 33:Cleo 34:Ben 35:Ben 36:Ben|8.5
+7.375|7|000|Cleo;|Done|9.3125|31:Cleo 32:Ben 33:Cleo 34:Ben 35:Ben 36:Ben 37:Cleo|8.5
+7.375|7|110|Ann;|Done|7.625|31:Cleo 32:Ben 33:Cleo 34:Ben 35:Ben 36:Ben 37:Cleo 38:Ann|8.5
+7.875|8|000|Cleo;|Done|9.3125|32:Ben 33:Cleo 34:Ben 35:Ben 36:Ben 37:Cleo 38:Ann 39:Cleo|8.5
+8.0|9|000|Cleo;|Done|9.3125|33:Cleo 34:Ben 35:Ben 36:Ben 37:Cleo 38:Ann 39:Cleo 40:Cleo|8.5
+8.0625|10|000|Cleo;|Done|9.3125|34:Ben 35:Ben 36:Ben 37:Cleo 38:Ann 39:Cleo 40:Cleo 41:Cleo|8.5
+8.3125|10|000||Done|9.3125|34:Ben 35:Ben 36:Ben 37:Cleo 38:Ann 39:Cleo 40:Cleo 41:Cleo|8.5
+8.3125|10|100||Done|8.5625|34:Ben 35:Ben 36:Ben 37:Cleo 38:Ann 39:Cleo 40:Cleo 41:Cleo|8.5
+8.4375|10|000|Ben;|Done|9.3125|35:Ben 36:Ben 37:Cleo 38:Ann 39:Cleo 40:Cleo 41:Cleo 42:Ben|8.5
+10.4375|10|110|Ben;|-|10.6875|43:Ben|12.4375
+10.5625|10|100|Ann;|-|10.6875|43:Ben 44:Ann|12.4375
+page
+0.5|4294967290|100|;;Ann;Ann;Cleo;Cleo;;Cleo;;|-|0.75|1:Ann 2:Ann 3:Cleo 4:Cleo 5:Cleo|2.5
+0.5|4294967290|100||-|0.75|1:Ann 2:Ann 3:Cleo 4:Cleo 5:Cleo|2.5
+0.5|4294967290|110|Ben;|-|0.75|1:Ann 2:Ann 3:Cleo 4:Cleo 5:Cleo 6:Ben|2.5
+0.75|4294967291|010||-|-|1:Ann 2:Ann 3:Cleo 4:Cleo 5:Cleo 6:Ben|2.5
+2.75|4294967292|100|Ben;|-|3.0|7:Ben|4.75
+3.0|4294967292|110||Loading|-|7:Ben|4.75
+5.0|4294967293|110|Ben;Ben;Cleo;Ben;Cleo;Cleo;Ben;Ann;;|Loading|-|8:Ben 9:Ben 10:Cleo 11:Ben 12:Cleo 13:Cleo 14:Ben 15:Ann|7.0
+5.25|4294967293|010||-|-|8:Ben 9:Ben 10:Cleo 11:Ben 12:Cleo 13:Cleo 14:Ben 15:Ann|7.0
+5.75|4294967293|010||-|-|8:Ben 9:Ben 10:Cleo 11:Ben 12:Cleo 13:Cleo 14:Ben 15:Ann|7.0
+7.75|4294967294|010||-|-||-
+7.75|4294967295|010||-|-||-
+7.75|0|010||-|-||-
+8.25|2|010||-|-||-
+8.3125|2|010|;|-|-||-
+8.3125|3|011|Ann;Cleo;;;Cleo;Ben;Ann;;Cleo;|-|-|16:Ann 17:Cleo 18:Cleo 19:Ben 20:Ann 21:Cleo|10.3125
+8.4375|3|110|Cleo;|-|8.6875|16:Ann 17:Cleo 18:Cleo 19:Ben 20:Ann 21:Cleo 22:Cleo|10.3125
+8.6875|4|110|Ann;|Loading|-|16:Ann 17:Cleo 18:Cleo 19:Ben 20:Ann 21:Cleo 22:Cleo 23:Ann|10.3125
+10.6875|5|100||Loading|-||-
+10.75|6|000||Done|12.75||-
+10.75|8|100||-|11.0||-
+10.875|9|110||-|11.0||-
+12.875|9|010|;|-|-||-
+12.9375|9|110||-|13.1875||-
+13.1875|11|111||-|13.4375||-
+13.1875|12|110|Cleo;|-|13.4375|24:Cleo|15.1875
+13.25|13|110||-|13.4375|24:Cleo|15.1875
+13.5|13|110||Loading|-|24:Cleo|15.1875
+13.625|15|010|Ann;|-|-|24:Cleo 25:Ann|15.1875
+15.625|15|110|Cleo;|-|15.875|26:Cleo|17.625
+15.6875|16|000||-|-|26:Cleo|17.625
+page
+2.0|4294967291|000||-|-||-
+2.0|4294967291|000|Cleo;|-|-|1:Cleo|4.0
+2.125|4294967291|111|;Ann;Ann;Cleo;Cleo;Ben;;Ann;Ann;|-|2.375|2:Ann 3:Ann 4:Cleo 5:Cleo 6:Ben 7:Ann 8:Ann|4.125
+2.125|4294967291|010|;Cleo;Ann;Cleo;Ben;Ben;Cleo;;Ann;|-|-|8:Ann 9:Cleo 10:Ann 11:Cleo 12:Ben 13:Ben 14:Cleo 15:Ann|4.125
+2.125|4294967291|110||-|2.375|8:Ann 9:Cleo 10:Ann 11:Cleo 12:Ben 13:Ben 14:Cleo 15:Ann|4.125
+2.125|4294967291|100|Ann;|-|2.375|9:Cleo 10:Ann 11:Cleo 12:Ben 13:Ben 14:Cleo 15:Ann 16:Ann|4.125
+2.1875|4294967292|000||-|-|9:Cleo 10:Ann 11:Cleo 12:Ben 13:Ben 14:Cleo 15:Ann 16:Ann|4.125
+2.3125|4294967293|100||-|2.5625|9:Cleo 10:Ann 11:Cleo 12:Ben 13:Ben 14:Cleo 15:Ann 16:Ann|4.125
+2.8125|4294967294|100|Ann;|Loading|-|10:Ann 11:Cleo 12:Ben 13:Ben 14:Cleo 15:Ann 16:Ann 17:Ann|4.125
+4.8125|4294967295|000||Done|6.8125||-
+5.0625|1|000||-|-||-
+5.5625|1|010|Ann;|-|-|18:Ann|7.5625
+7.5625|2|010||-|-||-
+9.5625|2|100|Ann;|-|9.8125|19:Ann|11.5625
+9.625|2|100||-|9.8125|19:Ann|11.5625
+10.125|2|000|Cleo;|-|-|19:Ann 20:Cleo|11.5625
+10.25|2|000|Ben;|-|-|19:Ann 20:Cleo 21:Ben|11.5625
+10.5|2|000|;|-|-|19:Ann 20:Cleo 21:Ben|11.5625
+12.5|3|000|;;Cleo;Ben;Ann;Ann;;Ann;Ann;|-|-|22:Cleo 23:Ben 24:Ann 25:Ann 26:Ann 27:Ann|14.5
+13.0|4|100||-|13.25|22:Cleo 23:Ben 24:Ann 25:Ann 26:Ann 27:Ann|14.5
+15.0|5|110|Cleo;;Ben;Cleo;Ben;;;Cleo;Ann;|Loading|-|28:Cleo 29:Ben 30:Cleo 31:Ben 32:Cleo 33:Ann|17.0
+15.125|5|100||Loading|-|28:Cleo 29:Ben 30:Cleo 31:Ben 32:Cleo 33:Ann|17.0
+17.125|6|100||Loading|-||-
+17.375|6|100||Loading|-||-
+17.375|6|110|Ben;;Ben;;Ben;Cleo;;Ben;;|Loading|-|34:Ben 35:Ben 36:Ben 37:Cleo 38:Ben|19.375
+17.375|6|110||Loading|-|34:Ben 35:Ben 36:Ben 37:Cleo 38:Ben|19.375
+17.625|6|001|Ann;Ben;Ann;Ben;Ann;Ann;Ben;Ann;Cleo;|Done|19.625|40:Ben 41:Ann 42:Ben 43:Ann 44:Ann 45:Ben 46:Ann 47:Cleo|19.625
+17.625|8|010||-|-|40:Ben 41:Ann 42:Ben 43:Ann 44:Ann 45:Ben 46:Ann 47:Cleo|19.625
+17.75|8|010||-|-|40:Ben 41:Ann 42:Ben 43:Ann 44:Ann 45:Ben 46:Ann 47:Cleo|19.625
+18.25|10|010|Ben;|-|-|41:Ann 42:Ben 43:Ann 44:Ann 45:Ben 46:Ann 47:Cleo 48:Ben|19.625
+page
+2.0|4294967291|100||-|2.25||-
+2.0|4294967292|001||-|-||-
+4.0|4294967292|100|Cleo;Cleo;Ann;Ann;Ben;Cleo;Ben;Ann;;|-|4.25|1:Cleo 2:Cleo 3:Ann 4:Ann 5:Ben 6:Cleo 7:Ben 8:Ann|6.0
+4.125|4294967293|100|Cleo;Ann;Ben;;Ben;Ben;Ann;;Ben;|-|4.25|8:Ann 9:Cleo 10:Ann 11:Ben 12:Ben 13:Ben 14:Ann 15:Ben|6.0
+6.125|4294967293|000|Ann;|-|-|16:Ann|8.125
+6.1875|4294967294|010|Ben;Ann;Cleo;Ann;Ben;;;Ben;Ben;|-|-|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+6.4375|4294967294|110|;|-|6.6875|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+6.5625|4294967295|110||-|6.6875|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+7.0625|4294967295|110|;|Loading|-|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+7.125|0|010||-|-|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+7.125|0|010||-|-|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+7.125|0|100||-|7.375|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+7.1875|1|000||-|-|16:Ann 17:Ben 18:Ann 19:Cleo 20:Ann 21:Ben 22:Ben 23:Ben|8.125
+7.4375|2|101|Cleo;|-|7.6875|24:Cleo|9.4375
+7.4375|2|100||-|7.6875|24:Cleo|9.4375
+7.4375|2|100||-|7.6875|24:Cleo|9.4375
+7.6875|2|101||Loading|-||-
+8.1875|4|110|;|-|8.4375||-
+10.1875|4|010||-|-||-
+10.3125|5|010||-|-||-
+10.8125|6|010||-|-||-
+12.8125|7|000||-|-||-
+12.875|7|000|Ann;Cleo;Ben;Ben;Ann;;Ben;Cleo;Cleo;|-|-|25:Ann 26:Cleo 27:Ben 28:Ben 29:Ann 30:Ben 31:Cleo 32:Cleo|14.875
+12.9375|7|000|Ann;Ann;Cleo;Ann;;Ben;Cleo;Cleo;Ann;|-|-|33:Ann 34:Ann 35:Cleo 36:Ann 37:Ben 38:Cleo 39:Cleo 40:Ann|14.9375
+13.0625|7|010|Ben;Ann;;Ann;Cleo;Cleo;;Ben;Cleo;|-|-|40:Ann 41:Ben 42:Ann 43:Ann 44:Cleo 45:Cleo 46:Ben 47:Cleo|14.9375
+13.0625|8|010|Cleo;|-|-|41:Ben 42:Ann 43:Ann 44:Cleo 45:Cleo 46:Ben 47:Cleo 48:Cleo|15.0625
+15.0625|9|000|Cleo;Ann;Ann;Ben;Cleo;Ann;Ben;Ben;Ben;|-|-|50:Ann 51:Ann 52:Ben 53:Cleo 54:Ann 55:Ben 56:Ben 57:Ben|17.0625
+15.5625|9|001|;;;;Ann;;Ann;Cleo;Ben;|-|-|58:Ann 59:Ann 60:Cleo 61:Ben|17.5625
+17.5625|11|000||-|-||-
+17.5625|11|100|;|-|17.8125||-
+page
+0.25|4294967290|000|Cleo;|-|-|1:Cleo|2.25
+0.25|4294967291|000|;|-|-|1:Cleo|2.25
+0.375|4294967291|000|Ann;|-|-|1:Cleo 2:Ann|2.25
+0.375|4294967292|000|Cleo;|-|-|1:Cleo 2:Ann 3:Cleo|2.25
+2.375|4294967293|100|;|-|2.625||-
+2.5|4294967293|101||-|2.625||-
+2.75|4294967293|000|Cleo;|-|-|4:Cleo|4.75
+3.0|4294967293|100||-|3.25|4:Cleo|4.75
+3.25|4294967294|100||Loading|-|4:Cleo|4.75
+3.5|4294967295|100||Loading|-|4:Cleo|4.75
+3.75|0|110|Ann;Ann;Ann;Ann;Ann;Ann;;Cleo;Cleo;|Loading|-|5:Ann 6:Ann 7:Ann 8:Ann 9:Ann 10:Ann 11:Cleo 12:Cleo|5.75
+3.75|0|110||Loading|-|5:Ann 6:Ann 7:Ann 8:Ann 9:Ann 10:Ann 11:Cleo 12:Cleo|5.75
+5.75|0|110||Loading|-||-
+5.75|0|010||-|-||-
+5.875|1|010||-|-||-
+6.0|2|010|;Cleo;Ann;Ben;Cleo;;Ann;Cleo;Ann;|-|-|13:Cleo 14:Ann 15:Ben 16:Cleo 17:Ann 18:Cleo 19:Ann|8.0
+6.0|2|010|Cleo;;;Ann;Cleo;Ann;Ben;;Ann;|-|-|18:Cleo 19:Ann 20:Cleo 21:Ann 22:Cleo 23:Ann 24:Ben 25:Ann|8.0
+6.0625|2|000||-|-|18:Cleo 19:Ann 20:Cleo 21:Ann 22:Cleo 23:Ann 24:Ben 25:Ann|8.0
+6.125|2|100||-|6.375|18:Cleo 19:Ann 20:Cleo 21:Ann 22:Cleo 23:Ann 24:Ben 25:Ann|8.0
+6.375|3|101|;|Loading|-||-
+6.375|4|100|;|Loading|-||-
+6.625|4|000|Ann;|Done|8.625|26:Ann|8.625
+7.125|6|000||-|-|26:Ann|8.625
+9.125|6|100||-|9.375||-
+9.1875|7|100|Ann;Ben;Ann;;Ben;Ben;Cleo;Ann;Ann;|-|9.375|27:Ann 28:Ben 29:Ann 30:Ben 31:Ben 32:Cleo 33:Ann 34:Ann|11.1875
+9.1875|8|100|Ann;|-|9.375|28:Ben 29:Ann 30:Ben 31:Ben 32:Cleo 33:Ann 34:Ann 35:Ann|11.1875
+9.4375|8|000|Cleo;|-|-|29:Ann 30:Ben 31:Ben 32:Cleo 33:Ann 34:Ann 35:Ann 36:Cleo|11.1875
+9.9375|9|000||-|-|29:Ann 30:Ben 31:Ben 32:Cleo 33:Ann 34:Ann 35:Ann 36:Cleo|11.1875
+10.0|10|000||-|-|29:Ann 30:Ben 31:Ben 32:Cleo 33:Ann 34:Ann 35:Ann 36:Cleo|11.1875
+10.0625|10|010||-|-|29:Ann 30:Ben 31:Ben 32:Cleo 33:Ann 34:Ann 35:Ann 36:Cleo|11.1875
+page
+0.5|4294967291|000||-|-||-
+2.5|4294967291|100||-|2.75||-
+2.75|4294967291|100||Loading|-||-
+2.8125|4294967293|000||-|-||-
+3.3125|4294967293|000|Ann;|-|-|1:Ann|5.3125
+3.375|4294967293|000||-|-|1:Ann|5.3125
+3.5|4294967294|000|Cleo;|-|-|1:Ann 2:Cleo|5.3125
+4.0|4294967294|000||-|-|1:Ann 2:Cleo|5.3125
+4.0|4294967294|101|;|-|4.25||-
+4.0|4294967294|110|;Cleo;;;Ann;Ann;Ben;Ann;Ben;|-|4.25|3:Cleo 4:Ann 5:Ann 6:Ben 7:Ann 8:Ben|6.0
+4.5|4294967295|010|Cleo;Ben;Cleo;Ann;;Ben;;Ann;Ben;|-|-|8:Ben 9:Cleo 10:Ben 11:Cleo 12:Ann 13:Ben 14:Ann 15:Ben|6.0
+5.0|1|000||-|-|8:Ben 9:Cleo 10:Ben 11:Cleo 12:Ann 13:Ben 14:Ann 15:Ben|6.0
+5.5|1|100||-|5.75|8:Ben 9:Cleo 10:Ben 11:Cleo 12:Ann 13:Ben 14:Ann 15:Ben|6.0
+5.5625|2|100|Ben;|-|5.75|9:Cleo 10:Ben 11:Cleo 12:Ann 13:Ben 14:Ann 15:Ben 16:Ben|6.5
+5.8125|3|110||Loading|-|9:Cleo 10:Ben 11:Cleo 12:Ann 13:Ben 14:Ann 15:Ben 16:Ben|6.5
+5.9375|4|010|Cleo;;Ann;Ben;;Ben;;Cleo;Ann;|-|-|15:Ben 16:Ben 17:Cleo 18:Ann 19:Ben 20:Ben 21:Cleo 22:Ann|6.5
+6.0625|4|010||-|-|15:Ben 16:Ben 17:Cleo 18:Ann 19:Ben 20:Ben 21:Cleo 22:Ann|6.5
+6.3125|4|110||-|6.5625|15:Ben 16:Ben 17:Cleo 18:Ann 19:Ben 20:Ben 21:Cleo 22:Ann|6.5
+6.375|4|110|Cleo;Cleo;Cleo;Ben;;Ann;;Cleo;;|-|6.5625|21:Cleo 22:Ann 23:Cleo 24:Cleo 25:Cleo 26:Ben 27:Ann 28:Cleo|7.9375
+6.625|4|010||-|-|21:Cleo 22:Ann 23:Cleo 24:Cleo 25:Cleo 26:Ben 27:Ann 28:Cleo|7.9375
+6.625|4|100||-|6.875|21:Cleo 22:Ann 23:Cleo 24:Cleo 25:Cleo 26:Ben 27:Ann 28:Cleo|7.9375
+8.625|4|010||-|-||-
+8.6875|4|011||-|-||-
+10.6875|6|010||-|-||-
+10.9375|6|011|Ann;;Ann;Ann;;Ben;Ann;Cleo;Ann;|-|-|29:Ann 30:Ann 31:Ann 32:Ben 33:Ann 34:Cleo 35:Ann|12.9375
+11.1875|6|010|Ann;|-|-|29:Ann 30:Ann 31:Ann 32:Ben 33:Ann 34:Cleo 35:Ann 36:Ann|12.9375
+11.6875|6|011|Ben;;Cleo;Ben;Ann;Ben;Ben;Ann;Cleo;|-|-|37:Ben 38:Cleo 39:Ben 40:Ann 41:Ben 42:Ben 43:Ann 44:Cleo|13.6875
+11.6875|7|010||-|-|37:Ben 38:Cleo 39:Ben 40:Ann 41:Ben 42:Ben 43:Ann 44:Cleo|13.6875
+11.8125|7|010|Ben;Ann;;Cleo;Cleo;Ann;;Ben;Cleo;|-|-|44:Cleo 45:Ben 46:Ann 47:Cleo 48:Cleo 49:Ann 50:Ben 51:Cleo|13.6875
+11.875|8|110|;|-|12.125|44:Cleo 45:Ben 46:Ann 47:Cleo 48:Cleo 49:Ann 50:Ben 51:Cleo|13.6875
+page
+0.25|4294967291|000|Ben;|-|-|1:Ben|2.25
+0.3125|4294967292|100|;Ben;Ben;Ben;Cleo;Ben;Ben;Cleo;Cleo;|-|0.5625|2:Ben 3:Ben 4:Ben 5:Cleo 6:Ben 7:Ben 8:Cleo 9:Cleo|2.3125
+0.5625|4294967293|100||Loading|-|2:Ben 3:Ben 4:Ben 5:Cleo 6:Ben 7:Ben 8:Cleo 9:Cleo|2.3125
+2.5625|4294967295|100||-|2.8125||-
+2.625|4294967295|100||-|2.8125||-
+2.6875|0|000|Ann;|-|-|10:Ann|4.6875
+4.6875|2|100|Ann;|-|4.9375|11:Ann|6.6875
+4.9375|4|100|Ben;|-|5.1875|11:Ann 12:Ben|6.6875
+5.0625|5|000|Cleo;|-|-|11:Ann 12:Ben 13:Cleo|6.6875
+5.5625|5|000|Ben;|-|-|11:Ann 12:Ben 13:Cleo 14:Ben|6.6875
+5.6875|6|100||-|5.9375|11:Ann 12:Ben 13:Cleo 14:Ben|6.6875
+6.1875|7|100|;|Loading|-|11:Ann 12:Ben 13:Cleo 14:Ben|6.6875
+8.1875|7|000|;;Cleo;Ben;Ann;Cleo;;Ann;Cleo;|Done|10.1875|15:Cleo 16:Ben 17:Ann 18:Cleo 19:Ann 20:Cleo|10.1875
+8.6875|8|000||Done|10.1875|15:Cleo 16:Ben 17:Ann 18:Cleo 19:Ann 20:Cleo|10.1875
+9.1875|8|000|Cleo;|Done|10.1875|15:Cleo 16:Ben 17:Ann 18:Cleo 19:Ann 20:Cleo 21:Cleo|10.1875
+9.4375|9|000|Ben;;Ben;;Cleo;Ben;Ben;Ben;;|Done|10.1875|20:Cleo 21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben|10.1875
+9.5|9|100|;|Done|9.75|20:Cleo 21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben|10.1875
+9.5625|9|100||Done|9.75|20:Cleo 21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben|10.1875
+9.625|9|110|Cleo;|Done|9.75|21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo|11.1875
+9.875|10|110||Loading|-|21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo|11.1875
+10.0|11|110||Loading|-|21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo|11.1875
+10.0|11|010||-|-|21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo|11.1875
+10.5|12|010||-|-|21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo|11.1875
+10.5|13|010||-|-|21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo|11.1875
+10.625|13|010||-|-|21:Cleo 22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo|11.1875
+10.625|13|110|Ann;|-|10.875|22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo 29:Ann|11.4375
+11.125|14|010||-|-|22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo 29:Ann|11.4375
+11.375|15|010||-|-|22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo 29:Ann|11.4375
+11.375|16|010||-|-|22:Ben 23:Ben 24:Cleo 25:Ben 26:Ben 27:Ben 28:Cleo 29:Ann|11.4375
+11.4375|16|000||-|-|28:Cleo 29:Ann|11.625
+page
+0.125|4294967290|100||-|0.375||-
+0.125|4294967291|101|Ann;|-|0.375|1:Ann|2.125
+0.1875|4294967291|100||-|0.375|1:Ann|2.125
+0.6875|4294967292|100|Ben;;Ann;Cleo;;Ann;Cleo;Ben;Ann;|Loading|-|1:Ann 2:Ben 3:Ann 4:Cleo 5:Ann 6:Cleo 7:Ben 8:Ann|2.125
+0.6875|4294967292|100||Loading|-|1:Ann 2:Ben 3:Ann 4:Cleo 5:Ann 6:Cleo 7:Ben 8:Ann|2.125
+0.8125|4294967292|100||Loading|-|1:Ann 2:Ben 3:Ann 4:Cleo 5:Ann 6:Cleo 7:Ben 8:Ann|2.125
+0.9375|4294967293|100|;|Loading|-|1:Ann 2:Ben 3:Ann 4:Cleo 5:Ann 6:Cleo 7:Ben 8:Ann|2.125
+0.9375|4294967293|110||Loading|-|1:Ann 2:Ben 3:Ann 4:Cleo 5:Ann 6:Cleo 7:Ben 8:Ann|2.125
+2.9375|4294967293|110|;|Loading|-||-
+2.9375|4294967294|110|Ann;|Loading|-|9:Ann|4.9375
+3.4375|4294967295|000|Cleo;|Done|5.4375|9:Ann 10:Cleo|4.9375
+3.5625|4294967295|100|Cleo;Ann;Cleo;Ben;Cleo;Cleo;Cleo;Cleo;Ann;|Done|3.8125|12:Ann 13:Cleo 14:Ben 15:Cleo 16:Cleo 17:Cleo 18:Cleo 19:Ann|5.5625
+3.625|4294967295|100|Ben;|Done|3.8125|13:Cleo 14:Ben 15:Cleo 16:Cleo 17:Cleo 18:Cleo 19:Ann 20:Ben|5.5625
+3.625|4294967295|000|Ann;|Done|5.4375|14:Ben 15:Cleo 16:Cleo 17:Cleo 18:Cleo 19:Ann 20:Ben 21:Ann|5.5625
+3.6875|4294967295|000|Cleo;|Done|5.4375|15:Cleo 16:Cleo 17:Cleo 18:Cleo 19:Ann 20:Ben 21:Ann 22:Cleo|5.5625
+3.9375|0|000|;|Done|5.4375|15:Cleo 16:Cleo 17:Cleo 18:Cleo 19:Ann 20:Ben 21:Ann 22:Cleo|5.5625
+3.9375|0|000|;;Cleo;Ben;Ann;;Ben;Ben;;|Done|5.4375|20:Ben 21:Ann 22:Cleo 23:Cleo 24:Ben 25:Ann 26:Ben 27:Ben|5.625
+4.0625|0|000|Ann;;Ann;Ann;Cleo;Cleo;Ann;Cleo;Cleo;|Done|5.4375|28:Ann 29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo|6.0625
+4.5625|1|010||Done|5.4375|28:Ann 29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo|6.0625
+4.625|2|010|Ann;|Done|5.4375|29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo 36:Ann|6.0625
+4.6875|3|010||Done|5.4375|29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo 36:Ann|6.0625
+4.6875|3|010||Done|5.4375|29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo 36:Ann|6.0625
+4.9375|5|010||-|-|29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo 36:Ann|6.0625
+4.9375|5|010||-|-|29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo 36:Ann|6.0625
+5.0|5|000|;|-|-|29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo 36:Ann|6.0625
+5.25|5|000|;|-|-|29:Ann 30:Ann 31:Cleo 32:Cleo 33:Ann 34:Cleo 35:Cleo 36:Ann|6.0625
+5.375|5|011|Ben;|-|-|37:Ben|7.375
+5.875|6|010||-|-|37:Ben|7.375
+5.875|6|110|;|-|6.125|37:Ben|7.375
+5.875|7|110||-|6.125|37:Ben|7.375
+page
+2.0|4294967290|000|Cleo;Cleo;Cleo;Ben;;Ann;Cleo;;Cleo;|-|-|1:Cleo 2:Cleo 3:Cleo 4:Ben 5:Ann 6:Cleo 7:Cleo|4.0
+2.0|4294967291|000|;|-|-|1:Cleo 2:Cleo 3:Cleo 4:Ben 5:Ann 6:Cleo 7:Cleo|4.0
+2.0625|4294967291|000|;|-|-|1:Cleo 2:Cleo 3:Cleo 4:Ben 5:Ann 6:Cleo 7:Cleo|4.0
+2.125|4294967292|000|Cleo;;Cleo;Cleo;Ann;;Cleo;Cleo;Ann;|-|-|7:Cleo 8:Cleo 9:Cleo 10:Cleo 11:Ann 12:Cleo 13:Cleo 14:Ann|4.0
+2.625|4294967293|000|Ben;|-|-|8:Cleo 9:Cleo 10:Cleo 11:Ann 12:Cleo 13:Cleo 14:Ann 15:Ben|4.125
+2.875|4294967295|100||-|3.125|8:Cleo 9:Cleo 10:Cleo 11:Ann 12:Cleo 13:Cleo 14:Ann 15:Ben|4.125
+3.375|4294967295|100||Loading|-|8:Cleo 9:Cleo 10:Cleo 11:Ann 12:Cleo 13:Cleo 14:Ann 15:Ben|4.125
+3.875|0|100|Ann;|Loading|-|9:Cleo 10:Cleo 11:Ann 12:Cleo 13:Cleo 14:Ann 15:Ben 16:Ann|4.125
+5.875|0|000|Cleo;;Ben;Cleo;Ann;;;;Ben;|Done|7.875|17:Cleo 18:Ben 19:Cleo 20:Ann 21:Ben|7.875
+6.375|0|010||Done|7.875|17:Cleo 18:Ben 19:Cleo 20:Ann 21:Ben|7.875
+6.625|0|000|Cleo;|Done|7.875|17:Cleo 18:Ben 19:Cleo 20:Ann 21:Ben 22:Cleo|7.875
+6.875|1|000||Done|7.875|17:Cleo 18:Ben 19:Cleo 20:Ann 21:Ben 22:Cleo|7.875
+6.9375|2|010|Ben;|Done|7.875|17:Cleo 18:Ben 19:Cleo 20:Ann 21:Ben 22:Cleo 23:Ben|7.875
+7.0625|3|010|Cleo;|Done|7.875|17:Cleo 18:Ben 19:Cleo 20:Ann 21:Ben 22:Cleo 23:Ben 24:Cleo|7.875
+7.3125|3|010||Done|7.875|17:Cleo 18:Ben 19:Cleo 20:Ann 21:Ben 22:Cleo 23:Ben 24:Cleo|7.875
+7.8125|4|110|Ann;|Done|7.875|18:Ben 19:Cleo 20:Ann 21:Ben 22:Cleo 23:Ben 24:Cleo 25:Ann|7.875
+8.3125|5|110||Loading|-|22:Cleo 23:Ben 24:Cleo 25:Ann|8.625
+8.8125|5|100||Loading|-|23:Ben 24:Cleo 25:Ann|8.9375
+10.8125|5|100||Loading|-||-
+12.8125|6|100|Cleo;Cleo;Cleo;Cleo;Ben;;Ben;;Ann;|Loading|-|26:Cleo 27:Cleo 28:Cleo 29:Cleo 30:Ben 31:Ben 32:Ann|14.8125
+12.9375|6|100|;|Loading|-|26:Cleo 27:Cleo 28:Cleo 29:Cleo 30:Ben 31:Ben 32:Ann|14.8125
+14.9375|6|110||Loading|-||-
+15.0|7|100|Ben;|Loading|-|33:Ben|17.0
+17.0|7|100||Loading|-||-
+17.0|8|111|Ben;Cleo;;Ben;;;Ben;;;|Loading|-|34:Ben 35:Cleo 36:Ben 37:Ben|19.0
+17.125|8|110|Ann;Cleo;;;Ann;;;Cleo;Ben;|Loading|-|35:Cleo 36:Ben 37:Ben 38:Ann 39:Cleo 40:Ann 41:Cleo 42:Ben|19.0
+17.1875|8|110|Ann;|Loading|-|36:Ben 37:Ben 38:Ann 39:Cleo 40:Ann 41:Cleo 42:Ben 43:Ann|19.0
+17.25|9|110|Cleo;|Loading|-|37:Ben 38:Ann 39:Cleo 40:Ann 41:Cleo 42:Ben 43:Ann 44:Cleo|19.0
+17.3125|10|000|Ben;Ben;;Ben;Ann;Cleo;Cleo;Ann;Ben;|Done|19.3125|45:Ben 46:Ben 47:Ben 48:Ann 49:Cleo 50:Cleo 51:Ann 52:Ben|19.3125
+17.4375|10|010|;|Done|19.3125|45:Ben 46:Ben 47:Ben 48:Ann 49:Cleo 50:Cleo 51:Ann 52:Ben|19.3125
+page
+0.0625|4294967291|001||-|-||-
+0.3125|4294967293|100||-|0.5625||-
+0.375|4294967295|000|Cleo;|-|-|1:Cleo|2.375
+0.4375|4294967295|000||-|-|1:Cleo|2.375
+2.4375|0|000||-|-||-
+2.5625|1|100|Ben;|-|2.8125|2:Ben|4.5625
+2.625|2|100|Cleo;|-|2.8125|2:Ben 3:Cleo|4.5625
+3.125|3|100||Loading|-|2:Ben 3:Cleo|4.5625
+3.375|4|000|;Ann;Ben;Ben;Cleo;;Ann;Ben;Ben;|Done|5.375|3:Cleo 4:Ann 5:Ben 6:Ben 7:Cleo 8:Ann 9:Ben 10:Ben|4.625
+3.375|4|100||Done|3.625|3:Cleo 4:Ann 5:Ben 6:Ben 7:Cleo 8:Ann 9:Ben 10:Ben|4.625
+3.875|5|100||Loading|-|3:Cleo 4:Ann 5:Ben 6:Ben 7:Cleo 8:Ann 9:Ben 10:Ben|4.625
+4.125|5|001|;Ben;Ben;Ann;;;;;Ann;|Done|6.125|11:Ben 12:Ben 13:Ann 14:Ann|6.125
+4.1875|5|000|Cleo;Ann;Ben;Cleo;Ben;;Ben;Ann;Cleo;|Done|6.125|15:Cleo 16:Ann 17:Ben 18:Cleo 19:Ben 20:Ben 21:Ann 22:Cleo|6.1875
+4.4375|6|000||Done|6.125|15:Cleo 16:Ann 17:Ben 18:Cleo 19:Ben 20:Ben 21:Ann 22:Cleo|6.1875
+4.9375|7|000||Done|6.125|15:Cleo 16:Ann 17:Ben 18:Cleo 19:Ben 20:Ben 21:Ann 22:Cleo|6.1875
+4.9375|8|010|Ben;|Done|6.125|16:Ann 17:Ben 18:Cleo 19:Ben 20:Ben 21:Ann 22:Cleo 23:Ben|6.1875
+5.0|8|010|;|Done|6.125|16:Ann 17:Ben 18:Cleo 19:Ben 20:Ben 21:Ann 22:Cleo 23:Ben|6.1875
+5.125|8|111||Done|5.375||-
+5.375|8|110||Loading|-||-
+5.625|9|100||Loading|-||-
+5.6875|9|110||Loading|-||-
+7.6875|10|010|Ben;Cleo;Ann;Ann;Ann;Ben;Ben;Ann;Cleo;|-|-|25:Cleo 26:Ann 27:Ann 28:Ann 29:Ben 30:Ben 31:Ann 32:Cleo|9.6875
+7.75|12|010|Cleo;|-|-|26:Ann 27:Ann 28:Ann 29:Ben 30:Ben 31:Ann 32:Cleo 33:Cleo|9.6875
+8.0|12|000|Cleo;Cleo;Ben;Ben;;Cleo;;;;|-|-|31:Ann 32:Cleo 33:Cleo 34:Cleo 35:Cleo 36:Ben 37:Ben 38:Cleo|9.6875
+8.0|12|000||-|-|31:Ann 32:Cleo 33:Cleo 34:Cleo 35:Cleo 36:Ben 37:Ben 38:Cleo|9.6875
+10.0|14|010|;|-|-||-
+10.0|15|010||-|-||-
+10.25|16|110||-|10.5||-
+10.3125|17|100||-|10.5||-
+10.8125|17|000|;;Ben;Ben;Ben;;Ben;;Ann;|-|-|39:Ben 40:Ben 41:Ben 42:Ben 43:Ann|12.8125
+page
+0.0625|4294967290|000|Cleo;;Cleo;Ben;;Ann;Cleo;Ann;;|-|-|1:Cleo 2:Cleo 3:Ben 4:Ann 5:Cleo 6:Ann|2.0625
+0.1875|4294967291|100|;|-|0.4375|1:Cleo 2:Cleo 3:Ben 4:Ann 5:Cleo 6:Ann|2.0625
+0.25|4294967292|000|Ann;|-|-|1:Cleo 2:Cleo 3:Ben 4:Ann 5:Cleo 6:Ann 7:Ann|2.0625
+0.3125|4294967293|001||-|-||-
+0.3125|4294967294|100||-|0.5625||-
+0.3125|4294967295|000|;;Cleo;;Ann;Cleo;Ann;Cleo;Ben;|-|-|8:Cleo 9:Ann 10:Cleo 11:Ann 12:Cleo 13:Ben|2.3125
+0.4375|4294967295|100|;|-|0.6875|8:Cleo 9:Ann 10:Cleo 11:Ann 12:Cleo 13:Ben|2.3125
+0.9375|0|110||Loading|-|8:Cleo 9:Ann 10:Cleo 11:Ann 12:Cleo 13:Ben|2.3125
+1.4375|1|110|Cleo;|Loading|-|8:Cleo 9:Ann 10:Cleo 11:Ann 12:Cleo 13:Ben 14:Cleo|2.3125
+1.4375|1|110|Ann;|Loading|-|8:Cleo 9:Ann 10:Cleo 11:Ann 12:Cleo 13:Ben 14:Cleo 15:Ann|2.3125
+3.4375|2|010|Ann;|-|-|16:Ann|5.4375
+3.5|2|110|;|-|3.75|16:Ann|5.4375
+3.625|4|100|Ann;|-|3.875|16:Ann 17:Ann|5.4375
+3.625|4|000|;|-|-|16:Ann 17:Ann|5.4375
+5.625|4|000||-|-||-
+5.75|5|100|Cleo;|-|6.0|18:Cleo|7.75
+5.75|6|100||-|6.0|18:Cleo|7.75
+7.75|6|100|;Cleo;Ann;Cleo;;Ben;Ben;Cleo;;|Loading|-|19:Cleo 20:Ann 21:Cleo 22:Ben 23:Ben 24:Cleo|9.75
+7.8125|7|100||Loading|-|19:Cleo 20:Ann 21:Cleo 22:Ben 23:Ben 24:Cleo|9.75
+8.0625|8|110||Loading|-|19:Cleo 20:Ann 21:Cleo 22:Ben 23:Ben 24:Cleo|9.75
+10.0625|8|010||-|-||-
+10.125|8|010|Cleo;|-|-|25:Cleo|12.125
+10.375|9|010||-|-|25:Cleo|12.125
+10.875|10|010||-|-|25:Cleo|12.125
+11.375|10|010||-|-|25:Cleo|12.125
+11.875|11|010|Ann;|-|-|25:Cleo 26:Ann|12.125
+12.125|12|010||-|-|26:Ann|13.875
+12.1875|12|110|Ann;|-|12.4375|26:Ann 27:Ann|13.875
+12.4375|13|000||-|-|26:Ann 27:Ann|13.875
+12.9375|14|100|;;Ben;;;Cleo;Cleo;;;|-|13.1875|26:Ann 27:Ann 28:Ben 29:Cleo 30:Cleo|13.875
+page
+0.25|4294967292|000||-|-||-
+0.75|4294967293|000|Ann;|-|-|1:Ann|2.75
+0.8125|4294967293|000||-|-|1:Ann|2.75
+1.0625|4294967293|000||-|-|1:Ann|2.75
+1.5625|4294967294|100||-|1.8125|1:Ann|2.75
+2.0625|4294967294|110||Loading|-|1:Ann|2.75
+2.3125|4294967294|010||-|-|1:Ann|2.75
+2.5625|4294967295|110||-|2.8125|1:Ann|2.75
+3.0625|4294967295|110|;|Loading|-||-
+3.1875|4294967295|010|Cleo;|-|-|2:Cleo|5.1875
+3.6875|0|000|;|-|-|2:Cleo|5.1875
+3.8125|0|010|;;;Ann;Cleo;Ben;Ann;Ben;Ben;|-|-|2:Cleo 3:Ann 4:Cleo 5:Ben 6:Ann 7:Ben 8:Ben|5.1875
+3.9375|1|000|Ann;|-|-|2:Cleo 3:Ann 4:Cleo 5:Ben 6:Ann 7:Ben 8:Ben 9:Ann|5.1875
+3.9375|1|100|Ann;Ann;Cleo;Ann;;Ann;Ben;Cleo;Ann;|-|4.1875|10:Ann 11:Ann 12:Cleo 13:Ann 14:Ann 15:Ben 16:Cleo 17:Ann|5.9375
+4.4375|3|100||-|4.6875|10:Ann 11:Ann 12:Cleo 13:Ann 14:Ann 15:Ben 16:Cleo 17:Ann|5.9375
+4.6875|4|110||Loading|-|10:Ann 11:Ann 12:Cleo 13:Ann 14:Ann 15:Ben 16:Cleo 17:Ann|5.9375
+5.1875|5|010||-|-|10:Ann 11:Ann 12:Cleo 13:Ann 14:Ann 15:Ben 16:Cleo 17:Ann|5.9375
+5.3125|6|010||-|-|10:Ann 11:Ann 12:Cleo 13:Ann 14:Ann 15:Ben 16:Cleo 17:Ann|5.9375
+5.8125|6|110|Ben;Ben;Cleo;Ben;Ann;Ann;Ben;Ben;Ann;|-|6.0625|19:Ben 20:Cleo 21:Ben 22:Ann 23:Ann 24:Ben 25:Ben 26:Ann|7.8125
+5.875|6|000|Cleo;|-|-|20:Cleo 21:Ben 22:Ann 23:Ann 24:Ben 25:Ben 26:Ann 27:Cleo|7.8125
+5.9375|7|101||-|6.1875||-
+6.1875|8|100|Cleo;Ann;Cleo;Cleo;Cleo;Ben;Cleo;Ann;;|Loading|-|28:Cleo 29:Ann 30:Cleo 31:Cleo 32:Cleo 33:Ben 34:Cleo 35:Ann|8.1875
+8.1875|9|100|Ben;|Loading|-|36:Ben|10.1875
+10.1875|9|100||Loading|-||-
+10.4375|9|100||Loading|-||-
+10.6875|10|010|Ben;Ann;Ann;Ann;Cleo;Cleo;Ben;Cleo;Ben;|-|-|38:Ann 39:Ann 40:Ann 41:Cleo 42:Cleo 43:Ben 44:Cleo 45:Ben|12.6875
+11.1875|11|000||-|-|38:Ann 39:Ann 40:Ann 41:Cleo 42:Cleo 43:Ben 44:Cleo 45:Ben|12.6875
+11.3125|12|000||-|-|38:Ann 39:Ann 40:Ann 41:Cleo 42:Cleo 43:Ben 44:Cleo 45:Ben|12.6875
+11.3125|13|100||-|11.5625|38:Ann 39:Ann 40:Ann 41:Cleo 42:Cleo 43:Ben 44:Cleo 45:Ben|12.6875
+11.8125|14|111|Cleo;|Loading|-|46:Cleo|13.8125
+page
+0.25|4294967290|100||-|0.5||-
+2.25|4294967290|000||-|-||-
+2.5|4294967291|000|Cleo;|-|-|1:Cleo|4.5
+4.5|4294967292|000|Cleo;|-|-|2:Cleo|6.5
+4.5|4294967293|100|Ann;Ann;;;Ann;Cleo;;Ben;Ben;|-|4.75|2:Cleo 3:Ann 4:Ann 5:Ann 6:Cleo 7:Ben 8:Ben|6.5
+6.5|4294967294|010||-|-||-
+8.5|4294967294|010||-|-||-
+8.625|4294967294|110||-|8.875||-
+9.125|4294967295|110|Ann;|Loading|-|9:Ann|11.125
+9.625|0|110|Ben;|Loading|-|9:Ann 10:Ben|11.125
+9.625|0|110|Ben;|Loading|-|9:Ann 10:Ben 11:Ben|11.125
+10.125|2|010|Ann;;;Ann;Cleo;Ben;Ann;;Cleo;|-|-|10:Ben 11:Ben 12:Ann 13:Ann 14:Cleo 15:Ben 16:Ann 17:Cleo|11.625
+10.375|2|110||-|10.625|10:Ben 11:Ben 12:Ann 13:Ann 14:Cleo 15:Ben 16:Ann 17:Cleo|11.625
+12.375|2|110|Cleo;Ann;;;;Cleo;Cleo;;Ann;|Loading|-|18:Cleo 19:Ann 20:Cleo 21:Cleo 22:Ann|14.375
+12.4375|3|110||Loading|-|18:Cleo 19:Ann 20:Cleo 21:Cleo 22:Ann|14.375
+12.5|3|110|;;Cleo;;Ben;Ben;Cleo;Cleo;Ben;|Loading|-|21:Cleo 22:Ann 23:Cleo 24:Ben 25:Ben 26:Cleo 27:Cleo 28:Ben|14.375
+12.5|4|100||Loading|-|21:Cleo 22:Ann 23:Cleo 24:Ben 25:Ben 26:Cleo 27:Cleo 28:Ben|14.375
+12.5625|5|010||-|-|21:Cleo 22:Ann 23:Cleo 24:Ben 25:Ben 26:Cleo 27:Cleo 28:Ben|14.375
+14.5625|7|010||-|-||-
+14.625|7|110|Cleo;|-|14.875|29:Cleo|16.625
+14.875|8|100||Loading|-|29:Cleo|16.625
+15.125|8|100|Cleo;|Loading|-|29:Cleo 30:Cleo|16.625
+15.125|9|000|;;Ann;Cleo;Ben;Ann;Ben;Cleo;Ann;|Done|17.125|30:Cleo 31:Ann 32:Cleo 33:Ben 34:Ann 35:Ben 36:Cleo 37:Ann|17.125
+15.125|9|000||Done|17.125|30:Cleo 31:Ann 32:Cleo 33:Ben 34:Ann 35:Ben 36:Cleo 37:Ann|17.125
+15.1875|10|100||Done|15.4375|30:Cleo 31:Ann 32:Cleo 33:Ben 34:Ann 35:Ben 36:Cleo 37:Ann|17.125
+15.1875|10|110||Done|15.4375|30:Cleo 31:Ann 32:Cleo 33:Ben 34:Ann 35:Ben 36:Cleo 37:Ann|17.125
+15.25|10|101||Done|15.4375||-
+17.25|11|100|;|Loading|-||-
+19.25|11|010|;|-|-||-
+19.3125|11|010|Ben;|-|-|38:Ben|21.3125
+page
+0.125|4294967290|000|;|-|-||-
+0.1875|4294967290|101|Cleo;|-|0.4375|1:Cleo|2.1875
+0.3125|4294967292|000||-|-|1:Cleo|2.1875
+0.375|4294967292|010|Ann;|-|-|1:Cleo 2:Ann|2.1875
+0.4375|4294967293|100||-|0.6875|1:Cleo 2:Ann|2.1875
+0.5|4294967293|000||-|-|1:Cleo 2:Ann|2.1875
+0.5|4294967293|000|Cleo;|-|-|1:Cleo 2:Ann 3:Cleo|2.1875
+1.0|4294967294|000|Cleo;Ben;;Cleo;;Ben;;Cleo;;|-|-|1:Cleo 2:Ann 3:Cleo 4:Cleo 5:Ben 6:Cleo 7:Ben 8:Cleo|2.1875
+3.0|4294967295|010|Ann;|-|-|9:Ann|5.0
+3.5|4294967295|010||-|-|9:Ann|5.0
+3.625|0|110||-|3.875|9:Ann|5.0
+3.75|0|110|;|-|3.875|9:Ann|5.0
+3.8125|0|110|Ann;|-|3.875|9:Ann 10:Ann|5.0
+4.0625|1|010|;|-|-|9:Ann 10:Ann|5.0
+4.125|1|010||-|-|9:Ann 10:Ann|5.0
+4.1875|1|010|Ann;Cleo;Ben;;;Ben;Ben;Ben;Ann;|-|-|10:Ann 11:Ann 12:Cleo 13:Ben 14:Ben 15:Ben 16:Ben 17:Ann|5.8125
+6.1875|3|110|Cleo;|-|6.4375|18:Cleo|8.1875
+8.1875|4|100||Loading|-||-
+8.3125|5|000||Done|10.3125||-
+8.8125|6|000||Done|10.3125||-
+8.9375|7|100|Cleo;|Done|9.1875|19:Cleo|10.9375
+8.9375|8|100||Done|9.1875|19:Cleo|10.9375
+9.1875|9|100||Loading|-|19:Cleo|10.9375
+11.1875|10|000|Ben;|Done|13.1875|20:Ben|13.1875
+11.1875|10|000|;|Done|13.1875|20:Ben|13.1875
+11.4375|10|000|Cleo;|Done|13.1875|20:Ben 21:Cleo|13.1875
+11.5|12|000||-|-|20:Ben 21:Cleo|13.1875
+11.5625|14|100||-|11.8125|20:Ben 21:Cleo|13.1875
+13.5625|14|100|Ben;Ann;Cleo;;Ben;Ann;Ann;Ben;Ben;|Loading|-|22:Ben 23:Ann 24:Cleo 25:Ben 26:Ann 27:Ann 28:Ben 29:Ben|15.5625
+13.625|15|101||Loading|-||-
+page
+0.5|4294967290|100|;|-|0.75||-
+0.75|4294967291|100|Ann;Cleo;Ben;;Cleo;Ann;Ann;;;|Loading|-|1:Ann 2:Cleo 3:Ben 4:Cleo 5:Ann 6:Ann|2.75
+1.0|4294967292|000|Ann;;Ben;Cleo;Ben;Cleo;;Cleo;;|Done|3.0|5:Ann 6:Ann 7:Ann 8:Ben 9:Cleo 10:Ben 11:Cleo 12:Cleo|2.75
+1.0|4294967292|100||Done|1.25|5:Ann 6:Ann 7:Ann 8:Ben 9:Cleo 10:Ben 11:Cleo 12:Cleo|2.75
+1.125|4294967292|100||Done|1.25|5:Ann 6:Ann 7:Ann 8:Ben 9:Cleo 10:Ben 11:Cleo 12:Cleo|2.75
+1.625|4294967294|000|Ben;|-|-|6:Ann 7:Ann 8:Ben 9:Cleo 10:Ben 11:Cleo 12:Cleo 13:Ben|2.75
+3.625|4294967295|000|Ben;Ann;;Ann;Cleo;;;Ann;;|-|-|14:Ben 15:Ann 16:Ann 17:Cleo 18:Ann|5.625
+4.125|4294967295|000|Ben;|-|-|14:Ben 15:Ann 16:Ann 17:Cleo 18:Ann 19:Ben|5.625
+4.375|0|101|Cleo;Ben;Ann;Cleo;Ben;;Cleo;;Cleo;|-|4.625|20:Cleo 21:Ben 22:Ann 23:Cleo 24:Ben 25:Cleo 26:Cleo|6.375
+4.375|1|000||-|-|20:Cleo 21:Ben 22:Ann 23:Cleo 24:Ben 25:Cleo 26:Cleo|6.375
+4.875|1|000|Ann;|-|-|20:Cleo 21:Ben 22:Ann 23:Cleo 24:Ben 25:Cleo 26:Cleo 27:Ann|6.375
+5.125|2|100||-|5.375|20:Cleo 21:Ben 22:Ann 23:Cleo 24:Ben 25:Cleo 26:Cleo 27:Ann|6.375
+5.375|2|100||Loading|-|20:Cleo 21:Ben 22:Ann 23:Cleo 24:Ben 25:Cleo 26:Cleo 27:Ann|6.375
+5.5|3|100|Ben;|Loading|-|21:Ben 22:Ann 23:Cleo 24:Ben 25:Cleo 26:Cleo 27:Ann 28:Ben|6.375
+5.5|3|110|Ann;|Loading|-|22:Ann 23:Cleo 24:Ben 25:Cleo 26:Cleo 27:Ann 28:Ben 29:Ann|6.375
+7.5|3|100||Loading|-||-
+7.5625|4|110||Loading|-||-
+7.5625|5|110|Ann;|Loading|-|30:Ann|9.5625
+8.0625|5|110||Loading|-|30:Ann|9.5625
+10.0625|5|110|Cleo;;Ben;Ben;;Ann;Ann;Ann;Cleo;|Loading|-|31:Cleo 32:Ben 33:Ben 34:Ann 35:Ann 36:Ann 37:Cleo|12.0625
+10.3125|5|110|Cleo;|Loading|-|31:Cleo 32:Ben 33:Ben 34:Ann 35:Ann 36:Ann 37:Cleo 38:Cleo|12.0625
+10.4375|6|110|;|Loading|-|31:Cleo 32:Ben 33:Ben 34:Ann 35:Ann 36:Ann 37:Cleo 38:Cleo|12.0625
+12.4375|7|110|Ann;|Loading|-|39:Ann|14.4375
+14.4375|7|010|Ben;|-|-|40:Ben|16.4375
+14.5625|8|110|Cleo;Cleo;Ann;;Ann;Ann;Cleo;Ann;Ben;|-|14.8125|41:Cleo 42:Cleo 43:Ann 44:Ann 45:Ann 46:Cleo 47:Ann 48:Ben|16.5625
+14.625|8|010||-|-|41:Cleo 42:Cleo 43:Ann 44:Ann 45:Ann 46:Cleo 47:Ann 48:Ben|16.5625
+14.6875|8|000||-|-|41:Cleo 42:Cleo 43:Ann 44:Ann 45:Ann 46:Cleo 47:Ann 48:Ben|16.5625
+14.75|8|100||-|15.0|41:Cleo 42:Cleo 43:Ann 44:Ann 45:Ann 46:Cleo 47:Ann 48:Ben|16.5625
+15.0|8|110|Ben;Ben;Cleo;Cleo;Ann;;Ann;;Ben;|Loading|-|48:Ben 49:Ben 50:Ben 51:Cleo 52:Cleo 53:Ann 54:Ann 55:Ben|16.5625
+15.0625|10|110|Cleo;Ben;Cleo;Ann;Ben;Ann;Ben;Ben;Ann;|-|15.3125|57:Ben 58:Cleo 59:Ann 60:Ben 61:Ann 62:Ben 63:Ben 64:Ann|17.0625
+page
+0.0625|4294967291|000|Ben;;Ben;;;;Ann;Cleo;Cleo;|-|-|1:Ben 2:Ben 3:Ann 4:Cleo 5:Cleo|2.0625
+0.0625|4294967292|010||-|-|1:Ben 2:Ben 3:Ann 4:Cleo 5:Cleo|2.0625
+0.5625|4294967293|010||-|-|1:Ben 2:Ben 3:Ann 4:Cleo 5:Cleo|2.0625
+1.0625|4294967294|100||-|1.3125|1:Ben 2:Ben 3:Ann 4:Cleo 5:Cleo|2.0625
+1.5625|0|101|;|-|1.8125||-
+1.625|1|000||-|-||-
+1.75|1|101|;;Cleo;Cleo;;;Ben;Cleo;Cleo;|-|2.0|6:Cleo 7:Cleo 8:Ben 9:Cleo 10:Cleo|3.75
+2.25|1|100||Loading|-|6:Cleo 7:Cleo 8:Ben 9:Cleo 10:Cleo|3.75
+2.375|2|100|Cleo;|Loading|-|6:Cleo 7:Cleo 8:Ben 9:Cleo 10:Cleo 11:Cleo|3.75
+2.375|3|000|;|Done|4.375|6:Cleo 7:Cleo 8:Ben 9:Cleo 10:Cleo 11:Cleo|3.75
+2.625|4|000||Done|4.375|6:Cleo 7:Cleo 8:Ben 9:Cleo 10:Cleo 11:Cleo|3.75
+2.6875|6|100|Ben;Ann;Ann;Ann;Ann;Cleo;Ann;;;|-|2.9375|11:Cleo 12:Ben 13:Ann 14:Ann 15:Ann 16:Ann 17:Cleo 18:Ann|4.375
+4.6875|6|100||Loading|-||-
+4.75|6|110||Loading|-||-
+5.25|7|110|Ben;Ben;;;Ann;Cleo;Ann;Ann;Ann;|Loading|-|19:Ben 20:Ben 21:Ann 22:Cleo 23:Ann 24:Ann 25:Ann|7.25
+5.3125|7|100||Loading|-|19:Ben 20:Ben 21:Ann 22:Cleo 23:Ann 24:Ann 25:Ann|7.25
+5.5625|7|000||Done|7.5625|19:Ben 20:Ben 21:Ann 22:Cleo 23:Ann 24:Ann 25:Ann|7.25
+5.625|7|000|Cleo;|Done|7.5625|19:Ben 20:Ben 21:Ann 22:Cleo 23:Ann 24:Ann 25:Ann 26:Cleo|7.25
+6.125|8|010||Done|7.5625|19:Ben 20:Ben 21:Ann 22:Cleo 23:Ann 24:Ann 25:Ann 26:Cleo|7.25
+6.625|9|010||Done|7.5625|19:Ben 20:Ben 21:Ann 22:Cleo 23:Ann 24:Ann 25:Ann 26:Cleo|7.25
+6.625|9|010|Ann;;Ann;Ann;Cleo;Ann;;Cleo;;|Done|7.5625|25:Ann 26:Cleo 27:Ann 28:Ann 29:Ann 30:Cleo 31:Ann 32:Cleo|7.25
+6.75|9|010||Done|7.5625|25:Ann 26:Cleo 27:Ann 28:Ann 29:Ann 30:Cleo 31:Ann 32:Cleo|7.25
+7.0|9|010||Done|7.5625|25:Ann 26:Cleo 27:Ann 28:Ann 29:Ann 30:Cleo 31:Ann 32:Cleo|7.25
+7.125|9|110|Ben;;Ann;Ann;;Ann;Ben;Cleo;Cleo;|Done|7.375|32:Cleo 33:Ben 34:Ann 35:Ann 36:Ann 37:Ben 38:Cleo 39:Cleo|8.625
+7.375|11|110|Ben;|-|7.625|33:Ben 34:Ann 35:Ann 36:Ann 37:Ben 38:Cleo 39:Cleo 40:Ben|9.125
+7.375|11|110||-|7.625|33:Ben 34:Ann 35:Ann 36:Ann 37:Ben 38:Cleo 39:Cleo 40:Ben|9.125
+9.375|12|110||Loading|-||-
+9.5|12|110||Loading|-||-
+9.5625|12|110|Cleo;|Loading|-|41:Cleo|11.5625
+9.8125|13|110||Loading|-|41:Cleo|11.5625

@@ -2154,6 +2154,21 @@ extern "C" fn loom_page_accessibility(id: u64) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_speech(id: u64, frame: u32, time: f64, covered: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::speech(id, frame, time, covered))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_announce(id: u64, text: *const u8, length: usize) -> bool {
+    guard(false, || {
+        lend(text, length, |data| {
+            let text = data.and_then(|data| std::str::from_utf8(data).ok());
+            text.and_then(|text| crate::page::announce(id, text)).is_some()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_frame(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::frame(id))
 }
@@ -4753,6 +4768,26 @@ mod page_tests {
     }
 
     mod selection;
+
+    #[test]
+    fn a_notice_of_the_host_is_read_back_until_its_time_is_over() {
+        let doc = document();
+        let surface = list(&[int(100), int(80), int(0), int(1), int(1), int(8), vec![0], int(0)]);
+        let config = packed(&[surface, list(&[]), list(&[]), list(&[])]);
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, DONE);
+        let silent = b"LPA1\0\0\0\0\0".to_vec();
+        assert_eq!(read(loom_page_speech(page.id, 1, 1., false)), silent);
+        assert!(loom_page_announce(page.id, b"Sent".as_ptr(), 4));
+        assert!(!loom_page_announce(page.id, [0xff].as_ptr(), 1));
+        assert!(!loom_page_announce(page.id, std::ptr::null(), 1));
+        let told = [b"LPA1\x01\0\0\0\xfe\xff\xff\xff\x04\0\0\0Sent\x01".as_slice(), &4f64.to_le_bytes()].concat();
+        assert_eq!(read(loom_page_speech(page.id, 2, 2., false)), told);
+        assert_eq!(read(loom_page_speech(page.id, 3, 4., false)), silent);
+        assert!(loom_bridge_free(page.id));
+        assert_ne!(loom_page_speech(page.id, 4, 5., false).state, DONE);
+        assert!(!loom_page_announce(page.id, b"Late".as_ptr(), 4));
+    }
 
     #[test]
     fn native_pointer_key_and_accessibility_share_the_live_page() {

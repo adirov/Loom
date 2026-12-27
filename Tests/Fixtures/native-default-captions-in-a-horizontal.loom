@@ -1,0 +1,12 @@
+ZStack(alignment: .topLeading) {
+    ScrollView(.horizontal) {
+        HList(spacing: 0) {
+            for t in ["a", "b", "c", "d", "e", "f", "g", "h"] key t {
+                ZStack(alignment: .topLeading) {
+                    Media("tile:" + t).fillWidth().fillHeight()
+                    Text(t).font(size: 12).color("white").aboveNatives().id("caption-" + t)
+                }.frame(width: 70, height: 50).cornerRadius(6).clip().margin(leading: 5, top: 5).id(t)
+            }
+        }
+    }.frame(width: 200, height: 60).margin(leading: 20, top: 20).id("strip")
+}.frame(width: 600, height: 200)

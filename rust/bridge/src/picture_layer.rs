@@ -62,6 +62,7 @@ impl Corners {
             frame: self.frame.into(),
             radius: self.radius,
             corners: std::array::from_fn(|i| self.bits & (1 << i) != 0),
+            smooth: false,
         })
     }
 }
@@ -571,6 +572,7 @@ pub(crate) fn ink_image(
             radius: 0.,
             corners: [true; 4],
             unit,
+            continuous: false,
         };
         match operation {
             0 => ink.clip_mask(

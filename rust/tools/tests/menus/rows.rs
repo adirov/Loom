@@ -3,7 +3,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use loom_runtime::controls::{menu::MenuEntry, submenu::Entry};
+use loom_runtime::controls::{menu::MenuEntry, search, submenu::Entry};
 use loom_tools::{Value, protocol::Fields};
 
 pub fn key(text: &str) -> Option<u64> {
@@ -27,7 +27,7 @@ impl Row {
     fn read(data: &Value) -> Self {
         let title = data.string("title").unwrap_or_default().to_owned();
         Self {
-            searchable: title.trim().to_lowercase(),
+            searchable: search::query(&title).to_lowercase(),
             title,
             items: Self::list(data.field("items")),
             late: data.field("late").is_truthy(),

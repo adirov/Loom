@@ -160,7 +160,7 @@ impl Rows {
     }
 
     pub fn request_reflow(&mut self, first: usize, last: usize, count_changed: bool) {
-        let shifts = count_changed && self.reflow_from != NONE_ROW;
+        let shifts = count_changed;
         self.reflow_from = self.reflow_from.min(first);
         self.reflow_through = if shifts {
             Some(NONE_ROW)
@@ -451,6 +451,18 @@ impl Rows {
 mod hint_tests {
     use super::*;
 
+    fn apply_reflow(rows: &mut Rows) {
+        let from = rows.reflow_from;
+        let through = rows.reflow_through.unwrap().min(rows.count() - 1);
+        let start = if from == 0 {
+            rows.base
+        } else {
+            rows.offsets[from - 1] + rows.heights[from - 1]
+        };
+        rows.reflow(from, start, through, 0.0);
+        rows.clear_reflow();
+    }
+
     #[test]
     fn replacing_a_realized_height_with_a_hint_requires_measurement() {
         let mut rows = Rows::default();
@@ -462,5 +474,78 @@ mod hint_tests {
         rows.follow(&[1, 2], &[1, 2], 2, Some(Edit {start: 0, old_end: 1, new_end: 1}), false, |_| 81.0);
         assert!(!rows.placed);
         assert_eq!(rows.heights, [81.0, 10.0]);
+    }
+
+    #[test]
+    fn deletion_reflows_the_rows_after_the_removed_range() {
+        let mut rows = Rows::default();
+        rows.elements = (0..6).collect();
+        rows.heights = vec![10.0; 6];
+        rows.offsets = vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0];
+        rows.valid = true;
+        rows.placed = true;
+        rows.follow(
+            &[0, 1, 2, 3, 4, 5],
+            &[0, 1, 4, 5],
+            4,
+            Some(Edit {
+                start: 2,
+                old_end: 4,
+                new_end: 2,
+            }),
+            false,
+            |_| 10.0,
+        );
+        assert_eq!(rows.offsets, [0.0, 10.0, 40.0, 50.0]);
+        assert_eq!(rows.reflow_from, 2);
+        assert_eq!(rows.reflow_through, Some(NONE_ROW));
+        apply_reflow(&mut rows);
+        assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn insertion_reflows_the_shifted_suffix_and_height_change_reflows_the_tail() {
+        let mut rows = Rows::default();
+        rows.elements = (0..6).collect();
+        rows.heights = vec![10.0; 6];
+        rows.offsets = vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0];
+        rows.valid = true;
+        rows.placed = true;
+        rows.follow(
+            &[0, 1, 2, 3, 4, 5],
+            &[0, 1, 9, 2, 3, 4, 5],
+            7,
+            Some(Edit {
+                start: 2,
+                old_end: 2,
+                new_end: 3,
+            }),
+            false,
+            |_| 10.0,
+        );
+        assert_eq!(rows.reflow_through, Some(NONE_ROW));
+        apply_reflow(&mut rows);
+        assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+
+        rows.elements = (0..7).collect();
+        rows.heights = vec![10.0; 7];
+        rows.offsets = vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0];
+        rows.valid = true;
+        rows.placed = true;
+        rows.follow(
+            &[0, 1, 9, 2, 3, 4, 5],
+            &[0, 1, 9, 2, 3, 4, 5],
+            7,
+            Some(Edit {
+                start: 2,
+                old_end: 3,
+                new_end: 3,
+            }),
+            false,
+            |at| if at == 2 { 20.0 } else { 0.0 },
+        );
+        assert_eq!(rows.reflow_through, Some(2));
+        apply_reflow(&mut rows);
+        assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 40.0, 50.0, 60.0, 70.0]);
     }
 }

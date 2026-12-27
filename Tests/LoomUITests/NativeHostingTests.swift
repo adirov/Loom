@@ -195,20 +195,7 @@ final class NativeHostingTests: LoomUITestCase {
 
     func testHitPoliciesLetClicksAndHoverReachTheDocumentUnderAHostedNative() throws {
         var controls: [String: PolicyNative] = [:]
-        let (view, container) = try host("""
-        state taps = 0
-        state over = 0
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                Media("through").frame(width: 40, height: 40)
-            }.frame(width: 40, height: 40).margin(leading: 10, top: 10).onTap { taps += 1 }.onHover { over = hovering ? 1 : 0 }
-            Media("none").frame(width: 40, height: 40).margin(leading: 60, top: 10)
-            Media("subviews").frame(width: 40, height: 40).margin(leading: 110, top: 10)
-            Media("view").frame(width: 40, height: 40).margin(leading: 160, top: 10)
-            Media("under").frame(width: 40, height: 40).margin(leading: 210, top: 10)
-            Media("over").frame(width: 40, height: 40).margin(leading: 210, top: 10)
-        }.frame(width: 300, height: 200)
-        """) { view in
+        let (view, container) = try host(Self.fixture("native-hit-policies-let-clicks-and")) { view in
             view.media = { e, _ in
                 let name = e.style.image
                 let policy: LoomNativeHitPolicy = name == "none" || name == "over" || name == "through" ? .none : name == "subviews" ? .subviews : .view
@@ -267,18 +254,7 @@ final class NativeHostingTests: LoomUITestCase {
 
     func testAnOverflowingNativeIsMaskedByItsClippedAncestorAndOnlyItsPartTakesClicks() throws {
         var made: [String: OverflowNative] = [:]
-        let (view, container) = try host("""
-        state taps = 0
-        VStack(spacing: 10) {
-            ZStack {
-                Rect().background("#336699").fillWidth().fillHeight()
-                Media("diamond").frame(width: 40, height: 40)
-            }.frame(width: 200, height: 120).cornerRadius(20, curve: "continuous").clip().onTap { taps += 1 }.id("card")
-            ZStack {
-                Media("plain").frame(width: 40, height: 40)
-            }.frame(width: 200, height: 60).cornerRadius(20).clip()
-        }.frame(width: 300, height: 200)
-        """) { view in
+        let (view, container) = try host(Self.fixture("native-an-overflowing-native-is-masked")) { view in
             view.media = { e, _ in
                 let control = OverflowNative(overflows: e.style.image == "diamond", policy: e.style.image == "diamond" ? .subviews : .view)
                 made[e.style.image] = control
@@ -400,18 +376,7 @@ final class NativeHostingTests: LoomUITestCase {
         var released: NSView?
         weak var weakView: LoomView?
         try autoreleasepool {
-            let (view, container) = try host("""
-            state shown = true
-            state x = 10
-            ZStack(alignment: .topLeading) {
-                if shown {
-                    ZStack(alignment: .topLeading) {
-                        Media("diamond").frame(width: 40, height: 40).id("diamond")
-                    }.frame(width: 120, height: 80).cornerRadius(20).clip().opacity(0.5).margin(leading: x, top: 10)
-                        .transition("fade/0.3/easeOut|fade/0.3/easeOut")
-                }
-            }.frame(width: 300, height: 200)
-            """) { view in
+            let (view, container) = try host(Self.fixture("native-a-released-native-view-is")) { view in
                 view.media = { _, _ in
                     let control = SharedViewControl(NSView())
                     made.append(control)
@@ -593,29 +558,7 @@ final class NativeHostingTests: LoomUITestCase {
         LoomFrameClock.assumeVisible = true
         defer { LoomFrameClock.assumeVisible = false }
         var tiles: [String: PlaybackNative] = [:]
-        let (view, container) = try host("""
-        state picked = ""
-        state hovered = ""
-        ZStack(alignment: .topLeading) {
-            ScrollView(.horizontal) {
-                HList(spacing: 0) {
-                    for t in ["a", "b", "c", "d", "e", "f", "g", "h"] key t {
-                        ZStack(alignment: .topLeading) {
-                            ZStack(alignment: .topLeading) {
-                                Media("tile:" + t).fillWidth().fillHeight()
-                                VStack(spacing: 0) {
-                                    Spacer()
-                                    Text(t).font(size: 12).color("white").padding(bottom: 8)
-                                }.fillWidth().fillHeight().background("#00000099").aboveNatives(inScroll: true).id("caption-" + t)
-                            }.frame(width: 70, height: 50).cornerRadius(6).clip().margin(leading: 5, top: 5)
-                        }.frame(width: 80, height: 60).id(t)
-                            .onTap { picked = t }
-                            .onHover { hovered = hovering ? t : (hovered == t ? "" : hovered) }
-                    }
-                }
-            }.frame(width: 200, height: 60).margin(leading: 20, top: 20).id("strip")
-        }.frame(width: 600, height: 200)
-        """, size: NSSize(width: 600, height: 200)) { view in
+        let (view, container) = try host(Self.fixture("native-raised-captions-in-a-horizontal"), size: NSSize(width: 600, height: 200)) { view in
             view.media = { e, _ in
                 let control = PlaybackNative(background: false, clips: true)
                 tiles[e.style.image] = control
@@ -666,20 +609,7 @@ final class NativeHostingTests: LoomUITestCase {
         LoomFrameClock.assumeVisible = true
         defer { LoomFrameClock.assumeVisible = false }
         var tiles: [String: PlaybackNative] = [:]
-        let (view, _) = try host("""
-        ZStack(alignment: .topLeading) {
-            ScrollView(.horizontal) {
-                HList(spacing: 0) {
-                    for t in ["a", "b", "c", "d", "e", "f", "g", "h"] key t {
-                        ZStack(alignment: .topLeading) {
-                            Media("tile:" + t).fillWidth().fillHeight()
-                            Text(t).font(size: 12).color("white").aboveNatives().id("caption-" + t)
-                        }.frame(width: 70, height: 50).cornerRadius(6).clip().margin(leading: 5, top: 5).id(t)
-                    }
-                }
-            }.frame(width: 200, height: 60).margin(leading: 20, top: 20).id("strip")
-        }.frame(width: 600, height: 200)
-        """, size: NSSize(width: 600, height: 200)) { view in
+        let (view, _) = try host(Self.fixture("native-default-captions-in-a-horizontal"), size: NSSize(width: 600, height: 200)) { view in
             view.media = { e, _ in
                 let control = PlaybackNative(background: false)
                 tiles[e.style.image] = control
@@ -696,21 +626,7 @@ final class NativeHostingTests: LoomUITestCase {
 
     func testALayerHostingSurfaceIsAttachedWithAWindowAndAVisibleRectWithoutAFeatureContainer() throws {
         var made: [String: LayerHostingNative] = [:]
-        let (view, container) = try host("""
-        state picked = ""
-        ZStack(alignment: .topLeading) {
-            ScrollView(.horizontal) {
-                HList(spacing: 0) {
-                    for t in ["a", "b", "c", "d"] key t {
-                        ZStack(alignment: .topLeading) {
-                            Media("surface:" + t).fillWidth().fillHeight()
-                            Text(t).font(size: 12).aboveNatives(inScroll: true)
-                        }.frame(width: 80, height: 60).cornerRadius(6).clip().onTap { picked = t }
-                    }
-                }
-            }.frame(width: 200, height: 60).margin(leading: 20, top: 20)
-        }.frame(width: 300, height: 200)
-        """) { view in
+        let (view, container) = try host(Self.fixture("native-a-layer-hosting-surface-is")) { view in
             view.media = { e, _ in
                 let control = LayerHostingNative()
                 made[e.style.image] = control

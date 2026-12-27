@@ -82,7 +82,26 @@ private final class DragDelegate: LoomSplitDelegate {
         }
     }
 
+    func show(_ folders: SplitTestPane, in split: LoomSplit) {
+        split.setProportion(.init(min: 650, max: 1250), state: .dual)
+        self.split = split
+        split.delegate = self
+        split.insert(pane: folders, proportion: .init(min: 90, max: 90), at: 0)
+    }
+
     func splitResizeCursor(at point: NSPoint) -> NSCursor? { compact ? .resizeRight : .resizeLeftRight }
+}
+
+private extension LoomSplit {
+    func resize(to width: CGFloat) {
+        setFrameSize(NSSize(width: width, height: bounds.height))
+        layout()
+    }
+
+    func show(_ pane: SplitTestPane?, animated: Bool = false, overlay: Bool = false, owner: SplitTestOwner? = nil) {
+        setTrailing(pane: pane, width: pane == nil ? 0 : 358, minimumLeadingWidth: pane == nil ? 0 : 380, animated: animated, overlayWhenNarrow: overlay, owner: owner)
+        layoutSubtreeIfNeeded()
+    }
 }
 
 private final class DragFixture {
@@ -144,12 +163,15 @@ private final class DragFixture {
 
     func expandAfterCollapse() throws {
         try begin()
-        try send(.leftMouseDragged, x: 80)
-        XCTAssertEqual(split.state, .minimisize)
-        XCTAssertEqual(width, 90)
-        try send(.leftMouseDragged, x: 220)
-        XCTAssertEqual(split.state, .dual)
+        try drag(to: 80, width: 90, state: .minimisize)
+        try drag(to: 220, state: .dual)
         XCTAssertTrue(split.isHandleActive)
+    }
+
+    func drag(to x: CGFloat, width: CGFloat? = nil, state: LoomSplitState? = nil, line: UInt = #line) throws {
+        try send(.leftMouseDragged, x: x)
+        if let width { XCTAssertEqual(self.width, width, line: line) }
+        if let state { XCTAssertEqual(split.state, state, line: line) }
     }
 
     deinit {
@@ -163,6 +185,9 @@ final class SplitTests: XCTestCase {
     override func setUp() {
         super.setUp()
         previousCursor = NSCursor.current
+        let reduceMotion = LoomAccessibilityDisplay.reduceMotion
+        LoomAccessibilityDisplay.reduceMotion = { false }
+        addTeardownBlock { LoomAccessibilityDisplay.reduceMotion = reduceMotion }
     }
 
     override func tearDown() {
@@ -226,11 +251,9 @@ final class SplitTests: XCTestCase {
         split.setProportion(LoomSplitProportion(min: 1250, max: .greatestFiniteMagnitude), state: .triple)
         split.layout()
         XCTAssertEqual(split.state, .dual)
-        split.setFrameSize(NSSize(width: 1400, height: 600))
-        split.layout()
+        split.resize(to: 1400)
         XCTAssertEqual(split.state, .triple)
-        split.setFrameSize(NSSize(width: 500, height: 600))
-        split.layout()
+        split.resize(to: 500)
         XCTAssertEqual(split.state, .minimisize)
         XCTAssertTrue(split.isAutoMinimisize)
         split.collapseToSingle = true
@@ -248,10 +271,7 @@ final class SplitTests: XCTestCase {
                 let folders = SplitTestPane(width: 90)
                 split.userInterfaceLayoutDirection = direction
                 split.collapseToSingle = true
-                split.setProportion(.init(min: 650, max: 1250), state: .dual)
-                delegate.split = split
-                split.delegate = delegate
-                split.insert(pane: folders, proportion: .init(min: 90, max: 90), at: 0)
+                delegate.show(folders, in: split)
                 split.setSidebarAccessory(pane: folders, side: side, width: 90, collapsedWidth: 56)
                 let foldersOnRight = (side == .trailing) != rtl
                 let foldersAfterSidebar = side == .trailing
@@ -297,10 +317,7 @@ final class SplitTests: XCTestCase {
         let topics = SplitTestPane(width: 300)
         split.userInterfaceLayoutDirection = .leftToRight
         split.sidebarSide = .trailing
-        split.setProportion(.init(min: 650, max: 1250), state: .dual)
-        delegate.split = split
-        split.delegate = delegate
-        split.insert(pane: folders, proportion: .init(min: 90, max: 90), at: 0)
+        delegate.show(folders, in: split)
         split.setTrailing(pane: topics, width: 300, minimumLeadingWidth: 380)
 
         for side in [LoomSplitSidebarSide.leading, .trailing] {
@@ -337,24 +354,26 @@ final class SplitTests: XCTestCase {
         folders.view.addSubview(scroll)
         delegate.leading.view.addSubview(chatScroll)
         split.userInterfaceLayoutDirection = .leftToRight
-        split.setProportion(.init(min: 650, max: 1250), state: .dual)
-        delegate.split = split
-        split.delegate = delegate
-        split.insert(pane: folders, proportion: .init(min: 90, max: 90), at: 0)
+        delegate.show(folders, in: split)
         split.setSidebarAccessory(pane: folders, side: .leading, width: 90, collapsedWidth: 56)
         split.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 175))
         chatScroll.contentView.scroll(to: NSPoint(x: 0, y: 204))
 
+        var time: CFTimeInterval = 0
+        split.clockNow = { time }
         split.updateSidebarLayout(animated: true) {
             split.setSidebarAccessory(pane: folders, side: .trailing, width: 90, collapsedWidth: 56)
         }
-        XCTAssertEqual(folders.view.frame.minX, 300)
-        if window.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            XCTAssertNotNil(folders.view.layer?.animation(forKey: "loomSidebarSide"))
-            XCTAssertNotNil(delegate.leading.view.layer?.animation(forKey: "loomSidebarSide"))
+        for (seconds, x) in [(0, 0), (0, 0), (0.1, 150), (0.1, 300)] as [(CFTimeInterval, CGFloat)] {
+            time += seconds
+            split.stepAnimations()
+            split.layoutSubtreeIfNeeded()
+            XCTAssertEqual([folders.view.frame.minX, delegate.leading.view.frame.minX], [x, 90 - x * 0.3])
+            XCTAssertEqual([delegate.trailing.view.frame.minX, delegate.trailing.slot.0], [0, 390])
         }
+        XCTAssertEqual(folders.view.frame.minX, 300)
         XCTAssertTrue(folders.view.superview === split.view)
         XCTAssertEqual(folders.events, ["willAppear", "didAppear"])
         XCTAssertEqual(delegate.leading.events, ["willAppear", "didAppear"])
@@ -371,8 +390,7 @@ final class SplitTests: XCTestCase {
         try fixture.send(.leftMouseDragged, x: 500)
         XCTAssertEqual(fixture.delegate.resizePoints.count, delivered + 1)
         XCTAssertEqual(fixture.width, 500)
-        try fixture.send(.leftMouseDragged, x: 350)
-        XCTAssertEqual(fixture.width, 350)
+        try fixture.drag(to: 350, width: 350)
         try fixture.send(.leftMouseUp, x: 350)
     }
 
@@ -380,12 +398,9 @@ final class SplitTests: XCTestCase {
         let fixture = try DragFixture()
         try fixture.begin()
         for _ in 0 ..< 3 {
-            try fixture.send(.leftMouseDragged, x: 80)
-            XCTAssertEqual(fixture.split.state, .minimisize)
-            try fixture.send(.leftMouseDragged, x: 220)
-            XCTAssertEqual(fixture.split.state, .dual)
-            try fixture.send(.leftMouseDragged, x: 480)
-            XCTAssertEqual(fixture.width, 480)
+            try fixture.drag(to: 80, state: .minimisize)
+            try fixture.drag(to: 220, state: .dual)
+            try fixture.drag(to: 480, width: 480)
         }
         try fixture.send(.leftMouseUp, x: 480)
     }
@@ -393,20 +408,16 @@ final class SplitTests: XCTestCase {
     func testExpandedGestureCanReverseAfterHittingMaximumWidth() throws {
         let fixture = try DragFixture()
         try fixture.expandAfterCollapse()
-        try fixture.send(.leftMouseDragged, x: 900)
-        XCTAssertEqual(fixture.width, 620)
-        try fixture.send(.leftMouseDragged, x: 450)
-        XCTAssertEqual(fixture.width, 450)
+        try fixture.drag(to: 900, width: 620)
+        try fixture.drag(to: 450, width: 450)
         try fixture.send(.leftMouseUp, x: 450)
     }
 
     func testFixedSidebarDoesNotInterruptExpandedGesture() throws {
         let fixture = try DragFixture(fixedLeadingWidth: 70)
         try fixture.expandAfterCollapse()
-        try fixture.send(.leftMouseDragged, x: 570)
-        XCTAssertEqual(fixture.width, 500)
-        try fixture.send(.leftMouseDragged, x: 430)
-        XCTAssertEqual(fixture.width, 360)
+        try fixture.drag(to: 570, width: 500)
+        try fixture.drag(to: 430, width: 360)
         XCTAssertEqual(fixture.split.fixedLeadingWidth, 70)
         try fixture.send(.leftMouseUp, x: 430)
     }
@@ -414,15 +425,11 @@ final class SplitTests: XCTestCase {
     func testDifferentFolderWidthsKeepTheCollapseDragThresholdStable() throws {
         let fixture = try DragFixture(fixedLeadingWidth: 90, folderCollapsedWidth: 56)
         try fixture.begin()
-        try fixture.send(.leftMouseDragged, x: 180)
-        XCTAssertEqual(fixture.split.state, .minimisize)
+        try fixture.drag(to: 180, state: .minimisize)
         XCTAssertEqual(fixture.handle.midX, 146)
-        try fixture.send(.leftMouseDragged, x: 175)
-        XCTAssertEqual(fixture.split.state, .minimisize)
-        try fixture.send(.leftMouseDragged, x: 200)
-        XCTAssertEqual(fixture.split.state, .dual)
-        try fixture.send(.leftMouseDragged, x: 205)
-        XCTAssertEqual(fixture.split.state, .dual)
+        try fixture.drag(to: 175, state: .minimisize)
+        try fixture.drag(to: 200, state: .dual)
+        try fixture.drag(to: 205, state: .dual)
         try fixture.send(.leftMouseUp, x: 205)
     }
 
@@ -444,12 +451,9 @@ final class SplitTests: XCTestCase {
     func testNormalResizeKeepsMinimumAndMaximumLimits() throws {
         let fixture = try DragFixture()
         try fixture.begin()
-        try fixture.send(.leftMouseDragged, x: 450)
-        XCTAssertEqual(fixture.width, 450)
-        try fixture.send(.leftMouseDragged, x: 150)
-        XCTAssertEqual(fixture.width, 300)
-        try fixture.send(.leftMouseDragged, x: 950)
-        XCTAssertEqual(fixture.width, 620)
+        try fixture.drag(to: 450, width: 450)
+        try fixture.drag(to: 150, width: 300)
+        try fixture.drag(to: 950, width: 620)
         try fixture.send(.leftMouseUp, x: 380)
     }
 
@@ -463,8 +467,7 @@ final class SplitTests: XCTestCase {
         loom.updateNow()
         try fixture.begin()
         XCTAssertFalse(loom.isLiveResizing, "pressing the handle is not a resize yet")
-        try fixture.send(.leftMouseDragged, x: 450)
-        XCTAssertEqual(fixture.width, 450)
+        try fixture.drag(to: 450, width: 450)
         XCTAssertEqual(loom.frame.width, 450)
         XCTAssertTrue(loom.isLiveResizing)
         XCTAssertTrue(loom.layoutEngine.visibleResizeOnly)
@@ -504,14 +507,12 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(restored.width, 437)
         XCTAssertEqual(restored.split.state, .dual)
 
-        fixture.split.setFrameSize(NSSize(width: 649, height: 300))
-        fixture.split.layout()
+        fixture.split.resize(to: 649)
         XCTAssertEqual(fixture.split.state, .single)
         XCTAssertEqual(content.slot.0, 0)
         XCTAssertFalse(fixture.split.isHandleActive)
         XCTAssertTrue(fixture.window.firstResponder === contentFocus)
-        fixture.split.setFrameSize(NSSize(width: 1000, height: 300))
-        fixture.split.layout()
+        fixture.split.resize(to: 1000)
         XCTAssertEqual(fixture.width, 437)
         XCTAssertEqual(content.events, ["willAppear", "didAppear"])
 
@@ -536,13 +537,10 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(main.slot.1, 300)
 
         try fixture.begin()
-        try fixture.send(.leftMouseDragged, x: 548)
-        XCTAssertEqual(fixture.width, 452)
-        try fixture.send(.leftMouseDragged, x: 974)
-        XCTAssertEqual(fixture.split.state, .minimisize)
+        try fixture.drag(to: 548, width: 452)
+        try fixture.drag(to: 974, state: .minimisize)
         XCTAssertEqual(fixture.handle.midX, 910)
-        try fixture.send(.leftMouseDragged, x: 880)
-        XCTAssertEqual(fixture.split.state, .dual)
+        try fixture.drag(to: 880, state: .dual)
         try fixture.send(.leftMouseUp, x: 880)
 
         let topics = SplitTestPane()
@@ -607,8 +605,7 @@ final class SplitTests: XCTestCase {
         let start = try drawn()
         XCTAssertEqual(start, fixture.handle)
         try fixture.begin()
-        try fixture.send(.leftMouseDragged, x: 420)
-        XCTAssertEqual(fixture.width, 420)
+        try fixture.drag(to: 420, width: 420)
         XCTAssertEqual(fixture.handle.midX, 420)
         XCTAssertEqual(try drawn(), start)
         try fixture.send(.leftMouseUp, x: 420)
@@ -623,8 +620,7 @@ final class SplitTests: XCTestCase {
         XCTAssertTrue(fixture.split.view.hitTest(NSPoint(x: 50, y: 150)) === fixture.delegate.leading.view)
         XCTAssertTrue(fixture.split.view.hitTest(NSPoint(x: 700, y: 150)) === fixture.delegate.trailing.view)
         try fixture.send(.leftMouseDown, x: 700)
-        try fixture.send(.leftMouseDragged, x: 80)
-        XCTAssertEqual(fixture.split.state, .dual)
+        try fixture.drag(to: 80, state: .dual)
         try fixture.send(.leftMouseUp, x: 80)
     }
 
@@ -658,31 +654,29 @@ final class SplitTests: XCTestCase {
         XCTAssertFalse(fixture.split.isHandleActive)
     }
 
-    private func trailingSplit(width: CGFloat) -> (LoomSplit, SplitTestPane, NSWindow, () -> Void) {
+    private func trailingSplit(width: CGFloat) -> (LoomSplit, SplitTestPane, NSWindow, (CFTimeInterval) -> Void) {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 650))
         let split = LoomSplit(frame: window.contentView!.bounds)
         split.canChangeState = false
         let main = SplitTestPane()
         split.add(pane: main, proportion: LoomSplitProportion(min: width, max: .greatestFiniteMagnitude))
         window.contentView = split.view
-        var time: CFTimeInterval = 1000
+        var time: CFTimeInterval = 0
         split.clockNow = { time }
-        return (split, main, window, { time += 1; split.stepAnimations(); split.layoutSubtreeIfNeeded() })
+        return (split, main, window, { time += $0; split.stepAnimations(); split.layoutSubtreeIfNeeded() })
     }
 
     func testTrailingShowsReservesAndOverlays() {
         let (split, main, window, _) = trailingSplit(width: 1100)
         defer { window.close() }
         let pane = SplitTestPane()
-        split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, overlayWhenNarrow: true)
-        split.layoutSubtreeIfNeeded()
+        split.show(pane, overlay: true)
         XCTAssertEqual(main.slot.1, 358)
         XCTAssertEqual(pane.view.superview?.frame, NSRect(x: 742, y: 0, width: 358, height: 650))
         XCTAssertEqual(pane.view.superview?.layer?.cornerRadius, 20)
         XCTAssertFalse(pane.overlay)
         XCTAssertTrue(split.canShowTrailing(width: 358, minimumLeadingWidth: 380))
-        split.setFrameSize(NSSize(width: 500, height: 650))
-        split.layoutSubtreeIfNeeded()
+        split.resize(to: 500)
         XCTAssertTrue(pane.overlay)
         XCTAssertEqual(main.slot.1, 0)
         XCTAssertEqual(pane.view.superview?.frame, NSRect(x: 142, y: 0, width: 358, height: 650))
@@ -695,10 +689,8 @@ final class SplitTests: XCTestCase {
         defer { window.close() }
         defer { withExtendedLifetime(main) {} }
         let pane = SplitTestPane()
-        split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, overlayWhenNarrow: true)
-        split.layoutSubtreeIfNeeded()
-        split.setFrameSize(NSSize(width: 500, height: 650))
-        split.layoutSubtreeIfNeeded()
+        split.show(pane, overlay: true)
+        split.resize(to: 500)
         XCTAssertTrue(pane.overlay)
         let renders = split.view.renderer.renders
         for width in [500, 520, 560, 510] as [CGFloat] {
@@ -717,14 +709,12 @@ final class SplitTests: XCTestCase {
         defer { window.close() }
         split.userInterfaceLayoutDirection = .rightToLeft
         let pane = SplitTestPane()
-        split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, overlayWhenNarrow: true)
-        split.layoutSubtreeIfNeeded()
+        split.show(pane, overlay: true)
         XCTAssertEqual(main.slot.0, 358, "the reserved width is on the left")
         XCTAssertEqual(main.slot.1, 0)
         XCTAssertEqual(pane.view.superview?.frame, NSRect(x: 0, y: 0, width: 358, height: 650))
         XCTAssertEqual(pane.view.superview?.autoresizingMask, [], "the split places a locally docked trailing pane itself")
-        split.setFrameSize(NSSize(width: 500, height: 650))
-        split.layoutSubtreeIfNeeded()
+        split.resize(to: 500)
         XCTAssertTrue(pane.overlay)
         XCTAssertEqual(main.slot.0, 0)
         XCTAssertEqual(main.slot.1, 0)
@@ -732,36 +722,27 @@ final class SplitTests: XCTestCase {
         XCTAssertNotNil(split.view.element(id: "backdrop"))
         XCTAssertEqual(split.backdropFrame, NSRect(x: 0, y: 0, width: 500, height: 650))
         split.userInterfaceLayoutDirection = .leftToRight
-        split.setFrameSize(NSSize(width: 1100, height: 650))
-        split.layoutSubtreeIfNeeded()
+        split.resize(to: 1100)
         XCTAssertEqual(main.slot.0, 0)
         XCTAssertEqual(main.slot.1, 358)
         XCTAssertEqual(pane.view.superview?.frame, NSRect(x: 742, y: 0, width: 358, height: 650))
     }
 
     func testRightToLeftTrailingPaneSlidesInFromTheLeftAndAReplacementEntersFromTheLeft() {
-        let (split, main, window, _) = trailingSplit(width: 1100)
+        let (split, main, window, advance) = trailingSplit(width: 1100)
         defer { window.close() }
         split.userInterfaceLayoutDirection = .rightToLeft
-        var time: CFTimeInterval = 50
-        split.clockNow = { time }
         let first = SplitTestPane()
-        split.setTrailing(pane: first, width: 358, minimumLeadingWidth: 380, animated: true)
-        split.layoutSubtreeIfNeeded()
-        time = 50.1
-        split.stepAnimations()
-        split.layoutSubtreeIfNeeded()
+        split.show(first, animated: true)
+        advance(0.1)
         let container = first.view.superview
         XCTAssertGreaterThan(main.slot.0, 358 * 0.5)
         XCTAssertLessThan(main.slot.0, 358)
         XCTAssertEqual(container?.frame.maxX ?? 0, main.slot.0, accuracy: 0.001, "the pane's right edge follows the reveal from the left")
-        time = 50.2
-        split.stepAnimations()
-        split.layoutSubtreeIfNeeded()
+        advance(0.1)
         XCTAssertEqual(container?.frame, NSRect(x: 0, y: 0, width: 358, height: 650))
         let second = SplitTestPane()
-        split.setTrailing(pane: second, width: 358, minimumLeadingWidth: 380, animated: true)
-        split.layoutSubtreeIfNeeded()
+        split.show(second, animated: true)
         XCTAssertEqual(second.view.frame.minX, -358, "a pushed pane enters from the left")
         XCTAssertEqual(first.view.frame.minX, 0)
     }
@@ -780,29 +761,19 @@ final class SplitTests: XCTestCase {
     }
 
     func testTrailingShowHideFollowsEaseOutOverTwoTenths() {
-        let (split, main, window, _) = trailingSplit(width: 1100)
+        let (split, main, window, advance) = trailingSplit(width: 1100)
         defer { window.close() }
-        var time: CFTimeInterval = 50
-        split.clockNow = { time }
         let pane = SplitTestPane()
-        split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, animated: true)
-        split.layoutSubtreeIfNeeded()
+        split.show(pane, animated: true)
         XCTAssertEqual(main.slot.1, 0)
-        time = 50.1
-        split.stepAnimations()
-        split.layoutSubtreeIfNeeded()
+        advance(0.1)
         XCTAssertGreaterThan(main.slot.1, 358 * 0.5)
         XCTAssertLessThan(main.slot.1, 358)
-        time = 50.2
-        split.stepAnimations()
-        split.layoutSubtreeIfNeeded()
+        advance(0.1)
         XCTAssertEqual(main.slot.1, 358)
-        split.setTrailing(pane: nil, width: 0, minimumLeadingWidth: 0, animated: true)
-        split.layoutSubtreeIfNeeded()
+        split.show(nil, animated: true)
         XCTAssertNotNil(pane.view.superview)
-        time = 50.5
-        split.stepAnimations()
-        split.layoutSubtreeIfNeeded()
+        advance(0.3)
         XCTAssertNil(pane.view.superview)
         XCTAssertEqual(main.slot.1, 0)
         XCTAssertEqual(pane.events, ["willAppear", "didAppear", "willDisappear", "didDisappear"])
@@ -815,8 +786,7 @@ final class SplitTests: XCTestCase {
         split.clockNow = nil
         window.orderFront(nil)
         let pane = SplitTestPane()
-        split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, animated: true)
-        split.layoutSubtreeIfNeeded()
+        split.show(pane, animated: true)
         XCTAssertNotNil(split.clock)
         let end = Date().addingTimeInterval(5)
         while Date() < end, main.slot.1 < 358 {
@@ -833,21 +803,15 @@ final class SplitTests: XCTestCase {
     }
 
     func testReplacementSlidesAndRunsQueuedRequests() {
-        let (split, main, window, _) = trailingSplit(width: 1100)
+        let (split, main, window, advance) = trailingSplit(width: 1100)
         defer { window.close(); withExtendedLifetime(main) {} }
-        var time: CFTimeInterval = 10
-        split.clockNow = { time }
         let first = SplitTestPane(), second = SplitTestPane(), third = SplitTestPane()
-        split.setTrailing(pane: first, width: 358, minimumLeadingWidth: 380)
-        split.layoutSubtreeIfNeeded()
-        split.setTrailing(pane: second, width: 358, minimumLeadingWidth: 380, animated: true)
-        split.layoutSubtreeIfNeeded()
+        split.show(first)
+        split.show(second, animated: true)
         XCTAssertEqual(second.view.frame.minX, 358)
         XCTAssertEqual(first.view.frame.minX, 0)
         split.setTrailing(pane: third, width: 358, minimumLeadingWidth: 380, animated: false, replacementIsPop: true)
-        time = 10.4
-        split.stepAnimations()
-        split.layoutSubtreeIfNeeded()
+        advance(0.4)
         XCTAssertNil(first.view.superview)
         XCTAssertNil(second.view.superview)
         XCTAssertEqual(third.view.frame.minX, 0)
@@ -860,14 +824,11 @@ final class SplitTests: XCTestCase {
         let owner = SplitTestOwner()
         split.view.addSubview(owner.host)
         let first = SplitTestPane(), second = SplitTestPane()
-        split.setTrailing(pane: first, width: 358, minimumLeadingWidth: 380, owner: owner)
-        split.layoutSubtreeIfNeeded()
+        split.show(first, owner: owner)
         owner.splitOwnerIsCovered = true
-        split.setTrailing(pane: nil, width: 0, minimumLeadingWidth: 0)
-        split.layoutSubtreeIfNeeded()
+        split.show(nil)
         owner.splitOwnerIsCovered = false
-        split.setTrailing(pane: second, width: 358, minimumLeadingWidth: 380, owner: owner)
-        split.layoutSubtreeIfNeeded()
+        split.show(second, owner: owner)
         XCTAssertNil(first.view.superview)
         XCTAssertNotNil(second.view.superview)
         XCTAssertEqual(first.events, ["willAppear", "didAppear", "willDisappear", "didDisappear"])
@@ -876,18 +837,16 @@ final class SplitTests: XCTestCase {
 
     func testPaneIsReleasedAfterItsViewIsRemoved() {
         for width: CGFloat in [500, 1100] {
-            let (split, main, window, settle) = trailingSplit(width: width)
+            let (split, main, window, advance) = trailingSplit(width: width)
             defer { withExtendedLifetime(main) {} }
             var pane: SplitTestPane? = SplitTestPane()
             weak let retained = pane
             let paneView = pane!.view
-            split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, overlayWhenNarrow: true)
-            split.layoutSubtreeIfNeeded()
+            split.show(pane, overlay: true)
             pane = nil
             XCTAssertNotNil(retained)
-            split.setTrailing(pane: nil, width: 0, minimumLeadingWidth: 0, animated: true)
-            split.layoutSubtreeIfNeeded()
-            settle()
+            split.show(nil, animated: true)
+            advance(1)
             XCTAssertNil(paneView.superview)
             XCTAssertNil(retained)
             window.close()
@@ -910,8 +869,7 @@ extension EngineLeakTests {
             LoomFrameClock.assumeVisible = true
             defer { LoomFrameClock.assumeVisible = saved }
             let pane = SplitTestPane()
-            split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, animated: true, overlayWhenNarrow: true)
-            split.layoutSubtreeIfNeeded()
+            split.show(pane, animated: true, overlay: true)
             weakSplit = split
             weakPane = pane
             window.contentView = nil

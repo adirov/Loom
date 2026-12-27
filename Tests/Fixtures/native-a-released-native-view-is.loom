@@ -1,0 +1,10 @@
+state shown = true
+state x = 10
+ZStack(alignment: .topLeading) {
+    if shown {
+        ZStack(alignment: .topLeading) {
+            Media("diamond").frame(width: 40, height: 40).id("diamond")
+        }.frame(width: 120, height: 80).cornerRadius(20).clip().opacity(0.5).margin(leading: x, top: 10)
+            .transition("fade/0.3/easeOut|fade/0.3/easeOut")
+    }
+}.frame(width: 300, height: 200)

@@ -150,6 +150,9 @@ fn a_backdrop_that_cannot_blur_is_a_plate_in_the_color_of_the_theme() {
     let mut page = Page::open(&bytes);
     page.set(1, Input::Text("fog"));
     page.at(0.0);
+    assert_eq!(page.scene.glass[0].1.tint, Some([1.0, 0.0, 0.0, 128.0 / 255.0]));
+    page.set(2, Input::Record(&[]));
+    page.at(0.0);
     let (shell, filter) = page.scene.commands.iter().find_map(|c| match c.step {
         Step::Backdrop { shell, filter } => Some((shell, filter)),
         _ => None,

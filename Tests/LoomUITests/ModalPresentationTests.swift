@@ -156,10 +156,8 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     func testProgressEscapeUsesTheWindowHandlerOrderAndUnregistersOnClose() throws {
-        let w = EscapeRoutingWindow(contentRect: NSRect(x: 100, y: 100, width: 500, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        w.isReleasedWhenClosed = false
+        let w = EscapeRoutingWindow(NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400)), frame: NSRect(x: 100, y: 100, width: 500, height: 400))
         defer { w.close() }
-        w.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
         LoomModalView.installWindowEscapeHandler = { window, handleEscape in
             (window as? EscapeRoutingWindow)?.installEscapeHandler(handleEscape)
         }

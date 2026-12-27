@@ -43,9 +43,8 @@ final class GPUIFlatSceneTests: LoomUITestCase {
     private func makeView(_ source: String, theme: LoomTheme, density: CGFloat) throws -> LoomView {
         let view = LoomView(document: try Document(data: try LoomCompiler.compile(source).encoded()), frame: NSRect(origin: .zero, size: size))
         view.theme = theme
-        let window = DenseWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = DenseWindow(frame: view.frame, deferred: true)
         window.density = density
-        window.isReleasedWhenClosed = false
         window.contentView = view
         windows.append(window)
         view.updateNow()

@@ -183,6 +183,16 @@ pub enum ScrollerPress {
 }
 
 impl Scroller {
+    pub(crate) fn over(s: &ScrollPosition, insets: [f64; 2]) -> Option<Self> {
+        let [top, bottom] = insets.map(|inset| swift_max(0., inset));
+        let bar = Self {
+            start: top,
+            track: s.viewport - top - bottom,
+            visible: s.viewport,
+            content: s.viewport + s.furthest,
+        };
+        (!s.horizontal && bar.track > 0. && bar.needed()).then_some(bar)
+    }
     pub fn needed(self) -> bool {
         self.content > self.visible + 1.
     }

@@ -171,7 +171,7 @@ fn play(bytes: &[u8], line: &str, by_window: bool) {
             "window {by_window}, rtl {rtl}, {steps}, step {index} {step}: {shown:?}, not {expected:?}"
         );
     }
-    for _ in 0..2 {
+    for _ in 0..3 {
         surface.now += 3.;
         page.step(&[], &[], surface, &mut Host).unwrap();
     }

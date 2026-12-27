@@ -67,7 +67,7 @@ pub(super) fn paint(
     metrics: &[(f64, f64)],
     bands: &[Band],
     line_height: f64,
-    origin_x: f64,
+    text_left: f64,
     output: &mut TextOutput<'_>,
 ) -> Result<(), Error> {
     if bands.len() != rows.len() {
@@ -103,7 +103,7 @@ pub(super) fn paint(
                 Shape::Strike => continue,
                 Shape::Plain => {
                     let leading = if from == start { highlight.padding } else { 0. };
-                    let left = origin_x.max(x + left - leading);
+                    let left = text_left.max(x + left - leading);
                     let right = x + right + f64::from(extent.gap).min(highlight.padding);
                     let height = highlight.ascent + highlight.descent + 2.;
                     (

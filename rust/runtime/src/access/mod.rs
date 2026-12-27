@@ -6,6 +6,7 @@ mod content;
 mod links;
 mod role;
 mod segments;
+mod speech;
 mod time_fields;
 mod tokens;
 
@@ -16,6 +17,8 @@ pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub use links::{TextLink, text_links};
 pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
+pub(crate) use speech::PageSpeech;
+pub use speech::{Announcements, BusySpeech, BusyWord, Speech};
 pub(crate) use time_fields::{change_time, time_frames};
 pub use time_fields::{TimeField, TimeFields, time_fields};
 pub(crate) use tokens::answers_press;
@@ -41,6 +44,7 @@ mod key {
     pub const ON_CHANGE: u16 = 36;
     pub const MARKERS: u16 = 66;
     pub const BINDING: u16 = 37;
+    pub const HIDDEN: u16 = 41;
     pub const LABEL: u16 = 49;
     pub const DISABLED: u16 = 58;
     pub const ON_MENU: u16 = 61;

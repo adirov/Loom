@@ -1,0 +1,72 @@
+func wSmooth(v) = clamp(v, 0, 1) * clamp(v, 0, 1) * (3 - 2 * clamp(v, 0, 1))
+func wFlight(c, time, start, arrival0, hold0) {
+    let arrival = c.dismissing ? 0 : arrival0
+    let hold = hold0 * c.impact
+    let t = max(0, time - hold) / (c.impact - hold)
+    let elapsed = time - c.impact
+    return time < c.impact ? (t * t * t - 2 * t * t + t) * start + (-2 * t * t * t + 3 * t * t) + (t * t * t - t * t) * arrival : 1 + arrival / ((c.impact - hold) * 14) * pow(2.718281828459045, -6 * elapsed) * sin(14 * elapsed) * c.tail
+}
+func wPose(c, pitch, yaw, roll, scale) {
+    let cx = cos(pitch)
+    let sx = sin(pitch)
+    let cy = cos(yaw)
+    let sy = sin(yaw)
+    let cz = cos(roll)
+    let sz = sin(roll)
+    let k = 0 - c.tail / c.camera
+    let q0 = [cy, sy * sx, 0 - sy * cx]
+    let q2 = [sy, 0 - cy * sx, cy * cx]
+    let z0 = [(cz * q0[0]) * scale, (cz * q0[1] + sz * cx) * scale, (cz * q0[2] + sz * sx) * scale]
+    let z1 = [(0 - sz * q0[0]) * scale, (cz * cx - sz * q0[1]) * scale, (cz * sx - sz * q0[2]) * scale]
+    return [z0[0], z0[1], z0[2], z0[2] * k, z1[0], z1[1], z1[2], z1[2] * k, q2[0], q2[1], q2[2], q2[2] * k, 0, 0, 0, 1]
+}
+func wMove(m, dx, dy) = [m[0] + m[3] * dx, m[1] + m[3] * dy, m[2], m[3], m[4] + m[7] * dx, m[5] + m[7] * dy, m[6], m[7], m[8] + m[11] * dx, m[9] + m[11] * dy, m[10], m[11], m[12] + m[15] * dx, m[13] + m[15] * dy, m[14], m[15]]
+func wW(q, m) = max(0.001, q[0] * m[3] + q[1] * m[7] + m[15])
+func wProject(c, m) = map(c.corners, q => [(q[0] * m[0] + q[1] * m[4]) / wW(q, m), (q[0] * m[1] + q[1] * m[5]) / wW(q, m)])
+func wTravel(c, time) = wFlight(c, time, 1.2, 0.16, 0.1)
+func wCardPose(c, time) {
+    let travel = wTravel(c, time)
+    let twist = wSmooth((time / c.impact - c.sidewaysHold + 0.05) / 0.3)
+    let velocity = (wTravel(c, time + 0.004) - wTravel(c, time - 0.004)) / 0.008 * c.impact / 1.5 * twist
+    let pitch = c.slotPitch * (1 - wFlight(c, time, 0, 0.16, 0.38))
+    let roll = 0 - (1 - wFlight(c, time, 0, 0.18, 0.4)) * 3.141592653589793 / 2
+    let scale = c.startScale + (1 - c.startScale) * wFlight(c, time, 0, 0.13, 0.4)
+    return ["m": wPose(c, pitch, velocity * 9 * 3.141592653589793 / 180, roll, scale), "travel": travel, "side": wFlight(c, time, 0, 0.16, c.sidewaysHold), "velocity": velocity]
+}
+func wBaseY(c, projected, travel) {
+    let start = c.slotLine - reduce(projected, -1000000000, (a, q) => max(a, q[1]))
+    return start + (c.cardMidY - start) * travel
+}
+func wCardFlight(progress, dismissing, src, card) {
+    let p = clamp(progress, 0, 1)
+    let impact = dismissing ? 1 : 0.5
+    let tail = 1 - wSmooth((p - 0.88) / 0.12)
+    let hw = card[2] * 0.5
+    let hh = card[3] * 0.5
+    let camera = max(280, card[2] * 1.2)
+    let corners = [[0 - hw, 0 - hh], [hw, 0 - hh], [hw, hh], [0 - hw, hh]]
+    let slotPitch = 50 * 3.141592653589793 / 180
+    let slotScale = min(1, src[2] / max(1, card[3]))
+    let probe = ["impact": impact, "tail": tail, "dismissing": dismissing, "camera": camera, "corners": corners]
+    let slotReach = reduce(wProject(probe, wPose(probe, slotPitch, 0, 0 - 3.141592653589793 / 2, slotScale)), 0, (a, q) => max(a, abs(q[0])))
+    let slotLine = src[1] + src[3] / 2
+    let c = ["impact": impact, "tail": tail, "dismissing": dismissing, "camera": camera, "corners": corners, "slotPitch": slotPitch, "startScale": slotScale * min(1, src[2] * 0.45 / max(1, slotReach)), "slotLine": slotLine, "sidewaysHold": card[1] < slotLine && !dismissing ? 0.6 : 0.45, "cardMidY": card[1] + hh]
+    let peak = dismissing ? 0.42 : 0.6 * impact
+    let peakPose = wCardPose(c, peak)
+    let peakProjected = wProject(c, peakPose.m)
+    let clearance = max(0, slotLine + 4 - (wBaseY(c, peakProjected, peakPose.travel) + reduce(peakProjected, 1000000000, (a, q) => min(a, q[1]))))
+    let current = wCardPose(c, p)
+    let peakTravel = max(0.001, peakPose.travel)
+    let fallSpan = dismissing ? 1 - peak : 0.8 * impact
+    let peakSlope = (wCardPose(c, peak + 0.004).travel - wCardPose(c, peak - 0.004).travel) / 0.008 / peakTravel
+    let ft = min(1, (p - peak) / fallSpan)
+    let dip = p < peak ? current.travel / peakTravel : (2 * ft * ft * ft - 3 * ft * ft + 1) + (ft * ft * ft - 2 * ft * ft + ft) * peakSlope * fallSpan
+    let srcMidX = src[0] + src[2] / 2
+    let dx = srcMidX + (card[0] + hw - srcMidX) * current.side + card[2] * 0.055 * current.velocity - (card[0] + hw)
+    let dy = wBaseY(c, wProject(c, current.m), current.travel) + clearance * dip - c.cardMidY
+    let clipped = p < (clearance > 0 ? peak : (dismissing ? 0.75 : impact))
+    let moved = wMove(current.m, dx, dy)
+    let open = [-10000, -10000, 20000, 20000]
+    return p == 1 ? ["matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "mask": open, "alpha": 1] : ["matrix": moved, "mask": clipped ? [-10000, slotLine - card[1], 20000, 10000] : open, "alpha": wSmooth(p / 0.045)]
+}
+func wFlightFrames(from, to, dismissing, src, card) = map(range(121), i => wCardFlight(from + (to - from) * i / 120, dismissing, src, card))

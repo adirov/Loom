@@ -19,14 +19,6 @@ enum SplitInteractionPolicy {
         animated && visible() && !resizing() && !reduced()
     }
 
-    static func previous(single: Bool, origin: CGPoint?, presentation: CGPoint?, oldLeading: CGFloat, leading: CGFloat,
-                         position: @autoclosure () -> CGPoint) -> CGPoint? {
-        guard single, let origin, oldLeading != leading else { return nil }
-        var previous = position()
-        previous.x += oldLeading - leading + (presentation?.x ?? origin.x) - origin.x
-        return previous
-    }
-
     static func resize<Cursor>(custom: @autoclosure () -> Cursor?, minimized: @autoclosure () -> Bool,
                                right: @autoclosure () -> Bool, leftCursor: @autoclosure () -> Cursor, rightCursor: @autoclosure () -> Cursor) -> Cursor {
         if let cursor = custom() { return cursor }

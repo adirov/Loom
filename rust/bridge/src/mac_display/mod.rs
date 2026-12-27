@@ -28,7 +28,7 @@ use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
 use loom_runtime::display::{Affine, AlphaFilter, Effect, Grid, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
-use loom_runtime::hashing::Map;
+use loom_runtime::hashing::{Map, Set};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
@@ -602,8 +602,8 @@ fn roots(routes: usize) -> impl Iterator<Item = u64> {
 #[derive(Default)]
 struct Planes {
     routes: Vec<u64>,
-    known: HashMap<u32, usize>,
-    copies: HashMap<(usize, usize), Option<usize>>,
+    known: Map<u32, usize>,
+    copies: Map<(usize, usize), Option<usize>>,
 }
 
 impl Planes {
@@ -732,7 +732,7 @@ impl Copies {
 
 #[derive(Default)]
 struct Pins {
-    known: HashMap<u32, Option<u32>>,
+    known: Map<u32, Option<u32>>,
     open: Option<(u32, usize)>,
 }
 
@@ -858,15 +858,15 @@ impl Presenter {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
-        let mut outside_shimmers = std::collections::HashSet::new();
-        let mut gradient_tracks = std::collections::HashSet::new();
+        let mut outside_shimmers = Set::default();
+        let mut gradient_tracks = Set::default();
         if !scene.missing.is_empty() {
             const KEYFRAMES: u16 = 72;
             const GRADIENT: u16 = 75;
             const MASK: u16 = 79;
             const PARTICLES: u16 = 82;
             const SHADER: u16 = 135;
-            let native: std::collections::HashSet<_> = scene
+            let native: Set<_> = scene
                 .commands
                 .iter()
                 .filter_map(|cmd| match cmd.step {
@@ -977,22 +977,22 @@ impl Presenter {
             };
             Some(((key, before), id))
         };
-        let mut stencil_starts = HashMap::new();
+        let mut stencil_starts = Map::default();
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
         let track_underlays = if initial { self.keys.sides } else { !self.previous.underlays.is_empty() };
         let mut first_child = std::mem::take(&mut self.first_child);
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
-        let mut absorbed = std::collections::HashSet::new();
+        let mut absorbed = Set::default();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
         let mut dust_budget = particles::PIXEL_BUDGET;
-        let mut shimmer_done = std::collections::HashSet::new();
-        let mut native_controls = std::collections::HashSet::new();
+        let mut shimmer_done = Set::default();
+        let mut native_controls = Set::default();
         let page = PagePaint::new(s.session);
         let mut containers = Vec::with_capacity(scene.glass_groups.len());
-        let glass: HashMap<usize, _> = scene
+        let glass: Map<usize, _> = scene
             .glass
             .iter()
             .map(|(range, style)| (range.start as usize, ((range.start + range.count) as usize, style)))
@@ -1000,7 +1000,7 @@ impl Presenter {
         let mut painted = 0;
         let mut blurred = None;
         let mut last_blur = 0;
-        let mut around_blurs = std::collections::HashSet::new();
+        let mut around_blurs = Set::default();
         for (at, cmd) in scene.commands.iter().enumerate().filter(|(_, cmd)| plain_blur(cmd).is_some()) {
             last_blur = at;
             let mut around = s.session.instances().get(cmd.instance as usize)?.parent;

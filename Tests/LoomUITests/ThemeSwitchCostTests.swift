@@ -36,6 +36,14 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         return shown(LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 360, height: height)))
     }
 
+    private func makeHiddenView() throws -> (LoomView, NSView) {
+        let view = try makeView(.light), host = try XCTUnwrap(view.window), parent = NSView(frame: view.frame)
+        host.contentView = parent
+        parent.addSubview(view)
+        parent.isHidden = true
+        return (view, parent)
+    }
+
     private func snapshot(_ view: LoomView) -> [UInt8] {
         view.updateNow()
         CATransaction.flush()
@@ -253,12 +261,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
     }
 
     func testHiddenThemeBurstSettlesBeforeReveal() throws {
-        let view = try makeView(.light)
-        let host = try XCTUnwrap(view.window)
-        let parent = NSView(frame: view.frame)
-        host.contentView = parent
-        parent.addSubview(view)
-        parent.isHidden = true
+        let (view, parent) = try makeHiddenView()
         view.theme = .dark
         view.theme = .light
         view.theme = .dark
@@ -274,12 +277,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
     }
 
     func testHiddenPresentationUpdatesDeferOneForcedThemePass() throws {
-        let view = try makeView(.light)
-        let host = try XCTUnwrap(view.window)
-        let parent = NSView(frame: view.frame)
-        host.contentView = parent
-        parent.addSubview(view)
-        parent.isHidden = true
+        let (view, parent) = try makeHiddenView()
         let full = view.themeStats.full
         let passes = view.renderPasses
         view.performPresentationUpdate {
@@ -303,12 +301,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
     }
 
     func testUnhidingAppliesAPendingPresentationThemeAsAForcedPass() throws {
-        let view = try makeView(.light)
-        let host = try XCTUnwrap(view.window)
-        let parent = NSView(frame: view.frame)
-        host.contentView = parent
-        parent.addSubview(view)
-        parent.isHidden = true
+        let (view, parent) = try makeHiddenView()
         let full = view.themeStats.full
         view.performPresentationUpdate { view.theme = .dark }
         XCTAssertEqual(view.themeStats.full, full)
@@ -420,12 +413,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
     }
 
     func testUnhidingAnAncestorAppliesOnlyTheLatestTheme() throws {
-        let view = try makeView(.light)
-        let host = try XCTUnwrap(view.window)
-        let parent = NSView(frame: view.frame)
-        host.contentView = parent
-        parent.addSubview(view)
-        parent.isHidden = true
+        let (view, parent) = try makeHiddenView()
         view.theme = .dark
         view.theme = .light
         view.theme = .dark

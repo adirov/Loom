@@ -199,6 +199,7 @@ pub(crate) struct ExtraEffects {
     pub(super) soft: Option<Arc<physics::soft::Spec>>,
     pub(super) links: Option<Arc<Vec<physics::links::Link>>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
+    pub(super) implicit_segment_panel: bool,
     pub(super) ring: Option<Box<super::infinite::Ring>>,
     pub(super) toggle: Option<Box<super::toggle::Toggle>>,
     pub(super) slider: Option<Box<super::slider::Slider>>,
@@ -1273,6 +1274,7 @@ impl Effects {
         let mut spin = None;
         let mut bends = None;
         let mut scrub = None;
+        let mut tinted_material = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
             if prop.key == 199 && let Some(g) = values.double(prop.value).filter(|v| v.is_finite() && *v >= 0.) {
@@ -1387,6 +1389,7 @@ impl Effects {
                 }
                 key::BLEND => found.mixing = mixing(value.text().unwrap_or("")),
                 key::BACKDROP => {
+                    tinted_material = None;
                     if let Some(extra) = found.extra.as_deref_mut() {
                         extra.glass = None;
                         extra.backdrop = None;
@@ -1405,10 +1408,22 @@ impl Effects {
                         found.extra_mut().glass = Some(Box::new(panel));
                     } else if prop.value != Value::Null {
                         let filter = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
-                        if found.bends_below || !filter.blurs() {
+                        let tinted = fields.find("tint")?.is_some();
+                        if found.bends_below {
                             found.missing = key::BACKDROP;
-                        }
-                        if !found.bends_below {
+                        } else if !filter.blurs() && tinted {
+                            found.extra_mut().glass = Some(Box::new(glass(&fields, theme)?));
+                        } else {
+                            if !filter.blurs() {
+                                found.missing = key::BACKDROP;
+                            }
+                            if tinted {
+                                match filter.cover {
+                                    super::Cover::Plain(_) => found.extra_mut().glass = Some(Box::new(glass(&fields, theme)?)),
+                                    super::Cover::Material(_) => tinted_material = Some(fields),
+                                    _ => {}
+                                }
+                            }
                             found.extra_mut().backdrop = Some(Box::new(filter));
                         }
                     }
@@ -1585,6 +1600,11 @@ impl Effects {
         }
         found.plain_shadow = plain;
         let has_path = found.path().is_some();
+        if has_path && let Some(fields) = tinted_material {
+            let extra = found.extra_mut();
+            extra.backdrop = None;
+            extra.glass = Some(Box::new(glass(&fields, theme)?));
+        }
         if let Some(shadow) = &mut found.shadow {
             shadow.follows_content |= has_path;
         } else if plain > 0.0 {
@@ -1604,6 +1624,7 @@ impl Effects {
             let extra = found.extra_mut();
             extra.segments = Some(segments);
             if extra.glass.is_none() && extra.backdrop.is_none() && extra.path.is_none() {
+                extra.implicit_segment_panel = true;
                 let mut panel = glass(&Fields { values, record: Value::Null }, theme)?;
                 panel.radius = Some(999.);
                 panel.lens = true;
@@ -1669,6 +1690,49 @@ mod tests {
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(true), Input::Bool(true)));
         assert!(Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(false), Input::Bool(false)));
+    }
+
+    fn tinted_backdrop(material: Option<&str>, path: bool) -> Effects {
+        use crate::session::Input;
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let filter = match material {
+            Some(name) => ("material", Input::Text(name)),
+            None => ("blur", Input::Double(12.)),
+        };
+        let backdrop = Input::Record(&[filter, ("tint", Input::Text("#E7458099"))])
+            .value(&constants, &mut arena).unwrap();
+        let outline = Input::Text("M0 0L4 0L4 4Z").value(&constants, &mut arena).unwrap();
+        let props = [
+            EvaluatedProperty { key: key::BACKDROP, value: backdrop, action: None, binding: None },
+            EvaluatedProperty { key: key::PATH_DATA, value: outline, action: None, binding: None },
+        ];
+        let values = Values { constants: &constants, arena: &arena };
+        Effects::read(values, &mut Theme::standard(false), Kind::Rect, &props[..if path { 2 } else { 1 }], &MotionLimits::TRUSTED).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_tinted_plain_blur_keeps_its_filter_and_panel_fallback() {
+        let plain = tinted_backdrop(None, false);
+        assert_eq!(plain.backdrop().unwrap().blur, 12.);
+        assert_eq!(plain.glass().unwrap().tint, Some([231. / 255., 69. / 255., 128. / 255., 0.6]));
+    }
+
+    #[test]
+    fn an_unknown_tinted_material_uses_the_glass_panel() {
+        let panel = tinted_backdrop(Some("other"), false);
+        assert!(panel.backdrop().is_none());
+        assert_eq!(panel.glass().unwrap().tint, Some([231. / 255., 69. / 255., 128. / 255., 0.6]));
+    }
+
+    #[test]
+    fn a_tinted_menu_keeps_its_material_on_a_box_and_its_tint_on_a_path() {
+        let menu = tinted_backdrop(Some("menu"), false);
+        assert!(menu.glass().is_none());
+        assert!(menu.backdrop().unwrap().plate().is_some());
+        let path = tinted_backdrop(Some("menu"), true);
+        assert_eq!(path.glass().unwrap().tint, Some(menu.backdrop().unwrap().tint));
+        assert!(path.backdrop().is_none());
     }
 
     #[test]

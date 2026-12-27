@@ -84,7 +84,7 @@ impl Log<'_> {
     fn round(&mut self) -> Round {
         let [x, y, width, height, radius, corners, unit] = self.take();
         let corners = std::array::from_fn(|bit| corners as usize >> bit & 1 == 1);
-        Round { middle: [x, y], size: [width, height], radius, corners, unit }
+        Round { middle: [x, y], size: [width, height], radius, corners, unit, continuous: false }
     }
 
     fn path(&mut self) -> Vec<Element> {

@@ -4,6 +4,7 @@ use loom_runtime::{
         Point,
         actions::Tap,
         batch::{Change, Input as Control, TimedInput},
+        keyboard::SHIFT,
         wheel::Phase,
     },
     display::Sign,
@@ -134,15 +135,14 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             if rows.is_empty() || rows.len() > 32 {
                 return None;
             }
-            let events = rows
-                .iter()
-                .map(|&v| {
-                    Some(TimedInput {
-                        time: surface.now,
-                        event: control(v)?,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
+            let mut events = Vec::with_capacity(rows.len() + 1);
+            for &row in rows {
+                let event = control(row)?;
+                if matches!(event, Control::ClickPress { .. }) && modifiers & SHIFT != 0 {
+                    events.push(TimedInput { time: surface.now, event: Control::HoldShift });
+                }
+                events.push(TimedInput { time: surface.now, event });
+            }
             let updates = Measurements::new(*measurements)?;
             let live = guard.as_mut()?;
             let prior = live.page.snapshot().ok()?.revision;
@@ -375,6 +375,33 @@ mod tests {
     }
 
     #[test]
+    fn a_press_with_shift_on_the_track_of_a_scroll_bar_jumps() {
+        let press = |modifiers: u32| {
+            let id = open("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()");
+            let mut packet = b"LPI1\x06\x04\0\0\0".to_vec();
+            let list = |values: &[i64]| {
+                let mut bytes = vec![6];
+                bytes.extend((values.len() as u32).to_le_bytes());
+                bytes.extend(values.iter().flat_map(|value| [&[3][..], &value.to_le_bytes()].concat()));
+                bytes
+            };
+            packet.extend(list(&[200, 100, 0, 1, 1, 0, 1, 1]));
+            packet.extend(list(&[]));
+            packet.extend(list(&[195, 50, modifiers.into()]));
+            packet.extend(b"\x06\x01\0\0\0");
+            packet.extend(list(&[0, 195, 50, 1]));
+            let answer = dispatch(id, Some(&packet));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+            let offset = crate::with_page_snapshot(id, |s| s.layout.layout.offset(s.layout.root()).y).unwrap();
+            assert!(crate::free(id));
+            offset
+        };
+        assert_eq!(press(0), 76.);
+        assert_eq!(press(SHIFT), 450.);
+    }
+
+    #[test]
     fn only_scrollable_views_without_an_explicit_role_add_a_bar() {
         let id = open(r#"
             state page = 0
@@ -450,6 +477,35 @@ mod tests {
         assert!(crate::free(answer.id));
         assert!(!act(id, 0, &[0.; 4]));
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_host_reads_what_its_page_says_by_itself() {
+        let id = open("Rect().busy(true)");
+        let told = |frame, time| {
+            let answer = crate::page::speech(id, frame, time, false);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap().to_vec();
+            assert!(crate::free(answer.id));
+            bytes
+        };
+        let packet = |lines: &[(u32, &str)], next: Option<f64>| {
+            let mut bytes = [b"LPA1".as_slice(), &(lines.len() as u32).to_le_bytes()].concat();
+            for (part, text) in lines {
+                bytes.extend(part.to_le_bytes());
+                bytes.extend((text.len() as u32).to_le_bytes());
+                bytes.extend(text.as_bytes());
+            }
+            bytes.push(u8::from(next.is_some()));
+            bytes.extend(next.map_or(Vec::new(), |next| next.to_le_bytes().to_vec()));
+            bytes
+        };
+        assert_eq!(told(1, 1.), packet(&[], Some(1.25)));
+        assert_eq!(told(2, 1.25), packet(&[(u32::MAX, "Loading")], None));
+        assert_eq!(crate::page::announce(id, "Отправлено"), Some(()));
+        assert_eq!(told(3, 2.), packet(&[(u32::MAX, "Loading"), (u32::MAX - 1, "Отправлено")], Some(4.)));
+        assert_eq!(told(4, 4.), packet(&[(u32::MAX, "Loading")], None));
+        assert!(crate::free(id));
+        assert_eq!(crate::page::announce(id, "Late"), None);
     }
 
     #[test]

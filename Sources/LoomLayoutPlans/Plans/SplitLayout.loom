@@ -73,7 +73,7 @@ on backdrop(left, leading, end, w, h, shown, width) {
 }
 
 on style() {
-    plan = ["slideCurve": [0, 0, 0.58, 1], "replaceCurve": [0.25, 0.1, 0.25, 1], "sidebarCurve": "easeInEaseOut",
+    plan = ["slideCurve": [0, 0, 0.58, 1], "replaceCurve": [0.25, 0.1, 0.25, 1], "sidebarCurve": [0.42, 0, 0.58, 1],
         "corner": tokens.navigationCornerRadius ?? 20, "scrim": (tokens.splitDim ?? 22) / 100,
         "threshold": tokens.splitCollapseWidth ?? 100, "slide": (tokens.splitSlide ?? 200) / 1000, "replace": (tokens.splitReplace ?? 350) / 1000]
 }

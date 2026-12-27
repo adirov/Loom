@@ -180,10 +180,9 @@ final class KeyEntryTests: XCTestCase {
                 .onChange { edits = edits + [newValue] }.onTap { submits += 1 }
         }.busy(saving)
         """)
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        defer { window.close() }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        window.contentView = view
+        let window = makeWindow(view)
+        defer { window.close() }
         view.updateNow()
         let field = try entry(view)
         XCTAssertTrue(view.accessibilityChildren()?.contains { ($0 as AnyObject) === field.accessibilityEntry } ?? false)
@@ -210,10 +209,9 @@ final class KeyEntryTests: XCTestCase {
                 .onChange { edits = edits + [newValue] }.onTap { submits += 1 }
         }.busy(saving)
         """)
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        defer { window.close() }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        window.contentView = view
+        let window = makeWindow(view)
+        defer { window.close() }
         view.updateNow()
         let field = try entry(view)
         func event(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
@@ -301,10 +299,9 @@ final class KeyEntryTests: XCTestCase {
         state edits = []
         VStack { if shown { KeyEntry(text: "1", selection: [1, 1]).frame(width: 100, height: 30).id("entry").onChange { edits = edits + [newValue] } } }
         """)
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        defer { window.close() }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        window.contentView = view
+        let window = makeWindow(view)
+        defer { window.close() }
         view.updateNow()
         XCTAssertTrue(view.focusField(id: "entry"))
         XCTAssertTrue(view.focusesKeyEntry)

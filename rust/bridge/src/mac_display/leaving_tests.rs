@@ -153,6 +153,26 @@ fn a_view_that_leaves_stays_inside_the_clip_of_its_parent() {
 }
 
 #[test]
+fn a_view_that_leaves_stays_under_the_mask_of_its_parent() {
+    let (other, mask) = (red("33"), format!("mask {{ {} }}", red("66")));
+    for mask in [r#"mask("circle")"#, r#"mask("shimmer")"#, &mask] {
+        for (before, after) in [("", ""), (&*other, ""), ("", &*other)] {
+            let shown = page(&format!(r#"ZStack {{ {before} if shown {{ {}.transition("|fade/1/linear") }} {after} }}.frame(width: 60, height: 60).{mask}"#, red("ff")));
+            let path = shown.path(shown.colored(1.)[0]);
+            shown.set(1., false);
+            shown.at(1.5);
+            let [(holder, _)] = shown.holders().try_into().ok().unwrap();
+            assert_eq!(shown.path(holder)[1..], path[1..], "{mask} {before} {after}");
+            let around = shown.tree(|node, _| node(path[1]));
+            if around.style.kind == 19 {
+                let content = &around.children[..around.style.args[0] as usize];
+                assert!(content.contains(&holder) && content.len() + 1 == around.children.len(), "{before} {after} {content:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_view_that_leaves_above_the_native_views_stays_above_them() {
     let shown = page(&format!(r#"ZStack {{ {} if shown {{ ZStack {{ {} }}.aboveNatives().transition("|fade/1/linear") }} }}"#, red("33"), red("ff")));
     let root = |id| shown.path(id).last().copied();

@@ -3,8 +3,8 @@ import LoomCore
 import XCTest
 
 final class SplitMotionTests: XCTestCase {
-    private func curve(_ points: [Double]) -> LoomSplitBezier {
-        LoomSplitBezier(LoomRecord(["curve": .list(points.map { .double($0) })]), "curve")
+    private func curve(_ points: [Double]) -> LoomTimingCurve {
+        LoomTimingCurve(LoomRecord(["curve": .list(points.map { .double($0) })]), "curve")
     }
 
     private func reference(_ p: [Double], _ x: Double) -> Double {
@@ -20,11 +20,11 @@ final class SplitMotionTests: XCTestCase {
     func testCurveFollowsItsControlPoints() {
         for points in [[0, 0, 0.58, 1], [0.25, 0.1, 0.25, 1], [0.42, 0, 1, 1], [0, 0, 1, 1], [1, 0, 0, 1]] {
             let curve = self.curve(points)
-            XCTAssertEqual(curve.solve(0, duration: 0.2), 0, accuracy: 0.001)
-            XCTAssertEqual(curve.solve(1, duration: 0.2), 1, accuracy: 0.001)
+            XCTAssertEqual(curve.value(at: 0), 0, accuracy: 0.001)
+            XCTAssertEqual(curve.value(at: 1), 1, accuracy: 0.001)
             for step in 1..<20 {
                 let x = Double(step) / 20
-                XCTAssertEqual(Double(curve.solve(Float(x), duration: 0.2)), reference(points, x), accuracy: 0.02, "\(points) at \(x)")
+                XCTAssertEqual(curve.value(at: x), reference(points, x), accuracy: 0.02, "\(points) at \(x)")
             }
         }
     }

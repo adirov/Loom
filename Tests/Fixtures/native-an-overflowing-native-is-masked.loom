@@ -1,0 +1,10 @@
+state taps = 0
+VStack(spacing: 10) {
+    ZStack {
+        Rect().background("#336699").fillWidth().fillHeight()
+        Media("diamond").frame(width: 40, height: 40)
+    }.frame(width: 200, height: 120).cornerRadius(20, curve: "continuous").clip().onTap { taps += 1 }.id("card")
+    ZStack {
+        Media("plain").frame(width: 40, height: 40)
+    }.frame(width: 200, height: 60).cornerRadius(20).clip()
+}.frame(width: 300, height: 200)

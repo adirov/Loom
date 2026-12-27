@@ -30,6 +30,7 @@
       "    : name == \"ids-more\" ? [named(\"new\", \"New\"), named(\"a\", \"First\"), named(\"b\", \"Second\")]",
       "    : name == \"ids-less\" ? [named(\"new\", \"New\"), named(\"a\", \"First\")]",
       "    : name == \"times\" ? times()",
+      "    : name == \"space\" ? [plain(\"\u200BCopy\", 32), plain(\"Cut\", 24)]",
       "    : name == \"accents\" ? [plain(\"E\u0301cole\", 40), plain(\"Echo\", 32)]",
       "    : name == \"russian\" ? [plain(\"Ответить\", 64), plain(\"Копировать\", 80), plain(\"Удалить\", 56)]",
       "    : name == \"thai\" ? [plain(\"นก\", 16), plain(\"น้ำ\", 16)]",
@@ -636,6 +637,11 @@
     {"at": 11.0, "kind": "open", "about": "Return with a modifier runs the row that shows it"},
     {"at": 11.0, "kind": "menu", "rows": "mixed", "style": "document"},
     {"at": 11.0, "kind": "secondary", "x": 40, "y": 130},
-    {"at": 11.0, "kind": "key", "key": "enter", "modifiers": ["cmd"]}
+    {"at": 11.0, "kind": "key", "key": "enter", "modifiers": ["cmd"]},
+    {"at": 11.0, "kind": "open", "about": "a zero-width space before Copy does not send Return to Cut"},
+    {"at": 11.0, "kind": "menu", "rows": "space", "style": "document"},
+    {"at": 11.0, "kind": "secondary", "x": 40, "y": 130},
+    {"at": 11.0, "kind": "type", "text": "c"},
+    {"at": 11.0, "kind": "key", "key": "enter"}
   ]
 }

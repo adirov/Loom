@@ -44,6 +44,7 @@ impl Painter<'_> {
                 frame,
                 radius: radii[0],
                 corners: [radii[0] > 0.; 4],
+                smooth: false,
             };
             let device = Affine {
                 a: self.scale,
@@ -85,6 +86,7 @@ impl Painter<'_> {
                     radius,
                     corners: [radius > 0.; 4],
                     unit: 1.,
+                    continuous: false,
                 };
                 layer.ink().canvas_mut().fill(color, &round_coverage(&area, &inverse, &outer, None));
             }

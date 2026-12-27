@@ -169,6 +169,50 @@ Scroll {
 }
 
 #[test]
+fn manual_scroll_stops_an_animated_scroll_request() {
+    let dir = std::env::temp_dir().join(format!("loom-interrupt-scroll-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"import scroll
+meta width = 300
+meta height = 200
+on fly() { scroll.toOffset("rows", 100, true) }
+Scroll { Rect().width(80).height(800) }.id("rows")"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "manual scroll interrupts a moving flight" {
+    handle("fly")
+    advance(30)
+    expect(element("rows").scrollOffset > 0)
+    expect(element("rows").scrollOffset < 100)
+    scroll(id: "rows", to: 40)
+    advance(1000)
+    expect(element("rows").scrollOffset == 40)
+}
+test "scrolling to the current position stops the flight" {
+    handle("fly")
+    expect(element("rows").scrollOffset == 0)
+    scroll(id: "rows", to: 0)
+    advance(1000)
+    expect(element("rows").scrollOffset == 0)
+}
+test "an uninterrupted flight reaches its target" {
+    handle("fly")
+    advance(1000)
+    expect(element("rows").scrollOffset == 100)
+}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
 fn keyboard_traverses_and_activates_buttons_before_page_handlers() {
     let dir = std::env::temp_dir().join(format!("loom-controls-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -214,6 +258,7 @@ VStack {
     Button("Activate") { activated = activated + 1 }.id("button").onFocus { focus_events = focus_events + 100 }
     TextField("Name", text: $name).id("field").onFocus { if focused { focus_events = focus_events + 1 } else { focus_events = focus_events + 10 } }
 }
+
 "#,
     )
     .unwrap();
@@ -232,6 +277,31 @@ test "button remains activatable" { focus("button") key("space") expect(activate
         .summary();
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report, "5 passed, 0 failed");
+}
+
+#[test]
+fn theme_components_source_has_the_standard_light_colour() {
+    let dir = std::env::temp_dir().join(format!("loom-theme-components-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("theme.loom");
+    fs::write(
+        &path,
+        r#"import theme
+state accent = [] from theme.components(.accent)
+Text(accent.count).id("accent")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "theme source" { expect(element("accent").text == "4") }"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report, "1 passed, 0 failed");
 }
 
 #[test]
@@ -404,6 +474,32 @@ test "long" { handle("start") advance(40000) expect(ticks == 4000) }
     let report = runner::run(&path, &Environment::default(), None, None).unwrap();
     assert_eq!(report.summary(), "3 passed, 0 failed");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_function_that_cannot_run_in_an_expression_says_why() {
+    let dir = std::env::temp_dir().join(format!("loom-function-error-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cells.loom");
+    fs::write(
+        &path,
+        "func cells(n) = map(range(0, n), y => map(range(0, n), x => x * y))\nText(\"page\")\n",
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"cells\" { expect(cells(3000) == nil) }\n",
+    )
+    .unwrap();
+    let summary = runner::run(&path, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(summary.starts_with("0 passed, 1 failed"), "{summary}");
+    assert!(
+        summary.ends_with("cells could not run in this test: Limit(\"instruction limit\")"),
+        "{summary}"
+    );
 }
 
 #[test]

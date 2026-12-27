@@ -40,8 +40,7 @@ final class OpeningPressTests: XCTestCase {
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = libraries
         let frame = NSRect(x: 200, y: 200, width: 360, height: 240)
-        let window = Window(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = Window(frame: frame)
         let view = LoomView(document: document, context: context, frame: NSRect(origin: .zero, size: frame.size), trust: .app)
         window.contentView = view
         window.orderFront(nil)

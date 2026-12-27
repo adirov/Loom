@@ -1,7 +1,6 @@
 use super::Node;
 use loom_runtime::display::Affine;
-use loom_runtime::hashing::Map;
-use std::collections::HashSet;
+use loom_runtime::hashing::{Map, Set};
 
 pub(super) type Key = (u64, u32, u32);
 pub(super) type Place = (Key, Option<usize>);
@@ -10,7 +9,7 @@ pub(super) type Place = (Key, Option<usize>);
 pub(super) struct Tree {
     pub(super) nodes: Vec<(u64, Node)>,
     pub(super) places: Vec<Place>,
-    pub(super) underlays: HashSet<(u64, u64)>,
+    pub(super) underlays: Set<(u64, u64)>,
     pub(super) exits: Vec<(u64, u32, u32, Affine)>,
     pub(super) matched: Vec<(u64, u64, u32)>,
     pub(super) entered: Vec<(u64, loom_motion::element_transition::Pose)>,

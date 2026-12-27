@@ -2,11 +2,11 @@
 //! path's own transform and the page scale put them on the pixels, and the
 //! canvas fills or strokes them as the window's painter does.
 
-use super::{PaintError, Painter};
+use super::{PaintError, Painter, bgra};
 use crate::{
     geometry::{Affine, Edges},
     Frame,
-    list::{ColorStop, Error},
+    list::{ColorStop, Error, Quad},
     path::{Path, PathStyle},
     picture_layer::{CornerClip, Gradient, PictureLayer, Spread},
 };
@@ -72,6 +72,54 @@ impl Painter<'_> {
 }
 
 impl Painter<'_> {
+    /// A box whose corners are wider than half its sides, as the window draws
+    /// it: the outline of the box with the radii as they are, the arcs as
+    /// Bezier curves, filled, and the border as a stroke along the outline
+    /// moved in by half of it. The radii are not cut to fit the sides.
+    pub(super) fn contoured(&self, image: &mut PictureLayer, quad: Quad, clip: Edges) -> Result<(), PaintError> {
+        if !clip.positive() {
+            return Ok(());
+        }
+        let device = Affine { a: self.scale, d: self.scale, ..Affine::IDENTITY };
+        let outline = |inset: f64| {
+            let frame = quad.shape.frame;
+            let inner = Frame {
+                x: frame.x + inset,
+                y: frame.y + inset,
+                width: frame.width - 2. * inset,
+                height: frame.height - 2. * inset,
+            };
+            let mut out = crate::stroke::Stroke::default();
+            let radii = quad.shape.radii.map(|r| (f64::from(r) - inset).max(0.));
+            crate::border::contour(&mut out, inner, radii, 0.5522847498);
+            elements(&out.verbs, &out.points).ok_or(Error::Index)
+        };
+        let mut layer = image.empty();
+        let none = [0.; 4];
+        let pen = Pen { width: 0., cap: Cap::Butt, join: Join::Miter, miter_limit: 4. };
+        if quad.color & 255 != 0 {
+            layer.draw_path(&outline(0.)?, device, bgra(quad.color), false, none, &pen, 0.0..1., &[])?;
+        }
+        if quad.border > 0. && quad.border_color & 255 != 0 {
+            let border = f64::from(quad.border);
+            let pen = Pen { width: border, ..pen };
+            layer.draw_path(&outline(border / 2.)?, device, none, false, bgra(quad.border_color), &pen, 0.0..1., &[])?;
+        }
+        let area = layer.area().clone();
+        let whole = Edges {
+            left: area.columns.start as f64,
+            top: area.rows.start as f64,
+            right: area.columns.end as f64,
+            bottom: area.rows.end as f64,
+        };
+        if clip.intersect(whole) != whole {
+            let coverage = polygon_coverage(&[super::corners(clip.intersect(whole))], false, layer.area());
+            layer.ink().canvas_mut().keep(&coverage);
+        }
+        image.composite(&layer, 1.)?;
+        Ok(())
+    }
+
     /// The colours of a linear gradient over the bounds of the placed path, as the
     /// window lays them: the axis turns by the angle and is as long as the box
     /// projects on it. `None` when nothing shows.
@@ -130,7 +178,7 @@ impl Painter<'_> {
             colors: &colors,
             places: (!flat).then_some(&places[..]),
         };
-        let frame = CornerClip { frame: Frame { x: 0., y: 0., width: w, height: h }, radius: 0., corners: [false; 4] };
+        let frame = CornerClip { frame: Frame { x: 0., y: 0., width: w, height: h }, radius: 0., corners: [false; 4], smooth: false };
         let place = Affine { tx: l, ty: t, ..Affine::IDENTITY };
         layer.draw_gradient(&gradient, frame, place)?;
         Ok(Some(layer))

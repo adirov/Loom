@@ -49,6 +49,7 @@ fn corner_masks_select_each_corner_at_both_device_scales() {
                 frame: f,
                 radius: 4.,
                 corners: std::array::from_fn(|i| i == corner),
+                smooth: false,
             };
             let mut layer = PictureLayer::covering(place.bounds(f)).unwrap();
             let mut cut = layer.empty();
@@ -111,6 +112,7 @@ fn transformed_masked_layers_match_swift_at_one_and_two_x() {
                 frame: rect,
                 radius: 3.5,
                 corners: [true, false, false, true],
+                smooth: false,
             };
             let mut canvas =
                 PictureLayer::covering(frame(-2. * scale, -scale, 10. * scale, 9. * scale))
@@ -140,6 +142,7 @@ fn border_holes_and_crossfades_share_the_absolute_layer_origin() {
         frame,
         radius: 0.,
         corners: [true; 4],
+        smooth: false,
     };
     let mut layer = PictureLayer::covering(bounds).unwrap();
     let mut old = layer.empty();

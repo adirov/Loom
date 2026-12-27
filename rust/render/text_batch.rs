@@ -598,7 +598,7 @@ impl ShapedText {
         settle: impl Fn(&Mark, loom_render::Frame) -> loom_render::Frame,
     ) -> Result<TableRange, Error> {
         let block = super::block(self.handle()).ok_or(Error::Resource)?;
-        if bands.len() != block.lines.len() {
+        if bands.len() > block.lines.len() {
             return Err(Error::Index);
         }
         let start = pictures.len();

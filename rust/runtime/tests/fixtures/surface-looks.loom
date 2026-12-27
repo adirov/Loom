@@ -5,11 +5,12 @@ LOOM_FILL(card) {
 """
 state phase = 0
 state frost = "window"
+state frostTint = ["tint": "#ff000080"]
 VStack {
     Rectangle().frame(width: 100, height: 50).cornerRadius(8).gradient(colors: ["#ff0000", "#00ff00", "#0000ff"], type: "wallpaper", phase: phase, duration: 0.5, pattern: "leaves", patternSize: [40, 80], intensity: 40)
     Rectangle().frame(width: 100, height: 50).gradient(colors: ["#ff0000", "#0000ff80"], type: "wallpaper", rotation: 45, canvas: [80, 20])
     Rectangle().frame(width: 100, height: 50).gradient(colors: nil, type: "wallpaper")
-    Rectangle().frame(width: 100, height: 50).backdrop(material: frost, edgeSize: 12, fade: "top", radius: 5, tint: "#ff000080")
+    Rectangle().frame(width: 100, height: 50).backdrop(["material": frost, "edgeSize": 12, "fade": "top", "radius": 5, ...frostTint])
     Rectangle().frame(width: 100, height: 50).cornerRadius(5).gradient(colors: ["#202020", "#ffffff40"], type: "shimmer", duration: 1, band: 40)
     Rectangle().frame(width: 100, height: 50).gradient(space: "card", samples: 3)
     Rectangle().frame(width: 100, height: 50).gradient(space: "card", sampleAt: 10)

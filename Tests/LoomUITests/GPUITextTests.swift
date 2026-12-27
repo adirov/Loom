@@ -70,10 +70,9 @@ final class GPUITextTests: LoomUITestCase {
         var theme = theme
         theme.images = { $0 == "mark" ? icon : nil }
         let view = LoomView(document: try Document(data: try LoomCompiler.compile(source).encoded()), theme: theme, frame: NSRect(origin: .zero, size: size), trust: .app)
-        let window = ScaledWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = ScaledWindow(frame: view.frame, deferred: true)
         window.density = density
         window.colorSpace = .sRGB
-        window.isReleasedWhenClosed = false
         window.contentView = view
         windows.append(window)
         view.updateNow()

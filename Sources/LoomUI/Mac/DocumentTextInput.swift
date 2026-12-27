@@ -563,20 +563,8 @@ extension LoomSplit.Host {
     static let leftCursor = NSCursor.resizeLeft, rightCursor = NSCursor.resizeRight
     static var reducesMotion: Bool { LoomAccessibilityDisplay.reduceMotion() }
 
-    static func position(_ view: NSView) -> CGPoint? { view.layer?.position }
-    static func movingPosition(_ view: NSView) -> CGPoint? { view.layer?.presentation()?.position }
     static func isShowing(_ window: NSWindow) -> Bool { window.occlusionState.contains(.visible) }
     func roundTrailing(_ radius: CGFloat) { trailingContainer.layer?.cornerRadius = radius }
-
-    func slide(_ view: NSView, from previous: CGPoint, _ metrics: LoomRecord) {
-        guard let layer = view.layer else { return }
-        guard layer.position != previous else {
-            layer.removeAnimation(forKey: "loomSidebarSide")
-            return
-        }
-        let motion = CABasicAnimation("position", from: NSValue(point: previous), to: NSValue(point: layer.position), seconds: metrics.dimension("slide"), curve: .init(name: .init(rawValue: metrics.layoutName("sidebarCurve"))))
-        layer.add(motion, forKey: "loomSidebarSide")
-    }
 }
 
 extension LoomSplit {

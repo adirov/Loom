@@ -1,0 +1,12 @@
+state taps = 0
+state over = 0
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Media("through").frame(width: 40, height: 40)
+    }.frame(width: 40, height: 40).margin(leading: 10, top: 10).onTap { taps += 1 }.onHover { over = hovering ? 1 : 0 }
+    Media("none").frame(width: 40, height: 40).margin(leading: 60, top: 10)
+    Media("subviews").frame(width: 40, height: 40).margin(leading: 110, top: 10)
+    Media("view").frame(width: 40, height: 40).margin(leading: 160, top: 10)
+    Media("under").frame(width: 40, height: 40).margin(leading: 210, top: 10)
+    Media("over").frame(width: 40, height: 40).margin(leading: 210, top: 10)
+}.frame(width: 300, height: 200)

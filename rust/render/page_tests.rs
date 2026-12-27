@@ -245,7 +245,7 @@ fn measured_page_text_reaches_the_window_and_its_retained_scene() {
                 indent(request.inner.width),
                 false,
             )?;
-            measured.paint(&request, output)?;
+            measured.paint(&request, |_| None, output)?;
             painted.push(request.text);
             Ok(())
         })
@@ -1116,7 +1116,9 @@ fn a_page_scrolled_between_two_pixels_keeps_its_pictures_on_whole_ones() {
                 (0..s.session.instances().len()).find(scrolls).unwrap() as u32
             };
             let distance = pixels / scale - std::mem::replace(&mut offset, pixels / scale);
-            let snapshot = page.step(&[], &[Scroll { instance, distance }], surface, &mut host).unwrap();
+            page.step(&[], &[Scroll { instance, distance }], surface, &mut host).unwrap();
+            surface.now += 2.;
+            let snapshot = page.step(&[], &[], surface, &mut host).unwrap();
             let scene = native.proof_scene(&snapshot).unwrap();
             let screen = Surface { width: 100., height: 100., scale: scale as f32, effects: false };
             presenter.update(screen, scene.revision(), scene.frame()).unwrap();
@@ -1132,6 +1134,42 @@ fn a_page_scrolled_between_two_pixels_keeps_its_pictures_on_whole_ones() {
             assert_eq!(show(pixels), (rest - shown, pixels.fract() != 0.), "{scale} {pixels}");
         }
     }
+}
+
+#[test]
+fn a_scroll_bar_is_drawn_over_the_rows_and_grows_under_the_pointer() {
+    use loom_render::runtime::{PageInput, Point, TimedInput};
+    let hex = "4c4f4f4d0400020008696e66696e6974790000000000021100020a0003c8010b0003a006000c00020d0005010f00050101000100000700";
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 100., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { dark: true, viewport: Size { width: 100., height: 100. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |now: f64, x: Option<f64>| {
+        surface.now = now;
+        let hover = x.map(|x| PageInput::Hover { point: Point { x, y: 50. }, leave_local: None, content_changed: false });
+        let inputs: Vec<_> = hover.into_iter().map(|event| TimedInput { time: now, event }).collect();
+        let (snapshot, _) = page.step_inputs(&[], &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let image = capture.expose().unwrap();
+        let bare = image[(50, 12)].0;
+        let changed = |at: &(u32, u32)| image[*at].0 != bare;
+        let across = (0..100).map(|x| (x, 12)).filter(changed).map(|at| at.0).collect::<Vec<_>>();
+        let down = (0..100).map(|y| (96, y)).filter(changed).count();
+        (across, down, image[(96, 12)].0)
+    };
+    assert!(shown(1., None).0.is_empty());
+    let (across, down, held) = shown(2., Some(95.));
+    assert_eq!((across, down), ((91..98).collect(), 25));
+    let (across, _, thin) = shown(3., Some(50.));
+    assert_eq!((across, thin), ((95..98).collect(), held));
+    let (across, _, faint) = shown(4.15, None);
+    assert_eq!(across, (95..98).collect::<Vec<_>>());
+    assert_ne!(faint, held);
+    assert!(shown(4.4, None).0.is_empty());
 }
 
 #[test]
@@ -1915,6 +1953,48 @@ fn a_view_leaves_inside_a_small_or_turned_container() {
 }
 
 #[test]
+fn a_view_leaves_under_the_mask_of_its_container() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d06000c000573686f776e07233030666630300e7c666164652f312f6c696e65617207236666303030300a746f704c6561",
+        "64696e67072366666666666607636f6e74656e7406636972636c6506706572696f640576616c7565077368696d6d65720102090a",
+        "0001010200010101000019110004110005020a0003280b000328330005030013000001000f00012601000101110003110005040a",
+        "0003080b00030800020003020005050a0003280b000328020203110003110005060a0003140b0003280002000161000201050200",
+        "014f000507020406110004110005020a0003280b000328330005030013000001080f00012601000109020006020005050a000328",
+        "0b000328110005044f00050869000328010a110004110005020a0003280b0003283300050300130000010c0f0001260100010d11",
+        "0003110005040a0003080b00030800020005020005050a0003280b0003284f00080004000000000000e03f050b69000350020e0f",
+        "110004110005020a0003280b000328330005030013000001110f00012601000112020003020005050a0003280b00032801131100",
+        "03110005060a0003140b0003280002000161000201150200024f00050769000378021416020003020005050a0003a0010b000328",
+        "04070b1017180000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(80., 20., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 80., height: 20. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let picture = capture.expose().unwrap();
+        [2, 10, 30, 55, 62, 70].map(|x| picture.get_pixel(x, 10).0).map(|[r, g, b, _]| [r, g, b])
+    };
+    let near = |shown: [[u8; 3]; 6], expected: [[u8; 3]; 6]| {
+        let mut colors = shown.as_flattened().iter().zip(expected.as_flattened());
+        assert!(colors.all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (none, green) = ([0; 3], [0, 255, 0]);
+    shown(true, 1.);
+    near(shown(true, 2.), [none, green, green, [0, 89, 0], none, green]);
+    shown(false, 3.);
+    near(shown(false, 3.5), [none, [0, 128, 0], [127, 128, 0], [0, 45, 0], none, [0, 128, 0]]);
+}
+
+#[test]
 fn a_view_leaves_once_from_a_container_with_a_fill_and_a_clip() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
@@ -2299,6 +2379,40 @@ fn ink_areas(picture: &image::RgbaImage, ink: [u8; 3]) -> Vec<[u32; 4]> {
     areas
 }
 
+fn differs_from_swift(pages: &str, look: impl Fn(&image::RgbaImage) -> Vec<(&'static str, Vec<[u32; 4]>)>) -> (usize, Vec<String>) {
+    crate::desktop::text::tests::install_bundled();
+    let mut capture = Capture::open(200., 300., 1.).unwrap();
+    let (mut count, mut wrong) = (0, Vec::new());
+    for part in pages.split("page ").skip(1) {
+        let mut lines = part.lines();
+        let [page_name, direction, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
+        let answers: HashMap<_, _> = lines.map(|line| line.split_once(' ').unwrap()).collect();
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let viewport = Size { width: 200., height: 300. };
+        let surface = PageSurface { viewport, right_to_left: direction == "rtl", ..Default::default() };
+        let mut measure = DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        count += 1;
+        let scene = match native.proof_scene(&page.snapshot().unwrap()) {
+            Ok(scene) => scene,
+            Err(error) => {
+                wrong.push(format!("{page_name}: {error}"));
+                continue;
+            }
+        };
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        for (name, areas) in look(&capture.expose().unwrap()) {
+            let ours: Vec<_> = areas.iter().map(|area| area.map(|side| side.to_string()).join(",")).collect();
+            let swift = answers.get(name).copied().unwrap_or_default();
+            if ours.join(" ") != swift {
+                wrong.push(format!("{page_name} {name}: {ours:?} {swift}"));
+            }
+        }
+    }
+    (count, wrong)
+}
+
 #[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
 fn the_emoji_and_pictures_of_a_text_are_drawn_where_swift_draws_them() {
@@ -2317,33 +2431,28 @@ fn the_emoji_and_pictures_of_a_text_are_drawn_where_swift_draws_them() {
     let pixels: Vec<_> = (0..32 * 24).flat_map(|at| { let [r, g, b] = ink(at); [r, g, b, 255] }).collect();
     let picture = resources::DecodedPicture::rgba(32, 24, &pixels).unwrap();
     PICTURE.set(picture.handle().unwrap());
-    let mut capture = Capture::open(200., 300., 1.).unwrap();
-    let mut wrong = Vec::new();
-    let pages = include_str!("tests/inline_pictures.txt").split("page ").skip(1);
-    for part in pages.clone() {
-        let mut lines = part.lines();
-        let [name, direction, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
-        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
-        let viewport = Size { width: 200., height: 300. };
-        let surface = PageSurface { viewport, right_to_left: direction == "rtl", ..Default::default() };
-        let mut measure = DesktopMeasurer::new(1.);
-        loom_host_page_image_source(Some(supply));
-        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
-        let mut native = NativePage::default();
-        let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
-        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
-        loom_host_page_image_source(None);
-        let shown = capture.expose().unwrap();
-        let answers: HashMap<_, _> = lines.map(|line| line.split_once(' ').unwrap()).collect();
-        for (name_of_ink, ink) in INKS {
-            let ours: Vec<_> = ink_areas(&shown, ink).iter().map(|area| area.map(|side| side.to_string()).join(",")).collect();
-            let swift = answers.get(name_of_ink).copied().unwrap_or_default();
-            if ours.join(" ") != swift {
-                wrong.push(format!("{name} {name_of_ink}: {ours:?} {swift}"));
-            }
+    loom_host_page_image_source(Some(supply));
+    let (pages, wrong) = differs_from_swift(include_str!("tests/inline_pictures.txt"), |shown| {
+        INKS.map(|(name, ink)| (name, ink_areas(shown, ink))).to_vec()
+    });
+    loom_host_page_image_source(None);
+    assert_eq!((pages, wrong), (37, Vec::new()));
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn the_backgrounds_and_the_cut_of_a_text_are_where_swift_has_them() {
+    let _guard = media::tests::exclusive();
+    let (pages, wrong) = differs_from_swift(include_str!("tests/text_marks.txt"), |shown| {
+        let mut letters: Option<[u32; 4]> = None;
+        for (x, y, _) in shown.enumerate_pixels().filter(|(_, _, pixel)| pixel.0[0] > 64) {
+            let [left, top, right, bottom] = letters.unwrap_or([x, y, x, y]);
+            letters = Some([left.min(x), top.min(y), right.max(x), bottom.max(y)]);
         }
-    }
-    assert_eq!((pages.count(), wrong), (37, Vec::new()));
+        let letters = letters.map(|[left, top, right, bottom]| [left, top, right + 1 - left, bottom + 1 - top]);
+        vec![("blue", ink_areas(shown, [0, 0, 255])), ("letters", letters.into_iter().collect())]
+    });
+    assert_eq!((pages, wrong), (31, Vec::new()));
 }
 
 #[test]

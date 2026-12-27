@@ -164,9 +164,10 @@ impl<'a> Viewport<'a> {
             .is_some_and(|e| matches!(self.page.layout.n(e).kind, Kind::Scroll | Kind::HScroll))
     }
     pub fn scroll(&mut self, i: usize, distance: f64) -> bool {
-        self.page
-            .element(i)
-            .is_some_and(|e| self.page.scroll_by(e, distance))
+        self.page.element(i).is_some_and(|e| {
+            self.page.cancel_scroll(e);
+            self.page.scroll_by(e, distance)
+        })
     }
     pub fn furthest(&self, i: usize) -> f64 {
         let tree = &self.page.layout.tree;

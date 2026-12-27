@@ -76,9 +76,12 @@ fn a_page_turn_goes_on_while_it_is_scrolled_out_of_view() {
         assert!(seen.at(time) && unseen.at(time));
         assert_eq!(unseen.place(), seen.place());
     }
-    assert!(!unseen.at(2.));
+    unseen.at(2.);
+    assert!(!unseen.page.motion_schedule().0);
+    assert!(!unseen.at(2.5));
     unseen.scroll(3., 300.);
-    assert!(!unseen.at(3.1));
+    unseen.at(3.1);
+    assert!(!unseen.page.motion_schedule().0);
     assert_eq!(unseen.place(), Some(100.));
 }
 

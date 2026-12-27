@@ -147,6 +147,7 @@ pub struct Page<'doc> {
     layout: PageLayout,
     display: Display,
     access: Vec<AccessNode>,
+    speech: access::PageSpeech,
     surface: Surface,
     session_id: u64,
     resources: u64,
@@ -482,6 +483,7 @@ impl<'doc> Page<'doc> {
             layout,
             display,
             access: Vec::new(),
+            speech: access::PageSpeech::default(),
             surface,
             session_id: NEXT_ID
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -861,7 +863,11 @@ impl<'doc> Page<'doc> {
             };
             let performed = match action {
                 _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
-                    access::turn(&self.session, &mut self.layout, node.element, position, action)
+                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action);
+                    if turns && !position.horizontal {
+                        state.controls.bars.scrolled = Some((self.layout.identity(node.element), self.surface.now));
+                    }
+                    turns
                 })),
                 AccessAction::StepField(..) | AccessAction::SetField(..) if node.role == access::Role::TimePicker => {
                     access::change_time(&mut self.session, instance, action)
@@ -1223,6 +1229,22 @@ impl<'doc> Page<'doc> {
             let at = hit.instance as usize;
             accepts(self.session.instances()[at].kind, scene.targets[at].control)
         }))
+    }
+
+    pub fn shows_busy(&mut self) -> Result<bool> {
+        self.speech.is_busy(&self.session)
+    }
+
+    pub fn announce(&mut self, text: &str) {
+        self.speech.said.add(text);
+    }
+
+    pub fn speech(&mut self, frame: u32, time: f64, is_covered: bool) -> Result<access::Speech> {
+        if !self.surface.accessibility {
+            self.speech.said.clear();
+            return Ok(access::Speech::default());
+        }
+        self.speech.told(&self.session, frame, time, is_covered)
     }
 
     pub fn read_accessibility(&mut self) -> Result<Vec<AccessNode>> {
@@ -2011,6 +2033,7 @@ impl<'doc> Page<'doc> {
                 });
             }
             let before = self.session.revision();
+            let bars = interaction.controls.bars;
             let changed = self.session.project(|session| {
                 interaction.view.reduces_motion = surface.reduces_motion;
                 interaction.controls.reduces_motion = surface.reduces_motion;
@@ -2134,6 +2157,7 @@ impl<'doc> Page<'doc> {
                     redraws |= scene.let_titles_go(held, time);
                 }
                 redraws |= self.display.show_thumbs(interaction.controls.thumbs(surface.now));
+                redraws |= !self.layout.native_loops && bars != interaction.controls.bars;
                 for input in inputs {
                     if let crate::controls::batch::Input::Key(key @ ("left" | "right")) = input.event
                         && let Some(focus) = interaction.controls.focus
@@ -2228,7 +2252,12 @@ impl<'doc> Page<'doc> {
                 self.slides.stop(self.layout.identity(e));
                 distance += target - self.layout.layout.tree.offset(e).x;
             }
-            changed |= self.layout.follow_scroll(e, distance);
+            let moved = self.layout.follow_scroll(e, distance);
+            changed |= moved;
+            if moved && self.layout.layout.tree.n(e).kind == crate::layout::tree::Kind::Scroll {
+                let bars = &mut self.interaction.get_or_insert_with(Box::default).controls.bars;
+                bars.scrolled = Some((self.layout.identity(e), surface.now));
+            }
             if self.looks_ahead {
                 self.layout.look_ahead(e, scroll.distance);
             }
@@ -2371,6 +2400,8 @@ impl<'doc> Page<'doc> {
         self.layout.outlined_at(surface.now, self.session.revision());
         self.layout.follow_press(&self.session, surface.now)?;
         self.layout.follow_signs(&self.session, surface.now)?;
+        let bars = self.interaction.as_ref().map(|state| state.controls.bars).unwrap_or_default();
+        self.layout.follow_scrollers(&self.session, bars, surface.now)?;
         if let Some(state) = &mut self.interaction
             && let Some(scene) = self.display.drawing_mut()
         {

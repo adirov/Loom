@@ -51,7 +51,7 @@ mod pose;
 pub mod reveal;
 mod row_press;
 pub mod scroll;
-mod scroll_bar;
+pub(crate) mod scroll_bar;
 pub mod search;
 pub mod shown_text;
 pub mod secret;

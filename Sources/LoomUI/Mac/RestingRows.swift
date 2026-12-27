@@ -72,10 +72,12 @@ extension Renderer {
         LoomRestingRows.needsNoLayer(element) && !isHostedElsewhere(element) && element.children.allSatisfy { onlyFresh && !LoomRestingRows.isFresh($0) || needsNoLayers($0, onlyFresh: onlyFresh) }
     }
 
+    func hasNoLayers(_ element: Element) -> Bool { element.renderObject == nil && element.children.allSatisfy(hasNoLayers) }
+
     func collectHosts(_ element: Element, all: Bool, opening: LoomRustPage?, into hosts: inout [Element]) -> Bool {
         if element.kind == .scene3D || element.kind == .keyEntry || element.kind.isInkedField && (all || element.kind != .textField) {
             let view = hostView as? LoomView, frame = view?.drawnFrameInRoot(element) ?? .zero
-            guard all || element.kind == .scene3D, !isHostedElsewhere(element), frame.size == element.frame.size, sequence(first: element, next: { $0.parent }).dropFirst().allSatisfy({
+            guard all || element.kind == .scene3D, !isHostedElsewhere(element), max(abs(frame.width - element.frame.width), abs(frame.height - element.frame.height)) < 0.01, sequence(first: element, next: { $0.parent }).dropFirst().allSatisfy({
                 (!$0.kind.isScroll || view?.drawnFrameInRoot($0).contains(frame) == true) && (!$0.hasExtendedStyle || $0.style.opacity == 1 && !$0.style.hidden && !$0.style.aboveNatives && !$0.style.belowNatives && LoomView.localPose($0).map { $0.m11 == 1 && $0.m22 == 1 } != false)
             }) else { return false }
             hosts.append(element)

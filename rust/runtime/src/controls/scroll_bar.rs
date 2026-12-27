@@ -3,22 +3,30 @@ use super::{
     batch::Scene,
     hit::HitWalk,
     scroll::{ScrollPosition, Scroller},
-    swift_max,
 };
+use crate::identity::InstanceId;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Bars {
+    pub shown: Option<InstanceId>,
+    pub scrolled: Option<(InstanceId, f64)>,
+}
+
+impl Bars {
+    pub fn show(&mut self, next: Option<InstanceId>, time: f64) {
+        if self.shown != next {
+            self.scrolled = self.shown.map(|old| (old, time)).or(self.scrolled);
+            self.shown = next;
+        }
+    }
+}
 
 impl Scene<'_> {
     pub(super) fn scroller(&self, instance: u32) -> Option<(ScrollPosition, Scroller)> {
         let t = self.targets.get(instance as usize)?;
-        let s = t.scroll.filter(|s| !s.horizontal)?;
-        let [top, bottom] = t.scroller_insets.map(|inset| swift_max(0., inset));
-        let bar = Scroller {
-            start: top,
-            track: s.viewport - top - bottom,
-            visible: s.viewport,
-            content: s.viewport + s.furthest,
-        };
-        (!t.hides_indicators && !t.control.busy && bar.track > 0. && bar.needed())
-            .then_some((s, bar))
+        let s = t.scroll?;
+        let bar = Scroller::over(&s, t.scroller_insets)?;
+        (!t.hides_indicators && !t.control.busy).then_some((s, bar))
     }
 
     pub(crate) fn bar_at(

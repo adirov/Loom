@@ -4,7 +4,7 @@ use crate::{
     geometry::{Affine, Edges},
     list::{BoxShape, Command, DisplayList, Error, Layer, Quad, Surface},
     picture_layer::{CornerClip, PictureLayer},
-    runtime::{Display, Op, RuntimeFrame, rectangle},
+    runtime::{Display, Op, RuntimeFrame, packed, rectangle},
 };
 use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage};
 
@@ -15,6 +15,7 @@ mod path;
 mod pictures;
 mod shadow;
 mod text;
+mod vector;
 pub use pictures::{Bitmap, PictureSource};
 pub use text::{GlyphMask, GlyphSource};
 
@@ -101,6 +102,7 @@ fn render(
                 frame,
                 radius: 0.,
                 corners: [false; 4],
+                smooth: false,
             },
             None,
             Affine::IDENTITY,
@@ -174,12 +176,25 @@ impl Painter<'_> {
                                 self.text(image, layer, frame, color, align, bounds)?;
                                 continue;
                             }
-                            let quad = rectangle(op, layer.opacity).ok_or_else(|| {
-                                Unsupported(match op {
-                                    Op::Vector { .. } => "vector",
-                                    _ => "unresolved corners",
-                                })
-                            })?;
+                            if let Op::Vector { .. } = op {
+                                self.vector(image, layer, op, bounds)?;
+                                continue;
+                            }
+                            if let Op::Corners { frame, color } = op {
+                                let (radii, smooth) = self.runtime.resources.corners(layer)?;
+                                if !radii.iter().all(|r| r.is_finite() && *r >= 0.) {
+                                    return Err(Error::Geometry.into());
+                                }
+                                let quad = Quad {
+                                    shape: BoxShape { frame, radii, smooth },
+                                    color: packed(color, layer.opacity),
+                                    ..Default::default()
+                                };
+                                self.quad(image, quad, bounds)?;
+                                continue;
+                            }
+                            let quad = rectangle(op, layer.opacity)
+                                .ok_or(Unsupported("unresolved corners"))?;
                             self.quad(image, quad, bounds)?;
                         }
                         if let Some(page) = hosted {
@@ -210,7 +225,6 @@ impl Painter<'_> {
         children: &[Command],
         clip: Edges,
     ) -> Result<(), PaintError> {
-        use PaintError::Unsupported;
         let (bounds, mask, opacity) = match layer {
             Layer::Clip(frame) => {
                 let part =
@@ -280,6 +294,7 @@ impl Painter<'_> {
                             frame: mask.rect.points(1.),
                             radius,
                             corners,
+                            smooth: mask.smooth,
                         },
                         Affine::IDENTITY,
                     )?;
@@ -291,12 +306,6 @@ impl Painter<'_> {
     }
 
     fn shape(&self, shape: BoxShape) -> Result<RoundedRect, PaintError> {
-        if shape.smooth && shape.radii != [0.; 4] {
-            return Err(PaintError::Unsupported("continuous corners"));
-        }
-        if shape.needs_contour() {
-            return Err(PaintError::Unsupported("wide corners"));
-        }
         let shape = RoundedRect::pixels(shape, self.scale);
         if !crate::list::frame_ok(shape.rect.points(1.)) {
             return Err(Error::Geometry.into());
@@ -307,6 +316,9 @@ impl Painter<'_> {
     fn quad(&self, image: &mut PictureLayer, quad: Quad, clip: Edges) -> Result<(), PaintError> {
         if quad.gradient.is_some() {
             return Err(PaintError::Unsupported("gradient"));
+        }
+        if quad.shape.needs_contour() {
+            return self.contoured(image, quad, clip);
         }
         if quad.shape.radii == [0.; 4] && !self.rounded_clip {
             let rect = Edges::frame(quad.shape.frame).device(self.scale, true);
@@ -341,6 +353,7 @@ impl Painter<'_> {
                 radius,
                 corners: [true; 4],
                 unit: 1.,
+                continuous: shape.smooth,
             };
             let inverse = Place {
                 a: 1.,

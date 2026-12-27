@@ -543,6 +543,39 @@ final class StreamedText {
         return drawn
     }
 
+    static func origin(_ box: TextBox, _ plan: TextRasterizer.Plan, in size: CGSize) -> CGPoint? {
+        guard let (_, height) = TextRasterizer.bitmapSize(plan.size, scale: plan.key.scale, outset: box.outset) else { return nil }
+        let scale = plan.key.scale
+        let width = ((plan.size.width + (plan.mode == 0 ? TextLayer.outset.width * 2 : 0)) * scale).rounded(.up)
+        let spareX = size.width * scale - width
+        let x = plan.mode == 1 ? 0 : plan.mode == 2 ? spareX : spareX / 2
+        let y = (size.height * scale - CGFloat(height)) / 2
+        return x == x.rounded() && y == y.rounded() ? CGPoint(x: x / scale, y: y / scale) : nil
+    }
+
+    static func show(_ drawn: [Band], on host: CALayer, layers: inout [CALayer], at origin: CGPoint, scale: CGFloat) {
+        LoomLayerTransaction.begin(animated: false)
+        if host.contents != nil { host.contents = nil }
+        while layers.count > drawn.count { layers.removeLast().removeFromSuperlayer() }
+        for (index, band) in drawn.enumerated() {
+            let layer: CALayer
+            if index < layers.count {
+                layer = layers[index]
+            } else {
+                layer = CALayer()
+                layer.anchorPoint = .zero
+                layer.edgeAntialiasingMask = []
+                layers.append(layer)
+            }
+            if layer.superlayer !== host { host.insertSublayer(layer, at: 0) }
+            let frame = CGRect(x: origin.x, y: origin.y + CGFloat(band.top) / scale, width: CGFloat(band.image.width) / scale, height: CGFloat(band.image.height) / scale)
+            if layer.contentsScale != scale { layer.contentsScale = scale }
+            if layer.frame != frame { layer.frame = frame }
+            if layer.contents as AnyObject? !== band.image { layer.contents = band.image }
+        }
+        LoomLayerTransaction.commit()
+    }
+
     static func join(_ images: [CGImage], space: CGColorSpace) -> CGImage? {
         guard let width = images.first?.width else { return nil }
         let height = images.reduce(0) { $0 + $1.height }
@@ -1988,38 +2021,15 @@ final class TextLayer: LoomLayer {
     }
 
     private func bandOrigin(_ box: TextBox, _ plan: TextRasterizer.Plan) -> CGPoint? {
-        guard glyphs == nil, shader == nil, !textTrackOnSelf, !sampledContents,
-              let (_, height) = TextRasterizer.bitmapSize(plan.size, scale: plan.key.scale, outset: box.outset) else { return nil }
-        let scale = plan.key.scale
-        let width = ((plan.size.width + (plan.mode == 0 ? Self.outset.width * 2 : 0)) * scale).rounded(.up)
-        let spareX = bounds.width * scale - width
-        let x = plan.mode == 1 ? 0 : plan.mode == 2 ? spareX : spareX / 2
-        let y = (bounds.height * scale - CGFloat(height)) / 2
-        return x == x.rounded() && y == y.rounded() ? CGPoint(x: x / scale, y: y / scale) : nil
+        guard glyphs == nil, shader == nil, !textTrackOnSelf, !sampledContents else { return nil }
+        return StreamedText.origin(box, plan, in: bounds.size)
     }
 
     private func showBands(_ drawn: [StreamedText.Band], at origin: CGPoint, scale: CGFloat) {
-        LoomLayerTransaction.begin(animated: false)
         dropGPUIText()
-        if contents != nil { contents = nil }
-        while bands.count > drawn.count { bands.removeLast().removeFromSuperlayer() }
-        for (index, band) in drawn.enumerated() {
-            let layer: CALayer
-            if index < bands.count {
-                layer = bands[index]
-            } else {
-                layer = CALayer()
-                layer.anchorPoint = .zero
-                layer.edgeAntialiasingMask = []
-                insertSublayer(layer, at: 0)
-                bands.append(layer)
-            }
-            let frame = CGRect(x: origin.x, y: origin.y + CGFloat(band.top) / scale, width: CGFloat(band.image.width) / scale, height: CGFloat(band.image.height) / scale)
-            if layer.contentsScale != scale { layer.contentsScale = scale }
-            if layer.frame != frame { layer.frame = frame }
-            if layer.contents as AnyObject? !== band.image { layer.contents = band.image }
-        }
-        LoomLayerTransaction.commit()
+        var shown = bands
+        StreamedText.show(drawn, on: self, layers: &shown, at: origin, scale: scale)
+        bands = shown
         if displayedBox !== box {
             displayedBox = box
             (renderer?.hostView as? LoomView)?.invalidateRenderedText()

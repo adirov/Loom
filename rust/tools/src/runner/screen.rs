@@ -1101,7 +1101,9 @@ impl Screen<'_> {
                         .evaluate(loom_runtime::model::ExprId(index as u32), a, |values, v| {
                             Ok(export(values, v))
                         })
-                        .map_err(|_| format!("{name} could not run in this test"))?
+                        .map_err(|e| {
+                            format!("{name} could not run in this test: {}", error(self.doc, e))
+                        })?
                 })?;
                 self.mocks.take(&mut self.calls)?;
                 Ok(value)
