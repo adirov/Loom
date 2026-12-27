@@ -11,6 +11,7 @@ extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attri
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_inside(uint64_t,uint64_t,uint32_t,uint32_t,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
+extern uint64_t loom_ca_letters(uint64_t,uint64_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
 typedef struct { double scale, x, y; } Placement;
@@ -449,6 +450,7 @@ static void paintDrawnBox(CALayer *layer, LoomDisplayLayer *dl, CGRect bounds, c
         dlSetBgRgba(dl, NO, NULL);
         dlClearMask(dl);
         dlSetCorners(dl, 0, kAllCorners, NO);
+        dlSetClips(dl, YES);
     } else {
         layer.backgroundColor = NULL;
         layer.mask = nil;
@@ -514,7 +516,6 @@ static void paintDrawnBox(CALayer *layer, LoomDisplayLayer *dl, CGRect bounds, c
         if (!CGRectEqualToRect(dl->_mContentsRect, crect)) { dl->_mContentsRect = crect; dl.contentsRect = crect; }
         if (dl->_mGravity != kCAGravityLeft && ![dl->_mGravity isEqualToString:kCAGravityLeft]) { dl->_mGravity = kCAGravityLeft; dl.contentsGravity = kCAGravityLeft; }
         dl->_dirty |= LoomDirtyContents;
-        dlSetClips(dl, YES);
     } else {
         layer.contentsScale = scale;
         layer.contentsRect = crect;
@@ -838,6 +839,7 @@ static LoomDisplayLayer *dequeuePlain(LoomMacDisplay *display, uint32_t kind) {
 
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
+    if (layer.animationKeys.count || layer.mask.name) { [layer removeFromSuperlayer]; retireObject(layer); return; }
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
         uint32_t d = dl->_dirty;
@@ -873,7 +875,7 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if ([layer isKindOfClass:LoomDisplayShapeLayer.class] && display->_shapePool.count < 64) {
         LoomDisplayShapeLayer *sl = (LoomDisplayShapeLayer *)layer;
         sl.path = NULL;
-        sl.fillColor = NULL;
+        sl.fillColor = CGColorGetConstantColor(kCGColorBlack);
         sl.strokeColor = NULL;
         sl.lineWidth = 1;
         if (sl->_usedPath) {
@@ -1007,6 +1009,11 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 
 - (CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal {
     return [_pinned objectForKey:@((uint64_t)node << 32 | ordinal)];
+}
+
+- (CALayer *)lettersOnPage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal {
+    if (!_handle || !loom_ca_letters) return nil;
+    return getLayer(_layers, loom_ca_letters(_handle,page,node,ordinal));
 }
 
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal {
@@ -1265,6 +1272,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     }
     switch (s->kind) {
         case rowPinned:
+            if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             if (!display->_pinned) display->_pinned = [NSMapTable strongToWeakObjectsMapTable];
             [display->_pinned setObject:layer forKey:@((uint64_t)s->args[0] << 32 | (uint64_t)s->args[1])];
             break;

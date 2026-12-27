@@ -10,7 +10,7 @@ fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
     if dry && !fix {
         return Err("--dry-run needs --fix".into());
     }
-    let config = parsed.environment()?;
+    let config = parsed.runtime_environment()?;
     let env = config.env;
     let repo = config.root.as_deref();
     let words = parsed.words;

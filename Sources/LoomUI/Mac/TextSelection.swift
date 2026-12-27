@@ -63,6 +63,7 @@ extension LoomView {
         textSelection.range = textSelection.element == nil ? LoomTextSelectionRules.none : range
         textSelection.string = textSelection.element.flatMap { textBox($0)?.string } ?? ""
         renderer.selectionHolder = textSelection.element
+        defer { rustPage?.showSelection() }
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
         if let previous = previous, previous !== textSelection.element {
@@ -100,6 +101,7 @@ extension LoomView {
         guard textSelectionPermitted else { clearTextSelection(); return }
         guard let e = textSelection.element else { return }
         (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
+        rustPage?.showSelection()
     }
 
     func observeKeyWindow(_ window: LoomHostWindow?) {

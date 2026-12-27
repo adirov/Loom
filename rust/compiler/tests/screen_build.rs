@@ -170,3 +170,25 @@ fn build_inputs_hash_decoded_text_and_report_file_failures() {
     assert!(profile.compile_screen(&page, |_| Ok(())).unwrap_err().contains("the correct format"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn folder_profile_combines_host_modules_and_registry_libraries() {
+    use loom_compiler::command::driver::Profile;
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("loom-folder-profile-{}", std::process::id()));
+    let modules = dir.join("modules");
+    fs::create_dir_all(&modules).unwrap();
+    fs::write(modules.join("labels.loom"), "func title() = \"Title\"").unwrap();
+    let catalog = br#"[
+        {"name":"texts","scope":"registry","functions":[{"name":"label","parameters":["text"]}]},
+        {"name":"hidden","scope":"host","functions":[{"name":"label","parameters":["text"]}]}
+    ]"#;
+    let profile = Profile::for_folder("component Card(value) { Text(value) }", catalog, &modules).unwrap();
+    let file = dir.join("screen.loom");
+    fs::write(&file, "import texts\nimport labels from \"telegram:labels\"\nCard(value: texts.label(labels.title()))")
+        .unwrap();
+    assert!(profile.compile_screen(&file, |_| Ok(())).unwrap().binary.is_some());
+    fs::write(&file, "import hidden\nText(hidden.label(\"x\"))").unwrap();
+    assert!(profile.compile_screen(&file, |_| Ok(())).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}

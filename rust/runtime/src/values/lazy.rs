@@ -64,6 +64,7 @@ pub(crate) struct LazyWireShape {
 }
 
 pub(crate) struct CompactData {
+    pub(crate) snapshot: Option<Box<crate::session::Snapshot>>,
     pub(crate) blocks: Box<[Box<[u8]>]>,
     pub(crate) offsets: Box<[u32]>,
     pub(crate) wire_shapes: Box<[LazyWireShape]>,
@@ -73,6 +74,7 @@ pub(crate) struct CompactData {
 impl CompactData {
     pub(crate) fn empty() -> Self {
         Self {
+            snapshot: None,
             blocks: Box::new([]),
             offsets: Box::new([]),
             wire_shapes: Box::new([]),
@@ -90,6 +92,7 @@ pub(crate) struct LazyBacking {
     pub(crate) sorted_input: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct ChunkData {
     pub(crate) text: String,
     pub(crate) ends: Vec<u32>,
@@ -302,10 +305,14 @@ pub(crate) struct CompactPacker {
 
 impl CompactPacker {
     pub(crate) fn new(expected_rows: usize) -> Self {
+        Self::with_capacity(expected_rows, 64 << 10)
+    }
+
+    pub(crate) fn with_capacity(expected_rows: usize, bytes: usize) -> Self {
         Self {
             blocks: Vec::with_capacity(expected_rows.div_ceil(BLOCK_ROWS)),
             offsets: Vec::with_capacity(expected_rows),
-            buf: Vec::with_capacity(64 << 10),
+            buf: Vec::with_capacity(bytes.min(64 << 10)),
             in_block: 0,
             total_bytes: 0,
         }
@@ -527,6 +534,7 @@ impl CompactPacker {
             self.blocks.push(self.buf.as_slice().into());
         }
         Arc::new(CompactData {
+            snapshot: None,
             blocks: self.blocks.into_boxed_slice(),
             offsets: self.offsets.into_boxed_slice(),
             wire_shapes,
@@ -578,6 +586,10 @@ pub(crate) fn peek_two_slices<'a>(
     pos_a: Option<usize>,
     pos_b: Option<usize>,
 ) -> Option<(Option<&'a [u8]>, Option<&'a [u8]>)> {
+    if let Some(snapshot) = &backing.data.snapshot {
+        let get = |pos: Option<usize>| pos.and_then(|p| snapshot.field(row_index, p));
+        return Some((get(pos_a), get(pos_b)));
+    }
     let mut cur = backing.row_slice(row_index)?;
     let shapes = &backing.data.wire_shapes;
     match (pos_a, pos_b) {
@@ -1218,6 +1230,19 @@ impl<'a> ChunkDecoder<'a> {
 fn decode_chunk(chunk: &LazyChunk, chunk_idx: usize) -> ChunkData {
     let backing = &chunk.backing;
     let first = chunk.first_row as usize;
+    let local;
+    let (backing, first) = if let Some(snapshot) = &backing.data.snapshot {
+        let Some(data) = snapshot.block(first, chunk.row_count as usize) else {
+            return ChunkData::default();
+        };
+        local = LazyBacking { data, ..**backing };
+        if !snapshot.matches(&local, first, chunk.row_count as usize) {
+            return ChunkData::default();
+        }
+        (&local, 0)
+    } else {
+        (backing.as_ref(), first)
+    };
     let count = chunk.row_count as usize;
     let field_count = backing.field_count as usize;
     let base = LAZY_BASE | ((chunk_idx as u32) << LOCAL_BITS);

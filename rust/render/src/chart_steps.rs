@@ -2,7 +2,7 @@ use super::{Error, Frame, Label, MAX_COMMANDS, Snapshot, StepFills, packed};
 use crate::{
     TableRange,
     geometry::Affine,
-    list::{Command, Layer, Path, PathStyle},
+    list::{ColorStop, Command, Gradient, Layer, Path, PathStyle},
 };
 use loom_runtime::display::ChartSource;
 
@@ -151,10 +151,36 @@ impl StepFills {
         mitered: bool,
         preview: bool,
     ) -> Result<(), Error> {
+        self.chart_path(
+            area,
+            points,
+            color,
+            PathStyle::Stroke {
+                width: if preview && !mitered { 1. } else { 2. },
+                miter: 10.,
+                cap: u32::from(!mitered),
+                join: u32::from(!mitered),
+                dash: TableRange::default(),
+            },
+            None,
+        )
+    }
+
+    fn chart_path(
+        &mut self,
+        area: Frame,
+        points: impl ExactSizeIterator<Item = (f64, f64)>,
+        color: u32,
+        style: PathStyle,
+        gradient: Option<Gradient>,
+    ) -> Result<(), Error> {
+        let closed = matches!(style, PathStyle::Fill { .. });
         if points.len() < 2 {
             return Ok(());
         }
-        if points.len() > MAX_COMMANDS.saturating_sub(self.verbs.len()) {
+        if points.len().saturating_add(usize::from(closed))
+            > MAX_COMMANDS.saturating_sub(self.verbs.len())
+        {
             return Err(Error::Limit);
         }
         let count = points.len() as u32;
@@ -162,7 +188,7 @@ impl StepFills {
         self.paths.push(Path {
             verbs: TableRange {
                 start: self.verbs.len() as u32,
-                count,
+                count: count + u32::from(closed),
             },
             coordinates: TableRange {
                 start: self.coordinates.len() as u32,
@@ -170,22 +196,20 @@ impl StepFills {
             },
             transform: Affine::IDENTITY,
             color,
-            gradient: None,
-            style: PathStyle::Stroke {
-                width: if preview && !mitered { 1. } else { 2. },
-                miter: 10.,
-                cap: u32::from(!mitered),
-                join: u32::from(!mitered),
-                dash: TableRange::default(),
-            },
+            gradient,
+            style,
         });
         for (index, (x, y)) in points.enumerate() {
             self.verbs.push(u8::from(index != 0));
             self.coordinates
                 .extend([(area.x + x) as f32, (area.y + y) as f32]);
         }
+        if closed {
+            self.verbs.push(4);
+        }
         Ok(())
     }
+
     fn chart_clip(&mut self, clip: Layer) {
         if !self.commands.is_empty() {
             self.commands.insert(
@@ -217,10 +241,53 @@ impl StepFills {
         let area = chart.plot;
         let secondary = packed(theme.token("secondary"), 1.);
         let colors = Self::chart_colors(snapshot, &chart.colors);
-        if chart.strokes.len() + chart.vertical.len() * 2 + chart.horizontal.len() + 5
-            > MAX_COMMANDS
-        {
+        let fill_alpha = source.area_fill_alpha();
+        let paths = chart.strokes.len() * if fill_alpha.is_some() { 2 } else { 1 };
+        if paths + chart.vertical.len() * 2 + chart.horizontal.len() + 5 > MAX_COMMANDS {
             return Err(Error::Limit);
+        }
+        if let Some(alpha) = fill_alpha {
+            for (index, points) in chart.strokes.iter().rev() {
+                let (Some(&color), [first, .., last]) = (colors.get(*index), points.as_slice())
+                else {
+                    continue;
+                };
+                let top = points.iter().map(|p| p.y).fold(area.height, f64::min);
+                if top >= area.height {
+                    continue;
+                }
+                let opacity = alpha * (1. - top.max(0.) / area.height);
+                let rgb = color & 0xffffff00;
+                let gradient = Gradient {
+                    angle: 180.,
+                    stops: TableRange {
+                        start: drawing.stops.len() as u32,
+                        count: 2,
+                    },
+                };
+                drawing.stops.extend([
+                    ColorStop {
+                        at: 0.,
+                        color: rgb | (f64::from(color & 255) * opacity).round() as u32,
+                    },
+                    ColorStop { at: 1., color: rgb },
+                ]);
+                let floor = [(last.x, area.height), (first.x, area.height)];
+                let outline = (0..points.len() + 2).map(|i| {
+                    if i < points.len() {
+                        (points[i].x, points[i].y)
+                    } else {
+                        floor[i - points.len()]
+                    }
+                });
+                drawing.chart_path(
+                    area,
+                    outline,
+                    color,
+                    PathStyle::Fill { even_odd: false },
+                    Some(gradient),
+                )?;
+            }
         }
         for (index, points) in chart.strokes {
             if let Some(&color) = colors.get(index) {

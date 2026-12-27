@@ -193,6 +193,11 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.quote(layer)
     }
+    fn search_shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(0.) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.shift(layer)
+    }
     fn text_icons(&self, layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }

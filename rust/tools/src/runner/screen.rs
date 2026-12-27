@@ -578,6 +578,7 @@ impl Screen<'_> {
                         modifiers: 0,
                     }
                 },
+                |_, _| None,
             )
             .map_err(reason)?;
         let handled = !changes.is_empty();

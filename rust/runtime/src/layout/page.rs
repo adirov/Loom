@@ -5,7 +5,7 @@ use super::geometry::{Report, Target};
 use super::legend::Legend;
 use super::shapes;
 use super::rows::NONE_ROW;
-use super::style::{Input, LayoutStyle, flag};
+use super::style::{Align, Input, LayoutStyle, flag};
 use super::templates::NodeTemplates;
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
@@ -14,9 +14,10 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Theme,
 };
+use crate::controls::Point;
 use crate::identity::InstanceId;
-use crate::model::Value;
-use crate::session::{Edit, EvaluatedProperty, Instance, Kept, RowFacts, RowInputs, Session};
+use crate::model::{Frame, Value};
+use crate::session::{Edit, EvaluatedProperty, HostRows, Instance, Kept, RowFacts, RowInputs, Session};
 use std::collections::hash_map::Entry;
 use crate::values::{Error, Result, Values};
 use std::hash::{Hash, Hasher};
@@ -134,6 +135,7 @@ pub(super) mod side {
     pub(super) const STEP_SCALE: u16 = 1 << 8;
     pub(super) const LEGEND: u16 = 1 << 9;
     pub(super) const REFRESHED: u16 = 1 << 10;
+    pub(super) const CHART: u16 = 1 << 11;
 }
 
 #[derive(Clone, Copy)]
@@ -156,6 +158,16 @@ pub struct TextItem<'a> {
     pub instance: u32,
 }
 
+pub struct TextSpot {
+    pub instance: u32,
+    pub text: String,
+    pub spans: Value,
+    pub inner: Frame,
+    pub align: Align,
+    pub natural: bool,
+    pub point: Point,
+}
+
 #[derive(Clone, Copy)]
 pub struct TextPrep {
     pub instance: u32,
@@ -168,6 +180,7 @@ pub trait TextHost {
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
+    fn weighted_width(&mut self, _label: &str, _size: f32, _weight: &str) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {
         self.text(item, width)
@@ -198,6 +211,9 @@ pub trait TextHost {
         None
     }
     fn first_baseline(&mut self, _: InstanceId) -> Option<f64> {
+        None
+    }
+    fn text_link(&mut self, _: TextSpot, _: &Session<'_>) -> Option<String> {
         None
     }
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
@@ -234,10 +250,13 @@ pub struct PageLayout {
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) native_loops: bool,
     pub(super) host_insets: Option<[f64; 2]>,
+    host_rows: Vec<HostRows>,
     pub(super) inset_scroll: u32,
     pub(crate) spaces: GradientSpaces,
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     pub(super) open_searches: Vec<InstanceId>,
+    pub(crate) search_turns: Vec<(InstanceId, f64)>,
+    pub(super) outlined: (f64, u64, u64),
     worn: u64,
     pub(super) passes: u64,
     pub(super) rested: Option<Rest>,
@@ -261,6 +280,7 @@ pub struct PageLayout {
     pub(crate) cubes: crate::display::Cubes,
     pub(crate) tabs: crate::display::Tabs,
     pub(crate) step_scales: crate::display::StepScales,
+    pub(crate) charts: crate::controls::charts::Charts,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
@@ -325,10 +345,13 @@ impl Default for PageLayout {
             wallpaper: Default::default(),
             native_loops: false,
             host_insets: None,
+            host_rows: Vec::new(),
             inset_scroll: NIL,
             spaces: Default::default(),
             outline: None,
             open_searches: Vec::new(),
+            search_turns: Vec::new(),
+            outlined: (0., 0, 0),
             worn: 0,
             passes: 0,
             rested: None,
@@ -350,6 +373,7 @@ impl Default for PageLayout {
             cubes: Default::default(),
             tabs: Default::default(),
             step_scales: Default::default(),
+            charts: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
             text_morphs: Default::default(),
@@ -814,6 +838,33 @@ impl PageLayout {
         content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
     }
 
+    pub fn text_spot(&self, session: &Session<'_>, instance: u32, point: Point) -> Result<Option<TextSpot>> {
+        let item = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+        if Kind::from_code(item.kind) != Some(Kind::Text)
+            || crate::controls::field_capture::uses_host_text(item.kind, props, session.values())?
+        {
+            return Ok(None);
+        }
+        let e = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let (text, spans) = content(session.values(), Kind::Text, props)?;
+        let (frame, padding) = (self.layout.tree.n(e).frame, self.insets(e));
+        Ok(Some(TextSpot {
+            instance,
+            text,
+            spans,
+            inner: Frame {
+                x: padding.leading,
+                y: padding.top,
+                width: (frame.width - padding.horizontal()).max(0.),
+                height: (frame.height - padding.vertical()).max(0.),
+            },
+            align: self.text_align(e),
+            natural: self.paint(e).natural,
+            point,
+        }))
+    }
+
     pub fn text_size<H: TextHost>(
         &self,
         session: &Session<'_>,
@@ -869,6 +920,19 @@ impl PageLayout {
             self.rested = None;
         }
         moved
+    }
+
+    pub(super) fn host_rows(&self, list: u32) -> Option<&HostRows> {
+        self.host_rows.iter().find(|rows| rows.node == self.node(list))
+    }
+
+    pub(crate) fn set_host_rows(&mut self, rows: Vec<HostRows>) -> bool {
+        let changed = self.host_rows != rows;
+        if changed {
+            self.host_rows = rows;
+            self.rested = None;
+        }
+        changed
     }
 
     pub(crate) fn first_scroll(&self, e: u32) -> Option<u32> {
@@ -1440,6 +1504,9 @@ impl PageLayout {
                 if side & side::STEP_SCALE != 0 {
                     self.step_scales.forget(e);
                 }
+                if side & side::CHART != 0 {
+                    self.charts.forget(e);
+                }
                 if side & side::IMAGE_FADE != 0 {
                     self.image_fades.forget(e);
                 }
@@ -1641,8 +1708,12 @@ impl PageLayout {
         } else if side & side::ENTRANCE != 0 {
             self.entrances.style(e, "");
         }
+        if matches!(kind, Kind::Chart | Kind::ChartPreview | Kind::ChartLegend) {
+            self.charts.update(e, kind, session.values(), props);
+            side |= side::CHART;
+        }
         if kind == Kind::Chart {
-            self.step_scales.update(e, session.values(), props);
+            self.step_scales.update(e, session.values(), props, &self.charts);
             side |= side::STEP_SCALE;
         }
         if kind == Kind::Image {
@@ -2169,6 +2240,10 @@ impl PageLayout {
         match measure.failure {
             Some(error) => Err(error),
             None => {
+                if !self.charts.is_empty() {
+                    let bound = &self.bound;
+                    self.charts.measure(&self.layout, session, |e| bound[e as usize].instance, host);
+                }
                 if self.is_calm() {
                     self.laid = Some(self.layout_key(viewport));
                 }

@@ -130,6 +130,7 @@ impl<'a> Bar<'a> {
                 &mut self.page,
                 &input,
                 tap,
+                |_, _| None,
             )
             .unwrap();
     }

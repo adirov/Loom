@@ -667,3 +667,54 @@ fn a_glyph_range_draws_only_its_part_of_the_text() {
         assert!(whole == back);
     }
 }
+
+fn clicked_link(page: &mut Page<'_>, surface: PageSurface, measure: &mut DesktopMeasurer, x: f64, y: f64) -> Option<String> {
+    use loom_render::runtime::{PageInput, Point, Tap, TimedInput};
+    let point = Point { x, y };
+    let release = PageInput::Release { point, window_local: None, cancelled: false };
+    let inputs = [PageInput::Press { point }, release].map(|event| TimedInput { time: surface.now, event });
+    let tap = |_, _, _| Tap { local: point, window: point, modifiers: 0 };
+    page.step_inputs(&[], &inputs, surface, measure, tap).unwrap();
+    page.take_unhandled_link()
+}
+
+#[test]
+fn links_are_where_swift_finds_them() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let mut answers = 0;
+    for part in include_str!("tests/link_areas.txt").split("page ").skip(1) {
+        let mut lines = part.lines();
+        let [name, direction, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let mut measure = DesktopMeasurer::new(1.);
+        let viewport = Size { width: 200., height: 120. };
+        let surface = PageSurface { viewport, right_to_left: direction == "rtl", ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        for line in lines {
+            let mut words = line.split(' ');
+            let mut row = || words.next().unwrap().parse::<u32>().unwrap();
+            let rows = [row(), row()];
+            let areas: Vec<_> = words
+                .map(|word| {
+                    let (range, target) = word.split_once('=').unwrap();
+                    let (from, to) = range.split_once('-').unwrap();
+                    (from.parse::<u32>().unwrap()..to.parse().unwrap(), target)
+                })
+                .collect();
+            for (row, area) in rows.iter().flat_map(|row| areas.iter().map(move |(area, _)| (*row, area))) {
+                for column in [area.start.wrapping_sub(1), area.start, area.end - 1, area.end] {
+                    if column >= 400 {
+                        continue;
+                    }
+                    let expected = areas.iter().find(|(area, _)| area.contains(&column)).map(|(_, target)| *target);
+                    let [x, y] = [column, row].map(|half| f64::from(half) / 2. + 0.25);
+                    let found = clicked_link(&mut page, surface, &mut measure, x, y);
+                    assert_eq!(found.as_deref(), expected, "{name} {x} {y}");
+                    answers += 1;
+                }
+            }
+        }
+    }
+    assert!(answers > 1000, "{answers}");
+}

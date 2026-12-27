@@ -1,0 +1,20 @@
+state days = [1704067200.0, 1704153600.0, 1704240000.0, 1704326400.0, 1704412800.0]
+state series = [
+    ["id": "y0", "name": "Joined", "values": [10.0, 20.0, 30.0, 40.0, 50.0]],
+    ["id": "y1", "name": "Left", "values": [5.0, 10.0, 15.0, 20.0, 25.0]]
+]
+state kind = "line"
+state options = ["minRange": 0.1]
+state range = [0.0, 1.0]
+state visible = ["y0", "y1"]
+state busy = false
+VStack(spacing: 0) {
+    Chart(type: kind, series: series, x: days, range: $range, visible: $visible, options: options).height(250).fillWidth()
+        .onZoom { emit("zoom", x, index) }
+        .onZoomOut { emit("zoomOut") }
+        .onTap { emit("tapped") }
+    ChartPreview(type: kind, series: series, x: days, range: $range, visible: $visible, options: options).height(48).fillWidth().disabled(busy)
+        .onChange { emit("range", newValue) }
+    ChartLegend(series: series, visible: $visible).fillWidth()
+        .onChange { emit("visible", newValue) }
+}

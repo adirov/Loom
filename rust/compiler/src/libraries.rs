@@ -55,6 +55,10 @@ pub struct Library {
 impl Library {
     pub fn from_json(text: &str) -> Result<Library, String> {
         let value = json::read(text.as_bytes(), 1 << 20, 8, false).ok_or("a library manifest must be JSON")?;
+        Self::from_value(&value)
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Library, String> {
         let text = |v: Option<&Value>, what: &str| {
             v.and_then(Value::as_str).map(str::to_owned).ok_or(format!("{what} must be text"))
         };

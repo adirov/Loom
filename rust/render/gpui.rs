@@ -300,6 +300,9 @@ struct Batch<'a> {
     waves: Vec<(usize, exit_groups::Wave)>,
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
+    bending: Option<scene_batch::Bending>,
+    has_edge: bool,
+    stops: Vec<(usize, Frame, f64)>,
     marks: swap_groups::Marks,
     #[cfg(feature = "capture")]
     retrying: bool,
@@ -337,6 +340,9 @@ impl<'a> Batch<'a> {
             waves: Vec::new(),
             former: None,
             swapped: Vec::new(),
+            bending: None,
+            has_edge: false,
+            stops: Vec::new(),
             marks: Default::default(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),

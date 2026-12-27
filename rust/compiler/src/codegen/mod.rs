@@ -619,6 +619,7 @@ pub type Resolver<'r> = &'r dyn Fn(&str, Option<&str>) -> std::result::Result<Mo
 pub(crate) enum Capture<'a> {
     Document,
     SourceMap(&'a mut crate::SourceMap),
+    Check(&'a mut dyn FnMut()),
     Families(&'a mut Vec<String>),
 }
 
@@ -631,14 +632,18 @@ pub(crate) fn compile<'a>(
     binary_assets: Option<crate::BinaryAssets<'a>>,
     capture: Capture<'_>,
 ) -> Result<Compiled> {
-    let (source_map, families) = match capture {
-        Capture::Document => (None, None),
-        Capture::SourceMap(map) => (Some(map), None),
-        Capture::Families(families) => (None, Some(families)),
+    let (source_map, families, check) = match capture {
+        Capture::Document => (None, None, None),
+        Capture::SourceMap(map) => (Some(map), None, None),
+        Capture::Families(families) => (None, Some(families), None),
+        Capture::Check(scan) => (None, None, Some(scan)),
     };
     let scans = performance_checks && options.lints && !source.as_bytes().contains(&1);
     let (mut codegen, original) = codegen(source, options, options.lints, scans, source_map.is_some(), families)?;
-    codegen.retain_expressions = source_map.is_some();
+    codegen.retain_expressions = source_map.is_some() || check.is_some();
+    if let Some(scan) = check {
+        scan();
+    }
     if codegen.retain_expressions || (options.lints && (performance_checks || source.contains("for") || codegen.modules.is_some())) {
         codegen.view_sites = Some(ViewSites::new(options, codegen.modules.as_deref()));
     }
@@ -662,14 +667,16 @@ pub(crate) fn compile<'a>(
     }
     let mut document_functions = BTreeMap::new();
     let mut symbols = None;
-    if let (Some(map), Some(sites)) = (source_map, codegen.view_sites.take()) {
-        document_functions = codegen.document_function_table();
+    if let Some(sites) = codegen.view_sites.take().filter(|_| codegen.retain_expressions) {
         symbols = Some(sites.symbols);
-        for (index, start) in sites.nodes {
-            if let Some(&end) = codegen.file.spans.get(&start)
-                && start < end
-            {
-                map.insert(index, start..end);
+        if let Some(map) = source_map {
+            document_functions = codegen.document_function_table();
+            for (index, start) in sites.nodes {
+                if let Some(&end) = codegen.file.spans.get(&start)
+                    && start < end
+                {
+                    map.insert(index, start..end);
+                }
             }
         }
     }
@@ -941,6 +948,12 @@ impl<'a> Codegen<'a> {
 
     fn host_function(&mut self, name: &str, argc: usize, kind: FunctionKind, l: Location, module: i32) -> Result<i32> {
         let (library, member) = name.split_once('.').unwrap_or((name, ""));
+        if self.modules.as_ref().and_then(|m| m.aliases.get(&module)).is_some_and(|names| names.contains(library)) {
+            return Err(error(
+                format!("{name} is not a function {library} exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns"),
+                Some(l),
+            ));
+        }
         if !self.imports_library(library, module) {
             return Err(error(format!("add `import {library}` to use {name}"), Some(l)));
         }

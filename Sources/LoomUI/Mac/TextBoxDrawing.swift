@@ -240,16 +240,19 @@ extension TextBox {
     }
 
     private func drawSelection(_ selection: (range: NSRange, color: CGColor)?, in ctx: CGContext) {
-        guard let selection else { return }
-        let rects = selectionRects(selection.range)
-        guard let height = rects.map(\.height).min() else { return }
+        guard let selection, let path = selectionPath(selection.range) else { return }
         ctx.setFillColor(selection.color)
-        if usesRectangularSelection {
-            ctx.addRects(rects.map(\.standardized))
-        } else {
-            ctx.addPath(LoomSelectionShape.path(rects, radius: LoomSelectionShape.radius(lineHeight: height)))
-        }
+        ctx.addPath(path)
         ctx.fillPath()
+    }
+
+    func selectionPath(_ range: NSRange) -> CGPath? {
+        let rects = selectionRects(range)
+        guard let height = rects.map(\.height).min() else { return nil }
+        guard usesRectangularSelection else { return LoomSelectionShape.path(rects, radius: LoomSelectionShape.radius(lineHeight: height)) }
+        let path = CGMutablePath()
+        path.addRects(rects.map(\.standardized))
+        return path
     }
 
     func underlines(_ line: LoomShapedLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [TextPieceSlab]?)] {

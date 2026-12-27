@@ -9,7 +9,7 @@ use loom_runtime::{
     },
     model::{Trust, Value},
     page::{Page, Scroll, Surface},
-    session::{Event, OpenError, Session},
+    session::{Event, HostRows, OpenError, Session},
     values::Error,
 };
 
@@ -1137,4 +1137,41 @@ fn open_hosted_applies_insets_wallpaper_and_native_loops_in_one_present() {
         one_step.snapshot().unwrap().display.ops,
         two_step.snapshot().unwrap().display.ops
     );
+}
+
+#[test]
+fn host_rows_controls_lazy_realization_and_retirement() {
+    use loom_runtime::{model::SlotId, session::Input};
+    let hex = "4c4f4f4d0900070004726f7773016b0168072363633333323208696e66696e69747906626f74746f6d0000010106000003010100020200030202020003030004110003110005040b01020d0005050010000327010028010122050201000d00010100030001010c0003550005060d0005050f0005050102030000070000";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let rows_data: Vec<[(&str, Input<'_>); 2]> = (0..2000)
+        .map(|i| [("k", Input::Int(i)), ("h", Input::Double(40.0))])
+        .collect();
+    let rows_inputs: Vec<Input<'_>> = rows_data.iter().map(|r| Input::Record(r)).collect();
+    let initial = [(SlotId(0), Input::List(&rows_inputs))];
+    let mut host = Host::default();
+    let mut page = Page::open_hosted_with_chunks(
+        &data,
+        Trust::App,
+        &initial,
+        None,
+        &[],
+        Default::default(),
+        surface(),
+        None,
+        vec![HostRows { node: 1, range: 1985..2000, retained: vec![] }],
+        (loom_runtime::display::HostWallpaper::Plain, 0),
+        &mut host,
+    )
+    .unwrap();
+    let list_id = page.snapshot().unwrap().session.instances().iter().find(|i| i.node.0 == 1).unwrap().identity;
+    assert_eq!(page.snapshot().unwrap().session.lazy_rows(list_id), Some((2000, 1985..2000)));
+    page.set_host_rows(vec![HostRows { node: 1, range: 1960..1980, retained: vec![1940] }]);
+    page.step(&[], &[], surface(), &mut host).unwrap();
+    assert_eq!(page.snapshot().unwrap().session.lazy_rows(list_id), Some((2000, 1960..1980)));
+    assert_eq!(page.snapshot().unwrap().session.retained_rows(list_id), Some(&[1940][..]));
+    page.set_host_rows(vec![HostRows { node: 1, range: 0..0, retained: vec![] }]);
+    page.step(&[], &[], surface(), &mut host).unwrap();
+    assert_eq!(page.snapshot().unwrap().session.lazy_rows(list_id), Some((2000, 0..0)));
+    assert_eq!(page.snapshot().unwrap().session.retained_rows(list_id), Some(&[][..]));
 }

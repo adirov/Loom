@@ -9,6 +9,7 @@ pub mod legend;
 mod lists;
 mod load_more;
 mod focus_outline;
+pub use focus_outline::SEARCH_SLIDE;
 pub mod page;
 mod opening;
 mod overscan;

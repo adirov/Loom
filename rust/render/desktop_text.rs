@@ -89,6 +89,7 @@ pub(super) fn spans<'a>(
     inline: &mut Vec<Inline>,
     highlights: &mut Vec<super::desktop_highlights::Highlight>,
     spoilers: &mut Vec<TableRange>,
+    links: &mut Vec<super::desktop_highlights::Link<'a>>,
     quote: &mut Option<super::desktop_quotes::Quote<'a>>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
@@ -123,7 +124,7 @@ pub(super) fn spans<'a>(
         let mut padding = None;
         let (mut badge, mut pill, mut block) = (false, false, false);
         let mut concealed = false;
-        let mut link = false;
+        let mut link = None;
         let mut mono = false;
         let mut rounded = false;
         let mut code = false;
@@ -178,7 +179,7 @@ pub(super) fn spans<'a>(
                         "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
                         "block" => block = values.truth(value).map_err(|_| Error::Index)?,
                         "link" => {
-                            link = !named(value, values)?.is_empty() || has_markdown;
+                            link = Some(named(value, values)?).filter(|target| !target.is_empty() || has_markdown);
                         }
                         "quote" => {
                             if let Some(style) = super::desktop_quotes::Quote::read(
@@ -250,12 +251,15 @@ pub(super) fn spans<'a>(
                 face.size
             }
         });
+        if let Some(target) = link.filter(|_| !concealed) {
+            links.push(super::desktop_highlights::Link { bytes: range, target });
+        }
         if concealed {
             spoilers.push(range);
             face.color &= 0xffffff00;
         }
         let hidden = face.color & 255 == 0;
-        if !ink.is_empty() || link {
+        if !ink.is_empty() || link.is_some() {
             let own = !ink.is_empty();
             if !own {
                 if let Value::Record(id) = prop(67) {
@@ -299,7 +303,7 @@ pub(super) fn spans<'a>(
                     },
                     placement: Default::default(),
                     sampling: Default::default(),
-                    mode: "fit".into(),
+                    mode: if is_emoji { "stretch" } else { "fit" }.into(),
                     tint_rgba: None,
                     accent_rgba: face.color,
                     current_rgba: face.color,

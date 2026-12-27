@@ -514,6 +514,15 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertNil(view.snapshotPicture(in: CGRect(x: 101, y: 0, width: 1, height: 0.5)))
     }
 
+    func testSnapshotRegionShowsAChildView() throws {
+        surface.snapshotWidth = view.bounds.width
+        let child = LoomHostView(frame: CGRect(x: 10, y: 0, width: 4, height: 4))
+        child.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        view.addSubview(child)
+        let pixels = try LoomImage(XCTUnwrap(view.snapshotPicture(in: child.frame)), size: child.frame.size).pixels
+        XCTAssertEqual(pixels.map { Array($0.premultipliedRGBA.prefix(4)) }, [255, 0, 0, 255])
+    }
+
     func testSnapshotCropUsesTheScaleThatFitsTheBitmap() throws {
         window.backingScaleFactor = 2
         surface.snapshotWidth = 5120

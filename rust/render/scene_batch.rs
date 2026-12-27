@@ -34,6 +34,7 @@ use loom_render::{
     list::ColorStop,
     runtime::{DisplayLayer, Op, PageLayout, Rgba, RuntimeFrame, packed},
     scene_content::FieldLabels,
+    scroll_bend::ScrollBend,
     stroke::{Stroke as Outline, StrokeOutlines, Trim},
     turns::{Projection, even, turned_scale, uniform},
 };
@@ -98,6 +99,9 @@ struct Look {
 
 #[path = "desktop_lens.rs"]
 mod desktop_lens;
+#[path = "scroll_edge.rs"]
+mod scroll_edge;
+pub(super) use scroll_edge::Bending;
 
 struct Painter<'a> {
     joined: Vec<usize>,
@@ -111,6 +115,7 @@ struct Painter<'a> {
     swap: usize,
     departing: Vec<bool>,
     image_blur: Option<(u32, Picture, f64)>,
+    blurs: usize,
 }
 
 pub(super) struct Trace {
@@ -565,6 +570,7 @@ impl<'a> Painter<'a> {
             swap: 0,
             image_blur: None,
             departing: vec![false; frame.resources.departing_before().len()],
+            blurs: 0,
         };
         let canvas = Canvas {
             t,
@@ -766,6 +772,7 @@ impl Painter<'_> {
         let mut look = Look::default();
         let mut has_turn = false;
         let mut turns = moved(0., 0.);
+        let mut blurred = [0.; 2];
         let mut at = first;
         let mut stage = 0;
         while at < end {
@@ -815,7 +822,10 @@ impl Painter<'_> {
                 }
                 Effect::Mix(mix) => look.mix = Some(mix),
                 Effect::Opacity(by) => canvas.alpha *= by,
-                Effect::Blur(by) => look.blur = by,
+                Effect::Blur(by) => {
+                    look.blur = by;
+                    blurred = scene.turn_origin(at);
+                }
                 _ => {}
             }
             at += 1;
@@ -890,6 +900,15 @@ impl Painter<'_> {
             self.image_blur = previous;
             return result;
         }
+        if look.blur > 0. && !self.is_picture(at..end, own)
+            && let Some(layout) = self.layout
+        {
+            let [x, y] = blurred;
+            let Frame { width, height, .. } = layout.layout.tree.n(own).frame;
+            if self.stops_bend(batch, canvas.t.bounds(Frame { x, y, width, height }), 3. * look.blur * canvas.t.magnitude()) {
+                return Ok(());
+            }
+        }
         self.mixed(batch, at..end, canvas, look)
     }
 
@@ -906,6 +925,11 @@ impl Painter<'_> {
                         ..
                     }
             )
+    }
+
+    fn is_picture(&self, range: std::ops::Range<usize>, own: u32) -> bool {
+        self.layout.is_some_and(|layout| layout.layout.tree.n(own).kind == Kind::Image)
+            && self.scene.commands[range].iter().any(|command| matches!(command.step, Step::Content(Op::Picture { .. })))
     }
 
     fn turns_exactly(&self, range: std::ops::Range<usize>) -> bool {
@@ -1049,6 +1073,7 @@ impl Painter<'_> {
         look: &Look,
     ) -> Result<(), Error> {
         if look.blur > 0. {
+            self.blurs += 1;
             host::soft::loom_blur_begin();
         }
         let before = batch.sources.len();
@@ -1056,6 +1081,7 @@ impl Painter<'_> {
         if look.blur > 0. {
             super::exit_groups::preserve(&mut batch.sources[before..]);
             host::soft::loom_blur_end((look.blur * canvas.t.magnitude()) as f32);
+            self.blurs -= 1;
         }
         result
     }
@@ -1246,6 +1272,9 @@ impl Painter<'_> {
                         return Ok(());
                     }
                 }
+                let bend = self.layout
+                    .filter(|layout| self.blurs == 0 && layout.bends_bottom(command.element))
+                    .and_then(|_| ScrollBend::new(canvas.t, shape(shell), &batch.clips[..batch.depth], stage(|s| f64::from(s.scale))));
                 clipped(batch, Canvas { mixing: mixes, ..canvas }, shape(shell), |batch| {
                     let outer = batch.scroll_snap;
                     let mut canvas = Canvas { shifted: false, ..canvas };
@@ -1259,7 +1288,13 @@ impl Painter<'_> {
                         batch.scroll_snap = [outer[0] + x, outer[1] + y];
                         canvas.t = moved(x, y).then(canvas.t);
                     }
-                    let result = super::exit_groups::clipped(batch, self.scene, command.element, body, |batch, range| self.walk(batch, range, canvas));
+                    let draw = |painter: &mut Self, batch: &mut Batch<'_>| {
+                        super::exit_groups::clipped(batch, painter.scene, command.element, body.clone(), |batch, range| painter.walk(batch, range, canvas))
+                    };
+                    let result = match bend {
+                        Some(bend) => self.bent(batch, bend, draw),
+                        None => draw(self, batch),
+                    };
                     batch.scroll_snap = outer;
                     result
                 })?;
@@ -1349,6 +1384,9 @@ impl Painter<'_> {
         }
         let area = canvas.t.bounds(bounds);
         let reach = (filter.radius.abs() + 3. * filter.blur) * canvas.t.a.max(canvas.t.d);
+        if self.stops_bend(batch, area, 0.) {
+            return Ok(());
+        }
         host::soft::loom_effect_begin(
             area.x as f32,
             area.y as f32,
@@ -1439,6 +1477,9 @@ impl Painter<'_> {
         let spread = effect_reach(read, &shader.arguments, &shader.blurs, [bounds.width, bounds.height]);
         let area = canvas.t.bounds(bounds);
         let reach = spread * canvas.t.a.max(canvas.t.d);
+        if self.stops_bend(batch, area, 0.) {
+            return Ok(());
+        }
         let arguments = shader.arguments;
         let seconds = shader.seconds;
         let starts = shader.starts.clone();

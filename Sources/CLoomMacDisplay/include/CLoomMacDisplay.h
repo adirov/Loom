@@ -28,6 +28,7 @@ id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gra
 @property (nonatomic, readonly) CALayer *upperRoot;
 - (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground NS_SWIFT_NAME(root(route:isForeground:));
 - (nullable CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(pinnedLayer(node:ordinal:));
+- (nullable CALayer *)lettersOnPage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(letters(page:node:ordinal:));
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(route(page:index:node:ordinal:));
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic) BOOL providesSearchFields;

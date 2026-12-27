@@ -27,6 +27,7 @@ use crate::layout::box_model::Size;
 use crate::layout::page::PageLayout;
 use crate::layout::style::{Align, flag};
 use crate::layout::tree::{Kind, NIL, bit};
+use loom_motion::scroll_bend::{BAND, profile};
 use loom_motion::transforms::Matrix;
 use crate::model::{Frame, TableRange};
 use std::sync::Arc;
@@ -41,6 +42,14 @@ fn widened_clip(frame: Frame, margin: f64) -> Frame {
         width: frame.width + 2.0 * margin,
         height: frame.height + 2.0 * margin,
     }
+}
+
+fn seen_in_bend(clip: Frame, view: Frame) -> Frame {
+    let edge = view.y + view.height - BAND;
+    if empty(clip) || clip.y + clip.height <= edge {
+        return clip;
+    }
+    Frame { height: edge + profile().length - clip.y, ..clip }
 }
 
 fn touches_margin(a: Frame, b: Frame, margin: f64) -> bool {
@@ -153,6 +162,7 @@ pub struct Scene {
     simulations: Arc<std::sync::Mutex<physics::Simulations>>,
     game: game_art::GameQueries,
     turn_origins: Vec<(usize, [f64; 2])>,
+    bends: bool,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
     pub(super) icons: Map<u32, Vec<super::PlacedIcon>>,
     pub paths: Vec<super::PathSource>,
@@ -321,6 +331,7 @@ impl Scene {
         self.sprite_notes.clear();
         self.game.clear();
         self.turn_origins.clear();
+        self.bends = false;
         self.commands.clear();
         self.entering_media.clear();
         self.front = 0;
@@ -1052,6 +1063,10 @@ impl PageLayout {
     pub fn is_bare_stroke_fill(&self, element: u32) -> bool {
         self.is_bare_fill(element)
             && self.movers.shown(element).is_none_or(|shown| shown.border <= 0. && shown.shadow.is_none())
+    }
+
+    pub fn bends_bottom(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.bends_bottom)
     }
 
     pub fn has_wallpaper(&self, element: u32) -> bool {
@@ -2153,6 +2168,10 @@ impl Traversal<'_> {
         }
         let emits_particles = seen && is_plain(kind) && effects.is_some_and(|fx| fx.missing == key::PARTICLES || fx.emitter.as_ref().is_some_and(|emitter| !emitter.is_plain()));
         let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
+        if effects.is_some_and(|fx| fx.bends_bottom) {
+            next = seen_in_bend(next, frame);
+            pen.into.bends = true;
+        }
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
             && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN) && self.stirs(e)
@@ -3025,7 +3044,12 @@ impl PageLayout {
         }
         let base = effects.map_or(0., |effects| effects.blur);
         let blur = entrance.map_or(base, |p| p.blur(base, self.limits.blur));
-        if blur > 0. { pen.open(Effect::Blur(blur)); }
+        if blur > 0. {
+            if pen.into.bends {
+                pen.into.turn_origins.push((pen.into.commands.len(), [shell.frame.x, shell.frame.y]));
+            }
+            pen.open(Effect::Blur(blur));
+        }
         let effects = effects?;
         if let Some(shadow) = effects.shadow.filter(|shadow| shadow.follows_content) {
             let color = faded(self.color(shadow.ink, Named::Black), shadow.opacity);

@@ -53,7 +53,7 @@ fn main() -> ExitCode {
     } else if loom_tools::handles(&args) {
         loom_tools::run(&args)
     } else {
-        loom_compiler::command::run(args)
+        loom_compiler::command::run_checked(args, loom_tools::driver::validate_bundled)
     }
 }
 

@@ -104,6 +104,7 @@ impl KeyboardOutline {
                                     window: Default::default(),
                                     modifiers: 0,
                                 },
+                                |_, _| None,
                             )
                             .map(|changes| !changes.is_empty())
                     })

@@ -1,4 +1,4 @@
-use super::{ChartKind, ChartSource, ChartStage, Values};
+use super::{ChartKind, Charts, ChartSource, ChartStage, Values};
 use crate::{
     display::Stage, hashing::Map, layout::tree::Tree, session::EvaluatedProperty, values::Result,
 };
@@ -103,8 +103,11 @@ impl StepScales {
     pub(crate) fn forget(&mut self, element: u32) {
         self.tracks.remove(&element);
     }
-    pub(crate) fn update(&mut self, element: u32, values: Values<'_>, props: &[EvaluatedProperty]) {
-        let axes = ChartSource::read(values, props).and_then(|s| s.target());
+    pub(crate) fn update(&mut self, element: u32, values: Values<'_>, props: &[EvaluatedProperty], charts: &Charts) {
+        let axes = ChartSource::read(values, props).and_then(|mut s| {
+            s.choose(charts, element);
+            s.target()
+        });
         if let Ok(Some(axes)) = axes {
             self.tracks
                 .entry(element)

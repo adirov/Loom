@@ -62,7 +62,10 @@ pub fn plot(values: Values<'_>, value: Value, kind: &str) -> Result<Said> {
     Ok((label, said))
 }
 
-pub fn range(values: Values<'_>, value: Value) -> Result<Said> {
+pub fn range(values: Values<'_>, value: Value, chosen: Option<loom_charts::Span>) -> Result<Said> {
+    if let Some(span) = chosen {
+        return Ok(shares(span.lower, span.upper));
+    }
     let either = |names: [&str; 3]| -> Result<Option<f64>> {
         for name in names {
             if let Some(found) = named(values, value, name)? {
@@ -92,8 +95,12 @@ pub fn range(values: Values<'_>, value: Value) -> Result<Said> {
             (low, high) = (1.0 - MIN_RANGE, 1.0);
         }
     }
+    Ok(shares(low, high))
+}
+
+fn shares(low: f64, high: f64) -> Said {
     let percent = |v: f64| (v * 100.0).round() as i64;
-    Ok(("Chart range".to_owned(), format!("{}%–{}%", percent(low), percent(high))))
+    ("Chart range".to_owned(), format!("{}%–{}%", percent(low), percent(high)))
 }
 
 pub fn legend(values: Values<'_>, series: Value) -> Result<Said> {

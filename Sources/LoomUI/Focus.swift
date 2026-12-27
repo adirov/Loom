@@ -38,6 +38,7 @@ extension LoomView {
             focusRing.isHidden = true
             return
         }
+        wakeSwiftLayout()
         guard takeFirstResponder(for: e) else {
             focusRing.isHidden = true
             focusRing.removeFromSuperlayer()
@@ -71,19 +72,24 @@ extension LoomView {
         drawFocusRing(around: e)
     }
 
+    var holdsFocusRing: Bool { focused != nil && focusRing.superlayer != nil }
+
+    private var shownContent: CALayer { rustPage?.shownContent ?? content }
+
     func drawFocusRing(around e: Element) {
         LoomLayerTransaction.begin(animated: false)
         focusRing.borderColor = theme.color(nil, default: "accent").copy(alpha: 0.6)
-        if focusRing.superlayer == nil { content.addSublayer(focusRing) }
+        if focusRing.superlayer == nil { shownContent.addSublayer(focusRing) }
         focusRing.zPosition = 1000
         placeFocusRing()
         LoomLayerTransaction.commit()
     }
 
     func placeFocusRing() {
-        guard focusRing.superlayer != nil, let e = focused else { return }
+        guard let plane = focusRing.superlayer, let e = focused else { return }
         let ring = LoomFocusTraversal.ring(around: e, in: runtime)
         LoomLayerTransaction.begin(animated: false)
+        if plane !== shownContent { shownContent.addSublayer(focusRing) }
         if let ring {
             focusRing.frame = ring.frame
             focusRing.cornerRadius = ring.radius

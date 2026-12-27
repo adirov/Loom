@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod localization;
 mod sites;
 use crate::repair::{Change, Findings, Fix, repair};
 
@@ -453,7 +454,7 @@ impl Environment {
         if is_mock {
             if previous.as_ref().is_none_or(|(p, _)| p != &screen) {
                 let source = fs::read_to_string(&screen)
-                    .map_err(|e| Issue::new(file, "error", e.to_string()))?;
+                    .map_err(|e| Issue::new(file, "error", crate::files::read_error(&screen, e)))?;
                 match crate::files::compile_checked(
                     source.strip_prefix('\u{feff}').unwrap_or(&source),
                     &options,
@@ -480,7 +481,15 @@ impl Environment {
             return Ok(());
         }
         *previous = None;
-        let compiled = match crate::files::compile_checked(text, &options) {
+        let compiled = match loom_compiler::check_with_assets(
+            text,
+            &options,
+            &|name| crate::files::text_resource(file, name),
+            &|name, importer| {
+                crate::files::module_file(root, name, importer).map(|(_, bytes)| bytes)
+            },
+            &mut || localization::check(text, file, &self.strings, report),
+        ) {
             Ok(c) => c,
             Err(e)
                 if e.message == "no views" && e.file.is_none() && crate::files::is_module(text) =>
@@ -497,8 +506,16 @@ impl Environment {
                 .map(|e| Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)),
         );
         report.nodes += compiled.document.nodes.len();
-        let sites = sites::collect(file, text, &compiled.document, &resolve);
-        let cost = Cost::estimate(&compiled.document, |i| sites.get(i).cloned().flatten());
+        let cost = Cost::estimate(&compiled.document, |i| {
+            let site = compiled.symbols.as_ref()?.node_sites.get(&(i as i32))?;
+            let path = site.file.as_deref().map(Path::new).unwrap_or(file);
+            let relative = file.parent().and_then(|dir| path.strip_prefix(dir).ok());
+            Some(crate::cost::Site {
+                file: relative.unwrap_or(path).to_string_lossy().into_owned(),
+                line: site.line,
+                column: site.column,
+            })
+        });
         let presentation = compiled
             .document
             .meta

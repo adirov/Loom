@@ -6,6 +6,7 @@ use crate::{
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
     runtime::{Align, DisplayLayer, Op, Rgba},
     search_icon::IconMark,
+    search_slide::SearchSlides,
 };
 use loom_runtime::{
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
@@ -216,6 +217,8 @@ pub struct TextOutput<'a> {
     body: TextBody,
     pictures: &'a mut Vec<Picture>,
     icons: &'a mut Vec<IconMark>,
+    slides: &'a mut SearchSlides,
+    shift: &'a mut f64,
 }
 
 fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
@@ -341,6 +344,14 @@ impl TextOutput<'_> {
         Ok(())
     }
 
+    pub fn slide_search(&mut self, id: InstanceId, x: f64, focused: bool) -> f64 {
+        self.slides.offset(id, x, focused)
+    }
+
+    pub fn shift_query(&mut self, shift: f64) {
+        *self.shift = shift;
+    }
+
     pub fn icon(&mut self, icon: IconMark) -> Result<(), Error> {
         if !icon.valid() {
             return Err(Error::Geometry);
@@ -364,6 +375,7 @@ struct Entry {
     spoilers: TableRange,
     quote: Option<QuoteBox>,
     clip: Option<Frame>,
+    shift: f64,
 }
 
 #[derive(Default)]
@@ -376,6 +388,7 @@ pub struct PageText {
     turns: Vec<TurnedLine>,
     pictures: Vec<Picture>,
     icons: Vec<IconMark>,
+    slides: SearchSlides,
     font_slots: Vec<u16>,
 }
 
@@ -457,6 +470,7 @@ impl PageText {
         self.pictures.clear();
         self.icons.clear();
         self.font_slots.clear();
+        self.slides.begin(s.layout);
         let mut fonts = Vec::with_capacity(8);
         let session_revision = s.session.revision();
         let reused = if s.session.rearranged().is_some() {
@@ -503,6 +517,7 @@ impl PageText {
                     spoilers: empty,
                     quote: None,
                     clip: None,
+                    shift: 0.,
                 });
                 return Ok(());
             }
@@ -520,6 +535,7 @@ impl PageText {
             let spoilers = self.spoilers.len();
             let mut quote = None;
             let mut clip = None;
+            let mut shift = 0.;
             let natural = s.layout.paint(layer.element).natural;
             let is_field = matches!(
                 node.kind,
@@ -576,6 +592,8 @@ impl PageText {
                     body: TextBody::default(),
                     pictures: &mut self.pictures,
                     icons: &mut self.icons,
+                    slides: &mut self.slides,
+                    shift: &mut shift,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
@@ -587,6 +605,7 @@ impl PageText {
                         spoilers: appended(spoilers, self.spoilers.len())?,
                         quote,
                         clip,
+                        shift,
                     });
                     return Ok(());
                 }
@@ -616,6 +635,7 @@ impl PageText {
                         spoilers: appended(spoilers, self.spoilers.len())?,
                         quote,
                         clip,
+                        shift,
                     });
                     return Ok(());
                 }
@@ -698,6 +718,8 @@ impl PageText {
                     body: TextBody::default(),
                             pictures: &mut self.pictures,
                             icons: &mut self.icons,
+                            slides: &mut self.slides,
+                            shift: &mut shift,
                         },
                     )
                 })??;
@@ -712,6 +734,7 @@ impl PageText {
                 spoilers: appended(spoilers, self.spoilers.len())?,
                 quote,
                 clip,
+                shift,
             });
             Ok(())
         })?;
@@ -768,6 +791,9 @@ impl PageText {
             .pictures
             .slice(&self.pictures)
             .ok_or(Error::Index)
+    }
+    pub fn shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
+        Ok(self.entry(layer)?.shift)
     }
     pub fn icons(&self, layer: &DisplayLayer) -> Result<&[IconMark], Error> {
         self.entry(layer)?.icons.slice(&self.icons).ok_or(Error::Index)

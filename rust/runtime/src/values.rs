@@ -928,7 +928,7 @@ impl Arena {
                 shape
             };
             self.charge(arena_charge)?;
-            let count = data.offsets.len();
+            let count = data.snapshot.as_ref().map_or(data.offsets.len(), |s| s.count);
             let backing = std::sync::Arc::new(LazyBacking {
                 data,
                 shape,
@@ -1635,7 +1635,8 @@ impl Arena {
         let (chunk_idx, local) = lazy_parts(rec_id);
         let state = {
             let chunk = self.chunks.get(chunk_idx).ok_or(Error::InvalidReference)?;
-            if let Some(data) = chunk.materialized() {
+            if chunk.backing.data.snapshot.is_some() || chunk.materialized().is_some() {
+                let data = chunk.data(chunk_idx);
                 let &(keys_range, vals_range) =
                     data.records.get(local).ok_or(Error::InvalidReference)?;
                 Ok((keys_range, vals_range))

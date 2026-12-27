@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -344,7 +345,7 @@ def to_utf16_units(text: str) -> list[int]:
     return [int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2)]
 
 
-def make_text_cases(path: Path) -> int:
+def make_text_cases(path: Path) -> tuple[int, str]:
     lines: list[str] = []
 
     def add_text(text: str, start: int | None = None, end: int | None = None) -> None:
@@ -466,29 +467,46 @@ def make_text_cases(path: Path) -> int:
         add_corr(word, starts, cands)
 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    return len(lines)
+    replies = {"W": "WSF", "C": "C"}
+    return len(lines), "".join(replies[line[0]] for line in lines)
+
+
+def valid_text_row(tag: str, line: str) -> bool:
+    fields = line.split("\t")
+    if fields[0] != tag or not all(fields):
+        return False
+    if tag == "W":
+        return True
+    if tag == "S":
+        return len(fields) == 2 and re.fullmatch(r"[0-9]+\.\.[0-9]+", fields[1]) is not None
+    if tag == "F" and fields[1:] == ["-"]:
+        return True
+    return len(fields) == 3 and fields[1] in ("0", "1")
 
 
 def compare_text(swift_program: Path, rust_program: Path, out: Path) -> tuple[bool, int]:
     cases_path = out / "text.cases"
-    count = make_text_cases(cases_path)
+    count, expected = make_text_cases(cases_path)
     swift_lines = split_lines(
         subprocess.run([str(swift_program), "--text", str(cases_path)], capture_output=True, check=True).stdout
     )
     rust_lines = split_lines(
         subprocess.run([str(rust_program), "--text", str(cases_path)], capture_output=True, check=True).stdout
     )
-    if len(swift_lines) != len(rust_lines):
+    if len(swift_lines) != len(expected) or len(rust_lines) != len(expected):
         print(
-            f"text line count mismatch: swift={len(swift_lines)} rust={len(rust_lines)}",
+            f"text line count mismatch: expected {len(expected)}, swift={len(swift_lines)} rust={len(rust_lines)}",
             file=sys.stderr,
         )
         return False, count
-    for index, (swift_line, rust_line) in enumerate(zip(swift_lines, rust_lines)):
+    for index, (tag, swift_line, rust_line) in enumerate(zip(expected, swift_lines, rust_lines), 1):
         if swift_line != rust_line:
-            print(f"text mismatch at line #{index + 1}:", file=sys.stderr)
+            print(f"text mismatch at line #{index}:", file=sys.stderr)
             print(f"  swift: {swift_line}", file=sys.stderr)
             print(f"  rust:  {rust_line}", file=sys.stderr)
+            return False, count
+        if not valid_text_row(tag, swift_line):
+            print(f"expected {tag} at text line #{index}, got {swift_line!r}", file=sys.stderr)
             return False, count
     return True, count
 

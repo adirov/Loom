@@ -23,12 +23,13 @@ pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;
 pub use row_windows::Rearranged;
 mod rows;
+pub use rows::HostRows;
 mod settle;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;
 use std::ops::Range;
 mod packed;
-pub(crate) use packed::{Amounts, same_bytes};
+pub(crate) use packed::{Amounts, Snapshot, same_bytes};
 pub mod packet;
 mod pending;
 mod restricted;
@@ -56,6 +57,8 @@ pub enum Input<'a> {
     Record(&'a [(&'a str, Input<'a>)]),
     Rows(&'a packed::Rows<'a>),
 }
+
+pub type SnapshotRead = dyn Fn(SlotId, usize, usize) -> Option<Vec<u8>> + Send + Sync;
 
 pub struct StreamedSlots<'a> {
     pub slots: &'a [(SlotId, usize)],
@@ -1361,17 +1364,30 @@ impl<'a> Session<'a> {
                 .ok_or(Error::InvalidReference)? = value;
         }
         if let Some(streamed) = streamed {
+            let snapshot = hosts
+                .environment
+                .as_deref_mut()
+                .and_then(|env| env.snapshot.take())
+                .filter(|_| trust == Trust::App);
             for &(slot, total) in streamed.slots {
+                let target = frame
+                    .slots
+                    .get_mut(slot.0 as usize)
+                    .ok_or(Error::InvalidReference)?;
+                if let Some(read) = &snapshot
+                    && let Some(value) =
+                        Snapshot::open(&document.constants, &mut frame.arena, read, slot, total)
+                {
+                    *target = value;
+                    continue;
+                }
                 let value = packed::import_streamed_list(
                     &document.constants,
                     &mut frame.arena,
                     total,
                     |start, count, buf| (streamed.fetch)(slot, start, count, buf),
                 )?;
-                *frame
-                    .slots
-                    .get_mut(slot.0 as usize)
-                    .ok_or(Error::InvalidReference)? = value;
+                *target = value;
             }
         }
         let imported = (frame.arena.mark(), frame.arena.used_bytes());
@@ -1502,11 +1518,14 @@ impl<'a> Session<'a> {
         self.hosts.scene().ok().flatten().is_some()
     }
 
+    pub(crate) fn has_handler(&self, name: &str) -> bool {
+        self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name))
+    }
+
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
         let Some(scene) = self.hosts.scene()? else { return Ok(()) };
-        let handles = |name| self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name));
-        let fixed = handles("fixedTick");
-        let ticking = handles("tick");
+        let fixed = self.has_handler("fixedTick");
+        let ticking = self.has_handler("tick");
         self.project(|session| {
             let mut run = |dt| session.step(&[Event::Handler("fixedTick", &[Input::Double(dt)])]);
             let callback: Option<&mut dyn FnMut(f64) -> Result<()>> = if fixed { Some(&mut run) } else { None };

@@ -2,6 +2,7 @@ use crate::cost::Site;
 use loom_compiler::{Document, NodeKind, syntax::View};
 use std::path::Path;
 
+#[cfg(test)]
 pub(super) fn collect(
     file: &Path,
     source: &str,

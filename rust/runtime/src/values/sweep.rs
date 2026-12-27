@@ -245,7 +245,9 @@ impl Drop for Sweep<'_> {
                     .saturating_add(chunk.backing.data.total_bytes)
                     .saturating_add(chunk.backing.data.offsets.len() * size_of::<u32>());
             }
-            if let Some(data) = chunk.materialized() {
+            if chunk.backing.data.snapshot.is_none()
+                && let Some(data) = chunk.materialized()
+            {
                 chunk_bytes = chunk_bytes
                     .saturating_add(data.text.len())
                     .saturating_add(data.ends.len() * size_of::<u32>())

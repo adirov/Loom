@@ -41,6 +41,7 @@ pub(crate) struct ModuleGraph {
     pub origins: HashMap<String, i32>,
     pub sources: HashMap<i32, String>,
     pub imports: HashMap<i32, BTreeSet<String>>,
+    pub aliases: HashMap<i32, BTreeSet<String>>,
     pub constants: HashMap<String, (Ast, Location)>,
     pub ordered_constants: Vec<String>,
     pub prelude: Selection,
@@ -411,6 +412,11 @@ impl Linker<'_> {
         visible_types: &mut BTreeMap<String, String>,
     ) -> std::result::Result<(), Failure> {
         let (symbols, types) = self.load(path, source_id)?;
+        if let Some(alias) = alias
+            && !symbols.is_empty()
+        {
+            self.graph.aliases.entry(id).or_default().insert(alias.to_owned());
+        }
         let exposed = |name: &str| alias.map_or_else(|| name.to_owned(), |a| format!("{a}.{name}"));
         for (name, linked) in &symbols {
             let shown = exposed(name);

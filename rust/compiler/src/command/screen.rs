@@ -48,7 +48,7 @@ impl Profile {
             if let Some(module) = self.host.get(name) {
                 return Ok(module.clone());
             }
-            let module = resolve_import(root, name, importer)?;
+            let module = resolve_import(root, name, importer, false)?;
             inputs.borrow_mut().push(Input::new(&module.id, Some(&module.text)));
             Ok(module)
         };

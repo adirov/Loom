@@ -4,10 +4,6 @@ import LoomCore
 import LoomCoreAnimation
 import LoomNavigation
 
-@_spi(LoomDesktop) public protocol LoomRegionSnapshot {
-    func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage?
-}
-
 public final class LoomViewInput: LoomFocusObserver {
     public private(set) weak var view: LoomView?
     public private(set) weak var element: Element?
@@ -76,17 +72,14 @@ public extension LoomHostView {
 public extension LoomView {
     internal var focusedOwnInput: Element? { (window?.focusTarget as? LoomViewInput).flatMap { $0.view === self ? $0.element : nil } }
     internal var focusedInput: Element? { focusedOwnInput ?? focusedControl }
-    private var inputs: [Element] { elements(where: LoomInputLookup.isInput, limit: .max) }
+    private var inputs: [Element] {
+        updateIfPending()
+        return elements(where: LoomInputLookup.isInput, limit: .max)
+    }
 
     var focusedFieldId: String? { focusedInput.flatMap(LoomFocusTraversal.fieldId) }
-    var hasTextInput: Bool {
-        updateIfPending()
-        return !inputs.isEmpty
-    }
-    var hasEnteredText: Bool {
-        updateIfPending()
-        return inputs.contains { !$0.style.text.isEmpty }
-    }
+    var hasTextInput: Bool { !inputs.isEmpty }
+    var hasEnteredText: Bool { inputs.contains { !$0.style.text.isEmpty } }
     var focusesKeyField: Bool { focusedInput.map { [.timePicker, .codeField, .keyEntry].contains($0.kind) } == true }
     var focusesCodeField: Bool { focusedInput?.kind == .codeField }
 
@@ -193,7 +186,9 @@ public extension LoomView {
     func nextPicture(scale: CGFloat) -> LoomPixelImage? { snapshot(scale: scale, region: nil, moves: true) }
 
     func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
-        snapshot(scale: window?.backingScaleFactor ?? SimpleLayer.screenScale, region: region)
+        updateIfPending()
+        let scale = window?.backingScaleFactor ?? SimpleLayer.screenScale, showsChild = subviews.contains { !$0.isHidden && $0.frame.intersects(region) }
+        return (showsChild ? picture(in: region.intersection(bounds), scale: scale) : nil) ?? snapshot(scale: scale, region: region)
     }
 
     private func snapshot(scale requested: CGFloat, region: CGRect?, moves: Bool = false) -> LoomPixelImage? {
@@ -202,14 +197,9 @@ public extension LoomView {
         if let region, region != bounds {
             guard region.minX.isFinite, region.minY.isFinite, region.maxX.isFinite, region.maxY.isFinite else { return nil }
             let cut = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral
-            if let source = surface as? LoomRegionSnapshot {
-                let page = CGRect(x: 0, y: 0, width: bounds.width * scale, height: bounds.height * scale).integral
-                let part = cut.intersection(page)
-                guard !part.isNull, !part.isEmpty, let document = source.snapshot(scale: scale, pixels: part) else { return nil }
-                return drawingHostedLayers(over: document, scale: scale, origin: part.origin)
-            }
-            guard let document = surface.snapshot(scale: scale) else { return nil }
-            return drawingHostedLayers(over: document, scale: scale).cropping(to: cut)
+            let part = cut.intersection(CGRect(x: 0, y: 0, width: bounds.width * scale, height: bounds.height * scale).integral)
+            guard !part.isEmpty, let document = surface.snapshot(scale: scale, pixels: part) else { return nil }
+            return drawingHostedLayers(over: document, scale: scale, origin: part.origin)
         }
         guard let document = moves ? surface.nextPicture(scale: scale) : surface.snapshot(scale: scale) else { return nil }
         return drawingHostedLayers(over: document, scale: scale)
@@ -269,8 +259,7 @@ public extension LoomView {
 
     internal func takesFirstPress(_ event: LoomInputEvent) -> Bool {
         guard let firstMouse else { return true }
-        let keyed: Set<NodeKind> = [.timePicker, .codeField, .keyEntry]
-        return deepestElement(at: convert(event.locationInWindow, from: nil)) { keyed.contains($0.kind) } != nil || firstMouse(event)
+        return deepestElement(at: convert(event.locationInWindow, from: nil)) { [.timePicker, .codeField, .keyEntry].contains($0.kind) } != nil || firstMouse(event)
     }
 
     func showInputCaptureHint() { surface.showInputCaptureHint() }

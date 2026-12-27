@@ -430,7 +430,7 @@ pub(super) fn rows(
     width: f64,
     limit: usize,
     cut: Cut,
-) -> Result<(Vec<Row>, u32, Option<f64>, f64), Error> {
+) -> Result<(Vec<Row>, u32, Option<f64>, f64, u32), Error> {
     let cs = clusters(cache, text, spans)?;
     let byte = |i: usize| if i == 0 { 0 } else { cs[i - 1].end };
     let width = if cut == Cut::Balance && limit == usize::MAX {
@@ -522,15 +522,15 @@ pub(super) fn rows(
             narrowest = narrowest.max(held(&cs[start..end]).min(width));
         }
         rows.push(row);
+        start = end;
         if rows.len() == limit {
             break;
         }
-        start = end;
     }
     if rows.is_empty() {
         rows.push(Row { bytes: range(0, 0), cut: None });
     }
-    Ok((rows, token_color, cut_width, narrowest))
+    Ok((rows, token_color, cut_width, narrowest, byte(start)))
 }
 
 pub(super) struct Laid<'a> {
@@ -538,12 +538,15 @@ pub(super) struct Laid<'a> {
     pub rows: Vec<Row>,
     pub grid: loom_render::text::LineGrid,
     font: Face<'a>,
+    end: u32,
     fixed: Option<f64>,
     spans: Vec<Span<'a>>,
     marks: Vec<loom_render::inline::Mark>,
+    emoji: Vec<(loom_render::inline::Mark, loom_render::page_paint::ImageRequest<'static>)>,
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
-    quote: Option<super::desktop_quotes::Layout>,
+    links: Vec<super::desktop_highlights::Link<'a>>,
+    quote: Option<super::desktop_quotes::Layout<'a>>,
     counts: bool,
     cut_width: Option<f64>,
     narrowest: f64,
@@ -551,7 +554,74 @@ pub(super) struct Laid<'a> {
     descent: f64,
 }
 
-impl Laid<'_> {
+impl<'t> Laid<'t> {
+    pub fn link_at(
+        &self,
+        request: &loom_render::page_text::TextRequest<'_>,
+        [x, y]: [f64; 2],
+    ) -> Result<Option<&'t str>, Error> {
+        let quote = self.quote.as_ref().filter(|quote| quote.link.is_some());
+        if self.links.is_empty() && quote.is_none() {
+            return Ok(None);
+        }
+        let mut widths = Vec::new();
+        let measured = self.measured(&mut widths, request.inner.width)?;
+        let bands = self.bands(request, &measured)?;
+        let holds = |frame: loom_render::Frame| {
+            (frame.x..frame.x + frame.width).contains(&x) && (frame.y..frame.y + frame.height).contains(&y)
+        };
+        if let Some(quote) = quote
+            && quote.link_header(request, &bands).is_some_and(holds)
+        {
+            return Ok(quote.link);
+        }
+        let metrics = self.line_metrics()?;
+        let lines = self.lines(&metrics, &bands);
+        let mut is_covered = false;
+        lines.spoilers(&self.spoilers, self.fixed.unwrap_or(self.height), |frame| {
+            is_covered |= holds(frame);
+            Ok(())
+        })?;
+        if is_covered {
+            return Ok(None);
+        }
+        for link in &self.links {
+            let mut is_here = false;
+            lines.link(link.bytes, |frame| is_here |= holds(frame))?;
+            if is_here {
+                return Ok(Some(link.target));
+            }
+        }
+        Ok(None)
+    }
+
+    fn line_metrics(&self) -> Result<Vec<(f64, f64)>, Error> {
+        let ends = self.rows[1..].iter().map(|row| row.bytes.start).chain([self.end]);
+        let metrics = |(row, end)| super::desktop_highlights::line_metrics(&self.spans, row, end, self.font);
+        self.rows.iter().zip(ends).map(metrics).collect()
+    }
+
+    fn lines<'a>(
+        &'a self,
+        metrics: &'a [(f64, f64)],
+        bands: &'a [loom_render::inline::Band],
+    ) -> super::desktop_highlights::Lines<'a> {
+        super::desktop_highlights::Lines { block: self.block.handle(), rows: &self.rows, metrics, bands }
+    }
+
+    fn bands(
+        &self,
+        request: &loom_render::page_text::TextRequest<'_>,
+        measured: &resources::Measured<'_>,
+    ) -> Result<Vec<loom_render::inline::Band>, Error> {
+        if let Some(quote) = &self.quote {
+            return Ok(quote.bands(request));
+        }
+        let mut bands = Vec::new();
+        measured.bands(measured.origin(request), request.alignment, request.natural, &mut bands)?;
+        Ok(bands)
+    }
+
     pub fn measured<'a>(
         &'a self,
         widths: &'a mut Vec<loom_render::text::MeasuredLine>,
@@ -602,6 +672,7 @@ pub(super) fn lay<'a>(
     let mut inline = Vec::new();
     let mut highlights = Vec::new();
     let mut spoilers = Vec::new();
+    let mut links = Vec::new();
     let mut quote = None;
     let mut spans = desktop_text::spans(
         request,
@@ -611,6 +682,7 @@ pub(super) fn lay<'a>(
         &mut inline,
         &mut highlights,
         &mut spoilers,
+        &mut links,
         &mut quote,
         missing,
     )?;
@@ -620,44 +692,60 @@ pub(super) fn lay<'a>(
         }
     }
     let mut marks = Vec::new();
+    let mut emoji = Vec::new();
     if !inline.is_empty() {
-        let (indices, requests): (Vec<_>, Vec<_>) = inline
-            .into_iter()
-            .map(|item| ((item.span, item.emoji), item.request))
-            .unzip();
-        let assets = loom_render::page_images::PageImages::resolve_inline(requests, resolve)?;
-        if assets.len() != indices.len() {
-            return Err(Error::Index);
-        }
-        for ((index, emoji), asset) in indices.into_iter().zip(assets) {
+        let mut place = |index: usize, asset: Option<&loom_render::page_images::ImageAsset>| {
             let span = &mut spans[index];
-            let piece = std::str::from_utf8(
-                span.bytes
-                    .slice(request.text.as_bytes())
-                    .ok_or(Error::Index)?,
-            )
-            .map_err(|_| Error::Index)?;
-            let mut natural = || -> Result<f32, Error> {
-                Ok(cache
-                    .clusters(piece, span.face, span.kern, true)?
-                    .iter()
-                    .map(|c| c.advance)
-                    .sum())
-            };
-            let width = match &asset {
-                Some(asset) if !emoji => asset.size.width as f32,
-                _ => natural()?,
-            };
-            span.attachment = Some(width);
-            if let Some(asset) = asset {
-                marks.push(loom_render::inline::Mark {
-                    bytes: span.bytes,
-                    image: Some(asset.handle),
-                    height: (!emoji).then_some(asset.size.height),
-                    tint: asset.tint,
-                    emoji,
-                    shown: if span.face.color & 255 == 0 { 0. } else { 1. },
-                });
+            span.attachment = Some(match asset {
+                Some(asset) => asset.size.width as f32,
+                None => {
+                    let piece = std::str::from_utf8(
+                        span.bytes
+                            .slice(request.text.as_bytes())
+                            .ok_or(Error::Index)?,
+                    )
+                    .map_err(|_| Error::Index)?;
+                    cache
+                        .clusters(piece, span.face, span.kern, true)?
+                        .iter()
+                        .map(|c| c.advance)
+                        .sum()
+                }
+            });
+            Ok::<_, Error>(loom_render::inline::Mark {
+                bytes: span.bytes,
+                image: asset.map(|asset| asset.handle),
+                height: asset.map(|asset| asset.size.height),
+                tint: asset.and_then(|asset| asset.tint),
+                emoji: false,
+                shown: if span.face.color & 255 == 0 { 0. } else { 1. },
+            })
+        };
+        let mut indices = Vec::new();
+        let mut requests = Vec::new();
+        for item in inline {
+            if item.emoji {
+                let mark = loom_render::inline::Mark {
+                    image: Some(emoji.len() as u32),
+                    emoji: true,
+                    ..place(item.span, None)?
+                };
+                emoji.push((mark, item.request));
+            } else {
+                indices.push(item.span);
+                requests.push(item.request);
+            }
+        }
+        if !requests.is_empty() {
+            let assets = loom_render::page_images::PageImages::resolve_inline(requests, resolve)?;
+            if assets.len() != indices.len() {
+                return Err(Error::Index);
+            }
+            for (index, asset) in indices.into_iter().zip(assets) {
+                let mark = place(index, asset.as_ref())?;
+                if asset.is_some() {
+                    marks.push(mark);
+                }
             }
         }
     }
@@ -703,7 +791,7 @@ pub(super) fn lay<'a>(
     if counts {
         limit = 1;
     }
-    let (rows, token_color, cut_width, narrowest) = rows(
+    let (rows, token_color, cut_width, narrowest, end) = rows(
         cache,
         &request.text,
         &spans,
@@ -749,11 +837,14 @@ pub(super) fn lay<'a>(
         rows,
         grid,
         font,
+        end,
         fixed,
         spans,
         marks,
+        emoji,
         highlights,
         spoilers,
+        links,
         quote,
         height,
         descent,
@@ -772,7 +863,8 @@ pub(super) fn shape<'a>(
     mut resolve: impl FnMut(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
     missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<(resources::ShapedText, Vec<Span<'a>>), Error> {
-    let laid = lay(cache, request, theme, field_lines, &mut resolve, missing)?;
+    let mut laid = lay(cache, request, theme, field_lines, &mut resolve, missing)?;
+    let emoji = std::mem::take(&mut laid.emoji);
     let mut widths = Vec::new();
     let room = if search.is_some() { f64::INFINITY } else { request.inner.width };
     let measured = laid.measured(&mut widths, room)?;
@@ -804,21 +896,11 @@ pub(super) fn shape<'a>(
     } else {
         Vec::new()
     };
-    if !marks.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
+    if !marks.is_empty() || !emoji.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
         if quote.is_none() {
-            measured.bands(
-                measured.origin(request),
-                request.alignment,
-                request.natural,
-                &mut bands,
-            )?;
+            bands = laid.bands(request, &measured)?;
         }
-        let metrics = rows
-            .iter()
-            .map(|row| {
-                super::desktop_highlights::line_metrics(&request.text, spans, row, *font)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let metrics = laid.line_metrics()?;
         super::desktop_highlights::paint(
             highlights,
             block.handle(),
@@ -829,26 +911,42 @@ pub(super) fn shape<'a>(
             measured.origin(request)[0],
             output,
         )?;
-        super::desktop_highlights::spoilers(
-            spoilers,
-            block.handle(),
-            rows,
-            &metrics,
-            &bands,
-            fixed.unwrap_or(*height),
-            output,
-        )?;
+        laid.lines(&metrics, &bands)
+            .spoilers(spoilers, fixed.unwrap_or(*height), |frame| output.spoiler(frame))?;
         let mut pictures = Vec::new();
         let base = measured.origin(request);
         for (band, (ascent, descent)) in bands.iter_mut().zip(metrics) {
             band.origin = [band.origin[0] - base[0], band.origin[1] - base[1]];
             (band.ascent, band.descent) = (ascent, descent);
         }
-        block.inline_pictures(marks, &bands, &mut pictures, |mark, frame| {
-            settled(frame, base, (!mark.emoji).then_some(scale.max(1.)))
+        block.inline_pictures(marks, &bands, &mut pictures, |_, frame| {
+            settled(frame, base, Some(scale.max(1.)))
         })?;
-        for picture in pictures {
+        for picture in pictures.drain(..) {
             output.attachment(picture)?;
+        }
+        if !emoji.is_empty() {
+            let (marks, requests): (Vec<_>, Vec<_>) = emoji.into_iter().unzip();
+            block.inline_pictures(&marks, &bands, &mut pictures, |_, frame| {
+                settled(frame, base, None)
+            })?;
+            let mut shown = pictures.iter().peekable();
+            let requests = requests
+                .into_iter()
+                .zip(0..)
+                .filter_map(|(request, index)| {
+                    let shape = shown.next_if(|picture| picture.handle == index)?.shape;
+                    Some(loom_render::page_paint::ImageRequest { shape, ..request })
+                })
+                .collect();
+            let assets =
+                loom_render::page_images::PageImages::resolve_inline(requests, &mut resolve)?;
+            for (mut picture, asset) in pictures.into_iter().zip(assets) {
+                if let Some(asset) = asset {
+                    (picture.handle, picture.tint) = (asset.handle, asset.tint);
+                    output.attachment(picture)?;
+                }
+            }
         }
     }
     if let Some(search) = search {
@@ -1091,9 +1189,9 @@ mod tests {
                     let mut plan = |width| {
                         rows(&mut cache, text, &spans, face(400., size), width, usize::MAX, Cut::End).unwrap()
                     };
-                    let (lines, _, _, narrowest) = plan(width);
+                    let (lines, _, _, narrowest, _) = plan(width);
                     assert!(narrowest <= width);
-                    let (again, _, _, same) = plan(narrowest.ceil());
+                    let (again, _, _, same, _) = plan(narrowest.ceil());
                     assert_eq!(again.iter().map(|r| r.bytes).collect::<Vec<_>>(), lines.iter().map(|r| r.bytes).collect::<Vec<_>>());
                     assert_eq!(same, narrowest);
                     let (closer, ..) = plan(narrowest - 0.001);
@@ -1125,7 +1223,7 @@ mod tests {
             runtime::{Page, PageSurface, Size},
         };
         crate::desktop::text::tests::install_bundled();
-        let hex = "4c4f4f4d0600110004746578740341622005696d6167650473746172012a032063640473697a65010a0263640a6261636b67726f756e6405626164676506616363656e74023132132061206c696e652074686174206973206375740e20686572650a616e642068657265076c656164696e67050101020301020701040a0b0701030307010000000000050300037d00060308000502080105040505080005061900031a0a00039003000300037d000603080005020801050405050802032c05061900031a0a00039003000300037d000604080005020801050405050802032c0508080005091900031a0a00039003000300047d0006040803050c02031a050d08040504031a05050802031a050e0802033c050f1900032c1b0003020a0003b4010000000201000300020005100400010203040000070000";
+        let hex = "4c4f4f4d0600130004746578740341622005696d6167650473746172012a032063640473697a65010a0263640a6261636b67726f756e6405626164676506616363656e74023132132061206c696e652074686174206973206375740e20686572650a616e642068657265016104636c6970076c656164696e67050101020301020701040a0b0701030307010000000000080300037d00060308000502080105040505080005061900031a0a00039003000300037d000603080005020801050405050802032c05061900031a0a00039003000300037d000604080005020801050405050802032c0508080005091900031a0a00039003000300047d0006040803050c02031a050d08040504031a05050802031a050e0802033c050f1900032c1b0003020a0003b401000300037d0006030801050405050802032c0508080005101900031a0a000328000300037d0006030801050405050802032c0508080005101900031a0a000318000300057d0006030801050405050802032c0508080005101900031a8b0005111b0003020a0003180000000201000300020005120700010203040506070000070000";
         let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
         let surface = PageSurface { viewport: Size { width: 300., height: 400. }, ..PageSurface::default() };
         let mut measure = super::super::DesktopMeasurer::new(1.);
@@ -1153,8 +1251,56 @@ mod tests {
             let (ascent, descent) = line(size);
             ((-ascent).floor() + (ascent + descent).ceil() / 2. + 1. - star.size.height / 2.).floor()
         };
-        assert_eq!(tops, [top(13.), top(22.), top(22.), top(22.)]);
+        assert_eq!(tops, [top(13.), top(22.), top(22.), top(22.), top(22.), top(13.), top(13.)]);
         assert_eq!(badges, [line(22.).0 + line(22.).1 + 2.]);
+    }
+
+    #[test]
+    fn an_emoji_in_a_text_is_asked_with_the_frame_it_is_drawn_in() {
+        use loom_render::{
+            list::Trust,
+            page_images::{ImageAsset, PageImages},
+            page_text::PageText,
+            runtime::{Page, PageSurface, Size},
+        };
+        crate::desktop::text::tests::install_bundled();
+        let hex = "4c4f4f4d0600120004746578740341622005656d6f6a6909656d6f6a693a6f6e65012a042063642005696d616765047374617204206566200473697a6509656d6f6a693a74776f022a2a142061206c696e65207468617420697320637574200a656d6f6a693a676f6e651520696e20746865206d6964646c65206f6620697420066d6964646c65076c656164696e6704010102030102070103030a010000000000030300037d0006060800050208010504050508000506080205080505080005090803050b032c050c1900031a0a00039003000300057d0006050801050405050800050d0801050e05050800050f0801050b05051900031a8b0005101b0003020a0003b401000000020100030002000511020001020000070000";
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let surface = PageSurface { viewport: Size { width: 300., height: 400. }, ..PageSurface::default() };
+        let mut measure = super::super::DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let names = ["star", "emoji:one", "emoji:two", "emoji:gone"];
+        let (mut asked, mut drawn) = (Vec::new(), Vec::new());
+        let mut cache = Paragraphs::default();
+        PageText::default()
+            .prepare_layers(&snapshot, |_, field, request, output| {
+                let mut theme = snapshot.layout.theme.clone();
+                let resolve = |batch: &mut PageImages| {
+                    batch
+                        .answer_inline(|request| {
+                            let handle = names.iter().position(|name| *name == request.name).unwrap() as u32;
+                            asked.push((handle, request.mode.to_string(), request.shape.frame));
+                            let size = Size { width: 16., height: 16. };
+                            Ok(Some(ImageAsset { handle, size, tint: Some(handle), time: 0., grows: 1., viewport: None }))
+                        })
+                        .map(|_| ())
+                };
+                shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., resolve, |_, _| Ok(()))?;
+                drawn.extend(output.written_pictures().iter().map(|picture| (picture.handle, picture.tint, picture.image)));
+                Ok(())
+            })
+            .unwrap();
+        let emoji: Vec<_> = asked.into_iter().filter(|request| request.0 != 0).collect();
+        let shown: Vec<_> = drawn
+            .iter()
+            .filter(|picture| picture.0 != 0)
+            .map(|(handle, _, frame)| (*handle, "stretch".to_owned(), *frame))
+            .collect();
+        assert_eq!(emoji, shown);
+        assert!(emoji[1].2.width > emoji[0].2.width);
+        assert_eq!(drawn.iter().map(|picture| picture.0).collect::<Vec<_>>(), [0, 1, 2, 1, 2]);
+        assert!(drawn.iter().all(|picture| picture.1 == Some(picture.0)));
     }
 
     #[test]

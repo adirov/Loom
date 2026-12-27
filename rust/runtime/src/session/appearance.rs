@@ -103,7 +103,7 @@ impl Session<'_> {
                 continue;
             }
             let label = if note.event.is_some() { "spriteEvent" } else { "spriteEnd" };
-            if self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(label)) {
+            if self.has_handler(label) {
                 let args = [Input::Text(note.event.as_deref().unwrap_or("")), Input::Text(&note.name), Input::Text(&note.clip)];
                 self.step(&[Event::Handler(label, &args[usize::from(note.event.is_none())..])])?;
             }
@@ -143,7 +143,7 @@ impl Session<'_> {
                 Report::Reorder(from, to) => ("tabReorder", [index(from as isize), index(to as isize)]),
             };
             let count = args.len() - usize::from(matches!(report, Report::Repeat(_)));
-            if self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name)) {
+            if self.has_handler(name) {
                 self.step(&[Event::Handler(name, &args[..count])])?;
             }
         }

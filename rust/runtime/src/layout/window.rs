@@ -630,10 +630,16 @@ impl PageLayout {
         for &rows in &self.lists {
             let id = self.identity(rows);
             let Some((count, now)) = session.lazy_rows(id) else { continue };
+            let retained = session.retained_rows(id).unwrap_or_default();
+            if let Some(host) = self.host_rows(rows) {
+                if now != host.range || retained != host.retained {
+                    asked.push(Asked { id, range: host.range.clone(), retained: host.retained.clone() });
+                }
+                continue;
+            }
             if count == 0 || self.is_left_out(rows, true) {
                 continue;
             }
-            let retained = session.retained_rows(id).unwrap_or_default();
             let before = now.len() + retained.len();
             let seen = self.window(rows, viewport);
             let header = seen.as_ref().and_then(|seen| self.header(rows, seen));

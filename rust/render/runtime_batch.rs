@@ -354,9 +354,10 @@ pub(super) fn draw(
                 batch.spend(backgrounds.len())?;
                 let turns = cached.map_or(&[][..], |entry| entry.turns);
                 batch.spend(lines.len())?;
+                let shift = resources.search_shift(layer)?;
                 let clip = resources.layout().and_then(|layout| {
                     loom_render::page_text::field_clip(layout, layer, frame, images, icons)
-                });
+                }).map(|clip| super::Frame { x: clip.x + shift, ..clip });
                 let field = resources.layout().and_then(|layout| {
                     desktop_field::paint(layout, layer, clip?, op, lines)
                 });
@@ -466,6 +467,7 @@ pub(super) fn draw(
         let [x, y, w, h] = placement(t.bounds(layer.frame));
         host::loom_clip_push(x, y, w, h);
         batch.hosted_depth += 1;
+        let bending = batch.bending.take();
         let answer = if let Some(scene) = page.display.drawing() {
             super::scene_batch::page(batch, page, scene, origin, opacity)
                 .and_then(|()| super::scene_batch::front(batch, page, scene, origin, opacity))
@@ -481,6 +483,7 @@ pub(super) fn draw(
                 Some(origin),
             )
         };
+        batch.bending = bending;
         batch.hosted_depth -= 1;
         host::loom_clip_pop();
         answer?;

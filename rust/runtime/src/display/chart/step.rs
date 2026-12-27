@@ -128,7 +128,7 @@ impl ChartSource<'_> {
         Ok(loom_charts::VisualStyle::parse(self.option("style")?.unwrap_or("")).is_glass())
     }
 
-    fn zoom_label(&self) -> Result<Option<(String, bool)>> {
+    pub(crate) fn zoom_label(&self) -> Result<Option<(String, bool)>> {
         let zoomed = self.option_value("zoomed")?.unwrap_or(Value::Null);
         if !self.values.truth(zoomed)? {
             return Ok(None);
@@ -139,6 +139,10 @@ impl ChartSource<'_> {
             .filter(|s| !s.is_empty())
             .unwrap_or("Zoom Out");
         Ok(Some((format!("‹ {label}"), self.glass()?)))
+    }
+
+    pub fn area_fill_alpha(&self) -> Option<f64> {
+        (self.kind == ChartKind::Area).then_some(loom_charts::PlotPlan::FILL_ALPHA)
     }
 
     pub fn mitered_stroke(&self) -> bool {
@@ -153,7 +157,11 @@ impl ChartSource<'_> {
     }
 
     pub fn stroke_chart(&self, bounds: Frame, scale: f64, dark: bool) -> Result<Option<StepChart>> {
-        if !matches!(self.kind, ChartKind::Step | ChartKind::Line) || bounds.width <= 32. {
+        if !matches!(
+            self.kind,
+            ChartKind::Step | ChartKind::Line | ChartKind::Area
+        ) || bounds.width <= 32.
+        {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;
@@ -366,7 +374,12 @@ impl ChartSource<'_> {
 
     pub fn stroke_preview(&self, area: Frame, scale: f64, dark: bool) -> Result<Option<StepPreview>> {
         use loom_charts::{PlotInput, PlotLayout, Size, Span, y_range};
-        if !matches!(self.kind, ChartKind::Step | ChartKind::Line) || area.width <= 1. || area.height <= 1. {
+        if !matches!(
+            self.kind,
+            ChartKind::Step | ChartKind::Line | ChartKind::Area
+        ) || area.width <= 1.
+            || area.height <= 1.
+        {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;

@@ -169,6 +169,10 @@ impl RangeSelection {
         self.interaction.unwrap_or(self.external)
     }
 
+    pub fn keeps_choice(&self) -> bool {
+        self.interaction.is_some() || self.overview.is_some()
+    }
+
     pub fn configure(&mut self, range: Span, zoomed: bool, changed_data: bool) {
         if zoomed != self.was_zoomed {
             if zoomed {

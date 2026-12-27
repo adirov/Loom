@@ -803,7 +803,7 @@ fn fused_groups<const P: usize>(stage: Stage, part: &mut Part, states: &[SharedS
     }
 }
 
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) fn run_local(stage: Stage, part: &mut Part, states: &mut [LocalState]) {
     if part.bounces.is_empty() && matches!(stage, Stage::Restitution(_)) {
         return;

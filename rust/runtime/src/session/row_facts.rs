@@ -1172,7 +1172,9 @@ impl Turn<'_, '_> {
                     backing.input_pos_for_sorted(dpos).map(Some)
                 }
             };
-            if let Some(day_in_pos) = day_in_pos {
+            if let Some(day_in_pos) = day_in_pos
+                && backing.data.snapshot.as_ref().is_none_or(|s| s.prepare(key_in_pos, day_in_pos))
+            {
                 return self.run_fast_lazy_facts(
                     base,
                     rows,

@@ -68,6 +68,7 @@ pub mod placement;
 pub mod policy;
 pub mod scale;
 pub mod scheduler;
+pub mod scroll_bend;
 pub mod transforms;
 pub mod swipe_scene;
 pub mod layer_motion;

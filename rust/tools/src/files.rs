@@ -63,7 +63,15 @@ pub fn module_root(file: &Path) -> &Path {
         .unwrap_or(dir)
 }
 
-fn module_file(
+pub(crate) fn read_error(path: &Path, e: std::io::Error) -> String {
+    if cfg!(target_os = "macos") && e.kind() == std::io::ErrorKind::NotFound {
+        loom_compiler::command::driver::missing_module(path)
+    } else {
+        e.to_string()
+    }
+}
+
+pub(crate) fn module_file(
     root: &Path,
     name: &str,
     importer: Option<&str>,
@@ -87,10 +95,8 @@ fn module_file(
     } else {
         root.clone()
     };
-    let path = directory
-        .join(name)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let path = directory.join(name);
+    let path = path.canonicalize().map_err(|e| read_error(&path, e))?;
     if path == root || !path.starts_with(&root) {
         return Err("module path leaves the source directory".into());
     }

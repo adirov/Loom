@@ -83,7 +83,7 @@ extension LoomView: ScreenTextHost {
     func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
 }
 
-@_spi(LoomDesktop) extension Screen: LoomRegionSnapshot {
+extension Screen {
     public func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage? {
         guard Int32(exactly: pixels.minX) != nil, Int32(exactly: pixels.minY) != nil,
               UInt32(exactly: pixels.width) != nil, UInt32(exactly: pixels.height) != nil, !pixels.isEmpty else { return nil }

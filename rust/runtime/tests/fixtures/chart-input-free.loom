@@ -1,0 +1,15 @@
+state days = [1704067200.0, 1704153600.0, 1704240000.0, 1704326400.0, 1704412800.0]
+state series = [
+    ["id": "y0", "name": "Joined", "values": [10.0, 20.0, 30.0, 40.0, 50.0]],
+    ["id": "y1", "name": "Left", "values": [5.0, 10.0, 15.0, 20.0, 25.0]]
+]
+state kind = "line"
+state options = ["minRange": 0.1]
+VStack(spacing: 0) {
+    Chart(type: kind, series: series, x: days, options: options).height(250).fillWidth()
+        .onZoom { emit("zoom", x, index) }
+    ChartPreview(type: kind, series: series, x: days, options: options).height(48).fillWidth()
+        .onChange { emit("range", newValue) }
+    ChartLegend(series: series).fillWidth()
+        .onChange { emit("visible", newValue) }
+}

@@ -6,6 +6,13 @@ use std::{
     process::ExitCode,
 };
 
+pub fn validate_bundled(bytes: &[u8]) -> Result<(), String> {
+    use loom_runtime::{binary::DecodeProfile, document::decode};
+    decode(bytes, DecodeProfile::Bundled)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 pub fn handles(args: &[String]) -> bool {
     args.get(1).is_some_and(|s| s == "--drive")
         || matches!(

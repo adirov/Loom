@@ -55,7 +55,17 @@ pub(crate) fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
     id.strip_prefix(r"\\?\").unwrap_or(&id).replace('\\', "/").into()
 }
 
-fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+pub fn missing_module(path: &Path) -> String {
+    if cfg!(target_os = "macos") {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return format!(
+            "Error Domain=NSCocoaErrorDomain Code=260 \"The file “{name}” couldn’t be opened because there is no such file.\""
+        );
+    }
+    "module file not found or unreadable".into()
+}
+
+fn resolve_file(root: &Path, name: &str, importer: Option<&str>, host_errors: bool) -> Result<ModuleSource, String> {
     use std::io::Read;
     use std::path::Component;
     const UNREADABLE: &str = "module file not found or unreadable";
@@ -83,7 +93,13 @@ fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<Modul
             _ => return Err(OUTSIDE.into()),
         }
     }
-    let file = file.canonicalize().map_err(|_| UNREADABLE)?;
+    let file = file.canonicalize().map_err(|e| {
+        if host_errors && e.kind() == io::ErrorKind::NotFound {
+            missing_module(&file)
+        } else {
+            UNREADABLE.into()
+        }
+    })?;
     if !contains(&file) {
         return Err(OUTSIDE.into());
     }
@@ -104,7 +120,7 @@ pub(super) fn module_root(root: &Path) -> &Path {
     root.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "Loom")).unwrap_or(root)
 }
 
-pub(super) fn resolve_import(module_root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+pub(super) fn resolve_import(module_root: &Path, name: &str, importer: Option<&str>, host_errors: bool) -> Result<ModuleSource, String> {
     let asset = Path::new(name)
         .extension()
         .and_then(|ext| ext.to_str())
@@ -112,7 +128,7 @@ pub(super) fn resolve_import(module_root: &Path, name: &str, importer: Option<&s
     if !(asset || name.starts_with("./") || name.starts_with("../")) {
         return Err("expected a relative .loom module path or a built-in loom: module".into());
     }
-    resolve_file(module_root, name, importer)
+    resolve_file(module_root, name, importer, host_errors)
 }
 
 pub(super) fn resource(root: &Path, name: &str) -> Option<String> {
@@ -155,6 +171,18 @@ pub struct Output {
 }
 
 impl Profile {
+    pub fn for_folder(prelude: &str, catalog: &[u8], modules: &Path) -> ResultOf<Self> {
+        let mut profile = Self::load(None, Some(modules), None, &[])?;
+        let value = crate::json::read(catalog, 500_000, 48, true).ok_or("invalid library catalog")?;
+        for entry in value.as_list().ok_or("expected an array of libraries")? {
+            if entry.as_record().and_then(|r| r.get("scope")).and_then(crate::Value::as_str) != Some("host") {
+                profile.libraries.declare(Library::from_value(entry)?);
+            }
+        }
+        profile.prelude = Some(Prelude::parse(prelude).map_err(|e| e.to_string())?);
+        Ok(profile)
+    }
+
     pub fn load(
         profile: Option<&Path>,
         modules: Option<&Path>,
@@ -226,7 +254,7 @@ impl Profile {
             if let Some(module) = self.host.get(name) {
                 return Ok(module.clone());
             }
-            resolve_import(module_root, name, importer)
+            resolve_import(module_root, name, importer, !self.host.is_empty())
         };
         let source_id = source_identifier(&path);
         let options = Options {

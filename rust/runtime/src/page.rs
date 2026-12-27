@@ -1,5 +1,5 @@
 use crate::{
-    access::{AccessHost, AccessNode},
+    access::{self, AccessHost, AccessNode},
     binary::DecodeProfile,
     controls::{
         Point,
@@ -15,7 +15,7 @@ use crate::{
         page::{PageLayout, TextHost},
     },
     model::{SlotId, Trust},
-    session::{Event, Input, OpenError, Session},
+    session::{Event, HostRows, Input, OpenError, Session},
     values::{Error, Result},
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -66,6 +66,7 @@ pub enum AccessAction {
     Press,
     Increment,
     Decrement,
+    Named(u32),
 }
 
 pub struct Snapshot<'s, 'doc> {
@@ -102,7 +103,7 @@ pub struct Page<'doc> {
     resources: u64,
     revision: u64,
     failed: bool,
-    inset: bool,
+    host_changed: bool,
     looks_ahead: bool,
     media: Option<MediaTime>,
 }
@@ -134,6 +135,7 @@ struct OpenConfig {
     skip_exits: bool,
     native_loops: bool,
     host_insets: Option<[f64; 2]>,
+    host_rows: Vec<HostRows>,
     wallpaper: Option<(crate::display::HostWallpaper, i64)>,
 }
 
@@ -246,6 +248,7 @@ impl<'doc> Page<'doc> {
             environment,
             surface,
             host_insets,
+            Vec::new(),
             wallpaper,
             host,
         )
@@ -261,6 +264,7 @@ impl<'doc> Page<'doc> {
         environment: crate::environment::Environment<'doc>,
         surface: Surface,
         host_insets: Option<[f64; 2]>,
+        host_rows: Vec<HostRows>,
         wallpaper: (crate::display::HostWallpaper, i64),
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
@@ -277,6 +281,7 @@ impl<'doc> Page<'doc> {
                 skip_exits: true,
                 native_loops: true,
                 host_insets,
+                host_rows,
                 wallpaper: Some(wallpaper),
             },
             host,
@@ -355,6 +360,7 @@ impl<'doc> Page<'doc> {
         if config.host_insets.is_some() {
             layout.set_host_insets(config.host_insets);
         }
+        layout.set_host_rows(config.host_rows);
         if let Some((backdrop, phase)) = config.wallpaper {
             layout.set_wallpaper(backdrop, phase);
         }
@@ -374,7 +380,7 @@ impl<'doc> Page<'doc> {
             resources: 0,
             revision: 0,
             failed: false,
-            inset: false,
+            host_changed: false,
             looks_ahead: false,
         };
         catch_unwind(AssertUnwindSafe(|| page.present(surface, host, false)))
@@ -420,8 +426,12 @@ impl<'doc> Page<'doc> {
         if insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
             return Err(Error::InvalidReference);
         }
-        self.inset = self.layout.set_host_insets(insets) || self.inset;
+        self.host_changed |= self.layout.set_host_insets(insets);
         Ok(())
+    }
+
+    pub fn set_host_rows(&mut self, rows: Vec<HostRows>) {
+        self.host_changed |= self.layout.set_host_rows(rows);
     }
 
     pub fn set_looks_ahead(&mut self, on: bool) {
@@ -438,7 +448,8 @@ impl<'doc> Page<'doc> {
 
     pub fn motion_schedule(&self) -> (bool, f64) {
         let wake = self.display.drawing().and_then(|s| s.wake);
-        let immediate = self.layout.content_moving()
+        let immediate = self.layout.charts.waits()
+            || self.layout.content_moving()
             || self.slides.moving()
             || self.layout.is_moving()
             || self.layout.awaits_rows()
@@ -472,7 +483,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -502,7 +513,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
-        if self.interaction.as_ref().is_some_and(|i| i.controls.follows_frames()) {
+        if self.layout.charts.waits() || self.interaction.as_ref().is_some_and(|i| i.controls.follows_frames()) {
             let report = TimedInput {
                 time: surface.now,
                 event: crate::controls::batch::Input::ReportSteps,
@@ -582,20 +593,6 @@ impl<'doc> Page<'doc> {
             return Ok(false);
         }
         let instance = node.instance;
-        let change = match action {
-            AccessAction::Press => Change::Activate {
-                instance,
-                local: Some(tap.local),
-            },
-            AccessAction::Increment => Change::Adjust {
-                instance,
-                direction: 1,
-            },
-            AccessAction::Decrement => Change::Adjust {
-                instance,
-                direction: -1,
-            },
-        };
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.get_or_insert_with(Box::default);
             if state.revision != self.revision {
@@ -611,13 +608,31 @@ impl<'doc> Page<'doc> {
                 return Ok(false);
             }
             let captured = state.controls.capture_instances(self.session.instances());
-            if !state.actions.dispatch_accessibility(
-                &mut self.session,
-                scene.targets,
-                &mut state.controls,
-                change,
-                tap,
-            )? {
+            let mut dispatch = |change| {
+                state.actions.dispatch_accessibility(
+                    &mut self.session,
+                    scene.targets,
+                    &mut state.controls,
+                    change,
+                    tap,
+                )
+            };
+            let performed = match action {
+                AccessAction::Press => dispatch(Change::Activate {
+                    instance,
+                    local: Some(tap.local),
+                }),
+                AccessAction::Increment => dispatch(Change::Adjust {
+                    instance,
+                    direction: 1,
+                }),
+                AccessAction::Decrement => dispatch(Change::Adjust {
+                    instance,
+                    direction: -1,
+                }),
+                AccessAction::Named(index) => access::perform(&mut self.session, instance, index),
+            }?;
+            if !performed {
                 return Ok(false);
             }
             if self.display.show_thumbs(state.controls.thumbs(self.surface.now)) {
@@ -743,6 +758,10 @@ impl<'doc> Page<'doc> {
             .unwrap_or_default())
     }
 
+    pub fn take_unhandled_link(&mut self) -> Option<String> {
+        self.interaction.as_mut()?.actions.unhandled_link.take()
+    }
+
     fn sync_controls(&mut self) -> Result<()> {
         let interaction = self.interaction.get_or_insert_with(Box::default);
         if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
@@ -782,6 +801,7 @@ impl<'doc> Page<'doc> {
                     &mut self.layout,
                     inputs,
                     tap,
+                    |spot, session| host.text_link(spot, session),
                 )?;
                 let changes = interaction.controls.changes();
                 let mut changed = interaction.view.row_dirty || before != session.revision();
@@ -880,7 +900,7 @@ impl<'doc> Page<'doc> {
             self.session.advance_physics(self.display.drawing(), surface.now)?;
         }
         self.pager_turns.clear();
-        let mut changed = std::mem::take(&mut self.inset)
+        let mut changed = std::mem::take(&mut self.host_changed)
             || prior != self.session.revision()
             || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
             || self.slides.moving() && self.surface.now != surface.now
@@ -992,6 +1012,7 @@ impl<'doc> Page<'doc> {
         if let Some(state) = &mut self.interaction {
             self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
+        self.layout.outlined_at(surface.now, self.session.revision());
         if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
             && !self.display.skip_field_labels
             && !self.display.flat_dirty

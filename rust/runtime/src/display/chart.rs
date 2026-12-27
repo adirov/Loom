@@ -1,5 +1,6 @@
 use super::{Command, Step};
 use crate::access::named;
+use crate::controls::charts::Charts;
 use crate::layout::page::PageLayout;
 use crate::layout::tree::Kind;
 use crate::model::Value;
@@ -9,6 +10,8 @@ use loom_charts::{ChartData, ChartKind};
 
 pub struct ChartSource<'a> {
     shown: Option<scale_motion::Shown>,
+    chosen_range: Option<loom_charts::Span>,
+    picked: Option<Vec<String>>,
     values: Values<'a>,
     pub kind: ChartKind,
     pub axis: &'a [Value],
@@ -68,12 +71,29 @@ impl Command {
             .ok_or(Error::InvalidReference)?;
         let mut source = ChartSource::read(session.values(), properties)?;
         source.shown = layout.step_scales.shown(self.element);
+        source.choose(&layout.charts, self.element);
         Ok(Some(source))
     }
 }
 
+pub(crate) struct ChartSettings {
+    pub minimum: f64,
+    pub dual_axis: bool,
+    pub header: bool,
+    pub loading: bool,
+    pub zoomable: bool,
+    pub zoomed: bool,
+    pub zoom_to_pie: bool,
+    pub paged: bool,
+}
+
 impl<'a> ChartSource<'a> {
-    fn read(values: Values<'a>, properties: &[crate::session::EvaluatedProperty]) -> Result<Self> {
+    pub(crate) fn choose(&mut self, charts: &Charts, element: u32) {
+        self.chosen_range = charts.range(element);
+        self.picked = charts.picked(element).map(<[String]>::to_vec);
+    }
+
+    pub(crate) fn read(values: Values<'a>, properties: &[crate::session::EvaluatedProperty]) -> Result<Self> {
         let get = |key| {
             properties
                 .iter()
@@ -84,6 +104,8 @@ impl<'a> ChartSource<'a> {
         let series = list(values, get(207))?;
         Ok(Self {
             shown: None,
+            chosen_range: None,
+            picked: None,
             values,
             kind: ChartKind::parse(text(values, get(206))?.unwrap_or("line")),
             axis: list(values, get(208))?,
@@ -178,7 +200,7 @@ impl ChartSource<'_> {
         Ok(None)
     }
 
-    pub fn selection(&self, data: &ChartData) -> Result<ChartSelection> {
+    pub(crate) fn settings(&self) -> Result<ChartSettings> {
         let mut base = self.options;
         let mut options = Vec::new();
         while matches!(base, Value::Record(_)) {
@@ -188,26 +210,40 @@ impl ChartSource<'_> {
             options.push(base);
             base = named(self.values, base, "_base")?.unwrap_or(Value::Null);
         }
-        let mut minimum = 0.05;
-        let mut dual_axis = false;
-        let mut header = true;
-        let mut loading = false;
+        let mut found = ChartSettings {
+            minimum: 0.05,
+            dual_axis: false,
+            header: true,
+            loading: false,
+            zoomable: false,
+            zoomed: false,
+            zoom_to_pie: false,
+            paged: false,
+        };
         for options in options.into_iter().rev() {
             if let Some(value) = named(self.values, options, "minRange")?
                 && let Some(n) = self.values.double(value).filter(|n| n.is_finite())
             {
-                minimum = n.clamp(0.005, 1.);
+                found.minimum = n.clamp(0.005, 1.);
             }
-            if let Some(value) = named(self.values, options, "header")? {
-                header = self.values.truth(value)?;
-            }
-            if let Some(value) = named(self.values, options, "loading")? {
-                loading = self.values.truth(value)?;
-            }
-            if let Some(value) = named(self.values, options, "dualAxis")? {
-                dual_axis = self.values.truth(value)?;
+            for (name, flag) in [
+                ("header", &mut found.header),
+                ("loading", &mut found.loading),
+                ("dualAxis", &mut found.dual_axis),
+                ("zoomable", &mut found.zoomable),
+                ("zoomed", &mut found.zoomed),
+                ("zoomToPie", &mut found.zoom_to_pie),
+                ("paged", &mut found.paged),
+            ] {
+                if let Some(value) = named(self.values, options, name)? {
+                    *flag = self.values.truth(value)?;
+                }
             }
         }
+        Ok(found)
+    }
+
+    pub(crate) fn bound_range(&self, minimum: f64) -> Result<loom_charts::Span> {
         let bound = |keys: [&str; 3]| -> Result<Option<f64>> {
             for key in keys {
                 if let Some(value) = named(self.values, self.range, key)? {
@@ -223,26 +259,72 @@ impl ChartSource<'_> {
                 bound(["upper", "max", "end"])?,
             ),
         };
-        let range = loom_charts::clamped_range(low.unwrap_or(0.), high.unwrap_or(1.), minimum);
+        Ok(loom_charts::clamped_range(low.unwrap_or(0.), high.unwrap_or(1.), minimum))
+    }
+
+    pub(crate) fn shown_range(&self, minimum: f64) -> Result<loom_charts::Span> {
+        self.chosen_range.map_or_else(|| self.bound_range(minimum), Ok)
+    }
+
+    pub(crate) fn stage(&self, settings: &ChartSettings) -> Result<ChartStage> {
+        Ok(if let Some(error) = self.error_message()? {
+            ChartStage::Error(error.to_owned())
+        } else if settings.loading {
+            ChartStage::Skeleton
+        } else {
+            ChartStage::Plot
+        })
+    }
+
+    pub(crate) fn plot_frame(&self, bounds: crate::model::Frame, header: bool) -> crate::model::Frame {
+        let top = if header { 40. } else { 12. };
+        crate::model::Frame {
+            x: bounds.x + 16.,
+            y: bounds.y + top,
+            width: (bounds.width - 32.).max(1.),
+            height: (bounds.height - top - 35.).max(1.),
+        }
+    }
+
+    fn styles(&self) -> Result<Vec<ChartSeriesStyle<'_>>> {
+        (0..self.series.len()).filter_map(|index| self.series_style(index).transpose()).collect()
+    }
+
+    pub(crate) fn ids(&self) -> Result<Vec<String>> {
+        Ok(self.styles()?.into_iter().map(|style| style.id).collect())
+    }
+
+    pub(crate) fn names(&self) -> Result<Vec<String>> {
+        Ok(self.styles()?.into_iter().map(|style| style.name).collect())
+    }
+
+    pub fn selection(&self, data: &ChartData) -> Result<ChartSelection> {
+        let settings = self.settings()?;
+        let range = self.shown_range(settings.minimum)?;
         let ids: Vec<_> = data.series().iter().map(|s| s.name()).collect();
         let visible = self.visibility(&ids)?;
         Ok(ChartSelection {
             range,
             visible,
-            dual_axis,
-            header,
-            stage: if let Some(error) = self.error_message()? {
-                ChartStage::Error(error.to_owned())
-            } else if loading {
-                ChartStage::Skeleton
-            } else {
-                ChartStage::Plot
-            },
+            dual_axis: settings.dual_axis,
+            header: settings.header,
+            stage: self.stage(&settings)?,
         })
     }
 
-    pub(super) fn visibility(&self, ids: &[&str]) -> Result<Vec<bool>> {
+    pub(crate) fn visibility(&self, ids: &[&str]) -> Result<Vec<bool>> {
         let mut visible = vec![true; ids.len()];
+        if let Some(picked) = &self.picked {
+            if !picked.is_empty() {
+                for (slot, id) in visible.iter_mut().zip(ids) {
+                    *slot = picked.iter().any(|chosen| chosen == id);
+                }
+                if !visible.contains(&true) {
+                    visible.fill(true);
+                }
+            }
+            return Ok(visible);
+        }
         match self.visible {
             Value::List(table) => {
                 let items = self.values.list(table)?;

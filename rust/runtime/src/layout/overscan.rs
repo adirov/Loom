@@ -38,13 +38,13 @@ impl PageLayout {
     }
 
     pub fn slides_freely(&self, session: &Session<'_>, scroll: u32, viewport: Size) -> Option<(Vec<u32>, [f64; 2])> {
-        let over = self.overscan.filter(|over| over.scroll == scroll)?;
+        let sides = self.overscan.filter(|over| over.scroll == scroll).map_or([0.; 2], |over| over.sides);
         let tree = &self.layout.tree;
         let offset = tree.offset(scroll).y;
         let left = tree.max_offset(scroll) - offset;
         let mut range = [
-            if offset <= over.sides[0] { f64::NEG_INFINITY } else { -over.sides[0] },
-            if left <= over.sides[1] { f64::INFINITY } else { over.sides[1] },
+            if offset <= sides[0] { f64::NEG_INFINITY } else { -sides[0] },
+            if left <= sides[1] { f64::INFINITY } else { sides[1] },
         ];
         let mut pinned = Vec::new();
         for &rows in &self.lists {

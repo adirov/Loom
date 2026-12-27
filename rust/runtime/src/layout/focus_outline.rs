@@ -5,11 +5,13 @@ use crate::controls::{
 };
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
-    display::{Command, Scene, Shell, Step, Stroke},
+    display::{Command, FRAME, Scene, Shell, Step, Stroke},
     identity::InstanceId,
     session::Session,
     values::Result,
 };
+
+pub const SEARCH_SLIDE: f64 = 0.2;
 
 #[derive(PartialEq)]
 pub(crate) enum FocusOutline {
@@ -46,6 +48,10 @@ impl PageLayout {
 
     pub fn field_time(&self) -> Option<f64> {
         self.movers.time
+    }
+
+    pub fn is_still(&self) -> bool {
+        self.movers.is_calm
     }
 
     pub fn active_field(&self, index: u32) -> Option<&ActiveField> {
@@ -93,7 +99,61 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(crate) fn outlined_at(&mut self, now: f64, revision: u64) {
+        let (at, before_step, latest) = self.outlined;
+        let known = if at == now { before_step } else { latest };
+        self.outlined = (now, if latest == 0 { revision } else { known }, revision);
+    }
+
+    fn search_opens(&self) -> (Option<InstanceId>, Vec<InstanceId>) {
+        let active = match &self.outline {
+            Some(FocusOutline::Field { active, .. }) => Some(active.identity),
+            _ => None,
+        };
+        (active, self.open_searches.clone())
+    }
+
     pub(crate) fn focus_outline_at(
+        &mut self,
+        session: &Session<'_>,
+        focus: Option<u32>,
+        controls: &mut ControlPage,
+        time: f64,
+        update: Option<FieldUpdate<'_>>,
+        window: Option<bool>,
+    ) -> Result<()> {
+        if focus.is_none() && self.outline.is_none() && self.open_searches.is_empty() && self.search_turns.is_empty() {
+            return self.move_focus_outline(session, focus, controls, time, update, window);
+        }
+        self.search_turns.retain(|&(_, start)| time < start + SEARCH_SLIDE);
+        let before = self.search_opens();
+        self.move_focus_outline(session, focus, controls, time, update, window)?;
+        let after = self.search_opens();
+        let (at, before_step, latest) = self.outlined;
+        let same_data = session.revision() == if at == time { before_step } else { latest };
+        if before == after || self.native_loops {
+            return Ok(());
+        }
+        let holds = |all: &(Option<InstanceId>, Vec<InstanceId>), id| all.0 == Some(id) || all.1.contains(&id);
+        for id in [&before, &after].into_iter().flat_map(|all| all.0.iter().chain(&all.1).copied()) {
+            let Some(e) = self.live(id).filter(|&e| {
+                self.layout.tree.n(e).kind == Element::SearchField && !self.layout.tree.style(e).has(flag::BARE_SEARCH)
+            }) else {
+                continue;
+            };
+            let moves = !same_data || match self.instance(e) {
+                Some(instance) => self.content(session, instance)?.0.is_empty(),
+                None => false,
+            };
+            if moves && holds(&before, id) != holds(&after, id) {
+                self.search_turns.retain(|turn| turn.0 != id);
+                self.search_turns.push((id, time));
+            }
+        }
+        Ok(())
+    }
+
+    fn move_focus_outline(
         &mut self,
         session: &Session<'_>,
         focus: Option<u32>,
@@ -216,6 +276,9 @@ impl PageLayout {
     }
 
     pub(crate) fn draw_outline(&self, scene: &mut Scene) {
+        if !self.search_turns.is_empty() && !self.movers.is_calm {
+            scene.wake = Some(scene.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+        }
         if scene.focused_field_seen
             && let Some(FocusOutline::Field { active, .. }) = &self.outline
             && let Some(now) = self.movers.time

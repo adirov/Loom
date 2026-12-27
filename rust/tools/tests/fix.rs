@@ -169,3 +169,47 @@ fn cost_json_orders_screen_paths_by_punctuation_case_and_number() {
     let positions = names.map(|name| output.find(&format!("{name}.loom\"")).unwrap());
     assert!(positions.windows(2).all(|p| p[0] < p[1]), "{output}");
 }
+
+#[test]
+fn screen_cost_attributes_expanded_layers_to_the_prelude() {
+    let dir = Folder::new();
+    let env = Environment {
+        prelude: Some(
+            loom_compiler::Prelude::parse("component Card() {\n    Rect().opacity(0.5)\n}")
+                .unwrap(),
+        ),
+        ..Environment::default()
+    };
+    let file = dir.write("screen.loom", "Card()");
+    let report = env.check(&file).unwrap().json();
+    assert!(
+        report.contains(r#""column":5,"file":"prelude""#),
+        "{report}"
+    );
+    assert!(report.contains(r#""line":2"#), "{report}");
+}
+
+#[test]
+fn check_reports_missing_localized_text_inside_interpolations() {
+    let dir = Folder::new();
+    let mut env = Environment::default();
+    env.strings.insert("known".into(), "Known".into());
+    let file = dir.write(
+        "screen.loom",
+        r#"VStack {
+    Text(l10n("known"))
+    Text("Total \(l10nPlural("count", 2))")
+    Text(tr("missing"))
+}"#,
+    );
+    let report = env.check(&file).unwrap().json();
+    for (line, key) in [(3, "count_other"), (4, "missing")] {
+        assert!(
+            report.contains(&format!(
+                r#""line":{line},"message":"unknown localization key {key}""#
+            )),
+            "{report}"
+        );
+    }
+    assert!(!report.contains("unknown localization key known"));
+}

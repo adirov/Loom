@@ -1,3 +1,5 @@
+mod snapshot;
+pub(crate) use snapshot::Snapshot;
 use crate::binary::Constants;
 use crate::model::{TableRange, Value};
 use std::sync::{
@@ -395,7 +397,7 @@ impl<'a> Rows<'a> {
         let mut lazy_ok = count <= COLLECTION_LIMIT && base_len <= u32::MAX as usize;
         let mut wire_shape: Option<WireShape<'a>> = None;
         let mut v2_row_shape: Option<(usize, usize, usize)> = None;
-        let mut packer = lazy_ok.then(|| CompactPacker::new(count));
+        let mut packer = lazy_ok.then(|| CompactPacker::with_capacity(count, base_len));
 
         for row_idx in 0..count {
             let row_start = base_len - cursor.0.len();
@@ -455,18 +457,15 @@ impl<'a> Rows<'a> {
                     if let Some(p) = packer.as_mut() {
                         p.begin_row();
                     }
-                    for _ in 0..n {
-                        cursor.pass_inline_value(
-                            level + 1,
-                            2,
-                            left,
-                            &mut stats,
-                            &mut nested,
-                            shapes,
-                            true,
-                            packer.as_mut(),
-                        )?;
-                    }
+                    cursor.pass_v2_fields(
+                        n,
+                        level + 1,
+                        left,
+                        &mut stats,
+                        &mut nested,
+                        shapes,
+                        packer.as_mut(),
+                    )?;
                     if let Some(p) = packer.as_mut() {
                         p.end_row();
                     }
@@ -762,23 +761,17 @@ pub(crate) fn import_streamed_list(
                     if let Some(p) = packer.as_mut() {
                         p.begin_row();
                     }
-                    for _ in 0..n {
-                        if cursor
-                            .pass_inline_value(
-                                5,
-                                2,
-                                &mut left_values,
-                                &mut stats,
-                                &mut nested,
-                                &mut chunk_shapes,
-                                true,
-                                packer.as_mut(),
-                            )
-                            .is_none()
-                        {
-                            return Err(MALFORMED);
-                        }
-                    }
+                    cursor
+                        .pass_v2_fields(
+                            n,
+                            5,
+                            &mut left_values,
+                            &mut stats,
+                            &mut nested,
+                            &mut chunk_shapes,
+                            packer.as_mut(),
+                        )
+                        .ok_or(MALFORMED)?;
                     if let Some(p) = packer.as_mut() {
                         p.end_row();
                     }
@@ -1248,6 +1241,34 @@ impl<'a> Cursor<'a> {
         Some(bytes)
     }
 
+    fn pass_v2_fields(
+        &mut self,
+        n: usize,
+        level: usize,
+        left: &mut usize,
+        stats: &mut PassStats,
+        nested: &mut NestedShapes,
+        shapes: &mut WireShapes<'a>,
+        mut packer: Option<&mut CompactPacker>,
+    ) -> Option<()> {
+        let mut run = self.0;
+        for _ in 0..n {
+            if matches!(self.0.first(), Some(6 | 7 | 17 | 18)) {
+                if let Some(p) = packer.as_deref_mut() {
+                    p.emit_raw(&run[..run.len() - self.0.len()]);
+                }
+                self.pass(level, 2, left, stats, nested, shapes, true, packer.as_deref_mut())?;
+                run = self.0;
+            } else {
+                self.pass_inline_value(level, 2, left, stats, nested, shapes, true, None)?;
+            }
+        }
+        if let Some(p) = packer {
+            p.emit_raw(&run[..run.len() - self.0.len()]);
+        }
+        Some(())
+    }
+
     fn pass_first_v2_row(
         &mut self,
         level: usize,
@@ -1298,18 +1319,7 @@ impl<'a> Cursor<'a> {
         if info.is_none() {
             packer = None;
         }
-        for _ in 0..n {
-            self.pass_inline_value(
-                level + 1,
-                2,
-                left,
-                stats,
-                nested,
-                shapes,
-                true,
-                packer.as_deref_mut(),
-            )?;
-        }
+        self.pass_v2_fields(n, level + 1, left, stats, nested, shapes, packer)?;
         Some(info)
     }
 

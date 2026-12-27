@@ -314,6 +314,182 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    private func mouse(_ view: LoomView, _ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1) throws {
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1))
+        switch type {
+        case .leftMouseDown: view.mouseDown(with: event)
+        case .leftMouseDragged: view.mouseDragged(with: event)
+        case .mouseMoved: view.mouseMoved(with: event)
+        default: view.mouseUp(with: event)
+        }
+    }
+
+    private func drag(_ view: LoomView, from: CGPoint, to: CGPoint) throws {
+        try mouse(view, .leftMouseDown, from.x, from.y)
+        try mouse(view, .leftMouseDragged, (from.x + to.x) / 2, (from.y + to.y) / 2)
+        try mouse(view, .leftMouseDragged, to.x, to.y)
+        try mouse(view, .leftMouseUp, to.x, to.y)
+    }
+
+    private func picture(_ view: LoomView) throws -> NSBitmapImageRep {
+        flush(view)
+        return try coreAnimationImage(of: try XCTUnwrap(view.layer))
+    }
+
+    private func differing(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) throws -> Int {
+        XCTAssertEqual([a.pixelsWide, a.pixelsHigh], [b.pixelsWide, b.pixelsHigh])
+        var count = 0
+        for y in 0 ..< min(a.pixelsHigh, b.pixelsHigh) {
+            for x in 0 ..< min(a.pixelsWide, b.pixelsWide) {
+                let one = try XCTUnwrap(a.colorAt(x: x, y: y)), other = try XCTUnwrap(b.colorAt(x: x, y: y))
+                let most = max(abs(one.redComponent - other.redComponent), abs(one.greenComponent - other.greenComponent), abs(one.blueComponent - other.blueComponent))
+                if most > 0.06 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    private func checkSameAsSwift(_ source: String, state: [String: Value] = [:], size: CGSize = CGSize(width: 240, height: 160), theme: LoomTheme = .light,
+                                  _ steps: [(name: String, marks: Bool?, body: (LoomView) throws -> Void)]) throws {
+        let ignored = LoomView.framesIgnoreOcclusion
+        LoomView.framesIgnoreOcclusion = true
+        defer { LoomView.framesIgnoreOcclusion = ignored }
+        try withRustUI {
+            var pictures: [[NSBitmapImageRep]] = []
+            for isRust in [false, true] {
+                LoomRustPage.isOn = isRust
+                let (view, window) = try makeHostedView(source, state: state, size: size)
+                defer { window.close() }
+                view.theme = theme
+                view.updateNow()
+                window.backgroundColor = theme.isDark ? .black : .white
+                var taken = [try picture(view)]
+                for step in steps {
+                    try step.body(view)
+                    taken.append(try picture(view))
+                }
+                XCTAssertEqual(view.rustPage?.isLive == true, isRust)
+                pictures.append(taken)
+            }
+            XCTAssertLessThan(try differing(pictures[0][0], pictures[1][0]), 12, "open")
+            for (index, step) in steps.enumerated() {
+                XCTAssertLessThan(try differing(pictures[0][index + 1], pictures[1][index + 1]), 12, step.name)
+                if let marks = step.marks { XCTAssertEqual(try differing(pictures[1][index + 1], pictures[1][0]) > 100, marks, step.name) }
+            }
+        }
+    }
+
+    func testSelectedLettersAreMarkedAsInSwift() throws {
+        let words = "Some words to select in a text that needs more than one line"
+        let page = { (text: String) in "state body = \"\(text)\"\nVStack(alignment: .leading) { Text(body).size(15).selectable().padding(6).background(\"#8080ff40\").id(\"t\") }.padding(12).fillWidth()" }
+        func point(_ view: LoomView, _ x: CGFloat, _ y: CGFloat) throws -> CGPoint {
+            let frame = view.absoluteFrame(try XCTUnwrap(view.element(id: "t")))
+            return CGPoint(x: frame.minX + x, y: frame.minY + y)
+        }
+        let whole = { (view: LoomView) in try self.drag(view, from: point(view, 18, 14), to: point(view, 110, 40)) }
+        for theme in [LoomTheme.light, .dark] {
+            try checkSameAsSwift(page(words), theme: theme, [
+                ("drag over two lines", true, whole),
+                ("press elsewhere", false, { try self.drag($0, from: CGPoint(x: 200, y: 156), to: CGPoint(x: 200, y: 156)) }),
+                ("two clicks", true, {
+                    let place = try point($0, 60, 14)
+                    for clicks in 1 ... 2 {
+                        try self.mouse($0, .leftMouseDown, place.x, place.y, clicks: clicks)
+                        try self.mouse($0, .leftMouseUp, place.x, place.y, clicks: clicks)
+                    }
+                }),
+                ("another text", true, { $0.runtime.set("body", .string("Other words")); $0.updateNow() }),
+            ])
+        }
+        try checkSameAsSwift(page("\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD} abc \u{5D8}\u{5E7}\u{5E1}\u{5D8} \u{5D0}\u{5E8}\u{5D5}\u{5DA} \u{5DE}\u{5D0}\u{5D5}\u{5D3} \u{5DC}\u{5D1}\u{5D7}\u{5D9}\u{5E8}\u{5D4}"), [("right to left", true, whole)])
+        for place in ["Text(\"Some words\").size(15).selectable().id(\"t\").hoverColor(\"#ffd000\")", "VStack { Text(\"Some words\").size(15).selectable().id(\"t\") }.padding(6).hoverColor(\"#ffd000\")"] {
+            try checkSameAsSwift("VStack(alignment: .leading) { \(place) }.padding(12).fillWidth()", [
+                ("selected without the pointer", true, { $0.setTextSelection(try XCTUnwrap($0.element(id: "t")), NSRange(location: 0, length: 4)) }),
+                ("the pointer colours what is below it", true, { view in
+                    let over = try point(view, 20, 8)
+                    try self.mouse(view, .mouseMoved, over.x, over.y)
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                }),
+            ])
+        }
+        try checkSameAsSwift(page(words), [("selected", true, whole), ("narrower", nil, { $0.setFrameSize(CGSize(width: 200, height: 160)); $0.updateNow() })])
+    }
+
+    func testTheMarkOfSelectedLettersMovesWithItsRow() throws {
+        let rows = Value.list((0 ..< 60).map { .record(["id": .int($0), "body": .string("row \($0) with some words")]) })
+        let source = "state rows = []\nScrollView { List(spacing: 4) { for row in rows key row.id { VStack { Text(row.body).selectable().id(\"t\\(row.id)\") }.padding(8).fillWidth().background(\"#e0f0e0\") } } }"
+        let scroll = { (by: CGFloat) in { (view: LoomView) in view.scroll(try XCTUnwrap(self.firstScroll(in: view.runtime.root)), toOffset: by, animated: false) } }
+        try checkSameAsSwift(source, state: ["rows": rows], [
+            ("selected", true, {
+                let frame = $0.absoluteFrame(try XCTUnwrap($0.element(id: "t1")))
+                try self.drag($0, from: CGPoint(x: frame.minX + 2, y: frame.midY), to: CGPoint(x: frame.minX + 80, y: frame.midY))
+            }),
+            ("scrolled", true, scroll(20)),
+            ("back", true, scroll(0)),
+            ("away", true, scroll(900)),
+            ("cleared", false, { $0.clearTextSelection(); try scroll(0)($0) }),
+        ])
+    }
+
+    func testTheFocusRingIsShownAsInSwift() throws {
+        let page = """
+        state taps = 0
+        state high = 0
+        ScrollView { VStack(spacing: 12) {
+            Rect().fill("#ffffff00").frame(height: high)
+            for i in range(9) key i { HStack { Text("Button \\(i)") }.frame(width: 120, height: 30).background("#dddddd").cornerRadius(6).onTap { taps += 1 }.focusable().id("b\\(i)") }
+        }.padding(10).fillWidth() }
+        """
+        let tab = { (forward: Bool) in { (view: LoomView) in view.moveFocus(forward: forward) } }
+        let scroll = { (by: CGFloat) in { (view: LoomView) in view.scroll(try XCTUnwrap(self.firstScroll(in: view.runtime.root)), toOffset: by, animated: false) } }
+        for theme in [LoomTheme.light, .dark] {
+            try checkSameAsSwift(page, theme: theme, [
+                ("first", true, tab(true)),
+                ("second", true, tab(true)),
+                ("first again", true, tab(false)),
+                ("scrolled", true, scroll(30)),
+                ("cut by the scroll view", true, scroll(16)),
+                ("out of sight", true, scroll(200)),
+                ("back", true, scroll(0)),
+                ("lower", true, { $0.runtime.set("high", .int(25)); $0.updateNow() }),
+                ("higher", true, { $0.runtime.set("high", .int(0)); $0.updateNow() }),
+                ("no focus", false, { $0.focus(nil) }),
+            ])
+        }
+        try withRustUI {
+            let (view, window) = try makeHostedView(page, state: [:], size: CGSize(width: 240, height: 160))
+            defer { window.close() }
+            view.moveFocus(forward: true); flush(view)
+            XCTAssertFalse(view.focusRing.superlayer == nil || view.focusRing.superlayer === view.content)
+            view.scroll(try XCTUnwrap(firstScroll(in: view.runtime.root)), toOffset: 20, animated: false); flush(view)
+            XCTAssertFalse(view.rustDeferredLayout)
+            view.focus(nil); view.updateNow(); flush(view)
+            XCTAssertTrue(view.focusRing.isHidden)
+            view.scroll(try XCTUnwrap(firstScroll(in: view.runtime.root)), toOffset: 0, animated: false); flush(view)
+            XCTAssertTrue(view.rustDeferredLayout)
+        }
+    }
+
+    func testALongerSelectionLeavesThePageAsItIs() throws {
+        try withRustUI {
+            let (view, window) = try makeHostedView("VStack { Text(\"Some words to select\").selectable().id(\"t\") }.padding(20)", state: [:], size: CGSize(width: 240, height: 80))
+            defer { window.close() }
+            let element = try XCTUnwrap(view.element(id: "t"))
+            view.setTextSelection(element, NSRange(location: 0, length: 4)); flush(view)
+            func marks(_ layer: CALayer) -> [CAShapeLayer] { (layer.sublayers ?? []).flatMap { ($0 as? CAShapeLayer).map { [$0] } ?? marks($0) } }
+            let root = try XCTUnwrap(view.content.superlayer?.sublayers?.first { $0 !== view.content && !marks($0).isEmpty })
+            let mark = try XCTUnwrap(marks(root).first), first = try XCTUnwrap(mark.path?.boundingBox)
+            let spent = LoomRustTimes.spent
+            view.setTextSelection(element, NSRange(location: 0, length: 15))
+            XCTAssertTrue(marks(root).first === mark)
+            XCTAssertGreaterThan(try XCTUnwrap(mark.path?.boundingBox).width, first.width * 2)
+            XCTAssertEqual(LoomRustTimes.spent, spent)
+            view.clearTextSelection()
+            XCTAssertTrue(marks(root).isEmpty)
+        }
+    }
+
     func testRevealByIdLandsRustOnSameRowAsSwift() throws {
         try withRustUI {
             let source = "state messages = []\nScrollView(anchor: .bottom) { List(spacing: 4) { for m in messages key m.id { VStack { Text(m.body) }.padding(8).fillWidth().id(\"m\\(m.id)\") } } }"
@@ -435,6 +611,57 @@ final class RustPageChangeTests: XCTestCase {
 
     private func scrolls(in root: Element) -> [Element] { (root.kind.isScroll ? [root] : []) + root.children.flatMap(scrolls(in:)) }
 
+    func testALayerUsedAgainKeepsNothingOfItsFormerElement() throws {
+        try withRustUI {
+            let source = """
+            state step = 0
+            VStack(spacing: 0) {
+                if step == 0 {
+                    Rect().frame(width: 120, height: 40).background("#00ff00").cornerRadius(topLeading: 12, topTrailing: 12, bottomLeading: 12, bottomTrailing: 3).id("shape")
+                }
+                if step == 1 {
+                    VStack(spacing: 0) { Rect().frame(width: 120, height: 40).background("#ff0000") }.cornerRadius(topLeading: 12, topTrailing: 12, bottomLeading: 12, bottomTrailing: 3).clip().id("clipped")
+                }
+                if step == 2 {
+                    ZStack { Rect().frame(width: 120, height: 40).background("#0000ff") }.rowPin(id: "pin", from: 0, to: 1).id("pin")
+                    VStack(spacing: 0) { Rect().frame(width: 60, height: 20).background("#ff00ff") }.opacity(0.5).id("row")
+                }
+                if step == 3 {
+                    VStack(spacing: 0) { Rect().frame(width: 120, height: 40).background("#ff0000") }.opacity(0.5).id("first")
+                    VStack(spacing: 0) { Rect().frame(width: 120, height: 40).background("#ff0000") }.opacity(0.5).id("second")
+                }
+            }.align(.leading).fillWidth().fillHeight()
+            """
+            let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 160))
+            defer { window.close() }
+            func show(_ step: Int) { view.runtime.set("step", .int(step)); view.updateNow(); flush(view) }
+            let page = try XCTUnwrap(view.rustPage)
+            XCTAssertTrue(page.isLive)
+            show(1)
+            let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 160, bitsPerComponent: 8, bytesPerRow: 800, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            view.layer?.render(in: context)
+            let picture = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            let red = (0 ..< 160).reduce(0) { sum, y in sum + (0 ..< 200).filter { x in picture.colorAt(x: x, y: y).map { $0.redComponent > 0.9 && $0.greenComponent < 0.1 && $0.blueComponent < 0.1 } == true }.count }
+            XCTAssertGreaterThan(red, 4000)
+            show(2)
+            let pin = try XCTUnwrap(page.pinnedLayer(of: try XCTUnwrap(view.element(id: "pin")))), row = try XCTUnwrap(view.element(id: "row"))
+            pin.transform = CATransform3DMakeTranslation(0, 60, 0)
+            let moving = try XCTUnwrap(page.layers(of: [row])[ObjectIdentifier(row)]), flight = CABasicAnimation(keyPath: "position.y")
+            flight.duration = 30; flight.isAdditive = true; flight.fromValue = 60; flight.toValue = 0
+            XCTAssertFalse(moving.isEmpty)
+            moving.forEach { $0.add(flight, forKey: "flight") }
+            CATransaction.flush()
+            show(3)
+            func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layers) }
+            let shown = try ["first", "second"].flatMap { id in
+                let element = try XCTUnwrap(view.element(id: id))
+                return try XCTUnwrap(page.layers(of: [element])[ObjectIdentifier(element)]).flatMap(layers)
+            }
+            XCTAssertGreaterThan(shown.count, 1)
+            XCTAssertTrue(shown.allSatisfy { CATransform3DIsIdentity($0.transform) && ($0.animationKeys() ?? []).isEmpty })
+        }
+    }
+
     private func apply(_ changes: [Value], to old: Value) throws -> (value: Value, rows: Int) {
         var result = old, rows = 0
         for change in changes {
@@ -522,12 +749,16 @@ final class RustPageChangeTests: XCTestCase {
             ]))
         }
         cases.append(.list(rows))
+        cases.append(.list((0 ... 255).map { .double(Double($0) / 100) }))
+        cases.append(.list([.double(-0.0), .double(.nan), .double(.infinity), .double(.leastNonzeroMagnitude)]))
+        cases.append(.list([.double(0.01), .double(2.55), .string("tail")]))
         let wide = LoomRecord(pairs: (0 ..< 80).map { ("field_\($0)", .int($0)) })
         cases.append(.list([.record(wide), .record(wide)]))
         for sent in cases {
             let fast = LoomRustPacket(sent).bytes
             let fallback = LoomRustPacket.encodeFallback(sent)
             XCTAssertEqual(fast, fallback)
+            XCTAssertEqual(LoomRustPacket(sent, compact: true).bytes, LoomRustPacket.encodeFallback(sent, compact: true))
         }
     }
 
@@ -550,6 +781,7 @@ final class RustPageChangeTests: XCTestCase {
             let sent = value(0)
             let bytes = LoomRustPacket(sent).bytes
             XCTAssertEqual(bytes, LoomRustPacket.encodeFallback(sent))
+            XCTAssertEqual(LoomRustPacket(sent, compact: true).bytes, LoomRustPacket.encodeFallback(sent, compact: true))
             var reader = LoomRustReader(Array(bytes.dropFirst(4)))
             XCTAssertEqual(reader.value(), sent)
             XCTAssertTrue(reader.isAtEnd)

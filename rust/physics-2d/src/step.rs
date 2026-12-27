@@ -405,11 +405,6 @@ mod tests {
 
     #[test]
     fn one_worker_uses_the_chosen_kernels_and_both_ways_give_the_same_bits() {
-        let deep = std::thread::Builder::new().stack_size(16 << 20);
-        deep.spawn(compare).expect("a thread").join().expect("the same bits");
-    }
-
-    fn compare() {
         let alone = pile(Kernels::default());
         assert_eq!(RUNS.load(Relaxed), 0);
         let chosen = pile(Kernels { run: Some(counted), ..Kernels::default() });

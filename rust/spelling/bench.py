@@ -1,13 +1,16 @@
 import argparse
 import ctypes
+import math
 import os
 import statistics
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from compare import build_programs, resolve_swift_sources, split_lines
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bench_time import measure
 
 
 def run_with_peak_rss(cmd: list[str]) -> tuple[str, int]:
@@ -44,35 +47,25 @@ def run_with_peak_rss(cmd: list[str]) -> tuple[str, int]:
                 raise ctypes.WinError()
             return stdout.decode("utf-8"), int(counters.PeakWorkingSetSize)
 
-    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
-        proc = subprocess.Popen(cmd, stdout=out_file, stderr=err_file)
-        _, status, rusage = os.wait4(proc.pid, 0)
-        proc.returncode = os.waitstatus_to_exitcode(status)
-        out_file.seek(0)
-        err_file.seek(0)
-        stdout = out_file.read().decode("utf-8")
-        stderr = err_file.read().decode("utf-8", errors="replace")
-        if proc.returncode != 0:
-            raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{stderr}")
-        peak = int(rusage.ru_maxrss)
-        if sys.platform != "darwin":
-            peak *= 1024
-        return stdout, peak
+    stdout, _, peak = measure(*cmd)
+    return stdout, peak
 
 
-def parse_timing(output: str) -> tuple[dict[str, list[float]], tuple[int, ...]]:
-    times: dict[str, list[float]] = {}
-    counts: tuple[int, ...] | None = None
-    for line in output.splitlines():
-        parts = line.split()
-        if not parts:
-            continue
-        if parts[0] in ("read", "accepts", "suggestions"):
-            times[parts[0]] = [float(value) for value in parts[1:]]
-        elif parts[0] == "counts":
-            counts = tuple(int(value) for value in parts[1:])
-    if len(times) != 3 or counts is None:
-        raise RuntimeError(f"Incomplete timing output:\n{output}")
+def parse_timing(output: str) -> tuple[dict[str, float], tuple[int, ...]]:
+    keys = ("read", "accepts", "suggestions")
+    rows = [line.split() for line in output.splitlines() if line.strip()]
+    fields = {name: values for name, *values in rows}
+    if len(rows) != 4 or any(len(fields.get(key, ())) != 1 for key in keys) or len(fields.get("counts", ())) != 5:
+        raise RuntimeError(f"Expected three timings and five counts:\n{output}")
+    try:
+        times = {key: float(fields[key][0]) for key in keys}
+        counts = tuple(map(int, fields["counts"]))
+    except ValueError as error:
+        raise RuntimeError(f"Invalid timing output:\n{output}") from error
+    if not all(math.isfinite(value) and value >= 0 for value in times.values()):
+        raise RuntimeError(f"Invalid timings: {times}")
+    if min(counts) < 0 or counts[1:3] != counts[3:]:
+        raise RuntimeError(f"Invalid counts for a single run: {counts}")
     return times, counts
 
 
@@ -103,6 +96,8 @@ def main() -> int:
     parser.add_argument("--fixtures", type=Path, help="directory containing heavy.aff, heavy.dic, heavy.*.words")
     parser.add_argument("--swift-sources", type=Path)
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be positive")
 
     out = args.out.resolve()
     swift_sources = resolve_swift_sources(root, out, args.swift_sources)
@@ -140,8 +135,8 @@ def main() -> int:
             print(f"unstable counts: {expected_counts} vs {s_counts}", file=sys.stderr)
             return 1
         for key in ("read", "accepts", "suggestions"):
-            swift_times[key].extend(s_times[key])
-            rust_times[key].extend(r_times[key])
+            swift_times[key].append(s_times[key])
+            rust_times[key].append(r_times[key])
         swift_peaks.append(swift_peak)
         rust_peaks.append(rust_peak)
 

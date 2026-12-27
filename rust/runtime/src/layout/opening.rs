@@ -66,7 +66,7 @@ impl PageLayout {
         for at in 0..self.lists.len() {
             let rows = self.lists[at];
             let id = self.identity(rows);
-            if has_rows(session, id) {
+            if self.host_rows(rows).is_some() || has_rows(session, id) {
                 continue;
             }
             self.openings.retain(|opening| opening.rows != id);

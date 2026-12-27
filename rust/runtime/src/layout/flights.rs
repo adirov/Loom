@@ -169,7 +169,7 @@ impl PageLayout {
         let within = within.and_then(|row| self.live(row));
         let (mut shown, mut left) = (Vec::new(), Vec::new());
         for &list in &self.lists {
-            if within.is_some_and(|row| !self.lies_in(list, row)) {
+            if self.host_rows(list).is_some() || within.is_some_and(|row| !self.lies_in(list, row)) {
                 continue;
             }
             if self.is_left_out(list, false) { &mut left } else { &mut shown }.push(list);

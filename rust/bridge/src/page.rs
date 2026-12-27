@@ -21,7 +21,7 @@ use loom_runtime::{
     },
     model::{SlotId, Trust},
     page::{Page, Scroll, Surface},
-    session::{EvaluatedProperty, Event, Input, ListOp},
+    session::{EvaluatedProperty, Event, HostRows, Input, ListOp},
     values::Values,
 };
 use loom_runtime::session::Session;
@@ -100,10 +100,27 @@ fn looks_ahead(value: Input<'_>) -> bool {
 
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
-        &[] => Some(None),
-        &[top, bottom] => Some(Some([number(top)?, number(bottom)?])),
+        &[] | &[Input::Null, Input::Null, _] => Some(None),
+        &[top, bottom] | &[top, bottom, _] => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
+}
+
+fn host_rows(value: Input<'_>) -> Option<Vec<HostRows>> {
+    let Some(&entry) = list(value)?.get(10) else {
+        return Some(Vec::new());
+    };
+    list(entry)?.iter().map(|&entry| match list(entry)? {
+        &[node, start, end] => {
+            let range = integer(start)?..integer(end)?;
+            (range.start <= range.end).then_some(HostRows { node: integer(node)?, range, retained: Vec::new() })
+        }
+        &[node, indices] => {
+            let indices = list(indices)?.iter().copied().map(integer).collect::<Option<_>>()?;
+            HostRows::sparse(integer(node)?, indices)
+        }
+        _ => None,
+    }).collect()
 }
 
 #[derive(Default)]
@@ -725,6 +742,10 @@ impl TextHost for Measurements {
         self.hosted.as_mut()?.title(title, size, Some("medium"))
     }
 
+    fn weighted_width(&mut self, title: &str, size: f32, weight: &str) -> Option<f64> {
+        self.hosted.as_mut()?.title(title, size, Some(weight))
+    }
+
     fn marker_width(&mut self, size: f32) -> Option<f64> {
         self.hosted.as_mut()?.title("A", size, None)
     }
@@ -1021,6 +1042,7 @@ pub(crate) fn open_hosted(
                     return None;
                 };
                 let edges = insets(settings)?;
+                let rows = host_rows(settings)?;
                 let surface = surface(settings)?;
                 let bindings = list(bindings)?
                     .iter()
@@ -1029,9 +1051,15 @@ pub(crate) fn open_hosted(
                     .collect::<Option<Vec<_>>>()?;
                 let mut initial = Vec::new();
                 let mut streamed = Vec::new();
+                let mut snapshots = Vec::new();
                 for &slot in list(slots)? {
                     match list(slot)? {
                         &[id, value] => initial.push((SlotId(integer(id)?), value)),
+                        &[id, Input::Null, total, Input::Bool(true)] => {
+                            let slot = SlotId(integer(id)?);
+                            snapshots.push(slot);
+                            streamed.push((slot, integer(total)?));
+                        }
                         &[id, Input::Null, total] => {
                             streamed.push((SlotId(integer(id)?), integer(total)?))
                         }
@@ -1072,50 +1100,49 @@ pub(crate) fn open_hosted(
                     }),
                     ..Default::default()
                 };
-                let env = library.environment().with_palette(colors).ok()?;
-                let page = if streamed.is_empty() {
-                    Page::open_hosted_with_environment(
-                        document,
-                        access,
-                        &initial,
-                        &bindings,
-                        env,
-                        surface,
-                        edges,
-                        (backdrop, phase),
-                        &mut metrics,
-                    )
-                } else {
-                    let mut req = Vec::with_capacity(12);
-                    let mut fetch =
-                        |slot: SlotId, start: usize, count: usize, buf: &mut Vec<u8>| -> bool {
-                            let (Ok(start), Ok(count)) =
-                                (u32::try_from(start), u32::try_from(count))
-                            else {
-                                return false;
-                            };
-                            req.clear();
-                            req.extend_from_slice(&u32::from(slot.0).to_le_bytes());
-                            req.extend_from_slice(&start.to_le_bytes());
-                            req.extend_from_slice(&count.to_le_bytes());
-                            asker.ask_into(host::SLOT_CHUNK, &mut req, buf)
-                        };
-                    Page::open_hosted_with_chunks(
-                        document,
-                        access,
-                        &initial,
-                        Some(loom_runtime::session::StreamedSlots {
-                            slots: &streamed,
-                            fetch: &mut fetch,
-                        }),
-                        &bindings,
-                        env,
-                        surface,
-                        edges,
-                        (backdrop, phase),
-                        &mut metrics,
-                    )
+                let request = move |kind, slot: SlotId, start, count, req: &mut Vec<u8>, buf: &mut Vec<u8>| {
+                    let (Ok(start), Ok(count)) = (u32::try_from(start), u32::try_from(count)) else {
+                        return false;
+                    };
+                    req.clear();
+                    req.extend_from_slice(&u32::from(slot.0).to_le_bytes());
+                    req.extend_from_slice(&start.to_le_bytes());
+                    req.extend_from_slice(&count.to_le_bytes());
+                    asker.ask_into(kind, req, buf)
                 };
+                let mut env = library.environment().with_palette(colors).ok()?;
+                if !snapshots.is_empty() {
+                    env = env.with_snapshot(std::sync::Arc::new(move |slot, start, count| {
+                        if !snapshots.contains(&slot) {
+                            return None;
+                        }
+                        let mut req = Vec::with_capacity(12);
+                        let mut buf = Vec::new();
+                        request(host::SLOT_SNAPSHOT, slot, start, count, &mut req, &mut buf)
+                            .then_some(buf)
+                    }));
+                }
+                let mut req = Vec::with_capacity(12);
+                let mut fetch = |slot, start, count, buf: &mut Vec<u8>| {
+                    request(host::SLOT_CHUNK, slot, start, count, &mut req, buf)
+                };
+                let chunks = (!streamed.is_empty()).then_some(loom_runtime::session::StreamedSlots {
+                    slots: &streamed,
+                    fetch: &mut fetch,
+                });
+                let page = Page::open_hosted_with_chunks(
+                    document,
+                    access,
+                    &initial,
+                    chunks,
+                    &bindings,
+                    env,
+                    surface,
+                    edges,
+                    rows,
+                    (backdrop, phase),
+                    &mut metrics,
+                );
                 Some(page.map(|page| LivePage {
                     scrolls: ScrollPlaces::default(),
                     element_scratch: Vec::new(),
@@ -1524,8 +1551,8 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                     return None;
                 };
                 let replies = library::Replies::read(extra)?;
-                live.page.set_host_insets(insets(*settings)?).ok()?;
-                live.page.set_looks_ahead(looks_ahead(*settings));
+                let edges = insets(*settings)?;
+                let rows = host_rows(*settings)?;
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
                 let inputs = list(*events)?;
@@ -1562,6 +1589,9 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 let reset = surface.resources != live.surface.resources;
                 let total = live.metrics.size_with(&metrics, reset)?;
                 live.library.replace(replies)?;
+                live.page.set_host_insets(edges).ok()?;
+                live.page.set_host_rows(rows);
+                live.page.set_looks_ahead(looks_ahead(*settings));
                 live.metrics.install(metrics, reset, total);
                 Some(perform(live, surface, &events, &scrolls, output))
             })?;
@@ -1809,6 +1839,33 @@ mod measurement_tests {
         metrics.install(Measurements::default(), true, 0);
         assert!(!ask(&mut metrics).reusable);
         assert!(metrics.missing);
+    }
+
+    #[test]
+    fn host_rows_and_insets_decode_together_from_settings() {
+        use Input::{Int, List, Null};
+        let indices = [Int(1980), Int(1940), Int(1981)];
+        let bound = [Int(1), List(&indices)];
+        let full = [Int(2), Int(100), Int(110)];
+        let all = [List(&bound), List(&full)];
+        let mut settings = [Null; 11];
+        settings[10] = List(&all);
+        for edges in [None, Some([40., 20.])] {
+            if let Some([top, bottom]) = edges {
+                settings[8] = Input::Double(top);
+                settings[9] = Input::Double(bottom);
+            }
+            assert_eq!(insets(List(&settings)), Some(edges));
+            assert_eq!(host_rows(List(&settings)), Some(vec![
+                HostRows { node: 1, range: 1980..1982, retained: vec![1940] },
+                HostRows { node: 2, range: 100..110, retained: vec![] },
+            ]));
+        }
+        assert_eq!(host_rows(List(&settings[..10])), Some(vec![]));
+        let invalid = [Int(1), Int(20), Int(10)];
+        let bad = [List(&invalid)];
+        settings[10] = List(&bad);
+        assert_eq!(host_rows(List(&settings)), None);
     }
 
     #[test]

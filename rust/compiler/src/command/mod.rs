@@ -33,7 +33,9 @@ fn write_output(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn compile(args: &[String]) -> Result<u8, Box<dyn std::error::Error>> {
+type Validate = fn(&[u8]) -> Result<(), String>;
+
+fn compile(args: &[String], validate: Validate) -> Result<u8, Box<dyn std::error::Error>> {
     let Some((input, args)) = args.split_first() else {
         eprint!("{USAGE}");
         return Ok(2);
@@ -57,6 +59,12 @@ fn compile(args: &[String]) -> Result<u8, Box<dyn std::error::Error>> {
     let skip = args.iter().any(|s| s == "--skip-modules");
     let out = profile.document(input, dump, skip, crate::Trust::App, true)?;
     eprint!("{}", out.stderr);
+    if let Some(bytes) = &out.bytes
+        && let Err(error) = validate(bytes)
+    {
+        eprintln!("{input}: does not decode with the bundled limits (maxDepth 128): {error}");
+        return Ok(1);
+    }
     if let (Some(path), Some(bytes)) = (output, out.bytes) {
         if would_overwrite(path, Path::new(input))? {
             eprintln!("the output path would overwrite the input source");
@@ -69,5 +77,9 @@ fn compile(args: &[String]) -> Result<u8, Box<dyn std::error::Error>> {
 }
 
 pub fn run(args: Vec<String>) -> std::process::ExitCode {
-    driver::start(move || compile(&args))
+    run_checked(args, |_| Ok(()))
+}
+
+pub fn run_checked(args: Vec<String>, validate: Validate) -> std::process::ExitCode {
+    driver::start(move || compile(&args, validate))
 }

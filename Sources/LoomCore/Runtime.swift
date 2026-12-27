@@ -1967,6 +1967,7 @@ public final class LoomRuntime {
     }
 
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
+    package func hasLazyRowResources(for list: Element) -> Bool { lazyRowResources?.bindings[ObjectIdentifier(list)] != nil }
     package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.awaitsRetirement == true }
     package var isPreparingLazyRowResource: Bool { lazyRowResources?.preparing == true }
 
@@ -2062,7 +2063,7 @@ public final class LoomRuntime {
         guard let item = forEachItem(e, node: node, at: i) else { return nil }
         meterEnter()
         defer { meterLeave() }
-        let row = reuseLazyRow(e, node: node, item: item, index: i) ?? makeRow(e, node: node, item: item, index: i, resources: lazyRowResources)
+        let row = reuseLazyRow(e, node: node, item: item, index: i) ?? makeRow(e, node: node, item: item, index: i)
         if let span = e.insertedSpan, span.contains(i) { row.dirty.insert(.inserted) }
         pending.realizedRows.append(row)
         e.setLazyRow(i, row)
@@ -2225,7 +2226,7 @@ public final class LoomRuntime {
         guard !document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row)) else { return }
         guard !runsExclusiveAction(row) else { return }
         let id = ObjectIdentifier(list)
-        let structure = rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
+        let structure = !hasLazyRowResources(for: list) && rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
         var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(ParkedLazyRow(row: row, structure: structure, elementCount: count))
         let limit = parkedLazyRowLimit(for: list)
@@ -2338,7 +2339,7 @@ public final class LoomRuntime {
 
     private func parkedLazyRowIndex(_ list: Element, node: Node, item: Value, index: Int) -> Int? {
         guard let pool = parkedLazyRows[ObjectIdentifier(list)], !pool.isEmpty else { return nil }
-        guard rowTemplateHasConditionals(list.node),
+        guard !hasLazyRowResources(for: list), rowTemplateHasConditionals(list.node),
               let planned = plannedLazyRowStructure(list, node: node, item: item, index: index) else { return pool.count - 1 }
         return pool.lastIndex { $0.structure == planned }
     }
@@ -5909,21 +5910,14 @@ public final class LoomRuntime {
         return scope
     }
 
-    private func makeRow(_ e: Element, node: Node, item: Value, index: Int, resources: LazyRowResources? = nil) -> Element {
+    private func makeRow(_ e: Element, node: Node, item: Value, index: Int) -> Element {
         let scope = rowScope(e, node: node, item: item, index: index)
         let row = Element(node: e.node, kind: .group, scope: scope)
         row.parent = e
         row.key = rowKey(node, scope: scope, item: item)
         stats.elements += 1
         liveElements += 1
-        if let resources, let binding = resources.bindings[ObjectIdentifier(e)], trust == .app, lazyAllowed {
-            precondition(Thread.isMainThread)
-            let lifetime = LoomLazyRowLifetime(key: row.key)
-            resources.live[ObjectIdentifier(row)] = LazyRowResources.Lease(lifetime: lifetime, retire: binding.retire)
-            resources.preparing = true
-            binding.prepare(lifetime, item)
-            resources.preparing = false
-        }
+        prepareLazyRowResources(row, list: e, item: item)
         row.children = buildElements(node.children) { instantiate($0, scope: scope, parent: row) }
         recomputeSubtree(row)
         return row
@@ -8045,7 +8039,7 @@ public final class LoomRuntime {
                 continue
             }
             guard !items.isEmpty else { continue }
-            let resolveBindings = lazyRowResources?.bindings[ObjectIdentifier(fe)] == nil
+            let resolveBindings = !hasLazyRowResources(for: fe)
             var locals = rowLocals(fe, node: node, item: .null, index: 0)
             let plans = revealPlans(node, for: id, locals: locals, resolveBindings: resolveBindings)
             guard !plans.isEmpty else { continue }

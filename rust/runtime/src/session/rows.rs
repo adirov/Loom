@@ -2,6 +2,24 @@ use super::row_edit::equal_rows;
 use super::*;
 use crate::identity::Waiting;
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct HostRows {
+    pub node: u32,
+    pub range: Range<u32>,
+    pub retained: Vec<u32>,
+}
+
+impl HostRows {
+    pub fn sparse(node: u32, mut indices: Vec<u32>) -> Option<Self> {
+        indices.sort_unstable();
+        if indices.last() == Some(&u32::MAX) || indices.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+        let Window { range, retained, .. } = Window::of(indices);
+        Some(Self { node, range, retained })
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Window {
     pub range: Range<u32>,

@@ -9,6 +9,7 @@ mod plot_state;
 mod sample;
 mod scale;
 mod spread;
+pub mod strip;
 mod ticks;
 mod tooltip;
 mod types;

@@ -840,3 +840,27 @@ Text(str(total))"#;
     assert_eq!(merged.get("a").and_then(loom_compiler::Value::as_int), Some(1));
     assert_eq!(merged.get("b").and_then(loom_compiler::Value::as_int), Some(2));
 }
+
+#[test]
+fn missing_module_member_is_not_a_missing_host_import() {
+    let libraries = Libraries::standard();
+    let resolve = |_: &str, _: Option<&str>| {
+        Ok(loom_compiler::ModuleSource { id: "parts".into(), text: "func title() = \"Title\"".into() })
+    };
+    let error = compile(
+        "import part from \"./parts.loom\"\nText(part.subtitle())",
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: Some(&resolve),
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .err()
+    .unwrap();
+    assert_eq!((error.line, error.column), (2, 6));
+    assert_eq!(error.message, "part.subtitle is not a function part exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns");
+}

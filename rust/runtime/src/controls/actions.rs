@@ -13,6 +13,8 @@ use crate::{
 };
 use std::ops::Range;
 
+const ON_LINK: u16 = 68;
+const LINK_HANDLER: &str = "link";
 const FLAGS: [u32; 4] = [SHIFT, COMMAND, OPTION, CONTROL];
 const NAMES: [&str; 4] = ["shift", "cmd", "option", "ctrl"];
 
@@ -69,8 +71,14 @@ enum Call {
         instance: u32,
         text: usize,
     },
+    Link {
+        instance: Option<u32>,
+        link: usize,
+    },
     Focus(SlotId, String),
     Write(SlotId, Input<'static>),
+    WriteList(SlotId, usize),
+    RunList(u32, usize),
     Run {
         instance: u32,
         property: u16,
@@ -84,6 +92,14 @@ pub struct Actions {
     reveal_ids: Vec<String>,
     swipe_reports: Vec<[(&'static str, Input<'static>); 4]>,
     arguments: Vec<Input<'static>>,
+    pub(super) links: Vec<String>,
+    pub(crate) unhandled_link: Option<String>,
+    lists: Vec<List>,
+}
+
+enum List {
+    Range([Input<'static>; 2]),
+    Ids(Vec<String>),
 }
 
 fn properties<'a>(s: &'a Session<'_>, id: u32) -> Result<&'a [EvaluatedProperty]> {
@@ -169,6 +185,17 @@ impl Actions {
         }
     }
 
+    fn change_list(&mut self, id: u32, props: &[EvaluatedProperty], key: u16, value: List) {
+        let list = self.lists.len();
+        self.lists.push(value);
+        if let Some(slot) = property(props, key).and_then(|p| p.binding) {
+            self.calls.push(Call::WriteList(slot, list));
+        }
+        if action(props, 36).is_some() {
+            self.calls.push(Call::RunList(id, list));
+        }
+    }
+
     fn activate(
         &mut self,
         s: &Session<'_>,
@@ -222,6 +249,23 @@ impl Actions {
         Ok(())
     }
 
+    fn open_link(&mut self, s: &Session<'_>, text: u32, link: usize) -> Result<()> {
+        let mut around = Some(text);
+        while let Some(id) = around {
+            if action(properties(s, id)?, ON_LINK).is_some() {
+                self.calls.push(Call::Link { instance: Some(id), link });
+                return Ok(());
+            }
+            around = s.instances()[id as usize].parent.filter(|parent| *parent < id);
+        }
+        if s.has_handler(LINK_HANDLER) {
+            self.calls.push(Call::Link { instance: None, link });
+        } else {
+            self.unhandled_link = self.links.get(link).cloned();
+        }
+        Ok(())
+    }
+
     fn adjust(&mut self, s: &Session<'_>, id: u32, t: Target, direction: i32) -> Result<()> {
         let props = properties(s, id)?;
         let current = self.current(s, props)?;
@@ -266,6 +310,7 @@ impl Actions {
         self.reveal_ids.clear();
         self.swipe_reports.clear();
         self.arguments.clear();
+        self.lists.clear();
         let target = |id: u32| {
             targets
                 .get(id as usize)
@@ -372,6 +417,25 @@ impl Actions {
                 Change::Slider { instance, value } => {
                     self.change(instance, properties(s, instance)?, Double(value))
                 }
+                Change::ChartRange { instance, range } => {
+                    self.change_list(instance, properties(s, instance)?, 209, List::Range(range.map(Double)));
+                }
+                Change::ChartSeries { instance, visible } => {
+                    let props = properties(s, instance)?;
+                    let ids = crate::display::ChartSource::read(s.values(), props)?.ids()?.into_iter().enumerate();
+                    let shown = ids.filter(|(at, _)| visible[at / 64] >> (at % 64) & 1 != 0);
+                    self.change_list(instance, props, 210, List::Ids(shown.map(|(_, id)| id).collect()));
+                }
+                Change::ChartZoom { instance, x, index } => {
+                    if action(properties(s, instance)?, 212).is_some() {
+                        self.call(instance, 212, &[Double(x), Input::Int(index as i64)]);
+                    }
+                }
+                Change::ChartZoomOut { instance } => {
+                    if action(properties(s, instance)?, 213).is_some() {
+                        self.call(instance, 213, &[]);
+                    }
+                }
                 Change::Scrub {
                     instance,
                     action,
@@ -431,6 +495,7 @@ impl Actions {
                     direction,
                 } => self.adjust(s, instance, target(instance)?, direction)?,
                 Change::Hold { instance, action } => self.send(s, instance, 117, action, &[])?,
+                Change::OpenLink { instance, link } => self.open_link(s, instance, link as usize)?,
                 Change::PressHandler {
                     instance,
                     action,
@@ -610,11 +675,21 @@ impl Actions {
             return Ok(false);
         }
         let ids: Vec<_> = self.reveal_ids.iter().map(|id| [Input::Text(id)]).collect();
+        let links: Vec<_> = self.links.iter().map(|link| [Input::Text(link)]).collect();
         let reports: Vec<_> = self
             .swipe_reports
             .iter()
             .map(|fields| [Input::Record(fields)])
             .collect();
+        let items: Vec<_> = self
+            .lists
+            .iter()
+            .map(|list| match list {
+                List::Range(range) => range.to_vec(),
+                List::Ids(ids) => ids.iter().map(|id| Input::Text(id)).collect(),
+            })
+            .collect();
+        let lists: Vec<_> = items.iter().map(|items| [Input::List(items)]).collect();
         let events: Vec<_> = self
             .calls
             .iter()
@@ -629,7 +704,19 @@ impl Actions {
                     property: 138,
                     arguments: &ids[*text],
                 },
+                Call::Link { instance: Some(instance), link } => Event::ActivateWith {
+                    instance: *instance,
+                    property: ON_LINK,
+                    arguments: &links[*link],
+                },
+                Call::Link { instance: None, link } => Event::Handler(LINK_HANDLER, &links[*link]),
                 Call::Write(slot, value) => Event::Set(*slot, *value),
+                Call::WriteList(slot, list) => Event::Set(*slot, lists[*list][0]),
+                Call::RunList(instance, list) => Event::ActivateWith {
+                    instance: *instance,
+                    property: 36,
+                    arguments: &lists[*list],
+                },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::Run {
                     instance,

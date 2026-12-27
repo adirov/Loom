@@ -49,6 +49,7 @@ public protocol LoomViewSurface: AnyObject {
     func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func shownShaderFrames(of element: Element) -> Int
     func snapshot(scale: CGFloat) -> LoomPixelImage?
+    func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage?
     func nextPicture(scale: CGFloat) -> LoomPixelImage?
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage?
     func tokenRect(_ element: Element, token id: Int64) -> CGRect?
@@ -242,6 +243,7 @@ public extension LoomViewSurface {
     func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func shownShaderFrames(of element: Element) -> Int { 0 }
     func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
+    func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage? { snapshot(scale: scale)?.cropping(to: pixels) }
     func nextPicture(scale: CGFloat) -> LoomPixelImage? { snapshot(scale: scale) }
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { nil }
     func tokenRect(_ element: Element, token id: Int64) -> CGRect? { nil }

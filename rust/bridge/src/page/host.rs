@@ -27,6 +27,7 @@ pub(crate) const MEDIA: u32 = 5;
 pub(crate) const CONTROL: u32 = 6;
 pub(crate) const SLOT_CHUNK: u32 = 7;
 pub(crate) const TEXT_BATCH: u32 = 8;
+pub(crate) const SLOT_SNAPSHOT: u32 = 9;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 const COPY_SHIFT: u32 = 24;

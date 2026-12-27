@@ -11,6 +11,8 @@ use loom_render::{
     text::{Value, Values},
 };
 
+const HEADER_BAR: f64 = 22.;
+
 #[derive(PartialEq)]
 pub(super) struct Quote<'a> {
     id: &'a str,
@@ -18,6 +20,7 @@ pub(super) struct Quote<'a> {
     space: f64,
     code: bool,
     header: Option<&'a str>,
+    link: Option<&'a str>,
 }
 
 impl<'a> Quote<'a> {
@@ -40,6 +43,7 @@ impl<'a> Quote<'a> {
             space: 4.,
             code: false,
             header: None,
+            link: None,
         };
         for (&key, &value) in keys.iter().zip(fields) {
             if value == Value::Null {
@@ -63,7 +67,8 @@ impl<'a> Quote<'a> {
                 }
                 "code" => quote.code = v.truth(value).map_err(|_| Error::Index)?,
                 "header" => quote.header = Some(string()?),
-                "link" | "collapsible" => {}
+                "link" => quote.link = Some(string()?).filter(|link| !link.is_empty()),
+                "collapsible" => {}
                 _ => missing("quote", name)?,
             }
         }
@@ -104,7 +109,7 @@ impl<'a> Quote<'a> {
         font: Face<'_>,
         line_height: f64,
         spacing: f64,
-    ) -> Result<Layout, Error> {
+    ) -> Result<Layout<'a>, Error> {
         let header = self.title(font)?;
         let header_height = if self.header.is_some() { 20. } else { 0. };
         let mut widths = Vec::new();
@@ -146,11 +151,12 @@ impl<'a> Quote<'a> {
             space: self.space,
             color: self.color,
             code: self.code,
+            link: self.link,
         })
     }
 }
 
-pub(super) struct Layout {
+pub(super) struct Layout<'a> {
     pub size: Size,
     pub header: Option<ShapedText>,
     bands: Vec<Band>,
@@ -160,31 +166,38 @@ pub(super) struct Layout {
     space: f64,
     color: Rgba,
     code: bool,
+    pub link: Option<&'a str>,
 }
 
-impl Layout {
+impl Layout<'_> {
+    pub(super) fn bands(&self, request: &TextRequest<'_>) -> Vec<Band> {
+        let [x, y] = request.block_origin(self.size);
+        let moved = |band: &Band| Band { origin: [band.origin[0] + x, band.origin[1] + y], ..*band };
+        self.bands.iter().map(moved).collect()
+    }
+
+    fn frame(&self, x: f64, bands: &[Band]) -> Option<Frame> {
+        let y = bands.first()?.origin[1] - self.line_height - self.header_height;
+        let height = bands.last()?.origin[1] + self.space * 2. - y;
+        Some(Frame { x, y, width: self.width, height })
+    }
+
+    pub(super) fn link_header(&self, request: &TextRequest<'_>, bands: &[Band]) -> Option<Frame> {
+        self.header.as_ref().and(self.link)?;
+        let frame = self.frame(request.block_origin(self.size)[0], bands)?;
+        Some(Frame { height: HEADER_BAR, ..frame })
+    }
+
     pub(super) fn place(
         &self,
         request: &TextRequest<'_>,
         block: &ShapedText,
         output: &mut TextOutput<'_>,
     ) -> Result<Vec<Band>, Error> {
-        let mut bands = self.bands.clone();
+        let bands = self.bands(request);
         let [x, y] = request.block_origin(self.size);
-        for band in &mut bands {
-            band.origin[0] += x;
-            band.origin[1] += y;
-        }
-        let (Some(first), Some(last)) = (bands.first(), bands.last()) else {
+        let Some(frame) = self.frame(x, &bands) else {
             return Ok(bands);
-        };
-        let top = first.origin[1] - self.line_height - self.header_height;
-        let bottom = last.origin[1] + self.space * 2.;
-        let frame = Frame {
-            x,
-            y: top,
-            width: self.width,
-            height: bottom - top,
         };
         output.quote(QuoteBox {
             frame,
@@ -195,8 +208,8 @@ impl Layout {
         if let Some(title) = &self.header {
             let mut widths = Vec::new();
             let [up, down] = title.measure_lines(&mut widths)?;
-            let baseline = ((22. - (up + down).ceil()) / 2.).floor() - 1. + up.ceil();
-            output.line(line(title.handle(), 0, [x + 8., top + baseline]))?;
+            let baseline = ((HEADER_BAR - (up + down).ceil()) / 2.).floor() - 1. + up.ceil();
+            output.line(line(title.handle(), 0, [x + 8., frame.y + baseline]))?;
         }
         for (index, band) in bands.iter().enumerate() {
             output.line(line(block.handle(), index as u32, band.origin))?;
@@ -248,6 +261,7 @@ mod tests {
             space: 4.,
             code: true,
             header: Some("Swift"),
+            link: None,
         };
         let text = Quote {
             header: Some("i"),

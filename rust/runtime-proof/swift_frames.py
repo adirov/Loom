@@ -66,7 +66,46 @@ def digest(folder):
     return result.digest()
 
 
+def windows_linked_libraries(executable, env):
+    with executable.open("rb") as source:
+        if source.read(2) != b"MZ":
+            return ()
+    reader = shutil.which("llvm-readobj.exe")
+    if not reader:
+        raise FileNotFoundError("llvm-readobj is required to cache a Windows PE recorder")
+    listing = subprocess.run([reader, "--coff-imports", executable.resolve()], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
+    if listing.returncode or "Format: COFF-" not in listing.stdout:
+        raise ValueError(f"cannot read recorder imports: {listing.stderr.strip()}")
+    directories = [executable.resolve().parent]
+    if system := env.get("SYSTEMROOT", os.environ.get("SYSTEMROOT")):
+        directories.extend((Path(system) / "System32", Path(system) / "System", Path(system)))
+    directories.append(Path.cwd())
+    directories.extend(Path(folder.strip('"')) for folder in env.get("PATH", "").split(os.pathsep) if folder)
+    paths = []
+    for line in listing.stdout.splitlines():
+        name = line.strip().removeprefix("Name: ")
+        if not line.strip().startswith("Name: ") or not name.lower().endswith(".dll") or "loom" not in name.lower():
+            continue
+        if Path(name).name != name:
+            raise ValueError(f"cannot resolve recorder library: {name}")
+        candidates = []
+        for folder in directories:
+            path = folder / name
+            try:
+                if stat.S_ISREG(path.stat().st_mode):
+                    candidates.append(path.resolve())
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+        if not candidates:
+            raise FileNotFoundError(f"missing recorder library: {name}")
+        paths.extend(candidates)
+    return tuple(dict.fromkeys(paths))
+
+
 def linked_libraries(executable, env):
+    if sys.platform == "win32":
+        return windows_linked_libraries(executable, env)
     if sys.platform.startswith("linux"):
         with executable.open("rb") as source:
             if source.read(4) != b"\x7fELF":

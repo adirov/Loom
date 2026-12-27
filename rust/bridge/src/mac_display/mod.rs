@@ -5,6 +5,8 @@ mod card_tests;
 mod copy_tests;
 #[cfg(test)]
 mod shader_tests;
+#[cfg(test)]
+mod slide_tests;
 mod places;
 mod slide;
 mod tree;
@@ -2369,6 +2371,22 @@ impl Presenter {
     }
 }
 
+fn named(page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
+        same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
+    })?
+}
+
+pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    let identity = named(page, node, ordinal)?;
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let state = state.try_lock().ok()?;
+    let mut nodes = state.previous.nodes.iter();
+    nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
+}
+
 pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, u32)>) -> Option<()> {
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
@@ -2378,12 +2396,7 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
         if index >= MOST_ROUTES {
             return None;
         }
-        let found = with_page_snapshot(page, |s| {
-            let list = s.session.instances();
-            let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
-            same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
-        });
-        let identity = found.flatten().unwrap_or(u64::MAX);
+        let identity = named(page, node, ordinal).unwrap_or(u64::MAX);
         routes.resize(routes.len().max(index + 1), u64::MAX);
         routes[index] = identity;
     }
@@ -2827,6 +2840,43 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
     let state = state.lock().unwrap();
     let names: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(_, node)| node.name.as_str()).collect();
     assert_eq!(names, ["A", "A"]);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_page_with_a_time_offset_is_shown() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let recorded = include_str!("../../../runtime/tests/fixtures/view-clock.txt");
+    let page = crate::page::host::tests::hosted(recorded.lines().next().unwrap().strip_prefix("page ").unwrap(), 1);
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn the_layer_of_a_text_is_found_by_its_name() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::host::tests::hosted("4c4f4f4d06000f00086475726174696f6e067265706561740573696e636504746578740574696d6573014101420143036f776e0773616d706c6564072366663030303006706172616d730178057363616c650405010203040504010a030404010c030d010e000000000004030004000005000a0003500b0003284800080003020203020604050605070500050806040300049a9999999999c93f04000000000000e03f04cdccccccccccec3f00030004000005090a0003500b000328480008010302020302060205060507001100040a0003500b0003281200050b480008020302080306020302030403020602030003140000000003000102030000070000", 1);
+    let id = open();
+    let names = with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        (0..list.len()).map(|at| (list[at].kind == Kind::Text as u8, list[at].node.0, name(list, at))).collect::<Vec<_>>()
+    }).unwrap();
+    assert!(names.iter().all(|&(_, node, ordinal)| letters(id.id, page, node, ordinal).is_none()));
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let shown = |wanted: bool| names.iter().filter(move |name| name.0 == wanted).map(|&(_, node, ordinal)| letters(id.id, page, node, ordinal)).collect::<Vec<_>>();
+    let found = shown(true);
+    assert!(shown(false).iter().all(Option::is_none));
+    assert!(names.iter().all(|&(_, node, _)| letters(id.id, page, node, 4000).is_none()));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let texts: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(id, _)| Some(*id)).collect();
+    assert_eq!((found.len(), found), (2, texts));
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }

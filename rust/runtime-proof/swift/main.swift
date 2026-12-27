@@ -245,13 +245,10 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
             if pixels {
                 #if LOOM_PIXEL_PROOF
                 try PixelCapture.write(step, runtime: screen.runtime, size: screen.test.size(for: document), time: screen.test.seconds)
-                step += 1
-                return
                 #else
                 throw LoomToolError("pixel recorder was not built")
                 #endif
-            }
-            if core {
+            } else if core {
                 var data = Data()
                 coreValue(.string(event), into: &data)
                 coreValue(event == "advance" ? .double(screen.test.seconds) : arguments, into: &data)

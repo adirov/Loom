@@ -1446,6 +1446,33 @@ ZStack {
 }
 
 #[test]
+fn a_vertical_list_that_bends_also_draws_the_rows_just_below_its_edge() {
+    use loom_runtime::{display::{Scene, Step}, layout::tree::Kind};
+    for (axis, modifier, bends, last) in [("", ".bendsBottom()", true, 78.), ("", ".bendsBottom(false)", false, 70.), ("(.horizontal)", ".bendsBottom()", false, 70.)] {
+        let bytes = drawing_document(&format!(r#"
+ScrollView{axis} {{
+    VStack(spacing: 0) {{
+        for i in range(40) key i {{ Rect().background(.white).frame(width: 60, height: 2) }}
+    }}
+}}.frame(width: 60, height: 72){modifier}
+"#));
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let size = Size { width: 60., height: 72. };
+        let mut page = PageLayout::default();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let scroll = page.layout.tree.nodes.iter().position(|n| matches!(n.kind, Kind::Scroll | Kind::HScroll)).unwrap() as u32;
+        assert_eq!(page.bends_bottom(scroll), bends);
+        let mut scene = Scene::default();
+        page.scene(size, Grid::default(), &mut scene);
+        let rows = scene.commands.iter().filter_map(|command| match command.step {
+            Step::Fill { shell, .. } => Some(shell.frame.y),
+            _ => None,
+        });
+        assert_eq!(rows.fold(0., f64::max), last, "{axis} {modifier}");
+    }
+}
+
+#[test]
 fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::scene_pictures::ScenePictures;
@@ -3602,6 +3629,74 @@ VStack(spacing: 10) {
 }
 
 #[test]
+fn a_search_field_slides_its_icon_and_prompt_when_the_focus_comes_or_goes() {
+    use loom_render::{page_text::PageText, search_field::SearchField};
+    use loom_runtime::{
+        controls::batch::{Input as Press, TimedInput},
+        model::SlotId,
+        page::{Page, Snapshot, Surface},
+        session::{Event, Input},
+    };
+    fn drawn(text: &mut PageText, view: &Snapshot<'_, '_>) -> ([f64; 2], Option<f64>) {
+        let mut prompt = 0.;
+        text.prepare_layers(view, |layer, _, request, output| {
+            let search = SearchField::read(view, layer, &request)?.unwrap();
+            prompt = search.paint([40., 16.], 1., &[], output)?[0];
+            Ok(())
+        })
+        .unwrap();
+        let icon = text.icons(&view.display.layers[0]).unwrap().last().unwrap().frame.x;
+        ([icon, prompt], view.display.drawing().and_then(|scene| scene.wake))
+    }
+    let source = r##"
+state query = ""
+SearchField(text: $query, placeholder: "Search").frame(width: 200, height: 30)
+"##;
+    let bytes = compiled(source);
+    for (right_to_left, reduces_motion) in [(false, false), (true, false), (false, true)] {
+        let surface = Surface { viewport: Size { width: 200., height: 30. }, right_to_left, reduces_motion, now: 1., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut text = PageText::default();
+        let (rest, wake) = drawn(&mut text, &page.snapshot().unwrap());
+        assert_eq!(wake, None);
+        let field = page.snapshot().unwrap().session.instances().iter()
+            .position(|i| i.kind == loom_render::Kind::SearchField as u8).map(|at| at as u32);
+        let mut focus = |now, to| {
+            let press = [TimedInput { time: now, event: Press::Focus(to) }];
+            let (view, _) = page.step_inputs(&[], &press, Surface { now, ..surface }, &mut Room, |_, _, _| unreachable!()).unwrap();
+            drawn(&mut text, &view)
+        };
+        let [first, middle, last] = [2., 2.1, 2.2].map(|now| focus(now, field));
+        let open = last.0;
+        assert_eq!(open[0] > rest[0], right_to_left);
+        assert_ne!(open, rest);
+        assert!(last.1.unwrap() > 0.1);
+        if reduces_motion {
+            assert_eq!([first.0[0], focus(3., None).0[0]], [open[0], rest[0]]);
+            continue;
+        }
+        let frame = Some(1. / 60.);
+        assert_eq!([first, (middle.0, middle.1)], [(rest, frame), (middle.0, frame)]);
+        let left = (middle.0[0] - open[0]) / (rest[0] - open[0]);
+        assert!(left > 0. && left < 0.5, "{left}");
+        assert!((middle.0[1] - open[1] - (middle.0[0] - open[0])).abs() < 1e-9);
+        assert_eq!(focus(3., None), (open, frame));
+        let turning = focus(3.1, None).0;
+        let back = focus(3.1, field);
+        assert!((0..2).all(|at| (back.0[at] - turning[at]).abs() < 1e-9) && back.1 == frame, "{back:?} {turning:?}");
+        assert_eq!(focus(3.3, field).0, open);
+        assert_eq!(focus(4., None), (open, frame));
+        assert_eq!(focus(4.2, None), (rest, None));
+        let press = [TimedInput { time: 5., event: Press::Focus(field) }];
+        let both = [Event::Set(SlotId(0), Input::Text("abc"))];
+        let (view, _) = page.step_inputs(&both, &press, Surface { now: 5., ..surface }, &mut Room, |_, _, _| unreachable!()).unwrap();
+        let ((query, wake), shift) = (drawn(&mut text, &view), text.shift(&view.display.layers[0]).unwrap());
+        assert_eq!((query[0], shift, wake), (rest[0], rest[0] - open[0], frame));
+        assert_eq!(query[1], if right_to_left { 39. } else { 38. } + shift);
+    }
+}
+
+#[test]
 fn an_open_search_field_that_loads_turns_a_spinner_in_place_of_the_cross() {
     use loom_render::{drawing::Step, page_text::{PageText, field_clip}, search_field::SearchField};
     use loom_runtime::{
@@ -4466,4 +4561,63 @@ VStack(alignment: .leading, spacing: 0) {
     };
     assert_eq!(clip_check(false), vec!["moved"]);
     assert!(clip_check(true).is_empty());
+}
+
+#[test]
+fn area_chart_fades_to_the_plot_floor_before_stroking_the_series() {
+    use loom_render::list::PathStyle;
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(
+        r#"Chart(type: .area, series: [["id": "visits", "values": [9, 3, 5]]], x: [1, 2, 3])"#,
+    );
+    let surface = Surface {
+        viewport: Size {
+            width: 200.,
+            height: 160.,
+        },
+        ..Surface::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let chart = snap
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .find_map(|c| c.chart(snap.session, snap.layout).unwrap())
+        .unwrap();
+    let bounds = Frame {
+        x: 0.,
+        y: 0.,
+        width: 200.,
+        height: 160.,
+    };
+    let drawing = StepFills::step_chart(&chart, &snap, bounds, |_, _, _| {
+        Ok(Label {
+            block: 1,
+            width: 10.,
+            height: 12.,
+            ascent: 9.,
+        })
+    })
+    .unwrap()
+    .expect("area chart");
+    let list = drawing.list();
+    assert_eq!(list.paths.len(), 2);
+    let fill = list.paths[0];
+    assert!(matches!(fill.style, PathStyle::Fill { even_odd: false }));
+    assert!(matches!(list.paths[1].style, PathStyle::Stroke { .. }));
+    assert_eq!(fill.verbs.slice(list.verbs).unwrap().last(), Some(&4));
+    let xy = fill.coordinates.slice(list.coordinates).unwrap();
+    assert_eq!(&xy[xy.len() - 4..], &[184., 125., 16., 125.]);
+    let gradient = fill.gradient.unwrap();
+    assert_eq!(gradient.angle, 180.);
+    let stops = gradient.stops.slice(list.stops).unwrap();
+    assert_eq!(stops.len(), 2);
+    assert!(stops[0].color & 255 > 0);
+    assert_eq!(stops[1].color & 255, 0);
+    assert_eq!(stops[1].color >> 8, list.paths[1].color >> 8);
+    assert!(chart.stroke_preview(bounds, 2., false).unwrap().is_some());
 }

@@ -12,6 +12,7 @@ use loom_runtime::{
         Point,
         search::{Layout, Search},
     },
+    identity::InstanceId,
     layout::{
         style::flag,
         tree::{Kind, bit},
@@ -20,6 +21,7 @@ use loom_runtime::{
 };
 
 pub struct SearchField {
+    identity: InstanceId,
     frame: Frame,
     rtl: bool,
     model: Search,
@@ -56,6 +58,7 @@ impl SearchField {
             1.,
         );
         Ok(Some(Self {
+            identity: request.identity,
             frame: Frame {
                 width: node.frame.width,
                 height: node.frame.height,
@@ -168,29 +171,28 @@ impl SearchField {
             left: self.model.shows_text(),
             ..Default::default()
         };
-        let mut draw = |asset, icon: SearchIcon, color, mut frame: Frame| {
+        let placed = |mut frame: Frame| {
             if self.rtl {
                 frame.x = self.frame.width - frame.x - frame.width;
             }
             frame.x += self.frame.x;
             frame.y += self.frame.y;
-            icon.place(asset, frame, color, output)
+            frame
         };
         if self.model.clear() {
-            draw(clear, SearchIcon::Clear, self.gray, layout.clear(scale))?;
+            SearchIcon::Clear.place(clear, placed(layout.clear(scale)), self.gray, output)?;
         }
         let holder = layout.holder();
         let icon = layout.icon();
-        draw(
-            search,
-            SearchIcon::Magnifier,
-            self.tint.unwrap_or(self.gray),
-            Frame {
-                x: holder.x + icon.x,
-                y: holder.y + icon.y,
-                ..icon
-            },
-        )?;
+        let mut place = Frame {
+            x: holder.x + icon.x,
+            y: holder.y + icon.y,
+            ..icon
+        };
+        let side = if self.rtl { self.frame.width - place.x - place.width } else { place.x };
+        let shift = output.slide_search(self.identity, side, self.model.focused);
+        place.x += if self.rtl { -shift } else { shift };
+        SearchIcon::Magnifier.place(search, placed(place), self.tint.unwrap_or(self.gray), output)?;
         let x = if !self.model.text {
             let left = holder.x + layout.placeholder().x + 2.;
             if self.rtl {
@@ -199,10 +201,11 @@ impl SearchField {
                 left
             }
         } else {
+            output.shift_query(shift);
             layout.label_area(false, self.rtl).0.x
         };
         Ok([
-            self.frame.x + x,
+            self.frame.x + x + shift,
             self.frame.y + (self.frame.height - size[1]) / 2.,
         ])
     }

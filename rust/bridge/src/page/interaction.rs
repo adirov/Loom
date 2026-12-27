@@ -170,21 +170,22 @@ pub(crate) fn accessibility_action(
 ) -> super::LoomBridgeAnswer {
     use loom_runtime::page::AccessAction;
     bytes(|| {
-        let action = match action {
-            0 => AccessAction::Press,
-            1 => AccessAction::Increment,
-            2 => AccessAction::Decrement,
-            _ => return None,
-        };
-        let tap = packet(data?, |root| {
-            let &[x, y, wx, wy] = list(root)? else {
-                return None;
-            };
-            Some(Tap {
-                local: point(x, y)?,
-                window: point(wx, wy)?,
-                modifiers: 0,
-            })
+        let (action, tap) = packet(data?, |root| match (action, list(root)?) {
+            (0..=2, &[x, y, wx, wy]) => {
+                let action = match action {
+                    0 => AccessAction::Press,
+                    1 => AccessAction::Increment,
+                    _ => AccessAction::Decrement,
+                };
+                let tap = Tap {
+                    local: point(x, y)?,
+                    window: point(wx, wy)?,
+                    modifiers: 0,
+                };
+                Some((action, tap))
+            }
+            (3, &[index]) => Some((AccessAction::Named(integer(index)?), Tap::default())),
+            _ => None,
         })?;
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;

@@ -1,0 +1,499 @@
+use super::{
+    Point,
+    batch::{Change, Input, Scene, TimedInput},
+    hit::HitWalk,
+    widgets::Kind,
+};
+use crate::{
+    display::{ChartSource, ChartStage},
+    hashing::Map,
+    identity::InstanceId,
+    layout::{
+        engine::Layout,
+        legend::{self, Shown},
+        page::{PageLayout, TextHost},
+        tree::{Kind as Element, Tree},
+    },
+    model::{Frame, Value},
+    session::{EvaluatedProperty, Session},
+    values::{Error, Result, Values},
+};
+use loom_charts::{
+    ChartData, ChartKind, HitTest, RangeSelection, Span, hit_test,
+    strip::{self, Drag},
+};
+
+const SAMPLES: usize = 1 << 20;
+const SOLO_DELAY: f64 = 0.4;
+const SIDE: f64 = 16.;
+
+struct Chosen {
+    kind: ChartKind,
+    data: ChartData,
+    looks: [String; 3],
+    range: RangeSelection,
+    picked: Option<Vec<String>>,
+    shows: bool,
+}
+
+fn looks(source: &ChartSource<'_>, values: Values<'_>) -> Result<[String; 3]> {
+    Ok([values.text(source.options)?, values.text(source.range)?, values.text(source.visible)?])
+}
+
+impl Chosen {
+    fn new(source: &ChartSource<'_>, values: Values<'_>) -> Result<Self> {
+        let settings = source.settings()?;
+        let mut range = RangeSelection::default();
+        range.configure(source.bound_range(settings.minimum)?, settings.zoomed, true);
+        Ok(Self {
+            kind: source.kind,
+            data: source.data(SAMPLES)?,
+            looks: looks(source, values)?,
+            range,
+            picked: None,
+            shows: false,
+        })
+    }
+
+    fn follow(&mut self, source: &ChartSource<'_>, values: Values<'_>) -> Result<bool> {
+        let (data, looks, settings) = (source.data(SAMPLES)?, looks(source, values)?, source.settings()?);
+        let same_series = data.series().iter().map(|s| s.name()).eq(self.data.series().iter().map(|s| s.name()));
+        let changed = source.kind != self.kind
+            || !same_series
+            || data.x() != self.data.x()
+            || data.series().iter().zip(self.data.series()).any(|(a, b)| a.values() != b.values());
+        self.range.configure(source.bound_range(settings.minimum)?, settings.zoomed, changed);
+        if changed || looks != self.looks {
+            if !same_series {
+                self.picked = None;
+            }
+            self.shows = self.picked.is_some() && source.visible == Value::Null;
+        }
+        (self.kind, self.data, self.looks) = (source.kind, data, looks);
+        Ok(self.picked.is_some() || self.range.keeps_choice())
+    }
+}
+
+enum Grip {
+    Strip(Drag),
+    Chip { index: usize, series: String, due: Option<f64>, soloed: bool },
+    Gap,
+}
+
+struct Held {
+    id: InstanceId,
+    point: Point,
+    grip: Grip,
+}
+
+#[derive(Default)]
+pub(crate) struct Charts {
+    chosen: Map<u32, Chosen>,
+    chips: Map<u32, Vec<Frame>>,
+    buttons: Map<u32, Option<f64>>,
+    held: Option<Held>,
+}
+
+impl Charts {
+    pub(crate) fn update(&mut self, element: u32, kind: Element, values: Values<'_>, props: &[EvaluatedProperty]) {
+        if kind == Element::ChartLegend {
+            self.chips.entry(element).or_default();
+        } else if kind == Element::Chart {
+            self.buttons.entry(element).or_default();
+        }
+        if let Some(chosen) = self.chosen.get_mut(&element) {
+            let keeps = ChartSource::read(values, props).and_then(|source| chosen.follow(&source, values));
+            if !keeps.unwrap_or(false) {
+                self.chosen.remove(&element);
+            }
+        }
+    }
+
+    pub(crate) fn forget(&mut self, element: u32) {
+        self.chosen.remove(&element);
+        self.chips.remove(&element);
+        self.buttons.remove(&element);
+    }
+
+    pub(crate) fn measure(
+        &mut self,
+        layout: &Layout,
+        session: &Session<'_>,
+        instance: impl Fn(u32) -> u32,
+        host: &mut impl TextHost,
+    ) {
+        let read = |element| ChartSource::read(session.values(), properties(session, instance(element))?);
+        for (&element, chips) in &mut self.chips {
+            let names = read(element).and_then(|source| source.names()).unwrap_or_default();
+            let letters = layout.legends.get(&element).map_or(&[][..], |l| &l.letters);
+            let width = layout.tree.n(element).frame.width;
+            chips.clear();
+            if names.len() != letters.len() || !(width > 1.) {
+                continue;
+            }
+            let (found, _) = legend::chips(letters, width, |index, shown| {
+                let mut wide = |title: &str| host.segment_width(title, 14.);
+                match shown {
+                    Shown::Whole => wide(&names[index]).unwrap_or(letters[index] as f64 * legend::LETTER),
+                    Shown::Prefix(count) => {
+                        let title = crate::letters::slice(&names[index], 0, Some(count as usize)).unwrap_or("");
+                        wide(&format!("{title}…")).unwrap_or((count as f64 + 1.) * legend::LETTER)
+                    }
+                    Shown::Nothing => 0.,
+                }
+            });
+            chips.extend(found.into_iter().map(|chip| chip.frame));
+        }
+        for (&element, button) in &mut self.buttons {
+            let label = read(element).and_then(|source| Ok(if source.settings()?.header { source.zoom_label()? } else { None }));
+            *button = label.ok().flatten().and_then(|(label, _)| host.weighted_width(&label, 12., "semibold"));
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.chips.is_empty() && self.buttons.is_empty() && self.held.is_none()
+    }
+
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self.held, Some(Held { grip: Grip::Chip { due: Some(_), .. }, .. }))
+    }
+
+    pub(crate) fn range(&self, element: u32) -> Option<Span> {
+        self.chosen.get(&element).map(|chosen| chosen.range.range())
+    }
+
+    pub(crate) fn picked(&self, element: u32) -> Option<&[String]> {
+        self.chosen.get(&element).filter(|chosen| chosen.shows)?.picked.as_deref()
+    }
+}
+
+fn properties<'a>(session: &'a Session<'_>, instance: u32) -> Result<&'a [EvaluatedProperty]> {
+    session
+        .instances()
+        .get(instance as usize)
+        .and_then(|item| item.properties.slice(session.properties()))
+        .ok_or(Error::InvalidReference)
+}
+
+fn binding(props: &[EvaluatedProperty], key: u16) -> Option<crate::model::SlotId> {
+    props.iter().find(|p| p.key == key).and_then(|p| p.binding)
+}
+
+fn find(tree: &Tree, element: u32, card: &mut [Option<u32>; 2]) {
+    for &child in tree.children(element) {
+        match tree.n(child).kind {
+            kind if kind.transparent() => find(tree, child, card),
+            Element::Chart => card[0] = card[0].or(Some(child)),
+            Element::ChartPreview => card[1] = card[1].or(Some(child)),
+            _ => (),
+        }
+    }
+}
+
+fn card(tree: &Tree, element: u32) -> [Option<u32>; 2] {
+    let mut card = [None; 2];
+    if let Some(host) = tree.host(element) {
+        find(tree, host, &mut card);
+    }
+    card
+}
+
+fn contains(frame: Frame, point: Point) -> bool {
+    point.x >= frame.x
+        && point.x < frame.x + frame.width
+        && point.y >= frame.y
+        && point.y < frame.y + frame.height
+}
+
+impl PageLayout {
+    fn chart_source<'a>(&self, session: &'a Session<'_>, element: u32) -> Result<(ChartSource<'a>, &'a [EvaluatedProperty])> {
+        let props = properties(session, self.instance_of(element))?;
+        let mut source = ChartSource::read(session.values(), props)?;
+        source.choose(&self.charts, element);
+        Ok((source, props))
+    }
+
+    fn choose(&mut self, session: &Session<'_>, element: u32, change: impl FnOnce(&mut Chosen)) -> Result<()> {
+        let (source, props) = self.chart_source(session, element)?;
+        let values = session.values();
+        if !self.charts.chosen.contains_key(&element) {
+            let Ok(chosen) = Chosen::new(&source, values) else {
+                return Ok(());
+            };
+            self.charts.chosen.insert(element, chosen);
+        }
+        if let Some(chosen) = self.charts.chosen.get_mut(&element) {
+            change(chosen);
+        }
+        if self.layout.tree.n(element).kind == Element::Chart {
+            self.step_scales.update(element, values, props, &self.charts);
+        }
+        self.redraw();
+        Ok(())
+    }
+
+    fn choose_range(
+        &mut self,
+        session: &Session<'_>,
+        instance: u32,
+        range: Span,
+        changes: &mut Vec<Change>,
+    ) -> Result<()> {
+        let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        self.choose(session, element, |chosen| chosen.range.select(range))?;
+        let slot = binding(properties(session, instance)?, 209);
+        if let [Some(chart), _] = card(&self.layout.tree, element)
+            && binding(properties(session, self.instance_of(chart))?, 209) == slot
+        {
+            self.choose(session, chart, |chosen| chosen.range.select(range))?;
+        }
+        changes.push(Change::ChartRange { instance, range: [range.lower, range.upper] });
+        Ok(())
+    }
+
+    fn choose_series(
+        &mut self,
+        session: &Session<'_>,
+        instance: u32,
+        index: usize,
+        solo: bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<()> {
+        let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let (source, props) = self.chart_source(session, element)?;
+        let names = source.names()?;
+        let ids: Vec<_> = source.ids()?;
+        let mut mask = source.visibility(&ids.iter().map(String::as_str).collect::<Vec<_>>())?;
+        if index >= mask.len() || names.len() != mask.len() {
+            return Ok(());
+        }
+        let only = mask[index] && mask.iter().filter(|&&shown| shown).count() == 1;
+        if solo {
+            mask.iter_mut().enumerate().for_each(|(at, shown)| *shown = only || at == index);
+        } else if only {
+            return Ok(());
+        } else {
+            mask[index] = !mask[index];
+        }
+        let picked: Vec<_> = ids.into_iter().zip(&mask).filter(|(_, shown)| **shown).map(|(id, _)| id).collect();
+        let mut visible = [0u64; 4];
+        for (at, _) in mask.iter().enumerate().filter(|(_, shown)| **shown) {
+            visible[at / 64] |= 1 << (at % 64);
+        }
+        let bound = binding(props, 210).is_some();
+        let siblings = if bound { [None; 2] } else { card(&self.layout.tree, element) };
+        for element in [Some(element)].into_iter().chain(siblings).flatten() {
+            self.choose(session, element, |chosen| {
+                chosen.picked = Some(picked.clone());
+                chosen.shows = true;
+            })?;
+        }
+        changes.push(Change::ChartSeries { instance, visible });
+        Ok(())
+    }
+
+    fn press_strip(
+        &mut self,
+        session: &Session<'_>,
+        id: InstanceId,
+        instance: u32,
+        (point, local, clicks): (Point, Point, u32),
+        changes: &mut Vec<Change>,
+    ) -> Result<()> {
+        let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let (source, _) = self.chart_source(session, element)?;
+        let settings = source.settings()?;
+        let range = source.shown_range(settings.minimum)?;
+        let width = (self.layout.tree.n(element).frame.width - SIDE * 2.).max(1.);
+        let Some((drag, next)) = strip::begin(local.x, SIDE, width, range, clicks, settings.paged) else {
+            return Ok(());
+        };
+        if let Some(drag) = drag {
+            self.charts.held = Some(Held { id, point, grip: Grip::Strip(drag) });
+        }
+        match next {
+            Some(next) => self.choose_range(session, instance, next, changes),
+            None => Ok(()),
+        }
+    }
+
+    fn drag_strip(
+        &mut self,
+        session: &Session<'_>,
+        instance: u32,
+        drag: Drag,
+        local: Point,
+        changes: &mut Vec<Change>,
+    ) -> Result<()> {
+        let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let (source, _) = self.chart_source(session, element)?;
+        let minimum = source.settings()?.minimum;
+        let range = source.shown_range(minimum)?;
+        let width = (self.layout.tree.n(element).frame.width - SIDE * 2.).max(1.);
+        match drag.moved(local.x, SIDE, width, range, minimum) {
+            Some(next) => self.choose_range(session, instance, next, changes),
+            None => Ok(()),
+        }
+    }
+
+    fn chip_at(&self, instance: u32, local: Point) -> Option<usize> {
+        let chips = self.charts.chips.get(&self.element(instance as usize)?)?;
+        chips.iter().position(|&chip| contains(chip, local))
+    }
+
+    fn series_id(&self, session: &Session<'_>, instance: u32, index: usize) -> Result<Option<String>> {
+        let source = ChartSource::read(session.values(), properties(session, instance)?)?;
+        Ok(source.ids()?.into_iter().nth(index))
+    }
+
+    fn click_chart(&self, session: &Session<'_>, instance: u32, local: Point) -> Result<Option<Change>> {
+        let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let (source, _) = self.chart_source(session, element)?;
+        let settings = source.settings()?;
+        let Ok(data) = source.data(SAMPLES) else {
+            return Ok(None);
+        };
+        if source.stage(&settings)? != ChartStage::Plot || data.is_empty() {
+            return Ok(None);
+        }
+        if let Some(Some(label)) = self.charts.buttons.get(&element) {
+            let button = Frame { x: 6., y: 1., width: label + 20. + 12., height: 26. + 12. };
+            if contains(button, local) {
+                return Ok(Some(Change::ChartZoomOut { instance }));
+            }
+        }
+        let frame = self.layout.tree.n(element).frame;
+        let plot = source.plot_frame(Frame { x: 0., y: 0., ..frame }, settings.header);
+        let near = Frame { x: plot.x - 8., width: plot.width + 16., ..plot };
+        if source.kind == ChartKind::Pie || !contains(near, local) {
+            return Ok(None);
+        }
+        let hit = hit_test(data.x(), HitTest {
+            range: source.shown_range(settings.minimum)?,
+            normalized_x: (local.x - plot.x) / plot.width,
+            step_interval: data.step_interval(),
+            midpoint: source.kind.is_bar() || source.kind == ChartKind::Step && settings.dual_axis,
+            leading_interval: data.leading_interval(source.kind),
+        });
+        let Some(hit) = hit.filter(|hit| hit.index < data.len()) else {
+            return Ok(None);
+        };
+        if source.kind == ChartKind::Percent && settings.zoom_to_pie {
+            return Ok(Some(Change::Consumed));
+        }
+        Ok((settings.zoomable && !settings.zoomed).then(|| Change::ChartZoom {
+            instance,
+            x: data.x()[hit.index],
+            index: hit.index,
+        }))
+    }
+}
+
+pub(super) fn click(page: &PageLayout, session: &Session<'_>, scene: &Scene<'_>, changes: &mut [Change]) -> Result<()> {
+    for change in changes {
+        if let Change::Activate { instance, local: Some(local) } = *change
+            && let Some(target) = scene.targets.get(instance as usize)
+            && target.control.kind == Kind::Chart
+            && !target.control.disabled
+            && !target.control.busy
+            && let Some(click) = page.click_chart(session, instance, local)?
+        {
+            *change = click;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn route(
+    page: &mut PageLayout,
+    session: &Session<'_>,
+    scene: &Scene<'_>,
+    walk: &mut HitWalk,
+    input: &TimedInput<'_>,
+    changes: &mut Vec<Change>,
+) -> Result<bool> {
+    let from = changes.len();
+    let clicks = if let Input::ClickPress { clicks, .. } = input.event { clicks } else { 1 };
+    if let Input::Press { point } | Input::ClickPress { point, .. } = input.event {
+        page.charts.held = None;
+        let hit = walk.first(&scene.tree, scene.root, point, |hit| {
+            scene.targets.get(hit.instance as usize).is_some_and(|t| t.control.interactive())
+        });
+        let Some((hit, target)) = hit.map(|hit| (hit, scene.targets[hit.instance as usize])) else {
+            return Ok(false);
+        };
+        if target.control.busy || target.control.disabled {
+            return Ok(false);
+        }
+        if target.control.kind == Kind::ChartPreview {
+            page.press_strip(session, target.identity, hit.instance, (point, hit.point, clicks), changes)?;
+        } else if target.control.kind == Kind::ChartLegend {
+            let mut grip = Grip::Gap;
+            if let Some(index) = page.chip_at(hit.instance, hit.point)
+                && let Some(series) = page.series_id(session, hit.instance, index)?
+            {
+                grip = Grip::Chip { index, series, due: Some(input.time + SOLO_DELAY), soloed: false };
+            }
+            page.charts.held = Some(Held { id: target.identity, point, grip });
+        }
+        return Ok(changes.len() > from);
+    }
+    let Some(mut held) = page.charts.held.take() else {
+        return Ok(false);
+    };
+    let (point, released) = match input.event {
+        Input::MovePress { point, .. } => (point, false),
+        Input::Release { cancelled: true, .. } | Input::CancelPress => return Ok(false),
+        Input::Release { point, .. } => (point, true),
+        _ => (held.point, false),
+    };
+    let moved = matches!(input.event, Input::MovePress { .. });
+    held.point = point;
+    let place = scene.targets.iter().position(|t| t.identity == held.id).and_then(|at| {
+        let control = scene.targets[at].control;
+        let local = (!control.disabled && !control.busy).then(|| walk.local_point(&scene.tree, scene.root, at as u32, point));
+        Some((at as u32, local??))
+    });
+    match &mut held.grip {
+        Grip::Strip(drag) => {
+            if moved && let Some((instance, local)) = place {
+                page.drag_strip(session, instance, *drag, local, changes)?;
+            }
+        }
+        Grip::Chip { index, series, due, soloed } => {
+            let mut target = None;
+            if let Some((instance, local)) = place
+                && page.chip_at(instance, local) == Some(*index)
+                && page.series_id(session, instance, *index)?.as_ref() == Some(series)
+            {
+                target = Some(instance);
+            }
+            if moved && target.is_none() {
+                *due = None;
+            }
+            let solo = matches!(input.event, Input::ReportSteps) && due.is_some_and(|due| due <= input.time);
+            if solo {
+                (*due, *soloed) = (None, true);
+            }
+            if (solo || released && !*soloed)
+                && let Some(instance) = target
+            {
+                page.choose_series(session, instance, *index, solo, changes)?;
+            }
+        }
+        Grip::Gap => {
+            if released
+                && let Some((instance, local)) = place
+                && !scene.targets[instance as usize].control.tap_on_press
+                && walk.first(&scene.tree, scene.root, point, |hit| hit.instance == instance).is_some()
+                && let Some(index) = page.chip_at(instance, local)
+            {
+                page.choose_series(session, instance, index, false, changes)?;
+            }
+        }
+    }
+    if !released {
+        page.charts.held = Some(held);
+    }
+    Ok(changes.len() > from)
+}

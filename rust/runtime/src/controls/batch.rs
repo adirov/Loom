@@ -5,6 +5,7 @@ use super::{
     gesture::{DragGesture, DragReport, FingerDrag, FingerEvent, FingerStep, Reach},
     hit::{Hit, HitTree, HitWalk},
     keyboard::{FocusOrder, KeyResult, focused_key},
+    links::LinkPress,
     pointer::PointerPress,
     scroll::{ScrollPosition, Scroller, ScrollerPress},
     tracking::{SliderInput, Tracking},
@@ -51,6 +52,8 @@ pub struct Target {
     pub is_media: bool,
     pub is_color_picker: bool,
     pub is_cursor_field: bool,
+    pub takes_press_first: bool,
+    pub takes_text: bool,
     pub role_none: bool,
     pub cursor: Option<u32>,
     pub tooltip: Option<u32>,
@@ -250,6 +253,22 @@ pub enum Change {
         instance: u32,
         value: f64,
     },
+    ChartRange {
+        instance: u32,
+        range: [f64; 2],
+    },
+    ChartSeries {
+        instance: u32,
+        visible: [u64; 4],
+    },
+    ChartZoom {
+        instance: u32,
+        x: f64,
+        index: usize,
+    },
+    ChartZoomOut {
+        instance: u32,
+    },
     Scrub {
         instance: u32,
         action: ActionId,
@@ -299,6 +318,10 @@ pub enum Change {
     Hold {
         instance: u32,
         action: ActionId,
+    },
+    OpenLink {
+        instance: u32,
+        link: u32,
     },
     Hover {
         instance: u32,
@@ -357,6 +380,7 @@ pub struct Controls {
     pub(crate) reduces_motion: bool,
     walk: HitWalk,
     press: Option<Press>,
+    pub(super) links: LinkPress,
     hover: Option<u32>,
     hover_point: Point,
     hover_color: Option<u32>,
@@ -416,6 +440,10 @@ impl Controls {
         self.hover.is_none() && self.changes.contains(&Change::SearchHoverAgain)
     }
 
+    pub(super) fn changes_mut(&mut self) -> &mut [Change] {
+        &mut self.changes
+    }
+
     pub fn changes(&self) -> &[Change] {
         &self.changes
     }
@@ -441,22 +469,24 @@ impl Controls {
         scene: &mut Scene<'_>,
         events: &[TimedInput<'_>],
     ) -> &'a [Change] {
-        self.batch_with(scene, events, |_, _, _, _| false)
+        self.batch_with(scene, events, |_, _, _, _, _| false)
     }
 
     pub(super) fn batch_with(
         &mut self,
         scene: &mut Scene<'_>,
         events: &[TimedInput<'_>],
-        mut intercept: impl FnMut(&mut HitWalk, &Scene<'_>, &TimedInput<'_>, &mut Vec<Change>) -> bool,
+        mut intercept: impl FnMut(&mut HitWalk, &Scene<'_>, &TimedInput<'_>, &mut LinkPress, &mut Vec<Change>) -> bool,
     ) -> &[Change] {
         self.changes.clear();
+        self.links.begin_batch();
         self.pending_field = None;
         self.follow_steps(scene, events);
         for (position, input) in events.iter().enumerate() {
             let swiping = self.view_swipe.is_some()
                 && matches!(input.event, Input::Wheel { phase, .. } if phase != Phase::Began);
-            if !swiping && intercept(&mut self.walk, scene, input, &mut self.changes) {
+            self.links.follow(&input.event);
+            if !swiping && intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes) {
                 continue;
             }
             if self.follow_bar(scene, input.event) {
@@ -587,14 +617,14 @@ impl Controls {
                             tracking,
                             instance: hit.instance,
                             state,
-                            due: t.control.hold_delay(0.35).map(|delay| input.time + delay),
+                            due: t.control.hold_delay(0.35).filter(|_| !self.links.takes_press()).map(|delay| input.time + delay),
                         });
                         if (t.press_feedback || t.state_content) && !t.control.disabled {
                             self.set_press_look(Some(hit.instance));
                         }
                         if state.activates_on_press
                             && t.control.can_activate()
-                            && t.control.kind != Kind::Segments
+                            && !matches!(t.control.kind, Kind::Segments | Kind::ChartPreview | Kind::ChartLegend)
                         {
                             self.changes.push(Change::Activate {
                                 instance: hit.instance,
@@ -744,6 +774,7 @@ impl Controls {
                         self.changes.push(Change::EndSwitchPreview { instance: id });
                     }
                     if cancelled
+                        || self.links.takes_press()
                         || press.state.held
                         || press.state.activates_on_press
                         || !c.can_activate()
@@ -786,12 +817,12 @@ impl Controls {
                             | Kind::Slider
                             | Kind::StepSlider
                             | Kind::ChartPreview
+                            | Kind::ChartLegend
                     ) {
                         continue;
                     }
                     if press.state.travel.is_drag
                         && (c.kind != Kind::Toggle || c.disabled)
-                        && c.kind != Kind::ChartLegend
                     {
                         continue;
                     }

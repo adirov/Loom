@@ -211,13 +211,13 @@ final class DocumentMenu {
             presenter.staysAtTrigger = true
             let row = rows.firstIndex { $0.data.fields?["checked"]?.isTruthy == true } ?? 0, view = measured()
             if rows[row].selectable, rows[row].enabled { presenter.firstRow = row }
-            _ = view.map(LoomMenuLayout.naturalSize)
+            _ = view.map { LoomMenuLayout.naturalSize($0) }
             let middle = view.flatMap { view in view.element(id: "menu.\(row)").map { view.rect(of: $0).midY } } ?? 0
             return CGPoint(x: screen.rightToLeft ? covered.maxX + 2 : covered.minX - 2, y: covered.midY - middle)
         }
         guard let (frame, x, y) = target ?? button else { return screen.placement.apply(screen.menuPoint) }
         presenter.staysAtTrigger = true
-        let width = max(measured().map(LoomMenuLayout.naturalSize)?.width ?? 0, LoomMenuLayout.minWidth) + 2
+        let width = max(measured().map { LoomMenuLayout.naturalSize($0) }?.width ?? 0, LoomMenuLayout.minWidth) + 2
         return CGPoint(x: screen.rightToLeft ? frame.maxX - x + width : frame.minX + x - width, y: frame.minY + y)
     }
 
