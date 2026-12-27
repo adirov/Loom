@@ -3,7 +3,7 @@ import LoomCore
 
 public extension LoomView {
     func element(id: String) -> Element? {
-        #if os(macOS)
+        #if os(macOS) && !LOOM_PORTABLE
         wakeSwiftLayout()
         #endif
         return element(id: id, within: runtime.root)
@@ -14,14 +14,14 @@ public extension LoomView {
     }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
-        #if os(macOS)
+        #if os(macOS) && !LOOM_PORTABLE
         wakeSwiftLayout()
         #endif
         return RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 
     func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        #if os(macOS)
+        #if os(macOS) && !LOOM_PORTABLE
         wakeSwiftLayout()
         #endif
         return RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
