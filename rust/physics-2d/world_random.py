@@ -1,7 +1,7 @@
 import math
 from random import Random
 
-from world_script import JOINT_TYPES, Scene, box, capsule, circle, polygon, segment
+from world_script import ALL, JOINT_TYPES, Scene, box, capsule, circle, polygon, segment
 
 
 def outline(rng, size):
@@ -141,6 +141,10 @@ class Mixed:
         s.point(self.spot(), mask=mask)
         s.region(self.spot(), self.spot(), limit=rng.choice((64, 3)))
         s.cast(form(rng, 0.3), self.spot(), self.push(9), angle=rng.uniform(-3, 3), mask=mask)
+        half = rng.choice(((0.4, 0.8), (0, 0.6), (0, 0), (rng.uniform(0, 1), rng.uniform(0, 1))))
+        s.box_cast(half, self.spot(), self.push(rng.choice((9, 0.2))), radius=rng.choice((0, 0, 0.1)),
+                   ignore=rng.choice(self.bodies), category=rng.choice((ALL, 1, 6)), mask=mask,
+                   one_way=rng.random() < 0.8, skips_separating=rng.random() < 0.5)
         s.interpolate(rng.choice(self.bodies), rng.random())
 
     def frame(self, number):

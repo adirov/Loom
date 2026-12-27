@@ -2,7 +2,7 @@ import math
 from random import Random
 
 from world_random import mixed
-from world_script import Scene, box, capsule, circle, polygon, segment
+from world_script import ALL, Scene, box, capsule, circle, polygon, segment
 
 
 def floor(s, width=32):
@@ -477,6 +477,46 @@ def random_scene(workers, seed):
     return s
 
 
+
+def slopes(workers):
+    s, rng = Scene("slopes", workers=workers, gravity=(0, 10)), Random(30)
+    faces = []
+    for i, angle in enumerate((0, 0.02, -0.3, 0.6, -0.9, 1.04, 1.06, -1.3, 3.1)):
+        for radius in (0, 0.1):
+            center = (i * 5, radius * 80)
+            body = s.body(f"slope-{i}", kind="kinematic", position=center, angle=angle, velocity=(1, 0))
+            s.shape(body, box(3, 0.4, radius=radius), one_way=True, category=2)
+            faces.append((center, angle, 0.2, radius))
+    wedge = s.body("wedge", kind="static", position=(-6, 0))
+    s.shape(wedge, polygon([(-2, 1), (0, -1), (2, 1)]), one_way=True)
+    s.shape(wedge, capsule((-2, -3), (2, -2.5), 0.2), one_way=True)
+    s.shape(wedge, segment((-2, -5), (2, -5.5)), one_way=True)
+    s.shape(wedge, circle(0.5, center=(0, -7)), one_way=True)
+    loose = s.body("loose", position=(-6, 4), velocity=(0, 2))
+    s.shape(loose, box(1, 1), category=4)
+    for _ in range(1500):
+        center, angle, height, slope_radius = rng.choice(faces)
+        half = rng.choice(((0.4, 0.8), (0.4, 0), (0, 0.5), (0, 0)))
+        radius = rng.choice((0, 0, 0.05))
+        normal, along = (math.sin(angle), -math.cos(angle)), (math.cos(angle), math.sin(angle))
+        shift, gap = rng.uniform(-1.7, 1.7), height + slope_radius + radius + rng.uniform(-0.002, 0.007)
+        corner = (-half[0] if normal[0] > 0 else half[0], half[1])
+        start = tuple(c + shift * a + gap * n - k for c, a, n, k in zip(center, along, normal, corner))
+        move = rng.choice(((0, 0.3), (0.2, 0.1), (-0.2, 0.1), (0.5, 0), (0, -0.4), (0, 0), along,
+                           (rng.uniform(-1, 1), rng.uniform(-1, 1))))
+        s.box_cast(half, start, move, radius=radius, mask=rng.choice((ALL, 2, 4)), one_way=rng.random() < 0.9,
+                   skips_separating=rng.random() < 0.5)
+    for _ in range(700):
+        half = rng.choice(((0.4, 0.8), (0.1, 0.1), (0, 0)))
+        s.box_cast(half, (rng.uniform(-9, -3), rng.uniform(-9, 5)), (rng.uniform(-3, 3), rng.uniform(-3, 3)),
+                   radius=rng.choice((0, 0.1)), ignore=rng.choice((-1, loose)), category=rng.choice((ALL, 1)),
+                   one_way=rng.random() < 0.8, skips_separating=rng.random() < 0.5)
+    for half, start, move, radius in (((-1, 1), (0, 0), (0, 1), 0), ((1, 1), (0, 2e12), (0, 1), 0),
+                                      ((1, 1), (0, 0), (0, math.nan), 0), ((1, 1), (0, 0), (0, 1), -1)):
+        s.box_cast(half, start, move, radius=radius)
+    return s
+
+
 def scenes(workers=1):
     for kind in ("box", "circle", "capsule"):
         for pyramid in (False, True):
@@ -495,6 +535,7 @@ def scenes(workers=1):
     yield pendulums(workers)
     yield lifecycle(workers)
     yield queries(workers)
+    yield slopes(workers)
     yield admission(workers)
     yield reconfigure(workers)
     yield crowd(workers, False)

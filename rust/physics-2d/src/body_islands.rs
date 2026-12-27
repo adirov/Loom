@@ -32,6 +32,12 @@ impl BodyIslands {
         self.parents.get(body as usize).copied().unwrap_or(-1)
     }
 
+    pub fn set_parent(&mut self, body: i32, parent: i32) {
+        if let Some(kept) = self.parents.get_mut(body as usize) {
+            *kept = parent;
+        }
+    }
+
     fn reset(&mut self, bodies: &[i32], states: &[impl IslandState]) {
         if self.parents.len() < states.len() {
             self.parents.resize(states.len(), -1);
@@ -241,6 +247,17 @@ mod tests {
         fn set_sleep_time(&mut self, time: f32) {
             *self = time;
         }
+    }
+
+    #[test]
+    fn islands_share_their_lowest_body() {
+        let mut islands = BodyIslands::default();
+        islands.reset(&[0, 1, 2, 3, 4, 5], &[State(DYNAMIC); 6]);
+        islands.join(4, 5);
+        islands.join(2, 3);
+        islands.join(3, 5);
+        assert_eq!([0, 1, 2, 3, 4, 5].map(|body| islands.root(body)), [0, 1, 2, 2, 2, 2]);
+        assert_eq!(islands.parent(5), 2);
     }
 
     #[test]

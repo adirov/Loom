@@ -7,8 +7,9 @@ use crate::{
     charts, clock, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    pixels, radial, read, regex, spelling, svg, text_tools, tile_gids, wire_bytes,
+    physics_2d, pixels, radial, read, regex, spelling, svg, text_tools, tile_gids, wire_bytes,
 };
+use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
     LOOM_PHYSICS_ERR_PANIC, LOOM_PHYSICS_OK, protocol,
@@ -1184,6 +1185,43 @@ extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> 
             crate::page::step(id, data, crate::page::Output::Advance)
         })
     })
+}
+
+#[cfg(target_arch = "x86_64")]
+pub fn physics_2d_kernels() -> Kernels {
+    if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        unsafe { Kernels::fused() }
+    } else {
+        Kernels::default()
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub fn physics_2d_kernels() -> Kernels {
+    Kernels::default()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_open() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || physics_2d::open(physics_2d_kernels()))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_run(
+    id: u64,
+    commands: *const u32,
+    count: usize,
+    answer: *mut u32,
+    length: usize,
+) -> u32 {
+    fill(commands, count, answer, length, |commands, answer| {
+        physics_2d::run(id, commands, answer)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_list(id: u64, what: u32) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || physics_2d::list(id, what))
 }
 
 #[unsafe(no_mangle)]

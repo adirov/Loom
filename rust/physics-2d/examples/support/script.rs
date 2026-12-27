@@ -18,20 +18,8 @@ const JOINTS: [JointType; 7] = [
     JointType::Wheel,
 ];
 
-#[cfg(target_arch = "x86_64")]
-#[allow(unsafe_code)]
 pub fn kernels() -> Kernels {
-    let portable = env::var_os("PORTABLE").is_some();
-    if !portable && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-        unsafe { Kernels::fused() }
-    } else {
-        Kernels::default()
-    }
-}
-
-#[cfg(not(target_arch = "x86_64"))]
-pub fn kernels() -> Kernels {
-    Kernels::default()
+    if env::var_os("PORTABLE").is_some() { Kernels::default() } else { loom_bridge::physics_2d_kernels() }
 }
 
 pub struct Input<'a> {

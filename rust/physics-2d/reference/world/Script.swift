@@ -31,6 +31,7 @@ enum WorldCommand: UInt32 {
     case interpolate = 27
     case configure = 28
     case turns = 29
+    case boxCast = 30
 }
 
 enum ScriptError: Error {

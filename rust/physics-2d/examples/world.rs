@@ -2,6 +2,7 @@
 
 use std::io;
 
+use loom_physics_2d::box_cast::BoxCast;
 use loom_physics_2d::collision::{Manifold, ManifoldPoint};
 use loom_physics_2d::math::{Transform, V2, rotation};
 use loom_physics_2d::types::{Contact, ContactEvent};
@@ -110,7 +111,7 @@ impl Output {
             self.i32(e.body_b);
             self.v2(e.point);
             self.f32(e.speed);
-            self.f32(world.contact_impulse(e));
+            self.f32(world.contact_impulse(e.shape_a, e.shape_b));
         }
     }
 
@@ -147,6 +148,20 @@ impl Output {
             self.f32(impulse);
         });
         self.words[start] = ((self.words.len() - start - 1) / 3) as u32;
+    }
+}
+
+fn box_cast(input: &mut Input<'_>, bodies: &[i32]) -> BoxCast {
+    BoxCast {
+        half_size: input.v2(),
+        radius: input.f32(),
+        from: input.v2(),
+        translation: input.v2(),
+        ignore: input.reference(bodies),
+        category: input.u32(),
+        mask: input.u32(),
+        one_way: input.bool(),
+        skips_separating: input.bool(),
     }
 }
 
@@ -290,6 +305,17 @@ impl Scene {
                 let xf = self.world.interpolated_transform(input.reference(&self.bodies), input.f32());
                 out.v2(xf.p);
                 out.v2(xf.q);
+            }
+            30 => {
+                let hit = self.world.cast_box(&box_cast(input, &self.bodies));
+                out.bool(hit.is_some());
+                if let Some(hit) = hit {
+                    out.f32(hit.fraction);
+                    out.v2(hit.normal);
+                    out.i32(hit.body);
+                    out.v2(hit.velocity);
+                    out.bool(hit.one_way);
+                }
             }
             _ => return false,
         }

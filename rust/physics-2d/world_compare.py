@@ -37,6 +37,7 @@ FIELDS = {
     Op.POINT: ["body"],
     Op.RAY: "hit shape body point.x point.y normal.x normal.y fraction".split(),
     Op.CAST: "hit body fraction".split(),
+    Op.BOX_CAST: "hit fraction normal.x normal.y body velocity.x velocity.y oneWay".split(),
     Op.INTERPOLATE: "position.x position.y rotation.x rotation.y".split(),
 }
 
@@ -93,7 +94,7 @@ def describe(op, record, names, index=None):
     else:
         fields = FIELDS.get(op, ())
         expected = len(fields)
-        if op in (Op.RAY, Op.CAST) and word(record, 0) == 0:
+        if op in (Op.RAY, Op.CAST, Op.BOX_CAST) and word(record, 0) == 0:
             expected = 1
         label = fields[index] if index is not None and index < expected else "recordLength"
     if expected * 4 != len(record):

@@ -3270,6 +3270,7 @@ dependencies = [
  "loom-charts",
  "loom-game",
  "loom-motion",
+ "loom-physics-2d",
  "loom-physics-ffi",
  "loom-pixels",
  "loom-regex",

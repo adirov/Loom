@@ -9,6 +9,7 @@ module CLoomBridge {
     header "loom_mixer.h"
     header "loom_tile_gids.h"
     header "loom_physics.h"
+    header "loom_physics_2d.h"
     header "loom_picture.h"
     header "loom_pixels.h"
     header "loom_radial.h"

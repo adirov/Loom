@@ -726,13 +726,17 @@ mod tests {
 
     impl Rig {
         fn new(state: BodyState, touch: Touch, points: u8, copies: usize) -> Self {
+            Self::between(state, touch, points, copies, |body| (0, body))
+        }
+
+        fn between(state: BodyState, touch: Touch, points: u8, copies: usize, pair: fn(i32) -> (i32, i32)) -> Self {
             let mut states = vec![BodyState { flags: AWAKE | DYNAMIC, ..state }; copies + 1];
             states[0] = BodyState::default();
             let mut sims = vec![BodySim { inv_mass: 1.0, inv_i: 1.0, ..BodySim::default() }; copies + 1];
             sims[0] = BodySim::default();
             let mut contacts = Contacts::default();
-            for body_b in 1..=copies as i32 {
-                contacts.push(Contact { flags: TOUCHING, body_b, points, ..Contact::default() }, Some(touch));
+            for (body_a, body_b) in (1..=copies as i32).map(pair) {
+                contacts.push(Contact { flags: TOUCHING, body_a, body_b, points, ..Contact::default() }, Some(touch));
             }
             let mut coloring = ContactColoring::default();
             let mut solved = PhysicsBuffer::default();
@@ -817,6 +821,27 @@ mod tests {
                 assert_eq!(p.normal_impulse, 6.0);
                 assert_eq!(p.tangent_impulse, -2.0);
                 assert_eq!(p.max_normal_impulse, 5.0);
+            }
+        }
+    }
+
+    #[test]
+    fn spinning_lever_arms_do_not_create_separation() {
+        for sine in [-0.8_f32, 0.0, 0.8] {
+            let dq = V2::new((1.0 - sine * sine).sqrt(), sine);
+            for (moves_a, copies) in [(false, 1), (false, 4), (false, 13), (true, 1), (true, 4), (true, 13)] {
+                let side = if moves_a { 1.0 } else { -1.0 };
+                let mut touch = Touch { normal: V2::new(0.0, 1.0), ..Touch::default() };
+                let arm = V2::new(0.0, side * 0.1);
+                *(if moves_a { &mut touch.points[0].anchor_a } else { &mut touch.points[0].anchor_b }) = arm;
+                let state = BodyState { v: V2::new(0.0, side), dq, ..BodyState::default() };
+                let mut rig =
+                    Rig::between(state, touch, 1, copies, if moves_a { |body| (body, 0) } else { |body| (0, body) });
+                let state = rig.run(Stage::Solve(&Solve::relax(60.0)));
+                assert!(state.v.y.abs() < 1e-5);
+                rig.parts.iter().for_each(|part| part.store(&mut rig.contacts, rig.coloring.slots()));
+                let mut points = (0..copies).map(|i| rig.contacts.touch(i).points[0]);
+                assert!(points.all(|point| (point.normal_impulse - 1.0).abs() < 1e-5));
             }
         }
     }

@@ -177,7 +177,59 @@ impl ContactColoring {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+
+    fn colored(contacts: &[(usize, usize, usize)], bodies: usize, is_fixed: impl Fn(usize) -> bool) -> ContactColoring {
+        let mut coloring = ContactColoring::default();
+        coloring.begin(bodies);
+        let mut keys = Vec::new();
+        for &(a, b, points) in contacts {
+            let key = coloring.pick(a, b, !is_fixed(a), !is_fixed(b)) * MOST_POINTS + points - 1;
+            coloring.counts[key] += 1;
+            keys.push(key);
+        }
+        let (bundles, points) = coloring.lay_out();
+        (0..).zip(keys).for_each(|(i, key)| coloring.place(i, key));
+        assert_eq!(bundles * LANES, coloring.slots.len());
+        assert_eq!(points, (0..bundles).map(|bundle| coloring.span(bundle).1).sum());
+        coloring
+    }
+
+    #[test]
+    fn contacts_of_one_color_move_different_bodies() {
+        let contacts: Vec<_> = (0..400)
+            .map(|k| (k % 60, (k * 7 + k / 60 + 1) % 61, 1 + k % 2))
+            .filter(|(a, b, _)| a != b)
+            .collect();
+        let coloring = colored(&contacts, 61, |body| body == 60);
+        let mut placed = 0;
+        for color in 0..=OVERFLOW {
+            let mut moved = BTreeSet::new();
+            for bundle in coloring.bundles(color) {
+                let row = &coloring.slots[bundle * LANES..][..LANES];
+                let own: Vec<_> = row.iter().filter(|&&i| i >= 0).map(|&i| contacts[i as usize]).collect();
+                placed += own.len();
+                assert!(own.iter().all(|&(_, _, points)| points == coloring.span(bundle).1));
+                if color == OVERFLOW {
+                    assert_eq!(own.len(), 1);
+                    continue;
+                }
+                assert!(own.iter().flat_map(|&(a, b, _)| [a, b]).all(|body| body == 60 || moved.insert(body)));
+            }
+        }
+        assert_eq!(placed, contacts.len());
+    }
+
+    #[test]
+    fn a_body_with_too_many_contacts_uses_the_overflow() {
+        let contacts: Vec<_> = (1..=30).map(|body| (0, body, 1)).collect();
+        assert_eq!(colored(&contacts, 31, |_| false).bundles(OVERFLOW).len(), 10);
+        let resting = colored(&contacts, 31, |body| body != 0);
+        assert_eq!(resting.bundles(OVERFLOW).len(), 7);
+        assert!(resting.bundles(0).is_empty());
+    }
 
     #[test]
     fn shared_and_single_body_color_ranges() {

@@ -3,6 +3,7 @@
 pub mod admission;
 pub mod blocks;
 pub mod body_islands;
+pub mod box_cast;
 pub mod box_tree;
 mod boxes;
 pub mod collision;
@@ -16,6 +17,7 @@ pub mod distance;
 #[cfg(target_arch = "x86_64")]
 mod fused;
 pub mod geometry;
+mod inspection;
 mod joint_plan;
 mod joint_rows;
 mod joint_solver;

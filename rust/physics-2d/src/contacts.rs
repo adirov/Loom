@@ -157,7 +157,7 @@ impl Block<'_> {
 }
 
 impl World {
-    pub(crate) fn update_pairs(&mut self) {
+    pub fn update_pairs(&mut self) {
         self.find_pairs();
         for &s in &self.moves {
             self.shapes[s as usize].flags &= !shape_flags::MOVED;
@@ -351,11 +351,11 @@ impl World {
         &self.sensor_end_events
     }
 
-    pub fn contact_impulse(&self, event: &ContactEvent) -> f32 {
-        if !self.is_live_shape(event.shape_a) || !self.is_live_shape(event.shape_b) {
+    pub fn contact_impulse(&self, shape_a: i32, shape_b: i32) -> f32 {
+        if !self.is_live_shape(shape_a) || !self.is_live_shape(shape_b) {
             return 0.0;
         }
-        let index = self.pairs.find(pair_key(event.shape_a, event.shape_b));
+        let index = self.pairs.find(pair_key(shape_a, shape_b));
         if index < 0 { 0.0 } else { self.strongest_push(index as usize) }
     }
 

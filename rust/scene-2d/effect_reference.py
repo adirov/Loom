@@ -1,6 +1,5 @@
 def extend(code, source, portable):
-    host = "typealias V2 = SIMD2<Float>\ntypealias P2Buffer = PhysicsBuffer\n"
-    host += source("LoomWorkers/PhysicsBuffer")
+    host = "typealias V2 = SIMD2<Float>\n"
     host += portable("PhysicsEffects", "public struct P2ParticleSample", "public struct P2LetterTransform")
     host += portable("Particles")
     host += "enum Confetti {\n" + portable("Confetti", "    static func burst(", "    static func palette") + "}\n"

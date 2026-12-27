@@ -260,7 +260,7 @@ impl World {
         }
     }
 
-    fn sleep_islands(&mut self) {
+    pub fn sleep_islands(&mut self) {
         let world = IslandWorld {
             awake: &mut self.awake,
             states: &mut self.states,

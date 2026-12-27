@@ -119,6 +119,18 @@ struct Scene {
             let xf = world.interpolatedTransform(input.reference(bodies), alpha: input.f32())
             out.v2(xf.p)
             out.v2(xf.q)
+        case .boxCast:
+            let hit = world.castBox(halfSize: input.v2(), radius: input.f32(), from: input.v2(), translation: input.v2(),
+                                    ignore: input.reference(bodies), category: input.u32(), mask: input.u32(),
+                                    oneWay: input.bool(), ignoringSeparatingInitialHits: input.bool())
+            out.bool(hit != nil)
+            if let hit {
+                out.f32(hit.fraction)
+                out.v2(hit.normal)
+                out.i32(hit.body)
+                out.v2(hit.velocity)
+                out.bool(hit.oneWay)
+            }
         }
     }
 }

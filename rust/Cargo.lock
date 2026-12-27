@@ -44,6 +44,7 @@ dependencies = [
  "loom-charts",
  "loom-game",
  "loom-motion",
+ "loom-physics-2d",
  "loom-physics-ffi",
  "loom-pixels",
  "loom-regex",
@@ -124,6 +125,9 @@ version = "0.1.0"
 [[package]]
 name = "loom-physics-2d"
 version = "0.1.0"
+dependencies = [
+ "loom-bridge",
+]
 
 [[package]]
 name = "loom-physics-ffi"

@@ -36,6 +36,7 @@ class Op(IntEnum):
     INTERPOLATE = 27
     CONFIGURE = 28
     TURNS = 29
+    BOX_CAST = 30
 
 
 class Command(NamedTuple):
@@ -214,6 +215,11 @@ class Scene:
 
     def cast(self, geometry, position, translation, angle=0, mask=ALL):
         self._emit(Op.CAST, geometry + pack("<5fI", *position, angle, *translation, mask))
+
+    def box_cast(self, half_size, position, translation, radius=0, ignore=-1, category=ALL, mask=ALL, one_way=True,
+                 skips_separating=False):
+        self._emit(Op.BOX_CAST, pack("<7fi4I", *half_size, radius, *position, *translation, ignore, category, mask,
+                                     one_way, skips_separating))
 
     def interpolate(self, body, alpha):
         self._emit(Op.INTERPOLATE, pack("<if", body, alpha), f"interpolate body[{body}]")

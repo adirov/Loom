@@ -11,6 +11,7 @@ mod markdown;
 mod mixer;
 mod page;
 pub use page::with_page_snapshot;
+mod physics_2d;
 mod pixels;
 mod radial;
 mod regex;
@@ -22,7 +23,7 @@ mod vectors;
 mod tile_gids;
 
 #[doc(hidden)]
-pub use border::{answer, answer_into};
+pub use border::{answer, answer_into, physics_2d_kernels};
 pub use border::{
     loom_physics_deformable_create, loom_physics_deformable_destroy, loom_physics_deformable_exec,
     loom_physics_deformable_read_out, loom_physics_stateless_exec, loom_physics_world_create,

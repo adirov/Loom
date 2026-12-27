@@ -464,7 +464,7 @@ impl World {
     }
 
     pub fn joint_count(&self) -> usize {
-        self.joints.iter().filter(|j| j.alive).count()
+        self.joints.len() - self.free_joints.len()
     }
 
     pub fn joint_impulse(&self, joint: i32) -> f32 {

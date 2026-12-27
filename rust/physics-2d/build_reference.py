@@ -2,10 +2,12 @@ import argparse
 import hashlib
 import os
 import subprocess
+import tarfile
+from io import BytesIO
 from pathlib import Path
 
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+swift_world = "b168d0640ea3fc96a0dcb858f8fdf5fd0e38b063"
 exe = ".exe" if os.name == "nt" else ""
 obj = ".obj" if os.name == "nt" else ".o"
 swiftc = os.environ.get("SWIFTC", "swiftc")
@@ -24,6 +26,17 @@ def environment():
     return env
 
 
+def swift_sources(out):
+    folder = out / "swift" / swift_world
+    if not folder.exists():
+        names = ["Loom2D/Portable", "Loom2DAtomics", "LoomGame", "LoomPortableSIMD", "LoomSIMD", "LoomWorkers"]
+        archive = subprocess.check_output(["git", "archive", swift_world, *("Sources/" + name for name in names)],
+                                          cwd=crate.parents[1], timeout=60)
+        with tarfile.open(fileobj=BytesIO(archive)) as files:
+            files.extractall(folder, filter="data")
+    return folder / "Sources"
+
+
 def build_swift(out, driver=True, *, kind="reference"):
     name = f"swift-{kind}"
     if "LOOM_PHYSICS_REFERENCE" in os.environ:
@@ -35,6 +48,7 @@ def build_swift(out, driver=True, *, kind="reference"):
         return program
     program = out / (name + exe)
     env = environment()
+    sources = swift_sources(out)
     atomics = sources / "Loom2DAtomics"
     header = atomics / "include" / "Loom2DAtomics.h"
     module_map = out / "atomics" / "module.modulemap"
@@ -65,8 +79,8 @@ def build_swift(out, driver=True, *, kind="reference"):
     objects = [out / ("Atomics" + obj)]
     compile_unit("Atomics", clang, ["-O2", "-c", "-I", header.parent, "-o", objects[0]],
                  [atomics / "Atomics.c"], objects)
-    core = "World Solver Joints Collision Geometry ShapeCast Tree Math Admission SIMDOps"
-    for name in ("LoomWorkers", "LoomPortableSIMD", "LoomSIMD", "Loom2DCore"):
+    core = "World Solver Joints Collision Geometry ShapeCast Tree Math Admission SIMDOps GameQueries2D"
+    for name in ("LoomWorkers", "LoomPortableSIMD", "LoomSIMD", "LoomGame", "Loom2DCore"):
         if name == "Loom2DCore":
             inputs = [sources / "Loom2D" / "Portable" / (s + ".swift") for s in core.split()]
         else:
@@ -104,7 +118,7 @@ def build_rust(out, example="compare"):
     target = out / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml",
-                    "--example", example], env=env, check=True, timeout=60)
+                    "--example", example], env=env, check=True, timeout=600)
     return target / "release" / "examples" / (example + exe)
 
 

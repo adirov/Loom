@@ -15,6 +15,7 @@ loom-audio-mixer = { path = "../audio-mixer" }
 loom-motion = { path = "../motion" }
 loom-game = { path = "../game" }
 loom-ascii-3d = { path = "../ascii-3d" }
+loom-physics-2d = { path = "../physics-2d" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-regex = { path = "../regex" }
 loom-pixels = { path = "../pixels" }

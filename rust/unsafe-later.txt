@@ -1,2 +1,1 @@
 4 | bridge/src/mac_display/border.rs | move the Core Animation exports into the shared generated border
-1 | physics-2d/examples/support/script.rs | the comparison asks the processor for AVX2 and FMA itself; with the switch of the 2D physics this call goes into bridge/src/border.rs

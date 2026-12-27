@@ -414,7 +414,39 @@ impl BoxTree {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use super::*;
+    use crate::math::{max, min};
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn range(&mut self, low: f32, high: f32) -> f32 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            low + (high - low) * (self.0 >> 40) as f32 / (1 << 24) as f32
+        }
+
+        fn point(&mut self, reach: f32) -> V2 {
+            V2::new(self.range(-reach, reach), self.range(-reach, reach))
+        }
+
+        fn bounds(&mut self) -> Aabb {
+            let (center, half) = (self.point(12.0), V2::new(self.range(0.1, 2.0), self.range(0.1, 2.0)));
+            Aabb { lower: center - half, upper: center + half }
+        }
+    }
+
+    fn second_child_first(tree: &BoxTree, area: Aabb) -> Vec<i32> {
+        let (mut found, mut waiting) = (Vec::new(), vec![tree.root]);
+        while let Some(node) = waiting.pop().and_then(|i| tree.nodes.get(i as usize)) {
+            if !node.bounds.overlaps(area) {
+                continue;
+            }
+            if node.is_leaf() { found.push(node.data()) } else { waiting.extend([node.child1, node.child2()]) }
+        }
+        found
+    }
 
     fn bounds(x: f32) -> Aabb {
         Aabb { lower: V2::new(x, 0.0), upper: V2::new(x + 1.0, 1.0) }
@@ -461,5 +493,92 @@ mod tests {
         }
         assert_eq!(tree.root(), -1);
         assert_eq!(tree.leaf_count(), 0);
+    }
+
+    #[test]
+    fn boxes_and_rays_visit_the_same_leaves_in_the_same_order_while_the_tree_changes() {
+        let (mut tree, mut dice) = (BoxTree::default(), Dice(21));
+        let mut kept = BTreeMap::<i32, (i32, Aabb)>::new();
+        for round in 0..400 {
+            let item = dice.range(0.0, 60.0) as i32;
+            let next = dice.bounds();
+            match (kept.get_mut(&item), round % 3) {
+                (None, _) => {
+                    kept.insert(item, (tree.insert(next, item), next));
+                }
+                (Some((leaf, _)), 0) => {
+                    tree.remove(*leaf);
+                    kept.remove(&item);
+                }
+                (Some((leaf, bounds)), 1) => {
+                    *bounds = next;
+                    tree.move_leaf(*leaf, next);
+                }
+                (Some((leaf, bounds)), _) => {
+                    *bounds = bounds.union(next);
+                    tree.enlarge(*leaf, *bounds);
+                    if round % 2 == 0 {
+                        tree.rebuild();
+                    }
+                }
+            }
+            let area = dice.bounds().inflated(2.0);
+            let mut visited = PhysicsBuffer::default();
+            tree.query(area, &mut visited);
+            assert_eq!(visited.as_slice(), second_child_first(&tree, area));
+            visited.as_mut_slice().sort_unstable();
+            let expected: Vec<_> = kept.iter().filter(|(_, (_, b))| b.overlaps(area)).map(|(&item, _)| item).collect();
+            assert_eq!(visited.as_slice(), expected);
+
+            let (start, end) = (dice.point(14.0), dice.point(14.0));
+            let mut crossed = BTreeSet::new();
+            tree.ray_cast(start, end, 1.0, |item, _| {
+                assert!(crossed.insert(item));
+                -1.0
+            });
+            for (item, (_, bounds)) in &kept {
+                let (a, b, d) = (bounds.lower - start, bounds.upper - start, end - start);
+                let (ax, ay, bx, by) = (a.x / d.x, a.y / d.y, b.x / d.x, b.y / d.y);
+                let enter = max(max(min(ax, bx), min(ay, by)), 0.0);
+                let exit = min(min(max(ax, bx), max(ay, by)), 1.0);
+                assert!(enter + 1e-3 >= exit || crossed.contains(item), "{item} in round {round}");
+                assert!(enter <= exit + 1e-3 || !crossed.contains(item), "{item} in round {round}");
+            }
+        }
+        kept.values().for_each(|&(leaf, _)| tree.remove(leaf));
+        assert_eq!(tree.root(), -1);
+    }
+
+    #[test]
+    fn a_rebuild_after_boxes_grew_finds_every_overlap() {
+        let (mut tree, mut dice) = (BoxTree::default(), Dice(7));
+        let mut kept: Vec<_> = (0..400)
+            .map(|item| {
+                let lower = dice.point(25.0);
+                let bounds = Aabb { lower, upper: lower + V2::new(dice.range(0.5, 1.5), dice.range(0.5, 1.5)) };
+                (tree.insert(bounds, item), bounds)
+            })
+            .collect();
+        for round in 0..20 {
+            for (leaf, bounds) in kept.iter_mut().skip((3 - round % 3) % 3).step_by(3) {
+                let by = dice.point(2.0);
+                *bounds = Aabb { lower: bounds.lower + by, upper: bounds.upper + by };
+                tree.enlarge(*leaf, *bounds);
+            }
+            if round % 2 == 0 {
+                tree.rebuild();
+            }
+            for _ in 0..20 {
+                let lower = dice.point(25.0);
+                let area = Aabb { lower, upper: lower + V2::new(3.0, 3.0) };
+                let mut found = BTreeSet::new();
+                tree.visit(area, |item| assert!(found.insert(item)));
+                let mut expected = (0..).zip(&kept).filter(|(_, (_, bounds))| bounds.overlaps(area));
+                assert!(expected.all(|(item, _)| found.contains(&item)), "round {round}");
+            }
+        }
+        tree.rebuild();
+        assert_eq!(tree.leaf_count(), 400);
+        assert!(!tree.nodes[tree.root as usize].is_enlarged());
     }
 }
