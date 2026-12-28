@@ -49,6 +49,7 @@ fn clip(shell: Shell) -> Layer {
 fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> {
     Ok(match effect {
         Effect::Clip(shell) => clip(shell),
+        Effect::Viewport(_) => Layer::Opacity(1.),
         Effect::Composite(bounds) => Layer::Composite(bounds),
         Effect::Opacity(alpha) => Layer::Opacity(alpha as f32),
         Effect::Blur(radius) => Layer::Blur(radius as f32),
@@ -762,7 +763,111 @@ impl SceneDrawing {
                             });
                             inner.push(Command::Picture(index));
                         }
-                        None if program.instances.is_some() => {}
+                        None if program.instances.is_some() => {
+                            if &*program.name == "quad"
+                                && let Some(instances) = program.instances.as_deref()
+                            {
+                                let arg = program.arguments[0];
+                                let ink = if arg[3] > 0. {
+                                    arg.map(f64::from)
+                                } else {
+                                    [1., 1., 1., 1.]
+                                };
+                                let mut quads = Vec::new();
+                                for instance in instances {
+                                    let v = instance.values;
+                                    let scale = f64::from(v[4]);
+                                    let opacity = f64::from(v[6]).clamp(0., 1.);
+                                    if opacity <= 0.
+                                        || scale == 0.
+                                        || !v[..7].iter().all(|c| c.is_finite() && f64::from(*c).abs() <= 1_000_000.)
+                                    {
+                                        continue;
+                                    }
+                                    let width = (f64::from(v[2]) * scale).abs();
+                                    let height = (f64::from(v[3]) * scale).abs();
+                                    if !width.is_finite()
+                                        || !height.is_finite()
+                                        || width <= 0.
+                                        || height <= 0.
+                                        || width.max(height) > 10_000_000.
+                                    {
+                                        continue;
+                                    }
+                                    let cx = inner_shell.frame.x + f64::from(v[0]);
+                                    let cy = inner_shell.frame.y + f64::from(v[1]);
+                                    let color = packed(ink, opacity);
+                                    let angle = f64::from(v[5]);
+                                    if angle == 0. {
+                                        quads.push(drawing.quad(Quad {
+                                            shape: BoxShape {
+                                                frame: Frame {
+                                                    x: cx - width / 2.,
+                                                    y: cy - height / 2.,
+                                                    width,
+                                                    height,
+                                                },
+                                                radii: [0.; 4],
+                                                smooth: false,
+                                            },
+                                            color,
+                                            ..Default::default()
+                                        }));
+                                    } else {
+                                        let (s, c) = angle.to_radians().sin_cos();
+                                        let transform = crate::geometry::Affine {
+                                            a: c,
+                                            b: s,
+                                            c: -s,
+                                            d: c,
+                                            tx: cx,
+                                            ty: cy,
+                                        };
+                                        let layer = drawing.layers.len() as u32;
+                                        drawing.layers.push(Layer::Transform(transform));
+                                        quads.push(Command::Group { layer, children: 1 });
+                                        quads.push(drawing.quad(Quad {
+                                            shape: BoxShape {
+                                                frame: Frame {
+                                                    x: -width / 2.,
+                                                    y: -height / 2.,
+                                                    width,
+                                                    height,
+                                                },
+                                                radii: [0.; 4],
+                                                smooth: false,
+                                            },
+                                            color,
+                                            ..Default::default()
+                                        }));
+                                    }
+                                }
+                                if !quads.is_empty() {
+                                    let clip_layer = drawing.layers.len() as u32;
+                                    drawing.layers.push(clip(inner_shell));
+                                    inner.push(Command::Group {
+                                        layer: clip_layer,
+                                        children: quads.len() as u32,
+                                    });
+                                    inner.extend(quads);
+                                }
+                            } else if &*program.name == "atlas"
+                                && let Some(lines) = resources.shader_text(item.instance)
+                                && !lines.is_empty()
+                            {
+                                let clip_layer = drawing.layers.len() as u32;
+                                drawing.layers.push(clip(inner_shell));
+                                inner.push(Command::Group {
+                                    layer: clip_layer,
+                                    children: lines.len() as u32,
+                                });
+                                for &line in lines {
+                                    let index = drawing.text.len() as u32;
+                                    drawing.text.push(line);
+                                    inner.push(Command::Text(index));
+                                }
+                            }
+                        }
                         None => {
                             if let Some(kind) = crate::shader_fills::BuiltinFill::from_name(&program.name) {
                                 let index = drawing.shader_fills.len() as u32;

@@ -285,11 +285,21 @@ impl<'a> Viewport<'a> {
             return (Frame::default(), false);
         };
         let tree = &self.page.layout.tree;
-        let mut frame = tree.n(e).frame;
-        let intersects = |f: &Frame, w: f64, h: f64| {
-            f.x < w && f.y < h && f.x + f.width > 0. && f.y + f.height > 0.
+        let clip = |shown: Option<Frame>, w: f64, h: f64| {
+            let f = shown?;
+            let x = f.x.max(0.);
+            let y = f.y.max(0.);
+            let right = (f.x + f.width).min(w);
+            let bottom = (f.y + f.height).min(h);
+            (right > x && bottom > y).then_some(Frame {
+                x,
+                y,
+                width: right - x,
+                height: bottom - y,
+            })
         };
-        let mut visible = frame.width > 0. && frame.height > 0.;
+        let mut frame = tree.n(e).frame;
+        let mut shown = (frame.width > 0. && frame.height > 0.).then_some(frame);
         let mut chain = Vec::new();
         let mut child = e;
         let mut ancestor = tree.n(e).parent;
@@ -301,27 +311,39 @@ impl<'a> Viewport<'a> {
                     && (views.contains(&child) || chain.iter().any(|c| views.contains(c)))
                 {
                     frame.y += dy;
+                    if let Some(s) = &mut shown {
+                        s.y += dy;
+                    }
                 }
                 chain.clear();
             } else if node.kind.transparent() {
                 chain.push(child);
             } else {
                 chain.clear();
-                if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+                let scrolls = matches!(node.kind, Kind::Scroll | Kind::HScroll);
+                if scrolls {
                     let offset = tree.offset(ancestor);
                     frame.x -= offset.x;
                     frame.y -= offset.y;
-                    visible &= intersects(&frame, node.frame.width, node.frame.height);
+                    if let Some(s) = &mut shown {
+                        s.x -= offset.x;
+                        s.y -= offset.y;
+                    }
+                }
+                if scrolls || self.page.paint(ancestor).clips {
+                    shown = clip(shown, node.frame.width, node.frame.height);
                 }
                 frame.x += node.frame.x;
                 frame.y += node.frame.y;
+                if let Some(s) = &mut shown {
+                    s.x += node.frame.x;
+                    s.y += node.frame.y;
+                }
             }
             child = ancestor;
             ancestor = node.parent;
         }
-        (
-            frame,
-            visible && intersects(&frame, self.size.width, self.size.height),
-        )
+        shown = clip(shown, self.size.width, self.size.height);
+        (frame, shown.is_some())
     }
 }

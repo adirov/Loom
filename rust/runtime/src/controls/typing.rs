@@ -32,7 +32,7 @@ impl Characters for Segmented {
                 bytes: cluster.len(),
                 letter: first.is_alphabetic(),
                 number: first.is_numeric(),
-                decimal: first.to_digit(10).map(|d| d as u8),
+                decimal: crate::builtins::standard::decimal_digit(first).map(|d| d - b'0'),
                 newline: matches!(
                     first,
                     '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
@@ -45,6 +45,7 @@ impl Characters for Segmented {
     }
 }
 
+#[derive(Default)]
 pub struct Row {
     pub units: Range<usize>,
     pub y: f64,
@@ -249,7 +250,12 @@ impl Typing {
         limit: usize,
         system: System,
     ) -> Self {
+        Self::field(identity, text, multiline, limit, system, false)
+    }
+
+    pub(crate) fn field(identity: InstanceId, text: &str, multiline: bool, limit: usize, system: System, secure: bool) -> Self {
         let mut editing = Editing::default();
+        editing.secure = secure;
         editing.windows = system == System::Windows;
         editing.mac = system == System::Mac;
         editing.field = true;
@@ -257,13 +263,22 @@ impl Typing {
             identity,
             editor: FieldEditor::new(text, multiline, limit, 1),
             drag: FieldDrag::default(),
-            synced: SyncedText { text: text.to_owned() },
+            synced: SyncedText { text: if secure { String::new() } else { text.to_owned() } },
             editing,
         }
     }
 
+    pub fn secure(&self) -> bool {
+        self.editing.secure
+    }
+
     pub fn follow(&mut self, rules: &impl Characters, text: &str) -> Result<(), FieldError> {
-        if self.editor.edit.marked().is_none() && self.synced.receive(rules, &mut self.editor, text)? {
+        if self.secure() {
+            if self.editor.edit.text() != text {
+                self.editor.edit.reset(text);
+                self.editing.reset_selection();
+            }
+        } else if self.editor.edit.marked().is_none() && self.synced.receive(rules, &mut self.editor, text)? {
             self.editing.reset_selection();
             self.keep_side();
         }
@@ -277,11 +292,16 @@ impl Typing {
     pub(crate) fn can_select_on_tab(&self, active: Option<&ActiveField>) -> bool {
         self.editor.edit.marked().is_none() && active.is_none_or(|field| {
             field.key_window && field.identity == self.identity
-                && field.edit.marked().is_none() && field.edit.stands_as(&self.editor.edit)
+                && field.edit.marked().is_none() && if self.secure() {
+                    self.editor.edit.masked().is_ok_and(|edit| field.edit.stands_as(&edit))
+                } else {
+                    field.edit.stands_as(&self.editor.edit)
+                }
         })
     }
 
-    pub(crate) fn tab_to(&mut self, identity: InstanceId, text: &str, multiline: bool) {
+    pub(crate) fn tab_to(&mut self, identity: InstanceId, text: &str, multiline: bool, secure: bool) {
+        self.editing.secure = secure;
         if self.identity != identity {
             self.identity = identity;
             self.editor = FieldEditor::new(text, multiline, 0, 1);
@@ -289,7 +309,7 @@ impl Typing {
             self.editor.edit.reset(text);
         }
         self.drag = FieldDrag::default();
-        text.clone_into(&mut self.synced.text);
+        if secure { self.synced.text.clear() } else { text.clone_into(&mut self.synced.text) }
         let edit = &mut self.editor.edit;
         edit.select(0, edit.length());
         self.editing.reset_selection();
@@ -315,7 +335,10 @@ impl Typing {
         if !keeps_view {
             self.drag.show_caret();
         }
+        let secure = self.secure();
+        let unit = |offset| if secure { self.editor.edit.utf16_for_character(rules, offset) } else { Ok(offset) };
         match input {
+            Typed::Marked { .. } | Typed::Replace { marked: Some(_), .. } if secure => {}
             Typed::Text(text) | Typed::Paste(text) => {
                 let pasted = matches!(input, Typed::Paste(_));
                 let edit = &mut self.editor.edit;
@@ -334,17 +357,18 @@ impl Typing {
                 self.editing.reset_selection();
             }
             Typed::Replace { range: [from, to], text, marked } => {
+                let range = Some(unit(from)?..unit(to)?);
                 let edit = &mut self.editor.edit;
                 match marked {
-                    Some([start, end]) => edit.mark_range(Some(from..to), text, Some(start..end)),
+                    Some([start, end]) => edit.mark_range(range, text, Some(start..end)),
                     None => {
-                        edit.replace_range(rules, Some(from..to), text, EditKind::Typing)?;
+                        edit.replace_range(rules, range, text, EditKind::Typing)?;
                     }
                 }
                 self.editing.reset_selection();
             }
             Typed::Select([start, end]) => {
-                self.editor.edit.select(start, end);
+                self.editor.edit.select(unit(start)?, unit(end)?);
                 self.editing.reset_selection();
             }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
@@ -353,12 +377,14 @@ impl Typing {
                 self.editor.edit.unmark(rules)?;
             }
             Typed::Caret { offset, clicks } => {
+                let offset = unit(offset)?;
                 let edit = &mut self.editor.edit;
                 self.editing.click(edit, rules, offset, clicks)?;
                 self.drag.paragraph = (clicks > 2 && self.drag.is_held()).then(|| edit.selection());
             }
             Typed::Drag(_) => {}
             Typed::Reach(offset) => {
+                let offset = unit(offset)?;
                 let edit = &mut self.editor.edit;
                 if let Some(pressed) = &self.drag.paragraph {
                     let target = self.editing.paragraph_range(edit, offset);
@@ -420,7 +446,7 @@ impl Typing {
                 }
                 if matches!(command, "copy:" | "cut:") {
                     edit.unmark(rules)?;
-                    if flags & COMMAND != 0 && !edit.selection().is_empty() {
+                    if !secure && flags & COMMAND != 0 && !edit.selection().is_empty() {
                         out.copied = Some(edit.selected().to_owned());
                         if command == "cut:" {
                             edit.replace(rules, "", EditKind::Other)?;
@@ -428,12 +454,22 @@ impl Typing {
                     }
                     return Ok(out);
                 }
+                let hidden;
+                let geometry = if secure {
+                    hidden = Rows {
+                        rows: vec![Row { units: 0..edit.length(), ..Default::default() }],
+                        ..Default::default()
+                    };
+                    &hidden
+                } else {
+                    rows
+                };
                 let context = Context {
                     rules,
-                    geometry: rows,
+                    geometry,
                     permissions: Permissions {
                         editable: true,
-                        exports: true,
+                        exports: !secure,
                         imports: true,
                     },
                     session: self.editor.session,

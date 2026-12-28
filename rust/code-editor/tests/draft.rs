@@ -84,3 +84,13 @@ fn the_report_lists_the_original_first() {
     assert_eq!(report.versions[1].date, "1970-01-03T00:00:00Z");
     assert_eq!(history.cursor().versions, 2);
 }
+
+#[test]
+fn history_tail_limits_count_whole_characters() {
+    let mut history = History::new("x".into(), 0.0);
+    let request = format!("👨‍👩‍👧‍👦{}", "x".repeat(3999));
+    let summary = format!("\r\ne\u{301}{}", "a".repeat(198));
+    history.append(&format!("abc{request}"), &format!("old{summary}"), "", 1.0, "", "");
+    assert_eq!(history.versions[0].request, request);
+    assert_eq!(history.versions[0].summary, summary);
+}

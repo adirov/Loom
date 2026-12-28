@@ -146,6 +146,7 @@ impl SearchField {
             asked: None,
             optional: true,
             bitmap: false,
+            placeholder_gradient: None,
         }
     }
 

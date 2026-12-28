@@ -149,6 +149,29 @@ fn a_click_on_hidden_text_uncovers_it_in_a_fifth_of_a_second() {
 }
 
 #[test]
+fn a_host_uncovers_hidden_text_from_the_moment_of_its_click() {
+    let bytes = compiled(&format!("state log = \"\"\nstate word = \"here\"\n{}", row()));
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut Letters).unwrap();
+    let text = {
+        let view = page.snapshot().unwrap();
+        let instances = view.session.instances();
+        let at = (0..instances.len()).find(|&at| view.layout.content(view.session, at as u32).unwrap().0 == "see here now").unwrap();
+        instances[at].identity
+    };
+    let mut shown = |page: &mut Page<'_>, time| {
+        page.step_inputs(&[], &[], surface(time), &mut Letters, |_, _, _| unreachable!()).unwrap();
+        uncovered(page)
+    };
+    assert_eq!(shown(&mut page, 1.), 0.);
+    assert!(!page.uncover_text(text, None).unwrap());
+    assert!(!page.uncover_text(loom_runtime::identity::InstanceId(u64::MAX), Some(1.)).unwrap());
+    assert!(page.uncover_text(text, Some(1.)).unwrap());
+    assert!((shown(&mut page, 1.1) - 0.5).abs() < 1e-9);
+    assert_eq!(shown(&mut page, 2.), 1.);
+    assert!(page.uncover_text(text, None).unwrap());
+}
+
+#[test]
 fn a_link_in_hidden_text_opens_only_after_it_is_uncovered() {
     let played = play(&row(), &[click(0., HIDDEN), click(1., HIDDEN)].concat());
     assert_eq!(played.log, "link");

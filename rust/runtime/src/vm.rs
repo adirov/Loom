@@ -132,10 +132,11 @@ impl Budget {
     }
 
     pub(crate) fn instruction(&mut self, n: usize) -> Result<()> {
-        self.expression = self
-            .expression
-            .checked_sub(n)
-            .ok_or(Error::Limit("instruction limit"))?;
+        let Some(remaining) = self.expression.checked_sub(n) else {
+            self.work = self.work.saturating_sub(n);
+            return Err(Error::Limit("instruction limit"));
+        };
+        self.expression = remaining;
         self.charge(n)
     }
 
@@ -351,6 +352,21 @@ impl Machine<'_, '_> {
         crate::builtin_table::call(constants, self.arena, opcode, arguments)
     }
 
+    fn text_field(&mut self, value: Value, id: crate::model::StringId) -> Result<Value> {
+        self.budget.instruction(self.value_cost(value, false)?)?;
+        let field = self
+            .document
+            .constants
+            .string(id)
+            .ok_or(Error::InvalidReference)?;
+        match field {
+            "upper" => self.text_builtin(2, &[value]),
+            "lower" => self.text_builtin(3, &[value]),
+            "count" => self.text_builtin(0, &[value]),
+            _ => self.values().lookup(value, field),
+        }
+    }
+
     fn text_index(
         &mut self,
         source: Value,
@@ -502,14 +518,7 @@ impl Machine<'_, '_> {
                         }
                         Value::String(_) => {
                             self.budget.consume(slice - left);
-                            self.budget.instruction(self.value_cost(v, false)?)?;
-                            let field = doc.constants.string(id).ok_or(Error::InvalidReference)?;
-                            let out = match field {
-                                "upper" => self.text_builtin(2, &[v])?,
-                                "lower" => self.text_builtin(3, &[v])?,
-                                "count" => self.text_builtin(0, &[v])?,
-                                _ => self.values().lookup(v, field)?,
-                            };
+                            let out = self.text_field(v, id)?;
                             slice = self.budget.slice();
                             left = slice;
                             out
@@ -863,6 +872,60 @@ impl Machine<'_, '_> {
         Ok(v)
     }
 
+    fn collection_operand(
+        &mut self,
+        code: &[Instruction],
+        locals: std::ops::Range<usize>,
+    ) -> Result<Option<Value>> {
+        use Instruction::*;
+        let (left, field, comparison) = match code {
+            [Local(i), Field(id)] => (*i, Some(*id), None),
+            [Local(i), Field(id), rhs, Binary(op @ 5..=10)] => (*i, Some(*id), Some((rhs, *op))),
+            [Local(i), rhs, Binary(op @ 5..=10)] => (*i, None, Some((rhs, *op))),
+            _ => return Ok(None),
+        };
+        let right = match comparison {
+            Some((Push(v), op)) => Some((*v, op)),
+            Some((Local(i), op)) => Some((self.local(&locals, *i), op)),
+            Some((Slot(id), op)) => {
+                self.reads.push(*id);
+                Some((
+                    *self
+                        .slots
+                        .get(id.0 as usize)
+                        .ok_or(Error::InvalidReference)?,
+                    op,
+                ))
+            }
+            Some(_) => return Ok(None),
+            None => None,
+        };
+        let value = self.local(&locals, left);
+        let value = match (field, value) {
+            (None, _) => value,
+            (Some(id), Value::Record(rec)) => {
+                self.arena
+                    .lookup_record_field(&self.document.constants, rec, id)?
+            }
+            (Some(id), Value::String(_)) => self.text_field(value, id)?,
+            (Some(id), _) => self.values().lookup(
+                value,
+                self.document
+                    .constants
+                    .string(id)
+                    .ok_or(Error::InvalidReference)?,
+            )?,
+        };
+        let result = if let Some((rhs, op)) = right {
+            self.budget
+                .instruction(self.value_cost(value, false)? + self.value_cost(rhs, false)?)?;
+            binary(&self.document.constants, self.arena, op, value, rhs)?
+        } else {
+            value
+        };
+        Ok(Some(result))
+    }
+
     fn each(
         &mut self,
         op: u8,
@@ -952,14 +1015,17 @@ impl Machine<'_, '_> {
                 self.stack.push(Null);
                 let body_base = self.stack.len();
                 for i in 0..count {
-                    self.budget.instruction(1)?;
                     let item = self.values().list(range)?[i];
                     if let Some(at) = acc_slot {
                         self.stack[at] = acc;
                     }
                     self.stack[item_slot] = item;
                     self.stack[idx_slot] = Int(i as i64);
-                    let result = if let Some(value) = fast::try_eval::<true>(
+                    let (result, work) = if let Some(value) =
+                        self.collection_operand(body_code, start..body_base)?
+                    {
+                        (value, 2)
+                    } else if let Some(value) = fast::try_eval::<true>(
                         self.document,
                         self.arena,
                         self.hosts,
@@ -969,10 +1035,15 @@ impl Machine<'_, '_> {
                         self.reads,
                         body_plan,
                     )? {
-                        value
+                        (value, 1)
                     } else {
-                        self.run_from(f, start, &[], depth, 0, usize::MAX, 0, true)?
+                        (
+                            self.run_from(f, start, &[], depth, 0, usize::MAX, 0, true)?,
+                            1,
+                        )
                     };
+                    self.budget
+                        .instruction(work + self.value_cost(result, true)?)?;
                     let v = self.values();
                     match op {
                         0 | 3 => out.push(result),
@@ -1030,7 +1101,6 @@ impl Machine<'_, '_> {
             } else {
                 let shown = locals.start..locals.end.min(locals.start + offset);
                 for i in 0..count {
-                    self.budget.instruction(1)?;
                     let item = self.values().list(range)?[i];
                     if !outer.is_empty() {
                         let take = outer.len().min(offset);
@@ -1045,6 +1115,7 @@ impl Machine<'_, '_> {
                     self.stack.push(item);
                     self.stack.push(Int(i as i64));
                     let result = self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false)?;
+                    self.budget.instruction(1 + self.value_cost(result, true)?)?;
                     let v = self.values();
                     match op {
                         0 | 3 => out.push(result),

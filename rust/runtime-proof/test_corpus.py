@@ -2,10 +2,42 @@ import json
 import subprocess
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from corpus import prepare_fixture, telegram, uses_telegram
+from corpus import main, prepare_fixture, telegram, uses_telegram
+
+
+class StateComparison(unittest.TestCase):
+    def test_requires_a_complete_report_and_both_processes_to_succeed(self):
+        cases = [
+            ("4/4 state steps match", 4, 0, 0, 4, 0),
+            ("1/4 state steps match", 4, 0, 0, 1, 1),
+            ("4/5 state steps match", 4, 0, 0, 4, 1),
+            ("3/3 state steps match", 4, 0, 0, 3, 1),
+            ("0/0 state steps match", 0, 0, 0, 0, 1),
+            ("", 4, 0, 0, 0, 1),
+            ("unrelated output", 4, 0, 0, 0, 1),
+            ("4/4 state steps match", 4, 1, 0, 4, 1),
+            ("4/4 state steps match", 4, 0, 1, 4, 1),
+        ]
+        for summary, expected, swift, rust, matched, failed in cases:
+            with self.subTest(summary=summary, swift=swift, rust=rust), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                bundle = root / "proof/smoke/bundles/0"
+                bundle.mkdir(parents=True)
+                (bundle / "steps").write_text(str(expected))
+                checked = subprocess.CompletedProcess([], rust, summary.encode(), b"")
+                compared = subprocess.CompletedProcess([], 0, b"", b"")
+                with patch("corpus.OUT", root), patch("corpus.smoke", return_value=[root / "page.loom"]), \
+                        patch("corpus.prepare_fixture"), patch("corpus.subprocess.Popen") as reference, \
+                        patch("corpus.subprocess.run", side_effect=[checked, compared]), \
+                        patch("sys.argv", ["corpus.py", "smoke", "--rust-session", "session"]), \
+                        patch("sys.stdout", new_callable=StringIO) as output:
+                    reference.return_value.__enter__.return_value.wait.return_value = swift
+                    self.assertEqual(main(), failed)
+                    self.assertIn(f"{matched} of {expected} Rust state steps match, {failed} incomplete", output.getvalue())
 
 
 class GalleryProfile(unittest.TestCase):

@@ -195,7 +195,7 @@ fn folded(text: &str) -> (String, Vec<usize>) {
     (all, edges)
 }
 
-fn holds(text: &str, part: &str) -> bool {
+pub(crate) fn contains_case_insensitive(text: &str, part: &str) -> bool {
     let ((text, edges), (part, _)) = (folded(text), folded(part));
     let ends = |end: usize| edges.binary_search(&end).is_ok();
     let mut starts = edges.iter();
@@ -295,7 +295,7 @@ impl<'a> Index<'a> {
             Subject::Field(name) => printable(row.field(name)),
         };
         if comparison == Comparison::Holds {
-            return holds(&actual, target);
+            return contains_case_insensitive(&actual, target);
         }
         if matches!(subject, Subject::Style(_)) && target.starts_with('#') {
             let color = rgba(target);

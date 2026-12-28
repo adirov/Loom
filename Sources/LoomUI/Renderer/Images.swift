@@ -461,13 +461,12 @@ public final class Images {
         func borrowed(_ picture: HostPicture, template: Bool, isHosted: Bool = false) -> LoomPageImage {
             let size = picture.size
             guard size.width > 0, size.height > 0 else { return LoomPageImage() }
-            return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, is_hosted: isHosted, fallback_tint: 0)
+            return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, is_hosted: isHosted, fallback_tint: 0, fallback_end: 0)
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
         if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
         switch art(name) {
-        case let .bitmap(id, scale)?:
-            return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
+        case let .bitmap(id, scale)?: return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
         case let .vector(vector, icon)?:
             guard let natural = self.size(name), natural.width > 0, natural.height > 0 else { return LoomPageImage() }
             let factor = min((size == .zero ? 1 : max(size.width / natural.width, size.height / natural.height)) * scale,
@@ -478,10 +477,15 @@ public final class Images {
             let tint = icon.tint.map { painter.palette.ink($0, "text").packed }, hasPlate = icon.base != nil
             guard let pixels = vector.pixels(width: width, height: height, current: current, icon: icon, plate: icon.base.flatMap { painter.palette.ink($0.color) }, tint: tint) else { return LoomPageImage() }
             let made = loom_image_derived_made(pixels, pixels.count, UInt32(width))
-            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil || hasPlate, is_hosted: false, fallback_tint: hasPlate ? 0 : tint ?? 0)
+            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil || hasPlate, is_hosted: false, fallback_tint: hasPlate ? 0 : tint ?? 0, fallback_end: 0)
         case nil:
-            guard !awaits(name), case .track = painter.stand(name) else { return LoomPageImage() }
-            return LoomPageImage(id: 0, width: size.width, height: size.height, ticket: 0, is_template: false, has_tint: true, is_hosted: false, fallback_tint: painter.placeholderTrack.packed)
+            let first, last: UInt32
+            switch awaits(name) ? .empty : painter.stand(name) {
+            case .empty: return LoomPageImage()
+            case .track: (first, last) = (painter.placeholderTrack.packed, 0)
+            case let .person(gradient, _): (first, last) = (gradient.stops[0].ink.packed, gradient.stops[1].ink.packed)
+            }
+            return LoomPageImage(id: 0, width: size.width, height: size.height, ticket: 0, is_template: false, has_tint: true, is_hosted: false, fallback_tint: first, fallback_end: last)
         }
     }
 

@@ -53,18 +53,6 @@ final class KernelTests: XCTestCase {
         [.double(1.0 / 60), .int(400)],
     ]
 
-    func testKernelParityDistinguishesZeroSignsInListResults() throws {
-        let expr = Expr(code: [.local(0), .local(0), .makeList(2)])
-        let kernel = try XCTUnwrap(Kernel.build(0, [expr], speculate: false))
-        for zero in [0.0, -0.0] {
-            var steps = 0
-            let result = try XCTUnwrap(kernel.run([], ValueBuffer([.double(zero)]), nil, [expr], &steps))
-            XCTAssertTrue(same(result, VM.eval(expr, slots: [], locals: [.double(zero)], env: nil, program: [expr])))
-            let other = VM.eval(expr, slots: [], locals: [.double(-zero)], env: nil, program: [expr])
-            XCTAssertFalse(same(result, other))
-        }
-    }
-
     func testMinAndMaxSkipNilInEitherPosition() throws {
         let rt = try loomRuntime("""
         state out = [min(nil, 2), min(2, nil), max(nil, 2), min([nil, 3, 2]), max([nil, 2, 3])]
@@ -74,116 +62,10 @@ final class KernelTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "out"), .list([.int(2), .int(2), .int(2), .int(2), .int(3)]))
     }
 
-    func compare(speculate: Bool) throws {
-        let doc = try LoomCompiler.compile(KernelTests.source)
-        let rt = LoomRuntime(document: doc, trust: .app)
-        _ = rt.flush()
-        var built = 0
-        var ran = 0
-        for i in doc.exprs.indices where doc.exprs[i].compiles {
-            guard let k = Kernel.build(i, doc.exprs, speculate: speculate) else { continue }
-            built += 1
-            for args in KernelTests.arguments {
-                let expected = VM.eval(doc.exprs[i], slots: rt.slots, locals: args, env: nil, program: doc.exprs)
-                var steps = 0
-                let got = k.run(rt.slots, ValueBuffer(args), nil, doc.exprs, &steps)
-                guard let got else { continue }
-                ran += 1
-                XCTAssertTrue(same(got, expected), "expr \(i) args \(args): kernel \(got.text) vm \(expected.text)")
-            }
-        }
-        XCTAssertGreaterThan(built, 16)
-        XCTAssertGreaterThan(ran, built * 4)
-    }
-
-    func testKernelMatchesVM() throws {
-        try compare(speculate: true)
-    }
-
-    func testPlainKernelMatchesVM() throws {
-        try compare(speculate: false)
-    }
-
-    func testIntegerMembershipMatchesEqualityInShortLists() {
-        let large = 9_007_199_254_740_993
-        let lists: [[Value]] = [
-            [], [.int(3), .int(Int.max)], [.string("3"), .bool(true), .null, .list([.int(3)])],
-            [.double(-0.0), .double(3), .double(3.5), .double(Double(large)), .double(.nan), .double(.infinity)]
-        ]
-        for items in lists {
-            for target in [0, 1, 3, large - 1, large, Int.max] {
-                let expected = items.contains { VM.equal($0, .int(target)) }
-                XCTAssertEqual(VM.contains(.list(items), .int(target)), .bool(expected))
-            }
-        }
-    }
-
-    func testRepeatedContainsPreservesEqualityAndWorkLimit() throws {
-        let predicate = Expr(code: [.slot(1), .local(0), .call(.contains, 2)])
-        let filter = Expr(code: [.slot(0), .each(.filter, 0, 0)])
-        let program = [predicate, filter]
-        let kernel = try XCTUnwrap(Kernel.build(1, program, speculate: false))
-        let samples: [Value] = [.int(3), .double(3), .double(-0.0), .string("3"), .bool(true), .string("e\u{301}"),
-                                .double(0.5), .double(Double(Int.max)), .int(Int.max), .list([.int(3)])]
-        let rows = Array(repeating: samples, count: 5).flatMap { $0 }
-        let padding = [Value](repeating: .int(42), count: 32)
-        for keys in [[], samples, Array(padding.prefix(31)), padding,
-                     padding + [.double(3), .int(0), .string("é"), .int(Int.max)],
-                     padding + [.int(3), .double(0.5), .string("3")],
-                     padding + [.list([.int(3)]), .bool(true)]] {
-            let slots: [Value] = [.list(rows), .list(keys)]
-            let expected = Value.list(rows.filter { row in keys.contains { VM.equal($0, row) } })
-            var work = 0
-            XCTAssertEqual(VM.eval(filter, slots: slots, locals: [], env: nil, program: program, work: &work), expected)
-            var steps = 0
-            XCTAssertEqual(kernel.run(slots, .empty, nil, program, &steps), expected)
-        }
-
-        let large: [Value] = [.list([Value](repeating: .int(42), count: 4_000)),
-                              .list([Value](repeating: .int(42), count: 512))]
-        var work = 0
-        XCTAssertEqual(VM.eval(filter, slots: large, locals: [], env: nil, program: program, work: &work), .null)
-        XCTAssertGreaterThan(work, VM.stepLimit)
-        var steps = 0
-        XCTAssertNil(kernel.run(large, .empty, nil, program, &steps))
-        XCTAssertEqual(steps, 0)
-    }
-
-    func testKernelKeepsConstantsThatAreEqualButNotIdentical() throws {
-        func exact(_ value: Value) -> [String] {
-            switch value {
-            case let .double(number): return [String(number.bitPattern, radix: 16)]
-            case let .string(text): return [text.utf8.map { String($0, radix: 16) }.joined(separator: " ")]
-            case let .list(items): return items.flatMap { exact($0) }
-            default: return []
-            }
-        }
-        let pairs: [(Value, Value)] = [(.string("\u{E9}"), .string("e\u{301}")), (.double(0), .double(-0.0))]
-        for (first, second) in pairs {
-            let choice = Expr(code: [.local(0), .jumpIfFalse(4), .push(first), .jump(5), .push(second)])
-            let list = Expr(code: [.push(first), .push(second), .local(0), .makeList(3)])
-            let program = [choice, list]
-            for index in program.indices {
-                for speculate in [true, false] {
-                    let kernel = try XCTUnwrap(Kernel.build(index, program, speculate: speculate))
-                    for flag in [true, false] {
-                        let expected = index == 0 ? exact(flag ? first : second) : exact(first) + exact(second)
-                        let interpreted = VM.eval(program[index], slots: [], locals: [.bool(flag)], env: nil, program: program)
-                        XCTAssertEqual(exact(interpreted), expected)
-                        var steps = 0
-                        let result = try XCTUnwrap(kernel.run([], ValueBuffer([.bool(flag)]), nil, program, &steps))
-                        XCTAssertEqual(exact(result), expected, "expr \(index) flag \(flag)")
-                    }
-                }
-            }
-        }
-    }
-
     func testContainsHandlesChangingKeysWithinFilter() throws {
         let predicate = Expr(code: [.local(0), .push(.int(7)), .call(.contains, 2)])
         let filter = Expr(code: [.slot(0), .each(.filter, 0, 0)])
         let program = [predicate, filter]
-        let kernel = try XCTUnwrap(Kernel.build(1, program, speculate: false))
         let keys = [Value](repeating: .int(4), count: 31)
         let hit = Value.list(keys + [.double(7)])
         let miss = Value.list(keys + [.int(8)])
@@ -192,68 +74,6 @@ final class KernelTests: XCTestCase {
         let expected = Value.list([Value](repeating: hit, count: 33))
         var work = 0
         XCTAssertEqual(VM.eval(filter, slots: slots, locals: [], env: nil, program: program, work: &work), expected)
-        var steps = 0
-        XCTAssertEqual(kernel.run(slots, .empty, nil, program, &steps), expected)
-    }
-
-    func testKernelKeepsTheRecursionDepthOfTheInterpreter() throws {
-        let doc = try LoomCompiler.compile("""
-        state out = 0
-        func sumTo(n) = n <= 0 ? 0 : n + sumTo(n - 1)
-        func countdown(n, seen) = n <= 0 ? seen : countdown(n - 1, seen + 1)
-        on direct(n) { out = sumTo(n) }
-        on mapped(n) { out = map([n], x => sumTo(x)) }
-        on nested(n) { out = map([n], x => map([x], y => sumTo(y) + 1)) }
-        on tail(n) { out = map([n], x => countdown(x, 0)) }
-        VStack { Text("depth") }
-        """)
-        var ran = 0
-        for index in doc.exprs.indices where doc.exprs[index].calls && doc.exprs[index].lowestLocal == 0 {
-            for speculate in [true, false] {
-                guard let kernel = Kernel.build(index, doc.exprs, speculate: speculate) else { continue }
-                for n in Array(25...36) + Array(90...100) {
-                    let locals: [Value] = [.int(n), .int(0)]
-                    let expected = VM.eval(doc.exprs[index], slots: [], locals: locals, env: nil, program: doc.exprs)
-                    var steps = 0
-                    guard let result = kernel.run([], ValueBuffer(locals), nil, doc.exprs, &steps) else { continue }
-                    ran += 1
-                    XCTAssertEqual(result, expected, "expr \(index) n \(n)")
-                }
-            }
-        }
-        XCTAssertGreaterThan(ran, 100)
-    }
-
-    func testScalarMathLocalsAndBoxingStayInTheFastLoop() throws {
-        let doc = try LoomCompiler.compile("""
-        state out = 0
-        on t(a, b) { out = sin(a) * cos(b) + tan(a / 4) + pow(a, 2) + floor(b) + ceil(a) + round(a * b) + atan2(a, b) + (a > b ? a : -b) }
-        VStack { Text("math") }
-        """)
-        let i = try XCTUnwrap(doc.exprs.indices.max { doc.exprs[$0].code.count < doc.exprs[$1].code.count })
-        let k = try XCTUnwrap(Kernel.build(i, doc.exprs))
-        for args in [[Value.double(1.25), .double(-0.5)], [.int(3), .int(2)], [.double(0.1), .int(7)]] {
-            let before = k.slowSteps
-            var steps = 0
-            let got = try XCTUnwrap(k.run([], ValueBuffer(args), nil, doc.exprs, &steps))
-            XCTAssertTrue(same(got, VM.eval(doc.exprs[i], slots: [], locals: args, env: nil, program: doc.exprs)))
-            XCTAssertEqual(k.slowSteps, before, "args \(args)")
-        }
-    }
-
-    func testKernelStepLimitFallsBack() throws {
-        let doc = try LoomCompiler.compile("""
-        state out = 0
-        on t(n) { out = sum(map(range(n), i => i * 2)) }
-        VStack { Text("limit") }
-        """)
-        let i = try XCTUnwrap(doc.exprs.indices.first { doc.exprs[$0].calls })
-        let k = try XCTUnwrap(Kernel.build(i, doc.exprs))
-        var steps = 0
-        XCTAssertEqual(k.run([], ValueBuffer([Value.int(10)]), nil, doc.exprs, &steps), .int(90))
-        steps = 0
-        XCTAssertNil(k.run([], ValueBuffer([Value.int(90_000)]), nil, doc.exprs, &steps))
-        XCTAssertEqual(VM.eval(doc.exprs[i], slots: [], locals: [.int(90_000)], env: nil, program: doc.exprs), .null)
     }
 
     func testRecursiveResultDoesNotChangeWhenTheExpressionGetsHot() throws {
@@ -269,38 +89,9 @@ final class KernelTests: XCTestCase {
             rt.handle("total", [.int(31)])
             XCTAssertEqual(rt.value(of: "out"), .list([.int(496)]), "round \(round)")
         }
-        XCTAssertGreaterThan(rt.compiledKernelCount, 0)
     }
 
-    func testAnEvaluationThatCostsMoreThanItsKernelIsTheLastInterpretedOne() throws {
-        let doc = try LoomCompiler.compile("""
-        state rows = []
-        func area(r) = r.w * r.h + r.w * 2 + r.h * 2 + (r.w > r.h ? r.w - r.h : r.h - r.w)
-        func areas(list) {
-            let known = map(list, r => area(r))
-            return sum(known) + count(known)
-        }
-        VStack { Text("\\(areas(rows))") }
-        """)
-        func compiled(rows: Int, trust: LoomTrust) throws -> [Int] {
-            LoomDocumentCache.purge()
-            let runtime = LoomRuntime(document: doc, trust: trust)
-            _ = runtime.flush()
-            return try (1...3).map { round in
-                runtime.set("rows", .list((0..<rows).map { .record(["w": .int($0 + round), "h": .int($0)]) }))
-                _ = runtime.flush()
-                let expected = (0..<rows).reduce(rows) { sum, h in sum + (h + round) * h + (h + round) * 2 + h * 2 + round }
-                XCTAssertEqual(try XCTUnwrap(runtime.root.children.first?.children.first ?? runtime.root.children.first).style.text, "\(expected)")
-                return runtime.compiledKernelCount
-            }
-        }
-        XCTAssertEqual(try compiled(rows: 2_000, trust: .app), [0, 1, 1])
-        XCTAssertEqual(try compiled(rows: 40, trust: .app), [0, 0, 0])
-        XCTAssertEqual(try compiled(rows: 2, trust: .app), [0, 0, 0])
-        XCTAssertEqual(try compiled(rows: 2_000, trust: .user), [0, 0, 0])
-    }
-
-    func testRuntimeUsesKernelForHotHandlers() throws {
+    func testRuntimeKeepsValuesForHotHandlers() throws {
         let rt = try loomRuntime("""
         state ents = map(range(50), i => ["x": i, "v": i % 3])
         state total = 0
@@ -321,39 +112,6 @@ final class KernelTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "total")?.asDouble, expected)
     }
 
-    func testKernelChargesLoopResultsLikeTheInterpreter() throws {
-        let doc = try LoomCompiler.compile("""
-        state out = 0
-        state rows = map(range(600), i => ["tags": range(200), "name": "a name that is longer than thirty-two bytes"])
-        func with(list, x) = list + [x]
-        on r1(n) { out = count(reduce(range(n), [], (s, i) => s + [i])) }
-        on r2(n) { out = count(reduce(range(n), "", (s, i) => s + "0123456789abcdef0123456789abcdef")) }
-        on r3(n) { out = count(reduce(range(n), [], (s, i) => with(s, i))) }
-        on r4(n) { out = count(map(slice(rows, 0, n), r => r.tags)) }
-        on r5(n) { out = count(slice(rows, 0, n), r => r.tags) }
-        on r6(n) { out = count(sum(range(n), i => rows[i % 600].name)) }
-        on r7(n) { out = count(map(range(n), i => [i, i, i, i, i, i, i, i])) }
-        on r8(n) { out = count(minBy(slice(rows, 0, n), r => r.tags)) }
-        VStack { Text("steps") }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
-        _ = rt.flush()
-        var compared = 0
-        for index in doc.exprs.indices where doc.exprs[index].calls && doc.exprs[index].lowestLocal == 0 {
-            for speculate in [true, false] {
-                guard let kernel = Kernel.build(index, doc.exprs, speculate: speculate) else { continue }
-                for n in [10, 100, 300, 420, 440, 460, 520, 600, 1500, 3000, 6000, 9000, 12_000] {
-                    let expected = VM.eval(doc.exprs[index], slots: rt.slots, locals: [.int(n)], env: nil, program: doc.exprs)
-                    var steps = 0
-                    guard let result = kernel.run(rt.slots, ValueBuffer([.int(n)]), nil, doc.exprs, &steps) else { continue }
-                    compared += 1
-                    XCTAssertEqual(result, expected, "expr \(index) n \(n)")
-                }
-            }
-        }
-        XCTAssertGreaterThan(compared, 30)
-    }
-
     func testAccumulatedListStaysOverTheStepLimitWhenTheExpressionGetsHot() throws {
         let rt = try loomRuntime("""
         state n = 0
@@ -370,7 +128,6 @@ final class KernelTests: XCTestCase {
         rt.handle("collect", [.int(1)])
         overTheLimit("cold")
         for _ in 0..<20 { rt.handle("collect", [.int(1)]) }
-        XCTAssertGreaterThan(rt.compiledKernelCount, 0)
         overTheLimit("hot")
     }
 }

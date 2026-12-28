@@ -14,108 +14,6 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(VM.eval(expression, slots: [.double(1.75), .int(1)], locals: [], env: nil), .string("1.8"))
     }
 
-    func testBinaryOperatorsKeepPrecedenceAndStopAtOtherSymbols() throws {
-        let levels: [[(String, BinaryOp)]] = [
-            [("??", .coalesce)], [("||", .or)], [("&&", .and)],
-            [("==", .eq), ("!=", .ne)], [("<", .lt), ("<=", .le), (">", .gt), (">=", .ge)],
-            [("+", .add), ("-", .sub)], [("*", .mul), ("/", .div), ("%", .mod)]
-        ]
-        for (leftLevel, left) in levels.enumerated() {
-            for (rightLevel, right) in levels.enumerated() {
-                for (first, a) in left {
-                    for (second, b) in right {
-                        let source = "x \(first) y \(second) z"
-                        var lexer = Lexer(source)
-                        var parser = Parser(try lexer.tokens())
-                        let expression = try parser.expr()
-                        if leftLevel >= rightLevel {
-                            guard case let .binary(outer, .binary(inner, _, _), _) = expression else { return XCTFail(source) }
-                            XCTAssertEqual([inner, outer], [a, b], source)
-                        } else {
-                            guard case let .binary(outer, _, .binary(inner, _, _)) = expression else { return XCTFail(source) }
-                            XCTAssertEqual([outer, inner], [a, b], source)
-                        }
-                        XCTAssertEqual(parser.tok.kind, .eof, source)
-                    }
-                }
-            }
-        }
-        for symbol in ["=", "=>", "!", "?", "->", "+=", "-=", "*=", ",", ":", ")", "]", "}", "..."] {
-            var lexer = Lexer("1 \(symbol) y")
-            var parser = Parser(try lexer.tokens())
-            _ = try parser.binary(0)
-            XCTAssertEqual(parser.tok.kind, .symbol(symbol), symbol)
-        }
-    }
-
-    func testArgumentListsPreserveLabelsAndTrailingCommas() throws {
-        var lexer = Lexer("Panel(1, next: { },).size(width: 2, height: 3,).show().hide")
-        var parser = Parser(try lexer.tokens())
-        guard case let .call(_, args, _, _, modifiers, _) = try parser.view() else { return XCTFail() }
-        XCTAssertEqual(args.map(\.label), [nil, "next"])
-        guard case .action = args.last?.value else { return XCTFail() }
-        XCTAssertEqual(modifiers.map { $0.args.map(\.label) }, [["width", "height"], [], []])
-        XCTAssertEqual(parser.tok.kind, .eof)
-    }
-
-    func testColorRejectsDuplicateLabelsIncludingAlphaAlias() throws {
-        for (source, key) in [("color(light: 1, light: 2)", "light"),
-                              ("colour(alpha: 1, opacity: 2)", "opacity"),
-                              ("color(opacity: 1, alpha: 2)", "opacity")] {
-            var lexer = Lexer(source)
-            var parser = Parser(try lexer.tokens())
-            XCTAssertThrowsError(try parser.expr(), source) { error in
-                XCTAssertEqual((error as? CompileError)?.message, "duplicate color() argument \(key):", source)
-            }
-        }
-        var lexer = Lexer("colour(dark: 2, light: 1, alpha: 3)")
-        var parser = Parser(try lexer.tokens())
-        guard case let .call("colour", args, _) = try parser.expr() else { return XCTFail() }
-        XCTAssertEqual(args.count, 3)
-        guard case .literal(.int(1)) = args.first, case .literal(.int(3)) = args.last else { return XCTFail() }
-    }
-
-    func testCallsOutsideColorExpressionsKeepSourceOrder() throws {
-        for prefix in ["color", "await color", "await palette.color"] {
-            var lexer = Lexer("\(prefix)(dark: 1, light: 2,)")
-            var parser = Parser(try lexer.tokens())
-            let args: [ExprAST]
-            switch try parser.statement() {
-            case let .callAction(_, values, _), let .awaitStmt(_, values, _, _): args = values
-            default: return XCTFail(prefix)
-            }
-            XCTAssertEqual(args.count, 2, prefix)
-            guard case .literal(.int(1)) = args.first, case .literal(.int(2)) = args.last else { return XCTFail(prefix) }
-            XCTAssertEqual(parser.tok.kind, .eof, prefix)
-        }
-    }
-
-    func testMethodArgumentsRequireSeparators() throws {
-        for source in ["x.clamp(1 2)", "x.clamp(low: 1 high: 2)"] {
-            var lexer = Lexer(source)
-            var parser = Parser(try lexer.tokens())
-            XCTAssertThrowsError(try parser.expr(), source) { error in
-                XCTAssertEqual((error as? CompileError)?.message, "expected ',' or ')'", source)
-            }
-        }
-        var lexer = Lexer("x.clamp(low: 1, high: 2,)")
-        var parser = Parser(try lexer.tokens())
-        guard case let .call("clamp", args, _) = try parser.expr() else { return XCTFail() }
-        XCTAssertEqual(args.count, 3)
-        guard case .ident("x", _) = args.first else { return XCTFail() }
-        XCTAssertEqual(parser.tok.kind, .eof)
-    }
-
-    func testArgumentListsRejectMissingSeparators() throws {
-        for source in ["Panel(1 2)", "Panel().size(1 2)", "Panel(f(1 2))"] {
-            var lexer = Lexer(source)
-            var parser = Parser(try lexer.tokens())
-            XCTAssertThrowsError(try parser.view(), source) { error in
-                XCTAssertEqual((error as? CompileError)?.message, "expected ',' or ')'", source)
-            }
-        }
-    }
-
     func testComponentLookupCapturesCallerLocalsButNotCallerParameters() throws {
         let source = """
         state title = "state"
@@ -141,21 +39,6 @@ final class ExpressionLanguageTests: XCTestCase {
             _ = runtime.flush()
             XCTAssertEqual(texts(runtime.root), ["changed/parameter", "changed", "changed/parameter/local", "changed/parameter/local"])
         }
-    }
-
-    func testMixedRecordAndListLiteralsRejectDroppedFields() throws {
-        for source in ["[1, name: 2]", #"["name": 2, 1]"#, "[name: 2, 1, ...other]"] {
-            var lexer = Lexer(source)
-            var parser = Parser(try lexer.tokens())
-            XCTAssertThrowsError(try parser.expr(), source) { error in
-                XCTAssertEqual((error as? CompileError)?.message, "record fields cannot mix with list items", source)
-            }
-        }
-        var lexer = Lexer("[[name: 2], [name: 3]]")
-        var parser = Parser(try lexer.tokens())
-        guard case let .list(items) = try parser.expr() else { return XCTFail() }
-        XCTAssertEqual(items.count, 2)
-        XCTAssertEqual(parser.tok.kind, .eof)
     }
 
     func testInlineRecordAndListParametersRespectShadowingAndCallerLocals() throws {
@@ -200,17 +83,6 @@ final class ExpressionLanguageTests: XCTestCase {
         runtime.set("env.rtl", .bool(true))
         _ = runtime.flush()
         XCTAssertEqual(texts(runtime.root), ["1/0/1"])
-    }
-
-    func testInlineEstimateCountsEachArgumentAndSubstitutedField() throws {
-        var lexer = Lexer(#"label([value, value], ["title": "item \(value)"])"#)
-        var parser = Parser(try lexer.tokens())
-        let expression = try parser.expr()
-        let generator = Codegen(file: FileAST(), includesSourceMap: false)
-        XCTAssertEqual(generator.nodeCount(expression, nil), 8)
-        let scope = Scope(parent: nil)
-        scope.params["value"] = (.binary(.add, .literal(.int(1)), .literal(.int(2))), Scope(parent: nil))
-        XCTAssertEqual(generator.nodeCount(expression, scope), 14)
     }
 
     func testSharedAndRecursiveInlineEstimatesKeepRuntimeValues() throws {
@@ -601,11 +473,6 @@ final class ExpressionLanguageTests: XCTestCase {
         }
         XCTAssertThrowsError(try LoomCompiler.compile(#"Text(str(-9223372036854775808e0))"#))
 
-        var lexer = Lexer("-9223372036854775808.fixed(0)")
-        var parser = Parser(try lexer.tokens())
-        guard case let .unary(.neg, .call("fixed", args, _)) = try parser.expr(), args.count == 2,
-              case .literal(.double) = args[0], case .literal(.int(0)) = args[1] else { return XCTFail() }
-        XCTAssertEqual(parser.tok.kind, .eof)
     }
 
     func testMinByAndMaxByIgnoreItemsWithoutKeys() throws {

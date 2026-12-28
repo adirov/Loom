@@ -22,7 +22,7 @@ extension Screen {
             Self.rustField = (identity, RenderedField(session: session, isSecret: true, anchor: caret, caret: caret, frame: frame))
             return RenderWindows.current.publish(Self.rustField.shown)
         }
-        var field = RenderedField(session: session, text: answer.string())
+        var field = RenderedField(session: session, text: answer.string(), isSecret: answer.number() != 0)
         (field.anchor, field.caret) = (UInt32(answer.number()), UInt32(answer.number()))
         let from = UInt32(answer.number()), to = UInt32(answer.number())
         if from != .max { field.marked = from..<to }

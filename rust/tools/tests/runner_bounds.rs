@@ -1,0 +1,209 @@
+#![forbid(unsafe_code)]
+
+use loom_tools::{check::Environment, runner};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir(name: &str) -> PathBuf {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "loom-runner-bounds-{name}-{}-{id}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn run_case(name: &str, view: &str, tests: &str) -> String {
+    let dir = temp_dir(name);
+    let path = dir.join("case.loom");
+    fs::write(&path, view).unwrap();
+    fs::write(path.with_extension("test.loom"), tests).unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let _ = fs::remove_dir_all(&dir);
+    summary
+}
+
+#[test]
+fn non_scroll_clip_hides_children_outside_container_but_keeps_frame() {
+    let summary = run_case(
+        "vertical-clip",
+        r#"VStack(spacing: 0, alignment: .leading) {
+    VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 100, height: 40).id("inside")
+        Rect().frame(width: 100, height: 40).id("spacer")
+        Rect().frame(width: 100, height: 40).id("partial")
+        Rect().frame(width: 100, height: 40).id("outside")
+        Spacer()
+    }.frame(width: 200, height: 100).clip().id("box")
+    Spacer()
+}
+"#,
+        r#"test "vertical clip visibility" {
+    expect(element("box").frame.y == 0)
+    expect(element("inside").visible)
+    expect(element("partial").visible)
+    expect(element("outside").exists)
+    expect(!element("outside").visible)
+    expect(element("outside").frame.y == 120)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn horizontal_clip_hides_children_outside_container() {
+    let summary = run_case(
+        "horizontal-clip",
+        r#"VStack(spacing: 0, alignment: .leading) {
+    HStack(spacing: 0, alignment: .top) {
+        Rect().frame(width: 80, height: 40).id("inside")
+        Rect().frame(width: 40, height: 40).id("partial")
+        Rect().frame(width: 40, height: 40).id("outside")
+        Spacer()
+    }.frame(width: 100, height: 40).clip().id("row")
+    Spacer()
+}
+"#,
+        r#"test "horizontal clip visibility" {
+    expect(element("row").frame.x == 0)
+    expect(element("inside").visible)
+    expect(element("partial").visible)
+    expect(element("outside").exists)
+    expect(!element("outside").visible)
+    expect(element("outside").frame.x == 120)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn unclipped_container_does_not_hide_overflowing_child_inside_viewport() {
+    let summary = run_case(
+        "unclipped",
+        r#"VStack(spacing: 0, alignment: .leading) {
+    VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 100, height: 120).id("first")
+        Rect().frame(width: 100, height: 40).id("overflow")
+        Spacer()
+    }.frame(width: 200, height: 100).id("box")
+    Spacer()
+}
+"#,
+        r#"test "overflow stays visible without clip" {
+    expect(element("box").frame.y == 0)
+    expect(element("overflow").exists)
+    expect(element("overflow").visible)
+    expect(element("overflow").frame.y == 120)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn collapsing_clip_container_updates_child_visibility() {
+    let summary = run_case(
+        "collapse",
+        r#"state h = 160
+VStack(spacing: 0, alignment: .leading) {
+    VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 100, height: 60).id("top")
+        Rect().frame(width: 100, height: 40).id("gap")
+        Rect().frame(width: 100, height: 60).id("bottom")
+        Spacer()
+    }.frame(width: 200, height: h).clip().id("header")
+    Spacer()
+}
+"#,
+        r#"test "collapse hides bottom child" {
+    expect(element("top").visible)
+    expect(element("bottom").visible)
+    set(h: 80)
+    expect(element("top").visible)
+    expect(element("bottom").exists)
+    expect(!element("bottom").visible)
+    expect(element("bottom").frame.y == 100)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn nested_clip_and_scroll_track_cumulative_visibility() {
+    let summary = run_case(
+        "nested-clip-scroll",
+        r#"state show = true
+VStack(spacing: 0, alignment: .leading) {
+    VStack(spacing: 0, alignment: .leading) {
+        ScrollView {
+            VStack(spacing: 0, alignment: .leading) {
+                Rect().frame(width: 100, height: 140).id("lead")
+                VStack(spacing: 0, alignment: .leading) {
+                    if show {
+                        Rect().frame(width: 100, height: 40).id("inner-top")
+                        Rect().frame(width: 100, height: 60).id("inner-gap")
+                        Rect().frame(width: 100, height: 40).id("inner-clipped")
+                    }
+                    Spacer()
+                }.frame(width: 200, height: 60).clip().id("inner")
+                Rect().frame(width: 100, height: 200).id("tail")
+            }
+        }.frame(width: 200, height: 220).id("scroll")
+    }.frame(width: 200, height: 100).clip().id("outer")
+    Spacer()
+}
+"#,
+        r#"test "cumulative clip with scroll and transparent conditional" {
+    expect(!element("inner-top").visible)
+    expect(!element("inner-clipped").visible)
+    scroll(100, id: "scroll")
+    expect(element("inner-top").visible)
+    expect(!element("inner-clipped").visible)
+    scroll(180, id: "scroll")
+    expect(!element("inner-top").visible)
+    expect(!element("inner-clipped").visible)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn outer_clip_hides_child_visible_within_inner_clip() {
+    let summary = run_case(
+        "double-clip",
+        r#"VStack(spacing: 0, alignment: .leading) {
+    VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 100, height: 60)
+        VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: 100, height: 30)
+            Rect().frame(width: 100, height: 30).id("target")
+            Spacer()
+        }.frame(width: 200, height: 80).clip().id("inner")
+        Spacer()
+    }.frame(width: 200, height: 80).clip().id("outer")
+    Spacer()
+}
+"#,
+        r#"test "outer clip wins over inner clip" {
+    expect(element("outer").frame.y == 0)
+    expect(element("inner").frame.y == 60)
+    expect(element("target").exists)
+    expect(!element("target").visible)
+    expect(element("target").frame.y == 90)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}

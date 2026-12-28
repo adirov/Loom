@@ -76,6 +76,7 @@ enum FastExpr {
         field: StringId,
         expr: ExprId,
     },
+    RowCalculation(PropertyValue),
     General(PropertyValue),
 }
 
@@ -151,6 +152,7 @@ impl FastExpr {
                             expr,
                         }
                     }
+                    _ if Self::reads_only_item(doc, code, item_local) => Self::RowCalculation(value),
                     _ => Self::General(value),
                 }
             }
@@ -158,8 +160,33 @@ impl FastExpr {
         }
     }
 
+    fn reads_only_item(doc: &Document<'_>, code: &[Instruction], item: u8) -> bool {
+        let (code, item) = match code {
+            [Instruction::Local(at), Instruction::Apply(body, 1)] if *at == item => {
+                let Ok(body) = kept_rows::Uses::code(doc, *body) else {
+                    return false;
+                };
+                (body, 0)
+            }
+            _ => (code, item),
+        };
+        code.iter().all(|op| match op {
+            Instruction::Local(at) => *at == item,
+            Instruction::Push(_)
+            | Instruction::Field(_)
+            | Instruction::Index
+            | Instruction::Unary(_)
+            | Instruction::Binary(_)
+            | Instruction::ShortCircuit(..)
+            | Instruction::Jump(_)
+            | Instruction::JumpIfFalse(_)
+            | Instruction::Call(6..=9, 1) => true,
+            _ => false,
+        })
+    }
+
     fn needs_scope(self) -> bool {
-        matches!(self, Self::General(_))
+        matches!(self, Self::RowCalculation(_) | Self::General(_))
     }
 
     fn ties(self) -> Ties {
@@ -581,7 +608,7 @@ impl Turn<'_, '_> {
                 row.ensure_scope();
                 self.eval(expr, row.scope)
             }
-            FastExpr::General(prop) => {
+            FastExpr::RowCalculation(prop) | FastExpr::General(prop) => {
                 row.ensure_scope();
                 self.resolved(prop, row.scope)
             }
@@ -1862,6 +1889,17 @@ mod tests {
             handlers: Vec::new(),
             sources: Vec::new(),
             meta: None,
+        }
+    }
+
+    #[test]
+    fn a_row_calculation_cannot_depend_on_other_locals_slots_or_the_host() {
+        use Instruction::*;
+        let mut program = Program::default();
+        let body = push_expr(&mut program, &[Local(0), Slot(SlotId(0)), Binary(0)]);
+        let doc = base_doc(vec!["size"], program, NodeTable::default(), NodeId(0));
+        for other in [Local(0), Local(2), Slot(SlotId(0)), Host(0, 1), Apply(body, 1)] {
+            assert!(!FastExpr::reads_only_item(&doc, &[Local(1), other], 1));
         }
     }
 

@@ -74,11 +74,24 @@ pub trait Findings {
 
 pub fn repair<'a, R: Findings>(
     source: &'a str,
+    report: R,
+    check: impl FnMut(&str) -> R,
+) -> (Cow<'a, str>, R, Vec<Fix>) {
+    let mut repaired = Vec::new();
+    let (text, report) = repair_with(source, report, check, |_, fixes| {
+        repaired.extend(fixes.iter().copied().cloned());
+    });
+    (text, report, repaired)
+}
+
+/// Report accepted fixes with the diagnostics that proposed them, before advancing a round.
+pub(crate) fn repair_with<'a, R: Findings>(
+    source: &'a str,
     mut report: R,
     mut check: impl FnMut(&str) -> R,
-) -> (Cow<'a, str>, R, Vec<Fix>) {
+    mut on_repair: impl FnMut(&R, &[&Fix]),
+) -> (Cow<'a, str>, R) {
     let mut text = Cow::Borrowed(source);
-    let mut repaired = Vec::new();
     for _ in 0..20 {
         let fixes = report.fixes();
         if fixes.is_empty() || report.has_error() {
@@ -101,12 +114,12 @@ pub fn repair<'a, R: Findings>(
             if checked.has_error() || checked.total() >= total {
                 continue;
             }
-            repaired.extend(
-                batch
-                    .iter()
-                    .filter(|fix| applied.iter().any(|&index| batch[index] == **fix))
-                    .map(|fix| (*fix).clone()),
-            );
+            let repaired: Vec<_> = batch
+                .iter()
+                .copied()
+                .filter(|fix| applied.iter().any(|&index| batch[index] == *fix))
+                .collect();
+            on_repair(&report, &repaired);
             accepted = Some((next.into_owned(), checked));
             break;
         }
@@ -116,7 +129,7 @@ pub fn repair<'a, R: Findings>(
         text = Cow::Owned(next);
         report = checked;
     }
-    (text, report, repaired)
+    (text, report)
 }
 
 #[cfg(test)]

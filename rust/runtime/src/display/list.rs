@@ -1235,14 +1235,14 @@ impl PageLayout {
         } else {
             self.effects.get(&e).map(std::sync::Arc::as_ref)
         };
-        let linear_slider = initial_effects
+        let draws_empty = kind == Kind::InfiniteProgress || initial_effects
             .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
         let swaps_words = || matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream");
         let changes_letters = || !self.native_loops && (self.text_morphs.holds(e) || self.counters.holds(e));
-        let mut sides = if hidden || transparent || empty(frame) && !linear_slider && !swaps_words() && !changes_letters() {
+        let mut sides = if hidden || transparent || empty(frame) && !draws_empty && !swaps_words() && !changes_letters() {
             NOWHERE
-        } else if linear_slider && empty(frame) {
+        } else if draws_empty && empty(frame) {
             widened(around(frame), 60.0)
         } else {
             let margin = crate::layout::slides::ink_margin(kind, frame);

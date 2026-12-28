@@ -269,7 +269,35 @@ pub(crate) fn slice(text: &str, from: usize, through: Option<usize>) -> Option<&
 }
 
 pub(crate) fn trimmed(text: &str) -> Option<&str> {
-    single(text).then(|| text.trim_matches(char::is_whitespace))
+    if text.len() > MAX_BYTES {
+        return None;
+    }
+    let mut rest = text.trim_start_matches(char::is_whitespace);
+    if !is_edge(text, text.len() - rest.len()) {
+        rest = text;
+        while rest.starts_with(char::is_whitespace) {
+            rest = &rest[character_length(rest)..];
+        }
+    }
+    let body = rest.trim_end_matches(char::is_whitespace);
+    if !is_edge(rest, body.len()) {
+        return None;
+    }
+    let mut end = body.len();
+    let mut chars = body.char_indices().rev().peekable();
+    while let Some((at, c)) = chars.next() {
+        if chars.peek().is_some_and(|&(_, before)| !splits_between(before, c)) {
+            continue;
+        }
+        if !c.is_whitespace() {
+            break;
+        }
+        if character_length(&body[at..]) != end - at {
+            return None;
+        }
+        end = at;
+    }
+    Some(&body[..end])
 }
 
 #[cfg(test)]
@@ -312,6 +340,18 @@ mod tests {
                 .map(|_| pieces[self.below(pieces.len())])
                 .collect()
         }
+    }
+
+    #[test]
+    fn trim_checks_cluster_boundaries_at_both_ends() {
+        let body = "Привет 👋, 日本語 и 👨‍👩‍👧‍👦";
+        assert_eq!(super::trimmed(body), Some(body));
+        assert_eq!(super::trimmed(&format!("\r\n{body}\u{3000}")), Some(body));
+        assert_eq!(super::trimmed(" \u{301}中\u{a0}\u{301} "), Some("中"));
+        assert_eq!(super::trimmed("\r\n\u{301}中"), Some("\u{301}中"));
+        assert_eq!(super::trimmed("x\u{600} "), None);
+        assert_eq!(super::trimmed("x 🇺🇸"), None);
+        assert_eq!(super::trimmed(&"é".repeat(MAX_BYTES / 2 + 1)), None);
     }
 
     #[test]

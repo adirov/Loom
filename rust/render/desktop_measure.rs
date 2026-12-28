@@ -144,6 +144,7 @@ pub(super) fn place(width: f64) -> TextPlace {
         natural: false,
         indents_from_right: false,
         uncovered: 0.,
+        marked: None,
         reveal: None,
     }
 }
@@ -179,6 +180,7 @@ impl DesktopMeasurer {
             natural: spot.natural,
             indents_from_right: spot.indents_from_right,
             uncovered: spot.uncovered,
+            marked: None,
             reveal: None,
         };
         let props = item.properties.slice(session.properties())?;

@@ -1,94 +1,61 @@
 package final class LoomAppearanceTracker {
-    private struct View {
-        let element: Element
-        let position: Int
-    }
-
     private struct Row {
         let instance: ObjectIdentifier
-        let handlers: [View]
+        let handlers: [Element]
     }
 
-    private struct Tracked {
-        weak var list: Element?
-        var rows: [Value: Row]
-    }
-
-    private var lists: [ObjectIdentifier: Tracked] = [:]
-    private var views: [ObjectIdentifier: View] = [:]
+    private var lists: [ObjectIdentifier: [Value: Row]] = [:]
+    private var views: [Element] = []
     private var nodesWithHandlers: [Int32: Bool] = [:]
     private var generation = -1
     private var alternativeSwitches = -1
-
-    private func listHasHandlers(_ list: Element, document: Document) -> Bool {
-        if let known = nodesWithHandlers[list.node] { return known }
-        let found = document.handlesAppearance(under: list.node)
-        nodesWithHandlers[list.node] = found
-        return found
-    }
-
-    private func handlers(in element: Element) -> [Element] {
-        var found: [Element] = []
-        if element.style.onAppear != nil || element.style.onDisappear != nil { found.append(element) }
-        for child in element.children where element.hostsChosenAlternative(child) { found += handlers(in: child) }
-        return found
-    }
 
     package func update(_ runtime: LoomRuntime, switches: Int) -> Bool {
         guard runtime.pageSession == nil else { return false }
         guard runtime.hierarchyGeneration != generation || switches != alternativeSwitches else { return false }
         generation = runtime.hierarchyGeneration
         alternativeSwitches = switches
-        let document = runtime.document
         var appeared: [(Element, Int32)] = []
-        var disappeared: [View] = []
-        var live = Set<ObjectIdentifier>()
-        var seen: [ObjectIdentifier: View] = [:]
-        var position = 0
-        func place(_ e: Element) -> View {
-            position += 1
-            return View(element: e, position: position)
-        }
-        func visit(_ e: Element) {
+        var leaving = Set(views.map(ObjectIdentifier.init))
+        var seen: [Element] = []
+        var current: [ObjectIdentifier: [Value: Row]] = [:]
+
+        func visit(_ e: Element, inRow: Bool = false, replaced: Bool = false) {
             if e.style.onAppear != nil || e.style.onDisappear != nil {
-                let id = ObjectIdentifier(e)
-                seen[id] = place(e)
-                if views.removeValue(forKey: id) == nil, let action = e.style.onAppear { appeared.append((e, action)) }
-            }
-            if e.isLazy, listHasHandlers(e, document: document) { return track(list: e) }
-            for child in e.children where e.hostsChosenAlternative(child) { visit(child) }
-        }
-        func track(list: Element) {
-            let id = ObjectIdentifier(list)
-            live.insert(id)
-            var previous = lists[id]?.rows ?? [:]
-            var current: [Value: Row] = [:]
-            for row in list.children {
-                guard let key = runtime.rowKey(of: row), current[key] == nil else { continue }
-                let instance = ObjectIdentifier(row)
-                let found = handlers(in: row).map(place)
-                let kept = previous.removeValue(forKey: key)
-                current[key] = Row(instance: instance, handlers: found)
-                if let kept, kept.instance != instance { continue }
-                let known = kept?.handlers ?? []
-                for view in found where !known.contains(where: { $0.element === view.element }) {
-                    if let action = view.element.style.onAppear { appeared.append((view.element, action)) }
+                seen.append(e)
+                if leaving.remove(ObjectIdentifier(e)) == nil, !replaced, let action = e.style.onAppear {
+                    appeared.append((e, action))
                 }
-                disappeared += known.filter { view in !found.contains { $0.element === view.element } }
             }
-            for row in previous.values { disappeared += row.handlers }
-            lists[id] = Tracked(list: list, rows: current)
+            if !inRow, e.isLazy {
+                let found = nodesWithHandlers[e.node] ?? runtime.document.handlesAppearance(under: e.node)
+                nodesWithHandlers[e.node] = found
+                if found { return track(e) }
+            }
+            for child in e.children where e.hostsChosenAlternative(child) {
+                visit(child, inRow: inRow, replaced: replaced)
+            }
         }
+
+        func track(_ list: Element) {
+            let id = ObjectIdentifier(list)
+            var rows: [Value: Row] = [:]
+            for row in list.children {
+                guard let key = runtime.rowKey(of: row), rows[key] == nil else { continue }
+                let instance = ObjectIdentifier(row), start = seen.count
+                let previous = lists[id]?[key]
+                let replaced = previous.map { $0.instance != instance } ?? false
+                if replaced, let previous { for e in previous.handlers { leaving.remove(ObjectIdentifier(e)) } }
+                visit(row, inRow: true, replaced: replaced)
+                rows[key] = Row(instance: instance, handlers: Array(seen[start...]))
+            }
+            current[id] = rows
+        }
+
         visit(runtime.root)
-        for (id, tracked) in lists where !live.contains(id) {
-            for row in tracked.rows.values { disappeared += row.handlers }
-            lists[id] = nil
-        }
-        disappeared += views.values
-        disappeared.removeAll { $0.element.style.onDisappear == nil }
-        disappeared.sort { $0.position < $1.position }
-        views = seen
-        for view in disappeared { if let action = view.element.style.onDisappear { runtime.perform(action: action, on: view.element) } }
+        let disappeared = views.filter { leaving.contains(ObjectIdentifier($0)) && $0.style.onDisappear != nil }
+        (views, lists) = (seen, current)
+        for e in disappeared { if let action = e.style.onDisappear { runtime.perform(action: action, on: e) } }
         for (e, action) in appeared { runtime.perform(action: action, on: e) }
         return !appeared.isEmpty || !disappeared.isEmpty
     }

@@ -6,7 +6,7 @@ use loom_render::{
     list::{BoxShape, Command, Cutout, DisplayList, Error, Layer, Quad, Surface, TextLine},
     runtime::{Display, Grid, PageLayout, RuntimeFrame, Size},
     scene_drawing::SceneDrawing,
-    software::{GlyphMask, GlyphSource, PaintError, paint, paint_with_text},
+    software::{Glyph, GlyphMask, GlyphPicture, GlyphSource, PaintError, paint, paint_with_text},
 };
 use loom_runtime::{
     binary::DecodeProfile,
@@ -247,11 +247,11 @@ fn invalid_lists_and_missing_text_are_not_blank_pictures() {
 struct Letters;
 
 impl GlyphSource for Letters {
-    fn masks(
+    fn glyphs(
         &self,
         line: TextLine,
         scale: f32,
-        draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         assert_eq!((line.block, line.line), (27, 3));
         assert_eq!(scale, 2.);
@@ -263,7 +263,43 @@ impl GlyphSource for Letters {
             width: 3,
             coverage: &[255, 0, 128, 128, 255, 0],
             rgba: [1., 0., 0., line.opacity],
-        })
+        }.into())
+    }
+}
+
+struct Pictures(&'static [u8], f32);
+
+impl GlyphSource for Pictures {
+    fn glyphs(
+        &self,
+        line: TextLine,
+        scale: f32,
+        draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
+    ) -> Result<(), PaintError> {
+        draw(Glyph::Picture(GlyphPicture {
+            origin: [(line.x * scale) as i32 - 1, (line.baseline * scale) as i32 - 1],
+            width: 2,
+            bgra: self.0,
+            opacity: self.1,
+        }))
+    }
+}
+
+#[test]
+fn a_letter_with_colors_of_its_own_keeps_them_and_ends_at_the_edge() {
+    const FACE: [u8; 16] = [9, 9, 9, 255, 0, 200, 40, 255, 9, 9, 9, 255, 100, 0, 0, 100];
+    let list = DisplayList { commands: &[Command::Text(0)], text: &[letter()], ..Default::default() };
+    let frame = RuntimeFrame { display: &Display::default(), resources: &() };
+    let show = |bgra, opacity| paint_with_text(surface(1.), list, frame, &Pictures(bgra, opacity));
+    for (opacity, top, bottom) in [(1., [0, 200, 40, 255], [100, 0, 0, 100]), (0.5, [0, 100, 20, 128], [50, 0, 0, 50])] {
+        let image = show(&FACE, opacity).unwrap();
+        let pixels = image.bgra().as_chunks::<4>().0;
+        let width = pixels.len() / surface(1.).height as usize;
+        assert_eq!([pixels[0], pixels[width]], [top, bottom]);
+        assert!(pixels.iter().enumerate().all(|(i, pixel)| i == 0 || i == width || *pixel == [0; 4]));
+    }
+    for (bgra, opacity) in [(&FACE[..15], 1.), (&FACE, 1.5), (&FACE, f32::NAN)] {
+        assert_eq!(show(bgra, opacity).err(), Some(PaintError::Invalid(Error::Resource)));
     }
 }
 
@@ -306,18 +342,18 @@ fn shaped_line_clips_at_the_left_edge_and_keeps_coverage() {
 fn malformed_glyph_masks_are_refused_even_beyond_the_clip() {
     struct Mask(usize, usize, f32);
     impl GlyphSource for Mask {
-        fn masks(
+        fn glyphs(
             &self,
             _: TextLine,
             _: f32,
-            draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+            draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
         ) -> Result<(), PaintError> {
             draw(GlyphMask {
                 origin: [i32::MAX, i32::MIN],
                 width: self.0,
                 coverage: &[255; 4097][..self.1],
                 rgba: [1., 0., 0., self.2],
-            })
+            }.into())
         }
     }
 
@@ -2499,11 +2535,11 @@ fn scene_drawing_paints_letters_with_offset_and_tint_at_both_scales() {
     }
     struct BoxGlyphs;
     impl GlyphSource for BoxGlyphs {
-        fn masks(
+        fn glyphs(
             &self,
             line: TextLine,
             scale: f32,
-            draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+            draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
         ) -> Result<(), PaintError> {
             let rgba = match line.tint {
                 Some(color) => {
@@ -2519,7 +2555,7 @@ fn scene_drawing_paints_letters_with_offset_and_tint_at_both_scales() {
                 width: side,
                 coverage: &coverage,
                 rgba,
-            })
+            }.into())
         }
     }
 

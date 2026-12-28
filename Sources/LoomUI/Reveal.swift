@@ -27,39 +27,8 @@ extension LoomView {
     @discardableResult
     public func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {
         cancelPendingMinimalReveal()
-        if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.reveal(id, nil, "", animated, flash) }
-        return withSwiftScrollSync {
-            guard let row = LoomRevealRow.find({ element(id: id) }, make: { runtime.realizeRow(withId: id) != nil }, update: { updateNow() }) else { return false }
-            guard let scroll = LoomRevealFlashGeometry.scrollAncestor(row) else {
-                if flash { flashRow(row, in: nil, delay: 0) }
-                return true
-            }
-            let layer = scroll.renderObject as? ScrollLayer
-            layer?.cancelReveal(keepMotion: true)
-            let frame = LoomRevealFlashGeometry.revealRowFrame(row, absoluteFrame: absoluteFrame)
-            let step = LoomRevealRow.step(to: frame, in: scroll, viewport: absoluteFrame(scroll), scale: window?.loomRasterScale ?? LoomRevealRuntimePlan.defaultRasterScale,
-                                          shownOffset: animated ? layer.map { scroll.scrollOffset.y + $0.residualOffsetY() } : nil)
-            guard case let .glides(target, from, near) = step, let layer else {
-                if case let .jumps(target) = step { self.scroll(scroll, toOffset: target, animated: false) }
-                if flash { flashRow(row, in: scroll, delay: 0) }
-                return true
-            }
-            if !near { layer.dropResiduals() }
-            let p0 = LoomRevealRuntimePlan.startPosition(near: near, currentPositionY: layer.content.position.y, fromOffset: from)
-            layer.revealFrom = CGPoint(x: scroll.scrollOffset.x, y: from)
-            layer.revealTarget = target
-            releaseHeldPositionForNavigation(scroll)
-            navigateScroll(scroll, by: target - scroll.scrollOffset.y)
-            guard scroll.scrollOffset.y == target else {
-                layer.cancelReveal(keepMotion: true)
-                installScrollFlight(layer, bottom: false, from: p0, to: -target,
-                                    duration: LoomRevealMotion.duration, timing: LoomView.scrollTiming)
-                if flash { flashRow(row, in: scroll, delay: 0) }
-                return true
-            }
-            animateReveal(row, in: scroll, layer: layer, target: target, fromPosition: p0, near: near, flash: flash)
-            return true
-        }
+        updateNow()
+        return rustPage?.reveal(id, nil, "", animated, flash) == true
     }
 
     func anchorDuringScale(_ row: Element, at center: CGFloat) {
@@ -91,31 +60,15 @@ extension LoomView {
             navigateScroll(scroll, by: target - scroll.scrollOffset.y, aligning: alignment)
             guard let layer, layer.minimalRevealActive, let start = alignment.animationStart() else { return }
             let settledTarget = scroll.scrollOffset.y
-            animateReveal(row, in: scroll, layer: layer, target: settledTarget, fromPosition: LoomRevealRuntimePlan.startPosition(near: start.near, currentPositionY: startPosition, fromOffset: start.offset), near: start.near, flash: false)
+            animateReveal(in: scroll, layer: layer, target: settledTarget, fromPosition: LoomRevealRuntimePlan.startPosition(near: start.near, currentPositionY: startPosition, fromOffset: start.offset), near: start.near)
         }
     }
 
-    private func animateReveal(_ row: Element, in scroll: Element, layer: ScrollLayer, target: CGFloat, fromPosition p0: CGFloat, near: Bool, flash: Bool) {
+    private func animateReveal(in scroll: Element, layer: ScrollLayer, target: CGFloat, fromPosition p0: CGFloat, near: Bool) {
         LoomView.revealSerial &+= 1
         layer.installReveal(from: p0, to: target, near: near, serial: LoomView.revealSerial) { [weak self, weak scroll] in
             guard let self, let scroll else { return }
             self.applyScroll(scroll)
         }
-        if flash {
-            let pending = flashRow(row, in: scroll, delay: LoomRevealMotion.flashDelay(near: near))
-            if !near { layer.pendingRevealFlash = pending }
-        }
-    }
-
-    @discardableResult
-    private func flashRow(_ row: Element, in scroll: Element?, delay: Double) -> LoomHostLayer {
-        let (host, frame) = LoomRevealFlashGeometry.placement(
-            row: row, scroll: scroll, boundsWidth: bounds.width, content: content, absoluteFrame: absoluteFrame,
-            cardHost: { element in (element.renderObject as? LoomLayer).flatMap { $0 is FlatLayer ? nil : $0 } },
-            scrollHost: { ($0.renderObject as? ScrollLayer)?.content }
-        )
-        let flash = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(theme), delay: delay, in: host)
-        (host as? LoomLayer)?.revealFlash = flash
-        return flash
     }
 }

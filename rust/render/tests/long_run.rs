@@ -11,7 +11,7 @@ use loom_render::{
     picture_layer::PictureLayer,
     runtime::{Op, packed},
     scene_drawing::SceneDrawing,
-    software::{Bitmap, GlyphMask, GlyphSource, PaintError, PictureSource, paint_with_pictures},
+    software::{Bitmap, Glyph, GlyphMask, GlyphSource, PaintError, PictureSource, paint_with_pictures},
 };
 use loom_runtime::{
     layout::box_model::Size,
@@ -301,11 +301,11 @@ impl PictureSource for Cells<'_, '_, '_> {
 }
 
 impl GlyphSource for Cells<'_, '_, '_> {
-    fn masks(
+    fn glyphs(
         &self,
         line: TextLine,
         scale: f32,
-        draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         assert_eq!(scale, 1.);
         let text = self.0.layout.content(self.0.session, line.block).unwrap().0;
@@ -326,7 +326,7 @@ impl GlyphSource for Cells<'_, '_, '_> {
                 width: 4,
                 coverage: &mask,
                 rgba,
-            })?;
+            }.into())?;
         }
         Ok(())
     }

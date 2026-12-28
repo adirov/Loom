@@ -779,6 +779,29 @@ impl Controls {
             .filter(|h| !scene.targets[h.instance as usize].control.busy)
     }
 
+    fn drag_hit(&mut self, scene: &Scene<'_>, point: Point) -> Option<Hit> {
+        let hit = self.hit(scene, point, |_, t| t.on_drag.is_some() && !t.control.disabled)?;
+        (!self.yields(scene, hit.instance, point, false)).then_some(hit)
+    }
+
+    pub(crate) fn finger_reach(&mut self, scene: &Scene<'_>, point: Point, in_scroll: bool, session: &crate::session::Session<'_>) -> Reach {
+        let control = pressed(&mut self.walk, scene, point).and_then(|hit| {
+            let at = hit.instance as usize;
+            Some((crate::layout::tree::Kind::from_code(session.instances()[at].kind)?, scene.targets[at].control.disabled))
+        });
+        let mut targets = super::gesture::Targets { control, ..Default::default() };
+        if let Some(hit) = self.drag_hit(scene, point) {
+            targets.draggable = true;
+            targets.long_press = scene.targets[hit.instance as usize].control.long_press.is_some();
+            targets.scrolling = in_scroll || self.hit(scene, point, |_, t| {
+                t.scroll.is_some_and(|s| s.furthest > 0.) && !(t.scroll_policy.pager && t.control.disabled)
+            }).is_some();
+            targets.menu = !targets.long_press && !targets.scrolling
+                && self.hit(scene, point, |_, t| t.on_menu.is_some() && !t.control.disabled).is_some();
+        }
+        targets.reach()
+    }
+
     pub(crate) fn menu_hit(&mut self, scene: &Scene<'_>, point: Point) -> Option<Hit> {
         let hit = self.hit(scene, point, |_, t| t.on_menu.is_some() && !t.control.disabled)?;
         (!self.yields(scene, hit.instance, point, false)).then_some(hit)
@@ -1271,9 +1294,7 @@ impl Controls {
                 }
                 Input::DragBegin { point } => {
                     self.drag = None;
-                    if let Some(hit) = self.hit(scene, point, |_, t| {
-                        t.on_drag.is_some() && !t.control.disabled
-                    }) && !self.yields(scene, hit.instance, point, false)
+                    if let Some(hit) = self.drag_hit(scene, point)
                         && !pressed(&mut self.walk, scene, point).is_some_and(|p| scene.targets[p.instance as usize].keeps_drag())
                     {
                         self.drag = Some(DragGesture::new(

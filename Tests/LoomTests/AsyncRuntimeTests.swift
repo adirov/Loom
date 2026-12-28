@@ -590,7 +590,7 @@ final class AsyncRuntimeTests: XCTestCase {
                 switch handler {
                 case "append", "remove": list = rt.value(of: "plain")
                 case "appendField", "removeField": list = rt.value(of: "note").map { VM.field($0, "tags") }
-                default: list = rt.value(of: "rows").map { VM.field(VM.subscriptValue($0, .int(0)), "tags") }
+                default: list = rt.value(of: "rows").map { VM.field(VM.field($0, "first"), "tags") }
                 }
                 XCTAssertEqual(list, .list(expected.map(Value.string)), handler)
             }

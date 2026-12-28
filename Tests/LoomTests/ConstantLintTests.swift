@@ -47,30 +47,24 @@ final class ConstantLintTests: XCTestCase {
         XCTAssertEqual(try warnings("component Label(weight) { Text(\"a\").fontWeight(weight) }\nLabel(weight: \"italic\")").map(\.message), [])
     }
 
-    func testEveryNameInTheAdviceWorks() {
-        for use in [ConstantUse.animation, .animationCurve, .keyframeCurve, .fontWeight, .textAlignment] {
-            for name in use.names { XCTAssertNil(use.problem(in: name), "\(use) \(name)") }
-        }
-    }
-
     func testTheRuleAgreesWithWhatRuns() throws {
         func style(_ modifier: String) throws -> Style {
             LoomRuntime(document: try LoomCompiler.compile("Text(\"a\")" + modifier), environment: DefaultEnvironment(strings: [:]), trust: .app).root.style.snapshot
         }
         let unknown = "nobody knows this"
-        let words = ConstantUse.animation.names + ["easeInEaseOut", "ease-in-out", "Linear", "cubic-bezier(0.1, 0.2, 0.3, 1)", "cubic-bezier(1)", "circular", "ease"]
+        let words = ["linear", "easeIn", "easeOut", "easeInOut", "default", "spring", "smooth", "bouncy", "snappy", "interactive", "easeInEaseOut", "ease-in-out", "Linear", "cubic-bezier(0.1, 0.2, 0.3, 1)", "cubic-bezier(1)", "circular", "ease"]
         for word in words {
             let timed = try style(".animation(duration: 0.3, curve: \"\(word)\")").animationCurve
             let fallback = try style(".animation(duration: 0.3, curve: \"\(unknown)\")").animationCurve
-            XCTAssertEqual(ConstantUse.animationCurve.accepts(word), timed != fallback || word == "default", word)
-            XCTAssertEqual(ConstantUse.animation.accepts(word), try style(".animation(\"\(word)\")").animationCurve != nil, word)
+            XCTAssertEqual(try warnings("Text(\"a\").animation(duration: 0.3, curve: \"\(word)\")").isEmpty, timed != fallback || word == "default", word)
+            XCTAssertEqual(try warnings("Text(\"a\").animation(\"\(word)\")").isEmpty, try style(".animation(\"\(word)\")").animationCurve != nil, word)
             let moving = try style(".keyframes(x: [0, 1], duration: 1, curve: \"\(word)\")").keyframes
             let steady = try style(".keyframes(x: [0, 1], duration: 1, curve: \"\(unknown)\")").keyframes
-            XCTAssertEqual(ConstantUse.keyframeCurve.accepts(word), moving != steady || word == "linear", word)
+            XCTAssertEqual(try warnings("Text(\"a\").keyframes(x: [0, 1], duration: 1, curve: \"\(word)\")").isEmpty, moving != steady || word == "linear", word)
         }
         for word in ["leading", "top", "start", "center", "middle", "trailing", "bottom", "end", "stretch", "fill", "left", "right", "centre", "justified"] {
             let aligned = try style(".textAlign(\"\(word)\")").textAlign
-            XCTAssertEqual(ConstantUse.textAlignment.accepts(word), aligned != .start || ["leading", "top", "start"].contains(word), word)
+            XCTAssertEqual(try warnings("Text(\"a\").textAlign(\"\(word)\")").isEmpty, aligned != .start || ["leading", "top", "start"].contains(word), word)
         }
     }
 }

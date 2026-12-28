@@ -245,14 +245,18 @@ impl EditorEntryRow {
 
     pub fn for_item(item: &CompletionItem, partial: &str) -> Self {
         let name = &item.label;
-        let matched = if has_canonical_prefix(&lowercased(name), &lowercased(partial)) { loom_strings::characters(partial).count() } else { 0 };
-        let characters: Vec<&str> = loom_strings::characters(name).collect();
-        let matched = matched.min(characters.len());
+        let split = if name.is_ascii() && partial.is_ascii() && !name.contains("\r\n") {
+            if name.get(..partial.len()).is_some_and(|s| s.eq_ignore_ascii_case(partial)) { partial.len() } else { 0 }
+        } else if has_canonical_prefix(&lowercased(name), &lowercased(partial)) {
+            loom_strings::characters(name).take(loom_strings::characters(partial).count()).map(str::len).sum()
+        } else {
+            0
+        };
         Self {
             badge: item.kind.badge_text().to_string(),
             title: Title::Completion {
-                matched: characters[..matched].concat(),
-                remaining: characters[matched..].concat(),
+                matched: name[..split].to_string(),
+                remaining: name[split..].to_string(),
                 suffix: suffix(item),
             },
             summary: if item.summary.is_empty() { item.detail.clone() } else { item.summary.clone() },

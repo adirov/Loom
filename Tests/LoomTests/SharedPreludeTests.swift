@@ -135,39 +135,6 @@ final class SharedPreludeTests: XCTestCase {
         finished.wait()
     }
 
-    func testKeptCombinationsOfFamiliesAreWhatMergingThemAgainGives() throws {
-        let core = PreludeSection(name: "", ordinal: 0, text: "let size = 1\nlet half = size / 2\nfunc grown(n) = n + size\ncomponent Plain() { Text(\"core\") }")
-        let families = (0..<4).map { number in
-            PreludeSection(name: "f\(number)", ordinal: number + 1, text: """
-            let size = \(number + 2)
-            func grown(n) = own\(number)(n) + \(number)
-            func own\(number)(n) = n * size
-            component Plain() { Text("\(number)") }
-            component Only\(number)() { Plain() }
-            """)
-        }
-        func summary(_ parts: LoomCompiler.PreludeParts) -> [String] {
-            parts.components.values.map { "\($0.name) \($0.loc.offset)" }.sorted()
-                + parts.constants.ordered.map { "\($0.name) \(parts.constants.values[$0.key].map { "\($0)" } ?? "-")" }
-                + parts.functions(reachableFrom: [LoomWordScan("grown")]).map { "\($0.name) \($0.loc.offset)" }
-        }
-        let index = PreludeFamilyIndex(core: core, families: families)
-        let choices = (0..<16).map { bits in (0..<4).filter { bits >> $0 & 1 == 1 } }
-        let expected = try choices.map { choice -> [String] in
-            var parts = try core.parts()
-            for family in choice { parts.add(try families[family].parts()) }
-            return summary(parts)
-        }
-        XCTAssertEqual(Set(expected).count, choices.count)
-        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
-        for _ in 0..<400 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            let choice = Int((state >> 33) % UInt64(choices.count))
-            XCTAssertEqual(summary(try index.combined(choices[choice])), expected[choice])
-        }
-        XCTAssertEqual(index.keptCombinations, PreludeFamilyIndex.maximumCombinations)
-    }
-
     func testAnAppendedPreludeAddsAFunctionThatAFamilyCalls() throws {
         let bundle = LoomPreludeBundle(core: "func base(n) = n + 1", families: [
             .init(name: "sums", text: "func total(n) = base(n) + 10\ncomponent Sum() { Text(\"\\(total(1)) \\(added(2))\") }")
@@ -215,13 +182,5 @@ final class SharedPreludeTests: XCTestCase {
 
     func testAnUnusedConstantThatCannotBeComputedIsStillAnError() throws {
         XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\")", prelude: "let good = 1\nlet bad = missing + 1")) { XCTAssertEqual(($0 as? CompileError)?.message, "unknown name missing") }
-    }
-
-    func testOnlyComputedConstantsAreLeftToTheDocument() throws {
-        let parts = try LoomCompiler.PreludeParts.parse(Self.bundle.core, ordinal: 0)
-        XCTAssertEqual(parts.constants.unevaluated, ["@prelude.doubleInset", "@prelude.shout", "@prelude.doubled"])
-        XCTAssertEqual(parts.constants.values["@prelude.depth"], .int(-3))
-        XCTAssertTrue(parts.typesAreChecked)
-        XCTAssertFalse(try LoomCompiler.PreludeParts.parse("component Tag(entry: Entry) { Text(entry.name) }", ordinal: 0).typesAreChecked)
     }
 }

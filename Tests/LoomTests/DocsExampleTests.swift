@@ -67,7 +67,7 @@ final class DocsExampleTests: XCTestCase {
             return (labels, source[source.index(after: end)...].hasPrefix(" {"))
         }
         func looksLike(_ name: String, _ known: [String]) -> Bool {
-            name.count > 3 && !Self.ownNames.contains(name) && known.contains { $0 != name && (Codegen.editDistance($0, name) <= (name.count < 6 ? 1 : 2) || $0.sorted() == name.sorted()) }
+            name.count > 3 && !Self.ownNames.contains(name) && (try? CompilerReply.request(["operation": "similarName", "source": name, "texts": known]).result) == true
         }
         if let name = name(after: "unknown name ") ?? name(after: "unknown state ") {
             let words = source.split { !$0.isLetter && !$0.isNumber && $0 != "_" }.map(String.init)

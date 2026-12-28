@@ -78,41 +78,6 @@ final class PreludeFunctionTests: XCTestCase {
         XCTAssertEqual(LoomRuntime(document: document).root.style.text, "4")
     }
 
-    func testFuncsAreReachedAsByWalkingEveryDefinition() throws {
-        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
-        func next(_ count: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(count))
-        }
-        func call() -> String { next(3) == 0 ? "k\(next(6))" : "f\(next(16))(x)" }
-        var reachedSomething = 0
-        for round in 0..<200 {
-            let texts = (0...next(4)).map { _ in
-                Set((0..<8).map { _ in next(12) }).sorted().map { name in
-                    switch next(5) {
-                    case 0: "let k\(name) = 1"
-                    case 1: "component C\(name)() { Text(\"\\(f\(next(12))(1))\") }"
-                    case 2: "    func f\(name)(x) = \(call())"
-                    default: "func f\(name)(x) = \(call()) +\n    \(call())"
-                    }
-                }.joined(separator: "\n")
-            }
-            var parts = try LoomCompiler.PreludeParts.parse(texts[0], ordinal: 0)
-            for (index, text) in texts.enumerated().dropFirst() { parts.add(try .parse(text, ordinal: index)) }
-            let asked = ["C\(next(12))()", "f\(next(16))(k\(next(6)))", ""].prefix(1 + next(3))
-            let tables = texts.reversed().map(LoomPreludeChanges.definitions(in:))
-            var queue = asked.flatMap(LoomPreludeNames.words(in:)), reached = Set(queue)
-            while let name = queue.popLast() {
-                for word in LoomPreludeNames.words(in: tables.lazy.compactMap { $0[name] }.first ?? "") where reached.insert(word).inserted { queue.append(word) }
-            }
-            let expected = parts.functions.values.filter { reached.contains($0.name) }.sorted { $0.loc.offset < $1.loc.offset }
-            let found = parts.functions(reachableFrom: asked.map(LoomWordScan.init))
-            XCTAssertEqual(found.map { "\($0.name) \($0.loc.offset)" }, expected.map { "\($0.name) \($0.loc.offset)" }, "round \(round)")
-            reachedSomething += found.isEmpty ? 0 : 1
-        }
-        XCTAssertGreaterThan(reachedSomething, 50)
-    }
-
     func testTheLastDefinitionOfAFuncIsTheOneReached() throws {
         let bundle = LoomPreludeBundle(core: "func tone(x) = low(x)\nfunc low(x) = x + 1\nfunc high(x) = x + 100", families: [
             .init(name: "loud", text: "component Loud() { Text(\"loud\") }\nfunc tone(x) = high(x)"),

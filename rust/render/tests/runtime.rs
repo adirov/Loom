@@ -3264,6 +3264,37 @@ fn a_single_shimmer_color_falls_back_to_a_still_gradient() {
 }
 
 #[test]
+fn scroll_views_with_shadows_or_paths_allow_their_children_to_overflow() {
+    use loom_render::{list::Surface, scene_drawing::SceneDrawing};
+    use loom_runtime::display::{Grid, Scene, Stage};
+    let size = Size { width: 80., height: 80. };
+    let frame = Frame { width: 80., height: 80., ..Frame::default() };
+    let surface = Surface { width: 80., height: 80., scale: 1., effects: true };
+    for (axis, x, y) in [("", 40, 15), ("(.horizontal)", 15, 40)] {
+        for effect in ["", ".shadow(8)", r#".pathData("M0 0H40V40H0Z")"#] {
+            let source = format!(r##"
+ZStack {{
+    ScrollView{axis} {{
+        Rect().frame(width: 80, height: 80).background("#ff0000")
+    }}.frame(width: 40, height: 40){effect}
+}}.frame(width: 80, height: 80)
+"##);
+            let bytes = compiled(&source);
+            let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+            let mut page = PageLayout::default();
+            page.show(&mut session, &mut Lines, size).unwrap();
+            page.scroll_by(1, 10.);
+            let mut scene = Scene::default();
+            page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+            let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
+            let image = loom_render::software::paint(surface, drawing.list(), &drawing.content).unwrap();
+            let at = (y * 80 + x) * 4;
+            assert_eq!(image.bgra()[at..at + 4] == [0, 0, 255, 255], !effect.is_empty(), "{axis} {effect}");
+        }
+    }
+}
+
+#[test]
 fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
     use loom_runtime::page::{Page, Surface};
     let bytes = compiled("VStack { Spinner().frame(width: 20, height: 20) Text(\"A\") }");
@@ -3354,12 +3385,13 @@ fn a_radial_progress_cuts_its_glyph_and_its_badge_out_of_its_own_group() {
         });
         steps.collect::<Vec<_>>().join(", ")
     };
-    assert_eq!(drawn("", false), "disc, ink");
-    assert_eq!(drawn(", cutout: true", false), "group 3, disc, erase 1, black");
-    assert_eq!(drawn(", badge: [24, 19, 22, 22]", false), "group 4, disc, ink, erase 1, black");
-    assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", false), "group 4, disc, erase 2, black, black");
-    assert_eq!(drawn(", badge: [24, 19, 0, 22]", false), "group 2, disc, ink");
-    assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", true), "disc, ink");
+    for is_native in [false, true] {
+        assert_eq!(drawn("", is_native), "disc, ink");
+        assert_eq!(drawn(", cutout: true", is_native), "group 3, disc, erase 1, black");
+        assert_eq!(drawn(", badge: [24, 19, 22, 22]", is_native), "group 4, disc, ink, erase 1, black");
+        assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", is_native), "group 4, disc, erase 2, black, black");
+        assert_eq!(drawn(", badge: [24, 19, 0, 22]", is_native), "group 2, disc, ink");
+    }
 }
 
 #[test]
@@ -11029,5 +11061,38 @@ fn a_field_takes_its_inset_and_its_side_from_the_app() {
             assert_eq!(label.align, if follows { by_text } else { Align::Start }, "{text} {limit} {inset}");
         }
         assert!(page.step(&[], &[], Surface { fields: FieldHost { text_field_inset: f64::NAN, ..FieldHost::PLAIN }, ..base }, &mut Room).is_err());
+    }
+}
+
+#[test]
+fn a_dash_added_mid_animation_does_not_pick_up_a_new_phase_track() {
+    use loom_runtime::{display::{Grid, Scene, Stage, Step}, model::SlotId, session::{Event, Input}};
+
+    for (initial, plays) in [("nil", false), ("[]", true), ("[8, 4]", true)] {
+        let source = format!(r#"
+state dashed = false
+Rect().frame(width: 80, height: 44).cornerRadius(topLeading: 12, topTrailing: 2, bottomLeading: 6, bottomTrailing: 12).border("accent", width: 3)
+    .dash(dashed ? [8, 4] : {initial}).keyframes(lineDashPhase: [0, 48], lineWidth: [2, 5], duration: 1)
+"#);
+        let bytes = compiled(&source);
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 100., height: 60. };
+        let mut scene = Scene::default();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene_at(Stage::at(0.25), size, Grid::default(), &mut scene);
+        let stroke = scene.commands.iter().find_map(|c| match c.step {
+            Step::Path { stroke: Some(stroke), .. } | Step::Border { stroke, .. } if stroke.dash.count == 2 => Some(stroke),
+            _ => None,
+        }).unwrap();
+        assert!(stroke.width > 2. && stroke.width < 5.);
+        if plays {
+            assert_eq!(stroke.phase, 12.);
+        } else {
+            assert_eq!(stroke.phase, 0.);
+        }
     }
 }

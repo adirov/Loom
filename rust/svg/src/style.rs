@@ -95,7 +95,7 @@ pub(crate) fn absolute_length(raw: &str, font_size: f64, root_font_size: f64) ->
         if !text::ends_with(&v, unit) {
             continue;
         }
-        let n = text::finite(text::trimmed(&v[..v.len() - unit.len()]))?;
+        let n = text::finite(&v[..v.len() - unit.len()])?;
         return Some(match unit {
             "em" => n * font_size,
             "ex" => n * font_size * 0.5,
@@ -123,11 +123,17 @@ pub(crate) fn fraction(raw: &str) -> Option<f32> {
     if let Some(number) = text::plain_number(raw) {
         return Some(clamp(number));
     }
+    let decimal = |s: &str| {
+        if s.contains(['x', 'X']) {
+            return None;
+        }
+        s.parse::<f64>().ok().filter(|n| n.is_finite())
+    };
     let v = text::trimmed(raw);
     if text::ends_with(v, "%") {
-        return text::finite(&v[..v.len() - 1]).map(|n| clamp(n / 100.0));
+        return decimal(&v[..v.len() - 1]).map(|n| clamp(n / 100.0));
     }
-    text::finite(v).map(clamp)
+    decimal(v).map(clamp)
 }
 
 fn has_empty_comma_component(raw: &str) -> bool {
@@ -175,12 +181,14 @@ impl<'a> Builder<'a> {
         {
             s.color = Some(color);
         }
-        if let Some(fill) = p
-            .get(Name::Fill)
-            .filter(|v| !is_inherit(v))
-            .and_then(|v| self.paint(v, s.color))
-        {
-            s.fill = fill;
+        if let Some(raw) = p.get(Name::Fill) {
+            if keyword(raw) == "initial" {
+                s.fill = Style::default().fill;
+            } else if !is_inherit(raw)
+                && let Some(fill) = self.paint(raw, s.color)
+            {
+                s.fill = fill;
+            }
         }
         if let Some(f) = p.get(Name::FillOpacity).and_then(fraction) {
             s.fill_opacity = f;
@@ -230,7 +238,7 @@ impl<'a> Builder<'a> {
         }
         if let Some(v) = p.get(Name::StrokeLinecap) {
             match keyword(v).as_str() {
-                "butt" => s.cap = 0,
+                "butt" | "initial" => s.cap = 0,
                 "round" => s.cap = 1,
                 "square" => s.cap = 2,
                 _ => {}
@@ -361,7 +369,7 @@ impl<'a> Builder<'a> {
                 paint => paint,
             });
         }
-        if lower == "none" || text::starts_with(&lower, "context-") {
+        if matches!(lower.as_str(), "none" | "context-fill" | "context-stroke") {
             return Some(Paint::None);
         }
         if lower == "currentcolor" {
@@ -369,7 +377,30 @@ impl<'a> Builder<'a> {
         }
         let unknown = || format!("unknown paint {}", text::prefix(v, 32));
         if text::starts_with(&lower, "url(") {
-            let Some(close) = text::find_char(v, ')') else {
+            let start = text::offset(v, 4);
+            let bytes = v.as_bytes();
+            let mut at = start;
+            let mut quote = 0u8;
+            let mut close = None;
+            while at < bytes.len() {
+                let b = bytes[at];
+                if quote != 0 {
+                    if b == b'\\' && at + 1 < bytes.len() {
+                        at += 2;
+                        continue;
+                    }
+                    if b == quote {
+                        quote = 0;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    quote = b;
+                } else if b == b')' {
+                    close = Some(at);
+                    break;
+                }
+                at += 1;
+            }
+            let Some(close) = close else {
                 return Some(Paint::None);
             };
             let mut reference = text::trimmed(v.get(text::offset(v, 4)..close).unwrap_or(""));

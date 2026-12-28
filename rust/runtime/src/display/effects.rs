@@ -160,6 +160,7 @@ pub enum Join {
 pub struct Line {
     pub trim: Option<[f64; 2]>,
     pub dash: Vec<f64>,
+    pub(super) dash_set: bool,
     pub phase: f64,
     pub cap: Option<Cap>,
     pub join: Option<Join>,
@@ -298,6 +299,7 @@ pub struct Effects {
 static DEFAULT_LINE: Line = Line {
     trim: None,
     dash: Vec::new(),
+    dash_set: false,
     phase: 0.0,
     cap: None,
     join: None,
@@ -1453,6 +1455,7 @@ impl Effects {
                 }
                 key::DASH => {
                     let mut line = found.line().clone();
+                    line.dash_set = prop.value != Value::Null;
                     dash(&mut line, &fields)?;
                     if line != DEFAULT_LINE {
                         found.extra_mut().line = Some(Box::new(line));

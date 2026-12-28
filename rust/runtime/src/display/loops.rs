@@ -47,6 +47,11 @@ impl PartialEq for Loop {
 }
 
 impl Loop {
+    pub(super) fn tween(channel: Channel, values: [f64; 2], start: f64, options: loom_motion::KeyframeOptions) -> Self {
+        let playing = Playing::tween(channel, values, start, options);
+        Self { movement: Arc::new(Movement { playing, is_mirrored: false }), lag: 0. }
+    }
+
     pub(super) fn of(playing: &Playing, turn: Turn, has_line: bool, is_mirrored: bool, lag: f64, was: Option<Self>, played: f64, begins: bool) -> Option<Self> {
         if !playing.source.plays_plainly() || playing.progress(played).is_none() {
             return None;

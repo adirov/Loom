@@ -630,37 +630,15 @@ struct DocumentSymbols {
 
     private func expressionParameters(at offset: Int) -> [LocalInfo] {
         guard let body = expressionBodies.last(where: { tokens[$0.tokenIndex].loc.offset <= offset }) else { return [] }
-        #if LOOM_NO_SWIFT_ENGINE
         guard let end = endpoint(body.tokenIndex + 1, "expression")?.end else { return [] }
         return offset <= end ? body.parameters : []
-        #else
-        var probe = localDeclarationParser()
-        probe.p = body.tokenIndex + 1
-        if (try? probe.expr()) != nil { return offset <= probe.tokens[probe.p - 1].end ? body.parameters : [] }
-        return probe.tok.kind == .eof || offset <= probe.loc.offset ? body.parameters : []
-        #endif
     }
 
     func localForDocumentation(named name: String, at offset: Int) -> LocalInfo? {
-        #if !LOOM_NO_SWIFT_ENGINE
-        var parser: Parser?
-        #endif
         for local in localsInScope(at: offset).reversed() where local.name == name {
             guard let declaration = local.declaration, offset >= NSMaxRange(local.range) else { return local }
-            #if LOOM_NO_SWIFT_ENGINE
             if let reply = endpoint(declaration.tokenIndex, declaration.isAction ? "action" : "view"),
                (reply.timer == true && isInBlock(openedAfter: local, at: offset)) || offset >= (reply.end ?? .max) { return local }
-            #else
-            var probe = parser ?? localDeclarationParser()
-            parser = probe
-            probe.p = declaration.tokenIndex
-            if declaration.isAction {
-                if case .timer? = try? probe.statement(), isInBlock(openedAfter: local, at: offset) { return local }
-            } else {
-                _ = try? probe.view()
-            }
-            if offset >= probe.loc.offset { return local }
-            #endif
         }
         return nil
     }
@@ -669,26 +647,11 @@ struct DocumentSymbols {
         frames.contains { local.range.location < $0.startOffset && $0.startOffset < offset && offset < $0.endOffset }
     }
 
-    #if LOOM_NO_SWIFT_ENGINE
     private func endpoint(_ index: Int, _ mode: String) -> CompilerReply? {
         guard tokens.indices.contains(index) else { return nil }
         return try? CompilerReply.request(["operation": "endpoint", "source": source, "mode": mode, "start": tokens[index].loc.offset,
                                            "libraries": Array(importedLibraries), "aliases": Array(moduleAliases.keys), "enums": Array(enums.keys)])
     }
-    #else
-    private func localDeclarationParser() -> Parser {
-        var parser = Parser(tokens)
-        if let last = tokens.last, last.kind != .eof {
-            var end = last.loc
-            end.offset = last.end
-            parser.tokens.append(Token(kind: .eof, loc: end, end: end.offset))
-        }
-        parser.imports = importedLibraries
-        parser.moduleAliases = Set(moduleAliases.keys)
-        parser.enumNames = Set(enums.keys)
-        return parser
-    }
-    #endif
 
     func hasLocalOrState(named name: String, at offset: Int) -> Bool {
         states.contains { $0.name == name } || localsInScope(at: offset).contains { $0.name == name }
@@ -947,33 +910,9 @@ extension LoomCompletion {
     }
 
     private static func loadModuleItems(path: String, alias: String?, resolve: LoomModuleResolver?, sourceID: String?) -> [LoomCompletionItem] {
-        #if LOOM_NO_SWIFT_ENGINE
         guard let module = try? LoomBuiltinModules.source(path) ?? resolve?(path, sourceID),
               module.text.utf8.count <= LoomRuntimeLimits.sourceBytes,
               let exports = try? CompilerReply.request(["operation": "exports", "source": module.text]).exports else { return [] }
-        #else
-        let file: FileAST
-        if LoomBuiltinModules.isBuiltin(path) {
-            guard let module = LoomBuiltinModules.source(path), let parsed = try? LoomBuiltinModules.parsed(module) else { return [] }
-            file = parsed
-        } else {
-            guard let module = try? resolve?(path, sourceID), module.text.utf8.count <= ModuleGraph.sourceLimit,
-                  let parsed = try? FileAST.parseModule(module.text) else { return [] }
-            file = parsed
-        }
-        let components = file.components.values.map { c in
-            ModuleExport(name: c.name, kind: "component", parameters: c.params.map {
-                .init(name: $0.0, type: c.paramTypes[$0.0]?.description, optional: $0.1 != nil)
-            }, result: nil)
-        }
-        let functions = file.functions.map { f in
-            let types = file.functionTypes[f.name]
-            return ModuleExport(name: f.name, kind: "function", parameters: f.params.map {
-                .init(name: $0, type: types?.parameters[$0]?.description, optional: false)
-            }, result: types?.result?.description)
-        }
-        let exports = components + functions + file.constantNames.map { ModuleExport(name: $0, kind: "constant", parameters: [], result: nil) }
-        #endif
         let prefix = alias.map { "\($0)." } ?? ""
         return exports.map { symbol -> LoomCompletionItem in
             let name = symbol.name, constant = symbol.kind == "constant", function = symbol.kind == "function"

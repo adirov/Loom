@@ -24,6 +24,33 @@ fn moves_on(page: u64) -> bool {
     crate::with_page_snapshot(page, |s| s.moves_on).unwrap()
 }
 
+#[test]
+fn a_late_title_is_rasterized_at_its_layout_width_throughout_the_animation() {
+    let document = motion_tests::test_document(r#"
+        state ready = false
+        HStack { Text(ready ? "Edit Shortcut" : "").lineLimit(2).textAlign(.center).frame(width: ready ? 87 : 0, height: 17).animation(duration: 0.2, curve: "easeOut") }
+    "#);
+    let page = crate::page::host::tests::hosted_document(&document, 1);
+    let id = open();
+    assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+    present(id.id, page, 2., 0, accept).unwrap();
+    assert_eq!(step(page, Some(&motion_tests::packet(Some(true), None)), Output::Advance).state, crate::DONE);
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    assert!(moves_on(page));
+    let width = |time| {
+        later(page, start + time);
+        present(id.id, page, 2., 0, accept).unwrap();
+        let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+        let state = state.lock().unwrap();
+        state.previous.nodes.iter().find(|(_, n)| n.style.kind == 9 && n.name == "Edit Shortcut").unwrap().1.style.frame[2]
+    };
+    let first = width(0.05);
+    let settled = width(0.3);
+    assert_eq!(settled, 87.);
+    assert_eq!(first, settled);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
 fn playing(handle: u64) -> Vec<(u32, Vec<[f64; 7]>)> {
     let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
     let state = state.lock().unwrap();
@@ -53,6 +80,47 @@ fn a_moving_page_opens_lays_out_and_draws_on_a_64k_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn a_new_list_row_hands_its_loop_to_the_compositor_while_scrolling() {
+    use loom_runtime::layout::tree::Kind;
+    let page = motion_tests::hosted(motion_tests::test_page(r##"
+        ScrollView {
+            List {
+                for i in range(40) key i {
+                    ZStack {
+                        Rect().fill("#dddddd").frame(width: 96, height: 80)
+                        if i == 4 {
+                            Circle().fill("#3388cc").frame(width: 6, height: 6)
+                                .keyframes(y: [0, -4, 0], duration: 0.8, repeat: true)
+                        }
+                    }
+                }.rowHeight(80)
+            }
+        }.fillHeight()
+    "##));
+    let scroll = crate::with_page_snapshot(page, |s| s.session.instances().iter().position(|one| one.kind == Kind::Scroll as u8)).flatten().unwrap() as u32;
+    let id = open().id;
+    let mut packet = motion_tests::packet(None, Some(scroll));
+    let end = packet.len() - 8;
+    let mut wakes = 0;
+    let mut loops = Vec::new();
+    for offset in 1_i64..=48 {
+        packet[end..].copy_from_slice(&offset.to_le_bytes());
+        assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+        assert!(present(id, page, 2., 0, accept).is_some());
+        wakes += usize::from(moves_on(page));
+        let shown = playing(id);
+        if loops.last() != Some(&shown) {
+            loops.push(shown);
+        }
+    }
+    assert!(crate::free(id) && crate::free(page));
+    assert_eq!(wakes, 0);
+    assert_eq!(loops.len(), 1);
+    assert_eq!(loops[0].len(), 1);
+    assert_eq!(loops[0][0].1[0][6], f64::INFINITY);
 }
 
 #[test]
@@ -345,4 +413,119 @@ fn direct_vector_pixels_sample_each_stroke_of_a_raster_group() {
         assert_eq!(alpha(&middle.bgra, 74, y), 0);
     }
     assert!(crate::free(page));
+}
+
+fn native_progress_page(document: &[u8]) -> u64 {
+    if cfg!(target_vendor = "apple") {
+        return crate::page::host::tests::hosted_document(document, 1);
+    }
+    let page = motion_tests::hosted(crate::page::host::tests::deferred_document(document, 1));
+    later(page, 0.);
+    page
+}
+
+fn change_progress(page: u64, value: bool, seconds: f64) {
+    let mut next = motion_tests::packet(Some(value), None);
+    next[32] = 4;
+    next[33..41].copy_from_slice(&seconds.to_le_bytes());
+    assert_eq!(step(page, Some(&next), Output::Advance).state, crate::DONE);
+}
+
+#[test]
+fn media_progress_keeps_its_turn_while_the_stroke_retargets() {
+    let document = motion_tests::test_document(r##"
+        state later = false
+        RadialProgress("fetching", progress: later ? 0.73 : 0.27)
+            .background("#00000099").color(.white).frame(width: 40, height: 40)
+    "##);
+    let page = native_progress_page(&document);
+    let display = super::open_with_controls(true).id;
+    let layers = || {
+        let handle = crate::find::<Mutex<Presenter>>(display).unwrap();
+        let state = handle.lock().unwrap();
+        let nodes = &state.previous.nodes;
+        let track = |kind| {
+            let (id, layer) = nodes.iter().find(|(_, node)| node.style.kind == kind && node.looped.is_some()).expect("compositor animation");
+            let (animation, part) = layer.looped.as_deref().unwrap();
+            (*id, animation.rows(*part))
+        };
+        assert!(nodes.iter().any(|(_, n)| n.style.kind == super::VECTOR_BITMAP && n.looped.is_none()));
+        (track(6), track(20))
+    };
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let (turn, (shape, grow)) = layers();
+    assert_eq!(turn.1[0], [7., 4., 2., 0., 2., 0., f64::INFINITY]);
+    assert_eq!(turn.1[2][2], std::f64::consts::TAU);
+    assert_eq!(grow[0], [7., 8., 2., 0., 0.2, 0., 1.]);
+    assert_eq!([grow[1][2], grow[2][2]], [0., 0.27]);
+    assert!(!moves_on(page));
+    change_progress(page, true, 0.1);
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let (kept, (stroke, retarget)) = layers();
+    assert_eq!(kept, turn);
+    assert_eq!(stroke, shape);
+    assert_eq!(retarget[0], [7., 8., 2., 0.1, 0.2, 0., 1.]);
+    assert_eq!([retarget[1][2], retarget[2][2]], [0.135, 0.73]);
+    assert!(!moves_on(page));
+    later(page, 1.1);
+    assert_eq!(present(display, page, 2., 0, accept), Some(0));
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn gallery_progress_grows_without_turning_and_reverse_progress_moves_the_start() {
+    let document = motion_tests::test_document(r#"
+        VStack {
+            RadialProgress("impossible", progress: ["value": 0.27, "updateID": 1], twist: false, animated: false)
+                .frame(width: 40, height: 40)
+            RadialProgress("impossible", progress: 0.6, clockwise: false).frame(width: 20, height: 20)
+        }
+    "#);
+    let page = native_progress_page(&document);
+    let display = super::open_with_controls(true).id;
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let tracks = playing(display);
+    let mut channels: Vec<_> = tracks.iter().map(|(kind, rows)| (*kind, rows[0][1] as u8)).collect();
+    channels.sort_unstable();
+    assert_eq!(channels, [(6, 4), (20, 7), (20, 8)]);
+    assert!(tracks.iter().any(|(_, rows)| rows[0][1] == 8. && rows[2][2] == 0.27));
+    assert!(tracks.iter().any(|(_, rows)| rows[0][1] == 7. && rows[2][2] == 0.6));
+    assert!(!moves_on(page));
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn a_turning_mask_can_grow_its_stroke_without_advancing_the_page() {
+    let page = motion_tests::hosted(motion_tests::test_page(r#"
+        state later = false
+        Rect().background(.white).frame(width: 52, height: 52).mask {
+            Path("M1 1 L51 1 L51 51").contentMode("original").border(.white, 2).lineCap("round")
+                .stroke(start: 0, end: later ? 0.73 : 0.27).frame(width: 52, height: 52)
+                .animation(duration: 0.3, curve: "easeInOut")
+                .keyframes(rotation: [0, 360], duration: 2, repeat: true, curve: "linear")
+        }
+    "#));
+    later(page, 0.5);
+    let display = open().id;
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let turn = playing(display);
+    assert_eq!(turn.len(), 1);
+    assert_eq!(turn[0].0, 6);
+    let change = |value, seconds: f64| {
+        change_progress(page, value, seconds);
+        assert_eq!(present(display, page, 2., 0, accept), Some(1));
+        let tracks = playing(display);
+        assert!(!moves_on(page));
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0], turn[0]);
+        assert_eq!(tracks[1].0, 20);
+        let stroke = &tracks[1].1;
+        assert_eq!(stroke[0], [7., 8., 2., seconds, 0.3, 0., 1.]);
+        assert_eq!(stroke[1][3..], [0.42_f32, 0., 0.58, 1.].map(f64::from));
+        [stroke[1][2], stroke[2][2]]
+    };
+    assert_eq!(change(true, 0.6), [0.27, 0.73]);
+    let [from, to] = change(false, 0.75);
+    assert!((from - 0.5).abs() < 0.001 && to == 0.27);
+    assert!(crate::free(display) && crate::free(page));
 }

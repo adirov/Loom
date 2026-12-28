@@ -19,7 +19,7 @@ mod text;
 mod vector;
 pub use vector::{vector_pixels, vector_pixels_stroked};
 pub use pictures::{Bitmap, PictureSource};
-pub use text::{GlyphMask, GlyphSource};
+pub use text::{Glyph, GlyphMask, GlyphPicture, GlyphSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaintError {

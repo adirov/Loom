@@ -43,6 +43,12 @@ final class Spoilers {
 
     func reveals(_ e: Element) -> Bool { reveals[ObjectIdentifier(e)].map { !$0.hasLeft && $0.link === e.link && $0.matches(e.textRuns) } == true }
 
+    func uncovered() -> [(element: Element, since: Double)] {
+        if reveals.isEmpty { return [] }
+        reveals = reveals.filter { _, reveal in reveal.link.element.map { reveal.hasLeft || reveal.matches($0.textRuns) } == true }
+        return reveals.values.compactMap { reveal in reveal.hasLeft ? nil : reveal.link.element.map { ($0, reveal.since) } }
+    }
+
     func cover(outside root: Element) -> Bool {
         var changed = false
         for (id, reveal) in reveals where !reveal.hasLeft {

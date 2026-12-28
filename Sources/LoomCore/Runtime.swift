@@ -1038,6 +1038,11 @@ public final class Element {
         }
     }
 
+    package func forEachInSubtree(_ body: (Element) -> Void) {
+        body(self)
+        forEachDescendant(body)
+    }
+
     package func descendant(id: String) -> Element? {
         for child in children {
             if child.style.id == id { return child }
@@ -1272,38 +1277,7 @@ public final class LoomRuntime {
     private func meterLeave() {
         let now = meter.closing ? LoomTraceClock.uptimeNanoseconds() : 0
         meter.leave(at: now)
-        #if !LOOM_NO_SWIFT_ENGINE
-        if meter.idle { callMemory?.clear() }
-        #endif
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    private var callMemory: CallMemory?
-
-    @inline(__always)
-    private func calls(_ i: Int) -> CallMemory? { exprs[i].reachesCostly ? openCallMemory() : nil }
-
-    @inline(never)
-    private func openCallMemory() -> CallMemory {
-        guard let callMemory else {
-            callMemory = CallMemory(self)
-            return openCallMemory()
-        }
-        callMemory.open(remembers: meter.running && !running)
-        return callMemory
-    }
-
-    func callKernel(_ i: Int, _ given: ValueBuffer, _ steps: inout Int, compile: Bool) -> Value? {
-        guard let k = kernel(i, atOnce: compile) else { return nil }
-        let start = steps
-        if let r = k.run(slots, given, hostEnvironment ?? environment, fusedExprs.isEmpty ? exprs : fusedExprs, &steps, calls: callMemory) { return r }
-        steps = start
-        kernelMissed(i, k)
-        return nil
-    }
-
-    func noteCall(_ i: Int, _ steps: Int) { if storedTrust == .app, steps >= LoomRuntime.expensiveSteps { compileNextTime(i, after: steps) } }
-    #endif
 
     private var meterExpired: Bool {
         guard meter.running else { return false }
@@ -1346,11 +1320,6 @@ public final class LoomRuntime {
         stopSources()
         cancelPageCalls()
         asyncState?.cancelAll(close: true)
-        #if !LOOM_NO_SWIFT_ENGINE
-        if storedTrust == .app, fusedCount > adoptedFuses {
-            prepared?.publish(.init(exprs: fusedExprs, state: fuseState.map { $0 == LoomRuntime.treeReady ? $0 : 0 }, count: fusedCount))
-        }
-        #endif
     }
 
     public var defaultAwaitTimeout: Double { get { asyncState?.defaultAwaitTimeout ?? LoomRuntimeLimits.defaultAwaitTimeout } set { ensureAsyncState().defaultAwaitTimeout = newValue } }
@@ -1399,13 +1368,7 @@ public final class LoomRuntime {
         guard exprs.indices.contains(Int(index)), arguments.count <= Int(UInt8.max) else { return nil }
         let call = Expr(code: arguments.map(Instr.push) + [.apply(index, UInt8(arguments.count))])
         var spent = 0
-        #if LOOM_NO_SWIFT_ENGINE
         return RustExpressions(exprs + [call], slots: document.state.count).evaluate(Int32(exprs.count), slots: slots, locals: [], env: hostEnvironment ?? environment, work: &spent, app: trust == .app)
-        #else
-        if rustOnly { document.refused("vm.developer", #function, ""); return nil }
-        let allowance = trust < .app ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps
-        return VM.eval(call, slots: slots, locals: ValueBuffer([]), env: hostEnvironment ?? environment, program: exprs, work: &spent, allowance: allowance)
-        #endif
     }
 
     @_spi(LoomTools) public var developerTimers: [(id: String, kind: LoomTimerKind?, key: String?)] { actionTimers?.inventory ?? [] }
@@ -2542,11 +2505,6 @@ public final class LoomRuntime {
     private var actionEffects = 0
     private var pendingAnimationCurve: LoomCurve?
     private let exprs: [Expr]
-    #if !LOOM_NO_SWIFT_ENGINE
-    private var fusedExprs: [Expr] = []
-    private var fuseState: [UInt8] = []
-    private var fusedCount = 0, adoptedFuses = 0
-    #endif
     private var propPlanIndex: [Int32] = []
     private var propPlanList: [NodePropPlan] = []
 
@@ -2695,314 +2653,11 @@ public final class LoomRuntime {
     }
     private let nodes: [Node]
     private let sharesStaticStyles: Bool
-    #if !LOOM_NO_SWIFT_ENGINE
-    private var treeState: [UInt8] = []
-
-    private func setTreeState(_ i: Int, _ v: UInt8) {
-        var states: [UInt8] = []
-        swap(&states, &treeState)
-        states[i] = v
-        swap(&states, &treeState)
-    }
-    private var trees: [FastTree?] = []
-    @inline(never)
-    private func buildTree(_ i: Int) -> FastTree? {
-        setTreeState(i, LoomRuntime.treeNone)
-        guard case .none = exprs[i].fast, let t = FastTree.build(exprs[i].code) else { return nil }
-        var built: [FastTree?] = []
-        swap(&built, &trees)
-        if built.isEmpty { built = [FastTree?](repeating: nil, count: exprs.count) }
-        built[i] = t
-        swap(&built, &trees)
-        setTreeState(i, LoomRuntime.treeReady)
-        return t
-    }
-
-    private func runTree(_ tree: FastTree, _ locals: ValueBuffer) -> Value {
-        let start = VM.stepLimit - Swift.max(VM.stepLimit, LoomRuntimeLimits.appExpressionSteps)
-        var steps = start
-        let value = tree.eval(slots, locals, tree.usesEnvironment ? hostEnvironment ?? environment : nil, &steps)
-        work += steps - start
-        return value
-    }
-
-    private static let treeWarm = 256
-    private static let fuseAfter: UInt8 = 16
-
-    private func noteInterpreted(_ i: Int) {
-        if fuseState.isEmpty { fuseState = [UInt8](repeating: 0, count: exprs.count) }
-        let state = fuseState[i]
-        guard state < LoomRuntime.fuseAfter else { return }
-        if state + 1 == LoomRuntime.fuseAfter { fuse(from: i) } else { fuseState[i] = state + 1 }
-    }
-
-    @inline(never)
-    private func fuse(from root: Int) {
-        if fuseState.isEmpty { fuseState = [UInt8](repeating: 0, count: exprs.count) }
-        var pending = [root]
-        while let i = pending.popLast() {
-            guard exprs.indices.contains(i), fuseState[i] != LoomRuntime.treeReady else { continue }
-            fuseState[i] = LoomRuntime.treeReady
-            if fusedExprs.isEmpty { fusedExprs = exprs }
-            fusedExprs[i] = exprs[i].fusing()
-            fusedCount += 1
-            for c in exprs[i].callees() { pending.append(c.index) }
-        }
-    }
-    private static let treeAfter: UInt8 = 8
-    private static let treeReady: UInt8 = 254
-    private static let treeNone: UInt8 = 255
-    private let prepared: LoomPreparedDocument?
-    private let sharedKernels: [LoomPreparedDocument.CachedKernel?]
-    private var costlyCalls: LoomCostlyCalls
-    private var examinedCalls = SlotSet()
-    private var kernelState: [UInt8] = []
-    private var kernels: [Kernel?] = []
-    private static let kernelAfter: UInt8 = 16
-    private static let kernelSpeculative: UInt8 = 252
-    private static let kernelPlain: UInt8 = 253
-
-    @inline(__always)
-    private func kernel(_ i: Int, atOnce: @autoclosure () -> Bool) -> Kernel? {
-        guard compiledTiers, i >= 0, i < exprs.count, exprs[i].compiles else { return nil }
-        if kernelState.count != exprs.count { kernelState = [UInt8](repeating: 0, count: exprs.count) }
-        let state = kernelState[i]
-        if state == LoomRuntime.kernelSpeculative || state == LoomRuntime.kernelPlain { return i < kernels.count ? kernels[i] : nil }
-        if state >= LoomRuntime.treeNone { return nil }
-        if state == 0, storedTrust == .app, i < sharedKernels.count, let cached = sharedKernels[i] { return adoptKernel(i, cached) }
-        if !atOnce(), state + 1 < LoomRuntime.kernelAfter {
-            kernelState[i] = state + 1
-            return nil
-        }
-        return buildKernel(i, speculate: true)
-    }
-
-    private static let expensiveSteps = 1_000
-    private static let stepsPerCompiledInstruction = 32
-
-    @inline(never)
-    private func compileNextTime(_ i: Int, after steps: Int) {
-        guard i < kernelState.count, kernelState[i] < LoomRuntime.kernelAfter else { return }
-        var affordable = steps / LoomRuntime.stepsPerCompiledInstruction
-        var pending = [i]
-        while let n = pending.popLast() {
-            guard exprs.indices.contains(n), n == i || exprs[n].costlyHeight == nil else { continue }
-            affordable -= exprs[n].code.count
-            if affordable < 0 { return }
-            for callee in exprs[n].callees() { pending.append(callee.index) }
-        }
-        kernelState[i] = LoomRuntime.kernelAfter - 1
-    }
-
-    @inline(never)
-    private func adoptKernel(_ i: Int, _ cached: LoomPreparedDocument.CachedKernel) -> Kernel? {
-        guard case let .built(template) = cached else {
-            kernelState[i] = LoomRuntime.treeNone
-            return nil
-        }
-        let k = template.instance()
-        if kernels.count != exprs.count { kernels = [Kernel?](repeating: nil, count: exprs.count) }
-        kernels[i] = k
-        kernelState[i] = LoomRuntime.kernelSpeculative
-        adoptedKernels += 1
-        prepared?.noteAdopted()
-        return k
-    }
-
-    private(set) var adoptedKernels = 0
-    var compiledKernelCount: Int { kernels.reduce(0) { $0 + ($1 == nil ? 0 : 1) } }
-
-    @inline(never)
-    private func buildKernel(_ i: Int, speculate: Bool) -> Kernel? {
-        kernelState[i] = LoomRuntime.treeNone
-        let built: Kernel?
-        if let prepared {
-            built = prepared.kernel(i, exprs, speculate: speculate)
-        } else {
-            built = Kernel.build(i, exprs, speculate: speculate)
-        }
-        guard let k = built else { return nil }
-        if kernels.count != exprs.count { kernels = [Kernel?](repeating: nil, count: exprs.count) }
-        kernels[i] = k
-        kernelState[i] = speculate ? LoomRuntime.kernelSpeculative : LoomRuntime.kernelPlain
-        return k
-    }
-
-    @inline(never)
-    private func kernelMissed(_ i: Int, _ k: Kernel) {
-        guard k.deopts >= 8, k.deopts * 4 >= k.runs else { return }
-        kernels[i] = nil
-        if kernelState[i] == LoomRuntime.kernelSpeculative {
-            _ = buildKernel(i, speculate: false)
-        } else {
-            kernelState[i] = LoomRuntime.treeNone
-        }
-    }
-
-    var compiledTiers = true
-    private var inPlaceState: [UInt8] = []
-    private(set) var inPlaceKernels: [Int32: Kernel] = [:]
-    #endif
 
     @inline(__always)
     private func assign(_ s: Int32, _ e: Int32, _ locals: [Value]) {
-        #if !LOOM_NO_SWIFT_ENGINE
-        if trust == .app, compiledTiers, assignInPlace(s, e, locals) { return }
-        #endif
         set(slot: Int(s), eval(e, locals))
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    private func assignInPlace(_ s: Int32, _ e: Int32, _ locals: [Value]) -> Bool {
-        let i = Int(e)
-        guard i >= 0, i < exprs.count, s >= 0, Int(s) < slots.count else { return false }
-        if inPlaceState.count != exprs.count { inPlaceState = [UInt8](repeating: 0, count: exprs.count) }
-        let state = inPlaceState[i]
-        if state == LoomRuntime.treeNone { return false }
-        let code = exprs[i].code
-        guard code.count == 2, case .slot(s) = code[0], case .each(.map, _, _) = code[1] else {
-            if state == 0 { inPlaceState[i] = LoomRuntime.treeNone }
-            return false
-        }
-        #if DEBUG || LOOM_DIAGNOSTICS
-        if diagnostics != nil { return false }
-        #endif
-        guard !isPreparingLazyRowResource, case .list = slots[Int(s)] else { return false }
-        if state < LoomRuntime.kernelAfter {
-            inPlaceState[i] = state + 1
-            return false
-        }
-        if state == LoomRuntime.kernelAfter {
-            inPlaceState[i] = LoomRuntime.treeNone
-            guard let k = Kernel.buildInPlace(i, exprs, slot: s) else { return false }
-            k.scratch = KLoopRun(limit: 0, start: 0)
-            inPlaceKernels[e] = k
-            inPlaceState[i] = LoomRuntime.kernelSpeculative
-        }
-        guard let k = inPlaceKernels[e], let r = k.scratch else { return false }
-        r.reset()
-        var taken = Value.null
-        swap(&taken, &slots[Int(s)])
-        guard case var .list(items) = taken else {
-            slots[Int(s)] = taken
-            return false
-        }
-        taken = .null
-        let start = VM.stepLimit - Swift.max(VM.stepLimit, LoomRuntimeLimits.appExpressionSteps)
-        var steps = start
-        let env = hostEnvironment ?? environment
-        let ok = k.runInPlace(&items, slots, ValueBuffer(locals), env, exprs, &steps, r)
-        slots[Int(s)] = .list(items)
-        stats.evaluations += 1
-        guard ok else {
-            if k.deopts >= 8, k.deopts * 4 >= k.runs {
-                inPlaceKernels[e] = nil
-                inPlaceState[i] = LoomRuntime.treeNone
-            }
-            return false
-        }
-        work += steps - start
-        if r.changed { noteListEdit(Int(s)) }
-        return true
-    }
-
-    private var loopState: [UInt8] = []
-    private(set) var loopKernels: [Int32: KLoop] = [:]
-
-    @inline(__always)
-    private func runLoopKernel(_ action: Int32, _ locals: inout [Value]) {
-        let a = Int(action)
-        guard a >= 0, a < document.actions.count else { return }
-        if loopState.count != document.actions.count { loopState = [UInt8](repeating: 0, count: document.actions.count) }
-        let state = loopState[a]
-        if state == LoomRuntime.treeNone { return }
-        enterLoopKernel(a, state, &locals)
-    }
-
-    @inline(never)
-    private func enterLoopKernel(_ a: Int, _ state: UInt8, _ locals: inout [Value]) {
-        #if DEBUG || LOOM_DIAGNOSTICS
-        if diagnostics != nil { return }
-        #endif
-        if isPreparingLazyRowResource { return }
-        if state == 0 {
-            guard KLoop.header(document.actions, a) != nil else {
-                loopState[a] = LoomRuntime.treeNone
-                return
-            }
-            loopState[a] = 1
-            guard takeLoopKernel(a, locals, speculate: true) else { return }
-        } else if state < LoomRuntime.kernelAfter {
-            loopState[a] = state + 1
-            return
-        }
-        if state == LoomRuntime.kernelAfter {
-            guard buildLoopKernel(a, locals, speculate: true) else { return }
-        }
-        guard let loop = loopKernels[Int32(a)] else { return }
-        guard loop.localCount <= LoomRuntimeLimits.actionLocals else { return }
-        while locals.count < loop.localCount { locals.append(.null) }
-        let r = KLoopRun(limit: LoomRuntime.actionStepLimit - actionSteps, start: VM.stepLimit - Swift.max(VM.stepLimit, LoomRuntimeLimits.appExpressionSteps))
-        let env = hostEnvironment ?? environment
-        let program = exprs
-        var taken: [Value] = []
-        swap(&taken, &slots)
-        let ok = loop.run(&taken, &locals, env, program, r)
-        swap(&taken, &slots)
-        actionSteps += r.asteps
-        work += r.work
-        stats.evaluations += r.iterations
-        for s in r.dirty { noteListEdit(Int(s)) }
-        if !ok, loop.deopts >= 8, loop.deopts * 4 >= loop.runs {
-            loopKernels[Int32(a)] = nil
-            if loopState[a] == LoomRuntime.kernelSpeculative {
-                _ = buildLoopKernel(a, locals, speculate: false)
-            } else {
-                loopState[a] = LoomRuntime.treeNone
-            }
-        }
-    }
-
-    private func takeLoopKernel(_ a: Int, _ locals: [Value], speculate: Bool) -> Bool {
-        guard let loop = prepared?.loop(a, locals, speculate: speculate) else { return false }
-        loopKernels[Int32(a)] = loop
-        loopState[a] = speculate ? LoomRuntime.kernelSpeculative : LoomRuntime.kernelPlain
-        return true
-    }
-
-    private func buildLoopKernel(_ a: Int, _ locals: [Value], speculate: Bool) -> Bool {
-        if takeLoopKernel(a, locals, speculate: speculate) { return true }
-        loopState[a] = LoomRuntime.treeNone
-        guard let loop = KLoop.build(a, document.actions, exprs, locals, slots, speculate: speculate) else { return false }
-        loopKernels[Int32(a)] = loop
-        loopState[a] = speculate ? LoomRuntime.kernelSpeculative : LoomRuntime.kernelPlain
-        prepared?.publish(loop, at: a, speculate: speculate)
-        return true
-    }
-
-    private func noteListEdit(_ slot: Int) {
-        guard slot >= 0, slot < slots.count else { return }
-        if let mainState = offMainMain, !mainState.suppressInvalidation { invalidateOffMainSlot(slot, mainState) }
-        let wasClean = changedSlots.isEmpty
-        changedFields[slot] = nil
-        invalidateListState(slot: slot, fields: nil)
-        noteChangedSlot(slot)
-        if wasClean { delegate?.loomRuntimeNeedsFlush(self) }
-    }
-
-    @inline(__always)
-    private func runKernel(_ i: Int, _ locals: ValueBuffer, allowance: Int) -> Value? {
-        guard let k = kernel(i, atOnce: storedTrust == .app && exprs[i].iterates) else { return nil }
-        let start = VM.stepLimit - Swift.max(VM.stepLimit, allowance)
-        var steps = start
-        if let r = k.run(slots, locals, hostEnvironment ?? environment, fusedExprs.isEmpty ? exprs : fusedExprs, &steps, calls: calls(i)) {
-            work += steps - start
-            return r
-        }
-        kernelMissed(i, k)
-        return nil
-    }
-    #endif
 
     private let maximumElements: Int
 
@@ -3016,11 +2671,6 @@ public final class LoomRuntime {
 
     package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool = true, projectionBatch: TextProjectionBatch? = nil, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, deferLazy: Bool = false, openSession: ((LoomRuntime) -> LoomPageSession?)? = nil) {
         let prepared = projectionBatch == nil ? LoomDocumentCache.prepared(document) : nil
-        #if !LOOM_NO_SWIFT_ENGINE
-        self.prepared = prepared
-        sharedKernels = prepared?.speculativeKernels() ?? []
-        costlyCalls = LoomCostlyCalls(prepared?.knownCostlyCalls() ?? [:])
-        #endif
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
         storedProfiler = profiler
         self.sharesStaticStyles = sharesStaticStyles
@@ -3033,14 +2683,6 @@ public final class LoomRuntime {
         self.document = document
         self.libraries = libraries
         storedTrust = trust
-        #if !LOOM_NO_SWIFT_ENGINE
-        if trust == .app, let fused = prepared?.fusedExprs() {
-            fusedExprs = fused.exprs
-            fuseState = fused.state
-            fusedCount = fused.count
-            adoptedFuses = fused.count
-        }
-        #endif
         self.lazyAllowed = lazy
         self.exprs = document.exprs
         self.nodes = document.nodes
@@ -4172,9 +3814,6 @@ public final class LoomRuntime {
 
     private func enterTurn() -> Bool {
         guard !running else { return true }
-        #if !LOOM_NO_SWIFT_ENGINE
-        callMemory?.clear()
-        #endif
         running = true
         actionSteps = 0
         if trust < .app { beginRestrictedAction() }
@@ -4193,12 +3832,7 @@ public final class LoomRuntime {
     public static let actionStepLimit = 100_000
     private var running = false
     private var actionSteps = 0
-    #if LOOM_NO_SWIFT_ENGINE
     private lazy var rustExpressions = RustExpressions(exprs, slots: document.state.count)
-    #else
-    private var vmStack = VMValues()
-    private var search = LoomSearch()
-    #endif
 
     private func beginRestrictedAction() {
         actionWorkStart = work
@@ -4234,46 +3868,8 @@ public final class LoomRuntime {
                 if meterExpired { exceeded = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s" }
             }
             if let exceeded { recordLimit(exceeded, e, profiler); return .null }
-            #if !LOOM_NO_SWIFT_ENGINE
-            if profiler == nil, let value = runKernel(i, locals, allowance: VM.stepLimit) { return running && !actionCanProceed() ? .null : value }
-            #endif
-            return interpret(i, locals, profiler)
         }
-        #if LOOM_NO_SWIFT_ENGINE
         return interpret(i, locals, profiler)
-        #else
-        if let profiler { return interpret(i, locals, profiler) }
-        if stats.evaluations > LoomRuntime.treeWarm {
-            if treeState.isEmpty { treeState = [UInt8](repeating: 0, count: exprs.count) }
-            let state = treeState[i]
-            if state == LoomRuntime.treeReady, let t = trees[i] { return runTree(t, locals) }
-            if state < LoomRuntime.treeAfter {
-                setTreeState(i, state + 1)
-            } else if state == LoomRuntime.treeAfter {
-                if let t = buildTree(i) { return runTree(t, locals) }
-                fuse(from: i)
-            }
-        }
-        var steps = 1
-        let fast: Value?
-        switch exprs[i].fast {
-        case let .operand(o): fast = o.value(slots, locals, &steps)
-        case let .binary(a, b, op):
-            let x = a.value(slots, locals, &steps), y = b.value(slots, locals, &steps)
-            steps += VM.binaryCost(op, x, y)
-            fast = VM.binary(op, x, y)
-        case .none: fast = nil
-        }
-        if let v = fast { work += steps; return v }
-        if let value = search.eval(i, slots: slots, locals: locals, program: exprs, work: &work) { return value }
-        let isCostly = costlyCalls.contains(i)
-        let key = isCostly ? costlyKey(costlyCalls.calls[i], locals) : nil
-        if let key, let known = prepared?.result(of: key) { work += known.steps; return .string(known.text) }
-        let before = work
-        let value = runKernel(i, locals, allowance: LoomRuntimeLimits.appExpressionSteps) ?? interpret(i, locals, nil)
-        if isCostly || work - before >= LoomCostlyCall.leastSteps { noteCost(i, locals, value, key, work - before) }
-        return value
-        #endif
     }
 
     private func recordLimit(_ message: String, _ e: Int32, _ profiler: LoomProfiler?) {
@@ -4284,29 +3880,11 @@ public final class LoomRuntime {
     private func interpret(_ i: Int, _ locals: ValueBuffer, _ profiler: LoomProfiler?) -> Value {
         let probe = profiler?.probe, restricted = trust < .app, before = work
         var spent = 0
-        #if LOOM_NO_SWIFT_ENGINE
         probe?.beginEvaluation(Int32(i))
         let value = rustExpressions.evaluate(Int32(i), slots: exprs[i].deps.isEmpty ? [] : slots, locals: Array(locals), env: hostEnvironment ?? environment, work: &spent, app: !restricted)
         let pending = probe?.endEvaluation()
         work += spent
         if !(restricted && running), spent > (restricted ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps) { recordLimit("expression instruction limit", Int32(i), profiler) }
-        #else
-        if let probe { probe.prepare(exprs.count) } else { noteInterpreted(i) }
-        var stack = VMValues()
-        swap(&stack, &vmStack)
-        stack.calls = probe == nil ? calls(i) : nil
-        stack.probe = probe
-        probe?.beginEvaluation(Int32(i))
-        let program = probe != nil || fusedExprs.isEmpty ? exprs : fusedExprs
-        let value = VM.eval(program[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: program, work: &spent,
-                            allowance: restricted ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps, stack: &stack)
-        let pending = probe?.endEvaluation()
-        work += spent
-        spent -= stack.calls?.stepsInCalls ?? 0
-        stack.calls = nil
-        stack.probe = nil
-        swap(&stack, &vmStack)
-        #endif
         if let pending, let profiler {
             profiler.record(profiler.trace(pending.fault, frames: pending.frames, arguments: pending.arguments, document: document, redactor: redactor()))
         }
@@ -4317,34 +3895,8 @@ public final class LoomRuntime {
                 return .null
             }
         }
-        #if !LOOM_NO_SWIFT_ENGINE
-        if !restricted, probe == nil, spent >= LoomRuntime.expensiveSteps { compileNextTime(i, after: spent) }
-        #endif
         return value
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    @inline(never)
-    private func costlyKey(_ call: LoomCostlyCall?, _ locals: ValueBuffer) -> LoomCostlyCall.Key? {
-        guard let call else { return nil }
-        var stack = VMValues()
-        swap(&stack, &vmStack)
-        let key = call.key(slots: slots, locals: locals, environment: hostEnvironment ?? environment, exprs: exprs, stack: &stack)
-        swap(&stack, &vmStack)
-        return key
-    }
-
-    @inline(never)
-    private func noteCost(_ i: Int, _ locals: ValueBuffer, _ value: Value, _ known: LoomCostlyCall.Key?, _ steps: Int) {
-        guard let prepared, steps >= LoomCostlyCall.cheapSteps, case let .string(text) = value else { return costlyCalls.remove(i) }
-        if let known { return prepared.keep(text, steps: steps, of: known, nil, at: i) }
-        guard !examinedCalls.contains(i), !costlyCalls.contains(i) else { return }
-        examinedCalls.insert(i)
-        guard let call = LoomCostlyCall(i, exprs), let key = costlyKey(call, locals) else { return }
-        costlyCalls.insert(call, at: i)
-        prepared.keep(text, steps: steps, of: key, call, at: i)
-    }
-    #endif
 
     private lazy var callCancelAwaits: () -> Void = { [weak self] in
         self?.cancelPendingAwaits()
@@ -4668,9 +4220,6 @@ public final class LoomRuntime {
                 }) { return }
             }
             canPause = true
-            #endif
-            #if !LOOM_NO_SWIFT_ENGINE
-            if trust == .app, compiledTiers { runLoopKernel(current, &locals) }
             #endif
             let step = runAsyncOps(document.actions[Int(current)].ops, locals: &locals, exclusiveKey: exclusiveKey)
             switch step {

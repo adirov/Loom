@@ -53,6 +53,7 @@ pub fn evaluate<'a, T>(
     .eval_slow(expr, &locals);
     let (value, work) = match result {
         Ok(value) => (value, start - budget.left()),
+        Err(Error::Limit("instruction limit")) => (Value::Null, start - budget.left()),
         Err(Error::Limit(_)) => (Value::Null, Budget::expression_limit(trust) + 1),
         Err(e) => return Err(e),
     };

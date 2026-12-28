@@ -7686,7 +7686,7 @@ extern "C" fn loom_selection_marks(kind:u8,rects:*const ControlRect,count:usize,
 }
 
 control_calls! {
-    fn loom_selection_radius(height:f64) -> f64 = 0., if height.is_finite() && height>0. {height*0.25}else{0.};
+    fn loom_selection_radius(height:f64) -> f64 = 0., loom_render::selection_shape::radius(height);
     fn loom_selection_band(baseline:f64,height:f64,descent:f64,leading:f64) -> ControlRect = ControlRect::default(), find_text::selection_band(baseline,height,descent,leading);
 }
 

@@ -336,6 +336,7 @@ pub(super) fn end_blur(batch: &mut Batch<'_>, sigma: f32) {
 
 pub(super) struct Source {
     space: Affine,
+    plain_pictures: bool,
     page_alpha: f64,
     wholes: Vec<Whole>,
     waves: Vec<(usize, Wave)>,
@@ -363,6 +364,12 @@ pub(super) struct Source {
 }
 
 impl Source {
+    fn plain_pictures(scene: &drawing::Scene, source: &drawing::ExitSource) -> bool {
+        scene.commands[source.start..source.end].iter().all(|command| !matches!(command.step,
+            drawing::Step::Group { effect: drawing::Effect::Blur(_) | drawing::Effect::Mix(_), .. }
+        ))
+    }
+
     fn place(&mut self, start: usize) {
         let delta = start as isize - self.items.start as isize;
         let shift = |at: usize| (at as isize + delta) as usize;
@@ -414,6 +421,7 @@ impl Source {
         below.place(count);
         self.items = 0..below.items.end;
         self.saved = Some(Rc::new(whole));
+        self.plain_pictures &= below.plain_pictures;
         self.wholes.extend(below.wholes);
         self.waves.extend(below.waves);
         self.lenses.extend(below.lenses);
@@ -634,6 +642,7 @@ fn hold_unseen(
         lenses: held_lenses,
         joined: held_joined,
         space: batch.exit_space,
+        plain_pictures: Source::plain_pictures(scene, source),
         page_alpha: batch.pose.alpha,
         alpha,
         id: source.id,
@@ -766,6 +775,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         wholes: wholes(batch, held, &sweeps, start..end),
         waves: batch.waves.iter().filter(is_drawn).copied().collect(),
         space: batch.exit_space,
+        plain_pictures: Source::plain_pictures(scene, source),
         page_alpha: batch.pose.alpha,
         scroll_snap: batch.scroll_snap,
         lenses: lenses(batch, base, scene, source, start..end),
@@ -1127,6 +1137,17 @@ impl Groups {
                     ref shape => direct && shifts(shape),
                 });
                 let transformed = reaches_corner || (transformed && !scales);
+                let (items, opacity) = match items.split_last() {
+                    Some((Item { shape: Shape::Quad(_, _, super::super::Fill::FadeSheet { color, children }, ..), .. }, body))
+                        if *children as usize == body.len() && scales && size == 1. && !transformed
+                            && boost == 1. && is_plain && !blur && !frosted && source.fades.is_empty()
+                            && source.matched.is_empty() && source.arrivals.is_empty() && source.joined.is_empty()
+                            && source.sweeps.is_empty() =>
+                    {
+                        (body, opacity * f64::from(1. - color.a))
+                    }
+                    _ => (items, opacity),
+                };
                 if blur {
                     soft::loom_blur_begin();
                 }
@@ -1413,7 +1434,7 @@ impl Groups {
                     if is_even {
                         soft::loom_turn_end(size as f32, 0., 0., size as f32, x as f32, y as f32, opacity as f32);
                     } else {
-                        turned_layer(batch, start, turn, opacity)?;
+                        turned_layer(batch, start, turn, opacity, source.plain_pictures)?;
                     }
                 }
                 if blur {
@@ -1437,11 +1458,12 @@ fn placed(from: Affine, pose: Pose, [x, y]: [f64; 2], to: Affine) -> Affine {
     inner.then(pose).then(to)
 }
 
-fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64) -> Result<(), Error> {
+fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64, plain_pictures: bool) -> Result<(), Error> {
     use super::super::Fill;
     enum Piece {
         Quad(super::Quad),
         Path(Outline, gpui::Hsla),
+        Image(super::media::Draw),
     }
     let packed = |color: gpui::Hsla| u32::from(gpui::Rgba::from(color));
     let pieces: Vec<_> = stage(|s| {
@@ -1459,6 +1481,16 @@ fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64)
                 }))
             }
             Shape::Path(outline, Fill::Solid(color)) => Some(Piece::Path(outline.clone(), *color)),
+            Shape::Image(image) if plain_pictures && turn.straight() && image.radii == Default::default() && covers(&item.clip, &item.shape) => {
+                let at = drawing::Affine { tx: turn.tx, ty: turn.ty, ..drawing::Affine::scaled(turn.a, turn.d) };
+                Some(Piece::Image(super::media::Draw {
+                    bounds: placed_image(image.bounds, at),
+                    image: placed_image(image.image, at),
+                    radii: image.radii,
+                    opacity: image.opacity * opacity as f32,
+                    data: image.data.clone(),
+                }))
+            }
             _ => None,
         }).collect()
     });
@@ -1470,6 +1502,7 @@ fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64)
         match piece {
             Piece::Quad(quad) => batch.exact_quad(quad, turn, opacity)?,
             Piece::Path(path, color) => turned_path(&path, turn, super::faded(packed(color), opacity)),
+            Piece::Image(draw) => stage(|s| s.push(Some(draw.bounds), Shape::Image(draw))),
         }
     }
     Ok(())
@@ -1896,6 +1929,11 @@ pub(super) fn adjust_opacity(
     };
     let adjust_fill = |fill: &mut Fill, stops: &mut [(f32, gpui::Hsla)]| match fill {
         Fill::Solid(color) => packed(&mut color.a),
+        Fill::FadeSheet { color, .. } => {
+            let mut color = *color;
+            packed(&mut color.a);
+            *fill = Fill::Solid(color);
+        }
         Fill::Gradient { start, len, .. } => {
             let range = *start as usize..(*start as usize).saturating_add(usize::from(*len));
             if let Some(slice) = stops.get_mut(range) {
@@ -2152,6 +2190,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 7,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 1..2,
             arrivals: Vec::new(),
@@ -2196,6 +2235,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 0..1,
             scales: Vec::new(),
@@ -2422,6 +2462,7 @@ mod tests {
         let own = BoxShape { frame, radii: [0.; 4], smooth: false };
         let source = Source {
             id: 42,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 0..1,
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
@@ -2650,6 +2691,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 0..1,
             drops: Default::default(),

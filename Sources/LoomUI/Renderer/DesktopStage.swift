@@ -1969,7 +1969,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     private func key(_ kind: LoomEventKind, _ name: String, modifiers: UInt32) -> Input? {
         let typed = Unicode.Scalar(Self.letterKey()).flatMap { LoomKeyNames.code(of: String($0)) } ?? LoomKeyNames.otherLetter
-        guard let code = LoomKeyNames.code(of: name) ?? (name.count == 1 && name.first?.isWhitespace == false ? typed : nil) else { return nil }
+        guard let code = LoomKeyNames.code(of: name == "+" ? "=" : name == "_" ? "-" : name) ?? (name.count == 1 && name.first?.isWhitespace == false ? typed : nil) else { return nil }
         let event = Input(kind, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
         if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }

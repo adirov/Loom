@@ -7,6 +7,14 @@ fn all<'a>(text: &'a str, pattern: &str) -> Vec<&'a str> {
 }
 
 #[test]
+fn letter_lookup_agrees_with_the_pattern_for_every_scalar() {
+    let letters = Program::new(r"\p{L}", None).unwrap();
+    for c in '\0'..=char::MAX {
+        assert_eq!(letters.matches(c.encode_utf8(&mut [0; 4])), Some(loom_regex::is_letter(c)), "{c:?}");
+    }
+}
+
+#[test]
 fn matches_anywhere_in_the_text() {
     for (text, pattern, expected) in [
         ("say hello", "hello", true),

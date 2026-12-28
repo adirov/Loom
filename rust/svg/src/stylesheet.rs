@@ -67,12 +67,18 @@ fn expanded(name: &str) -> impl Iterator<Item = Option<&'static str>> {
 
 fn is_paint(value: &str) -> bool {
     let lower = text::lowercased(value);
-    lower == "none"
-        || lower == "inherit"
-        || ["url(", "var(", "context-"]
-            .iter()
-            .any(|p| text::starts_with(&lower, p))
+    matches!(
+        lower.as_str(),
+        "none" | "inherit" | "initial" | "context-fill" | "context-stroke"
+    ) || ["url(", "var("].iter().any(|p| text::starts_with(&lower, p))
         || color(value, Some(0)).is_some()
+}
+
+fn is_stroke_linejoin(value: &str) -> bool {
+    matches!(
+        value.trim_matches([' ', '\t', '\n', '\r', '\u{c}']).to_ascii_lowercase().as_str(),
+        "miter" | "miter-clip" | "arcs" | "round" | "bevel" | "inherit" | "initial"
+    )
 }
 
 fn is_space(byte: u8) -> bool {
@@ -170,7 +176,9 @@ fn without_comments(css: &str) -> Cow<'_, str> {
                 i += 1;
             }
             i = bytes.len().min(i + 2);
-            out.push(b' ');
+            if !matches!(bytes.get(i), Some(b'.' | b'#' | b'[' | b':')) {
+                out.push(b' ');
+            }
         } else if rest.starts_with(b"<!--") {
             i += 4;
         } else if rest.starts_with(b"-->") {
@@ -293,7 +301,7 @@ enum Outcome {
 #[derive(Default)]
 struct Compound {
     kind: Option<String>,
-    root: bool,
+    root: usize,
     ids: Vec<String>,
     classes: Vec<String>,
     attributes: Vec<(String, Option<String>)>,
@@ -301,7 +309,7 @@ struct Compound {
 
 impl Compound {
     fn specificity(&self) -> usize {
-        let middle = self.classes.len() + self.attributes.len() + usize::from(self.root);
+        let middle = self.classes.len() + self.attributes.len() + self.root;
         (self.ids.len().min(1023) << 20)
             | (middle.min(1023) << 10)
             | usize::from(self.kind.is_some())
@@ -315,7 +323,7 @@ impl Compound {
 
     fn matches(&self, node: &Node, elements: &[Element], root: bool, source: &str) -> bool {
         let element = &elements[node.element];
-        if self.kind.as_ref().is_some_and(|kind| *kind != element.name) || (self.root && !root) {
+        if self.kind.as_ref().is_some_and(|kind| *kind != element.name) || (self.root > 0 && !root) {
             return false;
         }
         let attrs = &element.attrs;
@@ -433,10 +441,19 @@ impl Sheet {
             .into_iter()
             .map(text::trimmed_lines)
             .collect();
-        if queries.is_empty() || queries.iter().any(|q| matches!(*q, "" | "all" | "screen")) {
+        fn simple(q: &str) -> &str {
+            q.strip_prefix("only")
+                .filter(|rest| rest.starts_with(char::is_whitespace))
+                .map_or(q, str::trim_start)
+        }
+        if queries.is_empty()
+            || queries
+                .iter()
+                .any(|q| matches!(simple(q), "" | "all" | "screen"))
+        {
             return true;
         }
-        if queries.iter().any(|q| *q != "print") {
+        if queries.iter().any(|q| simple(q) != "print") {
             self.note("media conditions in style sheets are ignored with their rules".into());
         }
         false
@@ -557,7 +574,9 @@ impl Sheet {
             if text::contains_char(&declaration, '{') || text::contains_char(&declaration, ';') {
                 continue;
             }
-            let name = text::lowercased(text::trimmed_lines(&declaration[..colon]));
+            let name = declaration[..colon]
+                .trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
+                .to_ascii_lowercase();
             let (value, important) =
                 strip_important(text::trimmed_lines(&declaration[colon + 1..]));
             if name == "transform" {
@@ -570,6 +589,9 @@ impl Sheet {
             }
             if is_paint_property(&name) && !is_paint(value) {
                 self.note(format!("unknown paint {}", text::prefix(value, 32)));
+                continue;
+            }
+            if name == "stroke-linejoin" && !is_stroke_linejoin(value) {
                 continue;
             }
             let name: Rc<str> = name.into();
@@ -791,9 +813,18 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
     let fixed: HashSet<String> = inline_declarations(&inline)
         .filter_map(|declaration| {
             let colon = text::find_char(&declaration, ':')?;
-            strip_important(&declaration[colon + 1..])
-                .1
-                .then(|| text::lowercased(text::trimmed_lines(&declaration[..colon])))
+            let (value, is_important) =
+                strip_important(text::trimmed_lines(&declaration[colon + 1..]));
+            if !is_important {
+                return None;
+            }
+            let name = declaration[..colon]
+                .trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
+                .to_ascii_lowercase();
+            if is_paint_property(&name) && !is_paint(value) {
+                return None;
+            }
+            Some(name)
         })
         .collect();
     let mut important = String::new();
@@ -819,12 +850,20 @@ fn is_name_byte(byte: u8) -> bool {
 }
 
 fn is_name(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| is_name_byte(b) || b == b':')
+    let mut at = 0;
+    identifier(text.as_bytes(), &mut at).is_some() && at == text.len()
 }
 
 fn identifier(source: &[u8], i: &mut usize) -> Option<String> {
     let start = *i;
     if source.get(*i).is_none_or(u8::is_ascii_digit) {
+        return None;
+    }
+    if source.get(*i) == Some(&b'-')
+        && !source.get(*i + 1).is_some_and(|&b| {
+            b.is_ascii_alphabetic() || matches!(b, b'_' | b'-') || b >= 0x80
+        })
+    {
         return None;
     }
     while source.get(*i).is_some_and(|&b| is_name_byte(b)) {
@@ -895,10 +934,10 @@ fn compound(prelude: &str, source: &[u8], i: &mut usize) -> Option<Compound> {
             }
             b':' => {
                 *i += 1;
-                if identifier(source, i)? != "root" {
+                if !identifier(source, i)?.eq_ignore_ascii_case("root") {
                     return None;
                 }
-                out.root = true;
+                out.root += 1;
             }
             b'[' => out.attributes.push(attribute(prelude, source, i)?),
             _ => break,
@@ -939,7 +978,9 @@ fn attribute(prelude: &str, source: &[u8], i: &mut usize) -> Option<(String, Opt
             value = text::drop_ends(value);
         }
         _ => {
-            if !is_name(value) {
+            let mut at = 0;
+            identifier(value.as_bytes(), &mut at)?;
+            if at != value.len() {
                 return None;
             }
         }
@@ -986,6 +1027,49 @@ mod tests {
         let svg = "<svg viewBox='0 0 100 100'><style>.a{fill:red}</style><rect width='5' height='5' class='a\u{a0}b'/></svg>";
         let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
         let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_00ff));
+    }
+
+    #[test]
+    fn repeated_root_increases_specificity() {
+        let svg = "<svg viewBox='0 0 100 100'><style>:root:root rect{fill:red} :root rect{fill:blue}</style><rect width='5' height='5'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0xff00_00ff));
+    }
+
+    #[test]
+    fn invalid_important_does_not_hide_valid_paint() {
+        let svg = "<svg viewBox='0 0 100 100'><style>rect{fill:blue!important}</style><rect width='5' height='5' style='fill:bogus!important'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_ffff));
+    }
+
+    #[test]
+    fn comment_does_not_create_descendant_selector() {
+        let svg = "<svg viewBox='0 0 100 100'><style>rect/**/.a{fill:red}</style><rect width='5' height='5' class='a'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0xff00_00ff));
+    }
+
+    #[test]
+    fn root_pseudo_class_is_ascii_case_insensitive() {
+        let svg = "<svg viewBox='0 0 10 10'><style>:ROOT rect{fill:red}</style><rect width='4' height='4'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0xff00_00ff));
+    }
+
+    #[test]
+    fn invalid_identifier_and_unquoted_numeric_attribute_are_rejected() {
+        let dash = "<svg viewBox='0 0 10 10'><style>.-1{fill:red}</style><rect width='4' height='4' class='-1'/></svg>";
+        let node = crate::compile(dash, &crate::Limits::APP).unwrap().vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_00ff));
+
+        let num = "<svg viewBox='0 0 10 10'><style>[width=4]{fill:red}</style><rect width='4' height='4'/></svg>";
+        let node = crate::compile(num, &crate::Limits::APP).unwrap().vector.nodes.into_iter().find(|n| !n.group).unwrap();
         assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_00ff));
     }
 }

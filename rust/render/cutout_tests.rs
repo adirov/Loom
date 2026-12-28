@@ -69,17 +69,17 @@ fn cuts(scale: f32, shape: &str) -> Vec<image::RgbaImage> {
 #[test]
 fn cut_and_copy_have_different_backdrop_rules() {
     let _guard = media::tests::exclusive();
-    let shots = cuts(1., "5d11eeee");
+    let shots = cuts(1., "1418f340");
     for (a, b) in [(1, 2), (1, 4), (2, 5), (4, 7), (5, 8)] {
         assert!(shots[a] != shots[b], "cut {a} and {b}");
     }
     assert!(shots[0] == shots[3]);
     for (index, pixel) in [
         (0, [0, 0, 0, 255]),
-        (1, [17, 12, 6, 255]),
-        (2, [88, 17, 222, 255]),
-        (4, [155, 114, 52, 255]),
-        (5, [46, 14, 97, 255]),
+        (1, [191, 140, 64, 255]),
+        (2, [148, 111, 109, 255]),
+        (4, [228, 167, 76, 255]),
+        (5, [173, 128, 83, 255]),
     ] {
         assert_eq!(shots[index].get_pixel(33, 30).0, pixel);
     }

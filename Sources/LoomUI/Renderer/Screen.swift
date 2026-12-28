@@ -680,6 +680,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         follow(scale: scale)
         clock.advance(to: time, resumingFrames: resumingFrames, with: rootScreen.clock)
         if !keepsTimers { advanceTimers(to: time) }
+        type.spoilers.time = time
         #if os(Linux) || os(Windows)
         if drawRustPage(size, scale: scale, time: time, canvas: canvas) { return finishRustPage(at: time) }
         #endif
@@ -707,7 +708,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             return true
         }
-        type.spoilers.time = time
         type.sweep()
         session.engine.scale = CGFloat(scale)
         session.engine.interfaceScale = RenderWindows.current.interfaceScale
@@ -1189,6 +1189,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func uncover(_ e: Element) {
+        type.spoilers.time = clock.now
         type.spoilers.reveal(e)
         spoilersChanged?()
         if let hosted = type.hosted(e) { return hostedTexts = hostedTexts.mapValues { $0 === hosted ? hosted.uncovered(at: type.spoilers.time) : $0 } }
@@ -2905,6 +2906,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func twist(_ p: CGPoint, by degrees: Double, _ phase: Pinch) { route(.rotate, p, by: degrees, phase) }
 
     private func route(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Pinch) {
+        wakeHostedPage()
         var route = pinches[kind] ?? PinchRoute()
         if phase == .began {
             route.child = pointerPinchTarget(kind) == nil ? child(p) : pressedChild
@@ -3187,11 +3189,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func forEachVisibleField(pickers: Bool = false, _ body: (Element) -> Void) {
-        func visit(_ e: Element) {
+        runtime.root.forEachInSubtree { e in
             if Field.takes(e) || pickers && e.kind == .timePicker, fieldIsVisible(e) { body(e) }
         }
-        visit(runtime.root)
-        runtime.root.forEachDescendant(visit)
     }
 
     private static let tabKinds = Field.kinds.union([.timePicker])

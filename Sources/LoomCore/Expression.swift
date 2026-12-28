@@ -5,14 +5,6 @@ enum Operand: Hashable {
     case local(Int)
     case localField(Int, LoomFieldSite)
 
-    func isLoopInvariant(before base: Int) -> Bool {
-        switch self {
-        case .slot, .constant: return true
-        case let .local(index): return index < base
-        case .slotField, .localField: return false
-        }
-    }
-
     init?(_ i: Instr) {
         switch i {
         case let .push(v): self = .constant(v)
@@ -53,30 +45,11 @@ final class ExprFieldDeps: Hashable {
 public struct Expr: Hashable {
     var fast: FastPath = .none
     public var usesLocals: Bool
-    public private(set) var calls = false, compiles = false
-    var iterates = false
+    public private(set) var calls = false
     private(set) var refinable = false
-    private(set) var extendsLocal = false
-    private var costlyBits: UInt8 = 0
     public var code: [Instr]
-    var exec: [Instr] = []
     private var depSet: SlotSet
     private var fieldInfo: ExprFieldDeps?
-
-    private(set) var costlyHeight: Int? {
-        @inline(__always) get { costlyBits & 63 == 0 ? nil : Int(costlyBits & 63) - 1 }
-        set { costlyBits = costlyBits & 192 | (newValue.map { UInt8($0 + 1) } ?? 0) }
-    }
-
-    private(set) var reachesCostly: Bool {
-        @inline(__always) get { costlyBits & 64 != 0 }
-        set { costlyBits = costlyBits & 191 | (newValue ? 64 : 0) }
-    }
-
-    private(set) var asksHost: Bool {
-        get { costlyBits & 128 != 0 }
-        set { costlyBits = costlyBits & 127 | (newValue ? 128 : 0) }
-    }
 
     public var deps: SlotSet {
         @inline(__always) get { depSet }
@@ -142,7 +115,7 @@ public struct Expr: Hashable {
         }
         let end = code.last == .unary(.not) ? code.count - 1 : code.count
         if let direct = Self.selectorFromPrefix(code, end: end) { return direct }
-        guard !calls, !iterates, code.count >= 6 else { return nil }
+        guard !calls, code.count >= 6 else { return nil }
         let condEnd: Int
         if case .jumpIfFalse = code[3] {
             condEnd = 3
@@ -159,13 +132,12 @@ public struct Expr: Hashable {
     }
 
     struct Facts {
-        fileprivate private(set) var usesLocals = false, builds = false, iterates = false, applies = false
+        fileprivate private(set) var usesLocals = false, iterates = false, applies = false
         fileprivate private(set) var deps = SlotSet(), whole = SlotSet()
         fileprivate private(set) var fields: [SlotField] = []
         fileprivate private(set) var callers: [(index: Int, end: Int, lowest: Int)] = []
         fileprivate private(set) var edges: [(index: Int32, base: UInt8?)] = []
         fileprivate private(set) var callsLater = false
-        fileprivate private(set) var shown: [Int32] = []
         private var openSlot: Int?
         private var lowestLocal = Int.max
         private var expression = 0
@@ -178,7 +150,6 @@ public struct Expr: Hashable {
             case let .local(local): add(local: local)
             case let .apply(f, _): add(apply: f)
             case let .each(_, f, base): add(each: f, base)
-            case .makeRecord, .makeList, .index: addBuilding()
             default: break
             }
         }
@@ -227,10 +198,6 @@ public struct Expr: Hashable {
             if Int(f) > expression { callsLater = true }
         }
 
-        mutating func addBuilding() { builds = true }
-
-        mutating func add(shown index: Int32) { shown.append(index) }
-
         fileprivate mutating func finish(calls: Bool) {
             if calls { callers.append((expression, edges.count, lowestLocal)) }
             expression += 1
@@ -240,91 +207,12 @@ public struct Expr: Hashable {
             }
             if !fields.isEmpty { fields = [] }
             usesLocals = false
-            builds = false
             iterates = false
             applies = false
             lowestLocal = Int.max
             openSlot = nil
         }
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    func fusing() -> Expr {
-        var e = self
-        e.exec = Expr.fused(code)
-        return e
-    }
-
-    static func fused(_ code: [Instr]) -> [Instr] {
-        var fusable = false
-        var jumps = false
-        for n in code.indices {
-            switch code[n] {
-            case .jump, .jumpIfFalse, .shortCircuit:
-                jumps = true
-            case .local:
-                if n + 1 < code.count, case .field = code[n + 1] { fusable = true }
-                else if n + 2 < code.count, case .index = code[n + 2] { fusable = true }
-            default:
-                break
-            }
-        }
-        guard fusable else { return [] }
-        var targets: [Bool] = []
-        if jumps {
-            targets = [Bool](repeating: false, count: code.count + 1)
-            for i in code {
-                switch i {
-                case let .jump(t), let .jumpIfFalse(t), let .shortCircuit(_, t): if t >= 0 && Int(t) <= code.count { targets[Int(t)] = true }
-                default: break
-                }
-            }
-        }
-        func isTarget(_ i: Int) -> Bool { jumps && targets[i] }
-        var out: [Instr] = []
-        out.reserveCapacity(code.count)
-        var map: [Int] = jumps ? [Int](repeating: 0, count: code.count + 1) : []
-        var i = 0
-        var changed = false
-        while i < code.count {
-            if jumps { map[i] = out.count }
-            if case let .local(l) = code[i], i + 1 < code.count, !isTarget(i + 1) {
-                if case let .field(f) = code[i + 1] {
-                    out.append(.localField(l, f))
-                    if jumps { map[i + 1] = out.count - 1 }
-                    i += 2
-                    changed = true
-                    continue
-                }
-                if i + 2 < code.count, !isTarget(i + 2), case let .push(.int(k)) = code[i + 1], case .index = code[i + 2], k >= 0, k <= Int(Int32.max) {
-                    out.append(.localIndex(l, Int32(k)))
-                    if jumps {
-                        map[i + 1] = out.count - 1
-                        map[i + 2] = out.count - 1
-                    }
-                    i += 3
-                    changed = true
-                    continue
-                }
-            }
-            out.append(code[i])
-            i += 1
-        }
-        guard changed else { return [] }
-        guard jumps else { return out }
-        map[code.count] = out.count
-        func target(_ t: Int32) -> Int32 { Int32(t >= 0 && Int(t) < map.count ? map[Int(t)] : out.count) }
-        for j in out.indices {
-            switch out[j] {
-            case let .jump(t): out[j] = .jump(target(t))
-            case let .jumpIfFalse(t): out[j] = .jumpIfFalse(target(t))
-            case let .shortCircuit(op, t): out[j] = .shortCircuit(op, target(t))
-            default: break
-            }
-        }
-        return out
-    }
-    #endif
 
     @inline(__always)
     private static func scanCalls(_ code: [Instr], _ visit: (Int32, UInt8?) -> Void) -> Int {
@@ -348,67 +236,15 @@ public struct Expr: Hashable {
 
     public var lowestLocal: Int { Expr.scanCalls(code) { _, _ in } }
 
-    public static func link(_ exprs: inout [Expr], shownBy nodes: [Node] = []) {
+    public static func link(_ exprs: inout [Expr]) {
         guard exprs.contains(where: \.calls) else { return }
         var facts = Facts()
         for expr in exprs {
             if expr.calls { for instruction in expr.code { facts.add(instruction) } }
             facts.finish(calls: expr.calls)
         }
-        for node in nodes {
-            for case let .expr(index) in node.props.lazy.map(\.value) { facts.add(shown: index) }
-        }
         link(&exprs, facts)
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    private static func markReduceBodies(_ exprs: inout [Expr]) {
-        var bodies = Set<Int32>()
-        for i in exprs.indices where exprs[i].iterates {
-            for case let .each(.reduce, f, _) in exprs[i].code where exprs.indices.contains(Int(f)) && bodies.insert(f).inserted {
-                exprs[Int(f)].extendsLocal = extendsLocal(exprs[Int(f)].code)
-            }
-        }
-    }
-
-    private static func markCostlyCalls(_ exprs: inout [Expr], _ facts: Facts) {
-        let found = CallCosts.findCostly(in: exprs, facts.callers, facts.edges, shown: facts.shown)
-        for (i, height, asksHost) in found.costly {
-            exprs[i].costlyHeight = height
-            exprs[i].asksHost = asksHost
-            exprs[i].compiles = true
-        }
-        for i in found.reaching { exprs[i].reachesCostly = true }
-    }
-
-    static func extendsLocal(_ code: [Instr]) -> Bool {
-        let end = code.count - 1
-        guard end >= 2, case .local = code[0], case .binary(.add) = code[end] else { return false }
-        var heights = [Int?](repeating: nil, count: code.count)
-        heights[1] = 0
-        for pc in 1..<end {
-            guard let height = heights[pc] else { return false }
-            func reaches(_ target: Int, _ height: Int) -> Bool {
-                guard height >= 0, height < VM.stackLimit, target > pc, target <= end, (heights[target] ?? height) == height else { return false }
-                heights[target] = height
-                return true
-            }
-            switch code[pc] {
-            case let .jump(target):
-                guard reaches(Int(target), height) else { return false }
-            case let .jumpIfFalse(target):
-                guard reaches(Int(target), height - 1), reaches(pc + 1, height - 1) else { return false }
-            case let .shortCircuit(_, target):
-                guard height > 0, reaches(Int(target), height), reaches(pc + 1, height - 1) else { return false }
-            case .frame, .store: return false
-            default:
-                let taken = code[pc].popCount
-                guard height >= taken, reaches(pc + 1, height - taken + 1) else { return false }
-            }
-        }
-        return heights[end] == 1
-    }
-    #endif
 
     func start(before local: Int) -> Expr? {
         guard let join = code.last else { return nil }
@@ -435,12 +271,6 @@ public struct Expr: Hashable {
     static func link(_ exprs: inout [Expr], _ facts: Facts) {
         let callers = facts.callers, edges = facts.edges
         guard !callers.isEmpty else { return }
-        #if !LOOM_NO_SWIFT_ENGINE
-        defer {
-            markReduceBodies(&exprs)
-            markCostlyCalls(&exprs, facts)
-        }
-        #endif
         var captured: [Int: Int] = [:]
         var visits: [Int] = [], changes: [Int] = []
         if facts.callsLater {
@@ -538,9 +368,9 @@ extension Expr {
         facts.finishSlot()
         let calls = facts.applies || facts.iterates
         let fieldInfo = facts.fields.isEmpty && facts.whole == facts.deps ? nil : ExprFieldDeps(whole: facts.whole, fields: facts.fields)
-        let deps = facts.deps, usesLocals = facts.usesLocals, iterates = facts.iterates
-        let compiles = calls || (facts.builds && code.count >= 6), refinable = facts.applies && !facts.whole.isEmpty
+        let deps = facts.deps, usesLocals = facts.usesLocals
+        let refinable = facts.applies && !facts.whole.isEmpty
         facts.finish(calls: calls)
-        return Expr(fast: fastPath(code), usesLocals: usesLocals, calls: calls, compiles: compiles, iterates: iterates, refinable: refinable, code: code, depSet: deps, fieldInfo: fieldInfo)
+        return Expr(fast: fastPath(code), usesLocals: usesLocals, calls: calls, refinable: refinable, code: code, depSet: deps, fieldInfo: fieldInfo)
     }
 }

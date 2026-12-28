@@ -202,27 +202,6 @@ public final class LoomEvaluationProbe {
         return found
     }
 
-    #if !LOOM_NO_SWIFT_ENGINE
-    func fault(_ kind: Fault, _ stack: VMValues, callee: Int32 = -1, base: Int = -1, count: Int = 0) {
-        guard pending == nil else { return }
-        var exprs: [Int32] = []
-        var arguments: [[Value]] = []
-        func values(_ base: Int, _ count: Int) -> [Value] {
-            guard base >= 0 else { return [] }
-            return (0..<min(count, 4)).map { stack.at(base + $0) ?? .null }
-        }
-        if callee >= 0 {
-            exprs.append(callee)
-            arguments.append(values(base, count))
-        }
-        for frame in frames.reversed().prefix(48) {
-            exprs.append(frame.expr)
-            arguments.append(values(frame.base, frame.count))
-        }
-        pending = PendingFault(fault: kind, frames: exprs, arguments: arguments)
-    }
-    #endif
-
     func clearCounters() {
         for i in calls.indices {
             calls[i] = 0

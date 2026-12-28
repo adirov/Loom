@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 private final class SnapshotMedia: LoomNativeSnapshotControl {
     let view = NSView()
@@ -13,17 +13,24 @@ private final class SnapshotMedia: LoomNativeSnapshotControl {
 }
 
 final class NativeSnapshotTests: XCTestCase {
-    private func drain() {
-        for _ in 0..<4 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-    }
-
-    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
+    private func pixels(_ image: CGImage) -> [UInt8] {
         let w = image.width, h = image.height
         var out = [UInt8](repeating: 0, count: w * h * 4)
         let ctx = CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let i = (y * w + x) * 4
+        return out
+    }
+
+    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
+        let i = (y * image.width + x) * 4, out = pixels(image)
         return Array(out[i..<(i + 4)])
+    }
+
+    func testDetachedSnapshotIncludesTheLastPageUpdate() throws {
+        let view = LoomView(document: try LoomCompiler.compile("state ink = \"#ff0000\"\nRect().fill(ink).frame(width: 20, height: 20)"), frame: CGRect(x: 0, y: 0, width: 20, height: 20), trust: .app)
+        XCTAssertEqual(pixel(try XCTUnwrap(view.snapshotImage(scale: 1)), 10, 10), [255, 0, 0, 255])
+        view.set("ink", "#0000ff"); view.updateNow()
+        XCTAssertEqual(pixel(try XCTUnwrap(view.snapshotImage(scale: 1)), 10, 10), [0, 0, 255, 255])
     }
 
     func testCompilerKeepsSnapshotSourcesAsLayers() throws {
@@ -50,13 +57,15 @@ final class NativeSnapshotTests: XCTestCase {
             }
         }
         """, trust: .app)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-        let control = SnapshotMedia()
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app), control = SnapshotMedia()
         view.media = { _, _ in control }
         let window = makeWindow(view, deferred: true)
         defer { window.close() }
-        view.updateNow()
-        drain()
+        func update() {
+            view.updateNow()
+            for _ in 0..<4 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        update()
         let first = try XCTUnwrap(control.snapshots.last ?? nil)
         XCTAssertEqual(first.rect.origin.x, 18, accuracy: 0.5)
         XCTAssertEqual(first.rect.origin.y, 28, accuracy: 0.5)
@@ -69,12 +78,10 @@ final class NativeSnapshotTests: XCTestCase {
         XCTAssertLessThan(centre[2], 40)
         XCTAssertEqual(pixel(image, 0, 0)[3], 0, "padding is transparent")
         let count = control.snapshots.count
-        view.updateNow()
-        drain()
+        update()
         XCTAssertEqual(control.snapshots.count, count, "an unchanged source is not captured again")
         view.runtime.set("color", .string("#0000FF"))
-        view.updateNow()
-        drain()
+        update()
         let blue = try XCTUnwrap(control.snapshots.last??.image)
         let p = pixel(blue, blue.width / 2, blue.height / 2)
         XCTAssertGreaterThan(p[2], 200)
@@ -90,8 +97,7 @@ final class NativeSnapshotTests: XCTestCase {
             Media("diamond").snapshotSource(["integral"], padding: 2).frame(width: 60, height: 60)
         }.background("#000000")
         """, trust: .app)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 240, height: 80), trust: .app, rendersInitially: false)
-        let control = SnapshotMedia()
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 240, height: 80), trust: .app, rendersInitially: false), control = SnapshotMedia()
         view.media = { _, _ in control }
         let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
@@ -99,13 +105,9 @@ final class NativeSnapshotTests: XCTestCase {
         defer { window.close() }
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         clock.advance()
-        let one = try XCTUnwrap(control.snapshots.last ?? nil)
-        let oneImage = try XCTUnwrap(one.image)
-        let lit = { (image: CGImage) -> Int in
-            let w = image.width, h = image.height
-            var out = [UInt8](repeating: 0, count: w * h * 4)
-            let ctx = CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let one = try XCTUnwrap(control.snapshots.last ?? nil), oneImage = try XCTUnwrap(one.image)
+        func lit(_ image: CGImage) -> Int {
+            let out = pixels(image)
             return stride(from: 3, to: out.count, by: 4).filter { out[$0] > 128 }.count
         }
         XCTAssertGreaterThan(lit(oneImage), 10, "the glyph is drawn in the first frame's capture")

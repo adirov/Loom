@@ -173,7 +173,7 @@ public final class LoomLiveRegistry {
                 librariesPath: String? = nil, readLibraries: @escaping () -> LoomLibraries? = { nil },
                 readStrings: @escaping () -> [String: [String: String]]? = { nil }, tooling: LoomHostTooling = LoomHostProfile.current.tooling,
                 debounce: TimeInterval = 0.15, longestDelay: TimeInterval = 1, checkoutCompiler: CheckoutCompiler? = nil) {
-        self.checkoutCompiler = ProcessInfo.processInfo.environment["LOOM_SWIFT_COMPILER"] == "1" ? nil : checkoutCompiler
+        self.checkoutCompiler = checkoutCompiler
         self.root = Self.canonicalURL(root)
         self.tooling = tooling
         self.debounce = debounce

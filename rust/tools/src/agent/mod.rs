@@ -8,9 +8,10 @@ use crate::{
     export::pretty,
     files, find, json,
     protocol::{Fields, object},
+    repair::{Findings, Fix, repair_with},
     runner::{ast, budget, contracts::test as contract_test, drive, graph},
 };
-use loom_compiler::{CompileError, Document, Options, Trust};
+use loom_compiler::{CompileError, Compiled, Document, Options, Trust};
 use std::{
     collections::BTreeMap,
     fs,
@@ -161,6 +162,43 @@ fn list<'a>(strings: impl Iterator<Item = &'a str>) -> Value {
     Value::list(strings.map(Value::string).collect())
 }
 
+type Checked = std::result::Result<Compiled, CompileError>;
+
+impl Findings for Checked {
+    fn total(&self) -> usize {
+        self.as_ref().map_or(1, |c| c.warnings.len())
+    }
+
+    fn has_error(&self) -> bool {
+        self.is_err()
+    }
+
+    fn fixes(&self) -> Vec<&Fix> {
+        self.iter()
+            .flat_map(|c| &c.warnings)
+            .filter_map(|w| w.fix.as_deref())
+            .collect()
+    }
+}
+
+fn warning(w: &CompileError, file: &str) -> Value {
+    let mut issue = Record::empty();
+    issue.set("file", Value::string(w.file.as_deref().unwrap_or(file)));
+    issue.set("line", Value::Int(w.line as i64));
+    issue.set("column", Value::Int(w.column as i64));
+    issue.set("severity", Value::string("warning"));
+    let message = w
+        .message
+        .lines()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    issue.set("message", Value::string(&message.join(" ")));
+    if w.fix.is_some() {
+        issue.set("repairable", Value::Bool(true));
+    }
+    Value::Record(issue)
+}
+
 impl Host {
     fn id<'a>(&self, args: &'a Value) -> Result<&'a str> {
         let name = required(args, "id")?;
@@ -191,6 +229,11 @@ impl Host {
         id: Option<&str>,
         trust: Trust,
     ) -> std::result::Result<Document, CompileError> {
+        self.compile_source(source, id, trust, false)
+            .map(|c| c.document)
+    }
+
+    fn compile_source(&self, source: &str, id: Option<&str>, trust: Trust, lints: bool) -> Checked {
         let file = id
             .and_then(|key| self.bundled.get(key))
             .map(PathBuf::as_path);
@@ -203,10 +246,14 @@ impl Host {
             prelude: env.prelude.as_ref(),
             resolver: Some(&resolve),
             source_id: file.and_then(Path::to_str),
-            lints: false,
+            lints,
             pixels: false,
         };
-        loom_compiler::compile(source, &options).map(|c| c.document)
+        if lints {
+            loom_compiler::compile_with_performance_checks(source, &options)
+        } else {
+            loom_compiler::compile(source, &options)
+        }
     }
 
     fn baseline(&self, id: &str) -> Option<Document> {
@@ -224,23 +271,52 @@ impl Host {
         ast::apply(&source, edits)
     }
 
-    fn check(&self, id: Option<&str>, source: &str) -> Result<Value> {
+    fn check(&self, id: Option<&str>, supplied: Option<&str>, fix: bool) -> Result<Value> {
+        let current = id.and_then(|id| self.source(id).ok());
+        let source = supplied.or(current.as_deref()).ok_or("missing source")?;
         if let Some(problem) = id.and_then(|id| self.refusal(id)) {
             return Err(problem);
         }
         let start = std::time::Instant::now();
         let mut out = Record::empty();
-        if let Some(id) = id
-            && let Ok(before) = self.source(id)
-        {
-            let diff = crate::diff::short(&before, source, &format!("{id}.loom"));
-            if !diff.is_empty() {
-                out.set("diff", Value::string(&diff))
+        let file = format!("{}.loom", id.unwrap_or("screen"));
+        let compile = |text: &str| self.compile_source(text, id, Trust::User, true);
+        let first = compile(source);
+        let (source, checked) = if fix {
+            let mut repaired = Vec::new();
+            let (after, checked) = repair_with(source, first, compile, |report, fixes| {
+                if let Ok(c) = report {
+                    repaired.extend(
+                        c.warnings
+                            .iter()
+                            .filter(|w| w.fix.as_deref().is_some_and(|f| fixes.contains(&f)))
+                            .map(|w| warning(w, &file)),
+                    );
+                }
+            });
+            out.set("repaired", Value::list(repaired));
+            out.set("source", Value::string(&after));
+            let diff = crate::diff::short(source, &after, &file);
+            out.set("diff", Value::string(&diff));
+            (after, checked)
+        } else {
+            if let Some(before) = current.as_deref() {
+                let diff = crate::diff::short(before, source, &file);
+                if !diff.is_empty() {
+                    out.set("diff", Value::string(&diff));
+                }
             }
-        }
-        match self.compile(source, id, Trust::User) {
-            Ok(doc) => {
-                out.set("findings", Value::list(vec![]));
+            (std::borrow::Cow::Borrowed(source), first)
+        };
+        match checked {
+            Ok(compiled) => {
+                let doc = compiled.document;
+                let findings = compiled
+                    .warnings
+                    .iter()
+                    .map(|w| warning(w, &file))
+                    .collect();
+                out.set("findings", Value::list(findings));
                 out.set(
                     "compileMs",
                     Value::Double((start.elapsed().as_secs_f64() * 10000.).round() / 10.),
@@ -553,15 +629,17 @@ impl Host {
                 ]))
             }
             "loom_check" => {
+                let fix = matches!(args.field("fix"), Value::Bool(true));
                 if args.contains("edits") {
-                    self.check(Some(self.id(args)?), &self.patch(args)?)
+                    self.check(Some(self.id(args)?), Some(&self.patch(args)?), fix)
                 } else {
-                    self.check(args.string("id"), required(args, "source")?)
+                    self.check(args.string("id"), args.string("source"), fix)
                 }
             }
             "loom_graph" => self.graph(args),
             "loom_write_screen" | "loom_edit_screen" => self.write(name, args),
-            "loom_revert_screen" => self.revert(args),
+            "loom_revert_screen" => self.revert(self.id(args)?),
+            "loom_revert_components" => self.revert(crate::overrides::history::COMPONENTS_ID),
             "loom_history" => self.history(args),
             "loom_undo" | "loom_redo" | "loom_goto" => self.step(name, args),
             "loom_version" => Ok(self.version()),

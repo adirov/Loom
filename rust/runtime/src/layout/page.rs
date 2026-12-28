@@ -163,6 +163,13 @@ pub struct TextItem<'a> {
     pub instance: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MarkedText {
+    pub from: u32,
+    pub to: u32,
+    pub color: u32,
+}
+
 pub struct TextSpot {
     pub layout: [u64; 3],
     pub press_index: Option<usize>,
@@ -329,6 +336,7 @@ pub struct PageLayout {
     drafts: Vec<Draft>,
     pub(crate) codes: Vec<TypedCode>,
     given_drafts: Vec<InstanceId>,
+    pub row_generation: u64,
     pub row_keep: Option<f64>,
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
@@ -387,6 +395,7 @@ pub struct PageLayout {
     pub(crate) text_paths: crate::display::TextPaths,
     pub(crate) text_rolls: crate::display::TextRolls,
     pub(crate) uncovered_texts: crate::display::UncoveredTexts,
+    marked: Option<(InstanceId, MarkedText)>,
     pub(crate) found_marks: crate::display::FoundMarks,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
@@ -399,6 +408,7 @@ pub struct PageLayout {
     pub(crate) load_more: super::load_more::LoadMore,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
     pub(crate) page_offset: Option<f64>,
+    pub(crate) other_page_offset: Option<Option<f64>>,
     pub(crate) pin_shifts: HashMap<InstanceId, f64>,
     pub(crate) game_queries: Option<crate::host::GameLink>,
     pub(crate) physics_heard: crate::display::PhysicsHeard,
@@ -512,6 +522,7 @@ impl Default for PageLayout {
             drafts: Vec::new(),
             codes: Vec::new(),
             given_drafts: Vec::new(),
+            row_generation: 0,
             row_keep: None,
             keeps_rows: false,
             reduces_transparency: false,
@@ -568,6 +579,7 @@ impl Default for PageLayout {
             text_paths: Default::default(),
             text_rolls: Default::default(),
             uncovered_texts: Default::default(),
+            marked: None,
             found_marks: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
@@ -580,6 +592,7 @@ impl Default for PageLayout {
             load_more: Default::default(),
             sprite_notes: Vec::new(),
             page_offset: None,
+            other_page_offset: None,
             pin_shifts: HashMap::new(),
             game_queries: None,
             physics_heard: Default::default(),
@@ -1061,6 +1074,15 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(crate) fn uncover_text(&mut self, session: &Session<'_>, id: crate::identity::InstanceId, since: Option<f64>) -> Result<bool> {
+        self.ensure_by_identity();
+        let Some(e) = self.live(id) else { return Ok(false) };
+        if let (Some(since), Some(instance)) = (since, self.instance(e)) {
+            self.uncover(session, instance, since)?;
+        }
+        Ok(self.is_uncovered(e))
+    }
+
     pub fn content(&self, session: &Session<'_>, instance: u32) -> Result<(String, Value)> {
         let mut text = String::new();
         let spans = self.content_into(session, instance, &mut text)?;
@@ -1433,6 +1455,20 @@ impl PageLayout {
 
     pub(crate) fn has(&self, view: View) -> bool {
         self.layout.tree.is_live(view.element) && self.identity(view.element) == view.id
+    }
+
+    pub(crate) fn mark_text(&mut self, marked: Option<(InstanceId, MarkedText)>) -> bool {
+        if self.marked == marked {
+            return false;
+        }
+        let texts = [self.marked, marked].map(|marked| marked.and_then(|(id, _)| self.live(id)));
+        self.marked = marked;
+        texts.into_iter().flatten().for_each(|e| self.repaint(e));
+        true
+    }
+
+    pub fn marked_text(&self, e: u32) -> Option<MarkedText> {
+        self.marked.filter(|(id, _)| self.identity(e) == *id).map(|(_, text)| text)
     }
 
     pub(crate) fn live(&self, id: InstanceId) -> Option<u32> {

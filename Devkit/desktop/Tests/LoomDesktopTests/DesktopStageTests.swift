@@ -2939,10 +2939,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         let red: [UInt8] = [0, 0, 255], blue: [UInt8] = [255, 0, 0], yellow: [UInt8] = [0, 255, 255], green: [UInt8] = [0, 255, 0], cyan: [UInt8] = [255, 255, 0]
         XCTAssertEqual(try sampledColors(at: points, channels: 3), [blue, blue, yellow, green, cyan])
         sunk.layer?.zPosition = -1
-        for _ in 0 ..< 2 { XCTAssertEqual(try sampledColors(at: points, channels: 3), [red, blue, yellow, green, cyan]) }
-        for y in [Float(10), 40, 65] {
-            press(40, y)
-        }
+        func window() throws -> [[UInt8]] { let shot = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in self.draw() })); return points.map { let ink = shot.rgb($0, $1); return [ink.b, ink.g, ink.r].map(UInt8.init) } }
+        for _ in 0 ..< 2 { XCTAssertEqual(try window(), [red, blue, yellow, green, cyan]) }
+        for y in [Float(10), 40, 65] { press(40, y) }
         XCTAssertEqual(heard, ["header", "history", "field"])
     }
 
@@ -3698,12 +3697,12 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(stage.takesText(0, session: 0, text: "g"))
         XCTAssertTrue(stage.takesText(9, session: 0, text: "G"))
         XCTAssertFalse(stage.takesText(0, session: 0, text: "h"))
-        for text in ["@", "🙂"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
+        for text in ["@", "🙂", "+", "_"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
         XCTAssertFalse(stage.takesText(1, session: 0, text: "g"))
         DesktopStage.letterKey = { Unicode.Scalar("f").value }
         XCTAssertTrue(stage.takesText(0, session: 0, text: "А"))
         XCTAssertTrue(stage.offersKeyUp("а"))
-        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" } + ["3 А true false", "3 а true false"])
+        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" } + ["24 + false false", "27 _ false false", "3 А true false", "3 а true false"])
         monitor.cancel()
     }
 

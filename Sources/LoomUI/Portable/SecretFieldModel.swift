@@ -66,14 +66,12 @@ enum LoomSecretText {
     static func change(_ name: String, in root: Element, stored: @autoclosure () -> Bool, reshape: (Element) -> Void) -> Bool {
         guard !name.isEmpty, stored() else { return false }
         var isShown = false
-        func refresh(_ e: Element) {
+        root.forEachInSubtree { e in
             guard e.kind == .text, e.style.secretText == name else { return }
             e.textStamp = .max
             reshape(e)
             isShown = true
         }
-        refresh(root)
-        root.forEachDescendant(refresh)
         return isShown
     }
 }

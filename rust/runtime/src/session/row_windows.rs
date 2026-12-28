@@ -791,10 +791,21 @@ impl Session<'_> {
             let order = ordered(count as u32, &edits, placed);
             let left = self.frame.instances.len() - leaving;
             let moved = self.frame.arrange(&order, left);
-            for rows in edits.iter().flat_map(|e| &e.kept).filter(|rows| rows.len() > 1) {
-                if let Some(start) = moved.place(rows.start) {
-                    let end = moved.place(rows.end - 1).unwrap_or(start);
-                    self.frame.reused.push(start + 1..end + 1);
+            for edit in &edits {
+                let kept = &edit.kept;
+                let rows = kept.iter().filter(|r| r.len() > 1);
+                if let Some(piece) = kept.first().and_then(|r| moved.find(r.start))
+                    && kept.last().is_some_and(|r| r.end <= piece.old_end)
+                {
+                    let at = |i| piece.new_start + (i - piece.old_start);
+                    self.frame.reused.extend(rows.map(|r| at(r.start) + 1..at(r.end)));
+                } else {
+                    for row in rows {
+                        if let Some(start) = moved.place(row.start) {
+                            let end = moved.place(row.end - 1).unwrap_or(start);
+                            self.frame.reused.push(start + 1..end + 1);
+                        }
+                    }
                 }
             }
             self.frame.local_plan = None;

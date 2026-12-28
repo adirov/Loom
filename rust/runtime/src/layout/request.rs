@@ -258,9 +258,49 @@ impl PageLayout {
         Some(targets)
     }
 
+    fn reveal_frame(&self, e: u32) -> Frame {
+        let tree = &self.layout.tree;
+        let mut frame = self.frame_in_page(e);
+        let Some(parent) = tree.host(e) else { return frame };
+        let siblings = tree.n(parent).laid;
+        if tree.n(parent).has(bit::LAID)
+            && let Some(index) = (1..siblings.len()).find(|&i| tree.id(siblings, i - 1) == e)
+        {
+            let next = tree.n(tree.id(siblings, index));
+            if next.kind == Kind::Divider || next.kind == Kind::Spacer && next.frame.height == 1. {
+                frame.height = frame.height.max(next.frame.y + next.frame.height - tree.n(e).frame.y);
+            }
+        }
+        frame
+    }
+
+    pub fn reveal_flash(&self, instance: u32) -> Option<(Frame, Option<(u32, Frame)>)> {
+        let e = self.element(instance as usize)?;
+        let mut frame = self.reveal_frame(e);
+        let tree = &self.layout.tree;
+        let mut ancestor = tree.host(e);
+        while let Some(host) = ancestor {
+            let paint = self.paint(host);
+            if tree.n(host).kind == Kind::Scroll {
+                let viewport = self.frame_in_page(host);
+                frame.x = viewport.x;
+                frame.width = viewport.width;
+                break;
+            }
+            if paint.clips && paint.radius > 0. {
+                let card = self.frame_in_page(host);
+                frame.x = card.x;
+                frame.width = card.width;
+                return Some((frame, Some((self.instance(host)?, card))));
+            }
+            ancestor = tree.host(host);
+        }
+        Some((frame, None))
+    }
+
     pub fn reveal_location(&self, instance: u32, scroll: u32) -> Option<(Frame, f64)> {
         let e = self.element(instance as usize)?;
-        let frame = self.frame_in_page(e);
+        let frame = self.reveal_frame(e);
         let mut host = self.layout.tree.host(e);
         while let Some(h) = host {
             if self.instance(h) == Some(scroll) {
@@ -360,7 +400,7 @@ impl PageLayout {
             }
             Aim::Centered(_) | Aim::Minimal { .. } => {
                 let scroll = self.nearest(e, false)?;
-                let frame = self.frame_in_page(e);
+                let frame = self.reveal_frame(e);
                 let seen = self.seen(scroll);
                 let [top, bottom] = seen.insets;
                 let (viewport, content) = (seen.size.height, tree.content(scroll).height);

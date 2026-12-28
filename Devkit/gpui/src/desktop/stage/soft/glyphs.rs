@@ -2,7 +2,7 @@ use super::{Glyphs, Mark, channels, glyph, text};
 use gpui::{FontId, GlyphId, Pixels, RenderGlyphParams, UNSMOOTHED_GLYPH, point, rgba};
 use loom_render::{
     list::{Error, TextLine},
-    software::{GlyphMask, GlyphSource, PaintError},
+    software::{Glyph, GlyphMask, GlyphPicture, GlyphSource, PaintError},
 };
 use std::cell::RefCell;
 
@@ -49,11 +49,11 @@ impl Drop for DesktopGlyphs {
 }
 
 impl GlyphSource for DesktopGlyphs {
-    fn masks(
+    fn glyphs(
         &self,
         line: TextLine,
         scale: f32,
-        draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         let clip = text::batch::line_clip(line.block, line.line)?.map(|range| {
             [range.start, range.end].map(|x| ((line.x + x * line.scale) * scale).round() as i32)
@@ -82,49 +82,64 @@ impl GlyphSource for DesktopGlyphs {
             else {
                 return Err(PaintError::Unsupported("text decoration"));
             };
-            if is_emoji {
-                return Err(PaintError::Unsupported("color emoji"));
-            }
             if !(0. ..=4096.).contains(&(f32::from(size) * scale))
                 || !origin.iter().all(|v| (v * scale).is_finite())
             {
                 return Err(Error::Limit.into());
             }
-            let mut params = parameters(font_id, glyph_id, size, false);
+            let mut params = parameters(font_id, glyph_id, size, is_emoji);
             params.scale_factor = scale;
-            let [x, y] = panel_spot(origin, [0.; 2], scale);
+            let [x, y] = if is_emoji {
+                text::device_spot(origin, size, true, scale).0
+            } else {
+                panel_spot(origin, [0.; 2], scale)
+            };
             let ink = glyph(&mut cache, params, color).ok_or(Error::Resource)?;
-            let width = ink.place.size.width.0 as usize;
             if ink.place.is_empty() {
                 continue;
             }
-            if width.checked_mul(ink.place.size.height.0 as usize) != Some(ink.pixels.len()) {
+            let [width, height] = [ink.place.size.width.0, ink.place.size.height.0].map(|side| side as usize);
+            let depth = if is_emoji { 4 } else { 1 };
+            if width.checked_mul(height).and_then(|cells| cells.checked_mul(depth)) != Some(ink.pixels.len()) {
                 return Err(Error::Resource.into());
             }
             let x = x.checked_add(ink.place.origin.x.0).ok_or(Error::Geometry)?;
             let y = y.checked_add(ink.place.origin.y.0).ok_or(Error::Geometry)?;
-            let rgba = channels(color);
-            if let Some([left, right]) = clip {
+            let columns = clip.map_or(0..width, |[left, right]| {
                 let offset = |v: i32| v.saturating_sub(x).max(0) as usize;
-                let start = offset(left);
-                let end = offset(right).min(width);
-                if start < end {
-                    for (i, row) in ink.pixels.chunks_exact(width).enumerate() {
-                        draw(GlyphMask {
-                            origin: [x.max(left), y.checked_add(i as i32).ok_or(Error::Geometry)?],
-                            width: end - start,
-                            coverage: &row[start..end],
-                            rgba,
-                        })?;
-                    }
+                offset(left)..offset(right).min(width)
+            });
+            if columns.is_empty() {
+                continue;
+            }
+            let rgba = channels(color);
+            if is_emoji {
+                let mut bgra = Vec::with_capacity(columns.len() * height * 4);
+                for row in ink.pixels.as_chunks::<4>().0.chunks_exact(width) {
+                    bgra.extend(row[columns.clone()].iter().flat_map(|&[r, g, b, a]| [b, g, r, a]));
+                }
+                draw(Glyph::Picture(GlyphPicture {
+                    origin: [x + columns.start as i32, y],
+                    width: columns.len(),
+                    bgra: &bgra,
+                    opacity: rgba[3],
+                }))?;
+            } else if columns.len() < width {
+                for (i, row) in ink.pixels.chunks_exact(width).enumerate() {
+                    draw(Glyph::Mask(GlyphMask {
+                        origin: [x + columns.start as i32, y.checked_add(i as i32).ok_or(Error::Geometry)?],
+                        width: columns.len(),
+                        coverage: &row[columns.clone()],
+                        rgba,
+                    }))?;
                 }
             } else {
-                draw(GlyphMask {
+                draw(Glyph::Mask(GlyphMask {
                     origin: [x, y],
                     width,
                     coverage: &ink.pixels,
                     rgba,
-                })?;
+                }))?;
             }
         }
         Ok(())

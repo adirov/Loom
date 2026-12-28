@@ -7,21 +7,12 @@ import LoomCore
 import XCTest
 
 final class InactivePauseTests: OpenStageTestCase {
-    private final class Frames: LoomRenderWindow {
-        let id: UInt32 = 0, isOccluded = false
-        var screen: Screen? { nil }
-        var shown: [Screen] { [] }
-        var stage: DesktopStage? { nil }
-        var announcements = Announcements()
-        var isActive = false
+    private final class Frames: TestRenderWindow {
+        var active = false
         var asked: Double?
-
-        func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
-        func retitle(_ title: String) {}
-        func redraw() {}
-        func wake(after seconds: Double) { asked = min(asked ?? seconds, seconds) }
-        func pace(_ seconds: Double) { wake(after: seconds) }
-        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
+        override var isActive: Bool { active }
+        override func wake(after seconds: Double) { asked = min(asked ?? seconds, seconds) }
+        override func pace(_ seconds: Double) { wake(after: seconds) }
     }
 
     private let size = CGSize(width: 200, height: 160), frame = 1.0 / 60
@@ -31,7 +22,6 @@ final class InactivePauseTests: OpenStageTestCase {
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
         HeldClock.catchUp()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         hold(GlassHost.capturing, false) { GlassHost.capturing = $0 }
@@ -44,8 +34,9 @@ final class InactivePauseTests: OpenStageTestCase {
         HeldClock.letGo()
     }
 
-    private func show(_ source: String, layers: LoomHostedLayerFactory? = nil) throws -> LoomView {
+    private func show(_ source: String, inactive: Bool = false, layers: LoomHostedLayerFactory? = nil) throws -> LoomView {
         window = LoomViewWindow(size: size)
+        window.isKeyWindow = !inactive
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
         view.hostedLayers = layers
         view.pausesWhenInactive = true
@@ -53,17 +44,17 @@ final class InactivePauseTests: OpenStageTestCase {
         view.updateNow()
         stage = try DesktopStage(window, title: "Marks")
         start = HeldClock.start
-        for _ in 0 ..< 3 { draw(at: 0) }
+        for _ in 0 ..< 3 { draw(at: 0, idle: inactive) }
         return view
     }
 
-    private func draw(at time: Double) {
+    private func draw(at time: Double, idle: Bool = false) {
         self.time = time
         frames.asked = nil
         let now = start + time
         LoomHostMotion.now = { now }
-        stage.arrange(in: size, scale: 1, time: time)
-        stage.screen.frame(size, scale: 1, time: time)
+        stage.draw(in: size, at: time)
+        if idle { XCTAssertNil(frames.asked, "at \(time)") }
     }
 
     private func run(until end: Double) -> Int {
@@ -168,32 +159,30 @@ final class InactivePauseTests: OpenStageTestCase {
     }
 
     func testEveryKindOfMarkStandsAndGoesOn() throws {
+        let ring = "InfiniteProgress(nil, lineWidth: 4).color(\"#ff0000\")"
         let marks = [
             "Spinner().color(\"#ff0000\")",
-            "InfiniteProgress(nil, lineWidth: 4).color(\"#ff0000\")",
+            ring,
             "RadialProgress(\"fetching\", progress: 0.3)",
             "Rect().gradient(type: \"shimmer\", colors: [\"#dddddd\", \"#ff0000\"])",
         ]
-        for mark in marks {
-            let view = try show(column("ZStack { \(mark).frame(width: 40, height: 40) }.frame(width: 40, height: 40).id(\"mark\")"))
-            func shown() throws -> [UInt8] { try picture("mark", of: view).pixels }
-            draw(at: 1.6)
-            let earlier = try shown()
-            draw(at: 1.7)
-            XCTAssertFalse(try shown() == earlier, mark)
-            if !mark.hasPrefix("Spinner") { XCTAssertNotNil(frames.asked, mark) }
-            window.isKeyWindow = false
-            draw(at: 1.7)
-            let held = try shown()
-            for time in [1.8, 2.05, 3.1] {
-                draw(at: time)
-                XCTAssertNil(frames.asked, "\(mark) at \(time)")
-                XCTAssertTrue(try shown() == held, "\(mark) at \(time)")
+        for (mark, inactive) in marks.map({ ($0, false) }) + [(ring, true)] {
+            let view = try show(column("ZStack { \(mark).frame(width: 40, height: 40) }.frame(width: 40, height: 40).id(\"mark\")"), inactive: inactive)
+            func shown(_ time: Double) throws -> [UInt8] {
+                draw(at: time, idle: !window.isKeyWindow)
+                return try picture("mark", of: view).pixels
             }
+            let earlier = try shown(1.6)
+            XCTAssertEqual(try shown(1.7) == earlier, inactive, mark)
+            if inactive { XCTAssertGreaterThan(earlier.filter { $0 == 255 }.count, 50) }
+            else if !mark.hasPrefix("Spinner") { XCTAssertNotNil(frames.asked, mark) }
+            window.isKeyWindow = false
+            let held = try shown(1.7)
+            for time in [1.8, 2.05, 3.1] { XCTAssertTrue(try shown(time) == held, "\(mark) at \(time)") }
             window.isKeyWindow = true
-            draw(at: 3.1)
-            draw(at: 3.2)
-            XCTAssertFalse(try shown() == held, mark)
+            let resumed = try shown(3.1)
+            if inactive { XCTAssertTrue(resumed == held, mark) }
+            XCTAssertFalse(try shown(3.2) == held, mark)
         }
     }
 
@@ -235,7 +224,7 @@ final class InactivePauseTests: OpenStageTestCase {
             XCTAssertTrue(view.focusField(id: "field"))
             let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.painter.field)
             func shown(at time: Double, inFront: Bool, selecting range: Range<Int> = 4 ..< 4) throws -> [UInt8] {
-                frames.isActive = inFront
+                frames.active = inFront
                 field.edit.select(range)
                 draw(at: time)
                 XCTAssertEqual(frames.asked != nil, inFront && range.isEmpty, "\(source) at \(time)")

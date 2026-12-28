@@ -208,6 +208,7 @@ pub struct DocumentEffect {
 pub struct ScenePictures {
     pub glyph_mask: Option<GlyphMask>,
     pub glyph_atlas: Option<GlyphAtlasBuilder>,
+    pub direct_glyph_atlas: bool,
     pub leaves_files: bool,
     pub models: Vec<(String, Arc<ModelResource>)>,
     revision: Option<(Revision, u64)>,
@@ -365,6 +366,13 @@ impl ScenePictures {
                 if let Step::Shader { shell, shader } = cmd.step {
                     let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
+                    if self.direct_glyph_atlas
+                        && &*program.name == "atlas"
+                        && program.glyph_atlas.as_ref().is_some_and(|spec| !spec.outline)
+                        && program.textures[0].is_none()
+                    {
+                        continue;
+                    }
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
                         .glyph_atlas

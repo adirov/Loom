@@ -29,14 +29,14 @@ final class NativeTextFontTests: XCTestCase {
         let window = Window(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.rasterScale = scale
         window.contentView = view
+        XCTAssertFalse(view.committed)
         view.adoptBacking(of: window)
         view.updateNow()
+        XCTAssertTrue(view.committed)
         return (view, window)
     }
 
-    private func box(_ view: LoomView, _ id: String) throws -> TextBox {
-        try XCTUnwrap(view.element(id: id)?.textLayout as? TextBox, id)
-    }
+    private func box(_ view: LoomView, _ id: String) throws -> TextBox { try XCTUnwrap(view.element(id: id)?.textLayout as? TextBox, id) }
 
     private func font(_ box: TextBox) throws -> String {
         let line = try XCTUnwrap(box.lines.first)

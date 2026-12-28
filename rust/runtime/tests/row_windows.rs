@@ -9,13 +9,14 @@ use loom_runtime::values::Error;
 const PAGES: &str = include_str!("fixtures/scroll-requests.txt");
 const NESTED: &str = include_str!("fixtures/nested-lists.txt");
 
+fn bytes(hex: &str) -> Vec<u8> {
+    let digits = (0..hex.len()).step_by(2);
+    digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
 fn pages() -> Vec<Vec<u8>> {
     let hex = PAGES.lines().filter_map(|line| line.strip_prefix("page ").filter(|h| h.starts_with("4c4f")));
-    hex.chain([NESTED.trim_end()]).map(|hex| {
-        let digits = (0..hex.len()).step_by(2);
-        digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
-    })
-    .collect()
+    hex.chain([NESTED.trim_end()]).map(bytes).collect()
 }
 
 struct Chance(u64);
@@ -110,6 +111,20 @@ fn moved_windows_leave_the_page_that_a_full_build_gives() {
         }
     }
     assert!(nested > 8);
+}
+
+#[test]
+fn a_nested_window_can_split_a_kept_row_or_remove_its_last_child() {
+    let bytes = bytes(NESTED.trim());
+    let mut page = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let outer = lists(&page)[0].0;
+    page.step(&[Event::Rows(outer, 1..3)]).unwrap();
+    let inner = lists(&page)[1].0;
+    page.step(&[Event::Rows(inner, 0..2)]).unwrap();
+    page.step(&[Event::Rows(outer, 0..4), Event::Rows(inner, 1..3)]).unwrap();
+    assert_eq!(page.reused_instances(), &[10..18, 22..27, 16..18]);
+    page.step(&[Event::Rows(outer, 0..3), Event::Rows(inner, 0..2)]).unwrap();
+    assert_eq!(page.reused_instances(), &[4..9, 10..10, 22..27, 19..21]);
 }
 
 #[test]

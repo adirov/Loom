@@ -1,0 +1,7 @@
+meta duration = 0.3
+meta curve = "linear"
+meta resizeTolerance = 0.5
+func flag(bits, place) = floor(bits / place) % 2 == 1
+state entryDirectives = map(range(128), bits => (flag(bits, 4) ? 1 : 0) + (flag(bits, 32) ? 4 : 0))
+state clippingDirectives = map(range(32), bits => false)
+Spacer()

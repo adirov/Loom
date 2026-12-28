@@ -230,7 +230,7 @@ def sequences():
         goto("rich", 1, "buy", "padding"),
         ("loom_history", {"id": "rich"}),
     ]
-    yield "components: history, undo and goto by id", {"components.loom": "let pageInset = 24\n"}, [
+    yield "components: history, undo, goto and revert", {"components.loom": "let pageInset = 24\n"}, [
         ("loom_history", {"id": "components"}),
         ("loom_undo", {"id": "components"}),
         ("loom_redo", {"id": "components"}),
@@ -238,6 +238,9 @@ def sequences():
         ("loom_history", {"id": "components"}),
         ("loom_goto", {"id": "components", "version": 1}),
         ("loom_goto", {"id": "components", "version": 5}),
+        ("loom_revert_components", {}),
+        ("loom_read_components", {}),
+        ("loom_redo", {"id": "components"}),
         ("loom_read_components", {}),
     ]
 

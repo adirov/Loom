@@ -39,8 +39,15 @@ pub struct Version {
 }
 
 fn bounded(text: &str, limit: usize) -> String {
-    let characters: Vec<&str> = loom_strings::characters(text).collect();
-    if characters.len() <= limit { text.to_string() } else { characters[characters.len() - limit..].concat() }
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    if text.is_ascii() && !text.contains("\r\n") {
+        return text[text.len() - limit..].to_string();
+    }
+    let skip = loom_strings::characters(text).count().saturating_sub(limit);
+    let start: usize = loom_strings::characters(text).take(skip).map(str::len).sum();
+    text[start..].to_string()
 }
 
 /// The versions of one draft. Version 0 is the original; `current` is the version the draft shows.

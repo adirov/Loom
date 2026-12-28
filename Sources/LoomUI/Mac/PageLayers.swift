@@ -505,7 +505,12 @@ extension LoomPageLayers: LoomPausedLayerStore {
     func holdsPaused(_ layer: LoomPausableLayer) -> Bool { (layer as? CALayer).map(pausedLayers.contains) ?? false }
 
     func notePaused(_ layer: LoomPausableLayer) {
-        if let layer = layer as? CALayer { pausedLayers.add(layer) }
+        guard let layer = layer as? CALayer else { return }
+        pausedLayers.add(layer)
+        if layer.superlayer is InfiniteProgressLayer, let view = hostView as? LoomView, !view.joinedWindow || view.inactivePaused,
+           let cycle = layer.animation(forKey: "progressIndefinite") {
+            layer.timeOffset = cycle.beginTime + InfiniteProgressMotion.pausedPhase
+        }
     }
 }
 

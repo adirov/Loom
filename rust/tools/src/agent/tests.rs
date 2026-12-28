@@ -74,6 +74,11 @@ fn portable_tools_publish_requirements() {
             .unwrap()
             .ends_with("Host topics: checkout (Checkout guide).")
     );
+    let check = get("loom_check").field("input_schema");
+    assert_eq!(
+        check.field("properties").field("fix").string("type"),
+        Some("boolean")
+    );
     let read = get("loom_read_screen").field("input_schema");
     assert_eq!(read.field("required"), &list(["id"].into_iter()));
     assert_eq!(
@@ -190,6 +195,86 @@ fn check_compiler_errors_edits_and_missing_state() {
         check(r#"{"id":"shop.gone","source":"Text(\"Tea\")"}"#).string("error"),
         Some("no screen shop.gone")
     );
+}
+
+#[test]
+fn check_uses_the_current_screen_when_source_is_absent() {
+    let repo = Repo::new("check-current");
+    let check = |text: &str| repo.tool("check", text);
+    let home = check(r#"{"id":"shop.home"}"#);
+    assert_eq!(home.field("state"), &list(["count"].into_iter()));
+    assert!(!home.contains("diff"));
+
+    let path = repo.0.join("overrides/shop.empty.loom");
+    let source = "state price = 3\nText(price)\n";
+    fs::write(&path, source).unwrap();
+    let current = check(r#"{"id":"shop.empty"}"#);
+    assert_eq!(current.field("state"), &list(["price"].into_iter()));
+    assert!(!current.contains("diff"));
+    for id in ["shop.gone", "../secret"] {
+        let missing = check(&format!(r#"{{"id":"{id}"}}"#));
+        assert_eq!(missing.string("error"), Some("missing source"));
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn check_prefers_edits_then_even_an_empty_source_over_the_screen() {
+    let repo = Repo::new("check-empty");
+    let empty = repo.tool("check", r#"{"id":"shop.empty","source":""}"#);
+    let errors = empty.field("errors").as_list().unwrap();
+    assert_eq!(errors[0].string("message"), Some("no views"));
+    let edited = repo.tool(
+        "check",
+        r#"{"id":"shop.empty","source":"","edits":[{"old":"Changed","new":"Edited"}]}"#,
+    );
+    assert!(edited.string("diff").unwrap().contains("+Text(\"Edited\")"));
+    assert_eq!(
+        fs::read_to_string(repo.0.join("overrides/shop.empty.loom")).unwrap(),
+        "Text(\"Changed\")\n"
+    );
+}
+
+#[test]
+fn check_fix_returns_the_repaired_override_without_installing_it() {
+    let repo = Repo::new("check-fix");
+    let path = repo.0.join("overrides/shop.home.loom");
+    let fade = HOME.replace(".padding(8)", ".keyframes(opacity: [1, 0], duration: 0.2)");
+    fs::write(&path, &fade).unwrap();
+    let before = repo.tool("check", r#"{"id":"shop.home"}"#);
+    let warnings = before.field("findings").as_list().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].string("file"), Some("shop.home.loom"));
+    assert_eq!(warnings[0].field("line"), &Value::Int(5));
+    assert_eq!(warnings[0].field("repairable"), &Value::Bool(true));
+    assert!(!before.contains("repaired"));
+
+    let fixed = repo.tool("check", r#"{"id":"shop.home","fix":true}"#);
+    let after = fade.replace(".keyframes", ".opacity(0).keyframes");
+    assert_eq!(fixed.string("source"), Some(after.as_str()));
+    assert_eq!(fixed.field("repaired"), before.field("findings"));
+    assert_eq!(fixed.field("findings"), &Value::list(vec![]));
+    assert_eq!(
+        fixed.string("diff").unwrap(),
+        crate::diff::short(&fade, &after, "shop.home.loom")
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), fade);
+}
+
+#[test]
+fn check_fix_reports_only_repairs_to_the_proposal_even_on_errors() {
+    let repo = Repo::new("check-fix-unchanged");
+    for source in ["Text(\"New\")", "MissingView()"] {
+        let args = format!(
+            r#"{{"id":"shop.empty","source":{},"fix":true}}"#,
+            docs::quote(source)
+        );
+        let report = repo.tool("check", &args);
+        assert_eq!(report.string("source"), Some(source));
+        assert_eq!(report.string("diff"), Some(""));
+        assert_eq!(report.field("repaired"), &Value::list(vec![]));
+        assert_eq!(report.contains("errors"), source == "MissingView()");
+    }
 }
 
 #[test]
@@ -488,6 +573,41 @@ fn components_have_a_history_by_id() {
             .unwrap()
             .contains("Badge")
     );
+}
+
+#[test]
+fn revert_components_keeps_the_override_for_redo_and_ignores_screen_ids() {
+    let repo = Repo::new("revert-components");
+    let path = repo.0.join("overrides/components.loom");
+    let source = "let pageInset = 24\n";
+    fs::write(&path, source).unwrap();
+    let back = repo.tool("revert_components", r#"{"id":"shop.empty"}"#);
+    assert_eq!(back.integer("version"), Some(0));
+    assert_eq!(back.field("canUndo"), &Value::Bool(false));
+    assert_eq!(back.field("canRedo"), &Value::Bool(true));
+    assert_eq!(
+        back.string("diff"),
+        Some(
+            "--- a/components.loom\n+++ b/components.loom\n@@ -1,2 +1,1 @@\n-let pageInset = 24\n \n"
+        )
+    );
+    assert!(!path.exists());
+    assert_eq!(
+        fs::read_to_string(repo.0.join("overrides/shop.empty.loom")).unwrap(),
+        "Text(\"Changed\")\n"
+    );
+    let again = repo.tool("redo", r#"{"id":"components"}"#);
+    assert_eq!(again.integer("version"), Some(1));
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn revert_components_without_an_override_stays_at_version_zero() {
+    let repo = Repo::new("no-components");
+    let back = repo.tool("revert_components", "{}");
+    assert_eq!(back.integer("version"), Some(0));
+    assert_eq!(back.field("canRedo"), &Value::Bool(false));
+    assert!(!repo.0.join("overrides/components.loom").exists());
 }
 
 #[test]

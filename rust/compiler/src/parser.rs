@@ -34,7 +34,7 @@ pub fn parse(source: &str) -> Result<FileAst> {
     Parser::new(tokens, false).file(false)
 }
 
-pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<(FileAst, Vec<CompileError>)> {
+pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<(FileAst, Vec<CompileError>, usize)> {
     let mut lexer = Lexer::new(source, 0, 1);
     lexer.collect_warnings = lints;
     let tokens = lexer.read_tokens(true)?;
@@ -58,7 +58,7 @@ pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<
         }
     }
     warnings.append(&mut parser.warnings);
-    Ok((result?, warnings))
+    Ok((result?, warnings, parser.tokens.len()))
 }
 
 pub fn syntax_errors(source: &str, in_prelude: bool) -> Vec<CompileError> {
@@ -333,14 +333,14 @@ impl Parser {
         label
     }
 
-    pub fn file(&mut self, allowing_component_overrides: bool) -> Result<FileAst> {
+    pub fn file(&mut self, allowing_overrides: bool) -> Result<FileAst> {
         let mut f = FileAst::default();
         let mut handler_names = BTreeSet::new();
         let mut function_names = BTreeSet::new();
         while !self.at_eof() {
             let start = self.p;
             let result =
-                self.declaration(&mut f, &mut handler_names, &mut function_names, allowing_component_overrides);
+                self.declaration(&mut f, &mut handler_names, &mut function_names, allowing_overrides);
             if let Err(error) = result {
                 self.recover(error, start, 0)?;
                 self.next_declaration(start);
@@ -351,6 +351,11 @@ impl Parser {
                 f.state.push((slot.clone(), Expr::Literal(Value::Bool(false)), *l));
             }
         }
+        if allowing_overrides && f.functions.len() > function_names.len() {
+            f.functions.reverse();
+            f.functions.retain(|function| function_names.remove(&function.name));
+            f.functions.reverse();
+        }
         f.spans = std::mem::take(&mut self.spans);
         Ok(f)
     }
@@ -360,7 +365,7 @@ impl Parser {
         f: &mut FileAst,
         handler_names: &mut BTreeSet<String>,
         function_names: &mut BTreeSet<String>,
-        allowing_component_overrides: bool,
+        allowing_overrides: bool,
     ) -> Result<()> {
         if self.is_ident("export")
             && self.peek_ident(1).is_some_and(|k| ["type", "enum", "func", "async", "component", "let"].contains(&k))
@@ -425,12 +430,12 @@ impl Parser {
             && self.is_symbol_at("(", 3)
         {
             self.next();
-            self.function(f, function_names, true)?;
+            self.function(f, function_names, true, false)?;
         } else if self.is_ident("func")
             && self.peek_ident(1).is_some()
             && (self.is_symbol_at("(", 2) || self.is_symbol_at("<", 2))
         {
-            self.function(f, function_names, false)?;
+            self.function(f, function_names, false, allowing_overrides)?;
         } else if self.is_ident("voxels") && self.peek_ident(1).is_some() && self.is_symbol_at("(", 2) {
             self.next();
             let l = self.loc();
@@ -535,7 +540,7 @@ impl Parser {
             self.next();
             let declaration = self.loc();
             let name = self.ident()?;
-            if !allowing_component_overrides && f.components.contains_key(&name) {
+            if !allowing_overrides && f.components.contains_key(&name) {
                 return Err(Self::error_at(format!("duplicate component {name}"), declaration));
             }
             let mut params: Vec<(String, Option<Expr>)> = Vec::new();
@@ -600,7 +605,7 @@ impl Parser {
         Ok(())
     }
 
-    fn function(&mut self, f: &mut FileAst, names: &mut BTreeSet<String>, force_async: bool) -> Result<()> {
+    fn function(&mut self, f: &mut FileAst, names: &mut BTreeSet<String>, force_async: bool, overrides: bool) -> Result<()> {
         self.next();
         let l = self.loc();
         let name = self.ident()?;
@@ -641,12 +646,16 @@ impl Parser {
         } else {
             None
         };
+        if !names.insert(name.clone()) {
+            if !overrides || f.action_functions.contains_key(&name) {
+                return Err(self.error(format!("duplicate func {name}")));
+            }
+            f.function_types.remove(&name);
+            f.func_bindings.remove(&name);
+        }
         if !annotations.is_empty() || result.is_some() || !generics.is_empty() {
             f.function_types
                 .insert(name.clone(), FunctionTypes { parameters: annotations, result, generics: generics.clone() });
-        }
-        if !names.insert(name.clone()) {
-            return Err(self.error(format!("duplicate func {name}")));
         }
         if params.len() > 16 {
             return Err(self.error(format!("func {name} takes at most 16 parameters")));

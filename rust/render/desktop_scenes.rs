@@ -1,12 +1,13 @@
 use super::super::super::swap;
 use crate::desktop::{media::runtime_samples::{copy, dimensions}, shader_fill};
 use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
-use super::{Error, NativePage, Prepared, resources::{DecodedPicture, NamedPictures}};
+use super::{Error, NativePage, Prepared, resources::{DecodedPicture, Face, NamedPictures, ShapedText}};
 use loom_render::{
     Kind,
     bindings::SceneEffect,
     drawing::Step,
-    runtime::{Display, Grid},
+    list::TextLine,
+    runtime::{Display, Grid, packed},
     scene_pictures::{AtlasCell, FillPicture, GlyphAtlas, NamedTexture, PanelTexture, ShaderGlyphAtlas, ShownTexture},
 };
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
@@ -60,6 +61,7 @@ pub(super) struct DesktopScenes {
     programs: Vec<Program>,
     frames: ScenePictures,
     textures: Vec<(DecodedPicture, Arc<[u8]>)>,
+    shader_blocks: Vec<ShapedText>,
     uploaded: bool,
     refined: bool,
     generation: u64,
@@ -95,12 +97,14 @@ impl DesktopScenes {
         snapshot: &Snapshot<'_, '_>,
         pictures: &mut NamedPictures,
         handles: &mut Vec<(u32, u32)>,
+        shader_text: &mut Vec<(u32, Vec<TextLine>)>,
         effects: &mut Vec<SceneEffect>,
         missing: &mut Option<String>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.density();
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
+        self.frames.direct_glyph_atlas = true;
         let missing = std::cell::RefCell::new(missing);
         let (elements, assets) = (&mut self.elements, &mut self.assets);
         elements.turn += 1;
@@ -168,6 +172,81 @@ impl DesktopScenes {
         }
         self.programs.truncate(self.frames.effects().len());
         handles.clear();
+        shader_text.clear();
+        self.shader_blocks.clear();
+        if let Some(scene) = snapshot.display.drawing() {
+            for cmd in &scene.commands {
+                let Step::Shader { shell, shader } = cmd.step else {
+                    continue;
+                };
+                let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
+                if &*program.name != "atlas" || program.textures[0].is_some() {
+                    continue;
+                }
+                let (Some(atlas), Some(instances)) = (
+                    program.glyph_atlas.as_ref().filter(|spec| !spec.outline),
+                    program.instances.as_deref(),
+                ) else {
+                    continue;
+                };
+                let arg = program.arguments[0];
+                let ink = if arg[3] > 0. {
+                    arg.map(f64::from)
+                } else {
+                    [1., 1., 1., 1.]
+                };
+                let tint = packed(ink, 1.);
+                let face = atlas_face(atlas, tint);
+                let mut glyph_handles: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+                let mut lines = Vec::new();
+                for instance in instances {
+                    let v = instance.values;
+                    let scale = f64::from(v[4]);
+                    let opacity = f64::from(v[6]).clamp(0., 1.);
+                    if opacity <= 0.
+                        || scale != 1.
+                        || v[2] != 0.
+                        || v[3] != 0.
+                        || v[5] != 0.
+                        || !v[..7].iter().all(|c| c.is_finite() && f64::from(*c).abs() <= 1_000_000.)
+                    {
+                        continue;
+                    }
+                    let glyph = if let Some(name) = instance.glyph.as_deref() {
+                        if !atlas.glyphs.iter().any(|known| &**known == name) {
+                            continue;
+                        }
+                        name
+                    } else {
+                        let Some(name) = atlas.glyphs.get(usize::from(instance.cell)) else {
+                            continue;
+                        };
+                        &**name
+                    };
+                    let block = if let Some(&handle) = glyph_handles.get(glyph) {
+                        handle
+                    } else {
+                        let shaped = super::desktop_counter::single(glyph, face, 0.)?;
+                        let handle = shaped.handle();
+                        self.shader_blocks.push(shaped);
+                        glyph_handles.insert(glyph, handle);
+                        handle
+                    };
+                    lines.push(TextLine {
+                        block,
+                        line: 0,
+                        x: (shell.frame.x + f64::from(v[0])) as f32,
+                        baseline: (shell.frame.y + f64::from(v[1])) as f32,
+                        scale: 1.,
+                        opacity: opacity as f32,
+                        tint: Some(tint),
+                    });
+                }
+                if !lines.is_empty() {
+                    shader_text.push((cmd.instance, lines));
+                }
+            }
+        }
         let refines = self.frames.refining();
         let in_strips = std::mem::replace(&mut self.refined, refines) || refines;
         let images = self.frames.images();
@@ -191,7 +270,7 @@ impl DesktopScenes {
         }
         self.textures.truncate(images.len());
         self.uploaded = true;
-        if !handles.is_empty() || programs_changed {
+        if !handles.is_empty() || !shader_text.is_empty() || programs_changed {
             self.generation = self.generation.wrapping_add(1);
         }
         Ok(())
@@ -561,17 +640,13 @@ fn blit_ink(
     }
 }
 
-fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
+fn atlas_face(spec: &ShaderGlyphAtlas, color: u32) -> Face<'static> {
     use crate::desktop::text;
-    use std::{collections::HashMap, sync::Arc};
-    if spec.glyphs.is_empty() || !raw_scale.is_finite() {
-        return None;
-    }
-    let scale = raw_scale.clamp(1., 4.);
     let (base_size, base_weight) = spec
         .style
         .as_deref()
         .and_then(super::desktop_text::style)
+        .or_else(|| super::desktop_text::style("body"))
         .unwrap_or((13., 400.));
     let family = match spec.design.as_deref() {
         Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
@@ -586,7 +661,7 @@ fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
         let tags: Vec<&str> = spec.features.iter().map(|s| &**s).collect();
         flags |= text::batch::feature_set(&tags) << 16;
     }
-    let face = super::resources::Face {
+    Face {
         family,
         size: spec.size.unwrap_or(base_size).clamp(1., 200.),
         weight: spec
@@ -594,8 +669,18 @@ fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
             .as_deref()
             .map_or(base_weight, |w| super::desktop_text::weight(w).unwrap_or(400.)),
         flags,
-        color: u32::MAX,
-    };
+        color,
+    }
+}
+
+fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
+    use crate::desktop::text;
+    use std::{collections::HashMap, sync::Arc};
+    if spec.glyphs.is_empty() || !raw_scale.is_finite() {
+        return None;
+    }
+    let scale = raw_scale.clamp(1., 4.);
+    let face = atlas_face(spec, u32::MAX);
     if spec.outline {
         struct Outline {
             glyph: Arc<str>,
@@ -858,9 +943,9 @@ mod tests {
         assert_ne!(at_page_scale.rgba(), at_unit_scale.rgba());
         let mut scenes = DesktopScenes::default();
         let mut pictures = super::super::resources::NamedPictures::default();
-        let (mut handles, mut effects) = (Vec::new(), Vec::new());
+        let (mut handles, mut shader_text, mut effects) = (Vec::new(), Vec::new(), Vec::new());
         scenes
-            .prepare(true, &snapshot, &mut pictures, &mut handles, &mut effects, &mut missing)
+            .prepare(true, &snapshot, &mut pictures, &mut handles, &mut shader_text, &mut effects, &mut missing)
             .unwrap();
         assert_eq!(handles.len(), 1);
         let prepared = scenes.frames.images()[0].pixels.clone();

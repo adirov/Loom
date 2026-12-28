@@ -150,6 +150,7 @@ fn kind(element: Element) -> Kind {
 #[derive(Default)]
 pub struct ControlPage {
     host_pins: std::collections::HashMap<crate::identity::InstanceId, f64>,
+    host_pin_edges: Vec<(crate::identity::InstanceId, u32, u32)>,
     nodes: Vec<HitNode>,
     poses: Vec<ProjectivePose>,
     revision: u64,
@@ -1261,6 +1262,22 @@ impl ControlPage {
 
     pub(crate) fn position_pins(&mut self, session: &Session<'_>, page: &PageLayout, pins: std::collections::HashMap<crate::identity::InstanceId, f64>) -> Result<()> {
         if self.host_pins == pins { return Ok(()) }
+        let same_keys = self.host_pins.len() == pins.len()
+            && self.host_pin_edges.len() == pins.len()
+            && pins.keys().all(|k| self.host_pins.contains_key(k));
+        if same_keys {
+            for &(id, parent, child) in &self.host_pin_edges {
+                let Some(&shift) = pins.get(&id) else { continue };
+                let range = self.nodes[parent as usize].pinned_children;
+                let start = range.start as usize;
+                let end = start + range.count as usize;
+                if let Some(edge) = self.edges[start..end].iter_mut().find(|e| e.child == child) {
+                    edge.pinned_shift = Some(shift);
+                }
+            }
+            self.host_pins = pins;
+            return Ok(());
+        }
         self.unpin();
         self.host_pins = pins;
         self.pin_headers(session, page)
@@ -1289,15 +1306,22 @@ impl ControlPage {
                 }
             }
         }
+        self.host_pin_edges.clear();
         if !self.host_pins.is_empty() {
             for (at, instance) in session.instances().iter().enumerate() {
-                if let Some(&shift) = self.host_pins.get(&instance.identity) { self.pin(at as u32, Some(shift))?; }
+                if let Some(&shift) = self.host_pins.get(&instance.identity) {
+                    let child = at as u32;
+                    let parent = self.nodes.get(child as usize).and_then(|n| n.parent).ok_or(Error::InvalidReference)?;
+                    self.pin(child, Some(shift))?;
+                    self.host_pin_edges.push((instance.identity, parent, child));
+                }
             }
         }
         Ok(())
     }
 
     fn unpin(&mut self) {
+        self.host_pin_edges.clear();
         while let Some((parent, index)) = self.pins.pop() {
             let node = &mut self.nodes[parent as usize];
             node.pinned_children = match node.pinned_children {

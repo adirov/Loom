@@ -257,6 +257,21 @@ impl Output {
                 self.fields.push(("sections", list(used, |(name, text)| Value::list(vec![name.into(), text.into()]))));
                 return Ok(());
             }
+            "similarName" => {
+                let texts = request.get("texts").and_then(Value::as_list).ok_or_else(input)?;
+                let limit = if source.chars().count() < 6 { 1 } else { 2 };
+                let sorted = |name: &str| {
+                    let mut letters = name.chars().collect::<Vec<_>>();
+                    letters.sort_unstable();
+                    letters
+                };
+                let letters = sorted(source);
+                let near = texts.iter().filter_map(Value::as_str).any(|name| {
+                    name != source && (codegen::edit_distance(name, source) <= limit || sorted(name) == letters)
+                });
+                self.fields.push(("result", near.into()));
+                return Ok(());
+            }
             "isModule" => {
                 self.fields.push(("result", codegen::is_module(&crate::parse(source)?).into()));
                 return Ok(());
@@ -326,6 +341,29 @@ impl Output {
 }
 
 pub fn request(input: &[u8], ask: Ask) -> Option<Vec<u8>> {
+    if !cfg!(debug_assertions) {
+        return respond(input, ask);
+    }
+    std::thread::scope(|scope| {
+        let (questions, queue) = std::sync::mpsc::sync_channel(0);
+        let (answers, replies) = std::sync::mpsc::sync_channel(0);
+        let worker = std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn_scoped(scope, move || {
+                respond(input, &|kind, data| {
+                    questions.send((kind, data)).ok()?;
+                    replies.recv().ok()?
+                })
+            })
+            .ok()?;
+        for (kind, data) in queue {
+            answers.send(ask(kind, data)).ok()?;
+        }
+        worker.join().ok()?
+    })
+}
+
+fn respond(input: &[u8], ask: Ask) -> Option<Vec<u8>> {
     let data = json::read(input, 1 << 20, 16, true)?;
     let mut out = Output::default();
     if let Err(e) = out.run(data.as_record()?, ask) {

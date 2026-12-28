@@ -1,4 +1,4 @@
-pub use loom_runtime::layout::tree::bit::RTL;
+pub use loom_runtime::layout::{page::MarkedText, tree::bit::RTL};
 pub use loom_runtime::controls::{caret_places, field, field_display, field_drag, field_geometry, field_speech, input_keys, keyboard, tokens, typing};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
@@ -70,6 +70,7 @@ pub struct TextRequest<'a> {
     pub indents_from_right: bool,
     pub is_keyframed: bool,
     pub uncovered: f64,
+    pub marked: Option<MarkedText>,
     pub reveal: Option<crate::runtime::TextReveal>,
 }
 
@@ -82,6 +83,7 @@ pub struct TextPlace {
     pub natural: bool,
     pub indents_from_right: bool,
     pub uncovered: f64,
+    pub marked: Option<MarkedText>,
     pub reveal: Option<crate::runtime::TextReveal>,
 }
 
@@ -109,6 +111,7 @@ pub struct TextFastKey {
     pub natural: bool,
     pub indents_from_right: bool,
     pub uncovered: f64,
+    pub marked: Option<MarkedText>,
     pub reveal: Option<crate::runtime::TextReveal>,
 }
 
@@ -204,6 +207,7 @@ fn owned<T>(
                 indents_from_right: place.indents_from_right,
                 is_keyframed: false,
                 uncovered: place.uncovered,
+                marked: place.marked,
                 reveal: place.reveal,
             })
         })
@@ -258,6 +262,15 @@ impl TextRequest<'_> {
 pub enum BlockPart {
     Rect { radii: [f32; 4], group: u32 },
     Fillet { left: bool, top: bool, group: u32 },
+    Corner { closes: bool, group: u32 },
+}
+
+impl BlockPart {
+    pub fn group(self) -> u32 {
+        match self {
+            Self::Rect { group, .. } | Self::Fillet { group, .. } | Self::Corner { group, .. } => group,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -955,6 +968,7 @@ impl PageText {
             let natural = s.layout.paint(layer.element).natural;
             let indents_from_right = s.layout.indents_from_right(layer.element);
             let uncovered = s.layout.uncovered(layer.element);
+            let marked = s.layout.marked_text(layer.element);
             let is_field = matches!(
                 node.kind,
                 loom_runtime::layout::tree::Kind::TextField
@@ -997,6 +1011,7 @@ impl PageText {
                     natural,
                     indents_from_right,
                     uncovered,
+                    marked,
                     reveal,
                 };
                 let mut output = TextOutput {
@@ -1092,6 +1107,7 @@ impl PageText {
                     natural,
                     indents_from_right,
                     uncovered,
+                    marked,
                     reveal,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
@@ -1145,6 +1161,7 @@ impl PageText {
                     natural,
                     indents_from_right,
                     uncovered,
+                    marked,
                     reveal: None,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
@@ -1265,6 +1282,7 @@ impl PageText {
                         indents_from_right: s.layout.indents_from_right(element),
                         is_keyframed: true,
                         uncovered: 0.,
+                        marked: None,
                         reveal: None,
                     };
                     let first = self.lines.len();

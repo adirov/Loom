@@ -493,10 +493,14 @@ impl PointerPage {
     }
 
     fn send(&self, kind: usize, at: [f64; 2], extra: &[Vec<u8>]) -> Vec<u8> {
+        self.send_at(kind, at, extra, 2.)
+    }
+
+    fn send_at(&self, kind: usize, at: [f64; 2], extra: &[Vec<u8>], now: f64) -> Vec<u8> {
         let [x, y] = at.map(num);
         let command = if kind == 0 { "pointerDown" } else { "pointer" };
         let input = list(&[&[int(kind), x.clone(), y.clone()][..], extra].concat());
-        ask(self.0, &[text(command), input, x, y, int(0), num(2.), vec![2], int(3), int(0)])
+        ask(self.0, &[text(command), input, x, y, int(0), num(now), vec![2], int(3), int(0)])
             .unwrap_or_else(|| panic!("no page answer for event {kind} at {at:?}"))
     }
 
@@ -842,6 +846,94 @@ fn page_pointer_scroll_bar() {
     page.send(1, [95., 58.], &[vec![0], vec![1]]);
     assert!(page.center()[1] < start);
     page.exercise_at([95., 35.]);
+}
+
+fn scroll_bar_state(page: u64) -> String {
+    use loom_runtime::layout::tree::Kind;
+    super::with_page_snapshot(page, |s| {
+        let log = s.session.values().text(s.session.state()[0]).unwrap();
+        let tree = &s.layout.layout.tree;
+        let offsets: Vec<_> = (0..s.session.instances().len()).filter_map(|i| {
+            let e = s.layout.element(i)?;
+            match tree.n(e).kind {
+                Kind::Scroll => Some(format!("{:?}", tree.offset(e).y)),
+                Kind::HScroll => Some(format!("{:?}", tree.offset(e).x)),
+                _ => None,
+            }
+        }).collect();
+        format!("{},{}", log.trim(), offsets.join(" "))
+    }).unwrap()
+}
+
+#[test]
+fn hosted_scroll_bar_inputs_match_swift() {
+    extern "C" fn host(_: u64, kind: u32, request: u64, _: usize) {
+        if matches!(kind, host::TEXT | host::PICTURE) {
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&[int(0), int(0)])].concat()));
+        }
+    }
+    let mut lines = include_str!("../../../runtime/tests/fixtures/scroll-bar.txt").lines();
+    let code = lines.next().unwrap();
+    let bytes: Vec<_> = (0..code.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&code[i..i + 2], 16).unwrap()).collect();
+    let mut counts = [(0, 0); 2];
+    for line in lines {
+        let [rtl, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        let rtl = rtl.parse::<bool>().unwrap();
+        let count = &mut counts[usize::from(rtl)];
+        count.0 += 1;
+        let mut now = 1.;
+        let surface = |t| list(&[int(400), int(450), num(t), int(1), int(1), int(if rtl { 2 } else { 0 }), vec![0], int(0)]);
+        let settings = list(&[
+            surface(now), list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![1], text("rawInputs"),
+        ]);
+        let config = [b"LPI1".to_vec(), settings].concat();
+        let opened = open_hosted(Some(&bytes), 2, Some(&config), host::Asker::new(0, host));
+        assert_eq!(opened.state, crate::DONE);
+        let page = PointerPage(opened.id);
+        let expected = match expected.split_once(" or on Linux and Windows ") {
+            Some((_, other)) if cfg!(any(target_os = "linux", target_os = "windows")) => other,
+            Some((mac, _)) => mac,
+            None => expected,
+        };
+        assert_eq!(steps.split(';').count(), expected.split(';').count(), "{line}");
+        for (i, (action, expected)) in steps.split(';').zip(expected.split(';')).enumerate() {
+            count.1 += 1;
+            let words: Vec<_> = action.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            now += 0.016;
+            let handler = |name, value| list(&[int(1), text(name), list(&[value])]);
+            let events = match words[0] {
+                "wait" => { now += n(1); vec![] }
+                "busy" => vec![handler("work", vec![if words[1].parse::<bool>().unwrap() { 2 } else { 1 }])],
+                "grow" => vec![handler("grow", int(words[1].parse().unwrap()))],
+                _ => vec![],
+            };
+            let packet = [b"LPI1".to_vec(), list(&[surface(now), list(&[]), list(&events), list(&[])])].concat();
+            assert_eq!(step(page.0, Some(&packet), Output::Advance).state, crate::DONE, "{action}");
+            if events.is_empty() && words[0] != "wait" {
+                let col = n(1) % 4.;
+                let x = if rtl { 3. - col } else { col };
+                let at = [x * 100. + n(2), (n(1) / 4.).floor() * 150. + n(3)];
+                let wheel = |dx, dy, phase| {
+                    let extra = [num(dx), num(dy), int(phase), int(0), vec![2], int(0), vec![2]];
+                    page.send_at(3, at, &extra, now)
+                };
+                match words[0] {
+                    "press" => page.send_at(0, at, &[int(1)], now),
+                    "drag" => page.send_at(6, at, &[num(3.)], now),
+                    "release" => page.send_at(1, at, &[list(&at.map(num)), vec![1]], now),
+                    "swipe" => wheel(if rtl { 20. } else { -20. }, 0., 4),
+                    "lift" => wheel(0., 0., 8),
+                    "end" => wheel(0., n(4), 8),
+                    "pull" => wheel(0., n(4), 4),
+                    _ => panic!("{action}"),
+                };
+            }
+            assert_eq!(scroll_bar_state(page.0), expected, "rtl {rtl}, {steps}, step {i} ({action})");
+        }
+    }
+    assert_eq!(counts, [(39, 250); 2]);
 }
 
 #[test]

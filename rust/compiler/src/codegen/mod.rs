@@ -12,6 +12,7 @@ mod inspection;
 pub use inspection::{ComponentCall, DebugSymbols, ExpressionSymbol, SourceSite};
 use inspection::ViewSites;
 mod lint;
+pub(crate) use lint::edit_distance;
 mod modifiers;
 mod modules;
 mod pixels;
@@ -50,7 +51,7 @@ use modules::PRELUDE_MODULE;
 pub(crate) type Result<T> = std::result::Result<T, CompileError>;
 
 pub(crate) fn loads_only_modules(source: &str, resolver: Resolver, id: Option<&str>) -> Result<bool> {
-    let (file, _) = crate::parser::document(source, false, false)?;
+    let (file, _, _) = crate::parser::document(source, false, false)?;
     if !file.game_assets.is_empty() {
         return Ok(false);
     }
@@ -755,7 +756,7 @@ fn codegen<'a>(
     if trust != crate::Trust::App && source.len() > 1 << 20 {
         return Err(CompileError::new("source is larger than 1 MiB", 1, 1));
     }
-    let (mut file, warnings) = crate::parser::document(source, lints, record_spans)?;
+    let (mut file, warnings, tokens) = crate::parser::document(source, lints, record_spans)?;
     let original = (scans && (pixels || prelude.is_some() || !file.module_imports.is_empty())).then(|| file.clone());
     let source_is_module = modules::is_module(&file);
     let mut pixel_lets = HashMap::new();
@@ -829,6 +830,7 @@ fn codegen<'a>(
         selection = selected;
     }
     let mut codegen = Box::new(Codegen::new(file, libraries, graph, lints, trust));
+    codegen.spend(tokens, None)?;
     codegen.module_resolver = resolver;
     codegen.source_id = source_id;
     codegen.prelude_source = prelude;

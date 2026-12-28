@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use loom_tools::{check::Environment, runner};
-use std::fs;
+use loom_tools::{check::Environment, json, protocol::Fields, runner};
+use std::{fs, process::Command};
 
 #[test]
 fn runner_isolates_cases_and_preserves_failed_command_locations() {
@@ -51,6 +51,60 @@ test "query" { expect(!element("absent").exists) }
             .summary(),
         "1 passed, 0 failed"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cli_test_filter_matches_case_and_canonical_equivalence() {
+    let dir = std::env::temp_dir().join(format!("loom-test-filter-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("receipts.loom");
+    let fixture = dir.join("receipts.test.loom");
+    fs::write(&page, r#"Text("Receipts")"#).unwrap();
+    let names = [
+        "Café receipt",
+        "Straße receipt",
+        "Oﬃce receipt",
+        "Zu\u{308}rich receipt",
+    ];
+    let source: String = names
+        .iter()
+        .map(|name| format!("test \"{name}\" {{ expect(true) }}\n"))
+        .collect();
+    fs::write(&fixture, source).unwrap();
+
+    for (filter, wanted) in [
+        ("RECEIPT", &names[..]),
+        ("", &names[..]),
+        ("CAFÉ", &names[0..1]),
+        ("CAFE\u{301}", &names[0..1]),
+        ("STRASSE", &names[1..2]),
+        ("OFFICE", &names[2..3]),
+        ("ZÜRICH", &names[3..4]),
+        ("CAFE", &names[..0]),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg("test")
+            .arg(&fixture)
+            .args(["--filter", filter, "--json"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.success(),
+            !wanted.is_empty(),
+            "{filter:?}: {stdout}"
+        );
+        let report = json::parse(&stdout).unwrap();
+        let selected: Vec<_> = report
+            .field("tests")
+            .as_list()
+            .unwrap_or_default()
+            .iter()
+            .map(|test| test.string("name").unwrap())
+            .collect();
+        assert_eq!(selected, wanted, "{filter:?}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1491,4 +1545,97 @@ VStack(spacing: 0) {
     let report = runner::run(&path, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn type_select_focus_tap_and_menu_share_hidden_and_secret_code_guards() {
+    let dir = std::env::temp_dir().join(format!("loom-command-guards-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("guards.loom");
+    fs::write(
+        &path,
+        r#"state text = ""
+state code = ""
+state choice = 0
+state locked = true
+VStack {
+    TextField("Hidden", text: $text).hidden(true).id("hidden-field")
+    VStack {
+        TextField("Fade", text: $text).id("fade-field")
+        TextField("Dup", text: $text).id("dup-field")
+        TextField("Dup2", text: $text).id("dup-field")
+        Button("Fade") {}.id("fade-btn").onMenu {}
+        Button("Dup") {}.id("dup-btn").onMenu {}
+        Button("Dup2") {}.id("dup-btn").onMenu {}
+        Segments(titles: ["A", "B"], binding: $choice).id("fade-seg")
+    }.opacity(0).id("ghost")
+    VStack {
+        TextField("Anon", text: $text).id("anon-field")
+        Button("Anon") {}.id("anon-btn")
+    }.opacity(0)
+    Button("Hidden") {}.hidden(true).id("hidden-btn")
+    Segments(titles: ["A", "B"], binding: $choice).hidden(true).id("hidden-seg")
+    Segments(titles: ["A", "B"], binding: $choice).id("live-seg")
+    CodeField(count: 4, code: $code).id("plain-code")
+    CodeField(count: 4).secretField("").id("empty-secret-code")
+    CodeField(count: 4).secretField("auth.code").id("secret-code")
+    CodeField(count: 4).secretField("auth.pin").disabled(locked).id("disabled-secret-code")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "type hidden self" { type("hidden-field", "a") }
+test "type hidden named ancestor" { type("fade-field", "a") }
+test "type hidden anonymous ancestor" { type("anon-field", "a") }
+test "type hidden duplicate" { type("dup-field", "a") }
+test "type plain code field" { type("plain-code", "1") }
+test "type empty secret code field" { type("empty-secret-code", "1") }
+test "type secret code field reaches enter" { type("secret-code", "1") }
+test "type disabled secret code field" { type("disabled-secret-code", "1") }
+test "select hidden self" { select("hidden-seg", 1) }
+test "select hidden named ancestor" { select("fade-seg", 1) }
+test "select non segments checked first" { select("hidden-field", 0) }
+test "select live segments" { select("live-seg", 1) expect(choice == 1) }
+test "focus hidden self" { focus("hidden-btn") }
+test "focus hidden named ancestor" { focus("fade-btn") }
+test "focus hidden anonymous ancestor" { focus("anon-btn") }
+test "tap hidden duplicate" { tap("dup-btn") }
+test "menu hidden omits duplicates" { menu("dup-btn") }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(summary.starts_with("1 passed, 16 failed"), "{summary}");
+    for expected in [
+        "type hidden self: cannot type into #hidden-field: it is hidden or fully transparent",
+        "type hidden named ancestor: cannot type into #fade-field: #ghost around it is hidden or fully transparent",
+        "type hidden anonymous ancestor: cannot type into #anon-field: a view around it is hidden or fully transparent",
+        "type hidden duplicate: cannot type into #dup-field: #ghost around it is hidden or fully transparent; 2 elements have id dup-field and the first one with a size is used, so give each one its own id",
+        "type plain code field: cannot type into #plain-code: it is not a TextField or SearchField",
+        "type empty secret code field: cannot type into #empty-secret-code: it is not a TextField or SearchField",
+        "type secret code field reaches enter: cannot type into #secret-code: it has no text: $binding or onChange, or its secret field is not on screen",
+        "type disabled secret code field: cannot type into #disabled-secret-code: it is disabled",
+        "select hidden self: cannot select in #hidden-seg: it is hidden or fully transparent",
+        "select hidden named ancestor: cannot select in #fade-seg: #ghost around it is hidden or fully transparent",
+        "select non segments checked first: cannot select in #hidden-field: it is not a Segments control",
+        "focus hidden self: cannot focus #hidden-btn: it is hidden or fully transparent",
+        "focus hidden named ancestor: cannot focus #fade-btn: #ghost around it is hidden or fully transparent",
+        "focus hidden anonymous ancestor: cannot focus #anon-btn: a view around it is hidden or fully transparent",
+        "tap hidden duplicate: cannot tap #dup-btn: #ghost around it is hidden or fully transparent; 2 elements have id dup-btn and the first one with a size is used, so give each one its own id",
+    ] {
+        assert!(summary.contains(expected), "missing {expected:?} in:\n{summary}");
+    }
+    let menu_line = summary
+        .lines()
+        .find(|line| line.contains("menu hidden omits duplicates:"))
+        .unwrap_or("");
+    assert!(
+        menu_line.ends_with("menu hidden omits duplicates: cannot open the menu of #dup-btn: #ghost around it is hidden or fully transparent"),
+        "unexpected menu line: {menu_line:?} in:\n{summary}"
+    );
 }

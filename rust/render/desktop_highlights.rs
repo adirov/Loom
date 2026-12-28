@@ -6,6 +6,7 @@ use loom_render::{
     Frame,
     inline::Band,
     page_text::{BlockPart, TextBackground, TextOutput},
+    selection_shape,
     text::{ShownLetter, characters},
 };
 
@@ -455,6 +456,26 @@ impl Lines<'_> {
                     height: line_height + descent.ceil(),
                 })
             })?;
+        }
+        Ok(())
+    }
+
+    pub fn marked(&self, bytes: TableRange, line_height: f64, mut add: impl FnMut(Frame)) -> Result<(), Error> {
+        let end = bytes.start + bytes.count;
+        let band = |index: usize| selection_shape::band(self.bands[index].origin[1], line_height, self.metrics[index].1);
+        self.pieces(bytes, |index, x, width| {
+            let (y, height) = band(index);
+            add(Frame { x, y, width, height });
+            Ok(())
+        })?;
+        for (index, pair) in self.rows.windows(2).enumerate() {
+            let last = pair[0].bytes.start + pair[0].bytes.count;
+            let is_drawn = pair[0].bytes.start.max(bytes.start) < last;
+            if !is_drawn && bytes.start <= last && end > last && pair[1].bytes.start > last {
+                let x = crate::desktop::text::loom_text_x(self.block, index as u32, last);
+                let (y, height) = band(index);
+                add(Frame { x: self.bands[index].origin[0] + f64::from(x), y, width: 0., height });
+            }
         }
         Ok(())
     }

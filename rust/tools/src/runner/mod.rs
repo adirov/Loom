@@ -21,6 +21,7 @@ mod viewport;
 use crate::{
     Value,
     check::Environment,
+    elements::query::contains_case_insensitive,
     files,
     fixture::{self, Block},
     protocol::{encode, object},
@@ -184,9 +185,8 @@ fn run_file(
     if blocks.is_empty() {
         return Err((1, "expected at least one test".into()));
     }
-    if let Some(filter) = filter {
-        let lower = filter.to_lowercase();
-        blocks.retain(|b| b.name.to_lowercase().contains(&lower))
+    if let Some(query) = filter.filter(|query| !query.is_empty()) {
+        blocks.retain(|block| contains_case_insensitive(&block.name, query));
     }
     if blocks.is_empty() {
         return Ok(());

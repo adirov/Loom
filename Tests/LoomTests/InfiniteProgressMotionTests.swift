@@ -79,14 +79,14 @@ final class InfiniteProgressMotionTests: XCTestCase {
         XCTAssertEqual(motion.sweep(at: 0.4, moving: false)?.from, 0)
     }
 
-    private func motion(_ progress: Double?, at time: Double = 0) -> InfiniteProgressMotion {
+    private func motion(_ progress: Double?, at time: Double = 0, moving: Bool = true) -> InfiniteProgressMotion {
         var motion = InfiniteProgressMotion()
-        show(style(progress), in: &motion, at: time)
+        show(style(progress), in: &motion, at: time, moving: moving)
         return motion
     }
 
-    private func show(_ style: Style, in motion: inout InfiniteProgressMotion, at time: Double) {
-        if motion.apply(style) != .none { _ = motion.sweep(at: time, moving: true) }
+    private func show(_ style: Style, in motion: inout InfiniteProgressMotion, at time: Double, moving: Bool = true) {
+        if motion.apply(style) != .none { _ = motion.sweep(at: time, moving: moving) }
     }
 
     private func degrees(_ motion: InfiniteProgressMotion, at time: Double) -> (from: Double, length: Double) {
@@ -95,7 +95,7 @@ final class InfiniteProgressMotionTests: XCTestCase {
     }
 
     func testTheArcIsWhereCoreAnimationDrawsIt() {
-        let endless = [(0.1, 237.2, 2.3), (0.3, 285.3, 21.0), (0.6, 357.5, 85.1), (0.9, 69.0, 194.9), (1.2, 141.2, 334.8), (1.3, 190.4, 334.8), (1.5, 334.6, 238.6),
+        let endless = [(0.1, 237.2, 2.3), (0.3, 285.3, 21.0), (0.6, 357.5, 85.1), (0.708, 23.2, 120), (0.9, 69.0, 194.9), (1.2, 141.2, 334.8), (1.3, 190.4, 334.8), (1.5, 334.6, 238.6),
                        (1.8, 167.9, 117.4), (2.2, 0.3, 20.9), (2.4, 66.7, 2.3), (2.6, 117.2, 2.4), (3, 213.2, 58.4), (4.1, 282.4, 194.9), (5.9, 189.2, 194.9)]
         let part = [(0.05, 225.4, 2.6), (0.1, 237.3, 10.4), (0.2, 261.2, 41.6), (0.3, 285.3, 86.2), (0.4, 309.2, 124.7), (0.5, 333.2, 142.5), (0.65, 9.3, 143.8), (1, 93.2, 143.8), (2, 333.2, 143.8)]
         for (progress, moments) in [(nil, endless), (0.4, part)] as [(Double?, [(Double, Double, Double)])] {
@@ -110,6 +110,8 @@ final class InfiniteProgressMotionTests: XCTestCase {
         }
         XCTAssertEqual(degrees(motion(nil), at: 1.25).length, 360, accuracy: 0.001)
         XCTAssertEqual(degrees(motion(nil), at: 2.5).length, 0)
+        XCTAssertEqual(motion(nil, moving: false).arc(at: 0), motion(nil).arc(at: 0.708))
+        XCTAssertEqual(motion(0.4, moving: false).arc(at: 0), motion(0.4).arc(at: 0))
     }
 
     func testAChangeKeepsTheTurnAndStartsTheArcAnew() {

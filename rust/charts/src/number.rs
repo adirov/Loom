@@ -53,16 +53,17 @@ fn trimmed(value: f64, digits: usize) -> String {
 }
 
 fn grouped(value: i64) -> String {
-    let digits = value.unsigned_abs().to_string();
-    let mut text = String::with_capacity(26);
-    if value < 0 {
-        text.push('-');
+    use std::fmt::Write;
+    if value.unsigned_abs() < 1_000 {
+        return value.to_string();
     }
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            text.push(' ');
-        }
-        text.push(digit);
+    let mut text = String::with_capacity(26);
+    write!(text, "{value}").unwrap();
+    let mut end = text.len();
+    let sign = usize::from(value < 0);
+    while end > sign + 3 {
+        end -= 3;
+        text.insert(end, ' ');
     }
     text
 }

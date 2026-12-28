@@ -107,7 +107,7 @@ impl Host {
         } else {
             self.patch(args)?
         };
-        let Value::Record(mut report) = self.check(Some(id), &source)? else {
+        let Value::Record(mut report) = self.check(Some(id), Some(&source), false)? else {
             return Err("no report".into());
         };
         report.set("installed", Value::Bool(false));
@@ -158,17 +158,15 @@ impl Host {
         Ok(())
     }
 
-    /// `loom_revert_screen`: back to version 0; without a usable history the override is simply removed.
-    pub(super) fn revert(&self, args: &Value) -> Result<Value> {
-        let id = self.id(args)?;
-        let before = self.source(id).unwrap_or_default();
-        if !is_valid_screen_id(id) {
+    pub(super) fn revert(&self, id: &str) -> Result<Value> {
+        if !crate::overrides::decoders::is_valid_id(id) {
             return Err("bad screen id".into());
         }
+        let before = self.shown(id);
         if self.move_history(id, Move::Goto(0)).is_err() {
-            self.store().folder.remove_override(id).map_err(failure)?;
+            self.store().remove_shown(id).map_err(failure)?;
         }
-        let after = self.source(id).unwrap_or_default();
+        let after = self.shown(id);
         let diff = self.short_diff(id, &before, &after);
         Ok(Value::Record(self.applied(id, &diff)))
     }

@@ -172,7 +172,21 @@ impl ScrollPath {
 }
 
 impl PageLayout {
+    pub(crate) fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> bool {
+        if self.other_page_offset == offset {
+            return false;
+        }
+        self.other_page_offset = offset;
+        let elements = self.effects.scroll_paths();
+        elements.iter().for_each(|&e| self.repaint(e));
+        !elements.is_empty()
+    }
+
     pub(crate) fn follow_page(&mut self) {
+        if let Some(offset) = self.other_page_offset {
+            self.page_offset = offset;
+            return;
+        }
         let root = Some(self.root()).filter(|&root| root != NIL && self.effects.has_scroll_paths());
         self.page_offset = root.and_then(|root| self.first_scroll(root)).map(|e| self.layout.tree.offset(e).y);
     }
@@ -181,12 +195,23 @@ impl PageLayout {
         if self.pin_shifts == *pins {
             return false;
         }
-        let old = std::mem::replace(&mut self.pin_shifts, pins.clone());
-        for id in pins.keys().chain(old.keys()).filter(|id| old.get(id) != pins.get(id)) {
-            if let Some(e) = self.live(*id) {
+        let mut old = std::mem::take(&mut self.pin_shifts);
+        for (&id, &shift) in pins {
+            if old.get(&id) != Some(&shift)
+                && let Some(e) = self.live(id)
+            {
                 self.repaint(e);
             }
         }
+        for &id in old.keys() {
+            if !pins.contains_key(&id)
+                && let Some(e) = self.live(id)
+            {
+                self.repaint(e);
+            }
+        }
+        old.clone_from(pins);
+        self.pin_shifts = old;
         true
     }
 

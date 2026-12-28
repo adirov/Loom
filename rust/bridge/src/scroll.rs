@@ -299,6 +299,12 @@ pub struct ControlRect {
     pub height: f64,
 }
 
+impl From<Frame> for ControlRect {
+    fn from(r: Frame) -> Self {
+        Self { x: r.x, y: r.y, width: r.width, height: r.height }
+    }
+}
+
 impl From<ControlRect> for Frame {
     fn from(r: ControlRect) -> Self {
         Self {

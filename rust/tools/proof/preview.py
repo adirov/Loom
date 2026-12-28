@@ -8,6 +8,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__:
+    from .command_replies import read_replies
+else:
+    from command_replies import read_replies
+
 parser = argparse.ArgumentParser(description="Compare the Rust preview logic (variants, sheet and stage layouts, event log, session state, symbols) with the Swift files of Sources/LoomTools/Portable on seeded inputs, byte for byte.")
 parser.add_argument("out", type=Path, help="directory for the build products and the two answers")
 parser.add_argument("--cases", type=int, default=3000, help="random cases of each kind")
@@ -50,7 +55,8 @@ def build():
     start = next(i for i, line in enumerate(replay) if line.startswith("extension Value {"))
     (out / "slices.swift").write_text("import Foundation\n" + "\n".join(theme[first:last]) + "\nimport LoomCore\n" + "\n".join(replay[start:]) + "\n")
     (out / "main.swift").write_text((here / "driver.swift").read_text())
-    subprocess.run([swiftc, "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", out / "slices.swift", here / "scenario_stub.swift",
+    graphics = ["-Xfrontend", "-import-module", "-Xfrontend", "CoreGraphics"] if sys.platform == "darwin" else []
+    subprocess.run([swiftc, *graphics, "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", out / "slices.swift", here / "scenario_stub.swift",
                     portable / "PreviewVariants.swift", portable / "PreviewSheetLayout.swift", portable / "PreviewStageLayout.swift", portable / "PreviewPaneModel.swift", portable / "ToolError.swift",
                     modules / "core.o", modules / "ui.o", "-o", swift_program], check=True)
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "6", "--manifest-path", repo / "rust/tools/Cargo.toml", "--example", "preview_dump"],
@@ -227,14 +233,14 @@ if not args.built:
 lines = commands()
 (out / "commands.txt").write_text("\n".join(lines) + "\n")
 for name, program in (("swift", swift_program), ("rust", rust_program)):
-    with open(out / "commands.txt") as source, open(out / f"{name}.txt", "w") as answer:
+    with open(out / "commands.txt") as source, open(out / f"{name}.txt", "w", encoding="utf-8") as answer:
         subprocess.run([program], stdin=source, stdout=answer, check=True)
-swift = (out / "swift.txt").read_text().split("\n")
-rust = (out / "rust.txt").read_text().split("\n")
+swift = read_replies(out, "swift", lines)
+rust = read_replies(out, "rust", lines)
 differ = [i for i, (a, b) in enumerate(zip(swift, rust)) if a != b]
 print(f"{len(lines)} commands, {len(swift)} answers: {len(differ)} differ; lengths {len(swift)} {len(rust)}")
 for i in differ[:10]:
-    print("command", lines[i][:200] if i < len(lines) else "?")
+    print("command", lines[i][:200])
     print("swift  ", swift[i][:300])
     print("rust   ", rust[i][:300])
-sys.exit(1 if differ or len(swift) != len(rust) else 0)
+sys.exit(1 if differ else 0)

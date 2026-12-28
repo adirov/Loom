@@ -41,6 +41,7 @@ pub struct Prepared<'a> {
     pub tooltip: Option<&'a crate::tooltip::TooltipDrawing>,
     pub edit_menus: &'a [crate::edit_menu::EditMenuDrawing],
     pub scene_pictures: &'a [(u32,u32)],
+    pub shader_text: &'a [(u32, Vec<TextLine>)],
     pub effects: &'a [SceneEffect],
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
@@ -119,6 +120,10 @@ impl Bindings for Prepared<'_> {
 
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
+    }
+
+    fn shader_text(&self, instance: u32) -> Option<&[TextLine]> {
+        self.shader_text.iter().find(|p| p.0 == instance).map(|p| p.1.as_slice())
     }
 
     fn effect(&self, name: &str) -> Option<&SceneEffect> {
@@ -367,6 +372,7 @@ pub struct PageResources {
     pub departing_pictures: Vec<Picture>,
     pub departing_before: Vec<(u32, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
+    pub shader_text: Vec<(u32, Vec<TextLine>)>,
     pub effects: Vec<SceneEffect>,
     pub text: crate::page_text::PageText,
     pub images: crate::page_images::PageImages,
@@ -386,6 +392,7 @@ impl PageResources {
         prepared.departing_pictures = &self.departing_pictures;
         prepared.departing_before = &self.departing_before;
         prepared.scene_pictures = &self.scene_pictures;
+        prepared.shader_text = &self.shader_text;
         prepared.effects = &self.effects;
         prepared.text_rows = Some((&self.text, revision));
         prepared.image_rows = Some((&self.images, revision));

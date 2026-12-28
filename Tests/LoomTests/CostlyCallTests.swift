@@ -37,44 +37,8 @@ final class CostlyCallTests: DocumentCacheTestCase {
         return try XCTUnwrap(runtime.value(of: "out")?.asString)
     }
 
-    private func isSame(_ a: String, _ b: String) throws -> Bool {
-        guard #available(macOS 26, *) else { throw XCTSkip("comparing storage needs macOS 26") }
-        XCTAssertGreaterThan(a.utf8.count, 15)
-        return a.utf8.span.isIdentical(to: b.utf8.span)
-    }
-
     private func line(_ i: Int, _ w: Int) -> String {
         "M0 0 " + (0..<w).map { "\($0 * i) \($0 % 7)" }.joined(separator: " ")
-    }
-
-    func testTheSameCallRunsOnce() throws {
-        let runtime = LoomRuntime(document: try document(), trust: .app)
-        let first = try text(runtime, "draw", [.int(3), .int(1500)])
-        XCTAssertEqual(first, line(3, 1500))
-        let other = try text(runtime, "draw", [.int(4), .int(1500)])
-        XCTAssertEqual(other, line(4, 1500))
-        XCTAssertTrue(try isSame(first, text(runtime, "draw", [.int(3), .int(1500)])))
-        XCTAssertTrue(try isSame(other, text(runtime, "draw", [.int(4), .int(1500)])))
-    }
-
-    func testTwoExpressionsAndTwoViewsShareTheResult() throws {
-        let document = try document()
-        let runtime = LoomRuntime(document: document, trust: .app)
-        let first = try text(runtime, "draw", [.int(3), .int(1500)])
-        _ = try text(runtime, "again", [.int(5), .int(1500)])
-        XCTAssertTrue(try isSame(first, text(runtime, "again", [.int(3), .int(1500)])))
-        let view = LoomRuntime(document: document, trust: .app)
-        XCTAssertTrue(try isSame(first, text(view, "draw", [.int(3), .int(1500)])))
-    }
-
-    func testACheapCallRunsEveryTime() throws {
-        let runtime = LoomRuntime(document: try document(), trust: .app)
-        XCTAssertFalse(try isSame(text(runtime, "brief", [.int(3)]), text(runtime, "brief", [.int(3)])))
-        let first = try text(runtime, "draw", [.int(3), .int(1500)])
-        let small = try text(runtime, "draw", [.int(3), .int(10)])
-        XCTAssertEqual(small, line(3, 10))
-        XCTAssertFalse(try isSame(small, text(runtime, "draw", [.int(3), .int(10)])))
-        XCTAssertEqual(try text(runtime, "draw", [.int(3), .int(1500)]), first)
     }
 
     func testArgumentsThatPrintDifferentlyStayApart() throws {
@@ -89,9 +53,6 @@ final class CostlyCallTests: DocumentCacheTestCase {
             for (value, expected) in zip(values, expected) {
                 XCTAssertEqual(Array(try text(runtime, "show", [value]).utf8), Array(expected.utf8), "\(value)")
             }
-        }
-        for value in [Value.int(1), .double(-0.0), .double(.nan)] {
-            XCTAssertTrue(try isSame(text(runtime, "show", [value]), text(runtime, "show", [value])), "\(value)")
         }
     }
 
@@ -284,16 +245,6 @@ final class CostlyCallTests: DocumentCacheTestCase {
         }
     }
 
-    func testAResultThatWouldPassTheStepLimitIsNotTaken() throws {
-        let document = try document()
-        let prepared = try XCTUnwrap(LoomDocumentCache.prepared(document))
-        let limit = LoomRuntimeLimits.appExpressionSteps
-        func key(_ steps: Int) -> LoomCostlyCall.Key { LoomCostlyCall.Key(function: 0, arguments: [.int(3)], steps: steps) }
-        prepared.keep("kept", steps: limit - 10, of: key(10), nil, at: 0)
-        XCTAssertEqual(prepared.result(of: key(10))?.text, "kept")
-        XCTAssertNil(prepared.result(of: key(11)))
-    }
-
     func testScreensThatRepeatACallShowTheSameTextsWithAndWithoutTheStore() throws {
         let document = try document("""
         state out = ""
@@ -317,13 +268,6 @@ final class CostlyCallTests: DocumentCacheTestCase {
         let expected = shown(false)
         XCTAssertEqual(expected.count, 200)
         XCTAssertEqual(shown(true), expected)
-    }
-
-    func testUntrustedDocumentsKeepNothing() throws {
-        let runtime = LoomRuntime(document: try document(), trust: .user)
-        let first = try text(runtime, "draw", [.int(3), .int(1500)])
-        XCTAssertEqual(first, line(3, 1500))
-        XCTAssertFalse(try isSame(first, text(runtime, "draw", [.int(3), .int(1500)])))
     }
 
     func testTheMemoryIsLimited() throws {

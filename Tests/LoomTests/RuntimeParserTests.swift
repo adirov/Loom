@@ -207,12 +207,9 @@ final class RuntimeParserTests: XCTestCase {
 
     func testEveryKindOfCompileWorkIsCounted() throws {
         func units(_ source: String) throws -> Int {
-            var lexer = Lexer(source)
-            var parser = Parser(try lexer.tokens())
-            var generator = Codegen(file: try parser.file(), includesSourceMap: false)
-            generator.modules = ModuleGraph()
-            _ = try generator.run(sourceIsModule: false)
-            return generator.work.units
+            var work = 0
+            _ = try LoomCompiler.compile(source, prelude: .init(""), libraries: .standard, usedFamilies: { _ in }, spent: { work = $0 })
+            return work
         }
         func list(_ item: String) -> String { "[" + Array(repeating: item, count: 100).joined(separator: ", ") + "]" }
         func lines(_ line: (Int) -> String) -> String { (0..<100).map(line).joined(separator: "\n") }
@@ -288,32 +285,12 @@ final class RuntimeParserTests: XCTestCase {
         XCTAssertLessThan(try units("Text(\"a\")"), 100)
     }
 
-    func testExpressionPastTheCompileLimitIsNotKept() throws {
-        var parser = Parser(try { var lexer = Lexer("Text(\"a\")"); return try lexer.tokens() }())
-        var generator = Codegen(file: try parser.file(), includesSourceMap: false)
-        let code = [Instr.push(.list([.int(1), .int(2)]))]
-        XCTAssertEqual(generator.exprs[Int(generator.internExpr(code))].code, code)
-        generator.work.add(CompileWork.limit)
-        XCTAssertEqual(generator.exprs[Int(generator.internExpr(code))].code, [.push(.null)])
-        XCTAssertThrowsError(try generator.work.spend(0))
-    }
-
     func testTheSameDocumentTakesTheSameWorkInALaterCompile() throws {
-        var lexer = Lexer("component Row(p = gap) { Text(\"a\").padding(p + sum(map(range(gap), x => x))) }\nVStack { Row()\nRow() }")
-        var parser = Parser(try lexer.tokens())
-        let file = try parser.file()
-        var graph = ModuleGraph()
-        let gap = Location(line: 1, column: 1, offset: LoomCompiler.preludeBase)
-        var constants = LoomCompiler.PreludeConstants()
-        constants.add("base", .literal(.int(100)), gap, stack: VMStack())
-        constants.add("gap", .binary(.mul, .ident("base", gap), .literal(.int(2))), gap, stack: VMStack())
-        graph.addPreludeConstants(constants)
-        let units = try (0..<3).map { _ in
-            var generator = Codegen(file: file, includesSourceMap: false)
-            generator.modules = graph
-            generator.work.modules = graph
-            _ = try generator.run(sourceIsModule: false)
-            return generator.work.units
+        let prelude = try LoomCompiler.PreparedPrelude("let base = 100\nlet gap = base * 2")
+        let source = "component Row(p = gap) { Text(\"a\").padding(p + sum(map(range(gap), x => x))) }\nVStack { Row()\nRow() }"
+        var units: [Int] = []
+        for _ in 0..<3 {
+            _ = try LoomCompiler.compile(source, prelude: prelude, libraries: .standard, usedFamilies: { _ in }, spent: { units.append($0) })
         }
         XCTAssertGreaterThan(units[0], 100)
         XCTAssertEqual(units, [units[0], units[0], units[0]])
@@ -334,7 +311,7 @@ final class RuntimeParserTests: XCTestCase {
         for drawing in ["<svg data-x='\(text)'/>", "<svg><g data-x='\(text)'/></svg>", "<svg>\(String(repeating: group, count: size / 9100))</svg>"] {
             var steps = drawing.utf8.count >> 2
             _ = try LoomSVG.compile(drawing, limits: .app, steps: &steps)
-            XCTAssertLessThan(steps, CompileWork.limit)
+            XCTAssertLessThan(steps, 10_000_000)
         }
     }
 
@@ -347,20 +324,6 @@ final class RuntimeParserTests: XCTestCase {
         let type = String(repeating: "[", count: 125) + "int?" + String(repeating: "]?", count: 125)
         let list = String(repeating: "[", count: 60) + "x" + String(repeating: "]", count: 60)
         XCTAssertNoThrow(try LoomCompiler.compile("state x: \(type) = null\nVStack { let y = \(list)\nText(\"a\") }"))
-    }
-
-    func testConstantWithManyLevelsIsCountedOnASmallStack() {
-        var value = Value.int(1)
-        for _ in 0..<1000 { value = .list([value]) }
-        let work = CompileWork(), counted = expectation(description: "counted"), deep = value
-        let thread = Thread {
-            work.count(deep)
-            counted.fulfill()
-        }
-        thread.stackSize = 512 * 1024
-        thread.start()
-        wait(for: [counted], timeout: 10)
-        XCTAssertGreaterThan(work.units, 1000)
     }
 
     func testStyleDeclarationsDoNotUseTheLimitOfTheMatching() throws {

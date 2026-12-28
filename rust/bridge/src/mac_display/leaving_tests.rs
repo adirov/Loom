@@ -199,6 +199,35 @@ fn a_view_that_leaves_above_the_native_views_stays_above_them() {
 }
 
 #[test]
+fn the_opacity_of_a_rounded_parent_stays_in_its_own_plane() {
+    for (corners, fill) in [(".cornerRadius(9)", ""), (".cornerRadius(9)", r##".background("#00ff00")"##), ("", "")] {
+        for plane in ["aboveNatives", "belowNatives"] {
+            for (from, to) in [(1., 0.2), (0.5, 0.2), (0., 1.)] {
+                let source = format!(r#"ZStack {{ {} {}.{plane}() }}.frame(width: 60, height: 60){fill}{corners}.clip().opacity(shown ? {from} : {to}).animation(duration: 1, curve: "linear")"#, red("33"), red("ff"));
+                let shown = page(&source);
+                let opacity = |red: f64| {
+                    let path = shown.path(*shown.colored(red).first()?);
+                    let layers = shown.tree(|node, _| path.iter().map(|&id| node(id).style).collect::<Vec<_>>());
+                    Some(layers.iter().map(|style| match style.kind {
+                        4 if style.flags & 64 != 0 => style.args[5],
+                        5 => style.args[0],
+                        _ => 1.,
+                    }).product::<f64>())
+                };
+                shown.set(1., false);
+                for share in [0.25, 0.5, 0.75, 1.] {
+                    shown.at(1. + share);
+                    let expected = from + (to - from) * share;
+                    assert!((opacity(0.2).unwrap() - expected).abs() < 1e-6, "{source} {share} {:?}", opacity(0.2));
+                    assert_eq!(opacity(1.), Some(1.), "{source} {share}");
+                    assert_ne!(shown.path(shown.colored(1.)[0]).last(), shown.path(shown.colored(0.2)[0]).last());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_parent_that_leaves_takes_a_child_that_was_leaving_with_it() {
     let source = r#"
         ZStack { if shown { ZStack { INNER OUTER }.transition("|fade/2/linear") } }

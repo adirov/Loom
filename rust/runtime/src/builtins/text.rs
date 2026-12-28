@@ -46,9 +46,7 @@ pub(crate) fn strong_direction(paragraph: &str) -> Option<bool> {
             0x200e => return Some(false),
             0x200f | 0x61c => return Some(true),
             _ if c.is_ascii_alphabetic() => return Some(false),
-            _ if c.is_alphabetic()
-                && loom_regex::matches(c.encode_utf8(&mut [0; 4]), r"\p{L}") == Some(true) =>
-            {
+            _ if c.is_alphabetic() && loom_regex::is_letter(c) => {
                 return Some(is_right_to_left_script(c));
             }
             _ => {}
@@ -952,6 +950,7 @@ mod tests {
             "\u{200F}more",
             "\u{2066}one \u{2068}two\u{2069}\u{2069} \u{05D0}",
             "\u{2069}\u{05D0}",
+            "\u{0345}\u{2160}\u{05D0}",
         ] {
             assert!(is_right_to_left(text), "{text:?}");
         }
@@ -968,6 +967,7 @@ mod tests {
             "more \u{05D0}",
             "\u{200E}\u{05D0}",
             "\u{0661}\u{0662} more",
+            "\u{05B0}ещё",
             "\u{2067}\u{05D0}\u{2069} more",
             "1 \u{2067}\u{05D0} more",
         ] {

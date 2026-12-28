@@ -185,6 +185,10 @@ fn requested(group: i64) -> Option<usize> {
     usize::try_from(group).ok().filter(|&group| group <= MAX_GROUPS)
 }
 
+pub fn is_letter(c: char) -> bool {
+    category::has(category::LETTER, c as u32)
+}
+
 pub fn matches(text: &str, pattern: &str) -> Option<bool> {
     fits(text, pattern).then(|| Program::compile(pattern, None))?.matches(text)
 }

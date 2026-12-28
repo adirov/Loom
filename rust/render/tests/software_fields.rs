@@ -6,7 +6,7 @@ use loom_render::{
     picture_layer::PictureLayer,
     runtime::{AccessHost, Align, Bindings, DisplayLayer, Page, PageLayout, PageSurface, Rgba, RuntimeFrame, Size},
     scene_drawing::SceneDrawing,
-    software::{GlyphMask, GlyphSource, PaintError, paint_with_text},
+    software::{Glyph, GlyphMask, GlyphSource, PaintError, paint_with_text},
     text::{TextAnswer, TextHost, TextItem},
 };
 use loom_runtime::model::Trust;
@@ -39,14 +39,14 @@ struct Band {
     coverage: u8,
 }
 impl GlyphSource for Band {
-    fn masks(
+    fn glyphs(
         &self,
         _: TextLine,
         scale: f32,
-        draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         let width = (SIZE.width as f32 * scale) as usize;
-        draw(GlyphMask { origin: [0, (20. * scale) as i32], width, coverage: &vec![self.coverage; width], rgba: [1.; 4] })
+        draw(GlyphMask { origin: [0, (20. * scale) as i32], width, coverage: &vec![self.coverage; width], rgba: [1.; 4] }.into())
     }
 }
 

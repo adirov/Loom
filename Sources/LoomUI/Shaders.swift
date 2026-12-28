@@ -982,14 +982,18 @@ final class LoomShaderState {
         return true
     }
 
-    func refresh() {
-        guard let owner = owner else { return }
+    func refresh(firstFrame: Bool = false) {
+        guard let owner else { return }
         refreshes += 1
         mirror(owner)
         if fill {
             if owner.bounds.size != drawnSize || owner.contentsScale != drawnScale { needsDraw = true }
-        } else if currentSignature() != signature || (needsDraw && texture == nil) {
+        } else if signature == nil || currentSignature() != signature || (needsDraw && texture == nil) {
             needsCapture = true
+            if firstFrame, draws == 0, !pending(source) {
+                prepareCapture(firstFrame: true)
+                return captureIfNeeded()
+            }
             LoomShaders.scheduleCaptures()
             return
         }
@@ -1011,17 +1015,10 @@ final class LoomShaderState {
     }
 
     private func currentSignature() -> Int {
-        var h = Hasher()
-        h.combine(contents.map { ObjectIdentifier($0 as AnyObject) })
-        h.combine(background.map { $0.components ?? [] } ?? [])
-        h.combine(borderWidth)
-        if let owner = owner {
-            h.combine(owner.bounds.width); h.combine(owner.bounds.height)
-            h.combine(owner.cornerRadius)
-            h.combine(owner.masksToBounds)
-            h.combine(owner.contentsScale)
-        }
-        LoomShaderState.hash(source, into: &h)
+        var h = Hasher(), active = false, playing = false
+        h.combine(source.contentsScale)
+        h.combine(source.masksToBounds)
+        LoomShaderTextures.hash(source, into: &h, active: &active, playing: &playing, tracksMotion: false)
         return h.finalize()
     }
 
@@ -1049,34 +1046,9 @@ final class LoomShaderState {
         if let metalLayer { LoomShaderState.shape(metalLayer, like: frameLayer) }
     }
 
-    private static func hash(_ l: CALayer, into h: inout Hasher) {
-        guard let subs = l.sublayers else { h.combine(0); return }
-        h.combine(subs.count)
-        for s in subs {
-            h.combine(ObjectIdentifier(s))
-            let frame = s.frame, origin = s.bounds.origin
-            h.combine(frame.origin.x); h.combine(frame.origin.y); h.combine(frame.width); h.combine(frame.height)
-            h.combine(origin.x); h.combine(origin.y)
-            h.combine(s.isHidden)
-            h.combine(s.opacity)
-            h.combine(s.cornerRadius)
-            h.combine(s.borderWidth)
-            h.combine(s.shownContents.map(ObjectIdentifier.init))
-            h.combine(s.backgroundColor.map { $0.components ?? [] } ?? [])
-            if !CATransform3DIsIdentity(s.transform) { h.combine(s.transform.m11); h.combine(s.transform.m12); h.combine(s.transform.m21); h.combine(s.transform.m22); h.combine(s.transform.m41); h.combine(s.transform.m42) }
-            if let shape = s as? CAShapeLayer { h.combine(shape.path.map { ObjectIdentifier($0) }) }
-            if let live = s as? LiveTextLayer { h.combine(live.version) }
-            if let g = s as? CAGradientLayer { h.combine((g.colors ?? []).count) }
-            hash(s, into: &h)
-        }
-    }
-
-    private func pending(_ l: CALayer) -> Bool {
-        for s in l.sublayers ?? [] {
-            if let t = s as? TextLayer, t.box != nil, !t.hasGlyphs, t.bounds.width > 0 { return true }
-            if pending(s) { return true }
-        }
-        return false
+    private func pending(_ layer: CALayer) -> Bool {
+        if let text = layer as? TextLayer, text.box != nil, !text.hasGlyphs, text.bounds.width > 0 { return true }
+        return layer.mask.map(pending) == true || layer.sublayers?.contains(where: pending) == true
     }
 
     static var keepsCaptures = false
@@ -1089,7 +1061,7 @@ final class LoomShaderState {
         return SIMD2(Int((owner.bounds.width * scale).rounded(.up)), Int((owner.bounds.height * scale).rounded(.up)))
     }
 
-    func prepareCapture() {
+    func prepareCapture(firstFrame: Bool = false) {
         guard needsCapture, let owner = owner else { return }
         let size = LoomShaderState.pixelSize(owner)
         preparedSize = size
@@ -1100,30 +1072,35 @@ final class LoomShaderState {
             renderer = nil
             return
         }
-        if texture == nil || texture!.width != pw || texture!.height != ph {
+        if texture?.width != pw || texture?.height != ph {
             texture = LoomShaders.shared.makeTexture(width: pw, height: ph, renderTarget: true)
         }
         let space = displaySpace
-        if drawSpace !== space {
-            drawSpace = space
-            metalLayer?.colorspace = space
-        }
-        if renderer == nil || renderer!.bounds.width != CGFloat(pw) || renderer!.bounds.height != CGFloat(ph) || rendererSpace !== space {
+        if drawSpace !== space { drawSpace = space; metalLayer?.colorspace = space }
+        let frame = CGRect(x: 0, y: 0, width: pw, height: ph)
+        if renderer?.bounds != frame || rendererSpace !== space {
             rendererSpace = space
             renderer = texture.map { LoomCaptureRenderers.take($0, space: space, queue: queue) }
-            renderer?.layer = canvas
-            renderer?.bounds = CGRect(x: 0, y: 0, width: pw, height: ph)
+            renderer?.bounds = frame
         }
-        let frame = CGRect(x: 0, y: 0, width: pw, height: ph)
         let transform = CATransform3DScale(CATransform3DMakeTranslation(0, CGFloat(ph), 0), scale, -scale, 1)
         if canvas.frame != frame { canvas.frame = frame }
         if !CATransform3DEqualToTransform(canvas.sublayerTransform, transform) { canvas.sublayerTransform = transform }
         if source.superlayer !== canvas { canvas.addSublayer(source) }
+        if !firstFrame { renderer?.layer = canvas }
     }
 
     private func capture() {
-        guard let renderer = renderer, let texture = texture, texture.width == Int(renderer.bounds.width), texture.height == Int(renderer.bounds.height) else { return }
-        renderer.renderCaptureFrame()
+        guard let renderer, let texture, texture.width == Int(renderer.bounds.width), texture.height == Int(renderer.bounds.height) else { return }
+        if renderer.layer != nil { renderer.renderCaptureFrame() }
+        else if let copy = LoomLayerCopy(canvas, limit: nil, read: {
+            LoomCapturedProperties($0, presentation: false, drawsMissingContents: false, blends: true)
+        }) {
+            LoomShaderTextures.onWorker {
+                LoomLayerTransaction.begin(animated: false)
+                renderer.submitCapture(copy.make(), flushAfterDetach: true)
+            }
+        }
         self.renderer = nil
         if let rendererSpace, let queue = LoomShaders.shared.queue { LoomCaptureRenderers.give(renderer, space: rendererSpace, queue: queue) }
         captures += 1
@@ -1382,7 +1359,7 @@ final class LoomShaderState {
                 LoomLayerTransaction.begin(animated: false)
                 self.dropFrames()
                 self.stillLayer.contents = blurred
-                self.placeStill(owner, scale: scale)
+                self.attach(self.stillLayer, to: owner, scale: scale)
                 LoomLayerTransaction.commit()
             }
         }
@@ -1417,20 +1394,14 @@ final class LoomShaderState {
 
     private func drawStill(width: Int, height: Int, scale: CGFloat, encode: (MTLTexture) -> MTLCommandBuffer?) -> Bool {
         guard let owner else { return false }
-        let bindings = inputs?.bindings ?? []
-        let shared = bindings.allSatisfy { $0 == nil }
+        let shared = inputs?.bindings.allSatisfy { $0 == nil } != false
         var key = Hasher()
-        key.combine(name)
-        key.combine(library)
-        key.combine(args)
-        key.combine(shownPasses)
-        key.combine(shownInstances)
-        key.combine(width)
-        key.combine(height)
-        key.combine(scale)
+        key.combine(name); key.combine(library); key.combine(args)
+        key.combine(shownPasses); key.combine(shownInstances)
+        key.combine(width); key.combine(height); key.combine(scale)
         let wanted = key.finalize()
         if shared, stillKey == wanted, stillLayer.contents != nil {
-            placeStill(owner, scale: scale)
+            attach(stillLayer, to: owner, scale: scale)
             return true
         }
         var surface = shared ? LoomStillShaderCache.shared.acquire(wanted) : nil
@@ -1445,12 +1416,8 @@ final class LoomShaderState {
         dropStill()
         stillKey = shared ? wanted : nil
         stillLayer.contents = surface
-        placeStill(owner, scale: scale)
-        return true
-    }
-
-    private func placeStill(_ owner: LoomLayer, scale: CGFloat) {
         attach(stillLayer, to: owner, scale: scale)
+        return true
     }
 
     private func attach(_ layer: CALayer, to owner: LoomLayer, scale: CGFloat) {
@@ -1463,10 +1430,7 @@ final class LoomShaderState {
 
     func dropStill() {
         if software { softwareWork.next() }
-        if let stillKey {
-            LoomStillShaderCache.shared.release(stillKey)
-            self.stillKey = nil
-        }
+        if let stillKey { LoomStillShaderCache.shared.release(stillKey); self.stillKey = nil }
         if stillLayer.contents != nil { stillLayer.contents = nil }
         if !stillLayer.isHidden { stillLayer.isHidden = true }
     }

@@ -5,7 +5,7 @@ import LoomCore
 final class UnusedExpressionTests: XCTestCase {
     private func written(_ source: String) throws -> (whole: Document, written: Document) {
         let whole = try LoomCompiler.compile(source)
-        return (whole, try Document(data: whole.withoutUnusedExpressions().encoded()))
+        return (whole, try Document(data: LoomCompiler.compileForBuild(source, prelude: nil, libraries: nil, resources: nil, modules: nil, sourceID: "").encoded()))
     }
 
     func testAWrittenDocumentHoldsOnlyTheFunctionsItCalls() throws {
@@ -18,7 +18,6 @@ final class UnusedExpressionTests: XCTestCase {
         """)
         XCTAssertLessThan(written.exprs.count, whole.exprs.count)
         XCTAssertLessThan(written.encoded().count, whole.encoded().count)
-        XCTAssertEqual(written.withoutUnusedExpressions(), written)
         guard case .pure(_, 1)? = whole.symbols?.documentFunctions["half"] else { return XCTFail("a test can't call half") }
     }
 
@@ -80,7 +79,8 @@ final class UnusedExpressionTests: XCTestCase {
         """ }
         func compile(_ source: String) throws -> Document { try LoomCompiler.compile(source, libraries: libraries) }
         let whole = try compile(start + unused + rest(hidden)), expected = try compile(start + rest(""))
-        let written = whole.withoutUnusedExpressions(), other = expected.withoutUnusedExpressions()
+        let written = try LoomCompiler.compileForBuild(start + unused + rest(hidden), prelude: nil, libraries: libraries, resources: nil, modules: nil, sourceID: "")
+        let other = try LoomCompiler.compileForBuild(start + rest(""), prelude: nil, libraries: libraries, resources: nil, modules: nil, sourceID: "")
         XCTAssertGreaterThan(whole.exprs.count, expected.exprs.count)
         XCTAssertGreaterThan(whole.actions.count, expected.actions.count)
         XCTAssertEqual(written.actions.count, expected.actions.count)

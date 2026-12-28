@@ -3,7 +3,7 @@ use loom_render::{
     Frame,
     list::TextLine,
     page_font::LineHeight,
-    page_text::{KeptText, QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
+    page_text::{KeptText, MarkedText, QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
     text::{Value, Values},
 };
 use std::{
@@ -81,6 +81,7 @@ pub(super) struct FastSignature {
     natural: bool,
     indents_from_right: bool,
     dims: [u64; 11],
+    marked: Option<MarkedText>,
     reveal: Option<[u64; 3]>,
 }
 
@@ -106,6 +107,7 @@ impl FastSignature {
                 key.color[3].to_bits(),
                 key.uncovered.to_bits(),
             ],
+            marked: key.marked,
             reveal: key.reveal.map(|r| [r.from.to_bits(), r.to.to_bits(), r.progress.to_bits()]),
         }
     }
@@ -121,6 +123,7 @@ impl FastSignature {
             && self.natural == next.natural
             && self.indents_from_right == next.indents_from_right
             && self.dims == next.dims
+            && self.marked == next.marked
             && self.reveal == next.reveal
     }
 }
@@ -443,6 +446,15 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
         ];
         for value in dims {
             push(buf, &value.to_bits().to_le_bytes())?;
+        }
+        match fast.marked {
+            None => push(buf, &[0])?,
+            Some(marked) => {
+                push(buf, &[1])?;
+                for value in [marked.from, marked.to, marked.color] {
+                    push(buf, &value.to_le_bytes())?;
+                }
+            }
         }
         match fast.reveal {
             None => push(buf, &[0])?,

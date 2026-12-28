@@ -1,4 +1,3 @@
-#if LOOM_NO_SWIFT_ENGINE
 import CLoomBridge
 import Foundation
 import LoomBridge
@@ -89,4 +88,3 @@ extension VM {
         return result
     }
 }
-#endif
