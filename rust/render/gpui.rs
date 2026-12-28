@@ -647,6 +647,7 @@ impl<'a> Batch<'a> {
                 Command::Picture(i) => {
                     self.picture(self.sampled(i, 1.), opacity)?;
                 }
+                Command::Pixels(_) => return Err(Error::Effect),
                 Command::ShaderFill(i) => {
                     let fill = self.list.shader_fills[i as usize];
                     let [x, y, w, h] = placement(fill.shape.frame);

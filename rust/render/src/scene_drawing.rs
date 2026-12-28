@@ -19,6 +19,7 @@ pub struct SceneDrawing {
     pictures: Vec<Picture>,
     shader_fills: Vec<ShaderFill>,
     text: Vec<TextLine>,
+    pixels: Vec<PixelPicture>,
     shadows: Vec<Shadow>,
     glass: Vec<Glass>,
     backdrops: Vec<Backdrop>,
@@ -711,6 +712,22 @@ impl SceneDrawing {
                                 .is_ok()) =>
                 {
                     drawing.content(item.instance, item.element, frame, viewport, None)
+                }
+                Step::Pixels { shell, picture, frame } => {
+                    let source = scene.pixels.get(picture as usize).ok_or(Error::Index)?;
+                    let pixels = Command::Pixels(drawing.pixels.len() as u32);
+                    drawing.pixels.push(PixelPicture {
+                        frame,
+                        source: source.clone(),
+                    });
+                    if shell.frame == frame && shell.radii == [0.; 4] {
+                        pixels
+                    } else {
+                        let layer = drawing.layers.len() as u32;
+                        drawing.layers.push(clip(shell));
+                        following.push((at, pixels));
+                        Command::Group { layer, children: 1 }
+                    }
                 }
                 Step::Control {
                     kind: Kind::Scene3D,
@@ -1531,7 +1548,47 @@ impl SceneDrawing {
         drawing
             .list()
             .validate_layers(drawing.content.layers.len())?;
+        if !drawing.pixels.is_empty() && !drawing.layers.is_empty() {
+            drawing.place_pixels()?;
+        }
         Ok(drawing)
+    }
+
+    fn place_pixels(&mut self) -> Result<(), Error> {
+        use crate::geometry::Affine;
+
+        for (at, &cmd) in self.commands.iter().enumerate().rev() {
+            let Command::Group { layer, children } = cmd else {
+                continue;
+            };
+            let Layer::Transform(t) = self.layers[layer as usize] else {
+                continue;
+            };
+            if t == Affine::IDENTITY || !t.straight() {
+                continue;
+            }
+            let group = &self.commands[at + 1..][..children as usize];
+            if !group.iter().all(|&child| match child {
+                Command::Pixels(_) => true,
+                Command::Group { layer, .. } => {
+                    matches!(self.layers[layer as usize], Layer::Transform(t) if t == Affine::IDENTITY)
+                }
+                _ => false,
+            }) {
+                continue;
+            }
+            for &child in group {
+                if let Command::Pixels(i) = child {
+                    let picture = &mut self.pixels[i as usize];
+                    picture.frame = t.bounds(picture.frame);
+                    if !frame_ok(picture.frame) {
+                        return Err(Error::Geometry);
+                    }
+                }
+            }
+            self.layers[layer as usize] = Layer::Transform(Affine::IDENTITY);
+        }
+        Ok(())
     }
 
     fn quad(&mut self, quad: Quad) -> Command {
@@ -1577,6 +1634,7 @@ impl SceneDrawing {
             pictures: &self.pictures,
             shader_fills: &self.shader_fills,
             text: &self.text,
+            pixels: &self.pixels,
             gradients: &self.gradients,
             stops: &self.stops,
             shaders: &self.shaders,
