@@ -221,7 +221,7 @@ fn release(
     rows: u32,
     seen: &Window,
     built: &mut Vec<u32>,
-    header: Option<u32>,
+    extra: [Option<u32>; 2],
     kept: &[u32],
     margins: Margins,
     asked: Option<f64>,
@@ -244,7 +244,7 @@ fn release(
     built.retain(|&row| {
         let element = elements[row as usize];
         (first..end).contains(&row)
-            || Some(row) == header
+            || extra.contains(&Some(row))
             || element != NIL && (kept.contains(&element) || holds(element))
     });
 }
@@ -703,7 +703,14 @@ impl PageLayout {
         wanted(&self.layout.tree, rows, Some(seen), false, ahead, ahead)
     }
 
-    fn ask_into(&mut self, session: &Session<'_>, viewport: Size, releases: bool) {
+    fn ask_into(&mut self, session: &mut Session<'_>, viewport: Size, releases: bool) {
+        let (spoken, missing) = if self.spoken_row.is_empty() {
+            (None, None)
+        } else if let Ok(Some(row)) = self.find(session, &self.spoken_row) {
+            (Some(self.identity(row)), None)
+        } else {
+            (None, self.matching_row(session, &self.spoken_row, None).ok().flatten())
+        };
         self.plan_openings(session, viewport);
         let mut asked = std::mem::take(&mut self.scratch.asked);
         let mut kept = std::mem::take(&mut self.scratch.kept);
@@ -765,9 +772,8 @@ impl PageLayout {
                     }
                     true
                 });
-            let has_header =
-                header.is_none_or(|h| now.contains(&h) || retained.binary_search(&h).is_ok());
-            if !maybe_release && covered && has_header {
+            let extra = [header, missing.filter(|(list, _)| *list == id).map(|(_, row)| row)];
+            if !maybe_release && covered && extra.into_iter().flatten().all(|h| now.contains(&h) || retained.binary_search(&h).is_ok()) {
                 continue;
             }
             built.clear();
@@ -779,7 +785,7 @@ impl PageLayout {
             let mut next = next;
             if maybe_release {
                 if !kept_ready {
-                    self.kept_elements_into(&mut kept);
+                    self.kept_elements_into(&mut kept, spoken);
                     kept_ready = true;
                 }
                 if let Some(seen) = &seen {
@@ -788,7 +794,7 @@ impl PageLayout {
                         rows,
                         seen,
                         &mut built,
-                        header,
+                        extra,
                         &kept,
                         self.margins,
                         self.row_keep,
@@ -805,10 +811,10 @@ impl PageLayout {
             if grown {
                 built.splice(low..high, next.clone());
             }
-            let pins = header.map(|row| built.binary_search(&row).map_err(|at| (at, row)));
-            if let Some(Err((at, row))) = pins {
-                built.insert(at, row);
-            } else if !released && !grown {
+            for row in extra.into_iter().flatten() {
+                if let Err(at) = built.binary_search(&row) { built.insert(at, row); }
+            }
+            if !released && !grown && built.len() == before {
                 continue;
             }
             let (range, retained) = split_slice(&built, &next);

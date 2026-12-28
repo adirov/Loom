@@ -1217,6 +1217,14 @@ impl<'doc> Page<'doc> {
         self.layout.instance(e)
     }
 
+    pub fn keep_spoken_row(&mut self, name: &str) {
+        let name = if self.session.trust() == crate::model::Trust::App { name } else { "" };
+        if self.layout.spoken_row != name {
+            name.clone_into(&mut self.layout.spoken_row);
+            self.host_changed = true;
+        }
+    }
+
     pub fn reveal_ready(&mut self, name: &str) -> bool {
         !self.failed && !name.is_empty() && (self.named_instance(name).is_some()
             || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())
@@ -1248,16 +1256,6 @@ impl<'doc> Page<'doc> {
             self.layout.redraw();
             self.host_changed = true;
         }
-    }
-
-    pub fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> Result<()> {
-        if offset.flatten().is_some_and(|offset| !offset.is_finite()) {
-            return Err(Error::InvalidReference);
-        }
-        if self.layout.follow_other_page(offset) {
-            self.show_rows_again();
-        }
-        Ok(())
     }
 
     pub fn slide_rows(&mut self, slides: impl IntoIterator<Item = (crate::identity::InstanceId, crate::display::RowSlide)>) {

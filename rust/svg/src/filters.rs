@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::attributes::Name;
+use crate::attributes::{Attributes, Name};
 use crate::build::Builder;
 use crate::color::color;
 use crate::geometry::{Rect, Transform, max, min};
@@ -9,7 +9,6 @@ use crate::gradients::box_fraction;
 use crate::style::{Style, fraction};
 use crate::vector::{Effect, MAX_SHADOWS, Node, Shadow};
 use crate::walk::{Filtered, Task, Visit};
-use crate::xml::Element;
 use crate::{Error, WORK_LIMIT, error, numbers, text};
 
 #[derive(Clone)]
@@ -158,48 +157,29 @@ impl Image {
     }
 }
 
-fn split_once_omitting(part: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = part;
-    while let Some(colon) = text::find_char(rest, ':') {
-        let head = &rest[..colon];
-        rest = &rest[colon + 1..];
-        if !head.is_empty() {
-            out.push(head);
-            break;
-        }
+pub(crate) fn linear_interpolation(value: &str) -> Option<bool> {
+    match value.to_ascii_lowercase().as_str() {
+        "srgb" => Some(false),
+        "linearrgb" | "auto" | "initial" => Some(true),
+        _ => None,
     }
-    if !rest.is_empty() {
-        out.push(rest);
-    }
-    out
+}
+
+fn attribute<'e>(attrs: &'e Attributes, name: &str) -> Option<&'e str> {
+    attrs.named(name).map(text::trimmed_lines)
 }
 
 struct Reader<'e, 'a> {
-    tree: &'e [Element<'a>],
-    filter: usize,
+    builder: &'e mut Builder<'a>,
+    filter: Rc<Attributes<'a>>,
     results: HashMap<String, Image>,
     last: Image,
     blurs_in_linear: bool,
 }
 
-impl<'e> Reader<'e, '_> {
-    fn attribute(&self, e: usize, name: &str) -> Option<&'e str> {
-        let tree: &'e [Element] = self.tree;
-        let attrs = &tree[e].attrs;
-        if let Some(style) = attrs.get(Name::Style) {
-            for part in text::split_on(style, ';') {
-                let pair = split_once_omitting(part);
-                if pair.len() == 2 && text::lowercased(text::trimmed_lines(pair[0])) == name {
-                    return Some(text::trimmed_lines(pair[1]));
-                }
-            }
-        }
-        attrs.named(name).map(text::trimmed_lines)
-    }
-
-    fn input(&self, e: usize, name: &str) -> Image {
-        match self.attribute(e, name) {
+impl Reader<'_, '_> {
+    fn input(&self, attrs: &Attributes, name: &str) -> Image {
+        match attribute(attrs, name) {
             None => self.last.clone(),
             Some("SourceGraphic") => Image::source(),
             Some("SourceAlpha") => Image::Shade(Shade::default()),
@@ -208,42 +188,47 @@ impl<'e> Reader<'e, '_> {
         }
     }
 
-    fn is_linear(&self, e: usize) -> bool {
-        match self
-            .attribute(e, "color-interpolation-filters")
-            .map(text::lowercased)
-            .as_deref()
-        {
-            Some("srgb") => false,
-            Some("linearrgb" | "auto") => true,
-            _ => e == self.filter || self.is_linear(self.filter),
-        }
+    fn is_linear(&self, step: &Attributes) -> bool {
+        [step, &self.filter]
+            .into_iter()
+            .find_map(|attrs| {
+                linear_interpolation(attribute(attrs, "color-interpolation-filters")?)
+            })
+            .unwrap_or(true)
     }
 
-    fn current_color(&self, e: usize) -> Option<u32> {
-        for node in [e, self.filter] {
-            let Some(raw) = self
-                .attribute(node, "color")
-                .filter(|raw| !text::trimmed(raw).eq_ignore_ascii_case("currentcolor"))
-            else {
+    fn current_color(&self, step: &Attributes) -> Option<u32> {
+        for attrs in [step, &self.filter] {
+            let Some(raw) = attribute(attrs, "color") else {
                 continue;
             };
-            return color(raw, None);
+            if !raw.eq_ignore_ascii_case("currentcolor") && !raw.eq_ignore_ascii_case("inherit") {
+                return color(raw, None);
+            }
         }
         None
     }
 
-    fn flood(&self, e: usize) -> Option<u32> {
+    fn flood(&self, step: &Attributes) -> Option<u32> {
+        let property = |name| {
+            let raw = attribute(step, name)?;
+            let value = if raw.eq_ignore_ascii_case("inherit") {
+                attribute(&self.filter, name)?
+            } else {
+                raw
+            };
+            (!value.eq_ignore_ascii_case("initial")).then_some(value)
+        };
         let found = color(
-            self.attribute(e, "flood-color").unwrap_or("black"),
-            self.current_color(e),
+            property("flood-color").unwrap_or("black"),
+            self.current_color(step),
         )?;
-        let opacity = fraction(self.attribute(e, "flood-opacity").unwrap_or("1")).unwrap_or(1.0);
+        let opacity = fraction(property("flood-opacity").unwrap_or("1")).unwrap_or(1.0);
         Some(found & 0xffff_ff00 | ((found & 0xff) as f32 * opacity).round() as u32)
     }
 
-    fn deviation(&self, e: usize) -> Option<f64> {
-        let values = numbers::list(self.attribute(e, "stdDeviation").unwrap_or("0"));
+    fn deviation(step: &Attributes) -> Option<f64> {
+        let values = numbers::list(attribute(step, "stdDeviation").unwrap_or("0"));
         let &first = values.first()?;
         (first >= 0.0
             && first.is_finite()
@@ -251,33 +236,33 @@ impl<'e> Reader<'e, '_> {
             .then_some(first)
     }
 
-    fn read(&mut self) -> Option<Image> {
-        let tree = self.tree;
-        for &step in &tree[self.filter].children {
-            if !text::starts_with(&tree[step].name, "fe") {
+    fn read(&mut self, filter: usize) -> Option<Image> {
+        for index in 0..self.builder.tree[filter].children.len() {
+            let node = self.builder.tree[filter].children[index];
+            if !text::starts_with(&self.builder.tree[node].name, "fe") {
                 continue;
             }
             if ["x", "y", "width", "height"]
                 .iter()
-                .any(|name| tree[step].attrs.named(name).is_some())
+                .any(|name| self.builder.tree[node].attrs.named(name).is_some())
             {
                 return None;
             }
-            let image = self.image(step)?;
+            let step = self.builder.filter_props(node);
+            let image = self.image(node, &step)?;
             self.last = image.clone();
-            if let Some(name) = self.attribute(step, "result") {
+            if let Some(name) = attribute(&step, "result") {
                 self.results.insert(name.to_string(), image);
             }
         }
         Some(self.last.clone())
     }
 
-    fn image(&mut self, step: usize) -> Option<Image> {
-        let tree = self.tree;
-        match tree[step].name.as_ref() {
+    fn image(&mut self, node: usize, step: &Attributes) -> Option<Image> {
+        match self.builder.tree[node].name.as_ref() {
             "feFlood" => self.flood(step).map(Image::Flood),
             "feOffset" => {
-                let (dx, dy) = (self.number(step, "dx", 0.0), self.number(step, "dy", 0.0));
+                let (dx, dy) = (Self::number(step, "dx", 0.0), Self::number(step, "dy", 0.0));
                 if dx == 0.0 && dy == 0.0 {
                     return Some(self.input(step, "in"));
                 }
@@ -289,7 +274,7 @@ impl<'e> Reader<'e, '_> {
                 Some(Image::Shade(shade))
             }
             "feGaussianBlur" => {
-                let deviation = self.deviation(step)?;
+                let deviation = Self::deviation(step)?;
                 let image = self.input(step, "in");
                 if deviation == 0.0 || image.is_empty() {
                     return Some(image);
@@ -312,8 +297,7 @@ impl<'e> Reader<'e, '_> {
             "feColorMatrix" => self.recolored(step),
             "feComposite" => self.composite(step),
             "feBlend" => {
-                let normal = self
-                    .attribute(step, "mode")
+                let normal = attribute(step, "mode")
                     .map(text::lowercased)
                     .is_none_or(|m| m == "normal");
                 if !normal && !self.input(step, "in2").is_empty() {
@@ -323,19 +307,22 @@ impl<'e> Reader<'e, '_> {
             }
             "feMerge" => {
                 let mut out = Image::Flood(0);
-                for &node in &tree[step].children {
-                    if tree[node].name == "feMergeNode" {
-                        out = self.input(node, "in").over(out)?;
+                for index in 0..self.builder.tree[node].children.len() {
+                    let child = self.builder.tree[node].children[index];
+                    if self.builder.tree[child].name == "feMergeNode" {
+                        let props = self.builder.filter_props(child);
+                        out = self.input(&props, "in").over(out)?;
                     }
                 }
                 Some(out)
             }
             "feDropShadow" => {
                 let found = self.flood(step)?;
-                let deviation = self.deviation(step)?;
+                let deviation = Self::deviation(step)?;
                 let mut shade = self.input(step, "in").shape().filter(Shade::is_base)?;
-                (shade.dx, shade.dy) = (self.number(step, "dx", 2.0), self.number(step, "dy", 2.0));
-                shade.blur = if self.attribute(step, "stdDeviation").is_none() {
+                (shade.dx, shade.dy) =
+                    (Self::number(step, "dx", 2.0), Self::number(step, "dy", 2.0));
+                shade.blur = if attribute(step, "stdDeviation").is_none() {
                     2.0
                 } else {
                     deviation
@@ -347,20 +334,20 @@ impl<'e> Reader<'e, '_> {
         }
     }
 
-    fn number(&self, e: usize, name: &str, fallback: f64) -> f64 {
-        self.attribute(e, name)
+    fn number(step: &Attributes, name: &str, fallback: f64) -> f64 {
+        attribute(step, name)
             .and_then(text::double)
             .filter(|v| v.is_finite() && v.abs() < 1e5)
             .unwrap_or(fallback)
     }
 
-    fn recolored(&self, step: usize) -> Option<Image> {
-        let values = numbers::list(self.attribute(step, "values").unwrap_or(""));
+    fn recolored(&self, step: &Attributes) -> Option<Image> {
+        let values = numbers::list(attribute(step, "values").unwrap_or(""));
         let source = self.input(step, "in");
         if source.is_empty() {
             return Some(Image::Flood(0));
         }
-        if self.attribute(step, "type").is_some_and(|t| t != "matrix") || values.len() != 20 {
+        if attribute(step, "type").is_some_and(|t| t != "matrix") || values.len() != 20 {
             return None;
         }
         let mut shade = source.shape()?;
@@ -405,11 +392,10 @@ impl<'e> Reader<'e, '_> {
         Some(Image::Shade(shade))
     }
 
-    fn composite(&self, step: usize) -> Option<Image> {
+    fn composite(&self, step: &Attributes) -> Option<Image> {
         let (top, below) = (self.input(step, "in"), self.input(step, "in2"));
-        let factor = |name| self.number(step, name, 0.0);
-        match self
-            .attribute(step, "operator")
+        let factor = |name| Self::number(step, name, 0.0);
+        match attribute(step, "operator")
             .map(text::lowercased)
             .as_deref()
             .unwrap_or("over")
@@ -606,7 +592,16 @@ impl<'a> Builder<'a> {
         chain.iter().find_map(|&e| self.tree[e].attrs.named(name))
     }
 
-    fn read_filter(&self, target: usize) -> Option<Filter> {
+    fn filter_props(&mut self, node: usize) -> Rc<Attributes<'a>> {
+        let attrs = &self.tree[node].attrs;
+        if attrs.get(Name::Style).is_none_or(str::is_empty) {
+            attrs.clone()
+        } else {
+            self.props(node)
+        }
+    }
+
+    fn read_filter(&mut self, target: usize) -> Option<Filter> {
         let chain = self.filter_chain(target);
         if self.chained(&chain, "primitiveUnits") == Some("objectBoundingBox") {
             return None;
@@ -621,13 +616,13 @@ impl<'a> Builder<'a> {
             });
         };
         let mut reader = Reader {
-            tree: &self.tree,
-            filter: steps,
+            filter: self.filter_props(steps),
+            builder: self,
             results: HashMap::new(),
             last: Image::source(),
             blurs_in_linear: false,
         };
-        let image = reader.read()?;
+        let image = reader.read(steps)?;
         let mut effect = image.effect()?;
         effect.linear = reader.blurs_in_linear;
         Some(Filter { effect, chain })

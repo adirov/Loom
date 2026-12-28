@@ -2368,18 +2368,28 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
         let mut local = None;
         if x.is_finite() && y.is_finite() {
             let mut inside = Vec::with_capacity(nodes.len());
+            let mut candidates = HashMap::new();
             for (i, node) in nodes.iter().enumerate() {
                 let identity = live.page.snapshot().ok()?.session.instances().get(node.instance as usize)?.identity;
                 let offered = node.parent.is_none_or(|parent| inside.get(parent as usize) == Some(&true));
                 let found = offered && live.page.spoken_frame(
                     node.instance, identity, (surface.slide, surface.shown), surface.bounds.into(), true,
                 ).ok()?.is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height);
-                if found {
-                    local = live.page.spoken_frame(node.instance, identity, (surface.slide, surface.shown), surface.bounds.into(), false)
-                        .ok()?.map(|f| (x - f.x, y - f.y));
-                }
                 inside.push(found);
-                if found { hit = i.try_into().ok()?; }
+                if found {
+                    hit = i.try_into().ok()?;
+                    candidates.insert(node.instance, hit);
+                }
+            }
+            if candidates.len() > 1 {
+                live.page.snapshot().ok()?.layout.visit_paint_order(|_, instance| {
+                    if let Some(&row) = candidates.get(&instance) { hit = row; }
+                });
+            }
+            if let Some(node) = nodes.get(hit as usize) {
+                let identity = live.page.snapshot().ok()?.session.instances().get(node.instance as usize)?.identity;
+                local = live.page.spoken_frame(node.instance, identity, (surface.slide, surface.shown), surface.bounds.into(), false)
+                    .ok()?.map(|f| (x - f.x, y - f.y));
             }
         }
         let snapshot=live.page.snapshot().ok()?;
@@ -3003,6 +3013,28 @@ pub(crate) mod motion_tests {
         assert!(sprung[3] != plain[3] && sprung[3] != moved[3] && moved[3] != plain[3]);
         let unknown = [Input::Int(11), Input::Double(0.4), Input::Double(0.), Input::Text("wave"), Input::List(&shape)];
         assert!(event(Input::List(&unknown), &mut std::iter::empty()).is_none());
+    }
+
+    #[test]
+    fn spoken_hit_respects_layer_depth_without_reordering_reading() {
+        for (depth, expected) in [(1, 0u32), (0, 1)] {
+            let id = test_page(&format!(r#"meta hitTestDepthContainer = "stack"
+ZStack {{
+    Rect().accessibilityLabel("Cover").accessibilityRole(.button).fillWidth().fillHeight().zIndex({depth})
+    Rect().accessibilityLabel("Body").accessibilityRole(.button).fillWidth().fillHeight()
+}}.fillWidth().fillHeight().id("stack")"#));
+            let surface = SpokenSurface {
+                bounds: crate::scroll::ControlRect { width: 420., height: 1360., ..Default::default() },
+                slide: u32::MAX, shown: 0.,
+            };
+            let answer = spoken_tree(id, false, surface, 20., 30.);
+            let data = crate::find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(data[..4], 2u32.to_le_bytes());
+            assert_eq!(data[4..8], expected.to_le_bytes());
+            let position = |s: &[u8]| data.windows(s.len()).position(|w| w == s).unwrap();
+            assert!(position(b"Cover") < position(b"Body"));
+            assert!(crate::free(answer.id) && crate::free(id));
+        }
     }
 
     #[test]

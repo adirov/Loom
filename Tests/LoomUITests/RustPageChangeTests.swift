@@ -555,23 +555,27 @@ final class RustPageChangeTests: XCTestCase {
 
     func testConditionalMediaOnlyNeedsAHostWhenItsRustRowAppears() throws {
         let source = "state ready = false\nstate shown = false\nScrollView { List(spacing: 0) { for i in range(200) key i { ZStack { if shown && i == 5 { Media(ready ? \"test\" : \"next\").frame(width: 70, height: 30) } }.frame(height: 40).fillWidth() }.rowHeight(40) } }"
-        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 120), media: { _, _ in EmptyControl() })
+        var available = true
+        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 120), media: { _, _ in available ? EmptyControl() : nil })
         var ready: Value?
         view.onUpdate = { [weak view] _ in ready = view?.value(of: "ready") }
         view.set("ready", .bool(true)); view.updateNow(); flush(view)
         XCTAssertEqual(ready, .bool(true))
         let scroll = try XCTUnwrap(view.firstScroll()); scrollAndFlush(view, scroll, to: 200)
         XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(realizedCount(in: view), 0)
-        view.publish("shown", .bool(true)); view.updateNow(); flush(view)
+        func show(_ value: Bool) { view.publish("shown", .bool(value)); view.updateNow(); flush(view) }
+        show(true)
         XCTAssertEqual(view.natives.values.first?.view.frame.size, CGSize(width: 70, height: 30)); XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(realizedCount(in: view), 0)
         let control = try XCTUnwrap(view.natives.values.first)
         view.publish("ready", .bool(false)); view.updateNow(); flush(view)
         XCTAssertTrue(view.natives.values.first === control); XCTAssertEqual(view.controlElements.values.first?.style.image, "next")
         scrollAndFlush(view, scroll, to: 180)
         XCTAssertEqual(view.natives.values.first?.view.frame.minY, 25); XCTAssertEqual(realizedCount(in: view), 0)
-        view.publish("shown", .bool(false)); view.updateNow(); flush(view)
-        XCTAssertTrue(view.natives.isEmpty)
+        show(false); XCTAssertTrue(view.natives.isEmpty)
         view.updateNow(); flush(view); XCTAssertTrue(view.rustDeferredLayout)
+        available = false; show(true); XCTAssertTrue(view.natives.isEmpty)
+        available = true; view.updateNow(); flush(view)
+        XCTAssertEqual(view.natives.values.first?.view.frame.minY, 25)
     }
 
     func testPinnedOverlayUsesRustRowGeometryWithoutRealizingTheList() throws {
@@ -1198,6 +1202,7 @@ final class RustPageChangeTests: XCTestCase {
             let control = LoomViewSlot(child), extra = LoomViewSlot(aux)
             let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 100), media: { e, _ in e.style.image == "history" ? control : e.style.image == "aux" ? extra : nil })
             XCTAssertTrue(child.superview === view && aux.superview === view)
+            XCTAssertEqual(view.accessibilityChildren()?.compactMap { $0 as? LoomView }, [child, aux])
             XCTAssertEqual(aux.frame, CGRect(x: 170, y: 50, width: 15, height: 12))
             XCTAssertEqual(child.frame, CGRect(x: 13, y: 11, width: 90, height: 32))
             if mode { XCTAssertTrue(view.rustDeferredLayout) }
@@ -1208,6 +1213,7 @@ final class RustPageChangeTests: XCTestCase {
             if mode { XCTAssertTrue(view.rustDeferredLayout) }
             view.publish("member", .string("")); view.updateNow(); flush(view)
             XCTAssertNil(child.superview)
+            XCTAssertEqual(view.accessibilityChildren()?.compactMap { $0 as? LoomView }, [])
             XCTAssertTrue(view.natives.isEmpty && aux.superview == nil)
             if mode { XCTAssertTrue(view.rustDeferredLayout) }
             view.publish("member", .string("history")); view.updateNow()

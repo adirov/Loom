@@ -850,7 +850,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if !view.dropRegistered, runtime.pageSession != nil, runtime.document.nodes.contains(where: { $0.props.contains { $0.key == .onDrop || $0.key == .onDropHover } }) {
             view.registerDropTypesIfNeeded()
         }
-        spokenItems.removeAll(); spokenScroll = nil
+        spokenItems.removeAll(); spokenScroll = nil; spokenRowName = ""
         scrollBranches = LoomRustPage.scrollBranches(runtime.document.nodes)
         let colors = LoomRustSession.colors(theme)
         let current = currentSurface(); surface = current
@@ -866,8 +866,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return page != nil
     }
 
+    private var spokenRowName = ""
     private func step(_ events: [Value], _ scrolls: [Value]) -> Bool {
         guard let page, let surface else { return false }
+        let spoken = view.spokenRowName
+        if spoken != spokenRowName, observe([.string("keepSpokenRow"), .string(spoken)]) != nil { spokenRowName = spoken }
         mediaStale = true
         if let session = view.runtime.pageSession as? LoomRustSession { return events.allSatisfy { $0.asList.map(session.send) != nil } && session.render(surfaceValues(surface), scrolls) }
         return page.advance(surfaceValues(surface), events, scrolls)
@@ -1343,6 +1346,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return step != 0
     }
     private struct LentRow { weak var row: Element? }
+    private lazy var retiredSpoken = NSHashTable<Element>(options: [.weakMemory, .objectPointerPersonality])
     private var lentRows: [UInt64: LentRow] = [:], heldRows: [UInt64: Element] = [:], recentRows: [Element] = [], sweepAt = 32
     func target(of input: LoomPageInput, at p: CGPoint) -> Element? {
         guard let page else { return nil }
@@ -1370,7 +1374,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
               let size = direction & 4 == 0 ? 0 : reply.count(), var path = reply.slice(size) else { return nil }
         if let strip = pageStrips[Int32(truncatingIfNeeded: node)], ordinal == 0 { return strip }
         let known = lentRows[identity]?.row, row: Element
-        if known == nil || known === view.runtime.root || known?.parent != nil, let own = namedElement(node << 32 | ordinal) {
+        if known == nil || known === view.runtime.root || known?.parent != nil, let own = namedElement(node << 32 | ordinal), view.usesAccessibilityRowProxy == nil || !retiredSpoken.contains(own) {
             if !path.isAtEnd { _ = own.adoptPageFrames(&path, ancestors: true) }
             row = name.first?.asString == nil ? own : readTarget(&reply, node: Int(node), keeping: own, inspecting: true) ?? own
         } else if let lent = readTarget(&reply, node: Int(node), keeping: known, inspecting: name.first?.asString != nil) {
@@ -1696,7 +1700,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             guard let node = reader.integer(4), let ordinal = reader.integer(4),
                   let identity = reader.integer(8), let index = reader.count(), let parent = reader.count(), let role = reader.byte().flatMap(LoomAccessibilityRole.init(rawValue:)),
                   let enabled = reader.byte(), let focused = reader.byte(), let linked = reader.byte(), let help = reader.text(), let label = reader.text(), let type = reader.byte() else { return nil }
-            let placed = elements[node << 32 | ordinal]
+            let placed = mediaElements[identity] ?? drawn[identity << 8 | UInt64(LoomMacResource.media.rawValue)]?.elements.first ?? elements[node << 32 | ordinal]
             guard let item = placed ?? inputTarget(node: Int(node), index: index, identity: identity, keeping: spokenItems[identity]) else { return nil }
             let element = item.style.onTextAction == nil ? item : text(identity: identity) ?? item
             if element !== placed { lent[identity] = element }
@@ -1926,6 +1930,13 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 let moved = slipped; slipped = []
                 for scroll in moved {
                     if view.rustDeferredLayout || view.natives.isEmpty { view.reportScroll(scroll, now: false) } else { view.applyScroll(scroll) }
+                }
+            }
+            if isLive, reason == .update, view.usesAccessibilityRowProxy != nil {
+                for (id, ax) in view.accessibilityElements {
+                    guard let item = ax.rustItem, let row = ax.element, view.wantsAccessibilityRowProxy(row), spokenRect(item, clipped: false) == nil else { continue }
+                    view.accessibilityElements[id] = nil; spokenItems[item.identity] = nil
+                    lentRows[item.identity] = nil; retiredSpoken.add(row)
                 }
             }
             if isLive, let pending = view.pendingReveal {
@@ -2552,8 +2563,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             guard page != nil else { return }
             let nextSurface = currentSurface()
             if !scrollingToRow, events.isEmpty, (runtime.pageSession as? LoomRustSession)?.dirty != true, onlyScrolls(nextSurface) {
-                placeLooseFields()
-                return
+                if inputsChanged { placeHostedLayers() }
+                placeLooseFields(); return
             }
             (slid, shown) = (nil, 0)
             self.surface = nextSurface

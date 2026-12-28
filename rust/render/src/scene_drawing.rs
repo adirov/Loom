@@ -1468,6 +1468,7 @@ impl SceneDrawing {
                     kind: Kind::Media,
                     frame,
                 } => drawing.content(item.instance, item.element, frame, viewport, None),
+                Step::Control { kind: Kind::Particles, .. } => drawing.quad(Quad::default()),
                 Step::Letters { copy, .. } => {
                     let shown = resources.letters(item.instance, copy)?;
                     if shown.lines.is_empty() {

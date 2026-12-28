@@ -60,6 +60,7 @@ fn offsets_edges_elements_and_reveals_have_the_destinations_of_swift() {
                 scroll,
                 offset,
                 sticks_to_bottom,
+                animate: true,
             });
             assert_eq!(layout.destination(aim, e, None), expected, "{aim:?}");
         };
@@ -86,6 +87,12 @@ fn offsets_edges_elements_and_reveals_have_the_destinations_of_swift() {
             layout.layout.own_scroll(list).offset.y = 170.0;
             check(&layout, cell, Aim::Reveal(12.0), Some((list, 138.0, false)));
             check(&layout, list, Aim::Reveal(0.0), None);
+            let scroll = layout.layout.own_scroll(list);
+            (scroll.offset.y, scroll.inset_top) = (300.0, 20.0);
+            let minimal = |previous| layout.destination(Aim::Minimal { top: true, previous }, row, None);
+            let to = |offset, animate| Some(Destination { scroll: list, offset, sticks_to_bottom: false, animate });
+            assert_eq!([minimal(10.0), minimal(190.0)], [to(170.0, true), to(0.0, false)]);
+            layout.layout.own_scroll(list).inset_top = 0.0;
         }
         layout.layout.own_scroll(list).offset.y = 60.0;
         layout.layout.own_scroll(strip).offset.x = if mirrored { 380.0 } else { 60.0 };

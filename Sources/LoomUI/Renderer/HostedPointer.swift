@@ -147,7 +147,6 @@ extension Screen {
             hoverAround(p, cause: .content)
         } else {
             exitChildren(at: p)
-            if drawsRustPage, painter.scrollPaths?.moved == true { hostedPointer([[.int(2), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(true)], [.int(20), .double(Double(p.x)), .double(Double(p.y)), .bool(LoomView.buttonPointer)]], at: p, modifiers: 0) }
             hover(p)
         }
     }

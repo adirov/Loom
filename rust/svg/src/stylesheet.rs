@@ -8,7 +8,7 @@ use crate::numbers;
 use crate::xml::Element;
 use crate::{Error, WORK_LIMIT, error, text};
 
-const PROPERTIES: [&str; 34] = [
+const PROPERTIES: [&str; 37] = [
     "color",
     "fill",
     "fill-opacity",
@@ -35,6 +35,9 @@ const PROPERTIES: [&str; 34] = [
     "mix-blend-mode",
     "background-color",
     "color-interpolation",
+    "color-interpolation-filters",
+    "flood-color",
+    "flood-opacity",
     "transform-origin",
     "transform-box",
     "font-size",
@@ -72,6 +75,16 @@ fn is_paint(value: &str) -> bool {
         "none" | "inherit" | "initial" | "context-fill" | "context-stroke"
     ) || ["url(", "var("].iter().any(|p| text::starts_with(&lower, p))
         || color(value, Some(0)).is_some()
+}
+
+fn valid_filter_value(name: &str, value: &str) -> bool {
+    let valid = match name {
+        "flood-color" => color(value, Some(0)).is_some(),
+        "flood-opacity" => crate::style::fraction(value).is_some(),
+        "color-interpolation-filters" => crate::filters::linear_interpolation(value).is_some(),
+        _ => return true,
+    };
+    valid || value.eq_ignore_ascii_case("inherit") || value.eq_ignore_ascii_case("initial")
 }
 
 fn is_stroke_linejoin(value: &str) -> bool {
@@ -247,6 +260,9 @@ fn apply_cleaned<'s>(
         let (value, is_important) = strip_important(raw);
         if is_paint_property(&lower) && !is_paint(value) {
             warnings.push(format!("unknown paint {}", text::prefix(value, 32)));
+            continue;
+        }
+        if !valid_filter_value(&lower, value) {
             continue;
         }
         let lower: Text<'s> = match lower {
@@ -584,7 +600,7 @@ impl Sheet {
                     "transform in style sheets is ignored; use the transform attribute".into(),
                 );
             }
-            if !is_property(&name) || value.is_empty() {
+            if !is_property(&name) || value.is_empty() || !valid_filter_value(&name, value) {
                 continue;
             }
             if is_paint_property(&name) && !is_paint(value) {
@@ -821,7 +837,7 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
             let name = declaration[..colon]
                 .trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
                 .to_ascii_lowercase();
-            if is_paint_property(&name) && !is_paint(value) {
+            if (is_paint_property(&name) && !is_paint(value)) || !valid_filter_value(&name, value) {
                 return None;
             }
             Some(name)

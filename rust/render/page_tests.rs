@@ -252,6 +252,45 @@ fn a_shot_needs_no_pictures_and_views_of_the_app_and_a_comparison_refuses_the_pa
 }
 
 #[test]
+fn a_page_of_particles_has_the_pixels_of_the_window() {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_with_pictures};
+    let hex = concat!(
+        "4c4f4f4d06000b000962697274685261746506636f6c6f72730d656d697373696f6e52616e676508",
+        "6c69666574696d65057363616c650a7363616c6552616e67650876656c6f636974790d76656c6f63",
+        "69747952616e67650723666663633030072366663333303001080102030405060708000000000001",
+        "19000352000800037806020509050a03d00504000000000000f83f049a9999999999d93f04333333",
+        "333333d33f033c03140a0003780b00035000000000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let size = Size { width: 60., height: 40. };
+    for scale in [1f32, 2.] {
+        let surface = |now| PageSurface { viewport: size, now, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+        let mut host = NativeHost::default();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut host).unwrap();
+        for now in [0.5, 1.] {
+            page.step(&[], &[], surface(now), &mut host).unwrap();
+        }
+        let snapshot = page.snapshot().unwrap();
+        let mut native = NativePage::default();
+        let prepared = native.proof_scene(&snapshot).unwrap();
+        let runtime = prepared.frame();
+        let mut capture = Capture::open(60., 40., scale).unwrap();
+        capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+        let window = capture.expose().unwrap();
+        let bounds = Frame { width: size.width, height: size.height, ..Frame::default() };
+        let drawing = SceneDrawing::new(snapshot.display.drawing().unwrap(), bounds, runtime.resources, snapshot.display).unwrap();
+        let screen = Surface { width: 60., height: 40., scale, effects: true };
+        let image = paint_with_pictures(screen, drawing.list(), drawing.frame(runtime), None, &DesktopPictures).unwrap();
+        let drawn = image.bgra().as_chunks::<4>().0;
+        assert!(drawn.iter().filter(|pixel| pixel[3] > 0).count() > 100);
+        for (&[r, g, b, _], &[blue, green, red, _]) in window.as_raw().as_chunks::<4>().0.iter().zip(drawn) {
+            assert!(r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue)) <= 2, "{scale}");
+        }
+    }
+}
+
+#[test]
 fn letters_with_colors_of_their_own_have_the_pixels_of_the_window() {
     use loom_render::{runtime::Grid, software::paint_on_background};
     let hex = concat!(

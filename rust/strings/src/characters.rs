@@ -9,6 +9,7 @@ enum Class {
     Prepending,
     Picture,
     Consonant,
+    RegionalIndicator,
 }
 
 static FREQUENT: [Class; 0x3400] = {
@@ -103,9 +104,11 @@ fn class(c: char) -> Class {
     let value = u32::from(c);
     match FREQUENT.get(value as usize) {
         Some(class) => *class,
+        None if is_flag(c) => Class::RegionalIndicator,
         None if matches!(value, 0x3400..0xa66f | 0xac00..0xd7a4) => Class::Other,
         None => {
-            let after = EDGES.partition_point(|edge| u32::from_le_bytes(*edge) >> 3 <= value);
+            let end = (value + 1) << 3;
+            let after = EDGES.partition_point(|edge| u32::from_le_bytes(*edge) < end);
             Class::of(EDGES[after - 1])
         }
     }
@@ -140,7 +143,7 @@ pub fn splits_between(before: char, after: char) -> bool {
         (_, Class::Mark | Class::Spacing) | (Class::Prepending, _) => false,
         (_, Class::Picture) => before != '\u{200d}',
         (kind, Class::Consonant) => kind != Class::Mark,
-        _ => !is_flag(after) && !joins_syllable(before, after),
+        (_, next) => next != Class::RegionalIndicator && !joins_syllable(before, after),
     }
 }
 
@@ -162,7 +165,7 @@ fn long_character_length(text: &str) -> usize {
     let mut has_picture = kind == Class::Picture;
     let mut has_consonant = kind == Class::Consonant;
     let mut is_linked = false;
-    let mut is_half_flag = is_flag(before);
+    let mut is_half_flag = kind == Class::RegionalIndicator;
     for (at, c) in letters {
         let next = class(c);
         let joins = match (kind, next) {
@@ -170,12 +173,13 @@ fn long_character_length(text: &str) -> usize {
             (_, Class::Mark | Class::Spacing) | (Class::Prepending, _) => true,
             (_, Class::Picture) if before == '\u{200d}' => has_picture,
             (_, Class::Consonant) => is_linked,
-            _ => is_half_flag && is_flag(c) || joins_syllable(before, c),
+            (_, Class::RegionalIndicator) => is_half_flag,
+            _ => joins_syllable(before, c),
         };
         if !joins {
             return at;
         }
-        is_half_flag = is_flag(c) && !is_half_flag;
+        is_half_flag = next == Class::RegionalIndicator && !is_half_flag;
         has_picture = next == Class::Picture || has_picture && next == Class::Mark && before != '\u{200d}';
         has_consonant = next == Class::Consonant || has_consonant && next == Class::Mark && c != '\u{200c}';
         is_linked = has_consonant && next == Class::Mark && (is_linked || is_linker(c));
@@ -201,6 +205,19 @@ pub fn characters(text: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classes_match_the_unicode_table() {
+        for c in '\0'..=char::MAX {
+            let after = EDGES.partition_point(|edge| u32::from_le_bytes(*edge) >> 3 <= u32::from(c));
+            let expected = Class::of(EDGES[after - 1]);
+            if is_flag(c) {
+                assert!(class(c) == Class::RegionalIndicator && expected == Class::Other, "{c:?}");
+            } else {
+                assert!(class(c) == expected, "{c:?}");
+            }
+        }
+    }
 
     #[test]
     fn plain_letters_end_where_the_rules_end_them() {

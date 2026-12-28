@@ -2092,16 +2092,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if natives[id] == nil, showPreview(e) { continue }
             if releasedNatives.count > 0, natives[id] == nil, releasedNatives.contains(e) { continue }
             liveNative.insert(id)
-            let control: LoomNativeControl
-            let created: Bool
-            if let n = natives[id] {
-                control = n
-                created = false
-            } else {
+            let control: LoomNativeControl, created: Bool
+            if let n = natives[id] { (control, created) = (n, false) } else {
                 guard LoomHostedField.admits(replacing: false, trusted: trust == .app, count: natives.count) else { continue }
                 guard let n = attachNative(e, id: id, into: container?.view.document ?? raisedParent) else { continue }
-                control = n
-                created = true
+                (control, created) = (n, true)
                 noteFollowCandidate(id, control)
             }
             if let presentationHost, created || control.view.superview !== presentationHost { presentedChanged = true }
@@ -2501,7 +2496,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard let self, let e else { return }
             if rustDeferredLayout, e.kind == .tokenField { nativeStamps[id] = nil; rustPage?.inputsChanged = true }
             nativeChanged(e, value)
-        }) else { return nil }
+        }) else { if rustDeferredLayout, e.kind == .media { rustPage?.inputsChanged = true }; return nil }
         retire(natives.updateValue(n, forKey: id))
         accessibilityGroupContext = nil
         if let player = n as? LoomMediaPlaybackControl {
@@ -4832,7 +4827,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard !isLiveResizing, reorder == nil, pendingReveal == nil, heldRows.isEmpty else { return [] }
         let lists = runtime.lazyForEaches.filter(OutdatedRows.mayRelease)
         guard !lists.isEmpty else { return [] }
-        let retained = retainedAccessibilityRow()
         let selected = [focused, textSelection.element].compactMap { $0 }
         var released = false
         for rows in lists {
@@ -4841,7 +4835,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let plan = OutdatedRows(viewport: scroll.frame.height, top: scroll.scrollOffset.y - top, margin: lazyMargin,
                                     needsShaping: { self.textSystem.needsShaping($0) != nil },
                                     isHeld: { row in row === rows.pinnedRow?.row || selected.contains { $0 === row || $0.isDescendant(of: row) } })
-            for index in plan.indices(in: rows) where retained?.list !== rows || retained?.index != index {
+            for index in plan.indices(in: rows) {
                 runtime.unrealize(rows, row: index)
                 released = true
             }
@@ -4850,8 +4844,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int, newlyRealized: inout [Element]) -> Bool {
-        let retained = retainedAccessibilityRow()
-        var changed = retained?.created == true
+        var changed = false
         let lists = runtime.lazyForEaches
         if warm.ranges.count > lists.count || warm.inputs.count > lists.count {
             let live = Set(lists.map { ObjectIdentifier($0) })
@@ -4959,8 +4952,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 changed = true
                 if isBelow ? offsets[row] <= nearHi || row + 1 < fe.renderedRange.upperBound : offsets[row] >= nearLo { prefetchNear = true }
             }
-            let retainedIndex = retained.flatMap { $0.list === fe ? $0.index : nil } ?? -1
-            let stale = staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: pinned, retained: retainedIndex, limit: prefetch ? prefetchBudget * 2 : 1)
+            let stale = staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: pinned, limit: prefetch ? prefetchBudget * 2 : 1)
             if prefetch {
                 for k in stale.prefix(prefetchBudget * 2) {
                     if overBudget() { break }
@@ -4975,23 +4967,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return changed
     }
 
-    private func retainedAccessibilityRow() -> (list: Element, index: Int, created: Bool)? {
-        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), let model = policy.model, !policy.id.isEmpty else { return nil }
-        if !policy.includes {
-            let holdsVirtual = heldVirtualAccessibilityRowProxy?.matchesRowProxyModel(model, id: policy.id) == true
-            let holdsVisible = heldVisibleAccessibilityRowProxy?.matchesRowProxyModel(model, id: policy.id) == true
-            guard holdsVirtual || holdsVisible else { return nil }
-        }
-        let existing = element(id: policy.id)
-        guard var row = existing ?? runtime.realizeRow(withId: policy.id) else { return nil }
-        while let parent = row.parent {
-            if parent.isLazy, let index = row.locals.last?.asInt { return (parent, index, existing == nil) }
-            row = parent
-        }
-        return nil
+    var spokenRowName: String {
+        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), let model = policy.model else { return "" }
+        return policy.includes || [heldVirtualAccessibilityRowProxy, heldVisibleAccessibilityRowProxy].contains { $0?.matchesRowProxyModel(model, id: policy.id) == true } ? policy.id : ""
     }
 
-    func staleRows(_ fe: Element, _ offsets: [CGFloat], keepLo: CGFloat, keepHi: CGFloat, pinned: Int, retained: Int, limit: Int) -> [Int] {
+    func staleRows(_ fe: Element, _ offsets: [CGFloat], keepLo: CGFloat, keepHi: CGFloat, pinned: Int, retained: Int = -1, limit: Int) -> [Int] {
         if limit > 1 { fe.spanRealizedRows() }
         guard let rows = LoomStaleRows(in: fe, offsets: offsets, lower: keepLo, upper: keepHi) else { return [] }
         let stale = rows.indices(in: fe, limit: limit, inUse: limit > 1 ? elementsInUse : nil) { $0 == pinned || $0 == retained }
@@ -5265,7 +5246,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard !applyPins(pins), removed.isEmpty, !runtime.hasPendingChanges, onlyScrollTouched(e, path) else { return false }
         }
         let keep = needed.kept(viewports: lazyKeep, slack: 0.5)
-        if !staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: -1, retained: -1, limit: 1).isEmpty { prefetchPending = true }
+        if !staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: -1, limit: 1).isEmpty { prefetchPending = true }
         renderGlideScroll(e, layer, host: scoped.host, offset: scoped.offset, path: path, asyncText: false)
         return true
     }

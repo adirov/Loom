@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use loom_render::{
-    Frame, TableRange,
+    Frame, Kind, TableRange,
     list::{Command, Error, Layer, Surface},
     page_images::ImageAsset,
     runtime::{Bindings, Display, RuntimeFrame, Size},
@@ -344,6 +344,7 @@ fn spark_steps_draw_circles_and_tinted_particle_art() {
             tint: Some([0., 0., 1., 1.]),
             color: [1., 1., 1., 1.],
         },
+        Step::Control { kind: Kind::Particles, frame },
     ]
     .map(|step| Item { element: 0, instance: 0, step })
     .into();

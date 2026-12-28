@@ -245,10 +245,10 @@ impl PageLayout {
         kept.extend(moving.iter().map(|m| m.target));
     }
 
-    pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>) {
+    pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>, spoken: Option<InstanceId>) {
         kept.clear();
         let dragged = self.row_drag.as_deref().map(|drag| drag.id());
-        for &id in self.flights.kept.iter().chain(&dragged).chain(&self.flights.focused) {
+        for &id in self.flights.kept.iter().chain(&dragged).chain(&self.flights.focused).chain(&spoken) {
             let mut e = self.live(id).unwrap_or(NIL);
             while e != NIL && !kept.contains(&e) {
                 kept.push(e);
