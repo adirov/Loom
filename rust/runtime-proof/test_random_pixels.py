@@ -41,6 +41,26 @@ class RandomPixels(unittest.TestCase):
                         self.assertIn(".disabled(", source)
                         self.assertIn({"set": {"locked": True}}, case["actions"])
 
+    def test_rows_enter_leave_and_move_by_key(self):
+        for seed in range(565, 601):
+            with self.subTest(seed=seed):
+                source, case = self.recorded(seed)
+                self.assertIn("for i in rows key i", source)
+                self.assertIn(".animation(", source)
+                self.assertIn(".transition(", source)
+                original = json.loads(source.split("state rows = ")[1].splitlines()[0])
+                steps = case["actions"]
+                added, removed, moved = [a["set"]["rows"] for a in steps if "set" in a]
+                self.assertLess(set(original), set(added))
+                self.assertLess(set(removed), set(added))
+                self.assertNotEqual(removed, original)
+                self.assertCountEqual(moved, removed)
+                self.assertNotEqual(moved, removed)
+                for i, action in enumerate(steps):
+                    if "set" in action:
+                        self.assertTrue(0 < steps[i + 1]["advance"] < 200)
+                        self.assertGreaterEqual(steps[i + 2]["advance"], 200)
+
     def test_six_character_label_can_drop_a_two_character_prefix(self):
         diff = dict(step=0, scale=1, pixels=2, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 255])
 

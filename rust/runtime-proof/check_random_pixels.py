@@ -93,6 +93,33 @@ Segments(titles: {json.dumps(titles, ensure_ascii=False)}, binding: $tab).id("ta
     return "state locked = false\n" + source, actions + [{"set": {"locked": True}}]
 
 
+def moving_rows(rng):
+    rows = list(range(rng.randrange(3, 6)))
+    rng.shuffle(rows)
+    added = rows.copy()
+    added.insert(rng.randrange(len(rows)), len(rows))
+    leaving = rng.choice(rows)
+    removed = [i for i in added if i != leaving]
+    moved = removed.copy()
+    a, b = rng.sample(range(len(moved)), 2)
+    moved[a], moved[b] = moved[b], moved[a]
+    source = f'''state rows = {rows}
+ScrollView {{
+    List(spacing: {rng.randrange(4)}) {{
+        for i in rows key i {{
+            Text("Row \\(i)").frame(width: {rng.randrange(80, 201)}, height: {rng.randrange(17, 22)})
+                .background(i % 2 == 0 ? "card" : "surface")
+                .animation(duration: 0.2, curve: "linear").transition(.fade)
+        }}
+    }}
+}}.frame(width: 220, height: 144)
+'''
+    actions = [{"advance": 300}]
+    for changed in (added, removed, moved):
+        actions.extend([{"set": {"rows": changed}}, {"advance": rng.randrange(25, 176)}, {"advance": 250}])
+    return source, actions
+
+
 def pictures(root):
     for scale in (1, 2):
         for mode in ("day", "night"):
@@ -303,8 +330,9 @@ def group_key(source, actions):
 
 
 def sample(generator, seed):
-    if 301 <= seed <= 420:
-        source, actions = controls(seed, random.Random(seed))
+    if 301 <= seed <= 420 or 565 <= seed <= 600:
+        rng = random.Random(seed)
+        source, actions = controls(seed, rng) if seed <= 420 else moving_rows(rng)
         scenario = dict(width=256, height=144, theme="dark" if seed & 2 else "light",
                         direction="rtl" if seed & 1 else "ltr", actions=actions)
         return source, scenario, None
