@@ -1,12 +1,73 @@
-use super::{VectorPaint, VectorPicture, affine, path_bounds};
+use super::{
+    VectorEffect, VectorEffectBudget, VectorPaint, VectorPicture, VectorStroke, VectorTransform,
+    affine, effect_transform, painted_area, path_bounds,
+};
 use crate::{
     Frame, TableRange,
-    geometry::Affine,
-    list::{ColorStop, Error, Gradient},
+    geometry::{Affine, Edges},
+    list::{ColorStop, Error, Gradient, Surface},
     runtime::{Rgba, packed},
 };
+use std::collections::BTreeMap;
 
-pub(crate) type Shades<'a> = std::collections::BTreeMap<usize, Shade<'a>>;
+pub(crate) struct Shades<'a> {
+    pub paths: BTreeMap<usize, Shade<'a>>,
+    pub effects: BTreeMap<u32, Effect<'a>>,
+    surface: Surface,
+    budget: VectorEffectBudget,
+}
+
+pub(crate) struct Effect<'a> {
+    pub filter: &'a VectorEffect,
+    pub place: VectorTransform,
+    pub bounds: Edges,
+}
+
+impl<'a> Shades<'a> {
+    pub fn new(surface: Surface) -> Self {
+        Self {
+            paths: BTreeMap::new(),
+            effects: BTreeMap::new(),
+            surface,
+            budget: VectorEffectBudget::new(VectorEffectBudget::WHOLE),
+        }
+    }
+
+    pub(super) fn effect(
+        &mut self,
+        layer: u32,
+        source: &'a VectorPicture<'_>,
+        points: &[f32],
+        index: usize,
+        transform: Affine,
+        stroke: VectorStroke<'_>,
+    ) -> Result<bool, Error> {
+        if !self.surface.effects {
+            return Ok(false);
+        }
+        let filter = source.effects.get(source.nodes[index].effect as usize).ok_or(Error::Index)?;
+        let scale = f64::from(self.surface.scale);
+        let placed = transform.then(Affine { a: scale, d: scale, ..Affine::IDENTITY });
+        let Some(frame) = painted_area(source, points, index, placed, Some(stroke), scale, 0)? else {
+            return Ok(false);
+        };
+        let w = f64::from((self.surface.width * self.surface.scale).ceil());
+        let h = f64::from((self.surface.height * self.surface.scale).ceil());
+        let bounds = Edges {
+            left: (frame.x - 1.).floor().max(0.),
+            top: (frame.y - 1.).floor().max(0.),
+            right: (frame.x + frame.width + 1.).ceil().min(w),
+            bottom: (frame.y + frame.height + 1.).ceil().min(h),
+        };
+        let width = (bounds.right - bounds.left) as i64;
+        let height = (bounds.bottom - bounds.top) as i64;
+        if !self.budget.spend(filter, width, height, (w * h) as i64) {
+            return Ok(false);
+        }
+        self.effects.insert(layer, Effect { filter, place: effect_transform(placed), bounds });
+        Ok(true)
+    }
+}
 
 pub(crate) struct Shade<'a> {
     pub gradient: &'a super::VectorGradient,
@@ -72,7 +133,7 @@ impl<'s> Brush<'_, 's> {
             });
         }
         if let Some(shades) = shades {
-            shades.insert(
+            shades.paths.insert(
                 path,
                 Shade {
                     gradient: g,

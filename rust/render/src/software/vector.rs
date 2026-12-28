@@ -92,14 +92,15 @@ pub fn vector_pixels_stroked(
     trust: crate::list::Trust,
     stroke: crate::vector::VectorStroke<'_>,
 ) -> Result<Vec<u8>, PaintError> {
-    let mut shades = crate::vector::Shades::new();
+    surface.validate()?;
+    let mut shades = crate::vector::Shades::new(surface);
     let mut drawing = VectorDrawing::plan(source, frame, color, tint, trust, stroke, Some(&mut shades))?;
     drawing.trim_strokes(stroke.trim.unwrap_or([0., 1.]))?;
     let runtime = crate::runtime::RuntimeFrame { display: &Default::default(), resources: &() };
     let list = drawing.list();
     let layer = super::render(surface, list, runtime, None, None, None, Some(&shades))?;
     let mut pixels = layer.bgra().to_vec();
-    if shades.is_empty() && let Some(path) = list.paths.first()
+    if shades.paths.is_empty() && shades.effects.is_empty() && let Some(path) = list.paths.first()
         && path.color >> 8 != 0 && list.paths.iter().all(|p| p.color >> 8 == path.color >> 8)
     {
         let [r, g, b, _] = path.color.to_be_bytes();

@@ -105,7 +105,9 @@ impl Quad {
     }
     fn place<const N: usize>(placer: &mut Machine<N>, index: usize) -> Option<Self> {
         placer.set(Input::InstanceIndex, &[index as f32]);
-        let p = placer.place()?;
+        Self::placed(placer.place()?, index)
+    }
+    fn placed(p: [f32; 16], index: usize) -> Option<Self> {
         (p.iter().all(|x| x.is_finite()) && p[12] > 0. && p[2] > 0.).then(|| Self {
             center: [p[0], p[1]],
             size: [p[2]; 2],
@@ -277,7 +279,11 @@ impl Placement<'_> {
         }
         fragment.begin(w, h, self.size, self.time, self.arguments);
         placer.begin(w, h, self.size, self.time, self.arguments);
-        self.paint(fragment, (0..self.count).filter_map(|index| Quad::place(placer, index)), false, target, sampler);
+        let quads = (0..self.count).step_by(N).flat_map(|first| {
+            let places = placer.places(first..self.count.min(first + N));
+            (first..self.count).zip(places).filter_map(|(index, place)| Quad::placed(place, index))
+        });
+        self.paint(fragment, quads, false, target, sampler);
     }
 
     pub fn records<const N: usize>(

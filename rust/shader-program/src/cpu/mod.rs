@@ -159,6 +159,7 @@ impl<const N: usize> Machine<N> {
                 {
                     *kernel = Kernel::Slope(k);
                     machine.slopes = true;
+                    machine.settled = false;
                 }
             }
         }
@@ -279,6 +280,20 @@ impl<const N: usize> Machine<N> {
         }
         self.execute(1, &mut |_, _, _| [0.; 4]);
         Some(std::array::from_fn(|i| self.registers[self.entry().result + i][0]))
+    }
+    fn places(&mut self, range: Range<usize>) -> [[f32; 16]; N] {
+        if !self.settled {
+            let mut places = [[0.; 16]; N];
+            for (place, index) in places.iter_mut().zip(range) {
+                self.set(Input::InstanceIndex, &[index as f32]);
+                *place = self.place().unwrap_or_default();
+            }
+            return places;
+        }
+        self.set_lanes(Input::InstanceIndex, &[std::array::from_fn(|i| (range.start + i) as f32)]);
+        self.execute(u32::MAX, &mut |_, _, _| [0.; 4]);
+        let result = self.entry().result;
+        std::array::from_fn(|i| std::array::from_fn(|k| self.registers[result + k][i]))
     }
     pub fn row(&mut self, x: f32, y: f32, step: f32, out: &mut [[f32; 4]], sampler: &mut Sampler<'_>) {
         for (j, chunk) in out.chunks_mut(N).enumerate() {

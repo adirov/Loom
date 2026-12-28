@@ -119,12 +119,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if committed { redrawAll() }
         }
     }
-    private var storedTrust: LoomTrust = .untrusted
     public var trust: LoomTrust {
-        get { storedTrust }
-        set {
-            let oldValue = storedTrust
-            storedTrust = newValue
+        didSet {
             runtime.trust = trust
             renderer.trust = trust
             textSystem.hostTextTrust = trust
@@ -185,14 +181,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var heldRows = LoomHeldRows(), loadMore = LoomLoadMoreTracker(), geometryTargets: [LoomGeometryTarget] = [], scrollRequests: [LoomScrollRequest] = []
     var hapticState: LoomHapticState?
     var storedHapticBudget: LoomHapticBudget?
-    public var routesKeys = false
-    public var routesShortcutKeys = false
+    public var routesKeys = false, routesShortcutKeys = false
     public var textFieldInset: CGFloat = 8
     let hostedPace = LoomHostedPace()
-    public var pacesHostedStartsWhileScrolling: Bool {
-        get { hostedPace.isOn }
-        set { hostedPace.isOn = newValue }
-    }
+    public var pacesHostedStartsWhileScrolling: Bool { get { hostedPace.isOn } set { hostedPace.isOn = newValue } }
     var layerScroll: LoomLayerScrollMotion?
     public var nativesFollowAncestorScale = false
     public var hostedViewsFollowScroll = true {
@@ -231,15 +223,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var hasStrips = false
     var tooltipNodes: Set<Int32>?
     var hasTooltips: Bool { tooltipNodes != nil }
-    var tooltipRects: [CGRect] = []
-    var tooltipOwners: [NSView.ToolTipTag: NSMutableString] = [:]
-    var tooltipTags: [NSView.ToolTipTag] = []
+    var tooltipRects: [CGRect] = [], tooltipOwners: [NSView.ToolTipTag: NSMutableString] = [:], tooltipTags: [NSView.ToolTipTag] = []
     var scrollMotionStep = false { didSet { if scrollMotionStep { Self.scrolledAt = CACurrentMediaTime() } } }
     private static let scrollRest = 0.25
     private static var scrolledAt = -Double.infinity
     private var waitsForScroll = false
-    var tooltipSyncDue: CFTimeInterval = 0
-    var tooltipSyncScheduled = false
+    var tooltipSyncDue: CFTimeInterval = 0, tooltipSyncScheduled = false
     var revealsHeldLayouts = false
     let paging = LoomViewPaging()
 
@@ -251,9 +240,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var handling = 0
     var updating = false
     public var isUpdating: Bool { updating }
-    var inlinePlaybackScheduled = false
-    var inlinePlaybackRuns = 0
-    var inlinePlaybackScheduledRuns = 0
+    var inlinePlaybackScheduled = false, inlinePlaybackRuns = 0, inlinePlaybackScheduledRuns = 0
     var pendingReveal: LoomPendingReveal? { didSet { oldValue?.leave(for: pendingReveal) } }
     public internal(set) var isPlacingMinimalReveal = false
     var pendingRevealScheduled = false
@@ -342,9 +329,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
         }
 
-        var hasDragged: Bool {
-            press.isDrag || windowMoved || window?.frame.origin != windowOrigin
-        }
+        var hasDragged: Bool { press.isDrag || windowMoved || window?.frame.origin != windowOrigin }
     }
 
     private var windowPointerPress: WindowPointerPress?
@@ -454,8 +439,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         contextualPaint = paint
         if !rect.isNull, !rect.isEmpty { setNeedsDisplay(rect) }
     }
-    private var contextInkSize = CGSize.zero
-    private var contextInkRenderPasses = 0
+    private var contextInkSize = CGSize.zero, contextInkRenderPasses = 0
 
     public var renderPasses: Int { contextInk == nil ? renderer.renders : contextInkRenderPasses }
     public var layerDetaches: Int { renderer.detaches }
@@ -468,9 +452,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     let themeListeners = LoomThemeListeners()
     var themeScale: CGFloat { textSystem.scale }
     func willObserveTheme() {}
-    private var themeSchedule = LoomThemeSchedule<LoomTheme>()
-    private var tokenBase: LoomTheme?
-    private var tokens: LoomDocumentTokenState
+    private var themeSchedule = LoomThemeSchedule<LoomTheme>(), tokenBase: LoomTheme?, tokens: LoomDocumentTokenState
     private var caretObserver: NSObjectProtocol?
     private(set) var joinedWindow = false
 
@@ -944,7 +926,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         self.appliedTheme = tokenTheme
         self.images = images
         self.models = models
-        storedTrust = trust
+        self.trust = trust
         let usesScreenScale = (native != nil || images != nil) && (theme.images == nil || theme.imageScale != nil)
         let pipeline = LoomPipeline(document: document, theme: tokenTheme, renderer: .init(theme: tokenTheme, root: content), trust: trust, images: images, hostedLayers: layers,
                                     hostTextRegistry: hostTextRegistry, fractionalFrames: contextInk != nil,
@@ -2002,9 +1984,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func layoutShapingInParallel(_ size: CGSize) { layoutPage(size) }
 
     #endif
-    func syncNativesAfterPluginMove() {
-        if !natives.isEmpty || !fields.isEmpty { syncFields(resizeOnly: true) }
-    }
+    func syncNativesAfterPluginMove() { if !natives.isEmpty || !fields.isEmpty { syncFields(resizeOnly: true) } }
 
     private func hasStableFollowedMediaGeometry(_ e: Element, id: ObjectIdentifier) -> Bool {
         if e.renderObject == nil { return renderer.contentFrame(e) != nil }
@@ -2720,9 +2700,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return handleTaking("paste", [.string(id), .string(focusedFieldIsSecret ? "" : text)])
     }
 
-    private var focusedFieldIsSecret: Bool {
-        focusedFieldElement.map { !$0.style.secretField.isEmpty } ?? false
-    }
+    private var focusedFieldIsSecret: Bool { focusedFieldElement.map { !$0.style.secretField.isEmpty } ?? false }
 
     static var beep: () -> Void = { NSSound.beep() }
 
@@ -2998,9 +2976,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return ordersHitsByDepth(e) ? hitChildrenInDepthOrder(children) : children
     }
 
-    private func hitChildrenInDepthOrder(_ children: [Element]) -> [Element] {
-        hitDepthOrder.sorted(children)
-    }
+    private func hitChildrenInDepthOrder(_ children: [Element]) -> [Element] { hitDepthOrder.sorted(children) }
 
     func activeTextInteractionOccluder() -> String? {
         guard let id = textInteractionOccluderID, !id.isEmpty, trust == .app else { return nil }
@@ -3374,9 +3350,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var textVisibilityGeneration: UInt64 = 0
     public var onRenderedTextInvalidated: (() -> Void)? { didSet { if onRenderedTextInvalidated == nil { textFindRows = nil } } }
 
-    func link(at p: CGPoint) -> (Element, String)? {
-        textLink(at: p).map { ($0.element, $0.target) }
-    }
+    func link(at p: CGPoint) -> (Element, String)? { textLink(at: p).map { ($0.element, $0.target) } }
 
     public func textLink(at point: CGPoint) -> (element: Element, target: String, frame: CGRect)? {
         prepareInput()
@@ -3393,9 +3367,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return (hit.target, hit.frame)
     }
 
-    func openLink(_ e: Element, _ target: String) {
-        _ = runtime.openLink(target, from: e)
-    }
+    func openLink(_ e: Element, _ target: String) { _ = runtime.openLink(target, from: e) }
 
     static func cursor(named name: String) -> NSCursor? { LoomHostCursor.named(name) }
     func textCursor(at p: CGPoint) -> NSCursor? { textCursorName(at: p).flatMap(LoomHostCursor.named) }
@@ -3990,9 +3962,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)]) }
     }
 
-    public override func keyUp(with event: NSEvent) {
-        if !plugins.contains(where: { $0.keyUp(self, event: event) }) { super.keyUp(with: event) }
-    }
+    public override func keyUp(with event: NSEvent) { if !plugins.contains(where: { $0.keyUp(self, event: event) }) { super.keyUp(with: event) } }
 
     public override func keyDown(with event: NSEvent) {
         if let documentTextInput {
@@ -4021,9 +3991,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if name == "escape" { focus(nil) } else { super.keyDown(with: event) }
     }
 
-    public override func smartMagnify(with event: NSEvent) {
-        if onHostMagnify?(event) != true { super.smartMagnify(with: event) }
-    }
+    public override func smartMagnify(with event: NSEvent) { if onHostMagnify?(event) != true { super.smartMagnify(with: event) } }
 
     public override func rotate(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
@@ -4569,9 +4537,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func retireListMoveNatives(_ moves: [LoomListRowCrossfade]) {
         guard !moves.isEmpty, !natives.isEmpty else { return }
         var byRow: [ObjectIdentifier: LoomListRowCrossfade] = [:]
-        for move in moves {
-            if let row = move.outgoing { byRow[ObjectIdentifier(row)] = move }
-        }
+        for move in moves { if let row = move.outgoing { byRow[ObjectIdentifier(row)] = move } }
         for (id, stamp) in nativeStamps {
             guard let rowID = stamp.listRow, let move = byRow[rowID], let native = natives.removeValue(forKey: id) else { continue }
             dropNativeSnapshot(id)
@@ -4604,9 +4570,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                let layer = native.layer { layers.append(layer) }
             for child in element.children { collect(child, insideLayer: insideLayer || attached) }
         }
-        for move in moves {
-            if let row = move.incoming { collect(row) }
-        }
+        for move in moves { if let row = move.incoming { collect(row) } }
         let fadingLayers = Set(layers.map(ObjectIdentifier.init))
         for layer in layers {
             var parent = layer.superlayer
@@ -5549,9 +5513,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let siblings = parent.subviews
             if let index = siblings.lastIndex(where: { $0 === child }), index + 1 < siblings.count {
                 let pointInParent = parent.convert(windowPoint, from: nil)
-                for sibling in siblings[(index + 1)...] where sibling.hitTest(pointInParent) != nil {
-                    return true
-                }
+                for sibling in siblings[(index + 1)...] where sibling.hitTest(pointInParent) != nil { return true }
             }
             child = parent
         }
@@ -5634,9 +5596,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         ChartCard(around: e).choose(range, in: e, on: e.renderObject as? ChartPreviewLayer, dragging: dragging, runtime: runtime)
     }
 
-    func applyChartVisible(_ e: Element, _ ids: [String]) {
-        ChartCard(around: e).choose(ids, in: e, runtime: runtime)
-    }
+    func applyChartVisible(_ e: Element, _ ids: [String]) { ChartCard(around: e).choose(ids, in: e, runtime: runtime) }
     #endif
 
     #if !LOOM_NO_SWIFT_ENGINE
@@ -5669,13 +5629,9 @@ extension LoomView: LoomControlTimelineHost {
 
     var animationLocalTime: CFTimeInterval { animationLocalTime(at: CACurrentMediaTime()) }
 
-    func animationLocalTime(at hostTime: CFTimeInterval) -> CFTimeInterval {
-        layer.map { $0.convertTime(hostTime, from: nil) } ?? hostTime
-    }
+    func animationLocalTime(at hostTime: CFTimeInterval) -> CFTimeInterval { layer.map { $0.convertTime(hostTime, from: nil) } ?? hostTime }
 
-    public func controlParameters(id: String, elapsed: Double) -> [String: Double]? {
-        keyframes(of: id)?.controlParameters(after: elapsed)
-    }
+    public func controlParameters(id: String, elapsed: Double) -> [String: Double]? { keyframes(of: id)?.controlParameters(after: elapsed) }
 }
 
 extension LoomView {

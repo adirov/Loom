@@ -188,7 +188,7 @@ impl<'a> Painter<'a> {
                 Command::Quad(i) => self.quad(image, self.list.quads[i as usize], clip)?,
                 Command::Group { layer, children } => {
                     let (group, tail) = rest.split_at(children as usize);
-                    self.group(image, self.list.layers[layer as usize], group, clip)?;
+                    self.group(image, layer, group, clip)?;
                     commands = tail;
                 }
                 Command::Layers(range) => {
@@ -260,11 +260,12 @@ impl<'a> Painter<'a> {
     fn group(
         &self,
         image: &mut PictureLayer,
-        layer: Layer,
+        layer: u32,
         children: &[Command],
         clip: Edges,
     ) -> Result<(), PaintError> {
-        let (bounds, mask, opacity) = match layer {
+        let effect = self.shades.and_then(|shades| shades.effects.get(&layer));
+        let (bounds, mask, opacity) = match self.list.layers[layer as usize] {
             Layer::Clip(frame) => {
                 let part =
                     clip.intersect(Edges::frame(frame).device(self.scale, !self.rounded_clip));
@@ -277,8 +278,8 @@ impl<'a> Painter<'a> {
                 let mask = self.shape(shape)?;
                 (clip.intersect(mask.rect), Some(mask), 1.)
             }
-            Layer::Opacity(1.) => return self.draw(image, children, clip),
-            Layer::Opacity(alpha) => (clip, None, alpha),
+            Layer::Opacity(1.) if effect.is_none() => return self.draw(image, children, clip),
+            Layer::Opacity(alpha) => (effect.map_or(clip, |e| clip.intersect(e.bounds)), None, alpha),
             Layer::Composite(frame) => (
                 clip.intersect(Edges::frame(frame).device(self.scale, false)),
                 None,
@@ -306,7 +307,7 @@ impl<'a> Painter<'a> {
         if children.is_empty() || !bounds.positive() || opacity == 0. {
             return self.draw(image, children, Edges::default());
         }
-        let mut group = PictureLayer::covering(bounds.points(1.))?;
+        let mut group = PictureLayer::covering(effect.map_or(bounds, |e| e.bounds).points(1.))?;
         let area = group.area();
         let whole = Edges {
             left: area.columns.start as f64,
@@ -324,7 +325,19 @@ impl<'a> Painter<'a> {
             ..self.under(&behind)
         }
         .draw(&mut group, children, whole)?;
-        if !integral(bounds) {
+        if let Some(effect) = effect {
+            let size = [
+                (whole.right - whole.left) as usize,
+                (whole.bottom - whole.top) as usize,
+            ];
+            let mut output = vec![0; group.bgra().len()];
+            if !crate::vector::effect_pixels::apply(group.bgra(), &mut output, size, effect.filter, &effect.place)
+                || !group.ink().canvas_mut().replace_bytes(&output)
+            {
+                return Err(Error::Effect.into());
+            }
+        }
+        if bounds != whole {
             let coverage = polygon_coverage(&[corners(bounds)], false, group.area());
             group.ink().canvas_mut().keep(&coverage);
         }

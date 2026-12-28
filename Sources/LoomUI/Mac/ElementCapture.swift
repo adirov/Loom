@@ -143,7 +143,7 @@ enum LoomElementCapture {
     }
 
     static func picture(of parts: [(LoomHostLayer, CGRect)], in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
-        LoomRaster.image(in: frame, scale: scale) { context in
+        parts.isEmpty ? nil : LoomRaster.image(in: frame, scale: scale) { context in
             for (layer, child) in parts {
                 context.saveGState()
                 context.translateBy(x: child.minX - layer.bounds.minX, y: child.minY - layer.bounds.minY)

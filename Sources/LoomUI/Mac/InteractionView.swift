@@ -5,9 +5,7 @@ import LoomGeometry
 final class LoomInteractionLayer: CALayer {
     var onOpacity: (() -> Void)?
 
-    override var opacity: Float {
-        didSet { if opacity != oldValue { onOpacity?() } }
-    }
+    override var opacity: Float { didSet { if opacity != oldValue { onOpacity?() } } }
 }
 
 private extension CALayer {
@@ -81,7 +79,7 @@ extension LoomView {
             var target = CATransform3DMakeScale(press.m11, press.m22, 1)
             (target.m41, target.m42) = (shift.x, shift.y)
             if let glass, let tier = glass.surface?.hostedGlass?.group {
-                Renderer.pressGlassMembers(of: glass, in: tier, transform: target, spring: spring)
+                LoomGlassMemberPress.apply(to: glass, in: tier, transform: target, spring: spring)
                 continue
             }
             a.fromValue = NSValue(caTransform3D: CATransform3DConcat(layer.presentation()?.transform ?? layer.transform, CATransform3DInvert(layer.transform)))

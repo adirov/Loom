@@ -76,6 +76,8 @@ fn unit(transform: Affine) -> f64 {
     if scale > 0. { 1. / scale } else { 1. }
 }
 
+mod area;
+pub use area::{effect_transform, node_verbs_points, painted_area, union_frame};
 mod brush;
 pub(crate) use brush::{Shade, Shades};
 mod clip;
@@ -208,10 +210,16 @@ impl<'a> VectorDrawing<'a> {
                     }
                 }
             }
-            if node.effect >= 0 {
-                return Err(Error::Effect);
-            }
-            let isolate = node.opacity < 1.
+            let filtered = node.effect >= 0
+                && shades.as_deref_mut().ok_or(Error::Effect)?.effect(
+                    result.layers.len() as u32,
+                    source,
+                    &result.coordinates,
+                    i,
+                    transform,
+                    own,
+                )?;
+            let isolate = filtered || node.opacity < 1.
                 && areas.overlaps(source, &result.coordinates, i, transform, own)?;
             if isolate {
                 groups[1] = Some(result.commands.len());

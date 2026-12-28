@@ -364,6 +364,42 @@ mod tests {
     }
 
     #[test]
+    fn vector_pixels_apply_scaled_shadows_before_group_opacity() {
+        let svg = r##"<svg viewBox="0 0 32 16"><defs><filter id="f"><feDropShadow dx="10" dy="2" stdDeviation="0" flood-color="#0000ff"/></filter></defs><g opacity="0.5" filter="url(#f)"><rect x="2" y="2" width="6" height="6" fill="#ff0000"/></g></svg>"##;
+        let clipped = loom_svg::compile(svg, &loom_svg::Limits::APP).unwrap().vector.encoded();
+        let pixels = vector(64, 32, 0, u64::MAX, &clipped).unwrap();
+        assert_eq!(pixels[(12 * 64 + 30) * 4 + 3], 0);
+        let svg = svg.replace(
+            r#"<filter id="f">"#,
+            r#"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="16">"#,
+        );
+        let content = loom_svg::compile(&svg, &loom_svg::Limits::APP).unwrap().vector;
+        assert_eq!(content.effects.len(), 1);
+        let source = content.encoded();
+        let pixels = vector(64, 32, 0, u64::MAX, &source).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 64 + x) * 4..(y * 64 + x + 1) * 4];
+        assert_eq!(at(8, 8), [0, 0, 128, 128]);
+        assert_eq!(at(19, 9), [0; 4]);
+        assert_eq!(at(30, 6), [0; 4]);
+        assert_eq!(at(30, 12), [128, 0, 0, 128]);
+        assert_eq!(at(40, 12), [0; 4]);
+    }
+
+    #[test]
+    fn vector_pixels_blur_the_composited_group_and_preserve_adjacent_ink() {
+        let svg = r##"<svg viewBox="0 0 64 32"><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><g filter="url(#f)"><rect x="8" y="8" width="8" height="16" fill="#ff0000"/><rect x="16" y="8" width="8" height="16" fill="#ff0000"/></g><rect x="48" y="8" width="8" height="8" fill="#00ff00"/></svg>"##;
+        let source = loom_svg::compile(svg, &loom_svg::Limits::APP).unwrap().vector.encoded();
+        let pixels = vector(64, 32, 0, u64::MAX, &source).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 64 + x) * 4..(y * 64 + x + 1) * 4];
+        assert_eq!(at(16, 16), [0, 0, 255, 255]);
+        let edge = at(7, 16);
+        assert!(edge[3] > 0 && edge[3] < 128);
+        assert_eq!(edge[2], edge[3]);
+        assert_eq!(at(47, 12), [0; 4]);
+        assert_eq!(at(48, 12), [0, 255, 0, 255]);
+    }
+
+    #[test]
     fn vector_pixels_round_a_uniform_ink_once_after_compositing() {
         let svg = r##"<svg viewBox="0 0 12 10"><circle cx="5" cy="5" r="3.4" fill="#3366cc"/><path d="M1 9 L11 1" fill="none" stroke="#3366cc" stroke-opacity="0.5" stroke-width="1.3"/></svg>"##;
         let source = loom_svg::compile(svg, &loom_svg::Limits::APP)

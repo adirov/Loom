@@ -91,7 +91,7 @@ impl Painter<'_> {
                 layer = shown;
             }
         }
-        if let Some(shade) = self.shades.and_then(|shades| shades.get(&index)) {
+        if let Some(shade) = self.shades.and_then(|shades| shades.paths.get(&index)) {
             shade.apply(&mut layer, self.scale)?;
         }
         let area = layer.area().clone();
