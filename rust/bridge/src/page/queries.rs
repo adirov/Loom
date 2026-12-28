@@ -483,6 +483,11 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             };
             w.byte(page.ring(id).ok()?.into())?;
         }
+        [Input::Text("hostLayers"), Input::List(layers)] => {
+            let layers = super::host_layers::read(page, layers)?;
+            page.take_host_layers(layers);
+            w.byte(1)?;
+        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);

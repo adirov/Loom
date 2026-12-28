@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 #if os(Linux) || os(Windows)
 import CLoomBridge
 #endif
@@ -15,6 +16,8 @@ extension Screen {
 
     #if os(Linux) || os(Windows)
     func finishRustPage(at time: Double) {
+        if hostingView?.followsScroll == true, runtime.hasDeferredRust || runtime.root.frame.size != size { wakeHostedPage() }
+        if hostingView?.slotsLag == true { redraw() }
         answerRustWishes()
         publishRustField()
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }

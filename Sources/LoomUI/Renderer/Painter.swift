@@ -230,7 +230,7 @@ public final class Painter {
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
     var confetti: ((Element, Canvas) -> Void)?
     var physicsLetters: ((Element, Typesetter.Placed, Canvas, Area) -> Bool)?
-    private(set) var wake: Double?
+    var wake: Double?
     private(set) var moves = false, scrollPlaces = 0
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
