@@ -24,20 +24,15 @@ extension LoomBlur {
     }
 }
 
-extension Renderer {
+#if !LOOM_NO_SWIFT_ENGINE
+extension LoomSurfaceHost {
     func applyBlur(_ l: LoomLayer, _ s: ElementStyle) {
         let target = LoomBlurUpdatePlan.clampedRadius(requested: s.blur, limit: limits.blur)
         guard LoomBlurUpdatePlan.shouldUpdate(target: target, hasFilters: l.hasFilters) else { return }
         let curve = l.animating && l.curve != nil && !l.geometryOnly && !LoomLayerTransaction.actionsDisabled ? l.curve : nil
-        let current = LoomBlur.radius(l)
-        switch LoomBlurPolicy.updateAction(
-            isUnchanged: LoomBlurUpdatePlan.isUnchanged(hasFilters: l.hasFilters, current: current, target: target),
-            hasCurve: curve != nil,
-            shouldRemoveBlur: LoomBlurUpdatePlan.shouldRemoveBlur(
-                target: target,
-                hasKeyframeAnimation: l.animation(forKey: LoomBlur.keyframeKey) != nil
-            )
-        ) {
+        let unchanged = LoomBlurUpdatePlan.isUnchanged(hasFilters: l.hasFilters, current: LoomBlur.radius(l), target: target)
+        let remove = LoomBlurUpdatePlan.shouldRemoveBlur(target: target, hasKeyframeAnimation: l.animation(forKey: LoomBlur.keyframeKey) != nil)
+        switch LoomBlurPolicy.updateAction(isUnchanged: unchanged, hasCurve: curve != nil, shouldRemoveBlur: remove) {
         case .skip:
             return
         case .remove:
@@ -53,3 +48,4 @@ extension Renderer {
         }
     }
 }
+#endif

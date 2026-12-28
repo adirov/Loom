@@ -105,6 +105,11 @@ class TestSurface {
     func wear(_ theme: LoomTheme) {}
 }
 
+func pixel(_ image: LoomPixelImage?, _ x: Int, _ y: Int) throws -> [UInt8] {
+    let grid = try XCTUnwrap(XCTUnwrap(image).bgraPixels(space: LoomRasterSpace.sRGB)), start = y * grid.bytesPerRow + x * 4
+    return Array(grid.pixels[start ..< start + 4])
+}
+
 class HeldMotionTestCase: XCTestCase {
     var now = 0.0
     var motionSteps: Int { 1 }

@@ -173,19 +173,9 @@ extension LoomSpring {
     }
 }
 
-final class LoomGlassTouch {
-    weak var element: Element?
-    weak var view: LoomView?
-    let start: CGPoint
+enum LoomGlassTouch {
     static let key = LoomGlassTouchPolicy.animationKey
-
-    init(element: Element, start: CGPoint) {
-        (self.element, self.start) = (element, start)
-    }
-
-    static func target(_ e: Element) -> Element? {
-        LoomGlassTouchPlan.target(e)
-    }
+    static func target(_ e: Element) -> Element? { LoomGlassTouchPlan.target(e) }
 
     static func transform(size: CGSize, tracking: Bool, stretch: CGPoint, lift: Double = 4) -> CATransform3D {
         transform(LoomGlassTouchPlan.stretch(size: size, tracking: tracking, delta: stretch, lift: lift))
@@ -210,46 +200,33 @@ final class LoomGlassTouch {
         }
     }
 
-    @discardableResult
-    func update(_ p: CGPoint, tracking: Bool, animated: Bool) -> Bool {
-        guard let e = element else { return false }
-        let layer = e.renderObject as? LoomLayer
-        let action = LoomGlassTouchPolicy.decide(
-            start: start, point: p, tracking: tracking, animated: animated,
-            hasLayer: layer != nil || view?.rustPage?.isLive == true, metalUsable: LoomMetalGlass.usable, hasMetalGlass: view != nil && layer?.surface?.metalGlass != nil,
-            isInteractive: LoomGlassTouchPlan.isInteractive(e), layerSize: layer?.bounds.size ?? view?.rect(of: e).size ?? .zero
-        )
-        switch action {
-        case let .missingLayer(release):
-            if release { view?.followGlassPress(e, press: nil, spring: nil) }
-        case .metal:
-            if let view, let layer {
-                view.renderer.metalPress(layer, local: layer.convert(p, from: view.content), tracking: tracking)
+    static func pull(_ element: Element, in view: LoomView, at start: CGPoint) -> LoomGlassPull? {
+        LoomGlassPull(element: element, start: start) { [weak element, weak view] point, animated in
+            guard let e = element, let view else { return false }
+            let layer = e.renderObject as? LoomLayer, p = point ?? start
+            switch LoomGlassTouchPolicy.decide(start: start, point: p, tracking: point != nil, animated: animated,
+                hasLayer: layer != nil || view.rustPage?.isLive == true, metalUsable: LoomMetalGlass.usable,
+                hasMetalGlass: layer?.surface?.metalGlass != nil, isInteractive: LoomGlassTouchPlan.isInteractive(e),
+                layerSize: layer?.bounds.size ?? view.rect(of: e).size) {
+            case let .missingLayer(release):
+                if release { view.followGlassPress(e, press: nil, spring: nil) }
+            case .metal:
+                if let layer { view.renderer.metalPress(layer, local: layer.convert(p, from: view.content), tracking: point != nil) }
+            case let .apply(stretch, motion):
+                let press = stretch.map(transform)
+                if let layer { apply(layer, press, spring: motion.spring) }
+                view.followGlassPress(e, press: press, spring: motion.spring)
             }
-        case let .apply(stretch, motion):
-            let press = stretch.map(Self.transform)
-            if let layer { Self.apply(layer, press, spring: motion.spring) }
-            view?.followGlassPress(e, press: press, spring: motion.spring)
+            return true
         }
-        return true
     }
 }
 
 extension LoomView {
     private func pressGlass(on page: LoomRustPage, id: String, transform: CATransform3D?, spring: LoomSpring?) -> Bool {
         page.flushPendingSync()
-        let target: Element
-        if rustDeferredLayout {
-            guard let frame = page.rect(of: id, skipHidden: true), let element = page.style(of: id)?.element else { return false }
-            element.adoptSlot(frame, under: nil)
-            element.renderObject = LoomRustPage.BorrowedLayer(element)
-            target = element
-        } else {
-            guard let element = page.lendRow([.string(id)]), !element.style.hidden else { return false }
-            target = element
-        }
-        let rest = CATransform3DIdentity
-        return pressRustLayers(of: target, transform ?? rest, by: spring?.press(from: rest, to: rest), forKey: LoomGlassTouch.key, spring: spring)
+        guard let frame = page.rect(of: id, skipHidden: true, awake: true) else { return false }
+        return pressRustGlass(page.layers(id: id), frame: viewRect(fromProjection: frame), press: transform, spring: spring)
     }
 
     @discardableResult

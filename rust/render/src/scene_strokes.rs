@@ -661,6 +661,22 @@ fn authored_contours_are_trimmed_before_their_layer_translation() {
     assert_eq!([scaled.tx, scaled.ty], [10., 12.]);
 }
 
+pub fn original_points(verbs: &[u8], points: &[[f64; 2]], offset: [f64; 2]) -> Option<Vec<f32>> {
+    if points.is_empty() || crate::path::coordinate_count(verbs).ok()? != points.len() * 2 {
+        return None;
+    }
+    let placed = placed_points(points, offset);
+    placed.iter().all(|p| p.is_finite()).then_some(placed)
+}
+
+#[test]
+fn original_paths_still_reject_empty_incomplete_and_overflowing_geometry() {
+    assert!(original_points(&[4], &[], [0.; 2]).is_none());
+    assert!(original_points(&[0, 3], &[[1., 2.]], [0.; 2]).is_none());
+    assert!(original_points(&[0], &[[1., 2.]], [f64::MAX, 0.]).is_none());
+    assert_eq!(original_points(&[0], &[[1., 2.]], [3., 4.]), Some(vec![4., 6.]));
+}
+
 pub fn placed_points(points: &[[f64; 2]], [dx, dy]: [f64; 2]) -> Vec<f32> {
     points
         .iter()

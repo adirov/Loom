@@ -180,12 +180,12 @@ extension LoomView {
         return LoomPointerLockPolicy.gestureCaptureAction(
             kind: type,
             containsPoint: true,
-            hasScrollHandlers: runtime.scrollHandlers,
+            hasScrollHandlers: hearsScrolls,
             hasScrollHandlerAtPoint: scrollHandler(at: p) != nil,
-            hasSwipeAtPoint: hit(runtime.root, p, { $0.style.onSwipe != nil && !$0.style.disabled }) != nil,
-            hasPinchHandlers: runtime.pinchHandlers,
-            hasMagnifyAtPoint: hit(runtime.root, p, { $0.style.onMagnify != nil && !$0.style.disabled }) != nil,
-            hasRotateAtPoint: hit(runtime.root, p, { $0.style.onRotate != nil && !$0.style.disabled }) != nil
+            hasSwipeAtPoint: swipeTarget(at: p) != nil,
+            hasPinchHandlers: hearsPinches,
+            hasMagnifyAtPoint: pinchTarget(.magnify, at: p) != nil,
+            hasRotateAtPoint: pinchTarget(.rotate, at: p) != nil
         ) != .none
     }
 
@@ -194,7 +194,7 @@ extension LoomView {
             kind: event.eventKind,
             lockedPoint: pointerLockState?.point,
             eventPoint: convert(event.locationInWindow, from: nil),
-            hasScrollHandlers: runtime.scrollHandlers,
+            hasScrollHandlers: hearsScrolls,
             scroll: { gestureScroll(event, at: $0) },
             swipe: { swipeScrollWheel(event, at: $0) },
             magnify: { gestureMagnify(event, at: $0) },

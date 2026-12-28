@@ -15,6 +15,7 @@ let portableOnly = true
 #endif
 let omitSwiftEngine = !portableOnly && !onAndroid && !demoOnAndroid && Context.environment["LOOM_NO_SWIFT_ENGINE"] == "1"
 let swiftDrawingFiles = [
+    "Renderer.swift", "Surface.swift", "Effects.swift",
     "PictureRendering.swift", "Vector.swift", "Mac/TextFills.swift", "Mac/TextPieces.swift", "Mac/TextBoxDrawing.swift", "Mac/TextQuotes.swift",
     "ChartLayer.swift", "ChartPreviewLayer.swift", "Mac/ChartLegendLayer.swift", "ChartPlotGeometry.swift", "ChartTextCache.swift", "PieChart.swift", "SampledKeyframes.swift",
 ] + [
@@ -154,9 +155,15 @@ package.targets = [
         .testTarget(name: "LoomLanguageServerTests", dependencies: ["LoomLanguageServer", "LoomTools", "LoomCore", "LoomCompiler"]),
         .testTarget(name: "LoomToolsPortableTests", dependencies: ["LoomTools", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation"]),
         .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation", "LoomSpelling", "LoomTools"]),
-        .testTarget(name: "LoomUITests", dependencies: ["LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "LoomFuzz"]),
+        .testTarget(name: "LoomUITests", dependencies: ["LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "LoomFuzz"],
+                    swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : []),
 ]
 
+
+if omitSwiftEngine {
+    package.products.removeAll { $0.name == "LoomRenderer" }
+    package.targets.removeAll { $0.name == "LoomRenderer" }
+}
 
 if portableOnly {
     #if os(Linux) || os(Windows)

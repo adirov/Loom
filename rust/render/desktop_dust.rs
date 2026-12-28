@@ -1,4 +1,4 @@
-use super::{Batch, BoxShape, Error, Frame, LoomSpeck, Quad, flush_specks, placement, rect, solids, stage};
+use super::{Batch, Error, Frame, LoomSpeck, flush_specks, placement, rect, stage};
 use loom_render::{
     geometry::{Affine, Edges},
     runtime::{Display, Rgba, Speck, packed},
@@ -553,7 +553,7 @@ pub(super) fn paint(
             && transform.a > 0.
             && transform.d > 0.);
     let (scale, visible_clip) = stage(|s| (f64::from(s.scale), s.visible_clip(None)));
-    let mut dots = if straight && visible_clip.is_some() {
+    let mut dots = if straight && batch.blend.is_none() && visible_clip.is_some() {
         let mut pooled = stage(|s| s.take_specks());
         if pooled.capacity() == 0 {
             pooled.reserve(((total * rate * 0.75) as usize).min(MAX_SPECKS));
@@ -567,7 +567,7 @@ pub(super) fn paint(
     let result = (|| {
         for (index, word) in visible.enumerate() {
             let word_bounds = if is_identity { word } else { transform.bounds(word) };
-            let fast = straight && avoids_corners(batch, word_bounds, scale);
+            let fast = straight && batch.blend.is_none() && avoids_corners(batch, word_bounds, scale);
             if !fast {
                 flush_specks(&mut dots);
             }
@@ -642,26 +642,40 @@ pub(super) fn paint(
                     batch.remaining -= emitted;
                 }
             } else {
-                specks(word, index as u64 + 1, rate, time, |x, y, alpha| {
-                    batch.spend(1)?;
-                    let ink = rgb | u32::from((color_a * (alpha * opacity) * 255.).round() as u8);
-                    batch.exact_quad(
-                        Quad {
-                            shape: BoxShape {
-                                frame: Frame {
-                                    x,
-                                    y,
-                                    width: SIDE,
-                                    height: SIDE,
-                                },
-                                ..Default::default()
+                let births = area(word) * rate;
+                let last = (time * births).floor() as i64;
+                let first = ((time - 1.) * births).floor() as i64;
+                if first >= last {
+                    continue;
+                }
+                if last.saturating_sub(first) > MAX_SPECKS as i64 {
+                    return Err(Error::Limit);
+                }
+                let max_count = (last - first) as usize;
+                batch.plain_quads(transform, 1., max_count, |quads| {
+                    let checked = quads.remaining() >= max_count;
+                    let mut emitted = 0usize;
+                    specks(word, index as u64 + 1, rate, time, |x, y, alpha| {
+                        if checked {
+                            emitted += 1;
+                        } else {
+                            quads.spend(1)?;
+                        }
+                        let ink = rgb | u32::from((color_a * (alpha * opacity) * 255.).round() as u8);
+                        quads.push(
+                            Frame {
+                                x,
+                                y,
+                                width: SIDE,
+                                height: SIDE,
                             },
-                            color: ink,
-                            ..Default::default()
-                        },
-                        transform,
-                        1.,
-                    )
+                            ink,
+                        )
+                    })?;
+                    if checked {
+                        quads.spend(emitted)?;
+                    }
+                    Ok(())
                 })?;
             }
         }
@@ -681,62 +695,19 @@ pub(super) fn media(
     if opacity <= 0. || specks.is_empty() {
         return Ok(());
     }
-    let straight = transform.b == 0.
-        && transform.c == 0.
-        && transform.a > 0.
-        && transform.d > 0.;
     batch.spend(specks.len())?;
-    let parts = specks.iter().map(|speck| {
-        let frame = Frame { x: speck.x, y: speck.y, width: speck.side, height: speck.side };
-        (frame, packed([1.; 4], (speck.alpha * opacity).clamp(0., 1.)))
-    });
-    if straight && batch.depth == 0 {
-        let mut dots = parts.map(|(frame, ink)| (transform.bounds(frame), ink)).peekable();
-        if dots.peek().is_some() {
-            solids(None, dots);
+    batch.plain_quads(transform, 1., specks.len(), |quads| {
+        for speck in specks {
+            let frame = Frame {
+                x: speck.x,
+                y: speck.y,
+                width: speck.side,
+                height: speck.side,
+            };
+            let color = packed([1.; 4], (speck.alpha * opacity).clamp(0., 1.));
+            quads.push(frame, color)?;
         }
-        return Ok(());
-    }
-    if straight {
-        let (scale, visible_clip) = stage(|s| (f64::from(s.scale), s.visible_clip(None)));
-        let mut dots = if visible_clip.is_some() {
-            stage(|s| s.take_specks())
-        } else {
-            Vec::new()
-        };
-        let result = (|| {
-            for (frame, color) in parts {
-                let area = transform.bounds(frame);
-                let edges = Edges::frame(area).device(scale, false);
-                if !edges.positive() {
-                    continue;
-                }
-                let is_cut = batch.clips[..batch.depth].iter().any(|clip| {
-                    let shared = edges.intersect(clip.rect);
-                    shared.positive() && clip.reaches(shared)
-                });
-                if !is_cut {
-                    if let Some(clip) = visible_clip {
-                        let [x, y, w, h] = placement(edges.points(scale));
-                        if rect(x, y, w, h).intersects(&clip) {
-                            dots.push(LoomSpeck { x, y, w, h, color });
-                        }
-                    }
-                } else {
-                    flush_specks(&mut dots);
-                    let quad = Quad { shape: BoxShape { frame, ..Default::default() }, color, ..Default::default() };
-                    batch.exact_quad(quad, transform, 1.)?;
-                }
-            }
-            flush_specks(&mut dots);
-            Ok(())
-        })();
-        stage(|s| s.return_specks(dots));
-        return result;
-    }
-    parts.into_iter().try_for_each(|(frame, color)| {
-        let quad = Quad { shape: BoxShape { frame, ..Default::default() }, color, ..Default::default() };
-        batch.exact_quad(quad, transform, 1.)
+        Ok(())
     })
 }
 
@@ -829,5 +800,380 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected);
         }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum FlatOp {
+        Quad {
+            clip: [u32; 4],
+            bounds: [u32; 4],
+            radii: [u32; 4],
+            fill: [u32; 4],
+            border: [u32; 4],
+            border_color: [u32; 4],
+            smooth: bool,
+        },
+        Path {
+            clip: [u32; 4],
+            key: u64,
+            bounds: [u32; 4],
+            fill: [u32; 4],
+        },
+    }
+
+    fn bounds_bits(b: gpui::Bounds<gpui::Pixels>) -> [u32; 4] {
+        [
+            f32::from(b.origin.x).to_bits(),
+            f32::from(b.origin.y).to_bits(),
+            f32::from(b.size.width).to_bits(),
+            f32::from(b.size.height).to_bits(),
+        ]
+    }
+
+    fn corners_bits(c: gpui::Corners<gpui::Pixels>) -> [u32; 4] {
+        [
+            f32::from(c.top_left).to_bits(),
+            f32::from(c.top_right).to_bits(),
+            f32::from(c.bottom_right).to_bits(),
+            f32::from(c.bottom_left).to_bits(),
+        ]
+    }
+
+    fn edges_bits(e: gpui::Edges<gpui::Pixels>) -> [u32; 4] {
+        [
+            f32::from(e.top).to_bits(),
+            f32::from(e.right).to_bits(),
+            f32::from(e.bottom).to_bits(),
+            f32::from(e.left).to_bits(),
+        ]
+    }
+
+    fn hsla_bits(c: gpui::Hsla) -> [u32; 4] {
+        [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]
+    }
+
+    fn flatten(scene: &super::super::Scene) -> Vec<FlatOp> {
+        let mut out = Vec::new();
+        for item in scene.items() {
+            let clip = bounds_bits(item.clip);
+            let smooth = item.curve == gpui::CornerCurve::Continuous;
+            match &item.shape {
+                super::super::Shape::Quad(bounds, radii, super::super::Fill::Solid(fill), border, border_color) => {
+                    out.push(FlatOp::Quad {
+                        clip,
+                        bounds: bounds_bits(*bounds),
+                        radii: corners_bits(*radii),
+                        fill: hsla_bits(*fill),
+                        border: edges_bits(*border),
+                        border_color: hsla_bits(*border_color),
+                        smooth,
+                    });
+                }
+                super::super::Shape::Specks(specks) => {
+                    let zero_radii = corners_bits(gpui::Corners::default());
+                    let zero_border = edges_bits(gpui::Edges::default());
+                    let zero_color = hsla_bits(gpui::rgba(0).into());
+                    for speck in specks {
+                        let color: gpui::Hsla = gpui::rgba(speck.color).into();
+                        if color.a <= 0. {
+                            continue;
+                        }
+                        out.push(FlatOp::Quad {
+                            clip,
+                            bounds: bounds_bits(speck.bounds()),
+                            radii: zero_radii,
+                            fill: hsla_bits(color),
+                            border: zero_border,
+                            border_color: zero_color,
+                            smooth,
+                        });
+                    }
+                }
+                super::super::Shape::Path(outline, super::super::Fill::Solid(fill)) => {
+                    out.push(FlatOp::Path {
+                        clip,
+                        key: outline.key,
+                        bounds: bounds_bits(outline.bounds),
+                        fill: hsla_bits(*fill),
+                    });
+                }
+                _ => panic!("unexpected shape in dust display list"),
+            }
+        }
+        out
+    }
+
+    fn old_paint(
+        batch: &mut Batch<'_>,
+        display: &Display,
+        words: &[Frame],
+        transform: Affine,
+        color: Rgba,
+        opacity: f64,
+    ) -> Result<(), Error> {
+        if words.is_empty() {
+            return Ok(());
+        }
+        let (size, _) = display.surface().ok_or(Error::Surface)?;
+        let time = display.drawing().map_or(0., |scene| scene.dust_time());
+        let is_identity = transform == Affine::IDENTITY;
+        let visible = words.iter().copied().filter(|word| {
+            let r = if is_identity { *word } else { transform.bounds(*word) };
+            word.width > 4.
+                && word.height > 4.
+                && r.x < size.width
+                && r.y < size.height
+                && r.x + r.width > 0.
+                && r.y + r.height > 0.
+        });
+        let total: f64 = visible.clone().map(area).sum();
+        let rate = (6000. / total.max(1.)).min(0.35);
+        let rgb = u32::from_be_bytes([color[0], color[1], color[2], 0.].map(|v| (v * 255.).round() as u8));
+        let color_a = color[3];
+        for (index, word) in visible.enumerate() {
+            specks(word, index as u64 + 1, rate, time, |x, y, alpha| {
+                batch.spend(1)?;
+                let ink = rgb | u32::from((color_a * (alpha * opacity) * 255.).round() as u8);
+                batch.exact_quad(
+                    super::super::Quad {
+                        shape: super::super::BoxShape {
+                            frame: Frame { x, y, width: SIDE, height: SIDE },
+                            ..Default::default()
+                        },
+                        color: ink,
+                        ..Default::default()
+                    },
+                    transform,
+                    1.,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    fn old_media(
+        batch: &mut Batch<'_>,
+        specks: &[Speck],
+        transform: Affine,
+        opacity: f64,
+    ) -> Result<(), Error> {
+        if opacity <= 0. || specks.is_empty() {
+            return Ok(());
+        }
+        batch.spend(specks.len())?;
+        for speck in specks {
+            let frame = Frame { x: speck.x, y: speck.y, width: speck.side, height: speck.side };
+            let color = packed([1.; 4], (speck.alpha * opacity).clamp(0., 1.));
+            let quad = super::super::Quad {
+                shape: super::super::BoxShape { frame, ..Default::default() },
+                color,
+                ..Default::default()
+            };
+            batch.exact_quad(quad, transform, 1.)?;
+        }
+        Ok(())
+    }
+
+    fn make_display(width: f64, height: f64) -> Display {
+        let mut display = Display::default();
+        let mut layout = loom_render::runtime::PageLayout::default();
+        layout.display(
+            loom_render::runtime::Size { width, height },
+            loom_render::runtime::Grid::default(),
+            &mut display,
+        );
+        display
+    }
+
+    fn sample_media_specks() -> Vec<Speck> {
+        let mut out = Vec::new();
+        let mut rng = Random::new(7, 1);
+        for _ in 0..400 {
+            let x = 2. + rng.unit() * 194.;
+            let y = 2. + rng.unit() * 114.;
+            let alpha = 0.25 + rng.unit() * 0.75;
+            out.push(Speck { x, y, side: SIDE, alpha });
+        }
+        out
+    }
+
+    fn run_on_stage(
+        scale: f32,
+        rect_clip: Option<Frame>,
+        round_clips: &[super::super::BoxShape],
+        f: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>,
+    ) -> (super::super::Scene, usize) {
+        let mut local = super::super::Stage::default();
+        super::super::super::swap(&mut local);
+        super::super::super::begin(rect(0., 0., 400., 200.), scale);
+        let mut batch = Batch::new(super::super::DisplayList::default(), false);
+        if let Some(c) = rect_clip {
+            let [x, y, w, h] = placement(c);
+            super::super::super::loom_clip_push(x, y, w, h);
+        }
+        let scale_f64 = f64::from(scale);
+        for &shape in round_clips {
+            let rr = loom_render::clip::RoundedRect::pixels(shape, scale_f64);
+            let pts = rr.points(scale_f64);
+            let [x, y, w, h] = placement(pts.frame);
+            super::super::super::loom_clip_push(x, y, w, h);
+            batch.clips[batch.depth] = rr;
+            batch.depth += 1;
+        }
+        let _ = super::super::cut::take_cut_calls();
+        f(&mut batch).unwrap();
+        let cuts = super::super::cut::take_cut_calls();
+        for _ in round_clips {
+            batch.depth -= 1;
+            super::super::super::loom_clip_pop();
+        }
+        if rect_clip.is_some() {
+            super::super::super::loom_clip_pop();
+        }
+        let scene = super::super::super::end();
+        super::super::super::swap(&mut local);
+        (scene, cuts)
+    }
+
+    #[test]
+    fn dust_display_list_matches_old_way_across_clips() {
+        let display = make_display(400., 200.);
+        let word = [Frame { x: 10., y: 10., width: 240., height: 24. }];
+        let color = [0.2, 0.4, 0.8, 0.9];
+        let media_specks = sample_media_specks();
+        let rounded = super::super::BoxShape {
+            frame: Frame { x: 0., y: 0., width: 280., height: 50. },
+            radii: [16.; 4],
+            smooth: false,
+        };
+        let rounded_media = super::super::BoxShape {
+            frame: Frame { x: 0., y: 0., width: 200., height: 120. },
+            radii: [18.; 4],
+            smooth: false,
+        };
+        let inner_rounded = super::super::BoxShape {
+            frame: Frame { x: 8., y: 6., width: 200., height: 42. },
+            radii: [12.; 4],
+            smooth: false,
+        };
+        let angle = 0.45f64;
+        let (s, c) = angle.sin_cos();
+        let turned = Affine { a: c, b: s, c: -s, d: c, tx: 40., ty: 10. };
+        let partial = Some(Frame { x: 40., y: 12., width: 120., height: 30. });
+        let empty_zero = Some(Frame { x: 10., y: 10., width: 0., height: 20. });
+        let empty_far = Some(Frame { x: 350., y: 150., width: 20., height: 20. });
+
+        for scale in [1.0f32, 1.25, 2.0] {
+            let cases: &[(&str, Affine, Option<Frame>, &[super::super::BoxShape])] = &[
+                ("rounded", Affine::IDENTITY, None, &[rounded]),
+                ("nested_rounded", Affine::IDENTITY, None, &[rounded, inner_rounded]),
+                ("partial_rounded", Affine::IDENTITY, partial, &[rounded]),
+                ("turned", turned, None, &[rounded]),
+                ("turned_partial", turned, partial, &[]),
+                ("empty_zero", Affine::IDENTITY, empty_zero, &[rounded]),
+                ("empty_far", Affine::IDENTITY, empty_far, &[rounded]),
+                ("empty_turned", turned, empty_zero, &[]),
+            ];
+            for &(name, t, clip, rounds) in cases {
+                let (new_scene, _) = run_on_stage(scale, clip, rounds, |b| {
+                    paint(b, &display, &word, t, color, 0.85)
+                });
+                let (old_scene, _) = run_on_stage(scale, clip, rounds, |b| {
+                    old_paint(b, &display, &word, t, color, 0.85)
+                });
+                let new_flat = flatten(&new_scene);
+                let old_flat = flatten(&old_scene);
+                assert_eq!(new_flat, old_flat, "paint {name} scale={scale}");
+                if !name.starts_with("empty") {
+                    assert!(!new_flat.is_empty(), "paint {name} scale={scale} empty");
+                } else {
+                    assert!(new_flat.is_empty(), "paint {name} scale={scale} not empty");
+                }
+            }
+
+            let media_cases: &[(&str, Affine, Option<Frame>, &[super::super::BoxShape])] = &[
+                ("rounded", Affine::IDENTITY, None, &[rounded_media]),
+                ("partial_rounded", Affine::IDENTITY, partial, &[rounded_media]),
+                ("turned", turned, None, &[rounded_media]),
+                ("empty_zero", Affine::IDENTITY, empty_zero, &[rounded_media]),
+                ("empty_far", Affine::IDENTITY, empty_far, &[rounded_media]),
+                ("empty_turned", turned, empty_zero, &[]),
+            ];
+            for &(name, t, clip, rounds) in media_cases {
+                let (new_scene, _) = run_on_stage(scale, clip, rounds, |b| {
+                    media(b, &media_specks, t, 0.8)
+                });
+                let (old_scene, _) = run_on_stage(scale, clip, rounds, |b| {
+                    old_media(b, &media_specks, t, 0.8)
+                });
+                let new_flat = flatten(&new_scene);
+                let old_flat = flatten(&old_scene);
+                assert_eq!(new_flat, old_flat, "media {name} scale={scale}");
+                if !name.starts_with("empty") {
+                    assert!(!new_flat.is_empty(), "media {name} scale={scale} empty");
+                } else {
+                    assert!(new_flat.is_empty(), "media {name} scale={scale} not empty");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rounded_dust_avoids_per_speck_cuts_and_quad_items() {
+        let display = make_display(400., 200.);
+        let word = [Frame { x: 10., y: 10., width: 240., height: 24. }];
+        let color = [0.2, 0.4, 0.8, 0.9];
+        let rounded = super::super::BoxShape {
+            frame: Frame { x: 0., y: 0., width: 280., height: 50. },
+            radii: [16.; 4],
+            smooth: false,
+        };
+        let (old_scene, old_cuts) = run_on_stage(1.0, None, &[rounded], |b| {
+            old_paint(b, &display, &word, Affine::IDENTITY, color, 0.85)
+        });
+        let (new_scene, new_cuts) = run_on_stage(1.0, None, &[rounded], |b| {
+            paint(b, &display, &word, Affine::IDENTITY, color, 0.85)
+        });
+        assert_eq!(flatten(&new_scene), flatten(&old_scene));
+        assert!(old_cuts > 500, "old_cuts={old_cuts}");
+        assert!(new_cuts * 5 < old_cuts, "new_cuts={new_cuts} old_cuts={old_cuts}");
+        assert!(
+            new_scene.items().len() * 5 < old_scene.items().len(),
+            "new_items={} old_items={}",
+            new_scene.items().len(),
+            old_scene.items().len()
+        );
+
+        let empty = Some(Frame { x: 10., y: 10., width: 0., height: 20. });
+        let (empty_scene, empty_cuts) = run_on_stage(1.0, empty, &[rounded], |b| {
+            paint(b, &display, &word, Affine::IDENTITY, color, 0.85)
+        });
+        assert_eq!(empty_cuts, 0);
+        assert!(empty_scene.items().is_empty());
+
+        let media_specks = sample_media_specks();
+        let rounded_media = super::super::BoxShape {
+            frame: Frame { x: 0., y: 0., width: 200., height: 120. },
+            radii: [18.; 4],
+            smooth: false,
+        };
+        let (old_media_scene, old_media_cuts) = run_on_stage(1.0, None, &[rounded_media], |b| {
+            old_media(b, &media_specks, Affine::IDENTITY, 0.8)
+        });
+        let (new_media_scene, new_media_cuts) = run_on_stage(1.0, None, &[rounded_media], |b| {
+            media(b, &media_specks, Affine::IDENTITY, 0.8)
+        });
+        assert_eq!(flatten(&new_media_scene), flatten(&old_media_scene));
+        assert!(old_media_cuts > 300, "old_media_cuts={old_media_cuts}");
+        assert!(
+            new_media_cuts * 5 < old_media_cuts,
+            "new_media_cuts={new_media_cuts} old_media_cuts={old_media_cuts}"
+        );
+        assert!(
+            new_media_scene.items().len() * 5 < old_media_scene.items().len(),
+            "new_media_items={} old_media_items={}",
+            new_media_scene.items().len(),
+            old_media_scene.items().len()
+        );
     }
 }

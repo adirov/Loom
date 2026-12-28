@@ -62,7 +62,7 @@ final class ShaderClockAnchorTests: XCTestCase {
         let openingStart = 1.0
         view.runtime.set("since", .double(openingStart))
         clock.advance()
-        let shader = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let shader = try XCTUnwrap(view.mountedLayer("target")?.shader)
         for _ in 0..<30 { clock.advance() }
         XCTAssertEqual(shader.shaderTime, clock.time, accuracy: 1e-6, "the opening runs on the media time since its start")
         let finishStart = 1 + clock.time

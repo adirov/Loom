@@ -12,6 +12,7 @@ public protocol LoomWindowPresenter: AnyObject {
     func place(_ window: LoomPresentedWindow, _ frame: CGRect)
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool)
     var hasKeyWindow: Bool { get }
+    var supportsOnTop: Bool { get }
     func becameKey(_ window: LoomViewWindow)
     func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool)
     func limit(_ window: LoomPresentedWindow)
@@ -23,6 +24,7 @@ public extension LoomWindowPresenter {
     func hidesInTray(_ window: LoomPresentedWindow) -> Bool { false }
     func activate(_ window: LoomPresentedWindow) {}
     var hasKeyWindow: Bool { true }
+    var supportsOnTop: Bool { false }
     func becameKey(_ window: LoomViewWindow) {}
     func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool) {}
     func limit(_ window: LoomPresentedWindow) {}

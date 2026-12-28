@@ -2,25 +2,6 @@ import Foundation
 import LoomCore
 @_exported import LoomCoreAnimationCA
 
-final class LoomRendererHost {
-    weak var view: LoomHost?
-    weak var mediaView: LoomHost?
-}
-
-extension Renderer: LoomHostedMediaHost {
-    var hostView: LoomHost? {
-        get { nativeHost.view }
-        set { nativeHost.view = newValue }
-    }
-
-    var mediaVisibilityView: LoomHost? {
-        get { nativeHost.mediaView }
-        set { nativeHost.mediaView = newValue }
-    }
-
-    var mediaOwnerView: LoomHost? { mediaVisibilityView ?? hostView }
-}
-
 public extension LoomView {
     @_spi(LoomTools) static var input: LoomInputHost = LoomAppKitInput()
 

@@ -80,9 +80,9 @@ struct EditMenu {
     private var entries: [LoomMenuEntry] { rows.map { LoomMenuEntry(title: $0.title, enabled: enabled.contains($0.command)) } }
     private var selectedRow: Int? { rows.firstIndex { $0.command == selected } }
 
-    mutating func press(_ key: String?) -> LoomMenuKeyboard.Action {
-        if key == "space" { return .consume }
-        let action = keyboard.press(LoomMenuKeyPress(key: key), entries: entries, selected: selectedRow)
+    mutating func press(_ press: LoomMenuKeyPress) -> LoomMenuKeyboard.Action {
+        if press.key == "space" { return .consume }
+        let action = keyboard.press(press, entries: entries, selected: selectedRow)
         if case let .select(row) = action { selected = row.map { rows[$0].command } }
         return action
     }

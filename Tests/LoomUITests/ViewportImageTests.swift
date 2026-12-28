@@ -39,12 +39,14 @@ final class ViewportImageTests: XCTestCase {
         return (view, image)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     private func layers(_ view: LoomView) throws -> (image: ImageLayer, scroll: ScrollLayer) {
         let element = try XCTUnwrap(view.element(id: "v"))
         let image = try XCTUnwrap(element.renderObject as? ImageLayer)
         let scroll = try XCTUnwrap(Renderer.viewport(of: image))
         return (image, scroll)
     }
+    #endif
 
     func testViewportModeParsesFourFiniteNumbersAndRejectsEverythingElse() {
         XCTAssertEqual(LoomImagePlacement.viewportRect("viewport 0 -30 600 860"), CGRect(x: 0, y: -30, width: 600, height: 860))
@@ -60,16 +62,17 @@ final class ViewportImageTests: XCTestCase {
     func testContentsRectFollowsTheContentOrientation() {
         let attached = CGRect(x: 0, y: -30, width: 400, height: 1000)
         let layer = CGRect(x: 40, y: 220, width: 100, height: 50)
-        let top = Renderer.viewportContentsRect(layerRect: layer, attached: attached, contentsFlipped: true)
+        let top = LoomViewportFlight.contentsRect(layerRect: layer, attached: attached, contentsFlipped: true)
         XCTAssertEqual(top.minX, 0.1, accuracy: 1e-9)
         XCTAssertEqual(top.width, 0.25, accuracy: 1e-9)
         XCTAssertEqual(top.minY, 0.25, accuracy: 1e-9)
         XCTAssertEqual(top.height, 0.05, accuracy: 1e-9)
-        let bottom = Renderer.viewportContentsRect(layerRect: layer, attached: attached, contentsFlipped: false)
+        let bottom = LoomViewportFlight.contentsRect(layerRect: layer, attached: attached, contentsFlipped: false)
         XCTAssertEqual(bottom.minY, 1 - 0.25 - 0.05, accuracy: 1e-9)
         XCTAssertEqual(bottom.height, top.height, accuracy: 1e-9)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testAnAttachedImageKeepsItsGradientSliceFixedToTheViewportWhileScrolling() throws {
         let attached = CGRect(x: 0, y: -30, width: 200, height: 460)
         let (view, _) = try view(mode: "viewport 0 -30 200 460")
@@ -78,7 +81,7 @@ final class ViewportImageTests: XCTestCase {
         XCTAssertEqual(image.contentsGravity, .resize)
 
         func expected() -> CGRect {
-            Renderer.viewportContentsRect(layerRect: scroll.convert(image.bounds, from: image), attached: attached,
+            LoomViewportFlight.contentsRect(layerRect: scroll.convert(image.bounds, from: image), attached: attached,
                                           contentsFlipped: image.contentsAreFlipped())
         }
 
@@ -171,7 +174,7 @@ final class ViewportImageTests: XCTestCase {
         view.updateNow()
         let (restingImage, scroll) = try layers(view)
         let restingRect = restingImage.contentsRect
-        let expectedResting = Renderer.viewportContentsRect(layerRect: CGRect(x: 160, y: 210, width: 120, height: 40), attached: attached, contentsFlipped: restingImage.contentsAreFlipped())
+        let expectedResting = LoomViewportFlight.contentsRect(layerRect: CGRect(x: 160, y: 210, width: 120, height: 40), attached: attached, contentsFlipped: restingImage.contentsAreFlipped())
         XCTAssertEqual(restingRect.minX, expectedResting.minX, accuracy: 1e-6)
         XCTAssertEqual(restingRect.minY, expectedResting.minY, accuracy: 1e-6)
         XCTAssertEqual(restingRect.width, expectedResting.width, accuracy: 1e-6)
@@ -182,8 +185,7 @@ final class ViewportImageTests: XCTestCase {
         view.addSubview(host)
         view.setPresentationHosts([(element: rowElement, host: host)])
         view.runtime.set("since", .double(CACurrentMediaTime()))
-        view.runtime.set("flying", .bool(true))
-        view.updateNow()
+        set(view, "flying", .bool(true))
 
         let hostedImage = try XCTUnwrap(view.element(id: "v")?.renderObject as? ImageLayer)
         XCTAssertNil(Renderer.viewport(of: hostedImage))
@@ -196,7 +198,7 @@ final class ViewportImageTests: XCTestCase {
         XCTAssertEqual(anim.keyPath, "contentsRect")
         let values = try XCTUnwrap(anim.values as? [NSValue]).map(\.rectValue)
         XCTAssertEqual(values.count, 3)
-        let expectedStart = Renderer.viewportContentsRect(layerRect: CGRect(x: 40, y: 330, width: 180, height: 30), attached: attached, contentsFlipped: hostedImage.contentsAreFlipped())
+        let expectedStart = LoomViewportFlight.contentsRect(layerRect: CGRect(x: 40, y: 330, width: 180, height: 30), attached: attached, contentsFlipped: hostedImage.contentsAreFlipped())
         XCTAssertEqual(values[0].minX, expectedStart.minX, accuracy: 1e-6)
         XCTAssertEqual(values[0].minY, expectedStart.minY, accuracy: 1e-6)
         XCTAssertEqual(values[0].width, expectedStart.width, accuracy: 1e-6)
@@ -207,14 +209,14 @@ final class ViewportImageTests: XCTestCase {
         XCTAssertEqual(values[2].height, restingRect.height, accuracy: 1e-6)
 
         view.setPresentationHosts([])
-        view.runtime.set("flying", .bool(false))
-        view.updateNow()
+        set(view, "flying", .bool(false))
         let landed = try layers(view).image
         XCTAssertEqual(landed.contentsRect.minX, restingRect.minX, accuracy: 1e-6)
         XCTAssertEqual(landed.contentsRect.minY, restingRect.minY, accuracy: 1e-6)
         XCTAssertNil(landed.animation(forKey: Renderer.viewportFlightKey))
         _ = scroll
     }
+    #endif
 
     func testVouchedKeysAdmitHostValuesThatPlainHostTextRejects() throws {
         let font = NSFont.systemFont(ofSize: 13)

@@ -3,9 +3,8 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
 
-extension Renderer: LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, LoomTransitionHost, LoomPlaybackHost, LoomPointerLayerHost, LoomRowLayerHost {
+extension Renderer: LoomTransitionHost, LoomRowLayerHost {
     func detachRestingRow(_ row: Element) { detach(row) }
-    func didDrawLiveText() { counters.liveTextDrawn &+= 1 }
 
     func applySurface(_ l: LoomLayer, _ e: Element) {
         let s = e.style

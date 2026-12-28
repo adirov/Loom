@@ -109,17 +109,34 @@ enum LoomElementCapture {
 
     struct BackingLayers {
         private let layers: [CALayer]
+        private let pageCount: Int?
+        var onPage: Bool { pageCount != nil }
         private let key = "loom.elementBacking." + UUID().uuidString
 
         init(_ parts: some Sequence<LoomHostLayer>, of element: Element, in view: LoomView, withHosted: Bool) {
-            var layers = view.captureLayers(of: element) ?? parts.compactMap { $0.appKitLayer }
-            if withHosted {
+            let page = view.captureLayers(of: element)
+            pageCount = page?.count
+            var layers = page ?? parts.compactMap { $0.appKitLayer }
+            if withHosted, page != nil, let live = view.rustPage {
+                layers += live.mediaLayers(in: element, outside: layers)
+            } else if withHosted {
                 let hosted = LoomRowMotion.nativeLayers(in: element, view: view, rowLayers: layers)
                 layers.append(contentsOf: hosted)
                 if element.kind == .media, let own = view.nativeView(for: element)?.layer, own.superlayer != nil,
                    !hosted.contains(where: { $0 === own }) { layers.append(own) }
             }
             self.layers = layers
+        }
+
+        func isAttached(_ element: Element, in view: LoomView) -> Bool {
+            guard let count = pageCount, !layers.isEmpty, let root = view.layer, var current = view.captureLayers(of: element), current.count == count else { return false }
+            if count < layers.count, let page = view.rustPage { current += page.mediaLayers(in: element, outside: current) }
+            return layers.elementsEqual(current, by: ===) && current.allSatisfy { $0.isDescendant(of: root) }
+        }
+
+        func picture(_ element: Element, in view: LoomView, frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+            guard let root = view.layer, isAttached(element, in: view) else { return nil }
+            return LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: root, scale: scale)
         }
 
         func displayed(in frame: CGRect, view: LoomView) -> (frame: CGRect, image: LoomPixelImage)? {

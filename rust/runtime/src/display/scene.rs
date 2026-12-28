@@ -1471,6 +1471,29 @@ impl PageLayout {
         }
     }
 
+    /// How far the painter moves what lies inside scrolling views to put their offsets on whole pixels.
+    pub(crate) fn scroll_slack(&self, element: u32, grid: Grid) -> [f64; 2] {
+        let (tree, pixels) = (&self.layout.tree, grid.density());
+        let mut slack = [0.; 2];
+        if !(pixels > 0.) {
+            return slack;
+        }
+        let mut e = tree.nodes.get(element as usize).map_or(NIL, |node| node.parent);
+        for _ in 0..MAX_DEPTH {
+            let Some(node) = tree.nodes.get(e as usize) else { break };
+            if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+                let offset = tree.offset(e);
+                for (at, value) in [offset.x, offset.y].into_iter().enumerate() {
+                    if (value * pixels).is_finite() {
+                        slack[at] += value - (value * pixels).round() / pixels;
+                    }
+                }
+            }
+            e = node.parent;
+        }
+        slack
+    }
+
     pub fn content_base(&self, element: u32) -> [f64; 2] {
         let tree = &self.layout.tree;
         let mut origin = [0.; 2];
@@ -1560,6 +1583,14 @@ impl PageLayout {
             e = parent.parent;
         }
         Some(base)
+    }
+
+    pub(super) fn stands_between_pixels(&self, element: u32, own: Frame, scale: f64) -> bool {
+        let frame = self.layer(element, own);
+        self.fractional_origin(element, [frame.x, frame.y]).is_some_and(|[x, y]| {
+            let shown = self.posed(element, frame).map_or(frame, |pose| pose.bounds(frame));
+            off_grid(shown, scale) || off_grid(Frame { x, y, width: 0., height: 0. }, scale)
+        })
     }
 
     pub fn gradient_space(&self, element: u32) -> Option<(&str, usize, Option<f64>)> {
@@ -2473,7 +2504,9 @@ impl Traversal<'_> {
         let corners = self.shell_radii(e, kind, &paint, effects, moved, frame);
         let shell = Shell::new(kind, frame, corners);
         let effects = if named_match && let Self::Layout(page) = self {
-            page.matching.note(e, shift.unwrap_or(&Shift::NONE).t.bounds(frame), corners);
+            let slack = page.scroll_slack(e, grid);
+            let bounds = shift.unwrap_or(&Shift::NONE).t.bounds(frame);
+            page.matching.note(e, Frame { x: bounds.x + slack[0], y: bounds.y + slack[1], ..bounds }, corners);
             if has_effects {
                 owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
             } else {
@@ -2948,8 +2981,14 @@ impl Traversal<'_> {
                 for (label, frame, opacity) in button.labels.into_iter().flatten() {
                     if opacity > 0. {
                         let label = RowLabel { opacity: opacity * paint.opacity, ..label.clone() };
+                        let turned = pen.into.open.len();
+                        if label.flipped {
+                            let middle = frame.y + frame.height / 2.;
+                            pen.open(Effect::Transform(Affine::moved(0., -middle).then(Affine::scaled(1., -1.)).then(Affine::moved(0., middle))));
+                        }
                         pen.into.row_labels.push(label);
                         pen.put(Step::RowLabel { label: pen.into.row_labels.len() as u32 - 1, frame });
+                        pen.close(turned);
                     }
                 }
                 pen.close(level);

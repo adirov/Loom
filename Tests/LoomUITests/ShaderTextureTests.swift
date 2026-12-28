@@ -97,7 +97,7 @@ final class ShaderTextureTests: XCTestCase {
         theme.images = { $0 == "ramp" ? ramp : nil }
         let view = LoomView(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        let shader = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let shader = try XCTUnwrap(view.mountedLayer("target")?.shader)
         let inputs = try XCTUnwrap(shader.inputs)
         let queue = try XCTUnwrap(LoomShaders.shared.queue)
         let pipeline = try XCTUnwrap(LoomShaders.shared.pipeline("mixInputs", library: shader.library))
@@ -175,11 +175,11 @@ final class ShaderTextureTests: XCTestCase {
         let view = LoomView(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         func binding(_ id: String) -> LoomShaderTexture? {
-            (view.element(id: id)?.renderObject as? LoomLayer)?.shader?.inputs?.bindings.first ?? nil
+            view.mountedLayer(id)?.shader?.inputs?.bindings.first ?? nil
         }
         weak var held: LoomShaderTexture?
         do {
-            let shader = try XCTUnwrap((view.element(id: "first")?.renderObject as? LoomLayer)?.shader)
+            let shader = try XCTUnwrap(view.mountedLayer("first")?.shader)
             let texture = try XCTUnwrap(binding("first"))
             XCTAssertEqual(texture.texture.mipmapLevelCount, 4)
             let queue = try XCTUnwrap(LoomShaders.shared.queue)

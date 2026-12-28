@@ -71,8 +71,7 @@ final class RendererTests: XCTestCase {
         XCTAssertNotEqual(styled.style.background, plain.style.background)
         XCTAssertEqual(styled.style.cornerRadius, 2)
         XCTAssertEqual(view.element(id: "off")?.style.opacity, 0.5)
-        view.runtime.set("off", .bool(false))
-        view.updateNow()
+        set(view, "off", .bool(false))
         XCTAssertEqual(view.element(id: "off")?.style.opacity, 1)
         XCTAssertNil(view.element(id: "label")?.style.background, "the label form draws only its label")
     }
@@ -99,8 +98,7 @@ final class RendererTests: XCTestCase {
         }
         XCTAssertLessThan(view.runtime.liveElements, 1200, "far rows are unrealized")
         let before = view.metrics.createdLayers
-        view.runtime.set("selected", .int(Int(scroll.scrollOffset.y / 52) + 2))
-        view.updateNow()
+        set(view, "selected", .int(Int(scroll.scrollOffset.y / 52) + 2))
         assertVisibleRowsComplete(view)
         XCTAssertLessThanOrEqual(view.metrics.createdLayers - before, 12)
     }
@@ -130,8 +128,7 @@ final class RendererTests: XCTestCase {
         }
         let detaches = view.layerDetaches
 
-        view.runtime.set("hide", .bool(true))
-        view.updateNow()
+        set(view, "hide", .bool(true))
 
         XCTAssertTrue(leaves.allSatisfy { $0.style.hidden })
         XCTAssertEqual(view.layerDetaches, detaches)
@@ -258,13 +255,11 @@ final class StructuralAnimationTests: XCTestCase {
         view.structuralAnimation = 0.2
         view.updateNow()
         let before = view.metrics.liveLayers
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         XCTAssertEqual(view.metrics.liveLayers, before - 2)
         let fading = (view.layer?.sublayers?.first?.sublayers ?? []).filter { $0.animation(forKey: "retire") != nil }
         XCTAssertEqual(fading.count, 2, "removed layers fade out instead of vanishing")
-        view.runtime.set("show", .bool(true))
-        view.updateNow()
+        set(view, "show", .bool(true))
         XCTAssertEqual(view.metrics.liveLayers, before)
     }
 
@@ -286,8 +281,7 @@ final class StructuralAnimationTests: XCTestCase {
         """)
         let l = try layer(view, "below")
         let start = l.position
-        view.runtime.set("show", .bool(true))
-        view.updateNow()
+        set(view, "show", .bool(true))
         let a = try XCTUnwrap(l.animation(forKey: "position") as? CABasicAnimation)
         XCTAssertEqual(a.duration, 0.2)
         XCTAssertEqual(a.timingFunction, CAMediaTimingFunction(name: .easeOut))
@@ -302,8 +296,7 @@ final class StructuralAnimationTests: XCTestCase {
         VStack(spacing: 0) { VStack(spacing: 0) { Rect().frame(width: 100, height: 40); if show { Rect().frame(width: 100, height: 40) } }.background(.card).cornerRadius(10).clip().id("card") }
         """)
         let l = try layer(view, "card")
-        view.runtime.set("show", .bool(true))
-        view.updateNow()
+        set(view, "show", .bool(true))
         let a = try XCTUnwrap(l.animation(forKey: "bounds") as? CABasicAnimation)
         XCTAssertEqual((a.fromValue as? NSValue)?.rectValue.height, 40)
         XCTAssertEqual(l.bounds.height, 80)
@@ -369,8 +362,7 @@ final class StructuralAnimationTests: XCTestCase {
         view.updateNow()
         let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
         for opacity in [0.0, 0.25, 0.5, 1.0] {
-            view.runtime.set("alpha", .double(opacity))
-            view.updateNow()
+            set(view, "alpha", .double(opacity))
             XCTAssertTrue(view.element(id: "row")?.renderObject === row)
             let image = try XCTUnwrap(row.contents as! CGImage?)
             let pixels = NSBitmapImageRep(cgImage: image)
@@ -468,8 +460,7 @@ final class StructuralAnimationTests: XCTestCase {
         XCTAssertEqual(accent.alpha, 0.75)
         XCTAssertEqual(flat.opacity, 0.5)
         for alpha in [0.0, 1.0, 0.25] {
-            view.runtime.set("alpha", .double(alpha))
-            view.updateNow()
+            set(view, "alpha", .double(alpha))
             XCTAssertEqual(flat.opacity, Float(alpha))
             XCTAssertTrue(flat.contents as AnyObject? === bitmap as AnyObject)
             XCTAssertTrue(overlay.contents as AnyObject? === badge as AnyObject)
@@ -479,8 +470,7 @@ final class StructuralAnimationTests: XCTestCase {
         }
         XCTAssertEqual(images.loads.count, 1)
         view.runtime.set("alpha", .double(1))
-        view.runtime.set("name", .string("peer:2"))
-        view.updateNow()
+        set(view, "name", .string("peer:2"))
         XCTAssertEqual(flat.opacity, 1)
         XCTAssertTrue(avatar.contents as AnyObject? === FakeImageSource.image("peer:2"))
     }
@@ -503,8 +493,7 @@ final class StructuralAnimationTests: XCTestCase {
         """)
         let row = try XCTUnwrap(view.element(id: "row"))
         let flat = try XCTUnwrap(row.renderObject as? FlatLayer)
-        view.runtime.set("dim", .bool(true))
-        view.updateNow()
+        set(view, "dim", .bool(true))
         XCTAssertNil(flat.animation(forKey: "opacity"))
         XCTAssertEqual(flat.opacity, 0.25)
         view.runtime.perform(action: try XCTUnwrap(row.style.onTap), on: row)
@@ -540,8 +529,7 @@ final class StructuralAnimationTests: XCTestCase {
         """)
         let l = try layer(view, "row")
         XCTAssertTrue(l is FlatLayer)
-        view.runtime.set("show", .bool(true))
-        view.updateNow()
+        set(view, "show", .bool(true))
         let a = try XCTUnwrap(l.animation(forKey: "position") as? CABasicAnimation)
         XCTAssertEqual(a.duration, 0.2)
     }
@@ -552,8 +540,7 @@ final class StructuralAnimationTests: XCTestCase {
         VStack(spacing: 0) { if show { Rect().frame(width: 100, height: 40) }; Rect().frame(width: 100, height: 40).fill(.accent).id("below") }
         """, width: 300, height: 300)
         let l = try layer(view, "below")
-        view.runtime.set("show", .bool(true))
-        view.updateNow()
+        set(view, "show", .bool(true))
         XCTAssertNil(l.animationKeys())
     }
 
@@ -588,8 +575,7 @@ final class InsetTests: XCTestCase {
     func testScrollInsetsReachANewRootScroll() throws {
         let view = try rendered("state loading = true\nif loading { ScrollView { Text(\"wait\") } } else { ScrollView { VStack { Text(\"a\") } } }", width: 200, height: 200)
         view.setScrollInsets(top: 50, bottom: 10)
-        view.runtime.set("loading", .bool(false))
-        view.updateNow()
+        set(view, "loading", .bool(false))
         let scroll = try XCTUnwrap(view.firstScroll())
         XCTAssertEqual(scroll.contentInsetTop, 50)
         XCTAssertEqual(scroll.layoutChildren[0].frame.minY, 50)
@@ -621,8 +607,7 @@ final class DrawnTextBoxTests: XCTestCase {
         XCTAssertTrue(image as AnyObject === b.contents as AnyObject)
         XCTAssertNil(view.element(id: "a")?.children.first?.renderObject)
         XCTAssertEqual(FlatImageKey.cache.count, 1)
-        view.runtime.set("count", .string("128"))
-        view.updateNow()
+        set(view, "count", .string("128"))
         let wider = try XCTUnwrap(view.element(id: "a")?.renderObject as? FlatLayer)
         XCTAssertFalse(wider.contents as AnyObject === image as AnyObject)
         XCTAssertGreaterThan(wider.bounds.width, 20)
@@ -744,16 +729,17 @@ final class DrawnTextBoxTests: XCTestCase {
                 let inset = Int(drawn.contentsRect.minX * CGFloat(rep.pixelsWide))
                 XCTAssertEqual(try XCTUnwrap(rep.colorAt(x: inset, y: inset), file: file, line: line).alphaComponent, 0, accuracy: 0.01, "the top leading corner stays cut", file: file, line: line)
             }
-            view.runtime.set("fill", .string("#ff0000"))
-            view.updateNow()
+            set(view, "fill", .string("#ff0000"))
             try check(1)
+            #if !LOOM_NO_SWIFT_ENGINE
             let recolors = view.renderer.recolorRenders
-            view.runtime.set("fill", .string("#000000"))
-            view.updateNow()
+            #endif
+            set(view, "fill", .string("#000000"))
             try check(0)
+            #if !LOOM_NO_SWIFT_ENGINE
             if source == rect { XCTAssertGreaterThan(view.renderer.recolorRenders, recolors, "a lone rect takes the in-place recolour path") }
-            view.runtime.set("fill", .string(""))
-            view.updateNow()
+            #endif
+            set(view, "fill", .string(""))
             let layer = try XCTUnwrap(view.element(id: "shape")?.renderObject as? LoomLayer)
             XCTAssertNil(layer.contents, "no colour draws nothing")
             XCTAssertNil(layer.backgroundColor)
@@ -763,9 +749,10 @@ final class DrawnTextBoxTests: XCTestCase {
     func testDrawnTextBoxCanBeSwitchedOff() throws {
         let view = try make()
         XCTAssertTrue(view.element(id: "a")?.renderObject is FlatLayer)
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.flattenDrawnBoxes = false
-        view.runtime.set("count", .string("7"))
-        view.updateNow()
+        #endif
+        set(view, "count", .string("7"))
         let box = try XCTUnwrap(view.element(id: "a"))
         XCTAssertFalse(box.renderObject is FlatLayer)
         XCTAssertNotNil(box.children.first?.renderObject as? TextLayer)
@@ -785,8 +772,7 @@ final class DrawnTextBoxTests: XCTestCase {
             }
         }
         """, width: 300, height: 400)
-        view.runtime.set("selected", .string("b"))
-        view.updateNow()
+        set(view, "selected", .string("b"))
         func layer(_ view: LoomView, _ id: String) throws -> CALayer {
             try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer, id)
         }
@@ -838,8 +824,7 @@ final class ExtremeNumberTests: XCTestCase {
                     for number in numbers {
                         let record = Value.record(LoomRecord(Dictionary(uniqueKeysWithValues: Self.fields.map { ($0, Value.double(number)) }).merging(Self.words) { $1 }))
                         for value in [Value.double(number), [.double(number), .double(number), .double(number), .double(number)], record] {
-                            view.runtime.set("v", value)
-                            view.updateNow()
+                            set(view, "v", value)
                             CATransaction.flush()
                         }
                     }

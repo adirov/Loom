@@ -75,7 +75,7 @@ final class LayoutScratchReuseTests: XCTestCase {
     }
 
     func testBandedStackReuseClearsStaleDeferredFlags() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         ScrollView {
             VStack(spacing: 4) {
                 for i in range(0, 40) key i {
@@ -84,7 +84,6 @@ final class LayoutScratchReuseTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: FixedMeasurer())
         engine.visibleResizeOnly = true
         engine.layout(runtime.root, in: CGSize(width: 320, height: 180))

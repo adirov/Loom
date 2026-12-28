@@ -732,6 +732,10 @@ static const uint32_t rowPinned = 43;
 static const uint32_t particleImage = 45;
 static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t length, NSMutableArray **outDash) {
     const double (*rows)[7] = (const double (*)[7])bytes;
+    if (length == sizeof(*rows) && rows[0][0] == 8) {
+        const double *p = rows[0];
+        return CGPathCreateWithRoundedRect(CGRectMake(p[1],p[2],p[3],p[4]),p[5],p[6],NULL);
+    }
     CGMutablePathRef path = CGPathCreateMutable();
     CGMutablePathRef outline = NULL;
     NSMutableArray *dash = nil;
@@ -1804,6 +1808,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             } else {
                 layer = [[LoomDisplayGradientLayer alloc] init];
             }
+        } else if (s->kind == 8 && (s->flags & 256)) {
+            layer = [NSClassFromString(@"CABackdropLayer") layer];
+            if (layer) [layer setValue:@1 forKey:@"scale"];
+            else layer = CALayer.layer;
+            layer.anchorPoint = CGPointZero;
         } else if (s->kind == 25) {
             layer = CAReplicatorLayer.layer;
             layer.anchorPoint = CGPointZero;
@@ -2265,7 +2274,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (s->kind == 21) {
                 shape = (CAShapeLayer *)layer.mask ?: CAShapeLayer.layer;
                 shape.frame = bounds;
-                layer.mask = shape;
+                if (layer.mask != shape) layer.mask = shape;
             }
             if ((s->flags & 1) && !CGPathIsEmpty(path)) {
                 CGRect box = CGPathGetPathBoundingBox(path);
@@ -2279,14 +2288,17 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             shape.fillRule = s->flags & 2 ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
             shape.fillColor = s->flags & 4 ? srgb(s->color) : NULL;
             shape.strokeColor = s->flags & 8 ? srgb(s->radii) : NULL;
-            shape.lineWidth = s->args[0];
-            shape.strokeStart = s->args[1];
-            shape.strokeEnd = s->args[2];
-            shape.lineDashPhase = s->args[3];
-            shape.miterLimit = s->args[4] > 0 ? s->args[4] : 10;
-            shape.lineDashPattern = dash;
-            shape.lineCap = @[kCALineCapButt,kCALineCapRound,kCALineCapSquare][(s->flags >> 4) & 3];
-            shape.lineJoin = @[kCALineJoinMiter,kCALineJoinRound,kCALineJoinBevel][(s->flags >> 6) & 3];
+            if (s->flags & 8) {
+                shape.lineWidth = s->args[0];
+                shape.strokeStart = s->args[1];
+                shape.strokeEnd = s->args[2];
+                shape.lineDashPhase = s->args[3];
+                shape.miterLimit = s->args[4] > 0 ? s->args[4] : 10;
+                shape.lineDashPattern = dash;
+                uint32_t cap = (s->flags >> 4) & 3, join = (s->flags >> 6) & 3;
+                shape.lineCap = cap == 1 ? kCALineCapRound : cap == 2 ? kCALineCapSquare : kCALineCapButt;
+                shape.lineJoin = join == 1 ? kCALineJoinRound : join == 2 ? kCALineJoinBevel : kCALineJoinMiter;
+            }
             if (s->kind == 20) playLoops(display,shape,&((LoomDisplayShapeLayer *)shape)->_loops,bytes,length);
             break;
         }
@@ -2394,11 +2406,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         }
         case 19: {
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
-            CALayer *mask = layer.mask ?: CALayer.layer;
-            mask.anchorPoint = CGPointZero;
-            mask.bounds = bounds;
-            mask.position = bounds.origin;
-            layer.mask = mask;
+            if (!layer.mask) {
+                layer.mask = CALayer.layer;
+                layer.mask.anchorPoint = CGPointZero;
+            }
+            layer.mask.bounds = bounds;
+            layer.mask.position = bounds.origin;
             break;
         }
         case particleImage: {
@@ -2476,8 +2489,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         case 8: {
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+            NSNumber *radius = @(s->args[0]);
+            if ([[layer valueForKey:@"loomBlurRadius"] isEqual:radius]) break;
+            [layer setValue:radius forKey:@"loomBlurRadius"];
             id filter = [NSClassFromString(@"CAFilter") filterWithType:@"gaussianBlur"];
-            [filter setValue:@(s->args[0]) forKey:@"inputRadius"];
+            [filter setValue:radius forKey:@"inputRadius"];
             layer.filters = filter ? @[filter] : @[]; break;
         }
         default: {

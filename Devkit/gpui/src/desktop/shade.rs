@@ -677,6 +677,37 @@ impl Shade<'_> {
     }
 
     fn scatter(&self, content: &Content<'_>) -> Vec<u8> {
+        self.scatter_at_rest(content).unwrap_or_else(|| self.scatter_pieces(content))
+    }
+
+    fn scatter_at_rest(&self, content: &Content<'_>) -> Option<Vec<u8>> {
+        let &[columns, rows, block, ..] = self.starts else { return None };
+        let count = columns.max(0.) as u64 * rows.max(0.) as u64;
+        let map = [content.columns, content.rows].map(|side| side as f32);
+        let covers = |axis: usize, count: f32| {
+            count.floor() * block >= self.size[axis]
+                && block * content.density[axis] >= 1.
+                && content.origin[axis] == 0.
+                && (self.size[axis] * content.density[axis] - map[axis]).abs() < 0.5
+        };
+        let still = self.time <= 0. && block > 0. && (block * 8.).fract() == 0. && (1..=1 << 22).contains(&count) && covers(0, columns) && covers(1, rows);
+        if !still || content.pixels.iter().any(|pixel| pixel[3] != u8::MAX) {
+            return None;
+        }
+        let end = |axis: usize| {
+            let last = ((map[axis] / (block * content.density[axis])).ceil() - 1.) * block;
+            if (last + 0.25 * block) * content.density[axis] - 0.5 < map[axis] { map[axis] as usize } else { (last * content.density[axis]).round() as usize }
+        };
+        let (right, bottom) = (end(0), end(1));
+        let mut shown = content.pixels.as_flattened().to_vec();
+        shown[bottom * content.columns * 4..].fill(0);
+        if right < content.columns {
+            shown.chunks_exact_mut(content.columns * 4).for_each(|row| row[right * 4..].fill(0));
+        }
+        Some(shown)
+    }
+
+    fn scatter_pieces(&self, content: &Content<'_>) -> Vec<u8> {
         let &[columns, rows, block, ..] = self.starts else { return vec![0; content.pixels.len() * 4] };
         let (columns, rows) = (columns.max(0.).min(4096. * 4096.) as u32, rows.max(0.).min(4096. * 4096.) as u32);
         let count = columns.saturating_mul(rows);
@@ -1028,6 +1059,23 @@ mod tests {
         let block = given.first().map_or(2., |first| first[0]);
         let cells = (side as f32 / block).ceil();
         draw(Kind::Scatter, time, given, &[cells, cells, block], side, pixel)
+    }
+
+    #[test]
+    fn an_opaque_scatter_that_has_not_started_is_drawn_without_its_blocks() {
+        let given = [[2., 0., 480000., 0.], [0.38, 0.16, 0.18, 9.], [-1., 0., 0., 0.], [125., 0.35, -0.3, -0.45], [-1500., -870., 0.8, 3.9], [0.32, 0.6, 0.3, 0.], [1.5, 0.25, 0.22, 0.35], [0.96, 0.09, 0., 0.]];
+        for (columns, rows) in [(61, 47), (64, 33), (97, 50), (1, 1)] {
+            let pixels: Vec<_> = (0..columns * rows).map(|i| [(i % 251) as u8, (i * 7 % 241) as u8, (i * 13 % 239) as u8, 255]).collect();
+            for density in [1., 1.25, 1.5, 1.75, 2., 2.5, 3.] {
+                let content = Content { pixels: &pixels, columns, rows, origin: [0.; 2], density: [density; 2] };
+                let size = [columns as f32 / density, rows as f32 / density];
+                for block in [1., 2., 2.5, 3., 4., 5., 6., 8.] {
+                    let starts = [(size[0] / block).ceil(), (size[1] / block).ceil(), block];
+                    let shade = Shade { kind: Kind::Scatter, size, time: 0., arguments: arguments(&given), starts: &starts, columns: 0, passes: &[], inputs: Inputs::default() };
+                    assert!(shade.scatter_at_rest(&content) == Some(shade.scatter_pieces(&content)), "{columns}x{rows}, density {density}, block {block}");
+                }
+            }
+        }
     }
 
     #[test]

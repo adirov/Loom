@@ -6,7 +6,7 @@ import XCTest
 
 final class TypingRecordingTests: DesktopTextTestCase {
     func testTypingInAFieldFollowsTheRecordings() throws {
-        for part in ["", "-emoji", "-accents", "-words", "-lines", "-undo", "-paste", "-return", "-right-to-left", "-composition", "-limits", "-search", "-secret", "-focus", "-page"] { try replay("typing" + part) }
+        for part in ["", "-emoji", "-accents", "-words", "-lines", "-undo", "-paste", "-return", "-right-to-left", "-composition", "-limits", "-search", "-secret", "-focus", "-page", "-rows"] { try replay("typing" + part) }
     }
 
     #if os(Windows)

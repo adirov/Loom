@@ -34,7 +34,7 @@ final class BoundedEmitterTests: XCTestCase {
         let fx = try emitter(view)
         let budget = LoomEffectBudget.plugin
         XCTAssertEqual(fx.birthRate, 0, "the emitter rests after its burst")
-        let burst = try XCTUnwrap(fx.animation(forKey: Renderer.burstKey))
+        let burst = try XCTUnwrap(fx.animation(forKey: LoomPipelineHost.burstKey))
         XCTAssertEqual(burst.duration, budget.emitterSeconds, accuracy: 0.001)
         let cells = try XCTUnwrap(fx.emitterCells)
         for cell in cells { XCTAssertLessThanOrEqual(cell.lifetime + cell.lifetimeRange, Float(budget.emitterLifetime) + 0.001) }
@@ -46,18 +46,16 @@ final class BoundedEmitterTests: XCTestCase {
     func testAPluginEmitterRefiresOnlyAfterAUserAction() throws {
         let (view, window) = try render(budget: .plugin)
         func toggle() throws -> CAEmitterLayer {
-            view.runtime.set("shown", .bool(false))
-            view.updateNow()
-            view.runtime.set("shown", .bool(true))
-            view.updateNow()
+            set(view, "shown", .bool(false))
+            set(view, "shown", .bool(true))
             return try emitter(view)
         }
-        for _ in 0..<(LoomEffectBudget.plugin.emitters - 1) { XCTAssertNotNil(try toggle().animation(forKey: Renderer.burstKey)) }
+        for _ in 0..<(LoomEffectBudget.plugin.emitters - 1) { XCTAssertNotNil(try toggle().animation(forKey: LoomPipelineHost.burstKey)) }
         let refused = try toggle()
-        XCTAssertNil(refused.animation(forKey: Renderer.burstKey), "a timer can't keep an emitter going")
+        XCTAssertNil(refused.animation(forKey: LoomPipelineHost.burstKey), "a timer can't keep an emitter going")
         XCTAssertEqual(refused.birthRate, 0)
         XCTAssertTrue(view.handle("go", directInput: true))
-        XCTAssertNotNil(try toggle().animation(forKey: Renderer.burstKey), "a click or key fires the next burst")
+        XCTAssertNotNil(try toggle().animation(forKey: LoomPipelineHost.burstKey), "a click or key fires the next burst")
         _ = window
     }
 
@@ -65,7 +63,7 @@ final class BoundedEmitterTests: XCTestCase {
         let (view, window) = try render(budget: nil)
         let fx = try emitter(view)
         XCTAssertEqual(fx.birthRate, 0)
-        XCTAssertEqual(try XCTUnwrap(fx.animation(forKey: Renderer.burstKey)).duration, 5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(fx.animation(forKey: LoomPipelineHost.burstKey)).duration, 5, accuracy: 0.001)
         _ = window
     }
 }

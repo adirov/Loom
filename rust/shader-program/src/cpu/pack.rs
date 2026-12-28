@@ -7,15 +7,7 @@ impl Op {
         match self {
             Self::Eval(kernel, dst, args) => {
                 reg(dst);
-                let n = match kernel {
-                    Kernel::Copy | Kernel::RemainderMask(_) | Kernel::Unary(..) | Kernel::Convert(..) | Kernel::Slope(_) => {
-                        1
-                    }
-                    Kernel::Binary(..) => 2,
-                    Kernel::Select => 3,
-                    Kernel::Intrinsic(k, _) => k.arity(),
-                };
-                for arg in &mut args[..n] {
+                for arg in &mut args[..kernel.arity()] {
                     reg(arg)
                 }
             }
@@ -161,7 +153,9 @@ pub(super) fn pack(
         op.visit(|i| *i = remap[*i])
     }
     for f in frames {
+        f.first = f.locals.first().map_or(remap[f.clear], |&at| remap[at]);
         f.locals = vec![];
+        f.zero = zero.map(|at| remap[at]);
         f.result = remap[f.result];
         f.clear = remap[f.clear];
     }

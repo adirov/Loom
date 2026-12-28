@@ -1,9 +1,11 @@
 use super::{frame::Writer, host};
-use loom_runtime::{layout::tree::Kind, model::Value, page::{Page, Snapshot}, session::Session};
+use loom_runtime::{display::Affine, layout::tree::Kind, model::Value, page::{Page, Snapshot}, session::Session};
 
 #[derive(Default)]
 struct Ancestry {
     moves: bool,
+    unsupported: bool,
+    tracks: Vec<u32>,
     raised: bool,
     opacity: f64,
     scrolls: Vec<u32>,
@@ -43,14 +45,16 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
         let parent = instances.get(i)?;
         let props = parent.properties.slice(session.properties())?;
         let (mut clips, mut corners, mut path, mut radius) = (false, Value::Null, Value::Null, 0.);
+        let mut opacity = 1.;
         for p in props {
             let number = || values.double(p.value);
             match p.key {
-                22 => found.opacity *= page.layout.element(i).and_then(|e| page.layout.moving_opacity(e)).or_else(number)?,
+                22 => opacity = number()?,
                 19 => radius = number().unwrap_or(0.),
                 109 => corners = p.value,
                 42 => clips = values.truth(p.value).ok()?,
                 201 => found.raised |= values.truth(p.value).unwrap_or(true),
+                58 if i == at => (),
                 41 | 58 | 97 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
                 79 => {
                     path = values.lookup(p.value, "path").unwrap_or(Value::Null);
@@ -58,24 +62,35 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                     if path != Value::Null && ["stroke", "outline"].into_iter().any(is_drawn) { return None }
                 }
                 78 if p.value != Value::Null => return None,
-                46 | 146 | 147 => found.moves |= number() != Some(1.),
-                47 | 77 => found.moves |= number() != Some(0.),
-                host::KEYFRAMES_KEY => found.moves |= match p.value {
-                    Value::Null => false,
-                    Value::Record(id) => values.record(id).ok()?.1.iter().any(|sample| match sample {
-                        Value::List(range) => range.count != 0,
-                        Value::Record(_) | Value::Spans(_) => true,
-                        _ => false,
-                    }),
-                    _ => true,
+                46 | 146 | 147 => found.unsupported |= number() != Some(1.),
+                47 | 77 => found.unsupported |= number() != Some(0.),
+                host::KEYFRAMES_KEY => match p.value {
+                    Value::Null => {}
+                    Value::Record(id) => {
+                        let (keys, samples) = values.record(id).ok()?;
+                        for (&key, &sample) in keys.iter().zip(samples) {
+                            match sample {
+                                Value::List(range) if range.count != 0 => {
+                                    found.moves = true;
+                                    if matches!(values.string(key).ok()?, "opacity" | "x" | "y" | "scale" | "scaleX" | "scaleY") {
+                                        if found.tracks.last() != Some(&(i as u32)) { found.tracks.push(i as u32); }
+                                    } else { found.unsupported = true; }
+                                }
+                                Value::Record(_) | Value::Spans(_) => found.unsupported = true,
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => found.unsupported = true,
                 },
-                84 => found.moves |= p.value != Value::Null,
-                81 | 116 if !stays && i != at => found.moves |= p.value != Value::Null && number() != Some(1.),
+                84 => found.unsupported |= p.value != Value::Null,
+                81 | 116 if !stays && i != at => found.unsupported |= p.value != Value::Null && number() != Some(1.),
                 73 if !stays && i != at && p.value != Value::Null => return None,
                 51 if !stays && i != at && matches!(p.value, Value::String(id) if values.string(id).map_or(true, |t| t.contains('|'))) => return None,
                 _ => {}
             }
         }
+        found.opacity *= page.layout.element(i).and_then(|e| page.layout.moving_opacity(e)).unwrap_or(opacity);
         let kind = Kind::from_code(parent.kind);
         if kind == Some(Kind::Fits) { return None }
         if clips && i != at { found.clips.push(Clip { depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
@@ -86,6 +101,19 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
         next = parent.parent.map(|n| n as usize);
     }
     Some(found)
+}
+
+fn motion(page: &mut Page<'_>, found: &Ancestry) -> Option<Affine> {
+    let mut result = Affine::scaled(1., 1.);
+    for &at in &found.tracks {
+        let frame = page.inspected_frame(at).ok()?;
+        let layout = page.snapshot().ok()?.layout;
+        let element = layout.element(at as usize)?;
+        if let Some(current) = layout.moving_transform(element, frame) {
+            result = result.then(current);
+        }
+    }
+    Some(result)
 }
 
 fn pin(session: &Session<'_>, at: usize) -> u64 {
@@ -117,13 +145,14 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
         if item.kind != Kind::Media as u8 { continue }
         let found = ancestry(&page.snapshot().ok()?, at)?;
         let frame = page.inspected_frame(at as u32).ok()?;
+        let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
         let clips = found.clips.iter().map(|clip| page.inspected_frame(clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
         let session = page.snapshot().ok()?.session;
         let item = &session.instances()[at];
         w.u32(item.node.0)?;
         w.put(&pin(session, at).to_le_bytes())?;
         w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
-        w.byte(u8::from(found.moves) | u8::from(found.raised) << 1)?;
+        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2)?;
         w.count(found.scrolls.len())?;
         for scroll in found.scrolls { w.u32(scroll)?; }
         w.count(clips.len())?;
@@ -133,6 +162,7 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
             w.value(session.values(), clip.corners, 0)?;
             w.value(session.values(), clip.path, 0)?;
         }
+        if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
         let locals = session.instance_locals(at as u32)?;
         w.count(locals.len())?;
         for &v in locals { w.value(session.values(), v, 0)?; }
@@ -159,4 +189,31 @@ fn an_editor_only_follows_keyframes_with_samples() {
         }
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn native_results_follow_the_displayed_keyframe_geometry_and_opacity() {
+    let id = super::motion_tests::test_page(r#"VStack(spacing: 0) {
+        Rect().fillWidth().frame(height: 30)
+        Media("results").fillWidth().grow().id("list")
+    }.fillWidth().opacity(1).keyframes(opacity: [0.2, 1], scale: [1.1, 1], y: [15, 0], duration: 0.4, curve: "linear")"#);
+    let sample = |seconds: f64| {
+        let time = [b"LPI0".as_slice(), &seconds.to_le_bytes()].concat();
+        assert_eq!(super::step(id, Some(&time), super::Output::Advance).state, crate::DONE);
+        let handle = super::find::<super::PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let page = &mut guard.as_mut().unwrap().page;
+        let at = page.named_instance("list").unwrap();
+        let found = ancestry(&page.snapshot().unwrap(), at as usize).unwrap();
+        let frame = page.inspected_frame(at).unwrap();
+        assert!(!found.unsupported);
+        (motion(page, &found).unwrap().bounds(frame), found.opacity, found.moves)
+    };
+    let start = sample(0.);
+    let mid = sample(0.2);
+    let end = sample(0.5);
+    assert!(start.0.width > mid.0.width && mid.0.width > end.0.width, "{start:?} {mid:?} {end:?}");
+    assert!(start.1 < mid.1 && mid.1 < end.1, "{start:?} {mid:?} {end:?}");
+    assert_eq!(end.0.y, 30.);
+    assert!(crate::free(id));
 }

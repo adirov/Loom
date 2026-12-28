@@ -81,7 +81,7 @@ final class ShaderMosaicTests: XCTestCase {
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         clock.advance()
-        let shader = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let shader = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertNotNil(shader.inputs?.bindings.first ?? nil)
         let queue = try XCTUnwrap(LoomShaders.shared.queue)
         let pipeline = try XCTUnwrap(LoomShaders.shared.pipeline("mosaic"))

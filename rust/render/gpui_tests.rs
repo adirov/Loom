@@ -1233,6 +1233,9 @@ mod placement_tests;
 #[path = "cutout_tests.rs"]
 mod cutout_tests;
 
+#[path = "blur_tests.rs"]
+mod blur_tests;
+
 #[path = "hosted_tests.rs"]
 mod hosted_tests;
 
@@ -1372,6 +1375,28 @@ fn rotated_clip_and_rounded_clip_mask_children_without_error() {
         .unwrap();
     assert_eq!(rounded.get_pixel(32, 32).0, [255, 0, 0, 255]);
     assert_eq!(rounded.get_pixel(32, 16).0, [0, 0, 0, 255]);
+}
+
+#[test]
+fn rotated_border_wider_than_its_box_draws_nothing() {
+    let _guard = media::tests::exclusive();
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let rotate = Affine { a: c, b: c, c: -c, d: c, tx: 32. - 32. * c + 32. * c, ty: 32. - 32. * c - 32. * c };
+    let line = |border: f32| Quad {
+        shape: BoxShape { frame: Frame { x: 0., y: 31.5, width: 64., height: 1. }, ..Default::default() },
+        border,
+        border_color: 0xff0000ff,
+        ..Default::default()
+    };
+    let layers = [Layer::Transform(rotate)];
+    let commands = [Command::Group { layer: 0, children: 1 }, Command::Quad(0)];
+    let mut capture = Capture::open(64., 64., 1.).unwrap();
+    for (display, border, beside) in [(1, 3., [0, 0, 0, 255]), (2, 0.5, [0, 0, 0, 255])] {
+        let quads = [line(border)];
+        let list = DisplayList { commands: &commands, layers: &layers, quads: &quads, ..Default::default() };
+        let img = capture.render(Revision { session: 91, display, resources: 1 }, list).unwrap().unwrap();
+        assert_eq!(img.get_pixel(30, 33).0, beside, "border {border}");
+    }
 }
 
 #[test]

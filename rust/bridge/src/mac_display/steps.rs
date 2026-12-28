@@ -394,7 +394,7 @@ pub(super) fn segments(
     scale: f64,
 ) -> Option<(Vec<Node>, f64, Option<Frame>)> {
     let (titles, rtl) = page.layout.segment_titles(cmd.element)?;
-    if titles.compact || titles.glass.is_some() || titles.icons.iter().any(|icons| !icons.is_empty()) {
+    if titles.compact || titles.glass.is_some() {
         return None;
     }
     let size = titles.font_size();
@@ -403,7 +403,7 @@ pub(super) fn segments(
     for title in &titles.labels {
         let mut label = labels.measure(title, size, Some("medium"), None)?;
         label.width = label.width.ceil();
-        widths.push(label.width);
+        widths.push(titles.item(bounds.len(), label).width);
         bounds.push(label);
     }
     let layout = titles.layout(frame, rtl, &widths);
@@ -451,6 +451,8 @@ pub(super) fn segments(
             ..Node::default()
         });
     }
+    let icons = scene.segment_icons(page.layout, cmd.element);
+    let mut pictures = icons.into_iter().enumerate().peekable();
     for (index, (slot, label)) in layout.slots(offset).zip(bounds).enumerate() {
         let mut node = Node {
             identity,
@@ -458,7 +460,8 @@ pub(super) fn segments(
             resource: page.resources,
             ..Node::default()
         };
-        let rect = titles.label(&layout, label, slot, scale);
+        let origin = titles.label(&layout, titles.item(index, label), slot, scale);
+        let rect = titles.contents(&layout, index, label, origin, scale, None);
         place_label(
             &mut node,
             labels,
@@ -472,6 +475,23 @@ pub(super) fn segments(
             scale,
         )?;
         parts.push(node);
+        while let Some((ordinal, icon)) = pictures.next_if(|(_, icon)| icon.tab == index) {
+            if icon.opacity <= 0. { continue; }
+            let rect = titles.contents(&layout, index, label, origin, scale, Some(&icon));
+            let mut image = Node {
+                identity: identity | ((ordinal as u64 + 1) << 40),
+                instance: cmd.instance,
+                resource: page.resources,
+                resource_instance: labels.keep(crate::page::host::segment_picture(&icon.name)?)?,
+                name: icon.name,
+                ..Node::default()
+            };
+            image.style.kind = 10;
+            image.style.flags = 64;
+            image.style.args[0] = icon.opacity;
+            image.style.rect(placed(rect));
+            parts.push(image);
+        }
     }
     Some((
         parts,
@@ -589,6 +609,37 @@ mod tests {
             assert_eq!((image.width, image.height), (480, 96), "{kind}");
             assert!(image.bgra.chunks_exact(4).any(|p| p[0] > p[2] && p[3] > 0), "{kind}");
             crate::free(id);
+        }
+    }
+
+    #[test]
+    fn glass_segments_place_gift_pictures_beside_the_label_in_both_directions() {
+        for direction in ["leftToRight", "rightToLeft"] {
+            let document = test_document(&format!(
+                r#"Segments(titles: [["id": "0", "title": "Media", "icons": []], ["id": "1", "title": "Gifts", "icons": ["gift:A", "gift:B"]]], selected: 1, fit: true)
+                    .layoutDirection(.{direction}).glass(radius: 20, tintAlpha: 0.3).frame(width: 240, height: 40).id("tabs")"#
+            ));
+            let id = crate::page::host::tests::hosted_surface(&document, 1, if direction == "rightToLeft" { 2 } else { 0 });
+            let mut presenter = Presenter::default();
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels))).flatten().unwrap();
+            let nodes = || tree.nodes.iter().map(|(_, n)| n);
+            assert!(!nodes().any(|n| n.style.kind == 13));
+            let glass = nodes().filter(|n| n.style.kind == 40).count();
+            assert_eq!(glass, 1);
+            let label = nodes().find(|n| n.name == "Gifts").unwrap().style.frame;
+            let icons = nodes().filter(|n| n.style.kind == 10).collect::<Vec<_>>();
+            assert_eq!(icons.len(), 2);
+            assert_ne!(icons[0].identity, icons[1].identity);
+            for (icon, name) in icons.into_iter().zip(["gift:A", "gift:B"]) {
+                let mut bytes = [0; 128];
+                let row = crate::page::element_into(id, icon.resource_instance, &mut bytes);
+                assert_eq!((row.state, row.id), (crate::DONE, 0));
+                assert!(bytes[..row.length].windows(name.len()).any(|w| w == name.as_bytes()));
+                let [x, _, width, height] = icon.style.frame;
+                assert_eq!((width, height), (18., 18.));
+                assert!(x + width <= label[0] || label[0] + label[2] <= x);
+            }
+            assert!(crate::free(id));
         }
     }
 

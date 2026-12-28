@@ -21,14 +21,6 @@ final class ImageTransformationTests: XCTestCase {
         return try XCTUnwrap(drawing.image())
     }
 
-    private func pixel(_ image: LoomPixelImage?, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let image = try XCTUnwrap(image)
-        var drawing = LoomPictureDrawing(size: image.pixelSize, space: LoomRasterSpace.sRGB), pixel: [UInt8] = []
-        drawing.draw(image, in: drawing.bounds, quality: .none)
-        _ = drawing.image { pixels, _, _, bytesPerRow in pixel = Array(pixels[(y * bytesPerRow + x * 4)...].prefix(4)) }
-        return pixel
-    }
-
     func testRoundingAfterBlurKeepsUnmaskedPixelsAndTheSource() throws {
         let photo = try halves(), size = CGSize(width: 10, height: 10)
         let blurred = LoomImageTransform.apply(photo, size: size, scale: 2, options: LoomImageOptions(blur: 1))

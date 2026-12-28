@@ -176,6 +176,10 @@ impl crate::layout::page::PageLayout {
         }
     }
 
+    pub fn moving_transform(&self, element: u32, frame: crate::model::Frame) -> Option<Affine> {
+        self.movers.shown(element).map(|shown| self.turned(element, shown.turn, frame))
+    }
+
     pub fn moving_opacity(&self, element: u32) -> Option<f64> {
         self.movers.shown(element).map(|shown| shown.opacity)
     }

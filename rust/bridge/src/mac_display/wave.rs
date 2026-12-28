@@ -39,10 +39,17 @@ pub(super) fn layers(
     frame: Frame,
     identity: u64,
     instance: u32,
+    glass_rim: Option<f64>,
     tree: &mut Tree,
     reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
-) -> Option<Vec<u64>> {
+) -> Option<(Vec<u64>, usize)> {
+    let glass = glass_rim.is_some();
     let mut children = tree.take_children();
+    let mut add = |tree: &mut Tree, node: Node| {
+        let (place, id) = reserve(identity, node.style.kind)?;
+        tree.add(id, node, place);
+        Some(id)
+    };
     let mut trace = Trace::default();
     let node = |kind| {
         let mut node = Node { identity, instance, ..Default::default() };
@@ -51,7 +58,14 @@ pub(super) fn layers(
         node
     };
     for (index, crest) in sample.crests.iter().enumerate() {
-        if !trace.crest(sample, index, crest, frame.width, 1.) {
+        if glass {
+            trace.begin([0., 0.]);
+            trace.line(frame.width, 0.);
+            trace.line(frame.width, sample.rest);
+            trace.line(frame.width - sample.edge, sample.rest);
+            trace.edge(crest, 0.);
+            trace.line(0., sample.rest);
+        } else if !trace.crest(sample, index, crest, frame.width, 1.) {
             continue;
         }
         for (path, alpha) in trace.shadows.drain(..) {
@@ -59,29 +73,103 @@ pub(super) fn layers(
             shadow.path = path;
             shadow.style.flags = 4;
             shadow.style.color[3] = alpha;
-            let (place, id) = reserve(identity, shadow.style.kind)?;
-            tree.add(id, shadow, place);
-            children.push(id);
+            children.push(add(tree, shadow)?);
         }
+        let path = trace.close();
+        let top = glass && index + 1 == sample.crests.len();
+        if glass && index == 0 {
+            let mut backdrop = node(8);
+            backdrop.style.flags = 256;
+            backdrop.style.args[0] = 1.;
+            let under = add(tree, backdrop)?;
+            let mut clip = node(21);
+            clip.style.flags = 4;
+            clip.style.color = [1.; 4];
+            clip.path = path.clone();
+            clip.children = tree.take_children();
+            clip.children.push(under);
+            children.push(add(tree, clip)?);
+
+            let (pad, drop) = (18., 2.);
+            trace.begin([-pad, -pad]);
+            trace.line(frame.width + pad, -pad);
+            trace.line(frame.width + pad, sample.rest + drop);
+            trace.line(frame.width - sample.edge, sample.rest + drop);
+            trace.edge(crest, drop);
+            trace.line(-pad, sample.rest + drop);
+            let mut shadow = node(20);
+            shadow.path = trace.close();
+            shadow.style.flags = 4;
+            shadow.style.color[3] = 0.07;
+            let mut blur = node(8);
+            blur.style.args[0] = 6.;
+            blur.children = tree.take_children();
+            blur.children.push(add(tree, shadow)?);
+            children.push(add(tree, blur)?);
+        }
+        if top {
+            let mut base = node(20);
+            base.path = path.clone();
+            base.style.flags = 4;
+            base.style.color = [1., 1., 1., 0.3];
+            children.push(add(tree, base)?);
+        }
+        let alpha = if glass && !top { crest.opacity * 0.5 } else { crest.opacity };
         let mut paint = node(15);
         paint.style.args[..4].copy_from_slice(&[0., 0.5, 2., 0.5]);
         paint.stops = tree.take_stops();
         for (at, [r, g, b, _]) in [0., 1.].into_iter().zip(sample.colors) {
-            paint.stops.push([at, r, g, b, crest.opacity]);
+            paint.stops.push([at, r, g, b, alpha]);
         }
-        let (place, ink) = reserve(identity, paint.style.kind)?;
-        tree.add(ink, paint, place);
+        let ink = add(tree, paint)?;
         let mut mask = node(21);
-        mask.path = trace.close();
+        mask.path = path;
         mask.style.flags = 4;
         mask.style.color = [1.; 4];
         mask.children = tree.take_children();
         mask.children.push(ink);
-        let (place, id) = reserve(identity, mask.style.kind)?;
-        tree.add(id, mask, place);
-        children.push(id);
+        let id = add(tree, mask)?;
+        if top {
+            let mut tint = node(27);
+            tint.name = "multiplyBlendMode".into();
+            tint.children = tree.take_children();
+            tint.children.push(id);
+            children.push(add(tree, tint)?);
+        } else {
+            children.push(id);
+        }
     }
-    Some(children)
+    if let Some(alpha) = glass_rim {
+        for crest in &sample.crests {
+            trace.begin([frame.width - sample.edge, sample.rest]);
+            trace.edge(crest, 0.);
+        }
+        let mut rim = node(20);
+        rim.path = PathRows::Owned(std::mem::take(&mut trace.path));
+        rim.style.flags = 8;
+        rim.style.radii = [1., 1., 1., alpha];
+        rim.style.args[..3].copy_from_slice(&[1., 0., 1.]);
+        children.push(add(tree, rim)?);
+    }
+    let count = children.len();
+    if glass {
+        let mut bar = node(20);
+        let radius = frame.width.min(sample.rest) / 2.;
+        bar.path = PathRows::Owned(vec![[8., 0., 0., frame.width, sample.rest, radius, radius]]);
+        bar.style.flags = 4;
+        bar.style.color = [1.; 4];
+        children.push(add(tree, bar)?);
+        let mut overflow = node(15);
+        overflow.style.rect(Frame { y: frame.y + sample.rest, height: (frame.height - sample.rest).max(0.), ..frame });
+        overflow.style.args[..4].copy_from_slice(&[0., 0.5, 1., 0.5]);
+        let edge = (sample.edge / frame.width.max(1.)).clamp(0., 0.5);
+        overflow.stops = tree.take_stops();
+        for (at, a) in [(edge / 2., 0.), (edge, 1.), (1. - edge, 1.), (1. - edge / 2., 0.)] {
+            overflow.stops.push([at, a, a, a, a]);
+        }
+        children.push(add(tree, overflow)?);
+    }
+    Some((children, count))
 }
 
 #[test]
@@ -117,4 +205,39 @@ fn a_direct_wave_uses_the_rust_sample_for_native_outlines_and_gradients() {
     }
     assert!(count > 0);
     crate::free(id);
+}
+
+#[test]
+fn a_direct_wave_on_glass_matches_the_translucent_crests_and_multiply_pass() {
+    use loom_runtime::display::glass_wave::Crest;
+    let mut tree = Tree::default();
+    let mut next = 0;
+    let mut place = |identity, kind| {
+        next += 1;
+        Some((((identity, kind, next as u32), None), next))
+    };
+    let sample = Sample {
+        rest: 32.,
+        edge: 16.,
+        crests: [0.35, 0.55, 1.].map(|opacity| Crest { opacity, ..Default::default() }).into(),
+        ..Default::default()
+    };
+    let frame = Frame { width: 200., height: 80., ..Default::default() };
+    let (children, count) = layers(&sample, frame, 9, 0, Some(0.135), &mut tree, &mut place).unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    let alphas = nodes().filter(|n| n.style.kind == 15 && n.stops.len() == 2).map(|n| n.stops[0][4]).collect::<Vec<_>>();
+    assert_eq!(alphas, [0.175, 0.275, 1.]);
+    let node = |at| &tree.nodes.iter().find(|(id, _)| *id == children[at]).unwrap().1;
+    assert_eq!(count + 2, children.len());
+    let top = node(count - 2);
+    let rim = node(count - 1).path.as_slice();
+    assert_eq!(rim.iter().filter(|v| v[0] == f64::from(MOVE)).count(), 3);
+    assert_eq!(node(count - 1).style.radii[3], 0.135);
+    assert!(nodes().any(|n| n.style.kind == 8 && n.style.flags & 256 != 0));
+    assert_eq!(node(children.len() - 2).path.as_slice()[0], [8., 0., 0., 200., 32., 16., 16.]);
+    let fade = &node(count + 1).stops;
+    assert_eq!(fade.iter().map(|p| (p[0], p[4])).collect::<Vec<_>>(), [(0.04, 0.), (0.08, 1.), (0.92, 1.), (0.96, 0.)]);
+    assert_eq!(top.name, "multiplyBlendMode");
+    assert_eq!(top.children.len(), 1);
+    assert!(nodes().any(|n| n.style.kind == 20 && n.style.color == [1., 1., 1., 0.3]));
 }

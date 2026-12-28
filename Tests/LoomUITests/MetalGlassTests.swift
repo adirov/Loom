@@ -57,7 +57,7 @@ final class MetalGlassTests: XCTestCase {
         return (view, window)
     }
 
-    private func layer(_ view: LoomView, id: String) -> LoomLayer? { view.runtime.root.descendant(id: id)?.renderObject as? LoomLayer }
+    private func layer(_ view: LoomView, id: String) -> LoomLayer? { view.rustPage?.isLive == true ? view.mountedLayer(id) : view.runtime.root.descendant(id: id)?.renderObject as? LoomLayer }
 
     func testSegmentsThatLoseTheirGlassShowThePillOfTheirValue() throws {
         try requireGPU()
@@ -70,11 +70,9 @@ final class MetalGlassTests: XCTestCase {
         let segments = try XCTUnwrap(layer(view, id: "tabs") as? SegmentsLayer)
         for tab in [1, 2] {
             view.runtime.set("size", .string("xl"))
-            view.runtime.set("tab", .int(tab))
-            view.updateNow()
+            set(view, "tab", .int(tab))
             XCTAssertNotNil(segments.native)
-            view.runtime.set("size", .string(""))
-            view.updateNow()
+            set(view, "size", .string(""))
             XCTAssertNil(segments.native)
             XCTAssertFalse(segments.selectionLayer.isHidden, "\(tab)")
             XCTAssertEqual(segments.selectionLayer.frame, LoomSegmentsGeometry.selectionFrame(at: CGFloat(tab), slots: segments.slotFrames), "\(tab)")
@@ -239,16 +237,13 @@ final class MetalGlassTests: XCTestCase {
         XCTAssertGreaterThan(glass.own.output.frame.width, 200)
         XCTAssertEqual(view.renderer.drawMetalGlass(still: false), 1)
         XCTAssertEqual(view.renderer.drawMetalGlass(still: false), 0)
-        view.runtime.set("wide", .bool(true))
-        view.updateNow()
+        set(view, "wide", .bool(true))
         XCTAssertTrue(owner.surface?.metalGlass === glass)
         XCTAssertEqual(view.renderer.drawMetalGlass(still: false), 1)
-        view.runtime.set("glass", .bool(false))
-        view.updateNow()
+        set(view, "glass", .bool(false))
         XCTAssertNil(glass.own.output.superlayer)
         XCTAssertTrue(view.renderer.metalGlass.isEmpty)
-        view.runtime.set("glass", .bool(true))
-        view.updateNow()
+        set(view, "glass", .bool(true))
         let again = try XCTUnwrap(layer(view, id: "glass"))
         XCTAssertNotNil(again.surface?.metalGlass)
         XCTAssertFalse(view.renderer.metalGlass.isEmpty)
@@ -1033,15 +1028,18 @@ extension MetalGlassTests {
         func spin() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15)) }
         spin()
         let group = try XCTUnwrap(layer(view, id: "glass")?.surface?.metalGlass?.group)
-        let before = group.draws, motions = view.renderer.motionRenders
+        let before = group.draws
+        #if !LOOM_NO_SWIFT_ENGINE
+        let motions = view.renderer.motionRenders
+        #endif
         XCTAssertGreaterThan(before, 0)
-        view.runtime.set("x", .int(150))
-        view.updateNow()
+        set(view, "x", .int(150))
         spin()
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertGreaterThan(view.renderer.motionRenders, motions)
+        #endif
         XCTAssertEqual(group.draws, before + 1)
-        view.runtime.set("x", .int(160))
-        view.updateNow()
+        set(view, "x", .int(160))
         spin()
         XCTAssertEqual(group.draws, before + 2)
     }
@@ -1115,8 +1113,7 @@ extension MetalGlassTests {
             defer { window.close() }
             let groups = try ["a", "b", "c", "d", "e", "f", "g"].map { try XCTUnwrap(layer(view, id: $0)?.surface?.metalGlass?.group) }
             for x in [0, 7, 30] {
-                view.runtime.set("x", .int(x))
-                view.updateNow()
+                set(view, "x", .int(x))
                 for _ in 0..<200 {
                     let drawn = view.renderer.drawMetalGlass(still: false)
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
@@ -1211,8 +1208,7 @@ extension MetalGlassTests {
         let p = CGPoint(x: 100 + native.layout.pillFrames[2].midX, y: 58)
         view.mouseDown(with: try mouse(.leftMouseDown, view, window, p))
         XCTAssertTrue(native.model.pressing)
-        view.runtime.set("locked", .bool(true))
-        view.updateNow()
+        set(view, "locked", .bool(true))
         XCTAssertFalse(native.model.pressing)
         view.mouseUp(with: try mouse(.leftMouseUp, view, window, p))
         view.updateNow()

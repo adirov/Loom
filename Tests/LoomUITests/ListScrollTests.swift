@@ -13,8 +13,7 @@ final class ListScrollTests: XCTestCase {
         let source = try Self.fixture("list-scroll-variable-heights").replacingOccurrences(of: "SPACING", with: String(spacing))
         let view = try loomView(source, width: 400, height: 600, encoded: true)
         let window = makeWindow(view, style: [.titled])
-        view.runtime.set("items", value(rows))
-        view.updateNow()
+        set(view, "items", value(rows))
         return (view, window)
     }
 
@@ -172,8 +171,7 @@ final class ListScrollTests: XCTestCase {
                     } else {
                         rows.remove(at: at)
                     }
-                    view.runtime.set("items", value(rows))
-                    view.updateNow()
+                    set(view, "items", value(rows))
                 }
                 checkPlacement(view, spacing: CGFloat(spacing), "spacing \(spacing) round \(round)")
                 let top = s.scrollOffset.y, bottom = top + 600
@@ -211,6 +209,7 @@ final class ListScrollTests: XCTestCase {
         checkPlacement(view, spacing: 0, "after a full layout")
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testIdlePrefetchKeepsACreatedBufferWithFewRenders() throws {
         let (view, window) = try make((0..<3000).map { ($0, 44) }, spacing: 0)
         defer { window.close() }
@@ -239,6 +238,7 @@ final class ListScrollTests: XCTestCase {
         XCTAssertLessThan(renders, steps / 8, "idle renders only when the created buffer runs low")
         XCTAssertLessThan(passes, steps / 4, "idle passes only when rows are needed or stale")
     }
+    #endif
 
     func testRealizedSpanFollowsRealizeAndUnrealize() throws {
         let (view, window) = try make((0..<2000).map { ($0, 44) }, spacing: 0)

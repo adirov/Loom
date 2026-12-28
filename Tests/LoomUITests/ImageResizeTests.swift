@@ -38,8 +38,7 @@ final class ImageResizeTests: XCTestCase {
     }
 
     private func setColumns(_ columns: Int, _ view: LoomView) {
-        view.runtime.set("columns", .int(columns))
-        view.updateNow()
+        set(view, "columns", .int(columns))
         prefetch(view)
     }
 
@@ -60,7 +59,7 @@ final class ImageResizeTests: XCTestCase {
     private func names(_ tiles: [Int]) -> [String] { tiles.map { "peer:\($0)" }.sorted() }
 
     private func passThePause(_ view: LoomView) {
-        now += Renderer.imageResizePause
+        now += LoomPipelineHost.imageResizePause
         view.renderer.updatePostponedImages()
     }
 
@@ -136,18 +135,22 @@ final class ImageResizeTests: XCTestCase {
             }
         }.id("scroll")
         """, NSRect(x: 0, y: 0, width: 400, height: 400), images)
-        view.runtime.set("side", .int(80))
-        view.updateNow()
+        set(view, "side", .int(80))
         prefetch(view)
         let waiting = created(view).filter { index in !images.loads.contains { $0.name == "peer:\(index)" && $0.size.width == 80 } }
         XCTAssertEqual(waiting, created(view).filter { $0 * 50 + 5 >= 400 })
         XCTAssertGreaterThan(waiting.count, 2)
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
-        let renders = (view.renderer.renders, view.renderer.scopedRenders)
+        let renders = view.renderer.renders
+        #if !LOOM_NO_SWIFT_ENGINE
+        let scoped = view.renderer.scopedRenders
+        #endif
         images.loads = []
         view.scroll(scroll, by: 60)
-        XCTAssertEqual(view.renderer.renders, renders.0)
-        XCTAssertEqual(view.renderer.scopedRenders, renders.1)
+        XCTAssertEqual(view.renderer.renders, renders)
+        #if !LOOM_NO_SWIFT_ENGINE
+        XCTAssertEqual(view.renderer.scopedRenders, scoped)
+        #endif
         XCTAssertEqual(names(images), names(Array(waiting.prefix(2))))
         XCTAssertTrue(images.loads.allSatisfy { $0.size.width == 80 })
     }
@@ -187,8 +190,7 @@ final class ImageResizeTests: XCTestCase {
         setColumns(2, view)
         let index = try XCTUnwrap(created(view).last { !isNear($0, columns: 2) })
         images.loads = []
-        view.runtime.set("renamed", .int(index))
-        view.updateNow()
+        set(view, "renamed", .int(index))
         XCTAssertEqual(names(images), ["peer:renamed"])
         passThePause(view)
         XCTAssertEqual(images.loads.filter { $0.name == "peer:renamed" }.count, 1)
@@ -208,8 +210,7 @@ final class ImageResizeTests: XCTestCase {
         }
         """, NSRect(x: 0, y: 0, width: 100, height: 100), images)
         XCTAssertEqual(images.loads.map(\.size.width), [40])
-        view.runtime.set("large", .bool(true))
-        view.updateNow()
+        set(view, "large", .bool(true))
         let picture = try XCTUnwrap(view.element(id: "picture")?.renderObject as? ImageLayer)
         XCTAssertTrue(picture.contents as AnyObject? === FakeImageSource.image("peer:1"))
         XCTAssertEqual(images.loads.map(\.size.width), [40])
@@ -244,12 +245,10 @@ final class ImageResizeTests: XCTestCase {
             if shows { Image("peer:row").frame(width: 40, height: 40) }
         }
         """, NSRect(x: 0, y: 0, width: 200, height: 200), images)
-        view.runtime.set("side", .int(110))
-        view.updateNow()
+        set(view, "side", .int(110))
         XCTAssertEqual(images.loads.map(\.size.width), [100, 110])
         view.runtime.set("side", .int(120))
-        view.runtime.set("shows", .bool(true))
-        view.updateNow()
+        set(view, "shows", .bool(true))
         XCTAssertEqual(names(images), ["peer:header", "peer:header", "peer:header", "peer:row"])
     }
 

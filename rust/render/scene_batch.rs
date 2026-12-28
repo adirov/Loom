@@ -25,7 +25,7 @@ use super::{
 use loom_render::{
     Kind,
     drawing::{
-        self, BackdropFilter, Cap, Cover, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
+        self, BackdropFilter, Cap, Cover, Effect, GlassStyle, GradientShape, Join, MaskBand, MaskKind, MaskOperand,
         Mixing, Replicas, Scene, Shell, Step, Stroke, effect_reach,
     },
 };
@@ -45,40 +45,54 @@ use loom_render::{
 const BLACK: Rgba = [0., 0., 0., 1.];
 const SOFT_LIGHT: u32 = 8;
 const SWEEP_STEPS: i32 = 12;
-const FADE_LEVELS: [f32; 32] = [
-    1.,
-    0.9939991,
-    0.98986334,
-    0.9839705,
-    0.97371566,
-    0.9578853,
-    0.94359815,
-    0.92174435,
-    0.8932198,
-    0.8596177,
-    0.81675625,
-    0.76926523,
-    0.71251494,
-    0.6503136,
-    0.5860215,
-    0.51709974,
-    0.45049283,
-    0.38620073,
-    0.3219086,
-    0.26139984,
-    0.20758662,
-    0.16472521,
-    0.12564716,
-    0.095347136,
-    0.069154054,
-    0.051433694,
-    0.04286141,
-    0.03428913,
-    0.025716847,
-    0.017144565,
-    0.008572282,
-    0.,
-];
+
+pub(super) struct Sweep {
+    pub record: std::rc::Rc<host::Frame>,
+    pub clips: Vec<gpui::Bounds<gpui::Pixels>>,
+    pub first: Option<std::mem::Discriminant<host::Shape>>,
+    operand: MaskOperand,
+    width: f64,
+    area: Frame,
+    is_wide: bool,
+    by: f64,
+    from: f64,
+}
+
+impl Sweep {
+    pub(super) fn band(&self, time: f64) -> Option<MaskBand> {
+        self.operand.at(self.width, time)
+    }
+
+    pub(super) fn strips(&self, band: Option<MaskBand>, size: f64, [x, y]: [f64; 2]) -> Vec<(Frame, f64)> {
+        let Some(band) = band else { return Vec::new() };
+        let (scale, whole) = stage(|s| (f64::from(s.scale).max(1.), s.clips.first().map_or(0., |c| f64::from(c.right()))));
+        let Frame { x: left, y: top, width, height } = self.area;
+        let mut area = Edges::frame(Frame { x: left * size + x, y: top * size + y, width: width * size, height: height * size });
+        if self.is_wide {
+            area.left = area.left.min(0.);
+            area.right = area.right.max(whole);
+        }
+        if !area.positive() {
+            return Vec::new();
+        }
+        let (by, from) = (self.by * size, self.from * size + x);
+        let mut edges = vec![area.left];
+        for step in 0..=2 * SWEEP_STEPS {
+            let at = band.center + band.reach * (f64::from(step) / f64::from(SWEEP_STEPS) - 1.);
+            let edge = ((at * by + from) * scale).round() / scale;
+            if edge > edges[edges.len() - 1] && edge < area.right {
+                edges.push(edge);
+            }
+        }
+        edges.push(area.right);
+        edges.windows(2).map(|pair| {
+            let [left, right] = [pair[0], pair[1]];
+            (Edges { left, right, ..area }.points(1.), band.alpha(((left + right) / 2. - from) / by))
+        }).collect()
+    }
+}
+
+use loom_render::glass::FADE_LEVELS;
 
 const FIRST_PROGRAM: u32 = 1 << 16;
 
@@ -233,7 +247,7 @@ fn join(join: Join) -> u32 {
 }
 
 const MAX_PARSED_PATHS: usize = 256;
-const MAX_PARSED_BYTES: usize = 4096;
+const MAX_PARSED_BYTES: usize = 5 * 1024;
 
 struct ParsedEntry {
     text: Box<str>,
@@ -259,9 +273,16 @@ fn parsed_key(text: &str, offset: [u64; 2]) -> u64 {
     hasher.finish()
 }
 
+#[cfg(test)]
+thread_local! {
+    static MEASURED_PATHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn build_trace(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Trace>> {
     let path = loom_render::scene_strokes::path_prefix(data)?;
     let points = loom_render::scene_strokes::placed_points(&path.points, offset);
+    #[cfg(test)]
+    MEASURED_PATHS.set(MEASURED_PATHS.get() + 1);
     let bounds = path_bounds(&path.verbs, &points, Affine::IDENTITY, true).ok()??;
     Some(std::rc::Rc::new(Trace {
         verbs: path.verbs,
@@ -311,6 +332,48 @@ fn parsed(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Tr
         return built;
     }
     build_trace(data, offset)
+}
+
+fn with_path<R>(
+    data: drawing::Outline<'_>,
+    offset: [f64; 2],
+    frame: Frame,
+    fits: bool,
+    draw: impl FnOnce(Affine, &[u8], &[f32]) -> R,
+) -> Option<R> {
+    if !fits && let drawing::Outline::Drawn { verbs, points, .. } = data {
+        let placed = loom_render::scene_strokes::original_points(verbs, points, offset)?;
+        return Some(draw(moved(frame.x, frame.y), verbs, &placed));
+    }
+    let trace = parsed(data, offset)?;
+    let place = if fits { fitted(trace.bounds, frame) } else { moved(frame.x, frame.y) };
+    Some(draw(place, &trace.verbs, &trace.points))
+}
+
+#[test]
+fn original_paths_borrow_their_commands_and_only_fitted_paths_measure_bounds() {
+    let verbs = [0, 3];
+    let points = [[0., 0.], [0., 12.], [12., 12.], [12., 0.]];
+    let data = drawing::Outline::Drawn { verbs: &verbs, points: &points, whole: true };
+    let frame = Frame { x: 2., y: 3., width: 24., height: 18. };
+    for fits in [false, true] {
+        MEASURED_PATHS.set(0);
+        with_path(data, [0.; 2], frame, fits, |place, commands, coordinates| {
+            assert_eq!(commands, verbs);
+            assert_eq!(place.apply(12., 9.), if fits { (26., 21.) } else { (14., 12.) });
+            assert_eq!(coordinates, [0., 0., 0., 12., 12., 12., 12., 0.]);
+        }).unwrap();
+        assert_eq!(MEASURED_PATHS.get(), usize::from(fits));
+    }
+}
+
+#[test]
+fn long_unchanged_paths_are_measured_only_once() {
+    let text = format!("M0 0 L0 0 {}M240 14", "L4.2 9.6 ".repeat(461));
+    let measure = || parsed(drawing::Outline::Text(&text), [0.; 2]).unwrap();
+    let first = measure();
+    let rebuilt = (0..120).filter(|_| !std::rc::Rc::ptr_eq(&first, &measure())).count();
+    assert_eq!(rebuilt, 0);
 }
 
 fn fitted(bounds: Frame, frame: Frame) -> Affine {
@@ -2226,43 +2289,44 @@ impl Painter<'_> {
         let (Some(band), true) = (band, canvas.t.straight()) else {
             return self.opened(batch, owner, body, canvas);
         };
-        let scale = stage(|s| f64::from(s.scale)).max(1.);
-        let mut area = Edges::frame(canvas.t.bounds(bounds));
-        if kind == MaskKind::Sweep {
-            let whole = stage(|s| s.clips.first().map_or(0., |c| f64::from(c.right())));
-            area.left = area.left.min(0.);
-            area.right = area.right.max(whole);
-        }
-        if !area.positive() {
+        let mut sweep = Sweep {
+            operand: operand.clone(),
+            width: bounds.width,
+            area: canvas.t.bounds(bounds),
+            is_wide: kind == MaskKind::Sweep,
+            by: canvas.t.a,
+            from: canvas.t.tx + bounds.x * canvas.t.a,
+            record: Default::default(),
+            clips: Vec::new(),
+            first: None,
+        };
+        let strips = sweep.strips(Some(band), 1., [0.; 2]);
+        if strips.is_empty() {
             return Ok(());
         }
-        let (by, from) = (canvas.t.a, canvas.t.tx + bounds.x * canvas.t.a);
-        let mut edges = vec![area.left];
-        for step in 0..=2 * SWEEP_STEPS {
-            let at = band.center + band.reach * (f64::from(step) / f64::from(SWEEP_STEPS) - 1.);
-            let edge = ((at * by + from) * scale).round() / scale;
-            if edge > edges[edges.len() - 1] && edge < area.right {
-                edges.push(edge);
-            }
+        let count = || stage(|s| s.frame.items.len());
+        let scene = self.scene;
+        let sources = &scene.exits.sources;
+        let leaves = batch.hosted_depth == 0 && sources.iter().any(|source| source.start < body.start && body.end <= source.end);
+        let mut record = None;
+        if leaves || sources.iter().any(|source| body.contains(&source.start)) {
+            let (departing, joined) = (self.departing.clone(), self.joined.clone());
+            super::exit_groups::keep(batch, |batch| {
+                let start = count();
+                self.opened(batch, owner, body.clone(), canvas)?;
+                let repeats = |item: &host::Item| !matches!(item.shape, host::Shape::Glass(_) | host::Shape::Backdrop(_) | host::Shape::Group(..));
+                record = super::swap_groups::copied(start..count()).filter(|record| leaves && record.items.iter().all(repeats));
+                Ok(())
+            })?;
+            (self.departing, self.joined) = (departing, joined);
         }
-        edges.push(area.right);
-        if self.scene.exits.sources.iter().any(|source| body.contains(&source.start)) {
-            let departing = self.departing.clone();
-            super::exit_groups::keep(batch, |batch| self.opened(batch, owner, body.clone(), canvas))?;
-            self.departing = departing;
-        }
+        let (start, swept) = (count(), batch.sweeps.len());
         let (kept, had_edge) = (batch.sources.len(), std::mem::replace(&mut batch.has_edge, true));
-        for pair in edges.windows(2) {
-            let [left, right] = [pair[0], pair[1]];
-            let strip = Edges {
-                left,
-                right,
-                ..area
-            };
-            let [x, y, w, h] = placement(strip.points(1.));
+        for (strip, share) in strips {
+            let [x, y, w, h] = placement(strip);
             host::loom_clip_push(x, y, w, h);
             let inner = Canvas {
-                alpha: canvas.alpha * band.alpha(((left + right) / 2. - from) / by),
+                alpha: canvas.alpha * share,
                 ..canvas
             };
             let result = self.opened(batch, owner, body.clone(), inner);
@@ -2271,6 +2335,15 @@ impl Painter<'_> {
             result?;
         }
         batch.has_edge = had_edge;
+        batch.sweeps.truncate(swept);
+        if let Some(record) = record && start < count() {
+            (sweep.clips, sweep.first) = stage(|s| {
+                let shown = &s.frame.items[start..];
+                (shown.iter().map(|item| item.clip).collect(), Some(std::mem::discriminant(&shown[0].shape)))
+            });
+            sweep.record = record;
+            batch.sweeps.push((start, std::rc::Rc::new(sweep)));
+        }
         Ok(())
     }
 
@@ -2360,11 +2433,13 @@ impl Painter<'_> {
                 let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))
                     .map(|node| node.kind);
                 let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame, &mut canvas.t);
-                let Some(trace) = parsed(data, offset) else {
+                let item = stage(|s| s.frame.items.len());
+                let Some(result) = with_path(data, offset, frame, fits, |place, verbs, points| {
+                    self.path(batch, canvas, place, fill, even_odd, stroke, verbs, points)
+                }) else {
                     return Ok(());
                 };
-                let item = stage(|s| s.frame.items.len());
-                self.path(batch, canvas, frame, fits, fill, even_odd, stroke, &trace)?;
+                result?;
                 if kind == Some(Kind::VoiceBlob) {
                     batch.waves.extend(self.leaving_wave(batch, at, item, offset, canvas.t));
                 }
@@ -2819,18 +2894,13 @@ impl Painter<'_> {
         &mut self,
         batch: &mut Batch<'_>,
         canvas: Canvas,
-        frame: Frame,
-        fits: bool,
+        place: Affine,
         fill: Option<Rgba>,
         even_odd: bool,
         stroke: Option<Stroke>,
-        trace: &Trace,
+        verbs: &[u8],
+        points: &[f32],
     ) -> Result<(), Error> {
-        let place = if fits {
-            fitted(trace.bounds, frame)
-        } else {
-            moved(frame.x, frame.y)
-        };
         let mut paint = |verbs: &[u8], points: &[f32], dashes: &[f32], mut style: PathStyle, color| {
             if verbs.len() > 1 << 20 || dashes.len() > 32 {
                 return Err(Error::Limit);
@@ -2865,8 +2935,8 @@ impl Painter<'_> {
             let color = packed(color, canvas.alpha);
             if color & 255 != 0 {
                 paint(
-                    &trace.verbs,
-                    &trace.points,
+                    verbs,
+                    points,
                     &[],
                     PathStyle::Fill { even_odd },
                     color,
@@ -2884,14 +2954,14 @@ impl Painter<'_> {
             && end >= 1.
             && stroke.phase.is_finite()
             && inner.is_finite()
-            && trace.verbs.len() <= 1 << 16
+            && verbs.len() <= 1 << 16
         {
-            if trace.verbs.is_empty() {
+            if verbs.is_empty() {
                 return Ok(());
             }
             return paint(
-                &trace.verbs,
-                &trace.points,
+                verbs,
+                points,
                 &[],
                 PathStyle::Stroke {
                     width: stroke.width as f32,
@@ -2904,18 +2974,16 @@ impl Painter<'_> {
             );
         }
         let mut traced = Outline::default();
-        self.outlines.trace(
-            &trace.verbs,
-            &trace.points,
-            Trim {
-                start,
-                end,
-                dash: &dash[..dash.len().min(32)],
-                phase: stroke.phase,
-                scale: if inner > 0. { 1. / inner } else { 1. },
-            },
-            &mut traced,
-        )?;
+        let trim = Trim {
+            start,
+            end,
+            dash: &dash[..dash.len().min(32)],
+            phase: stroke.phase,
+            scale: if inner > 0. { 1. / inner } else { 1. },
+        };
+        StrokeOutlines::with_cached(|outlines| {
+            outlines.trace(verbs, points, trim, &mut traced)
+        })?;
         if traced.verbs.is_empty() {
             return Ok(());
         }
@@ -3177,6 +3245,33 @@ impl Frost {
         };
         loom_backdrop(x, y, w, h, a, b, c, d, look, FADE_LEVELS.as_slice().into())
     }
+}
+
+#[test]
+fn moving_the_trim_reuses_the_measured_scene_outline() {
+    let mut scene = Scene::default();
+    scene.paths.push("M1 1 C1 21 24 21 24 1".into());
+    let input = RuntimeFrame { display: &Default::default(), resources: &() };
+    let mut local = host::Stage::default();
+    host::swap(&mut local);
+    StrokeOutlines::with_cached(|cache| *cache = StrokeOutlines::default());
+    for start in [0.1, 0.2, 0.2] {
+        let stroke = Stroke {
+            width: 2., color: [1.; 4], dash: TableRange::default(), phase: 0.,
+            trim: Some([start, 0.8]), cap: Cap::Round, join: Join::Round,
+        };
+        let step = Step::Path {
+            path: 0, frame: Frame { x: 0., y: 0., width: 25., height: 25. },
+            fits: false, fill: None, even_odd: false, stroke: Some(stroke),
+        };
+        scene.commands.clear();
+        scene.commands.push(drawing::Command { element: 0, instance: 0, step });
+        host::begin(host::rect(0., 0., 32., 32.), 1.);
+        page(&mut Batch::new(DisplayList::default(), false), input, &scene, Affine::IDENTITY, 1.).unwrap();
+        assert_eq!(host::end().items().len(), 1);
+        assert_eq!(StrokeOutlines::with_cached(|cache| cache.count()), 1);
+    }
+    host::swap(&mut local);
 }
 
 #[test]

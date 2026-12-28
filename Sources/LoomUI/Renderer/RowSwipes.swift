@@ -27,7 +27,7 @@ final class SwipeIcon {
 
 final class RowSwipe: LoomRowSwipe<SwipeOption> {
     var icons: [SwipeIcon?] = []
-    var aimed = false
+    var aimed = false, rustId = 0, deadline: Double?
 
     init(_ e: Element, direction: CGFloat, lists: LoomSwipeOptionLists, options: [SwipeOption], layout: LoomSwipeLayout, time: Double) {
         super.init(element: e, rowSize: e.frame.size, options: options, layout: layout, lists: lists, direction: direction, time: time)
@@ -46,6 +46,7 @@ final class RowSwipes {
         case row
         case drag(LoomSwipeDragSession)
         case view(Element, CGFloat)
+        case held(isReveal: Bool)
     }
 
     private struct WheelStart {
@@ -89,6 +90,7 @@ final class RowSwipes {
     var tracksReveal: Bool {
         switch gesture {
         case .row, .drag: true
+        case let .held(isReveal): isReveal
         case .view, nil: false
         }
     }
@@ -160,7 +162,7 @@ final class RowSwipes {
         case let .drag(drag):
             drag.move(turned(dx), relative: true, at: now, perform: perform)
         case let .view(e, moved): gesture = .view(e, moved + dx)
-        case nil: break
+        case .held, nil: break
         }
     }
 
@@ -177,6 +179,7 @@ final class RowSwipes {
         case let .view(e, moved):
             guard !cancelled, let hit = LoomViewSwipe.triggered(e, dx: moved) else { return }
             perform(hit.action, e, [.int(hit.direction)])
+        case .held: break
         }
     }
 
@@ -241,9 +244,7 @@ final class RowSwipes {
         guard swipe.motion.isAtRest else { return true }
         if swipe.run.isFilling, !swipe.refills {
             swipe.refills = true
-            clock.schedule(LoomSwipeRun.fillHold) { [weak self, weak swipe] in
-                if let swipe, swipe.run.isFilling { self?.settle(swipe) }
-            }
+            close(swipe, at: clock.now + LoomSwipeRun.fillHold)
         }
         return swipe.run.isFilling || swipe.motion.wantsOpen
     }
@@ -259,15 +260,29 @@ final class RowSwipes {
             }
         }
         if open == nil {
-            let lists = LoomSwipeOptionLists(fields), options = lists.options(direction: direction, rightToLeft: e.rightToLeft)
-            guard !options.isEmpty else { return nil }
-            let size = CGSize(width: max(0, e.frame.width - CGFloat(max(0, fields["trailingInset"]?.asDouble ?? 0))), height: e.frame.height)
-            let (layout, icons) = layout(options, direction, size: size, pills: fields["style"]?.asString == "pills")
-            let swipe = RowSwipe(e, direction: direction, lists: lists, options: options, layout: layout, time: now)
-            swipe.icons = icons
+            guard let swipe = make(e, fields, direction: direction, now) else { return nil }
             open = swipe
         }
         return open
+    }
+
+    private func make(_ e: Element, _ fields: LoomRecord, direction: CGFloat, _ now: Double) -> RowSwipe? {
+        let lists = LoomSwipeOptionLists(fields), options = lists.options(direction: direction, rightToLeft: e.rightToLeft)
+        guard !options.isEmpty else { return nil }
+        let size = CGSize(width: max(0, e.frame.width - CGFloat(max(0, fields["trailingInset"]?.asDouble ?? 0))), height: e.frame.height)
+        let (layout, icons) = layout(options, direction, size: size, pills: fields["style"]?.asString == "pills")
+        let swipe = RowSwipe(e, direction: direction, lists: lists, options: options, layout: layout, time: now)
+        swipe.icons = icons
+        return swipe
+    }
+
+    private func close(_ swipe: RowSwipe, at due: Double) {
+        swipe.deadline = due
+        clock.schedule(due - clock.now) { [weak self, weak swipe] in
+            guard let self, let swipe, swipe.deadline == due else { return }
+            swipe.deadline = nil
+            if swipe.run.isFilling || swipe.closeAfterUpdate(active: open === swipe) { settle(swipe) }
+        }
     }
 
     private func shut() {
@@ -287,6 +302,7 @@ final class RowSwipes {
     }
 
     private func settle(_ swipe: RowSwipe) {
+        swipe.deadline = nil
         swipe.close(at: clock.now, animated: !reducesMotion())
         loom_host_redraw()
     }
@@ -297,10 +313,7 @@ final class RowSwipes {
         switch delivery {
         case .fill: swipe.run.fill(swipe.layout.size.width, at: clock.now, animated: !reducesMotion())
         case .update:
-            clock.schedule(LoomSwipeRun.updateTimeout) { [weak self, weak swipe] in
-                guard let swipe, swipe.closeAfterUpdate(active: self?.open === swipe) else { return }
-                self?.settle(swipe)
-            }
+            close(swipe, at: clock.now + LoomSwipeRun.updateTimeout)
         case .close: settle(swipe)
         }
         if let action = e.style.onReveal { perform(action, e, [.string(option.id)]) }
@@ -324,6 +337,90 @@ final class RowSwipes {
         return (LoomSwipeLayout(metrics: metrics, buttons: buttons, direction: direction, size: size, scale: 2), icons)
     }
 }
+
+#if os(Linux) || os(Windows)
+extension RowSwipes {
+    func refusals(dx: Double, dy: Double, precise: Bool) -> (late: Bool, leading: Bool, trailing: Bool) {
+        guard precise, abs(dx) > abs(dy), gesture == nil else { return (false, false, false) }
+        return (!mayBeginRow(dx: dx, dy: dy), allows?(1) == false, allows?(-1) == false)
+    }
+
+    func holds(_ row: LoomRustSwipe) -> Bool { !(row.needsIcons && makeIcon != nil) && known(row)?.element?.parent != nil }
+
+    func playIcons() { ([open] + closing).forEach { $0?.playIcons() } }
+
+    func forgetRust() { ([open] + closing).forEach { $0?.rustId = 0 } }
+
+    func given(id: (Element) -> Int?) -> [LoomRustSwipe] {
+        (closing + [open]).compactMap { swipe in
+            guard let swipe, let e = swipe.element else { return nil }
+            if swipe.rustId == 0 { swipe.rustId = id(e) ?? 0 }
+            guard swipe.rustId != 0 else { return nil }
+            var row = LoomRustSwipe(id: swipe.rustId, isOpen: swipe === open, rightToLeft: e.rightToLeft, run: swipe.run, delivered: swipe.delivered, tracking: swipe === open && tracksRow,
+                                 pressed: swipe.pressed, aimed: swipe.aimed, deadline: swipe.deadline)
+            if swipe.icons.contains(where: { $0 != nil }) {
+                row.icons = swipe.icons.map { $0.map { .list([.string($0.name), .double(Double($0.icon.size.width)), .double(Double($0.icon.size.height)), .double(Double($0.icon.offset)), .bool($0.isFlipped)]) } ?? .null }
+            }
+            return row
+        }
+    }
+
+    func take(_ rows: [LoomRustSwipe], held: LoomRustSwipe.Held?, root: Element?, element: (Int, Int32) -> Element?) {
+        let old = ([open] + closing).compactMap { $0 }
+        var active: RowSwipe?, others: [RowSwipe] = []
+        for row in rows {
+            var found = known(row).flatMap { $0.element?.parent == nil ? nil : $0 }, replays = false
+            if found == nil, let e = element(row.id, row.node), let fields = e.swipeFields {
+                found = make(e, fields, direction: row.run.direction, clock.now)
+                replays = row.isOpen && row.tracking && row.run.samples.count == 2 && found?.icons.contains { $0 != nil } == true
+            }
+            guard let swipe = found else { continue }
+            swipe.rustId = row.id
+            if replays {
+                swipe.begin()
+                swipe.run.samples.add(0, at: row.run.time)
+                _ = swipe.run.drag(to: row.run.samples.translation, sampledAt: row.run.time, now: row.run.time, reduceMotion: reducesMotion())
+            } else { swipe.take(row) }
+            swipe.aimed = row.aimed
+            if row.deadline != swipe.deadline {
+                swipe.deadline = nil
+                if let due = row.deadline { close(swipe, at: due) }
+            }
+            if row.isOpen { active = swipe } else { others.append(swipe) }
+        }
+        for swipe in old where swipe !== active && !others.contains(where: { $0 === swipe }) { swipe.stopIcons() }
+        closing = others
+        if open !== active { open = active }
+        if let root {
+            for swipe in others + [active].compactMap({ $0 }) where swipe.element?.swipeFields.map({ swipe.lists == LoomSwipeOptionLists($0) }) != true && !sync(swipe, root, clock.now) { drop(swipe) }
+        }
+        switch held?.kind {
+        case .row where active != nil: gesture = .row
+        case .drag: gesture = .held(isReveal: true)
+        case .view: gesture = .held(isReveal: false)
+        case .row, nil:
+            switch gesture {
+            case .row, .held: gesture = nil
+            default: break
+            }
+        }
+    }
+
+    func resume(_ held: LoomRustSwipe.Held, on e: Element) {
+        switch held.kind {
+        case .row: break
+        case .drag: gesture = .drag(LoomSwipeDragSession(width: e.frame.width, samples: held.samples) { e })
+        case .view: gesture = .view(e, held.moved)
+        }
+    }
+
+    func answer(_ call: LoomRustSwipe.Call, on e: Element) {
+        if let action = call.isReport ? e.style.onReveal : e.style.onSwipe { perform(action, e, [call.argument]) }
+    }
+
+    private func known(_ row: LoomRustSwipe) -> RowSwipe? { ([open] + closing).lazy.compactMap { $0 }.first { $0.rustId == row.id && $0.direction == row.run.direction } }
+}
+#endif
 
 extension Painter {
     func paint(_ swipe: RowSwipe, under e: Element, on canvas: Canvas, at row: Affine) {

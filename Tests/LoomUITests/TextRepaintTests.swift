@@ -7,6 +7,7 @@ import XCTest
 // A text whose words change repaints and moves only its own layer (Renderer.renderMotion with the layout's move log)
 // instead of the full render walk. Every comparison runs the same edits through a view with that path and through one
 // without it, one after the other, and requires the same elements, layer tree and pixels after every step.
+#if !LOOM_NO_SWIFT_ENGINE
 final class TextRepaintTests: XCTestCase {
     private var windows: [NSWindow] = []
 
@@ -155,8 +156,7 @@ final class TextRepaintTests: XCTestCase {
         let layer = try text(view, "n")
         let frame = layer.frame
         let before = Counts(view)
-        view.runtime.set("count", .int(2))
-        view.updateNow()
+        set(view, "count", .int(2))
         XCTAssertEqual(view.renderer.renders, before.renders)
         XCTAssertEqual(view.renderer.motionRenders, before.motion + 1)
         XCTAssertEqual(view.renderer.textRepaints, before.texts + 1)
@@ -172,8 +172,7 @@ final class TextRepaintTests: XCTestCase {
         VStack { Text("\\(count)").frame(width: 60, height: 20).id("n") }
         """, alone: false)
         let before = Counts(view)
-        view.runtime.set("count", .int(2))
-        view.updateNow()
+        set(view, "count", .int(2))
         XCTAssertEqual(view.renderer.renders, before.renders + 1)
         XCTAssertEqual(view.renderer.textRepaints, before.texts)
         XCTAssertEqual(try text(view, "n").box?.string, "2")
@@ -200,8 +199,7 @@ final class TextRepaintTests: XCTestCase {
         VStack { Text("\\(count)").background("#FF0000").cornerRadius(4).id("n") }
         """)
         let before = Counts(view)
-        view.runtime.set("count", .int(22))
-        view.updateNow()
+        set(view, "count", .int(22))
         XCTAssertEqual(view.renderer.renders, before.renders + 1)
         XCTAssertEqual(view.renderer.textRepaints, before.texts)
         XCTAssertEqual(try text(view, "n").box?.string, "22")
@@ -386,3 +384,4 @@ private struct Rng {
     mutating func chance(_ p: Double) -> Bool { Double(next() % 10_000) / 10_000 < p }
     mutating func pick<T>(_ xs: [T]) -> T { xs[int(0, xs.count)] }
 }
+#endif

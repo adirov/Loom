@@ -31,11 +31,6 @@ final class PortableViewPictureTests: HeldMotionTestCase {
         LoomBitmap.image((0 ..< height).flatMap { y in (0 ..< width).flatMap { pixel($0, y) } }, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
     }
 
-    private func pixel(_ image: LoomPixelImage?, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let image = try XCTUnwrap(image), grid = try XCTUnwrap(image.bgraPixels(space: LoomRasterSpace.sRGB)), start = y * grid.bytesPerRow + x * 4
-        return Array(grid.pixels[start ..< start + 4])
-    }
-
     private final class Mounted: LoomHostedLayer {
         let mountLayer: LoomHostLayer
         init(_ layer: SimpleLayer) { mountLayer = layer }

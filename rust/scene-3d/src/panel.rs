@@ -328,6 +328,9 @@ impl PagePanels {
                 0.01
             };
             let mut card = loom_raster_3d::Panel::new(img.clone());
+            if view.pixels == Some([img.width(), img.height()]) {
+                card.extent = [w, h].map(|side| (side * scale) as f32);
+            }
             card.world = p.world;
             card.world[0] = card.world[0].map(|x| x * (w as f32 * units));
             card.world[1] = card.world[1].map(|x| x * (h as f32 * units));

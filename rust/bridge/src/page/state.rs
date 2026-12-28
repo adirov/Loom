@@ -81,6 +81,28 @@ fn outcome(session: &Session<'_>, before: u64) -> Option<Vec<u8>> {
     Some(out.0)
 }
 
+fn glass_press(page: &mut Page<'_>, point: loom_runtime::controls::Point, external: bool) -> Option<Vec<u8>> {
+    use loom_runtime::controls::page::GlassPress;
+    let (tag, at) = match page.glass_press(point).ok()? {
+        GlassPress::Nobody => return Some(vec![0]),
+        GlassPress::Glass(at) => (1, at),
+        GlassPress::Outside(at) if external => (2, at),
+        GlassPress::Outside(_) => return Some(vec![2]),
+    };
+    let frame = page.control_frame(at).ok()?;
+    let session = page.snapshot().ok()?.session;
+    let items = session.instances();
+    let item = items.get(at as usize)?;
+    let mut out = frame::Writer(vec![tag]);
+    out.u32(item.node.0)?;
+    out.u32(crate::mac_display::name(items, at as usize))?;
+    out.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+    if tag == 2 {
+        host::append_press(session, at, &mut out.0)?;
+    }
+    Some(out.0)
+}
+
 pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
     bytes(|| {
         let handle = find::<PageHandle>(id)?;
@@ -157,7 +179,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         })
                         .ok()?;
                 }
-                [Input::Text(command @ ("pointer" | "pointerWithRipples")), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age] => {
+                [Input::Text(command @ ("pointer" | "pointerWithRipples")), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age, ref external @ ..] if matches!(external, [] | [Input::Bool(_)]) => {
                     use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}, page::PointerRoute};
                     let event = super::interaction::control(event)?;
                     let point = match event {
@@ -174,6 +196,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         None => PointerRoute::Page,
                     };
                     if route == PointerRoute::Platform { return None; }
+                    let glass = match event {
+                        Control::ClickPress { point, .. } => glass_press(&mut live.page, point, matches!(external, [Input::Bool(true)])),
+                        _ => None,
+                    };
                     let mut surface = live.surface;
                     surface.now = number(now)?;
                     let modifiers = integer(mods)?;
@@ -210,7 +236,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         _ => None,
                     };
                     let cursor = if let Some(at) = point { live.page.cursor_at(at, buttons).ok()?.unwrap_or("") } else { "" };
-                    pointer_result = Some((changed, allows_focus, cursor.to_owned(), hold));
+                    pointer_result = Some((changed, allows_focus, cursor.to_owned(), hold, glass));
                 }
                 [Input::Text("drop"), Input::Text(phase), x, y, kinds, Input::List(paths), Input::Text(content), Input::Text(board)] => {
                     use loom_runtime::controls::{Point, drops::{DropContents, DropKinds}};
@@ -287,6 +313,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         _ => return None,
                     };
                     live.page.follow_row_moves(integer::<u8>(fades)? != 0, backdrop);
+                    return Some(vec![1]);
+                }
+                [Input::Text("swipes"), Input::List(rows)] => {
+                    let rows = rows.iter().map(|&row| super::swipes::read(row)).collect::<Option<Vec<_>>>()?;
+                    live.page.restore_swiped_rows(rows);
                     return Some(vec![1]);
                 }
                 [Input::Text("suspend")] => {
@@ -370,12 +401,13 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let mut reply = outcome(live.page.snapshot().ok()?.session, before)?;
             reply.extend(drop_result.map(u8::from));
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
-            if let Some((changed, allows_focus, cursor, hold)) = pointer_result {
+            if let Some((changed, allows_focus, cursor, hold, glass)) = pointer_result {
                 let mut writer = frame::Writer(reply);
                 writer.byte(changed.into())?;
                 writer.byte(allows_focus.into())?;
                 writer.string(&cursor)?;
                 writer.floats(&[hold.unwrap_or(-1.)])?;
+                if let Some(glass) = glass { writer.put(&glass)?; }
                 return Some(writer.0)
             }
 

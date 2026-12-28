@@ -131,15 +131,19 @@ final class LoomSpriteView: SKView, SpriteHost {
 
 extension LoomView {
     func syncSprites() {
-        guard !renderer.sprites.isEmpty || !spriteViews.isEmpty else { return }
+        let sprites = hostedSprites
+        guard !sprites.isEmpty || !spriteViews.isEmpty else { return }
         var views: [ObjectIdentifier: LoomSpriteView] = [:]
         swap(&views, &spriteViews)
         defer { swap(&views, &spriteViews) }
         func frame(_ element: Element) -> CGRect? {
+            if let layer = element.appKitLayer, rustPage?.sprites[ObjectIdentifier(layer)] != nil {
+                return layer.superlayer == nil ? nil : layer.convert(layer.bounds, to: self.layer)
+            }
             if let page = rustPage, page.isLive { return page.displayFrame(element).map(viewRect(fromProjection:)) }
             return element.appKitLayer?.superlayer == nil ? nil : rect(of: element)
         }
-        LoomSpriteView.sync(renderer.sprites, in: &views, frame: frame, attach: addSubview) { view, e in
+        LoomSpriteView.sync(sprites, in: &views, frame: frame, attach: addSubview) { view, e in
             let particles = SpriteParticles(e.style.particles, image: e.style.image, foreground: e.style.foreground)
             let theme = appliedTheme
             view.configure(particles, isDark: theme.isDark, limit: SpriteLimit(particles: LoomLimits.of(trust).particles),

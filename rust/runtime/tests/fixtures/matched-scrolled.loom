@@ -1,0 +1,14 @@
+state chosen = 0
+on choose(i) {
+    chosen = i
+}
+ScrollView(.horizontal, reveal: "tab." + str(chosen), justify: .center) {
+    for i in range(9) key i {
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#808080").frame(width: 61.5 + i, height: 12)
+            if i == chosen {
+                HStack(spacing: 0) { Rect().fill("#3e88f7").fillWidth().frame(height: 3).matchedGeometry("one").animation(duration: 0.15, curve: "easeOut").id("line") }.padding(h: 10, top: 27)
+            }
+        }.frame(height: 30).id("tab." + str(i))
+    }
+}.frame(height: 30).fillWidth()

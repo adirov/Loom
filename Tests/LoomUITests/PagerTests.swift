@@ -79,8 +79,7 @@ final class PagerTests: OneWindowTestCase {
 
     func testScrollKeysActOnTheSelectedPage() throws {
         let view = try make()
-        view.runtime.set("page", .int(1))
-        view.updateNow()
+        set(view, "page", .int(1))
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: try XCTUnwrap(window).windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
             isARepeat: true, keyCode: 49))
@@ -117,8 +116,7 @@ final class PagerTests: OneWindowTestCase {
         XCTAssertTrue(view.automationKey("shift+tab"))
         XCTAssertTrue(view.focused === first)
 
-        view.runtime.set("page", .int(1))
-        view.updateNow()
+        set(view, "page", .int(1))
         XCTAssertTrue(view.automationKey("return"))
         XCTAssertEqual(view.runtime.value(of: "used"), .string(""))
         view.focus(before)
@@ -294,8 +292,7 @@ final class PagerTests: OneWindowTestCase {
     func testAFarSelectionSlidesInFromTheNextSlot() throws {
         let view = try make()
         let pager = try element(view, "pager"), p0 = try element(view, "p0"), p1 = try element(view, "p1"), p2 = try element(view, "p2")
-        view.runtime.set("page", .int(2))
-        view.updateNow()
+        set(view, "page", .int(2))
         XCTAssertEqual(p2.frame.minX, 800)
         XCTAssertEqual(p0.frame.minX, 400)
         XCTAssertEqual(spring(pager)?.fromValue as? CGFloat, -400, "the leaving page sits next to the new one, as SectionViewController's ±1 frames")
@@ -468,13 +465,11 @@ final class PagerTests: OneWindowTestCase {
         let p0 = try element(view, "p0"), p1 = try element(view, "p1")
         view.scroll(p0, toOffset: 200, animated: false)
         XCTAssertEqual(p0.scrollOffset.y, 200)
-        view.runtime.set("page", .int(1))
-        view.updateNow()
+        set(view, "page", .int(1))
         waitUntil { p0.renderObject == nil }
         XCTAssertNil(p0.renderObject)
         XCTAssertEqual(p1.scrollOffset.y, 0)
-        view.runtime.set("page", .int(0))
-        view.updateNow()
+        set(view, "page", .int(0))
         waitUntil { p1.renderObject == nil }
         XCTAssertEqual(p0.scrollOffset.y, 200)
         XCTAssertEqual(view.visualScrollOffset(of: p0).y, 200, "the page comes back at its offset")
@@ -522,12 +517,10 @@ final class PagerTests: OneWindowTestCase {
         XCTAssertTrue(hidden.allSatisfy { $0.measuredFor == nil })
         let settled = texts(p0).map(\.frame)
 
-        view.runtime.set("page", .int(1))
-        view.updateNow()
+        set(view, "page", .int(1))
         XCTAssertEqual(texts(p1).map(\.frame), settled, "the page settles exactly like the one that was shown")
         view.setFrameSize(NSSize(width: 360, height: 330))
-        view.runtime.set("page", .int(0))
-        view.updateNow()
+        set(view, "page", .int(0))
         XCTAssertEqual(p0.frame.size, CGSize(width: 360, height: 330))
         XCTAssertEqual(texts(p0).map(\.frame), texts(p1).map(\.frame), "a page that was shown before follows the new width when it returns")
     }
@@ -553,8 +546,7 @@ final class PagerTests: OneWindowTestCase {
         XCTAssertFalse(view.layoutEngine.hasDeferredResize)
         XCTAssertEqual(p0.frame, CGRect(x: 0, y: 0, width: 350, height: 330))
         let settled = texts(p1).map(\.frame)
-        view.runtime.set("page", .int(0))
-        view.updateNow()
+        set(view, "page", .int(0))
         XCTAssertEqual(texts(p0).map(\.frame), settled)
     }
 
@@ -626,7 +618,7 @@ final class PagerTests: OneWindowTestCase {
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16)])
         XCTAssertTrue(p1.rendered)
         XCTAssertEqual(pager.scrollOffset.x, 0)
-        XCTAssertFalse(view.layoutEngine.holdsLayout(in: p1))
+        XCTAssertFalse(view.holdsLayout(in: p1))
         XCTAssertTrue(texts(p1).contains { $0.measuredFor != nil })
         let attached = view.layoutEngine.measureCount
         drag(view, [(-30, PagerTests.changed, 32), (-30, PagerTests.changed, 48)])
@@ -644,8 +636,7 @@ final class PagerTests: OneWindowTestCase {
             { view in view.runtime.set("page", .int(2)); view.updateNow() },
             { view in
                 view.runtime.set("third", PagerTests.rows("third", long: 9))
-                view.runtime.set("page", .int(2))
-                view.updateNow()
+                set(view, "page", .int(2))
             },
             { view in
                 for start in [UInt64(1000), 1100] {
@@ -682,8 +673,7 @@ final class PagerTests: OneWindowTestCase {
                 if swipes {
                     drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16)])
                 } else {
-                    view.runtime.set("page", .int(1))
-                    view.updateNow()
+                    set(view, "page", .int(1))
                 }
                 if i == 4 { view.viewDidEndLiveResize() }
                 try assertLaidOut(view, "p1")
@@ -723,7 +713,7 @@ final class PagerTests: OneWindowTestCase {
         view.requestScroll(LoomScrollRequest(id: "p1", target: .reveal(gap: 0), animated: false))
         view.updateNow()
         XCTAssertGreaterThan(scroll.contentSize.height, before)
-        XCTAssertFalse(view.layoutEngine.holdsLayout(in: p1))
+        XCTAssertFalse(view.holdsLayout(in: p1))
     }
 
     func testTheSegmentsPillFollowsThePositionAndSpringsOnTheSettle() throws {
@@ -753,8 +743,7 @@ final class PagerTests: OneWindowTestCase {
             (1.75, 1), (.infinity, 2), (0, 0), (.nan, 0), (-.infinity, 0), (2, 2),
         ]
         for (value, expected) in selections {
-            view.runtime.set("selection", .double(value))
-            view.updateNow()
+            set(view, "selection", .double(value))
             XCTAssertEqual(layer.selectedIndex, expected, "\(value)")
         }
     }

@@ -55,7 +55,9 @@ final class ThemeColourTests: XCTestCase {
         dark.isDark = true
         dark.colors["accent"] = CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
         XCTAssertEqual(rgba(dark.color(ColorRef(.string("accent+black~0.5")), default: "clear")), [0, 0, 128, 255])
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(ThemeVocabularyProbe.tokens("accent*0.8+white@0.2~0.5"), ["accent", "white"])
+        #endif
     }
 
     func testHSLMatchesCSS() {
@@ -222,8 +224,10 @@ final class ThemeColourTests: XCTestCase {
     }
 }
 
+#if !LOOM_NO_SWIFT_ENGINE
 private enum ThemeVocabularyProbe {
     static func tokens(_ s: String) -> [String] {
         ColorRef(.string(s)).map { Codegen.tokens(in: $0) } ?? []
     }
 }
+#endif

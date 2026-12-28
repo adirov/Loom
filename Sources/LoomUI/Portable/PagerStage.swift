@@ -6,9 +6,11 @@ typealias LoomPaging = LoomPagingState
 final class LoomViewPaging {
     var gesture = LoomPaging()
     weak var pager: Element?
+    func reset() { gesture.reset(); pager = nil }
 }
 
 protocol PagerStage: AnyObject {
+    var inputPage: LoomInputPage? { get }
     var runtime: LoomRuntime { get }
     var paging: LoomViewPaging { get }
     var revealedElement: Element? { get }
@@ -55,10 +57,12 @@ extension LoomView: PagerStage {
 }
 
 extension PagerStage {
+    var inputPage: LoomInputPage? { nil }
     func pagerScrollWheel(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
         guard runtime.hasPagers else { return false }
         if event.eventPhase.contains(.began) || event.eventPhase.contains(.mayBegin) {
-            paging.pager = hit(runtime.root, p) { $0.isPager && $0.pageCount > 1 }?.0
+            if let inputPage { paging.pager = inputPage.pager(at: p) }
+            else { paging.pager = hit(runtime.root, p) { $0.isPager && $0.pageCount > 1 }?.0 }
         }
         let target = paging.pager
         let sign: CGFloat = target?.rightToLeft == true ? -1 : 1
@@ -92,7 +96,11 @@ extension PagerStage {
         let neighbor = delta > 0 ? e.selectedPage - 1 : e.selectedPage + 1
         guard neighbor >= 0, neighbor < e.pageCount, drawnContains(e, p) else { return false }
         if case let .record(options)? = revealedElement?.style.reveal, options["edge"] != nil { return false }
-        guard !runtime.hasBlocksPaging || !LoomWheelGuard.holdsPages(under: hit(runtime.root, p) { _ in true }?.0) else { return false }
+        if runtime.hasBlocksPaging {
+            if loomRustControls, let page = inputPage {
+                if page.blocksPaging(p) { return false }
+            } else if LoomWheelGuard.holdsPages(under: hit(runtime.root, p) { _ in true }?.0) { return false }
+        }
         let blocker = hit(runtime.root, p) { x in
             (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (!x.style.disabled && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
         }?.0
@@ -188,10 +196,9 @@ extension PagerStage {
     }
 
     func endPaging() {
-        paging.gesture.reset()
-        guard let e = paging.pager else { return }
-        paging.pager = nil
-        guard e.isTurningPages else { return }
+        let e = paging.pager
+        paging.reset()
+        guard let e, e.isTurningPages else { return }
         _ = endGlide(of: e)
         restPager(e)
     }

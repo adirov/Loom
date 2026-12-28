@@ -146,6 +146,13 @@ pub struct Presenter {
 }
 
 impl Presenter {
+    #[cfg(feature = "capture")]
+    fn forget_blurs(&mut self) {
+        super::swap(&mut self.stage);
+        stage(|stage| stage.layers.forget_blurs());
+        super::swap(&mut self.stage);
+    }
+
     pub fn present_page<'a>(
         &mut self,
         window: &mut Window,
@@ -433,6 +440,7 @@ struct Batch<'a> {
     old_text_is_drawn: bool,
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
+    sweeps: Vec<(usize, std::rc::Rc<scene_batch::Sweep>)>,
     stops: Vec<(usize, Frame, f64)>,
     wholes: Vec<exit_groups::Whole>,
     blend: Option<super::Blend>,
@@ -483,6 +491,7 @@ impl<'a> Batch<'a> {
             old_text_is_drawn: false,
             bending: None,
             has_edge: false,
+            sweeps: Vec::new(),
             stops: Vec::new(),
             wholes: Vec::new(),
             blend: None,

@@ -1,5 +1,6 @@
 use super::{access, carry, drops, field, frame, group, held_keys, media, place, pointer, shader, stage, surface, window, wm};
 use gpui::{AnyWindowHandle, App, DisplayId, Window};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -45,6 +46,7 @@ impl Kept {
 struct Pane {
     id: u32,
     window: AnyWindowHandle,
+    can_stay_on_top: bool,
     active: bool,
     visible: bool,
     undrawn: bool,
@@ -118,12 +120,22 @@ pub fn windows() -> Vec<AnyWindowHandle> {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.window).collect())
 }
 
+fn supports_on_top(handle: RawWindowHandle) -> bool {
+    matches!(handle, RawWindowHandle::Win32(_) | RawWindowHandle::Xcb(_))
+}
+
+#[ffi_export]
+pub fn loom_host_can_stay_on_top() -> bool {
+    OPEN.with_borrow(|open| open.first().is_some_and(|pane| pane.can_stay_on_top))
+}
+
 pub fn opened(id: u32, window: &Window) {
     #[cfg(target_os = "windows")]
     super::window_handle::opened(id, window);
     super::shield::cover();
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
-    let pane = Pane { id, window: window.window_handle(), active: false, visible: true, undrawn: false, shielded: false };
+    let can_stay_on_top = HasWindowHandle::window_handle(window).is_ok_and(|handle| supports_on_top(handle.as_raw()));
+    let pane = Pane { id, window: window.window_handle(), can_stay_on_top, active: false, visible: true, undrawn: false, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {
         open.push(pane);
         open.len() == 1
@@ -391,6 +403,15 @@ mod tests {
     use gpui::{
         AppContext, Bounds, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
     };
+
+    #[test]
+    fn only_native_windows_with_stacking_support_offer_pin() {
+        use raw_window_handle::{WaylandWindowHandle, Win32WindowHandle, XcbWindowHandle};
+        use std::{num::{NonZeroIsize, NonZeroU32}, ptr::NonNull};
+        assert!(supports_on_top(Win32WindowHandle::new(NonZeroIsize::MIN).into()));
+        assert!(supports_on_top(XcbWindowHandle::new(NonZeroU32::MIN).into()));
+        assert!(!supports_on_top(WaylandWindowHandle::new(NonNull::dangling()).into()));
+    }
 
     #[derive(Debug, PartialEq)]
     enum Got {

@@ -5,7 +5,7 @@ use crate::{
         Point,
         field_drag::FieldRoom,
         actions::{Actions, Tap},
-        batch::{CapturedInstances, Change, Controls, TimedInput},
+        batch::{CapturedInstances, Change, Controls, Pinch, TimedInput},
         drops::{DropContents, DropShield, DropTargets, accepts, lands},
         edit_menu::{Correction, EditMenu, EditMenus, EditOffer, ShownEditMenu},
         hover::{CursorName, cursor_kind},
@@ -628,6 +628,19 @@ impl<'doc> Page<'doc> {
         self.host_changed |= self.layout.set_host_rows(rows);
     }
 
+    pub fn swiped_rows(&self) -> Vec<crate::controls::reveal::RowState> {
+        self.layout.row_states()
+    }
+
+    pub fn restore_swiped_rows(&mut self, rows: Vec<crate::controls::reveal::RowState>) {
+        self.layout.restore_rows(rows);
+        self.host_changed = true;
+    }
+
+    pub fn held_swipe(&self) -> Option<crate::controls::swipe::Held> {
+        self.interaction.as_ref()?.controls.held_swipe()
+    }
+
     pub fn follow_row_moves(&mut self, fades: bool, backdrop: Option<&str>) {
         if self.layout.follow_row_moves(fades, backdrop) && self.display.drawing().is_some() {
             self.layout.redraw();
@@ -1247,6 +1260,13 @@ impl<'doc> Page<'doc> {
         self.interaction.as_ref()?.controls.hold_deadline()
     }
 
+    pub fn glass_press(&mut self, point: Point) -> Result<crate::controls::page::GlassPress> {
+        self.sync_controls()?;
+        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = interaction.view.scene().ok_or(Error::PageFault)?;
+        scene.glass_press(&self.session, &self.layout, point)
+    }
+
     pub fn needs_platform_pointer(&mut self, point: Point, press: bool) -> Result<bool> {
         Ok(self.pointer_route(point, press)? == crate::controls::page::PointerRoute::Platform)
     }
@@ -1402,12 +1422,30 @@ impl<'doc> Page<'doc> {
         self.after_slide(slide, |controls, scene, _| controls.wheel_handler(scene, point))
     }
 
+    pub fn pinch_handler(&mut self, kind: Pinch, point: Point, slide: Option<Scroll>) -> Result<Option<u32>> {
+        if !self.session.document().facts().has_pinch {
+            return Ok(None);
+        }
+        self.after_slide(slide, |controls, scene, _| controls.pinch_handler(scene, kind, point))
+    }
+
     pub fn wheel_blocked(&mut self, point: Point, paging: bool, slide: Option<Scroll>) -> Result<bool> {
         if paging || !self.session.document().facts().has_swallows_scroll {
             return Ok(false);
         }
         self.after_slide(slide, |controls, scene, _| {
             scene.targets.get(scene.root as usize).is_some_and(|t| t.swallows_in_tree) && controls.wheel_blocked(scene, point)
+        })
+    }
+
+    /// True when a swipe or wheel that starts at `point` must not page a `Pager`:
+    /// the topmost drawn view there is flagged `blocksPaging`, or is inside one.
+    pub fn paging_blocked(&mut self, point: Point, slide: Option<Scroll>) -> Result<bool> {
+        if !self.session.document().facts().has_blocks_paging {
+            return Ok(false);
+        }
+        self.after_slide(slide, |controls, scene, _| {
+            scene.targets.get(scene.root as usize).is_some_and(|t| t.blocks_paging_in_tree) && controls.paging_blocked(scene, point)
         })
     }
 
@@ -2443,6 +2481,20 @@ impl<'doc> Page<'doc> {
         spot(&self.layout, point, false)
     }
 
+    pub fn field_edit(&self) -> Option<&crate::controls::field::TextEdit> {
+        let state = self.interaction.as_ref()?;
+        state.controls.focus?;
+        state.typing.as_ref().map(|typing| &typing.editor.edit)
+    }
+
+    fn field_to_focus(&mut self, place: Option<usize>) -> Result<Option<u32>> {
+        self.sync_controls()?;
+        let view = &self.interaction.as_ref().ok_or(Error::PageFault)?.view;
+        let targets = view.targets().iter().enumerate();
+        let mut fields = targets.filter(|(_, target)| target.control.kind == crate::controls::widgets::Kind::Field);
+        Ok(place.and_then(|place| fields.nth(place)).map(|(id, _)| id as u32))
+    }
+
     pub fn type_into(
         &mut self,
         input: crate::controls::typing::Typed<'_>,
@@ -2452,27 +2504,30 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<crate::controls::typing::Outcome> {
-        use crate::controls::{field_display::FieldUpdate, typing::Typing};
+        use crate::controls::{field_display::FieldUpdate, typing::{Outcome, Typed, Typing}};
         self.step(&[], &[], surface, host)?;
         self.sync_controls()?;
-        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
-        if let crate::controls::typing::Typed::Focus(place, _) = input {
-            let found = place.and_then(|place| {
-                let targets = interaction.view.targets().iter().enumerate();
-                let mut fields = targets.filter(|(_, t)| t.control.kind == crate::controls::widgets::Kind::Field);
-                fields.nth(place).map(|(id, _)| id as u32)
-            });
-            interaction.controls.set_focus(found);
+        let mut committed = None;
+        if let Typed::Focus(place, _) = input {
+            if self.field_to_focus(place)? != self.interaction.as_ref().and_then(|state| state.controls.focus) {
+                if self.field_edit().is_some_and(|edit| edit.marked().is_some()) {
+                    committed = self.type_into(Typed::Unmark, rules, rows, system, surface, host)?.stored;
+                }
+                let next = self.field_to_focus(place)?;
+                self.move_focus(next, surface, host)?;
+                self.sync_controls()?;
+                if let Some(state) = &mut self.interaction {
+                    state.typing = None;
+                }
+            }
         }
+        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let focused = interaction.controls.focus.and_then(|id| {
             let target = interaction.view.targets().get(id as usize)?;
             (target.control.kind == crate::controls::widgets::Kind::Field && !target.control.disabled).then_some(id)
         });
         let Some(instance) = focused else {
-            if matches!(input, crate::controls::typing::Typed::Focus(_, _)) {
-                self.present_with_field(surface, host, false, None, None)?;
-            }
-            return Ok(Default::default());
+            return Ok(Outcome { stored: committed, ..Outcome::default() });
         };
         let node = &self.session.instances()[instance as usize];
         let identity = node.identity;
@@ -2485,7 +2540,7 @@ impl<'doc> Page<'doc> {
         let text = self.layout.content(&self.session, instance)?.0;
         let typing = match &mut interaction.typing {
             Some(typing) if typing.identity == identity => {
-                typing.follow(&text);
+                typing.follow(rules, &text).map_err(|_| Error::InvalidReference)?;
                 typing
             }
             slot => slot.insert(Typing::new(identity, &text, lines > 1, 0, system)),
@@ -2493,13 +2548,23 @@ impl<'doc> Page<'doc> {
         let mut outcome = typing
             .apply(rules, rows, system, input)
             .map_err(|_| Error::InvalidReference)?;
+        outcome.stored = committed;
+        if outcome.left {
+            self.move_focus(None, surface, host)?;
+            if let Some(state) = &mut self.interaction {
+                state.typing = None;
+            }
+            return Ok(outcome);
+        }
         if !outcome.handled {
             return Ok(outcome);
         }
         self.layout.field_hold = Some((identity, typing.drag.hold()));
+        let saved = typing.synced.unsaved(rules, &typing.editor, false).map_err(|_| Error::InvalidReference)?;
+        let saved = saved.map(str::to_owned);
         let edit = typing.editor.edit.clone();
-        let typed = edit.committed_text();
-        if typed != text {
+        let captured = interaction.controls.capture(&mut self.session);
+        if let Some(typed) = saved.as_deref() {
             let value = [crate::session::Input::Text(typed)];
             let mut events = Vec::new();
             match binding {
@@ -2515,16 +2580,13 @@ impl<'doc> Page<'doc> {
             if !events.is_empty() {
                 self.session.step_with_more(&mut self.layout, &events)?;
             }
-            if let Some(element) = self.layout.element(instance as usize) {
+            if let Some(element) = self.layout.live(identity) {
                 self.layout.layout.tree.invalidate_from(element);
             }
         }
-        let captured = self
-            .interaction
-            .as_ref()
-            .map(|state| state.controls.capture_instances(self.session.instances()));
         let update = FieldUpdate { identity, edit: &edit, key_window: !surface.inactive };
-        self.present_with_field(surface, host, false, Some(update), captured)?;
+        self.present_with_field(surface, host, false, Some(update), Some(captured))?;
+        self.leave_unseen_focus(host)?;
         Ok(outcome)
     }
 
@@ -2841,15 +2903,19 @@ impl<'doc> Page<'doc> {
         if !removed && !closed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
             return Ok(());
         }
+        self.move_focus(None, self.surface, host)
+    }
+
+    fn move_focus(&mut self, next: Option<u32>, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
-            state.controls.set_focus(None);
+            state.controls.set_focus(next);
             let captured = state.controls.capture(&mut self.session);
             self.session.project(|session| {
-                state.actions.dispatch(session, state.view.targets(), &[Change::Focus(None)], |_, _, _| Tap::default())
+                state.actions.dispatch(session, state.view.targets(), &[Change::Focus(next)], |_, _, _| Tap::default())
             })?;
-            self.present_with_field(self.surface, host, false, None, Some(captured))
+            self.present_with_field(surface, host, false, None, Some(captured))
         }))
         .unwrap_or(Err(Error::PageFault));
         self.settle(&result);
@@ -2946,13 +3012,13 @@ impl<'doc> Page<'doc> {
             ..crate::display::Stage::at(surface.now)
         };
         if let Some(state) = &mut self.interaction {
-            let pointed = match &captured {
-                Some(captured) => captured.pointed(),
-                None => state.controls.pointed(self.session.instances()),
+            let (pointed, focus) = match &captured {
+                Some(captured) => (captured.pointed(), captured.focus(self.session.instances())),
+                None => (state.controls.pointed(self.session.instances()), state.controls.focus),
             };
             self.layout.point(&self.session, pointed)?;
             let in_front = state.typing.as_ref().map(|_| !surface.inactive);
-            self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, in_front)?;
+            self.layout.focus_outline_at(&self.session, focus, &mut state.view, surface.now, field, in_front)?;
             self.layout.follow_held_token(&self.session)?;
         }
         self.layout.follow_misspelled(&self.session)?;

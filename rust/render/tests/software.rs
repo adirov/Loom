@@ -345,13 +345,40 @@ fn malformed_glyph_masks_are_refused_even_beyond_the_clip() {
     assert!(image.bgra().iter().all(|&b| b == 0));
 }
 
+fn text_display() -> (Display, DisplayList<'static>) {
+    use loom_render::{
+        TableRange,
+        runtime::{Align, DisplayLayer, Op},
+    };
+
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer {
+        element: 0,
+        instance: 0,
+        frame: frame(),
+        clip: frame(),
+        opacity: 0.5,
+        ops: 0,
+    });
+    display.ops.push(Op::Text {
+        frame: frame(),
+        color: [1.; 4],
+        align: Align::Start,
+    });
+    let list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    (display, list)
+}
+
 #[test]
 fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
     use loom_render::{
-        TableRange,
-        page_text::{QuoteBox, TextBackground, TextLayer},
+        geometry::Affine,
+        page_text::{BlockPart, QuoteBox, TextBackground, TextLayer},
         quote_bar::QuoteBar,
-        runtime::{Align, Bindings, DisplayLayer, Op, Rgba},
+        runtime::{Align, Bindings, DisplayLayer, Rgba},
         search_icon::{IconMark, SearchIcon},
     };
 
@@ -375,24 +402,7 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
         }
     }
 
-    let mut display = Display::default();
-    display.layers.push(DisplayLayer {
-        element: 0,
-        instance: 0,
-        frame: frame(),
-        clip: frame(),
-        opacity: 0.5,
-        ops: 0,
-    });
-    display.ops.push(Op::Text {
-        frame: frame(),
-        color: [1.; 4],
-        align: Align::Start,
-    });
-    let list = DisplayList {
-        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
-        ..Default::default()
-    };
+    let (display, list) = text_display();
     let draw = |resources: &dyn Bindings| {
         paint_with_text(
             surface(2.),
@@ -441,35 +451,272 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
         bar: QuoteBar::new([0.; 4], None, None),
         header: None,
     }];
-    for (layer, reason) in [
-        (
-            TextLayer {
-                backgrounds: &backgrounds,
-                ..entry
-            },
-            "text background",
-        ),
-        (
-            TextLayer {
-                spoilers: &spoilers,
-                ..entry
-            },
-            "text spoiler",
-        ),
-        (
-            TextLayer {
-                icons: &icons,
-                ..entry
-            },
-            "text icon",
-        ),
-        (TextLayer { quotes, ..entry }, "text quote"),
+    for layer in [
+        TextLayer {
+            backgrounds: &backgrounds,
+            ..entry
+        },
+        TextLayer { quotes, ..entry },
+        TextLayer {
+            icons: &icons,
+            ..entry
+        },
     ] {
-        assert_eq!(
-            draw(&Cached(layer)).err(),
-            Some(PaintError::Unsupported(reason))
-        );
+        assert_eq!(draw(&Cached(layer)).unwrap().bgra(), image.bgra());
     }
+    let green = TextBackground {
+        color: 0x00ff00ff,
+        ..backgrounds[0]
+    };
+    for (covers_text, expected) in [(false, [0, 96, 64, 160]), (true, [0, 128, 32, 160])] {
+        let painted = draw(&Cached(TextLayer {
+            backgrounds: &[TextBackground {
+                covers_text,
+                ..green
+            }],
+            ..entry
+        }))
+        .unwrap();
+        assert_eq!(painted.bgra().as_chunks::<4>().0[32], expected);
+    }
+    let block = |group| TextBackground {
+        block: Some(BlockPart::Rect {
+            group,
+            radii: [0.; 4],
+        }),
+        ..green
+    };
+    for (group, alpha) in [(0, 128), (1, 192)] {
+        let painted = draw(&Cached(TextLayer {
+            backgrounds: &[block(0), block(group)],
+            ..entry
+        }))
+        .unwrap();
+        assert_eq!(painted.bgra().as_chunks::<4>().0[88], [0, alpha, 0, alpha]);
+    }
+    let quote = QuoteBox {
+        fill: [0., 0., 1., 1.],
+        bar: QuoteBar::new([1., 0., 0., 1.], None, None),
+        ..quotes[0]
+    };
+    let painted = draw(&Cached(TextLayer {
+        quotes: &[quote],
+        clip: Some(Frame {
+            width: 6.,
+            ..frame()
+        }),
+        ..entry
+    }))
+    .unwrap();
+    let pixels = painted.bgra().as_chunks::<4>().0;
+    assert_eq!(pixels[98], [64, 0, 128, 192]);
+    assert_eq!(pixels[102], [128, 0, 0, 128]);
+    assert_eq!(pixels[108], [0; 4]);
+    let slice = |offset: f64| {
+        let striped = QuoteBox {
+            frame: Frame {
+                y: -offset,
+                height: offset + 18.,
+                ..frame()
+            },
+            bar: QuoteBar::new(
+                [1., 0., 0., 1.],
+                Some([0., 1., 0., 1.]),
+                Some([0., 0., 1., 1.]),
+            ),
+            ..quote
+        };
+        draw(&Cached(TextLayer {
+            quotes: &[striped, striped],
+            ..entry
+        }))
+        .unwrap()
+    };
+    assert_eq!(slice(999_900.).bgra(), slice(18.).bgra());
+    assert_eq!(
+        draw(&Cached(TextLayer {
+            spoilers: &spoilers,
+            ..entry
+        }))
+        .err(),
+        Some(PaintError::Unsupported("text spoiler"))
+    );
+    for icon in [SearchIcon::Clear, SearchIcon::Magnifier] {
+        let mark = IconMark {
+            icon,
+            color: 0x00ff00ff,
+            ..icons[0]
+        };
+        let expected = IconMark {
+            color: 0x00ff0080,
+            ..mark
+        }
+        .draw(Affine::IDENTITY, |list| {
+            paint(surface(2.), list, &Display::default()).unwrap()
+        });
+        let shown = draw(&Cached(TextLayer {
+            lines: &[],
+            icons: &[mark],
+            ..entry
+        }))
+        .unwrap();
+        assert!(expected.bgra().iter().any(|&a| a > 0));
+        assert_eq!(shown.bgra(), expected.bgra());
+    }
+    for width in [-1., f64::NAN, f64::MAX] {
+        let frame = Frame { width, ..frame() };
+        let marks = [TextBackground { frame, ..green }];
+        let boxes = [QuoteBox { frame, ..quote }];
+        let invalid = [IconMark { frame, ..icons[0] }];
+        for layer in [
+            TextLayer {
+                backgrounds: &marks,
+                ..entry
+            },
+            TextLayer {
+                quotes: &boxes,
+                ..entry
+            },
+            TextLayer {
+                icons: &invalid,
+                ..entry
+            },
+        ] {
+            assert_eq!(
+                draw(&Cached(layer)).err(),
+                Some(PaintError::Invalid(Error::Geometry))
+            );
+        }
+    }
+}
+
+#[test]
+fn inline_images_keep_the_text_clip_and_emoji_keep_the_outer_clip() {
+    use loom_render::{
+        list::Picture,
+        runtime::{Align, Bindings, DisplayLayer, Rgba},
+        software::{Bitmap, PictureSource, paint_with_pictures},
+    };
+
+    struct Pictures {
+        items: [Picture; 2],
+        emoji: usize,
+        width: f64,
+    }
+    impl Bindings for Pictures {
+        fn text(
+            &self,
+            _: &DisplayLayer,
+            _: Frame,
+            _: Rgba,
+            _: Align,
+        ) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn attachments(&self, _: &DisplayLayer) -> Result<&[Picture], Error> {
+            Ok(&self.items)
+        }
+        fn text_emoji(&self, _: &DisplayLayer) -> Result<usize, Error> {
+            Ok(self.emoji)
+        }
+        fn text_clip(&self, _: &DisplayLayer) -> Result<Option<Frame>, Error> {
+            Ok(Some(Frame {
+                width: self.width,
+                ..frame()
+            }))
+        }
+    }
+    impl PictureSource for Pictures {
+        fn pixels(
+            &self,
+            handle: u32,
+            draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+        ) -> Result<(), PaintError> {
+            let pixel = match handle {
+                1 => [255, 0, 0, 255],
+                2 => [0, 255, 0, 255],
+                _ => return Ok(()),
+            };
+            draw(Bitmap::new([pixel; 16 * 12].as_flattened(), 16, 12, 64).unwrap())
+        }
+    }
+
+    let (mut display, list) = text_display();
+    display.layers[0].clip.width = 7.;
+    let square = Picture {
+        handle: 1,
+        shape: BoxShape {
+            frame: frame(),
+            ..Default::default()
+        },
+        image: frame(),
+        time: 0.,
+        opacity: 0.5,
+        tint: None,
+        grows: 1.,
+    };
+    let mut pictures = Pictures {
+        items: [
+            square,
+            Picture {
+                handle: 2,
+                opacity: 1.,
+                ..square
+            },
+        ],
+        emoji: 1,
+        width: 4.,
+    };
+    let draw = |pictures: &Pictures| {
+        paint_with_pictures(
+            surface(2.),
+            list,
+            RuntimeFrame {
+                display: &display,
+                resources: pictures,
+            },
+            Some(&Letters),
+            pictures,
+        )
+    };
+    for tint in [None, Some(0x0000ffff)] {
+        pictures.items[0].tint = tint;
+        let painted = draw(&pictures).unwrap();
+        for row in painted.bgra().chunks_exact(64) {
+            for (x, pixel) in row.chunks_exact(4).enumerate() {
+                let expected = match x {
+                    0..8 => [32, 128, 0, 160],
+                    8..14 => [0, 128, 0, 128],
+                    _ => [0; 4],
+                };
+                assert_eq!(pixel, expected, "at {x}, tint {tint:?}");
+            }
+        }
+    }
+    pictures.width = 0.;
+    assert!(
+        draw(&pictures)
+            .unwrap()
+            .bgra()
+            .iter()
+            .all(|&channel| channel == 0)
+    );
+    pictures.width = 4.;
+    pictures.items[1].handle = 3;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Unsupported("missing picture"))
+    );
+    pictures.items[0].opacity = f32::NAN;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Invalid(Error::Geometry))
+    );
+    pictures.emoji = 3;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Invalid(Error::Index))
+    );
 }
 
 #[test]
@@ -1772,7 +2019,7 @@ fn frosted_glass_samples_under_groups_and_matches_block_and_blur_limits() {
             quads: &[solid(0., 0., 9., 16., 0xff0000ff), solid(9., 0., 1., 16., 0x0000ffff)],
             glass: &[Glass {
                 shadow: false,
-                frost: Some(Frost { blur: 30., saturation: 1., brightness: 0., tone: 0, tint: 0 }),
+                frost: Some(Frost { blur: 30., saturation: 1., brightness: 0., tone: 0, darken: 0, tint: 0, edge: 0. }),
                 program: TableRange::default(),
                 panel: Quad {
                     shape: BoxShape { frame: Frame { x: 0., y: 0., width: 10., height: 16. }, ..Default::default() },
@@ -1795,7 +2042,7 @@ fn frosted_glass_samples_under_groups_and_matches_block_and_blur_limits() {
                 quads: &[solid(0., 0., 32., 16., 0xff0000ff), solid(32., 0., 32., 16., 0x0000ffff)],
                 glass: &[Glass {
                     shadow: false,
-                    frost: Some(Frost { blur, saturation: 1., brightness: 0., tone: 0, tint: 0 }),
+                    frost: Some(Frost { blur, saturation: 1., brightness: 0., tone: 0, darken: 0, tint: 0, edge: 0. }),
                     program: TableRange::default(),
                     panel: Quad {
                         shape: BoxShape { frame: Frame { x: 0., y: 0., width: 64., height: 16. }, ..Default::default() },
@@ -1809,4 +2056,92 @@ fn frosted_glass_samples_under_groups_and_matches_block_and_blur_limits() {
         .unwrap()
     };
     assert_eq!(capped(200.).bgra(), capped(300.).bgra());
+}
+
+#[test]
+fn scene_drawing_renders_backdrop_blur_darken_progressive_fade_and_fallback() {
+    use loom_runtime::display::{BackdropFilter, Command as SceneCommand, Cover, Fade, Scene, Shell, Step};
+
+    let frame = Frame { x: 0., y: 0., width: 32., height: 32. };
+    let render_backdrop = |filter: BackdropFilter, effects: bool| {
+        let mut scene = Scene::default();
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Fill {
+                shell: Shell { frame: Frame { x: 0., y: 0., width: 16., height: 32. }, radii: [0.; 4], smooth: false },
+                color: [1., 1., 1., 1.],
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element: 1,
+            instance: 1,
+            step: Step::Fill {
+                shell: Shell { frame: Frame { x: 16., y: 0., width: 16., height: 32. }, radii: [0.; 4], smooth: false },
+                color: [0., 0., 1., 1.],
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element: 2,
+            instance: 2,
+            step: Step::Backdrop {
+                shell: Shell { frame, radii: [0.; 4], smooth: false },
+                filter,
+            },
+        });
+        let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
+        let surface = Surface { width: 32., height: 32., scale: 1., effects };
+        paint(surface, drawing.list(), &Display::default()).unwrap()
+    };
+
+    let darkened = BackdropFilter {
+        blur: 6.,
+        saturation: 1.,
+        brightness: 0.,
+        tone: [0.; 4],
+        darken: [0.5, 0.5, 0.5, 1.],
+        tint: [0.; 4],
+        cover: Cover::Material([0.2, 0.2, 0.2, 1.]),
+        corner: 0.,
+    };
+    let on = render_backdrop(darkened, true);
+    let off = render_backdrop(darkened, false);
+    let px = |layer: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        layer.bgra().as_chunks::<4>().0[y * 32 + x]
+    };
+    let mid_on = px(&on, 16, 16);
+    assert!(mid_on[2] > 20 && mid_on[2] <= 132, "{mid_on:?}");
+    let left_on = px(&on, 2, 16);
+    assert!(left_on[2] <= 132, "darken should cap bright white: {left_on:?}");
+    let off_px = px(&off, 2, 16);
+    assert!((off_px[0] as i32 - 51).abs() <= 2 && off_px[3] == 255, "{off_px:?}");
+
+    let progressive = BackdropFilter {
+        blur: 8.,
+        saturation: 1.,
+        brightness: 0.,
+        tone: [0.; 4],
+        darken: [0.; 4],
+        tint: [0., 1., 0., 0.8],
+        cover: Cover::Fade(Fade { edge: 32., rises: false }),
+        corner: 0.,
+    };
+    let faded = render_backdrop(progressive, true);
+    let top_px = px(&faded, 2, 1);
+    let bottom_px = px(&faded, 2, 30);
+    assert!(top_px[1] > top_px[2] + 40, "top stays tinted: {top_px:?}");
+    assert!(bottom_px[2] > 220 && bottom_px[0] > 220, "bottom fades back to white: {bottom_px:?}");
+
+    let unknown = BackdropFilter {
+        blur: 0.,
+        saturation: 1.,
+        brightness: 0.,
+        tone: [0.; 4],
+        darken: [0.; 4],
+        tint: [0.; 4],
+        cover: Cover::Unknown([0., 1., 0., 1.]),
+        corner: 0.,
+    };
+    let fallback = render_backdrop(unknown, true);
+    assert!(px(&fallback, 20, 16)[1] > 150);
 }

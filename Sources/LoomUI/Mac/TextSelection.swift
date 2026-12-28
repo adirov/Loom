@@ -24,6 +24,7 @@ extension LoomView {
     func textBox(_ e: Element) -> TextBox? {
         guard loom_selection_box(e.kind == .text, e.style.hidden) else { return nil }
         guard rustDeferredLayout, rustPage?.isLive == true else { return e.textLayout as? TextBox }
+        if rustPage?.ownsText(e) == true { return textSystem.box(e, maxWidth: e.frame.width) }
         if e.frame.width <= 0 { _ = placesFromPage() }
         guard e.frame.width > 0 else { return nil }
         if let session = runtime.pageSession as? LoomRustSession, let handle = session.handle {
@@ -41,7 +42,7 @@ extension LoomView {
         return textPoint(e, box, local: local)
     }
 
-    private func textPoint(_ e: Element, _ box: TextBox, local: CGPoint) -> CGPoint {
+    func textPoint(_ e: Element, _ box: TextBox, local: CGPoint) -> CGPoint {
         let inset = e.style.padding, content = CGRect(x: inset.leading, y: inset.top, width: e.frame.width - inset.horizontal, height: e.frame.height - inset.vertical)
         let origin = LoomTextSelectionRules.origin(of: box.size, in: content, align: e.style.textAlign)
         let point = loom_selection_local(local.x, local.y, origin.x, origin.y)
@@ -54,6 +55,7 @@ extension LoomView {
            hit.element.style.selectable, let layout = textBox(hit.element) {
             (e, box, local) = (hit.element, layout, textPoint(hit.element, layout, local: hit.local))
         } else {
+            if rustDeferredLayout, rustOnly { return nil }
             if rustDeferredLayout { _ = placesFromPage() }
             guard let (target, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let layout = textBox(target) else { return nil }
             (e, box, local) = (target, layout, textPoint(target, layout, root: p))

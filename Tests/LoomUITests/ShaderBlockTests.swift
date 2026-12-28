@@ -126,7 +126,7 @@ final class ShaderBlockTests: XCTestCase {
     }
 
     func shaded(_ view: LoomView, _ id: String) -> LoomShaderState? {
-        (view.element(id: id)?.renderObject as? LoomLayer)?.shader
+        view.mountedLayer(id)?.shader
     }
 
     func wait(_ condition: () -> Bool) {

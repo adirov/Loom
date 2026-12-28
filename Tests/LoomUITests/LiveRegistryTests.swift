@@ -275,6 +275,7 @@ final class LiveRegistryTests: XCTestCase {
         XCTAssertTrue(registry.prelude.contains("Text(\"two\")"))
         XCTAssertEqual(registry.compilations(of: "screen"), 2)
         XCTAssertNil(registry.sourceURL(for: "chat"))
+        XCTAssertNil(registry.sourceURL(for: "prelude"))
     }
 
     func testBuildProductsAreIgnored() throws {
@@ -289,3 +290,4 @@ final class LiveRegistryTests: XCTestCase {
     }
 }
 #endif
+

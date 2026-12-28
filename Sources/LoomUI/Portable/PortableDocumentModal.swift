@@ -45,6 +45,7 @@ extension LoomHost {
 }
 
 extension LoomHostWindow {
+    public var canStayOnTop: Bool { LoomPresentedWindow.presenter?.supportsOnTop == true }
     var isComposing: Bool {
         if let view = focusTarget as? LoomView, view.isComposingText { return true }
         if let input = focusTarget as? LoomViewInput, input.view?.isComposingText == true { return true }

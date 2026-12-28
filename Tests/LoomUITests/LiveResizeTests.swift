@@ -409,8 +409,7 @@ final class LiveResizeTests: LoomUITestCase {
         XCTAssertFalse(live.needsDisplay())
         XCTAssertNotNil(live.contents)
         let version = live.version
-        view.runtime.set("caption", .string("After"))
-        view.updateNow()
+        set(view, "caption", .string("After"))
         XCTAssertEqual(live.version, version + 1)
         XCTAssertEqual(live.box?.key.text, "After")
         XCTAssertFalse(live.needsDisplay())
@@ -451,8 +450,7 @@ final class LiveResizeTests: LoomUITestCase {
         let layers = try liveLayers()
         try assertDrawn(layers, "Row")
         let versions = layers.map(\.version)
-        view.runtime.set("prefix", .string("Line"))
-        view.updateNow()
+        set(view, "prefix", .string("Line"))
         XCTAssertEqual(try liveLayers().map(\.version), versions.map { $0 + 1 })
         try assertDrawn(try liveLayers(), "Line")
     }
@@ -750,6 +748,7 @@ final class LiveResizeTests: LoomUITestCase {
         let endY = try XCTUnwrap(restFE.verticalListPlace).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
         XCTAssertEqual(endY, anchorScreenY0, accuracy: 0.5, "E-138 anchor must hold when deferred rows settle on live-resize end")
 
+        #if !LOOM_NO_SWIFT_ENGINE
         let settledOffsets = restFE.rowOffsets
         let settledFrames = restFE.children.compactMap { row -> (Int, CGRect)? in
             guard let i = row.locals.last?.asInt, let first = row.layoutChildren.first else { return nil }
@@ -763,6 +762,7 @@ final class LiveResizeTests: LoomUITestCase {
             let row = try XCTUnwrap(restFE.lazyRows?[i])
             XCTAssertEqual(row.layoutChildren.first?.frame, frame)
         }
+        #endif
     }
 
     func testLazyGridLiveResizeSkipsFillGridAndOffscreenCellsAndMatchesColdOnEnd() throws {
@@ -800,13 +800,17 @@ final class LiveResizeTests: LoomUITestCase {
         let realized = gridFE.children.count
         XCTAssertGreaterThan(realized, 120)
 
+        #if !LOOM_NO_SWIFT_ENGINE
         let walks0 = view.layoutEngine.listWalks
+        #endif
         let measures0 = view.layoutEngine.measureCount
         view.viewWillStartLiveResize()
         for w in stride(from: CGFloat(361), through: 440, by: 1) {
             view.setFrameSize(NSSize(width: w, height: 600))
         }
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.layoutEngine.listWalks, walks0, "fixed cellHeight LazyGrid should not re-walk fillGrid on width resize")
+        #endif
         let measuresPerStep = Double(view.layoutEngine.measureCount - measures0) / 80.0
         XCTAssertLessThan(measuresPerStep, Double(realized) * 1.5, "off-screen kept grid cells should be deferred during live resize")
 
@@ -968,8 +972,7 @@ final class LiveResizeTests: LoomUITestCase {
         XCTAssertEqual(flex.updates, 30)
         XCTAssertEqual(field.view.frame.width, 350 - 24, accuracy: 0.5)
 
-        view.runtime.set("title", .string("Updated"))
-        view.updateNow()
+        set(view, "title", .string("Updated"))
         XCTAssertEqual(field.updates, 1)
         view.viewDidEndLiveResize()
     }
@@ -1046,8 +1049,7 @@ final class LiveResizeTests: LoomUITestCase {
         XCTAssertEqual(drift.map(abs).max() ?? 0, 0, "emoji offset from its chip per frame: \(drift)")
         XCTAssertNil(chip.animation(forKey: "position"))
 
-        view.runtime.set("video", .double(120))
-        view.updateNow()
+        set(view, "video", .double(120))
         XCTAssertNotNil(chip.animation(forKey: "position"), "outside a live resize the chip keeps its own animation")
     }
     #endif

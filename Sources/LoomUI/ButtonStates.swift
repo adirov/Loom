@@ -8,14 +8,17 @@ extension Element {
     }
 }
 
-extension Renderer {
+extension LoomPageLayers {
     func stateBackground(_ e: Element, pressed on: Bool, hovered: Bool) -> CGColor? {
         if on, let press = e.style.pressColor { return theme.color(press, default: "highlight") }
         if hovered, !e.style.disabled, let hover = e.style.hoverColor ?? (e.defaultHoverFeedback && e.style.pressColor == nil ? .token("highlight") : nil), let c = theme.colorOrNil(hover) { return c }
         if LoomButtonStatePlan.skipsBackgroundForControl(isSlider: e.kind == .slider, isProgress: e.kind == .progress, isStepSlider: e.kind == .stepSlider) { return nil }
         return theme.colorOrNil(e.style.background) ?? (e.renderObject as? LoomLayer)?.groupBackground
     }
+}
 
+#if !LOOM_NO_SWIFT_ENGINE
+extension Renderer {
     static func stateTarget(_ e: Element) -> Element? {
         var p: Element? = e
         while let x = p {
@@ -66,3 +69,4 @@ extension Renderer {
         visit(t)
     }
 }
+#endif

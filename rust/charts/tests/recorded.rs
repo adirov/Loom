@@ -39,13 +39,27 @@ fn short(answer: &str) -> String {
     format!("{:016x}", answer.bytes().fold(0xcbf29ce484222325, mix))
 }
 
+fn is_near(rust: &str, swift: &str) -> bool {
+    let bits = |word: &str| (word.len() == 16).then(|| u64::from_str_radix(word, 16).ok()).flatten();
+    let same = |(rust, swift): (&str, &str)| {
+        rust == swift || bits(rust).zip(bits(swift)).is_some_and(|(rust, swift)| rust.abs_diff(swift) <= 8)
+    };
+    rust.split(' ').count() == swift.split(' ').count() && rust.split(' ').zip(swift.split(' ')).all(same)
+}
+
 #[test]
 fn answers_are_the_ones_that_swift_gave() {
     let recorded = include_str!("recorded.txt").lines().map(|line| line.rsplit_once(" = ").expect("answer"));
     let cases = recorded.clone().map(|(case, _)| case.split(' ').map(whole).collect::<Vec<_>>().join(" "));
     let answers = compare::answers(&cases.collect::<Vec<_>>().join("\n"));
     assert_eq!(answers.lines().count(), recorded.clone().count());
+    let rounded: Vec<_> = include_str!("rounded.txt").lines().map(|line| line.split_once(' ').expect("answer")).collect();
+    assert!(rounded.iter().all(|(key, swift)| short(swift) == *key));
     for ((case, swift), rust) in recorded.zip(answers.lines()) {
+        // Windows rounds sines and cosines in the last bits differently
+        if cfg!(windows) && rounded.iter().any(|(key, answer)| *key == swift && is_near(rust, answer)) {
+            continue;
+        }
         assert_eq!(short(rust), swift, "{case}\n{rust}");
     }
 }

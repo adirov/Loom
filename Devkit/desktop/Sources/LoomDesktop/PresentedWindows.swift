@@ -18,6 +18,7 @@ final class PresentedWindows: LoomWindowPresenter {
     private var windows: [LoomViewWindow] { ([main] + shown.values.map(\.presented)).compactMap { $0 } }
 
     var hasKeyWindow: Bool { windows.contains(where: \.isKeyWindow) }
+    var supportsOnTop: Bool { loom_host_can_stay_on_top() }
 
     func start(with stage: DesktopStage) {
         (main, runs) = (stage.window, true)

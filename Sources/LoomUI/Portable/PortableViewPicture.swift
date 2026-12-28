@@ -7,7 +7,9 @@ import LoomNavigation
 extension LoomHostView {
     func picture(in region: CGRect, scale: CGFloat? = nil) -> LoomPixelImage? {
         guard let proxy = self as? LoomInteractionView, let document = proxy.host else { return LoomViewPicture.image(of: self, in: region, scale: scale) }
-        return document.whileShown(document.element(id: proxy.elementId)) { LoomViewPicture.image(of: document, in: region.offsetBy(dx: frame.minX, dy: frame.minY), scale: scale) }
+        document.updateIfPending()
+        let element = document.element(id: proxy.elementId), alone = element.flatMap { document.isDrawnAlone($0) ? $0 : nil }
+        return document.whileShown(element) { LoomViewPicture.image(of: document, in: region.offsetBy(dx: frame.minX, dy: frame.minY), scale: scale, only: alone) }
     }
 }
 
@@ -27,6 +29,8 @@ extension LoomView {
         guard !view.isHidden, view.shownOpacity > 0, !contains(view, checkingProtection: true) else { return keep(nil) }
         keep(view.picture(in: view.bounds))
     }
+
+    fileprivate func isDrawnAlone(_ element: Element) -> Bool { element.kind == .image && !element.hasChildren && !hostsContent(of: element) }
 
     func interactionPicture(of element: Element) -> LoomInteractionPicture<LoomPixelImage> {
         let mounted = mountedLayers.first { $0.element === element && $0.isCurrent }
@@ -71,9 +75,14 @@ private extension LoomView {
 private struct LoomViewPicture {
     private var drawing: LoomPictureDrawing
 
-    static func image(of view: LoomHostView, in region: CGRect, scale: CGFloat? = nil) -> LoomPixelImage? {
+    static func image(of view: LoomHostView, in region: CGRect, scale: CGFloat? = nil, only element: Element? = nil) -> LoomPixelImage? {
         let scale = scale ?? max(1, view.window?.backingScaleFactor ?? SimpleLayer.screenScale)
         guard LoomElementPicturePlan.fits(region.size, scale: scale), !sequence(first: view, next: \.superview).contains(where: \.isHeldFromCapture) else { return nil }
+        if let element, let document = view as? LoomView {
+            let place = document.renderedFrame(element)
+            let local = document.hosted.posedLayerFrame(of: element, in: element)
+            return document.surface.picture(of: element, in: region.offsetBy(dx: element.frame.minX + local.minX - place.minX, dy: element.frame.minY + local.minY - place.minY), scale: scale)
+        }
         var picture = LoomViewPicture(drawing: LoomPictureDrawing(size: region.size, scale: scale))
         picture.drawing.mirror(vertically: true)
         picture.draw(view, at: CGPoint(x: -region.minX, y: -region.minY), clip: CGRect(origin: .zero, size: region.size), opacity: 1)

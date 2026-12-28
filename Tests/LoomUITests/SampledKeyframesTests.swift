@@ -34,6 +34,7 @@ final class SampledKeyframesTests: LoomUITestCase {
 
     private let rain = "text: [\"\", \"A\", \"B\", \"B\", \"C\", \"\"], y: [20, 4, 9, 30, 12, 20], opacity: [0, 0.2, 1, 0.6, 0.3, 0], times: [0, 0.1, 0.3, 0.55, 0.8, 1], duration: 0.5, curve: \"linear\", since: 1"
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testSampledTracksShowWhatCoreAnimationShowsWithoutAnimations() throws {
         let (view, clock) = try make(pair(rain))
         let sampled = try layer(view, "s"), animated = try layer(view, "c")
@@ -92,6 +93,7 @@ final class SampledKeyframesTests: LoomUITestCase {
         XCTAssertEqual(view.renderer.sampled.count, 0)
     }
 
+    #endif
     func testReduceMotionLeavesTheTextToItsModelAndSamplesTheRest() throws {
         TextLayer.reducesMotion = { true }
         let (view, clock) = try make(pair(rain))
@@ -125,7 +127,9 @@ final class SampledKeyframesTests: LoomUITestCase {
         try LoomView.withSoftwareSnapshot {
             let (view, _) = try make(pair(rain))
             XCTAssertNotNil(try layer(view, "s").animation(forKey: "loom.kf.y"))
+            #if !LOOM_NO_SWIFT_ENGINE
             XCTAssertEqual(view.renderer.sampled.count, 0)
+            #endif
         }
     }
     func testKeyframesThatShareTheirFirstTimeStartAtTheLastOfThem() throws {
@@ -148,6 +152,7 @@ final class SampledKeyframesTests: LoomUITestCase {
         return 0.5 - sin(atan2(k, (1 - k * k).squareRoot()) / 3)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testATimelineRemapsItsSampledDescendantsWithoutTouchingTheirKeyframes() throws {
         let keys = [0, 0.1, 0.3, 0.45, 0.7, 1.0]
         let mapped = keys.map { Self.unsmooth(($0 * 2 - 0.5) / 1.5) }
@@ -191,6 +196,7 @@ final class SampledKeyframesTests: LoomUITestCase {
         XCTAssertEqual(view.renderer.sampled.count, 0)
         XCTAssertEqual(sampled.opacity, 0)
     }
+    #endif
     func testCopiesDrawWhatSeparateCopyElementsDrew() throws {
         let keys = [0, 0.2, 0.5, 0.8, 1.0], ys = [10.0, 4, 6, 9, 10], spacing = [0.0, 6, 4, 2, 0], counts = [0.0, 4, 3, 2, 0], alpha = [0.0, 1, 0.8, 0.5, 0]
         let weights: [[Double]] = [[0.8], [0.8], [0.8, 0], [0.8, 0.9, 0], [0.8, 1.1, 0.3, 0]]
@@ -231,7 +237,9 @@ final class SampledKeyframesTests: LoomUITestCase {
             }
         }
         for _ in 0 ..< 10 { clock.advance() }
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertNil(group.sampledTrack)
+        #endif
         XCTAssertTrue(parts.allSatisfy { $0.superlayer == nil })
         XCTAssertEqual(group.opacity, 0)
     }

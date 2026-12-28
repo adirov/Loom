@@ -2,13 +2,14 @@ mod placed;
 pub use placed::{Coverage, PlacedLayer, Placement, Quad, Target};
 mod build;
 mod fast;
+mod lives;
 mod math;
 mod pack;
 mod settled;
 use crate::*;
 use math::Kernel;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 type Lanes<const N: usize> = [f32; N];
 pub type Sampler<'a> = dyn FnMut(Image, [f32; 2], Detail) -> [f32; 4] + 'a;
@@ -75,12 +76,16 @@ enum Op {
 #[derive(Clone, Debug)]
 struct Frame {
     locals: Vec<usize>,
+    first: usize,
     clear: usize,
+    zero: Option<usize>,
     result: usize,
     width: usize,
     body: Range<usize>,
     depth: usize,
     cost: f64,
+    fast: OnceLock<Option<Arc<[fast::Fast]>>>,
+    is_apart: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +166,11 @@ impl<const N: usize> Machine<N> {
                     machine.slopes = true;
                     machine.settled = false;
                 }
+            }
+        }
+        if machine.slopes {
+            for frame in Arc::make_mut(&mut machine.frames) {
+                frame.is_apart = false;
             }
         }
         Ok(machine)
@@ -480,7 +490,15 @@ fn run<const N: usize>(
                 let f = &frames[function];
                 r[f.clear..f.result + f.width].fill([0.; N]);
                 let mut called = flow.nested();
-                run(functions, functions, f.body.clone(), frames, r, &mut called, sample);
+                let is_whole = f.is_apart || flow.active == u32::MAX >> (32 - N);
+                let get = || fast::compile(functions, &frames[..=function], r.len(), false);
+                match is_whole.then(|| f.fast.get_or_init(get).as_ref()).flatten() {
+                    Some(fast) => {
+                        let code = &functions[..f.body.end];
+                        fast::run_fast(fast, 0..fast.len(), code, frames, r, &mut called, sample)
+                    }
+                    _ => run(functions, functions, f.body.clone(), frames, r, &mut called, sample),
+                }
                 flow.spared += called.spared;
                 r.copy_within(f.result..f.result + f.width, dst);
             }

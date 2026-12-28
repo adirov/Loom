@@ -15,7 +15,7 @@ final class ShaderFastPathTests: XCTestCase {
     }
 
     @MainActor private func shader(_ view: LoomView, _ id: String) throws -> LoomShaderState {
-        try XCTUnwrap((view.element(id: id)?.renderObject as? LoomLayer)?.shader)
+        try XCTUnwrap(view.mountedLayer(id)?.shader)
     }
 
     @MainActor func testUpdatesWithoutChangesSkipTheFullRenderBesideAMetalView() throws {
@@ -36,15 +36,21 @@ final class ShaderFastPathTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.renderer.renders, renders)
         XCTAssertEqual(state.refreshes, refreshes)
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.repaintsTextAlone = false
-        view.runtime.set("label", .string("b"))
-        view.updateNow()
+        #endif
+        set(view, "label", .string("b"))
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.renderer.renders, renders + 1)
+        #endif
         XCTAssertEqual(state.draws, draws, "an unrelated change doesn't redraw the MetalView")
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.repaintsTextAlone = true
-        view.runtime.set("label", .string("c"))
-        view.updateNow()
+        #endif
+        set(view, "label", .string("c"))
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.renderer.renders, renders + 1, "a words-only change repaints just the text")
+        #endif
         XCTAssertEqual(state.draws, draws, "nor does the text path")
     }
 
@@ -63,21 +69,18 @@ final class ShaderFastPathTests: XCTestCase {
         let states = try ["a", "b", "c"].map { try shader(view, $0) }
         for (name, value) in [("top", Value.string("#FFFFFF")), ("wide", .double(24))] {
             let batches = LoomShaders.batchCount, shown = states.map(\.shown)
-            view.runtime.set(name, value)
-            view.updateNow()
+            set(view, name, value)
             XCTAssertEqual(LoomShaders.batchCount, batches + 1, name)
             XCTAssertEqual(states[2].shown, shown[2] + 1, "the picture is on its layer when the update returns")
         }
         LoomShaderBatch.record(0.02, for: states)
         XCTAssertEqual(states.map(\.soloDraws), [60, 60, 60], "a slow batch draws its views alone, so that each is timed by itself")
         let batches = LoomShaders.batchCount
-        view.runtime.set("top", .string("#222222"))
-        view.updateNow()
+        set(view, "top", .string("#222222"))
         XCTAssertEqual(LoomShaders.batchCount, batches)
         XCTAssertEqual(states.map(\.soloDraws), [59, 59, 59])
         states.forEach { $0.soloDraws = 1 }
-        view.runtime.set("top", .string("#333333"))
-        view.updateNow()
+        set(view, "top", .string("#333333"))
         XCTAssertEqual(LoomShaders.batchCount, batches + 1)
         XCTAssertNotNil(states[0].owner?.shader)
     }
@@ -95,14 +98,12 @@ final class ShaderFastPathTests: XCTestCase {
         XCTAssertEqual(source.draws, 1)
         let draws = state.draws
         for radius in [2.0, 3.0, 4.0] {
-            view.runtime.set("radius", .double(radius))
-            view.updateNow()
+            set(view, "radius", .double(radius))
         }
         XCTAssertEqual(state.draws, draws + 3, "every pass change redraws the view")
         XCTAssertEqual(source.draws, 1, "the source shader's inputs didn't change, so its image is reused")
         XCTAssertEqual(source.reuses, 3)
-        view.runtime.set("top", .string("#00FF00"))
-        view.updateNow()
+        set(view, "top", .string("#00FF00"))
         let deadline = Date().addingTimeInterval(1)
         while source.draws < 2, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(source.draws, 2, "a changed argument draws the source again")
@@ -142,12 +143,16 @@ final class ShaderFastPathTests: XCTestCase {
         let state = try shader(view, "metal")
         let renders = view.renderer.renders
         let draws = state.draws
+        #if !LOOM_NO_SWIFT_ENGINE
         let motion = view.renderer.motionRenders
-        view.runtime.set("fade", .double(0.5))
-        view.updateNow()
+        #endif
+        set(view, "fade", .double(0.5))
         XCTAssertEqual(view.renderer.renders, renders)
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.renderer.motionRenders, motion + 1)
-        XCTAssertEqual((view.element(id: "dot")?.renderObject as? CALayer)?.opacity, 0.5)
+        #endif
+        let dot = view.rustPage?.isLive == true ? view.rustPage?.layers(id: "dot").first : view.element(id: "dot")?.renderObject as? CALayer
+        XCTAssertEqual(dot?.opacity, 0.5)
         XCTAssertEqual(state.draws, draws)
     }
 
@@ -166,31 +171,37 @@ final class ShaderFastPathTests: XCTestCase {
         let state = try shader(view, "metal")
         let renders = view.renderer.renders
         let measures = view.layoutEngine.measureCount
+        #if !LOOM_NO_SWIFT_ENGINE
         let uniform = view.renderer.uniformRenders
+        #endif
         var draws = state.draws
-        view.runtime.set("x", .int(9))
-        view.updateNow()
+        set(view, "x", .int(9))
         XCTAssertEqual(view.renderer.renders, renders)
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.renderer.uniformRenders, uniform + 1)
+        #endif
         XCTAssertEqual(view.layoutEngine.measureCount, measures)
         XCTAssertEqual(state.draws, draws + 1)
         XCTAssertEqual(state.instances?.first?.values.first, 9)
         draws = state.draws
-        view.runtime.set("tint", .string("#0000FF"))
-        view.updateNow()
+        set(view, "tint", .string("#0000FF"))
         XCTAssertEqual(view.renderer.renders, renders)
         XCTAssertEqual(state.draws, draws + 1)
         XCTAssertEqual(state.args[2], 1)
         XCTAssertEqual(state.args[0], 0)
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.repaintsTextAlone = false
-        view.runtime.set("label", .string("b"))
-        view.updateNow()
+        #endif
+        set(view, "label", .string("b"))
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertGreaterThan(view.renderer.renders, renders, "without the text path a text change takes the full render")
+        #endif
         XCTAssertEqual(state.draws, draws + 1, "an unrelated change doesn't redraw the MetalView")
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.repaintsTextAlone = true
+        #endif
         let full = view.renderer.renders
-        view.runtime.set("label", .string("c"))
-        view.updateNow()
+        set(view, "label", .string("c"))
         XCTAssertEqual(view.renderer.renders, full, "a words-only change repaints just the text")
         XCTAssertEqual(state.draws, draws + 1, "nor does the text path")
     }
@@ -234,8 +245,7 @@ final class ShaderFastPathTests: XCTestCase {
         defer { window.close() }
         for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         let first = try XCTUnwrap(try shader(view, "first").inputs?.bindings.first ?? nil)
-        view.runtime.set("extra", .bool(true))
-        view.updateNow()
+        set(view, "extra", .bool(true))
         for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         let second = try XCTUnwrap(try shader(view, "second").inputs?.bindings.first ?? nil)
         let smaller = try XCTUnwrap(try shader(view, "smaller").inputs?.bindings.first ?? nil)
@@ -255,8 +265,7 @@ final class ShaderFastPathTests: XCTestCase {
         """#, trust: .app, width: 40, height: 40)
         defer { window.close() }
         for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-        view.runtime.set("shown", .bool(true))
-        view.updateNow()
+        set(view, "shown", .bool(true))
         let state = try shader(view, "target")
         XCTAssertNotNil(state.inputs?.bindings.first ?? nil, "the first atlas is ready in the update that mounts the view")
         XCTAssertGreaterThan(state.draws, 0, "the glyphs are drawn in the same update")
@@ -276,8 +285,7 @@ final class ShaderFastPathTests: XCTestCase {
         let resolved = LoomShaderTextures.atlasResolutions
         for step in 0..<4 {
             view.runtime.set("wide", .int(60 + step))
-            view.runtime.set("x", .int(4 + step))
-            view.updateNow()
+            set(view, "x", .int(4 + step))
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         XCTAssertEqual(LoomShaderTextures.atlasResolutions, resolved)
@@ -294,16 +302,14 @@ final class ShaderFastPathTests: XCTestCase {
         defer { window.close() }
         let state = try shader(view, "metal")
         for step in 1...4 {
-            view.runtime.set("x", .int(step))
-            view.updateNow()
+            set(view, "x", .int(step))
         }
         XCTAssertLessThanOrEqual(state.frameSurfaces.count, LoomShaderFrames.limit)
         XCTAssertNil(state.metalLayer)
         let held = state.frameSurfaces
         held.forEach { $0.incrementUseCount() }
         for step in 0..<LoomShaderFrames.limit where state.frameSurfaces.count < LoomShaderFrames.limit {
-            view.runtime.set("x", .int(10 + step))
-            view.updateNow()
+            set(view, "x", .int(10 + step))
             state.frameSurfaces.last?.incrementUseCount()
         }
         XCTAssertEqual(state.frameSurfaces.count, LoomShaderFrames.limit)
@@ -313,8 +319,7 @@ final class ShaderFastPathTests: XCTestCase {
         let skipped = state.skippedFrames
         let shownBefore = try XCTUnwrap(state.frameLayer.contents.map { $0 as AnyObject })
         let start = CACurrentMediaTime()
-        view.runtime.set("x", .int(50))
-        view.updateNow()
+        set(view, "x", .int(50))
         XCTAssertLessThan(CACurrentMediaTime() - start, 0.05)
         XCTAssertEqual(state.draws, draws)
         XCTAssertEqual(state.skippedFrames, skipped + 1)
@@ -336,8 +341,7 @@ final class ShaderFastPathTests: XCTestCase {
         """##)
         defer { window.close() }
         let state = try shader(view, "metal")
-        view.runtime.set("x", .int(8))
-        view.updateNow()
+        set(view, "x", .int(8))
         XCTAssertEqual(state.frameLayer.cornerRadius, 6)
         XCTAssertEqual(state.source.cornerRadius, 0)
         XCTAssertEqual(state.source.contentsScale, 1)
@@ -413,14 +417,12 @@ final class ShaderFastPathTests: XCTestCase {
         """##)
         defer { window.close() }
         for step in 1...3 {
-            view.runtime.set("x", .int(step))
-            view.updateNow()
+            set(view, "x", .int(step))
         }
         let images = try shader(view, "a").frameSurfaces
         XCTAssertGreaterThan(images.count, 1)
         let before = LoomShaderSurfacePool.shared.reuses
-        view.runtime.set("second", .bool(true))
-        view.updateNow()
+        set(view, "second", .bool(true))
         XCTAssertNotNil(try shader(view, "b").frameSurfaces.first)
         XCTAssertGreaterThan(LoomShaderSurfacePool.shared.count + LoomShaderSurfacePool.shared.reuses - before, 0, "the replaced view's images go to the pool")
         LoomShaderSurfacePool.shared.removeAll()

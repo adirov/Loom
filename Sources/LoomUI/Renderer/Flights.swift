@@ -109,6 +109,7 @@ public final class Flights {
     func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, known extra: [LoomFlightWeakElement] = [], from screen: Screen) {
         cancel(launch.id, animated: false, at: screen.clock.now)
         let documents = screen.top.documents.filter { $0.document.hasFlightTargets }
+        for document in documents { document.wakeHostedPage() }
         let known = LoomFlightWeakElement.merged([extra] + documents.map { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
         let record = registry.launch(launch, picture: picture, in: self, known: known, concealedElement: source)
         if let layer = launch.conceals { layer.isHidden = true }
@@ -384,6 +385,7 @@ extension Screen {
     @discardableResult
     public func launchFlight(_ id: String, snapshotFrame: CGRect? = nil, anchors: [String: CGPoint] = [:], parks: Bool = false, timeout: Double = 1,
                       drop: LoomFlightDrop = .fade, conceals: Bool = false) -> Bool {
+        wakeHostedPage()
         guard isInWindow, let (source, local) = LoomFlightLaunch.prepare(id: id, in: runtime.root, isRendered: isShown) else { return false }
         cancelFlight(id, animated: false)
         guard !reducesMotion else { return false }

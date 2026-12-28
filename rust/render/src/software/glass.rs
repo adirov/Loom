@@ -113,7 +113,8 @@ impl Painter<'_> {
         let stride = (src_area.columns.end - src_area.columns.start) as usize;
         let src = backdrop.bgra().as_chunks::<4>().0;
         let sigma = (frost.blur * self.scale).min(400.) as f32;
-        let step = frost_step(sigma) as usize;
+        let edge = (frost.edge * self.scale) as f32;
+        let step = frost_step(if edge == 0. { sigma } else { sigma / 2. }) as usize;
         let sw = width.div_ceil(step).max(1);
         let sh = height.div_ceil(step).max(1);
         let mut pixels = vec![0.0f32; sw * sh * 4];
@@ -140,34 +141,51 @@ impl Painter<'_> {
                 }
             }
         }
+        let level_at = |sy: usize| {
+            crate::glass::fade_level(edge, (sy as f32 + 0.5) * step as f32, height as f32)
+        };
         if sigma > 0. {
-            let look = Blur {
-                radius: sigma,
-                radius_y: sigma,
-                within: None,
-                extends_edges: true,
-                linear_light: false,
-                size: [(sw * step) as f64, (sh * step) as f64],
-                scale: 1.,
-            };
-            if !blur(&mut pixels, sw, sh, &look) {
-                return Err(Error::Geometry.into());
+            if edge == 0. {
+                let look = Blur {
+                    radius: sigma,
+                    radius_y: sigma,
+                    within: None,
+                    extends_edges: true,
+                    linear_light: false,
+                    size: [(sw * step) as f64, (sh * step) as f64],
+                    scale: 1.,
+                };
+                if !blur(&mut pixels, sw, sh, &look) {
+                    return Err(Error::Geometry.into());
+                }
+            } else {
+                blur_progressive(&mut pixels, sw, sh, sigma / step as f32, level_at);
             }
         }
         let [or, og, ob, oa] = frost.tone.to_be_bytes().map(|v| f32::from(v) / 255.);
+        let [dr, dg, db, da] = frost.darken.to_be_bytes().map(|v| f32::from(v) / 255.);
         let [tr, tg, tb, ta] = frost.tint.to_be_bytes().map(|v| f32::from(v) / 255.);
         let sat = frost.saturation as f32;
         let bright = frost.brightness as f32;
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            let denom = pixel[3].max(1e-6);
-            let [b, g, r] = [pixel[0] / denom, pixel[1] / denom, pixel[2] / denom];
-            let gray = r * 0.2126 + g * 0.7152 + b * 0.0722;
-            let shade = |c: f32, o: f32, t: f32| {
-                let v = (gray + (c - gray) * sat + bright).clamp(0., 1.);
-                let v = v + (o - v) * oa;
-                v + (t - v) * ta
-            };
-            *pixel = [shade(b, ob, tb), shade(g, og, tg), shade(r, or, tr), 1.];
+        for (sy, row) in pixels.chunks_exact_mut(sw * 4).enumerate() {
+            let level = level_at(sy);
+            for pixel in row.as_chunks_mut::<4>().0 {
+                let denom = pixel[3].max(1e-6);
+                let [b, g, r] = [pixel[0] / denom, pixel[1] / denom, pixel[2] / denom];
+                let gray = r * 0.2126 + g * 0.7152 + b * 0.0722;
+                let shade = |c: f32, o: f32, d: f32, t: f32| {
+                    let v = (gray + (c - gray) * sat + bright).clamp(0., 1.);
+                    let v = v + (o - v) * oa;
+                    let v = v + (v.min(d) - v) * da;
+                    c + (v + (t - v) * ta - c) * level
+                };
+                *pixel = [
+                    shade(b, ob, db, tb),
+                    shade(g, og, dg, tg),
+                    shade(r, or, dr, tr),
+                    1.,
+                ];
+            }
         }
         let shaded = bytes(&pixels);
         let source = Image::new(&shaded, sw, sh, sw * 4).ok_or(Error::Geometry)?;
@@ -201,5 +219,69 @@ impl Painter<'_> {
         }
         image.composite(&layer, 1.)?;
         Ok(true)
+    }
+}
+
+fn blur_progressive(
+    pixels: &mut [f32],
+    width: usize,
+    height: usize,
+    sigma: f32,
+    level: impl Fn(usize) -> f32,
+) {
+    let max_sigma = sigma.max(0.01);
+    let mut weights = Vec::new();
+    let mut last = -1.0f32;
+    let weigh = |weights: &mut Vec<f32>, last: &mut f32, s: f32| {
+        if std::mem::replace(last, s) == s {
+            return;
+        }
+        let reach = (s * 3.).ceil() as usize;
+        weights.clear();
+        weights.extend((0..=reach).map(|i| (-((i * i) as f32) / (2. * s * s)).exp()));
+        let total = weights[0] + 2. * weights[1..].iter().sum::<f32>();
+        for w in weights.iter_mut() {
+            *w /= total;
+        }
+    };
+    let mut rows = vec![0.0f32; pixels.len()];
+    let row_len = width * 4;
+    for y in 0..height {
+        let s = (sigma * level(y)).clamp(0.01, max_sigma);
+        weigh(&mut weights, &mut last, s);
+        let src = &pixels[y * row_len..(y + 1) * row_len];
+        let dst = &mut rows[y * row_len..(y + 1) * row_len];
+        for x in 0..width {
+            let mut sum = [0.0f32; 4];
+            let w0 = weights[0];
+            for c in 0..4 {
+                sum[c] = src[x * 4 + c] * w0;
+            }
+            for (i, &w) in weights.iter().enumerate().skip(1) {
+                let l = x.saturating_sub(i) * 4;
+                let r = (x + i).min(width - 1) * 4;
+                for c in 0..4 {
+                    sum[c] += (src[l + c] + src[r + c]) * w;
+                }
+            }
+            dst[x * 4..x * 4 + 4].copy_from_slice(&sum);
+        }
+    }
+    for y in 0..height {
+        let s = (sigma * level(y)).clamp(0.01, max_sigma);
+        weigh(&mut weights, &mut last, s);
+        let dst = &mut pixels[y * row_len..(y + 1) * row_len];
+        let center = &rows[y * row_len..(y + 1) * row_len];
+        let w0 = weights[0];
+        for (out, &v) in dst.iter_mut().zip(center) {
+            *out = v * w0;
+        }
+        for (i, &w) in weights.iter().enumerate().skip(1) {
+            let up = &rows[y.saturating_sub(i) * row_len..(y.saturating_sub(i) + 1) * row_len];
+            let dn = &rows[(y + i).min(height - 1) * row_len..((y + i).min(height - 1) + 1) * row_len];
+            for ((out, &a), &b) in dst.iter_mut().zip(up).zip(dn) {
+                *out += (a + b) * w;
+            }
+        }
     }
 }

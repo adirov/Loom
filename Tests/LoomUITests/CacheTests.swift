@@ -152,6 +152,7 @@ final class CacheTests: XCTestCase {
         XCTAssertEqual(BarLayer.knobs.bytes, 0)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testChartLabelsCountAsImagesAndLeaveWithAPurge() throws {
         LoomCaches.purge()
         let label = try XCTUnwrap(ChartTextCache.label("12.5K", size: 11, weight: .regular, color: CGColor(gray: 1, alpha: 1), scale: 2, space: LoomRasterSpace.sRGB))
@@ -159,6 +160,7 @@ final class CacheTests: XCTestCase {
         LoomCaches.purge()
         XCTAssertEqual(LoomCaches.imageBytes, 0)
     }
+    #endif
 
     func testPurgeEmptiesSharedCaches() {
         ImageLayer.cache.set(.init(name: "x", width: 8, height: 8, color: 0, scale: 1, weight: nil), image(8, 8))

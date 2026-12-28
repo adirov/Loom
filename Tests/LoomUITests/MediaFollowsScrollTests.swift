@@ -41,8 +41,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         if hosted { view.hostedLayers = { _ in HostedFollowRow() } }
         if tallRow != nil { view.runtime.rowHeightHint = { _, _ in 50 } }
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
-        view.runtime.set("rows", .list((1...40).map { .int($0) }))
-        view.updateNow()
+        set(view, "rows", .list((1...40).map { .int($0) }))
         CATransaction.flush()
         return view
     }
@@ -98,8 +97,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
             try checkFrames([1, 2, 3])
             let inserted = [1, 4, 2, 3]
             for view in [followed, layered] {
-                view.runtime.set("rows", .list(inserted.map { .int($0) }))
-                view.updateNow()
+                set(view, "rows", .list(inserted.map { .int($0) }))
                 XCTAssertEqual(view.renderer.animation, 0.2)
             }
             try checkFrames(inserted)
@@ -266,6 +264,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testEmptyScrollSyncConsumesDiscardedWalksBeforeFullSync() throws {
         let view = try makeView(follow: true, native: false, hosted: true)
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -302,6 +301,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
             XCTAssertEqual(row.convert(row.bounds, to: view), view.rect(of: element))
         }
     }
+    #endif
 
     func testLiveResizeUpdatesFollowedNativesAfterScrollOnlySyncs() throws {
         let view = try makeView(follow: true, native: false)
@@ -384,8 +384,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         XCTAssertEqual(row.frame.height, 50)
         let count = control.updateCount
 
-        view.runtime.set("rowHeight", .int(60))
-        view.updateNow()
+        set(view, "rowHeight", .int(60))
         CATransaction.flush()
 
         XCTAssertTrue(view.nativeView(for: element) === row)
@@ -548,8 +547,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
             return layer
         }
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
-        view.runtime.set("rows", .list((1...40).map { .int($0) }))
-        view.updateNow()
+        set(view, "rows", .list((1...40).map { .int($0) }))
         CATransaction.flush()
 
         XCTAssertTrue(offered.allSatisfy { $0.hasPrefix("player:") })
@@ -735,8 +733,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         XCTAssertNil(element.renderObject)
         XCTAssertNotNil(view.renderer.contentFrame(element))
 
-        view.runtime.set("hideRow", .bool(true))
-        view.updateNow()
+        set(view, "hideRow", .bool(true))
 
         XCTAssertTrue(element.style.hidden)
         XCTAssertFalse(element.rendered)
@@ -753,8 +750,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         XCTAssertNil(element.renderObject)
         XCTAssertNotNil(view.renderer.contentFrame(element))
 
-        view.runtime.set("rows", .list((1...39).map { .int($0) }))
-        view.updateNow()
+        set(view, "rows", .list((1...39).map { .int($0) }))
 
         XCTAssertEqual(view.renderer.animation, 0.2)
         XCTAssertFalse(element.rendered)
@@ -771,16 +767,14 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         XCTAssertNil(element.renderObject)
         XCTAssertNotNil(view.renderer.contentFrame(element))
 
-        view.runtime.set("scaled", .bool(true))
-        view.updateNow()
+        set(view, "scaled", .bool(true))
 
         let layer = try XCTUnwrap(element.renderObject as? LoomLayer)
         XCTAssertNil(view.renderer.contentFrame(element))
         XCTAssertTrue(view.nativeView(for: element) === row)
         XCTAssertEqual(row.convert(row.bounds, to: view), view.rect(of: element))
 
-        view.runtime.set("scaled", .bool(false))
-        view.updateNow()
+        set(view, "scaled", .bool(false))
 
         XCTAssertNil(element.renderObject)
         XCTAssertNil(layer.superlayer)
@@ -873,8 +867,10 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         let direct = try makeView(follow: true, native: false)
         direct.renderMargins = (0, 240)
         XCTAssertEqual(narrowFirst.renderMargins.keep, 240)
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(narrowFirst.renderer.prefetchSlack, direct.renderer.prefetchSlack)
         XCTAssertEqual(direct.renderer.prefetchSlack, Renderer.defaultPrefetchSlack)
+        #endif
     }
 
     func testWithoutTheOptionMediaStayDirectSubviews() throws {

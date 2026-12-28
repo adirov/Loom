@@ -257,9 +257,17 @@ class FlippedContainer: NSView {
     override var isFlipped: Bool { true }
 }
 
-func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-    try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
+extension LoomView {
+    func mountedLayer(_ id: String) -> LoomLayer? {
+        guard let page = rustPage, page.isLive else { return element(id: id)?.renderObject as? LoomLayer }
+        for layer in page.layers(id: id) {
+            if let content = layer as? LoomLayer ?? layer.sublayers?.first as? LoomLayer { return content }
+        }
+        return nil
+    }
 }
+
+func layer(_ view: LoomView, _ id: String) throws -> LoomLayer { try XCTUnwrap(view.mountedLayer(id)) }
 
 func slot(_ view: LoomView, _ name: String) -> Value {
     view.runtime.value(of: name) ?? .null
@@ -366,7 +374,10 @@ func settle() {
 
 func element(_ view: LoomView, id: String) -> Element { view.runtime.root.descendant(id: id)! }
 
-func layer(_ view: LoomView, id: String) throws -> LoomLayer { try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer) }
+func layer(_ view: LoomView, id: String) throws -> LoomLayer {
+    if view.rustPage?.isLive == true { return try layer(view, id) }
+    return try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer)
+}
 
 func text(_ view: LoomView) -> Element? {
     var out: Element?

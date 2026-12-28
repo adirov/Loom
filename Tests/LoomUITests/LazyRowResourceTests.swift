@@ -164,7 +164,9 @@ final class LazyRowResourceTests: XCTestCase {
         let document = try LoomCompiler.compile(source ?? self.source(), libraries: context.libraries, trust: .app)
         let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 80),
                             trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: probe.registry)
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.flattenRows = false
+        #endif
         view.renderMargins = (create: 0, keep: 0)
         installHeightHint(view.runtime)
         return view
@@ -206,8 +208,7 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testRecyclingDoesNotReadTheNextRowBeforePrepare() throws {
         let (probe, view, list) = try boundView()
-        view.runtime.set("rows", rows(100))
-        view.updateNow()
+        set(view, "rows", rows(100))
         let old = try XCTUnwrap(list.lazyRows?[0] ?? nil)
         view.runtime.unrealize(list, row: 0)
         XCTAssertTrue(view.runtime.realize(list, row: 99) === old)
@@ -269,8 +270,7 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testMovesCoalescedReinsertAndBackedRefreshPreservePhysicalLifetime() throws {
         let (probe, view, list) = try boundView()
-        view.runtime.set("rows", rows(12))
-        view.updateNow()
+        set(view, "rows", rows(12))
         let lifetime = try XCTUnwrap(probe.lifetime("r0"))
         let payload = try XCTUnwrap(probe.current[lifetime])
         let row = try XCTUnwrap(list.lazyRows?[0])
@@ -299,8 +299,7 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testSameNodeKeyEditsReplaceOnlyTheAffectedBoundPhysicalRow() throws {
         let (probe, view, list) = try boundView()
-        view.runtime.set("rows", rows(30))
-        view.updateNow()
+        set(view, "rows", rows(30))
         let originalRow = try XCTUnwrap(list.lazyRows?[0])
         let stableRow = try XCTUnwrap(list.lazyRows?[1])
         let original = try XCTUnwrap(probe.lifetime("r0"))
@@ -340,13 +339,11 @@ final class LazyRowResourceTests: XCTestCase {
             XCTAssertNil(view.runtime.realize(list, row: 1))
             XCTAssertFalse(view.runtime.applyListOps("rows", [.remove(key: lifetime.key, at: 0)]))
             XCTAssertTrue(view.runtime.flush().removed.isEmpty)
-            view.runtime.set("show", .bool(false))
-            view.updateNow()
+            set(view, "show", .bool(false))
             view.update(context: context, document: document)
             XCTAssertEqual(view.renderPasses, 0)
         }
-        view.runtime.set("rows", rows(10))
-        view.updateNow()
+        set(view, "rows", rows(10))
         probe.onPrepare = nil
         XCTAssertTrue(view.runtime === runtime)
         XCTAssertEqual(view.runtime.value(of: "show"), .bool(true))
@@ -357,8 +354,7 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testSameTurnUnrealizeAndRealizeRetireOnlyTheOldLifetimeAfterPaint() throws {
         let (probe, view, list) = try boundView()
-        view.runtime.set("rows", rows(12))
-        view.updateNow()
+        set(view, "rows", rows(12))
         let first = try XCTUnwrap(probe.lifetime("r0"))
         let old = try XCTUnwrap(view.element(id: "mr0"))
         let oldPayload = try XCTUnwrap(probe.current[first])
@@ -404,8 +400,7 @@ final class LazyRowResourceTests: XCTestCase {
         defer { window.close() }
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertTrue(probe.bind(view, list: list))
-        view.runtime.set("rows", rows(40))
-        view.updateNow()
+        set(view, "rows", rows(40))
         let token = try XCTUnwrap(probe.lifetime("r0"))
         let first = try XCTUnwrap(probe.current[token])
         let element = try XCTUnwrap(view.element(id: "mr0"))
@@ -498,8 +493,7 @@ final class LazyRowResourceTests: XCTestCase {
         probe.onPrepare = { [weak view] lifetime in
             if (view?.metrics.idlePasses ?? 0) > 0 { idleTokens.append(lifetime) }
         }
-        view.runtime.set("rows", rows(1000))
-        view.updateNow()
+        set(view, "rows", rows(1000))
         XCTAssertTrue(idleTokens.isEmpty)
         drainUntil { !idleTokens.isEmpty }
         let idle = try XCTUnwrap(idleTokens.first)
@@ -513,8 +507,7 @@ final class LazyRowResourceTests: XCTestCase {
         view.lazyMargin = 0
         view.lazyRefill = 0
         view.lazyKeep = 1
-        view.runtime.set("rows", rows(1000))
-        view.updateNow()
+        set(view, "rows", rows(1000))
         let farRow = try XCTUnwrap(view.runtime.realize(list, row: 900))
         let far = try XCTUnwrap(probe.lifetime("r900"))
         let farPayload = try XCTUnwrap(probe.current[far])
@@ -544,8 +537,7 @@ final class LazyRowResourceTests: XCTestCase {
         let other = try XCTUnwrap(view.runtime.lazyForEaches.last)
         XCTAssertFalse(list === other)
         XCTAssertFalse(probe.bind(view, list: list))
-        view.runtime.set("rows", rows(1))
-        view.updateNow()
+        set(view, "rows", rows(1))
         let ordinary = try XCTUnwrap(view.element(id: "ordinaryr0"))
         let childText = try XCTUnwrap(view.element(id: "childr0"))
         let eager = try XCTUnwrap(childText.parent?.parent)
@@ -564,14 +556,12 @@ final class LazyRowResourceTests: XCTestCase {
             XCTAssertNotNil(ordinary?.renderObject)
             detached = true
         }
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         XCTAssertTrue(detached)
         XCTAssertEqual(probe.retired, [lifetime])
         XCTAssertFalse(probe.bind(view, list: list))
         XCTAssertFalse(view.runtime.lazyForEaches.contains { $0 === list })
-        view.runtime.set("show", .bool(true))
-        view.updateNow()
+        set(view, "show", .bool(true))
         XCTAssertEqual(probe.realized, [lifetime])
         XCTAssertNil((view.element(id: "mr0")?.renderObject as? TextLayer)?.box?.key.host)
 
@@ -594,8 +584,7 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertFalse(probe.bind(view, list: foreign))
         XCTAssertTrue(probe.bind(view, list: list))
         view.runtime.lazyAllowed = false
-        view.runtime.set("rows", rows(6))
-        view.updateNow()
+        set(view, "rows", rows(6))
         XCTAssertNotNil(view.element(id: "mr0")?.renderObject)
         XCTAssertTrue(probe.realized.isEmpty)
         XCTAssertEqual(probe.registry.count, 0)
@@ -603,8 +592,7 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testConsumedFlushKeepsScopedRemovalCustodyThroughReentrantRetirement() throws {
         let (probe, view, _) = try boundView()
-        view.runtime.set("rows", rows(2))
-        view.updateNow()
+        set(view, "rows", rows(2))
         let first = try XCTUnwrap(view.element(id: "mr0"))
         let second = try XCTUnwrap(view.element(id: "mr1"))
         let expected = Set(probe.realized)
@@ -705,8 +693,7 @@ final class LazyRowResourceTests: XCTestCase {
         let view = try makeView(probe, source: dynamicKey)
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertFalse(probe.bind(view, list: list))
-        view.runtime.set("rows", rows(1))
-        view.updateNow()
+        set(view, "rows", rows(1))
         XCTAssertEqual(list.lazyRows?[0]?.key, .string("prefixr0"))
         XCTAssertTrue(probe.realized.isEmpty)
         XCTAssertFalse(view.textSystem.requiresMainThreadHostText)
@@ -804,8 +791,7 @@ final class LazyRowResourceTests: XCTestCase {
         let retiredRuntime = view.runtime
         view.startSources()
         probe.heightForKey = { (Int($0.dropFirst()) ?? 0).isMultiple(of: 2) ? 40 : 86 }
-        view.runtime.set("rows", rows(600) { $0.isMultiple(of: 2) ? 40 : 86 })
-        view.updateNow()
+        set(view, "rows", rows(600) { $0.isMultiple(of: 2) ? 40 : 86 })
         let oldText = try XCTUnwrap(view.element(id: "mr0"))
         let oldLifetime = try XCTUnwrap(probe.lifetime("r0"))
         let oldTokens = Set(probe.realized)
@@ -872,8 +858,7 @@ final class LazyRowResourceTests: XCTestCase {
         let publisher = try autoreleasepool {
             let (_, view, list) = try boundView(probe)
             weakView = view
-            view.runtime.set("rows", rows(2))
-            view.updateNow()
+            set(view, "rows", rows(2))
             let departing = try XCTUnwrap(view.element(id: "mr0"))
             let survivor = try XCTUnwrap(view.element(id: "mr1"))
             view.runtime.unrealize(list, row: 0)
@@ -907,8 +892,7 @@ final class LazyRowResourceTests: XCTestCase {
             let (_, view, list) = try boundView(probe)
             weakView = view
             weakRuntime = view.runtime
-            view.runtime.set("rows", rows(200))
-            view.updateNow()
+            set(view, "rows", rows(200))
             let departing = try XCTUnwrap(view.element(id: "mr0"))
             let live = try XCTUnwrap(view.element(id: "mr1"))
             weak let weakDeparting = departing

@@ -4181,8 +4181,23 @@ fn a_border_wider_than_its_fractional_box_leaves_only_the_fill() {
 }
 
 #[test]
-fn a_fractional_box_without_a_border_stays_flat() {
-    assert_eq!(fractional_box([1., 2.], [82.5, 48.3], 0., 0., 0., 1.), None);
+fn a_fractional_box_without_a_border_keeps_its_edges() {
+    assert_eq!(fractional_box([1., 2.], [82.5, 48.3], 0., 0., 0., 1.), Some(vec![(rect(0., 15., 82.5, 48.3), 0.)]));
+}
+
+#[test]
+fn a_box_between_pixels_covers_its_first_column_as_in_swift() {
+    for (scale, swift) in [(1., 117), (1.25, 100), (1.5, 85), (2., 53)] {
+        let boxes = fractional_box([1., scale], [82., 48.], 0., 0., 0.35, 1.).unwrap();
+        assert_eq!(boxes.len(), 1, "{scale}");
+        let covered = 1. - (f64::from(f32::from(boxes[0].0.left())) * scale).fract();
+        assert!((covered * 179. - f64::from(swift)).abs() < 1., "{covered} at {scale}");
+    }
+}
+
+#[test]
+fn a_box_on_whole_pixels_stays_flat() {
+    assert_eq!(fractional_box([1., 2.], [82.5, 48.], 0., 0., 0.5, 1.), None);
 }
 
 #[test]

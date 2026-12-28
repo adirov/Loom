@@ -4,6 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
+#if !LOOM_NO_SWIFT_ENGINE
 final class PieChartTests: XCTestCase {
     let source = """
     state items = [["id": 1, "count": 60, "color": "#3478F6"], ["id": 2, "count": 30, "color": "#FF9500"], ["id": 3, "count": 10, "color": "#34C759"], ["id": 4, "count": 0, "color": "#FF2D55"]]
@@ -306,3 +307,4 @@ final class PieChartTests: XCTestCase {
         XCTAssertEqual(box.speed, 1)
     }
 }
+#endif

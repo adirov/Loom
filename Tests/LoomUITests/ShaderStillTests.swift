@@ -34,7 +34,7 @@ final class ShaderStillTests: XCTestCase {
     }
 
     private func state(_ view: LoomView, _ id: String) throws -> LoomShaderState {
-        try XCTUnwrap((view.element(id: id)?.renderObject as? LoomLayer)?.shader)
+        try XCTUnwrap(view.mountedLayer(id)?.shader)
     }
 
     @MainActor func testStillViewsShareOneImageMatchTheShaderAndHoldNoDrawable() throws {
@@ -69,8 +69,7 @@ final class ShaderStillTests: XCTestCase {
         let expected = try XCTUnwrap(LoomShaders.renderImage("gradient", content: nil, size: CGSize(width: 24, height: 12), scale: scale, args: [.string("#FF0000"), .string("#0000FF"), .int(0)]))
         XCTAssertEqual(try pixels(imageA), pixels(expected))
 
-        view.runtime.set("angle", .int(45))
-        view.updateNow()
+        set(view, "angle", .int(45))
         settle()
         let turned = try surface(a)
         XCTAssertFalse(turned === imageA)
@@ -79,8 +78,7 @@ final class ShaderStillTests: XCTestCase {
         XCTAssertTrue(LoomStillShaderCache.shared.acquire(firstKey) === imageA)
         LoomStillShaderCache.shared.release(firstKey)
 
-        view.runtime.set("still", .bool(false))
-        view.updateNow()
+        set(view, "still", .bool(false))
         settle()
         XCTAssertNil(a.stillKey)
         XCTAssertTrue(a.stillLayer.isHidden)

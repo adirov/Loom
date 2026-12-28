@@ -197,6 +197,9 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
         let fields = host::with_fast_request(request, |bytes| match bytes {
             [55, ..] => vec![text("1 250")],
             [57, ..] => vec![text("Jan 01")],
+            [81, ..] => [0, 1970, 1, 1, 1, 5, 0, 20, 50].map(int).to_vec(),
+            [83, ..] => vec![text("h:mm a")],
+            [84, ..] => vec![text("M/d/y")],
             [87, 0, 0, 0, 0] => vec![text(","), text(" ")],
             [102, 2, 0, 0, 0, 0, 0] => vec![text(",")],
             _ => vec![],
@@ -210,6 +213,9 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
         VStack {
             Rect().height(formatNumber(n) == "1 250" ? 10 : 0)
             Rect().height(formatDate(n, "MMMdd") == "Jan 01" ? 20 : 0)
+            Rect().height(dateParts(n, "UTC").minute == 20 ? 12 : 0)
+            Rect().height(uses12HourClock("en-US") ? 14 : 0)
+            Rect().height(datePattern("yMd", "en-US") == "M/d/y" ? 16 : 0)
             Rect().height(formatUnits(n, 2) == "12,5" ? 30 : 0)
             Rect().height(formatCompactNumber(n) == "1,2K" ? 40 : 0)
         }
@@ -217,8 +223,44 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
     let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
     let answer = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, locale));
     assert_eq!(answer.state, crate::DONE);
-    assert_eq!(heights(answer.id), [10., 20., 30., 40.]);
+    assert_eq!(heights(answer.id), [10., 20., 12., 14., 16., 30., 40.]);
     assert!(crate::free(answer.id));
+}
+
+#[test]
+fn raw_durations_and_local_times_survive_a_theme_change_without_host_builtins() {
+    extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
+        if kind != host::LOCALE_FIELDS { return }
+        let fields = host::with_fast_request(request, |bytes| match bytes {
+            [60, 1, 0, 0, 0, ..] => vec![int(75), text("1 min, 15 sec")],
+            [66, 2, 0, 0, 0, ..] => vec![text("1970-01-01T04:01:15+04:00")],
+            [81, 2, 0, 0, 0, ..] => [14400, 1970, 1, 1, 1, 5, 4, 1, 15].map(int).to_vec(),
+            [82, 3, 0, 0, 0, ..] => vec![text("4:01 AM")],
+            _ => vec![],
+        });
+        if let Some(fields) = fields {
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&fields)].concat()));
+        }
+    }
+    let document = motion_tests::test_document(r#"
+        state seconds = 75
+        state lang = "en_US"
+        VStack {
+            Rect().height(formatDuration(seconds) == "1 min, 15 sec" ? 10 : 0)
+            Rect().height(dateParts(seconds, "Asia/Dubai").hour == 4 ? 20 : 0)
+            Rect().height(dateFormat(["seconds": seconds], "Asia/Dubai") == "1970-01-01T04:01:15+04:00" ? 50 : 0)
+            Rect().height(shortTime(4, 1, lang) == "4:01 AM" ? 60 : 0)
+        }
+    "#);
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    let page = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, locale));
+    assert_eq!(page.state, crate::DONE);
+    assert_eq!(heights(page.id), [10., 20., 50., 60.]);
+    let mut night = motion_tests::packet(None, None);
+    night[60] = 1;
+    assert_ne!(step(page.id, Some(&night), Output::Host).state, crate::FAILED);
+    assert_eq!(heights(page.id), [10., 20., 50., 60.]);
+    assert!(crate::free(page.id));
 }
 
 #[test]

@@ -433,6 +433,7 @@ void loom_host_on_work_area(void (*_Nonnull told)(uint32_t id, LoomWindowPlace a
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_float_window(uint32_t id);
 void loom_host_bare_window(uint32_t id);
+bool loom_host_can_stay_on_top(void);
 void loom_host_stay_on_top(uint32_t id, bool on_top);
 void loom_host_on_hold(void (*_Nonnull changed)(bool is_held, bool is_pulled));
 void loom_host_takes_mouse(bool takes);

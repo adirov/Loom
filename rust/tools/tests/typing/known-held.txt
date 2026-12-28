@@ -1,0 +1,29 @@
+# The page's own text wins over a composition in what a screen reader is told in Rust. In Swift the composition does.
+== typing-composition: the page changes the text during a composition
+> {"at": 5.4, "kind": "set", "state": "name", "to": "xyz"}
+  - reads.name "abni"
+  + reads.name "xyz"
+
+# A window leaves a field with `.onTap` to Swift: nothing calls an action for Return in Rust yet.
+== typing-return: return sends a message
+> {"at": 2.3, "kind": "key", "key": "enter"}
+  - text ""
+  - selection 0 0
+  - undo 0
+  - reads.message ""
+  + text "one\ntwo"
+  + selection 7 7
+  + undo 1
+  + reads.message "one\ntwo"
+
+# A window leaves a field with `.onTap` to Swift: nothing calls an action for Return in Rust yet.
+== typing-return: return sends a message
+> {"at": 2.4, "kind": "type", "text": "three"}
+  - text "three"
+  - selection 5 5
+  - reads.message "three"
+  - reads.last "Last: three"
+  + text "one\ntwothree"
+  + selection 12 12
+  + reads.message "one\ntwothree"
+  + reads.last "Last: one\ntwothree"

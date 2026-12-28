@@ -7,7 +7,6 @@ import LoomNavigation
 import XCTest
 
 final class HostedPrimarySelectionTests: HostedEditorTestCase {
-    private let offer = Screen.offerSelection, paste = Screen.pasteSelection
     private final class SelectingWindow: LoomViewWindow {
         var selection: String?
         override var selectedText: String? { selection }
@@ -20,19 +19,13 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        Screen.offerSelection = { [unowned self] in offered.append($0) }
-        Screen.pasteSelection = { [unowned self] in pastes += 1 }
+        hold(Screen.offerSelection, { [unowned self] in offered.append($0) }) { Screen.offerSelection = $0 }
+        hold(Screen.pasteSelection, { [unowned self] in pastes += 1 }) { Screen.pasteSelection = $0 }
         let source = "state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"
         page = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 20, y: 10, width: 200, height: 40), trust: .app)
         try mountEditor(frame: CGRect(x: 20, y: 100, width: 300, height: 160), extra: [page], in: shown)
         editor.setAttributedText(NSAttributedString(string: "one two\nthree four", attributes: editor.typingAttributes))
         settle()
-    }
-
-    override func tearDown() {
-        (Screen.offerSelection, Screen.pasteSelection) = (offer, paste)
-        page = nil
-        super.tearDown()
     }
 
     private func point(_ index: Int) -> CGPoint {
@@ -164,10 +157,16 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(offered, ["one"])
     }
 
-    func testAMiddleClickMovesTheKeysFromAFieldToTheEditor() {
+    func testAMiddleClickMovesTheKeysFromAFieldToTheEditor() throws {
         XCTAssertTrue(page.focusField(id: "field"))
         settle()
         XCTAssertFalse(stage.isTyping)
+        let menu = try XCTUnwrap(DocumentMenu.show([.string("One")], from: stage.screen, over: page, .init(picked: { _ in })))
+        defer { menu.close() }
+        press(point(18), button: 2)
+        XCTAssertFalse(menu.isShown)
+        XCTAssertEqual(pastes, 0)
+        XCTAssertEqual(page.focusedFieldId, "field")
         press(point(18), button: 2)
         XCTAssertTrue(stage.isTyping)
         pasted("!")

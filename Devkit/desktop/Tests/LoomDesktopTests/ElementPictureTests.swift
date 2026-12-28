@@ -35,11 +35,8 @@ final class ElementPictureTests: LayerWindowTestCase {
 
     private func colors(_ image: LoomPixelImage?, _ points: [(x: Int, y: Int)]) throws -> [String] {
         let image = try XCTUnwrap(image)
-        let names: [[UInt8]: String] = [[0, 255, 255, 255]: "yellow", [0, 255, 0, 255]: "green", [0, 0, 255, 255]: "red", [255, 0, 0, 255]: "blue", [0, 0, 0, 0]: "clear"]
-        return points.map { x, y in
-            let pixel = Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4))
-            return names[pixel] ?? "\(pixel)"
-        }
+        let names: [[UInt8]: String] = [[0, 255, 255, 255]: "yellow", [0, 255, 0, 255]: "green", [0, 0, 255, 255]: "red", [255, 0, 0, 255]: "blue", [0, 0, 0, 0]: "clear", [255, 255, 255, 255]: "white"]
+        return points.map { names[pixel(image, $0.x, $0.y)] ?? "\(pixel(image, $0.x, $0.y))" }
     }
 
     func testThePictureOfAnElementShowsWhatIsSeenInItsPlace() throws {
@@ -81,6 +78,23 @@ final class ElementPictureTests: LayerWindowTestCase {
     func testATintedImageIsInItsPictureAsItIsShown() throws {
         let view = try show("ZStack { Image(\"icon\").tint(\"#00ff00\").frame(width: 20, height: 20).id(\"icon\") }", images: ["icon"])
         XCTAssertEqual(try colors(view.snapshot(id: "icon"), [(10, 10)]), ["green"])
+    }
+
+    func testAPictureFliesWithoutWhatIsUnderIt() throws {
+        for (look, shown) in [("", ["clear", "white"]), (".tint(\"#00ff00\")", ["clear", "green"]), (".offset(x: -16)", ["clear", "white"])] {
+            let view = try show("""
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#ffff00").frame(width: 60, height: 60)
+                Image("photo")\(look).frame(width: 20, height: 20).cornerRadius(10).clip().margin(leading: 30, top: 25).id("photo")
+            }
+            """, images: ["photo"])
+            let anchor = try XCTUnwrap(InteractionContentAnchor(view: try XCTUnwrap(view.interactionView(id: "photo"))).resolve())
+            XCTAssertEqual(try colors(anchor.transitionImage()?.cgImage, [(0, 0), (10, 10)]), shown)
+            view.setInteractionHidden(true, id: "photo")
+            XCTAssertEqual(try colors(anchor.transitionImage()?.cgImage, [(0, 0), (10, 10)]), shown)
+            view.superview?.preventsCapture = true
+            XCTAssertNil(anchor.transitionImage())
+        }
     }
 
     func testAHiddenElementIsInItsPictureAndStaysHidden() throws {

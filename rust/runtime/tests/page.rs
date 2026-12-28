@@ -1453,7 +1453,7 @@ fn keys_and_text_reach_the_focused_field() {
         (Typed::Text("Я"), format!("{started}éЯ"), 2),
         (key(123), format!("{started}éЯ"), 1),
         (key(51), format!("{started}Я"), 0),
-        (Typed::Marked { text: "ni", start: 2, end: 2 }, format!("{started}Я"), 2),
+        (Typed::Marked { text: "ni", start: 2, end: 2 }, format!("{started}niЯ"), 2),
         (Typed::Text("你"), format!("{started}你Я"), 1),
     ] {
         let outcome = page.type_into(input, &rules, &rows, System::Linux, surface, &mut host).unwrap();
@@ -1463,8 +1463,14 @@ fn keys_and_text_reach_the_focused_field() {
         let edit = &view.layout.active_field(instance).unwrap().edit;
         assert_eq!(edit.caret(), started.encode_utf16().count() + caret, "{input:?}");
     }
-    let enter = page.type_into(key(36), &rules, &rows, System::Linux, surface, &mut host).unwrap();
-    assert!(!enter.handled);
+    let mut press = |code| {
+        let outcome = page.type_into(key(code), &rules, &rows, System::Linux, surface, &mut host).unwrap();
+        let caret = page.snapshot().unwrap().layout.active_field(instance).is_some();
+        (outcome.handled, outcome.returned, outcome.left, caret)
+    };
+    assert_eq!(press(36), (true, true, false, true));
+    assert_eq!(press(53), (true, false, true, false));
+    assert_eq!(press(123), (false, false, false, false));
 }
 
 #[test]

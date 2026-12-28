@@ -18,6 +18,7 @@ public extension LoomView {
     func measurePage(in size: CGSize) -> CGSize {
         #if os(macOS) && !LOOM_PORTABLE
         if let measured = rustPage?.naturalSize(maxWidth: size.width, maxHeight: size.height) { return measured }
+        if rustOnly && bounds.isEmpty { return layoutEngine.measureOffscreen(runtime, size) }
         #endif
         return layoutEngine.measurePage(runtime, size)
     }

@@ -1,17 +1,23 @@
 import Foundation
 import LoomCore
 
+#if LOOM_NO_SWIFT_ENGINE
+typealias LoomPipelineHost = LoomPageLayers
+#else
+typealias LoomPipelineHost = Renderer
+#endif
+
 final class LoomPipeline {
     let textSystem: TextSystem
     let layoutEngine: LoomHostLayout
-    let renderer: Renderer
+    let renderer: LoomPipelineHost
     var scale: CGFloat { renderer.scale }
 
     static let shapingQueue = DispatchQueue(label: "loom.text.shape", qos: .userInitiated)
     private static var startedTextPreparation = false
     private let mediaDataObserver: NSObjectProtocol
 
-    init(document: Document, theme: LoomTheme, renderer: Renderer, trust: LoomTrust, images: LoomImageSource?, hostedLayers: LoomHostedLayerFactory?,
+    init(document: Document, theme: LoomTheme, renderer: LoomPipelineHost, trust: LoomTrust, images: LoomImageSource?, hostedLayers: LoomHostedLayerFactory?,
          hostTextRegistry: LoomHostText?, fractionalFrames: Bool, scale: CGFloat?, pagers: Bool) {
         LoomPipeline.prepareText(for: document)
         textSystem = TextSystem(theme: theme, hostTextRegistry: hostTextRegistry)

@@ -31,11 +31,6 @@ final class ControlImageTests: XCTestCase {
         LoomBitmap.image((0 ..< width * height).flatMap { _ in color }, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
     }
 
-    private func pixel(_ image: LoomPixelImage?, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let grid = try XCTUnwrap(XCTUnwrap(image).bgraPixels(space: LoomRasterSpace.sRGB)), start = y * grid.bytesPerRow + x * 4
-        return Array(grid.pixels[start ..< start + 4])
-    }
-
     private func chat() throws -> (view: LoomView, surface: Surface) {
         let view = LoomView(document: try LoomCompiler.compile("Spacer()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 20, y: 30, width: 100, height: 80), trust: .app)
         view.backgroundToken = "clear"

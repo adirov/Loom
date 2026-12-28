@@ -121,8 +121,7 @@ final class HostedPlaybackTests: XCTestCase {
             view.renderer.updateInlinePlayback(visible: nil)
             XCTAssertEqual(first.playable, [true, false, true, false], "no visible rect (hidden, not key) pauses")
             view.renderer.updateInlinePlayback(visible: view.bounds)
-            view.runtime.set("k", .string("peerStatus:2"))
-            view.updateNow()
+            set(view, "k", .string("peerStatus:2"))
             XCTAssertEqual(made.count, 2)
             XCTAssertEqual(first.playable.last, false, "the replaced player is paused")
             XCTAssertNil(first.layer.superlayer)
@@ -311,7 +310,7 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testHostedStartsSkipCellsThatLeaveBeforeTheirFirstFrame() {
-        let renderer = Renderer(theme: .light, root: CALayer())
+        let renderer = LoomPipelineHost(theme: .light, root: CALayer())
         let visible = CGRect(x: 0, y: 0, width: 200, height: 400)
         let top = CGRect(x: 0, y: 10, width: 30, height: 30)
         let bottom = CGRect(x: 0, y: 340, width: 30, height: 30)
@@ -412,8 +411,7 @@ final class HostedPlaybackTests: XCTestCase {
             view.hostedLayers = { TestPlayer(key: $0.style.image) }
             for rows in [[1, 2, 3], [2, 3], [3, 2, 4, 5], [5], [], [6, 1], [1, 7, 6, 8], [8, 1]] {
                 autoreleasepool {
-                    view.runtime.set("rows", .list(rows.map { .int($0) }))
-                    view.updateNow()
+                    set(view, "rows", .list(rows.map { .int($0) }))
                     view.renderer.updateInlinePlayback(visible: view.bounds)
                 }
                 let hosts = view.renderer.playingHosts
@@ -434,8 +432,7 @@ final class HostedPlaybackTests: XCTestCase {
         CATransaction.flush()
         view.renderer.updateInlinePlayback(visible: view.bounds)
         XCTAssertEqual(players()["p1"]?.playable, [true])
-        view.runtime.set("rows", .list([.int(2)]))
-        view.updateNow()
+        set(view, "rows", .list([.int(2)]))
         CATransaction.flush()
         let deadline = Date().addingTimeInterval(5)
         while view.renderer.playingHosts.count > 1, Date() < deadline {
@@ -459,8 +456,7 @@ final class HostedPlaybackTests: XCTestCase {
         }
         """, height: 2000)
         func playing(_ rows: [Int], y: CGFloat, height: CGFloat) -> [Int] {
-            view.runtime.set("rows", .list(rows.map { .int($0) }))
-            view.updateNow()
+            set(view, "rows", .list(rows.map { .int($0) }))
             view.renderer.updateInlinePlayback(visible: nil)
             view.renderer.updateInlinePlayback(visible: CGRect(x: 0, y: y, width: 400, height: height))
             return rows.filter { players()["p\($0)"]?.playable.last == true }
@@ -508,8 +504,7 @@ final class HostedPlaybackTests: XCTestCase {
             let window = makeWindow(view)
             defer { window.close() }
             var rows = Array(1 ... 400)
-            view.runtime.set("rows", .list(rows.map { .int($0) }))
-            view.updateNow()
+            set(view, "rows", .list(rows.map { .int($0) }))
             view.refreshInlinePlayback()
             let scroller = try XCTUnwrap(view.firstScroll())
             var random = SystemRandomNumberGenerator()
@@ -519,12 +514,10 @@ final class HostedPlaybackTests: XCTestCase {
                 now += 1.0 / 120
                 if step % 23 == 22 {
                     rows.remove(at: Int.random(in: 0 ..< rows.count, using: &random))
-                    view.runtime.set("rows", .list(rows.map { .int($0) }))
-                    view.updateNow()
+                    set(view, "rows", .list(rows.map { .int($0) }))
                 }
                 if step % 17 == 16 {
-                    view.runtime.set("big", .int(rows[Int.random(in: 0 ..< 60, using: &random)]))
-                    view.updateNow()
+                    set(view, "big", .int(rows[Int.random(in: 0 ..< 60, using: &random)]))
                 }
                 let slack = view.renderer.activeSlack
                 view.scroll(scroller, by: CGFloat(Int.random(in: -6 ... 14, using: &random)))

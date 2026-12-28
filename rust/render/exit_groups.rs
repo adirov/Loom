@@ -2,7 +2,7 @@ use super::super::{
     Contours, Frame as Recorded, LoomPathPlace, Outline, PathStyleKey, Step, loom_path_begin, loom_path_trace, outline, path_key, replay,
 };
 use super::{
-    Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, soft, stage,
+    Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, scene_batch::Sweep, soft, stage,
 };
 use loom_render::{drawing, geometry::Affine, motion::element_transition::Pose, turns::even};
 use std::{ops::Range, rc::Rc};
@@ -169,6 +169,7 @@ pub(super) struct Source {
     matched: Vec<(Range<usize>, u32)>,
     slides: Vec<(Range<usize>, Slide)>,
     cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
+    sweeps: Vec<(Range<usize>, Rc<Sweep>)>,
     saved: Option<Rc<Recorded>>,
     entered: Option<Pose>,
 }
@@ -198,6 +199,9 @@ impl Source {
             *part = span(part);
         }
         for (part, ..) in &mut self.cuts {
+            *part = span(part);
+        }
+        for (part, _) in &mut self.sweeps {
             *part = span(part);
         }
         for (at, _) in &mut self.lenses {
@@ -231,6 +235,7 @@ impl Source {
         self.matched.extend(below.matched);
         self.slides.extend(below.slides);
         self.cuts.extend(below.cuts);
+        self.sweeps.extend(below.sweeps);
         self.arrivals.extend(below.arrivals.into_iter().map(|(at, child)| (at + count, child)));
         self.media.extend(below.media.into_iter().map(|(at, hosted)| (at + count, hosted)));
         self.drops.extend(below.drops.into_iter().map(|(at, drop)| (at + count, drop)));
@@ -417,16 +422,18 @@ fn hold_unseen(
     let (wholes, depth, clip) = (batch.wholes.len(), batch.depth, stage(|s| s.clips.last().copied()));
     let keeps_wholes = std::mem::replace(&mut batch.keeps_wholes, true);
     let (waves, arrivals, whole) = (batch.waves.len(), batch.arrivals.len(), source.start..source.end);
-    let marked = batch.marks.count();
+    let (marked, swept) = (batch.marks.count(), batch.sweeps.len());
     draw(batch, source.start + 1..source.end)?;
     batch.keeps_wholes = keeps_wholes;
     let items = start..marks().0;
     let (slides, cuts) = (slides(batch, marked, scene, source, items.clone()), moving_cuts(batch, marked, scene, source, items.clone()));
     batch.marks.truncate(marked);
+    let arrivals: Vec<_> = batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect();
+    let sweeps = sweeps(batch, items.clone(), &arrivals);
     batch.sources.push(Source {
         wholes: batch.wholes.split_off(wholes).into_iter().filter(|whole| whole.depth == depth && whole.clip == clip).collect(),
         waves: batch.waves.split_off(waves),
-        arrivals: batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect(),
+        arrivals,
         scroll_snap: batch.scroll_snap,
         media: batch.exit_media.split_off(&start).into_iter().map(|(at, hosted)| (at - start, hosted)).collect(),
         drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
@@ -444,11 +451,13 @@ fn hold_unseen(
         matched: source.matched.iter().take(1).map(|&(_, element)| (items.clone(), element)).collect(),
         slides,
         cuts,
+        sweeps,
         items,
         saved: None,
         entered: None,
     });
     preserve(&mut batch.sources[held..]);
+    batch.sweeps.truncate(swept);
     let mut index = 0;
     batch.sources.retain(|source| {
         index += 1;
@@ -520,6 +529,25 @@ fn moving_cuts(
     if cuts.iter().any(|(.., slide)| slide.is_some()) { cuts } else { Vec::new() }
 }
 
+fn sweeps(batch: &Batch<'_>, items: Range<usize>, arrivals: &[(usize, Rc<Arrival>)]) -> Vec<(Range<usize>, Rc<Sweep>)> {
+    let mut found: Vec<(Range<usize>, Rc<Sweep>)> = Vec::new();
+    for (at, sweep) in batch.sweeps.iter().rev().filter(|(at, _)| items.contains(at)) {
+        let Some(place) = stage(|s| {
+            let shown = s.frame.items.get(*at..items.end)?;
+            let first = shown.windows(sweep.clips.len()).position(|items| {
+                Some(std::mem::discriminant(&items[0].shape)) == sweep.first && items.iter().map(|item| item.clip).eq(sweep.clips.iter().copied())
+            })?;
+            Some(at + first..at + first + sweep.clips.len())
+        }) else { continue };
+        let is_free = found.iter().all(|(taken, _)| place.end <= taken.start || taken.end <= place.start);
+        if is_free && !arrivals.iter().any(|(slot, _)| place.contains(&(items.start + slot))) {
+            found.push((place, sweep.clone()));
+        }
+    }
+    found.sort_unstable_by_key(|(place, _)| place.start);
+    found
+}
+
 #[derive(Default)]
 struct Marked {
     joined: Vec<Rc<Lens>>,
@@ -540,6 +568,7 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]
         (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
     };
     let clip = stage(|s| s.clips.last().copied());
+    let sweeps = sweeps(batch, start..end, &arrivals);
     Source {
         wholes: batch.wholes[first_whole..].iter()
             .filter(|whole| whole.depth == batch.depth && whole.clip == clip && start <= whole.items.start && whole.items.end <= end)
@@ -565,6 +594,7 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]
         matched,
         slides,
         cuts,
+        sweeps,
         saved: None,
         entered,
     }
@@ -620,6 +650,7 @@ fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<()
     let start = stage(|s| s.frame.items.len());
     let (lenses, wholes, waves, stops) = (batch.lenses.len(), batch.wholes.len(), batch.waves.len(), batch.stops.len());
     let (arrivals, marks, joined, swaps) = (batch.arrivals.len(), batch.marks.count(), batch.joined.len(), batch.swapped.len());
+    let sweeps = batch.sweeps.len();
     let bending = batch.bending.take();
     let drawn = draw(batch);
     batch.bending = bending;
@@ -632,6 +663,7 @@ fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<()
     batch.marks.truncate(marks);
     batch.joined.truncate(joined);
     batch.swapped.truncate(swaps);
+    batch.sweeps.truncate(sweeps);
     batch.exit_media.split_off(&start);
     batch.exit_drops.split_off(&start);
     batch.exit_shadows.split_off(&start);
@@ -815,6 +847,9 @@ impl Groups {
                 for (_, child) in &source.arrivals {
                     batch.spend(child.record.items.len())?;
                 }
+                for (_, sweep) in &source.sweeps {
+                    batch.spend(sweep.record.items.len())?;
+                }
                 let (from, to) = (source.space, batch.exit_space);
                 if geometry.is_some()
                     && [from, to] == [Affine::IDENTITY; 2]
@@ -913,16 +948,13 @@ impl Groups {
                     Some((*at, path.and_then(|path| wave.outline(scene, path))))
                 }).collect();
                 let cuts_anew = scales && is_plain && batch.depth != 0;
-                let mut replay = |opacity: f64| {
-                    let (scale, by) = if scales { (size, [x, y]) } else { (1., [0.; 2]) };
-                    for lens in &source.joined {
-                        if let Some(bytes) = lens.program_at(opacity, scale, by) {
-                            crate::desktop::glass::loom_glass(bytes.as_slice().into());
-                        }
-                    }
+                let (scale, by) = if scales { (size, [x, y]) } else { (1., [0.; 2]) };
+                let mut part = |span: Range<usize>, opacity: f64, swept: Option<&Sweep>| {
+                    let (items, record) = swept.map_or((items, record), |sweep| (&sweep.record.items[..], &sweep.record));
+                    let has_edge = batch.has_edge || swept.is_some();
                     let repositions = scales || geometry.is_some();
-                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || transformed || batch.has_edge);
-                    if (repositions || transformed || batch.has_edge) && seen.is_none() {
+                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || transformed || has_edge);
+                    if (repositions || transformed || has_edge) && seen.is_none() {
                         return Ok(());
                     }
                     let has_skipped = !scene.exits.skipped.is_empty()
@@ -931,14 +963,15 @@ impl Groups {
                     let mut child_scales = source.scales.iter().peekable();
                     let mut fades = source.fades.iter().peekable();
                     let mut slides = source.slides.iter().peekable();
-                    let mut arrivals = source.arrivals.iter().peekable();
-                    let mut remaining = 0..=items.len();
+                    let mut arrivals = source.arrivals.iter().filter(|(at, _)| swept.is_none() && span.contains(at)).peekable();
+                    let mut remaining = if swept.is_some() { 0..items.len() } else { span.clone() };
                     while let Some((drop, factor, clip, curve)) = stage(|s| {
-                        for local in remaining.by_ref() {
+                        for at in remaining.by_ref() {
+                            let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
                             while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
                                 child.replay(&mut s.frame, sample.time, opacity, scale, by)?;
                             }
-                            let Some(item) = items.get(local) else { break };
+                            let Some(item) = items.get(at) else { break };
                             let index = source.items.start + local;
                             if has_skipped
                                 && source.matched.iter().any(|(span, element)| {
@@ -1045,7 +1078,11 @@ impl Groups {
                             } else {
                                 let factor = fade * opacity;
                                 if factor != 1. && !masks_only {
-                                    source.fade(local, &mut shape, &mut s.frame.stops, factor);
+                                    if swept.is_some() {
+                                        adjust_opacity(&mut shape, &mut s.frame.stops, factor);
+                                    } else {
+                                        source.fade(local, &mut shape, &mut s.frame.stops, factor);
+                                    }
                                 }
                             }
                             let mut clip = within;
@@ -1092,6 +1129,27 @@ impl Groups {
                         }
                     }
                     Ok(())
+                };
+                let mut replay = |opacity: f64| {
+                    for lens in &source.joined {
+                        if let Some(bytes) = lens.program_at(opacity, scale, by) {
+                            crate::desktop::glass::loom_glass(bytes.as_slice().into());
+                        }
+                    }
+                    let mut at = 0;
+                    for (place, sweep) in &source.sweeps {
+                        let [start, end] = [place.start, place.end].map(|index| index - source.items.start);
+                        part(at..start, opacity, None)?;
+                        for (strip, share) in sweep.strips(sweep.band(sample.time), scale, by) {
+                            let [x, y, w, h] = super::placement(strip);
+                            super::super::loom_clip_push(x, y, w, h);
+                            let drawn = part(start..end, opacity * share, Some(sweep));
+                            super::super::loom_clip_pop();
+                            drawn?;
+                        }
+                        at = end;
+                    }
+                    part(at..items.len() + 1, opacity, None)
                 };
                 let start = stage(|s| s.frame.items.len());
                 if !transformed && !frosted && opacity != 1. && super::layer::loom_fade_begin() {
@@ -1867,6 +1925,7 @@ mod tests {
             matched: vec![(1..2, 42)],
             slides: vec![(1..2, Default::default())],
             cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
             entered: None,
         }];
@@ -1904,6 +1963,7 @@ mod tests {
             matched: Vec::new(),
             slides: Vec::new(),
             cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
             entered: None,
         };
@@ -2141,6 +2201,7 @@ mod tests {
             matched: Vec::new(),
             slides: Vec::new(),
             cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
             entered: None,
         };
@@ -2359,6 +2420,7 @@ mod tests {
             matched: Vec::new(),
             slides: Vec::new(),
             cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
             entered: None,
         };

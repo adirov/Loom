@@ -252,6 +252,10 @@ impl Layers {
         !self.panel_crops.is_empty()
     }
 
+    pub(super) fn forget_blurs(&mut self) {
+        self.softened = Default::default();
+    }
+
     fn changes(&mut self, key: &[u32]) -> bool {
         let mut hasher = FastHash::default();
         key.hash(&mut hasher);
@@ -1558,8 +1562,9 @@ fn lay<T>(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, cells: &[T], mask: Opt
     }
 }
 
+#[inline(always)]
 pub(in crate::desktop) fn round_channel(value: f32) -> u8 {
-    if value < 0.5 { 0 } else { (value + 0.5) as u8 }
+    (value + 0.5_f32.next_down()) as u8
 }
 
 pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -2746,15 +2751,35 @@ mod tests {
 
     #[test]
     fn channel_rounding_matches_at_every_half_boundary() {
+        let old = |value: f32| if value < 0.5 { 0 } else { (value + 0.5) as u8 };
         for channel in -1..=256 {
             let half = channel as f32 + 0.5;
-            for offset in -32..=32 {
+            for offset in -64..=64 {
                 let value = f32::from_bits(half.to_bits().wrapping_add_signed(offset));
                 assert_eq!(round_channel(value), value.round() as u8);
+                assert_eq!(round_channel(value), old(value));
             }
         }
-        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 0., -0.] {
+        for value in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            -f32::from_bits(1),
+            0.,
+            -0.,
+            0.5_f32.next_down(),
+            0.5,
+            254.5_f32.next_down(),
+            254.5,
+            255.,
+        ] {
             assert_eq!(round_channel(value), value.round() as u8);
+            assert_eq!(round_channel(value), old(value));
         }
     }
 

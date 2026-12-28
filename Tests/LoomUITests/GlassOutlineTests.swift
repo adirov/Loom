@@ -140,17 +140,22 @@ final class GlassOutlineTests: XCTestCase {
         }
         """)
         defer { window.close() }
-        let bubble = try XCTUnwrap(try layer(view, id: "bubble").surface?.glass)
-        let mask = try XCTUnwrap(bubble.root.mask as? CAShapeLayer)
+        #if LOOM_NO_SWIFT_ENGINE
+        let mask = try XCTUnwrap(view.rustPage?.layers(id: "bubble").compactMap { $0 as? CAShapeLayer }.first)
+        let root: CALayer = mask
+        #else
+        let root = try XCTUnwrap(try layer(view, id: "bubble").surface?.glass).root
+        let mask = try XCTUnwrap(root.mask as? CAShapeLayer)
+        #endif
         let box = try XCTUnwrap(mask.path?.boundingBoxOfPath)
         XCTAssertEqual(box.width, 100, accuracy: 0.01)
         XCTAssertEqual(box.height, 40, accuracy: 0.01)
-        let flipped = bubble.root.isGeometryFlipped
+        let flipped = root.isGeometryFlipped
         let tip = flipped ? CGPoint(x: 50, y: 1) : CGPoint(x: 50, y: 39)
         let corner = flipped ? CGPoint(x: 10, y: 5) : CGPoint(x: 10, y: 35)
         XCTAssertTrue(mask.path?.contains(tip) == true)
         XCTAssertFalse(mask.path?.contains(corner) == true)
-        XCTAssertNil(bubble.root.backgroundColor)
+        XCTAssertNil(root.backgroundColor)
         let plain = try XCTUnwrap(try layer(view, id: "plain").surface?.glass)
         XCTAssertNil(plain.root.mask)
     }
@@ -198,7 +203,7 @@ final class HostedGlassSlotTests: XCTestCase {
 
     @MainActor func testMissingOrIncompatibleRootDoesNotAttachGlass() {
         let surface = Surface(), owner = LoomLayer()
-        let renderer = Renderer(theme: .light, root: CALayer())
+        let renderer = LoomPipelineHost(theme: .light, root: CALayer())
         let slot = LoomHostedGlassSlot(surface, poolKey: "test")
         XCTAssertNil(slot.mount(in: renderer, owner: owner))
         let container = LoomLayerSlot()

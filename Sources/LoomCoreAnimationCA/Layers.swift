@@ -472,6 +472,7 @@ public extension LoomStrokeJoin {
     }
 }
 
+#if !LOOM_NO_SWIFT_ENGINE
 public final class LoomVectorLayer: LoomActionlessCALayer {
     public var drawnKey: LoomVectorLayerKey?
     public var drawnStrokeStyle = ""
@@ -487,14 +488,18 @@ public final class LoomVectorLayer: LoomActionlessCALayer {
     }
 }
 
-#if !LOOM_NO_SWIFT_ENGINE
 public final class VectorShapeLayer: LoomActionlessShape {}
-
 public final class VectorPlainLayer: LoomActionlessCALayer {}
-
 public final class VectorGradientLayer: LoomActionlessGradient {}
+#endif
 
 public enum LoomVectorLayerTools {
+    public static func addSublayer(_ child: LoomHostLayer, to parent: LoomHostLayer) {
+        guard let c = child.appKitLayer, let p = parent.appKitLayer else { return }
+        p.addSublayer(c)
+    }
+
+    #if !LOOM_NO_SWIFT_ENGINE
     public static func setEdges(_ layer: CALayer, hard: Bool) {
         let edges: CAEdgeAntialiasingMask = hard ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
         if layer.edgeAntialiasingMask != edges { layer.edgeAntialiasingMask = edges }
@@ -555,11 +560,6 @@ public enum LoomVectorLayerTools {
         return layer
     }
 
-    public static func addSublayer(_ child: LoomHostLayer, to parent: LoomHostLayer) {
-        guard let c = child.appKitLayer, let p = parent.appKitLayer else { return }
-        p.addSublayer(c)
-    }
-
     public static func setBitmap(_ host: LoomVectorLayer, image: CGImage?, scale: CGFloat) {
         host.contentsScale = scale
         host.contentsGravity = .resize
@@ -582,8 +582,8 @@ public enum LoomVectorLayerTools {
             layer.strokeEnd = end
         }
     }
+    #endif
 }
-#endif
 
 public struct LoomSnapshotLayer {
     public let frame: CGRect

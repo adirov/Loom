@@ -350,19 +350,13 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
-    func testAPageWithSwipeActionsOrAVerticalSliderStaysInSwiftWhenRustTakesTheWheel() throws {
+    func testAPageWithAVerticalSliderStaysInSwiftWhenRustTakesTheWheel() throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
-        let row = "Text(\"Swipe\").frame(width: 200, height: 52)"
-        for (source, reason) in [
-            (row + ".reveal(trailing: [[\"id\": \"read\", \"title\": \"Read\"]]) { }", "swipe actions"), (row + ".onSwipe { }", "swipe actions"),
-            ("state level = 0.5\nSlider(value: $level, vertical: true).frame(width: 40, height: 100)", "vertical slider"),
-        ] {
-            let screen = try open(source, CGSize(width: 200, height: 100))
-            for on in [true, false] {
-                Screen.rustWheel = on
-                XCTAssertEqual(RustHostedPage.refusal(screen.document, screen.runtime), on ? reason : nil, source)
-            }
+        let screen = try open("state level = 0.5\nSlider(value: $level, vertical: true).frame(width: 40, height: 100)", CGSize(width: 200, height: 100))
+        for on in [true, false] {
+            Screen.rustWheel = on
+            XCTAssertEqual(RustHostedPage.refusal(screen.document, screen.runtime), on ? "vertical slider" : nil)
         }
     }
 

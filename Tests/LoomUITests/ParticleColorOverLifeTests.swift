@@ -122,14 +122,14 @@ final class ParticleColorOverLifeTests: XCTestCase {
         """).encoded())
         let host = LoomLayerHost(document: doc, size: CGSize(width: 100, height: 100), trust: .user)
         let fx = try XCTUnwrap((host.element(id: "fx")?.renderObject as? LoomLayer)?.surface?.emitter)
-        XCTAssertNil(fx.animation(forKey: Renderer.burstKey))
+        XCTAssertNil(fx.animation(forKey: LoomPipelineHost.burstKey))
         XCTAssertEqual(fx.birthRate, 0)
         host.set("on", .bool(true))
         host.updateNow()
-        XCTAssertNotNil(fx.animation(forKey: Renderer.burstKey))
+        XCTAssertNotNil(fx.animation(forKey: LoomPipelineHost.burstKey))
         host.set("on", .bool(false))
         host.updateNow()
-        XCTAssertNil(fx.animation(forKey: Renderer.burstKey))
+        XCTAssertNil(fx.animation(forKey: LoomPipelineHost.burstKey))
         XCTAssertEqual(fx.birthRate, 0)
     }
 

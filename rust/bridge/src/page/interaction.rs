@@ -13,6 +13,7 @@ use loom_runtime::{
         wheel::Phase,
     },
     display::Sign,
+    model::Frame,
     session::Input,
 };
 use std::sync::OnceLock;
@@ -76,6 +77,14 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
             start: integer(start)?,
             end: integer(end)?,
         },
+        &[Input::Int(kind @ (12 | 14)), Input::Text(text), from, to, ref selected @ ..] if kind == 14 || selected.is_empty() => {
+            let marked = match *selected {
+                [start, end] => Some([integer(start)?, integer(end)?]),
+                _ => None,
+            };
+            Typed::Replace { range: [integer(from)?, integer(to)?], text, marked }
+        }
+        &[Input::Int(18), start, end] => Typed::Select([integer(start)?, integer(end)?]),
         &[Input::Int(15)] => Typed::Unmark,
         &[Input::Int(16), place] => Typed::Focus(integer(place), None),
         &[Input::Int(16), place, x, y, Input::Int(clicks), Input::Bool(extends)] => {
@@ -83,6 +92,34 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
         }
         _ => return None,
     })
+}
+
+fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> {
+    let identity = live.page.focused_identity()?;
+    let host = TYPING.get()?;
+    let mut w = frame::Writer(b"LPU1".to_vec());
+    let rows = (host.rows)(live.page.snapshot().ok()?.layout);
+    let frame = |units| {
+        let Frame { x, y, width, height } = rows.frame(units);
+        [x, y, width, height]
+    };
+    match question {
+        [] => {
+            let edit = live.page.field_edit()?;
+            let marked = edit.marked().map_or([u32::MAX; 2], |marked| [marked.start as u32, marked.end as u32]);
+            w.put(&identity.0.to_le_bytes())?;
+            w.count(edit.text().len())?;
+            w.put(edit.text().as_bytes())?;
+            for number in [edit.anchor() as u32, edit.caret() as u32, marked[0], marked[1], edit.undo_depth() as u32] {
+                w.u32(number)?;
+            }
+            w.floats(&frame(edit.selection()))?;
+        }
+        &[start, end] => w.floats(&frame(integer(start)?..integer(end)?))?,
+        &[x, y, Input::Null] => w.count((host.spot)(live.page.snapshot().ok()?.layout, point(x, y)?, false)?)?,
+        _ => return None,
+    }
+    Some(w.0)
 }
 
 fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> Option<Vec<u8>> {
@@ -122,6 +159,8 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     let mut flags = outcome.handled as u8;
     flags |= if outcome.copied.is_some() { 2 } else { 0 };
     flags |= if outcome.stored.is_some() { 4 } else { 0 };
+    flags |= if outcome.left { 8 } else { 0 };
+    flags |= if outcome.returned { 16 } else { 0 };
     w.byte(flags)?;
     if let Some(copied) = &outcome.copied {
         w.count(copied.len())?;
@@ -216,6 +255,8 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(7)] => Control::CancelPress,
         &[Input::Int(9), Input::Bool(rolls)] => Control::RollsWheel(rolls),
         &[Input::Int(10)] => Control::WheelFrame,
+        &[Input::Int(14)] => Control::DropSwipe,
+        &[Input::Int(13), Input::Bool(late), Input::Bool(trailing), Input::Bool(leading)] => Control::SwipeRules { late, refused: [trailing, leading] },
         &[Input::Int(11)] => Control::Leave,
         &[Input::Int(12), x, y] => Control::CheckHold {
             point: point(x, y)?,
@@ -274,6 +315,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let rows = list(*inputs)?;
             if rows.is_empty() || rows.len() > 32 {
                 return None;
+            }
+            if let Some([Input::Int(17), question @ ..]) = list(rows[0]) {
+                return field(guard.as_mut()?, question);
             }
             if let Some(input) = typed(rows[0]) {
                 if rows.len() != 1 {
@@ -337,6 +381,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let changed = prior != snap.revision || !snap.session.effects().is_empty();
             if changed {
                 super::selection::check(&mut live.selection, &snap, &live.metrics);
+            }
+            if live.metrics.hosted.is_some() {
+                live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
             }
             let mut looks = changes
                 .iter()

@@ -49,6 +49,9 @@ extension Element {
                 case let (.onLink, .action(action)): s.onLink = action
                 case let (.onReveal, .action(action)): s.onReveal = action
                 case let (.onSwipe, .action(action)): s.onSwipe = action
+                case let (.onScroll, .action(action)): s.onScroll = action
+                case let (.onMagnify, .action(action)): s.onMagnify = action
+                case let (.onRotate, .action(action)): s.onRotate = action
                 case let (.onAccessibilityAction, .action(action)): s.onAccessibilityAction = action
                 case let (.onAccessibilityAdjust, .action(action)): s.onAccessibilityAdjust = action
                 case let (.onAccessibilityPress, .action(action)): s.onAccessibilityPress = action

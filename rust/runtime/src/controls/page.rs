@@ -27,18 +27,28 @@ pub enum PointerRoute {
     Drag,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassPress {
+    Nobody,
+    Glass(u32),
+    Outside(u32),
+}
+
 impl Scene<'_> {
-    fn touches_glass(&self, session: &Session<'_>, at: u32) -> bool {
-        let values = session.values();
-        let instances = session.instances();
-        let above = |at| std::iter::successors(Some(at), |&at: &u32| instances[at as usize].parent);
-        let glass = |at: u32, field| {
-            instances[at as usize].properties.slice(session.properties()).unwrap_or_default().iter().any(|p| {
-                p.key == 87 && values.lookup(p.value, field).ok().is_some_and(|v| values.truth(v).unwrap_or(true))
-            })
+    pub(crate) fn glass_press(&self, session: &Session<'_>, layout: &PageLayout, point: Point) -> Result<GlassPress> {
+        let Some(hit) = super::batch::pressed(&mut super::hit::HitWalk::default(), self, point) else {
+            return Ok(GlassPress::Nobody);
         };
-        above(at).any(|at| glass(at, "interactive"))
-            || (at + 1..instances.len() as u32).any(|inside| glass(inside, "ancestorPress") && above(inside).any(|outer| outer == at))
+        let target = &self.targets[hit.instance as usize];
+        if !target.takes_press() || target.control.disabled || !matches!(target.control.kind, Kind::Other | Kind::Button | Kind::Toggle) {
+            return Ok(GlassPress::Nobody);
+        }
+        let e = layout.element(hit.instance as usize).ok_or(Error::InvalidReference)?;
+        Ok(match layout.pressed_glass(session, e)? {
+            Some(at) if self.targets[at as usize].control.disabled => GlassPress::Nobody,
+            Some(at) => GlassPress::Glass(at),
+            None => GlassPress::Outside(hit.instance),
+        })
     }
 
     pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool, mut platform_text: impl FnMut(super::hit::Hit, bool) -> bool) -> PointerRoute {
@@ -67,9 +77,6 @@ impl Scene<'_> {
                     route = PointerRoute::Drag;
                 }
                 if t.checks_window || t.on_magnify.is_some() || t.on_rotate.is_some() {
-                    return true;
-                }
-                if t.control.interactive() && (instances[hit.instance as usize].kind == Element::Media as u8 || self.touches_glass(session, hit.instance)) {
                     return true;
                 }
                 if platform_reorder && std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent)
@@ -441,6 +448,7 @@ fn read_properties(
             235 => target.on_scroll = p.action,
             236 => target.hides_indicators = v != Value::Null && !values.truth(v)?,
             243 => target.swallows_scroll = values.truth(v)?,
+            242 => target.blocks_paging = values.truth(v)?,
             238 => target.yields_to_controls = values.truth(v)?,
             239 => target.declines_focus = v != Value::Null && !values.truth(v)?,
             246 => target.scroller_insets = crate::layout::page::insets(values, v)?,
@@ -916,6 +924,7 @@ impl ControlPage {
             return Err(Error::InvalidReference);
         }
         let mut swallows = false;
+        let mut blocks = false;
         let mut swipes = false;
         let mut scroll_handlers = false;
         let mut reveal_rows = false;
@@ -1114,6 +1123,7 @@ impl ControlPage {
             self.nodes.push(node);
             self.focus.push(focus);
             swallows |= target.swallows_scroll;
+            blocks |= target.blocks_paging;
             swipes |= target.on_swipe.is_some();
             scroll_handlers |= target.on_scroll.is_some();
             reveal_rows |= target.reveal_sides != 0;
@@ -1196,6 +1206,7 @@ impl ControlPage {
         }
         if let Some(root) = self.targets.first_mut() {
             root.swallows_in_tree = swallows;
+            root.blocks_paging_in_tree = blocks;
             root.has_swipe_handlers = Some(swipes || reveal_rows);
             root.has_reveal_rows = reveal_rows;
             root.has_reveal_drags = reveal_drags;

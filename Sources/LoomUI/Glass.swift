@@ -237,7 +237,6 @@ protocol LoomGlassHost: LoomMetalGlassHost {
     var glassPlacementClock: () -> CFTimeInterval { get }
     var scheduleGlassPlacement: (CFTimeInterval, DispatchWorkItem) -> Void { get }
     func blendingGlassRole(_ e: Element) -> LoomBlendingGlassRole
-    func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)?
     func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value)
     func dropBakedGlass(_ l: LoomLayer)
 }

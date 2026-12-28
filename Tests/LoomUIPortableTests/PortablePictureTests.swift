@@ -8,11 +8,6 @@ final class PortablePictureTests: XCTestCase {
     private let red = LoomColor(red: 1, green: 0, blue: 0)
     private let blue = LoomColor(red: 0, green: 0, blue: 1)
 
-    private func pixel(_ image: LoomPixelImage?, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let image = try XCTUnwrap(image), start = y * image.bytesPerRow + x * 4
-        return Array(image.pixels[start ..< start + 4])
-    }
-
     private func dot() throws -> LoomPixelImage {
         var drawing = LoomPictureDrawing(size: CGSize(width: 10, height: 10))
         drawing.fillEllipse(drawing.bounds, red)

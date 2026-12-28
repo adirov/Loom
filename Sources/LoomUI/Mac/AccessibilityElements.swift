@@ -313,7 +313,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
                     else { while !answer.isAtEnd { guard let id = answer.text() else { return false }; ids.append(id) }; view.runtime.writeChartVisible(e, ids) }
                     view.updateNow(); return true
                 }
-                if kind <= 2 { return e.reorderableRow.map { view.accessibilityMove($0.row, by: kind == 1 ? -1 : 1) } ?? false }
+                if kind <= 2 { return (e.reorderableRow ?? view.rustPage?.builtElement(item.identity)?.reorderableRow).map { view.accessibilityMove($0.row, by: kind == 1 ? -1 : 1) } ?? false }
                 guard let action, !target.style.disabled, !target.style.hidden,
                       kind == 3 ? (Int(target.node) == index && target.style.onReveal == action) : target.style.onAccessibilityAction == action else { return false }
                 view.runtime.perform(action: action, on: target, arguments: [kind == 3 ? .string(key) : .int(index)])

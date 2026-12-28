@@ -464,7 +464,7 @@ public final class Images {
             return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, fallback_tint: 0)
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
-        if let picture = hosted(name, size, mode: mode) { return borrowed(picture, template: false) }
+        if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false) }
         switch art(name) {
         case let .bitmap(id, scale)?:
             return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))

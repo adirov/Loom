@@ -32,18 +32,18 @@ final class ElementBackingTests: XCTestCase {
             }
             backing.hide()
             backing.hide()
-            let kept = keys(view.contentLayer)
+            let root = try XCTUnwrap(view.layer), kept = keys(root)
             XCTAssertEqual(kept.count, 1)
             var other: LoomElementBacking? = LoomElementBacking(part, in: view)
             other?.hide()
-            XCTAssertEqual(keys(view.contentLayer).count, 2)
+            XCTAssertEqual(keys(root).count, 2)
             other = nil
-            XCTAssertEqual(keys(view.contentLayer), kept)
+            XCTAssertEqual(keys(root), kept)
             backing.show()
             backing.show()
-            XCTAssertTrue(keys(view.contentLayer).isEmpty)
+            XCTAssertTrue(keys(root).isEmpty)
             LoomElementBacking(part, in: view).hide()
-            XCTAssertTrue(keys(view.contentLayer).isEmpty)
+            XCTAssertTrue(keys(root).isEmpty)
             XCTAssertTrue(view.handle("paint", [.string("#0000ff")]))
             view.updateNow()
             XCTAssertTrue(backing.isAttached)
@@ -55,7 +55,7 @@ final class ElementBackingTests: XCTestCase {
 
     func testDetachedLayerLosesOnlyItsBackingAnimation() throws {
         let view = try view("Rect().fill(.accent).frame(width: 10, height: 10).id(\"part\")")
-        let part = try XCTUnwrap(view.element(id: "part")), layer = try XCTUnwrap(part.renderObject as? CALayer)
+        let part = try XCTUnwrap(view.element(id: "part")), layer = try XCTUnwrap(view.captureLayers(of: part)?.first ?? part.renderObject as? CALayer)
         let first = LoomElementBacking(part, in: view), second = LoomElementBacking(part, in: view)
         first.hide()
         second.hide()
@@ -93,6 +93,7 @@ final class ElementBackingTests: XCTestCase {
         XCTAssertNotNil(layer.superlayer)
         func isHidden() -> Bool { (layer.animationKeys() ?? []).contains { $0.hasPrefix("loom.elementBacking.") } }
         let plain = LoomElementBacking(row, in: view), whole = LoomElementBacking(row, in: view, withHosted: true)
+        XCTAssertTrue(whole.isAttached)
         plain.hide()
         XCTAssertFalse(isHidden())
         plain.show()
@@ -108,6 +109,7 @@ final class ElementBackingTests: XCTestCase {
 
         let media = try XCTUnwrap(view.elements(where: { $0.kind == .media }).first)
         let timed = LoomElementBacking(media, in: view, withHosted: true)
+        XCTAssertTrue(timed.isAttached)
         whole.hide()
         timed.hide(for: 4)
         timed.hide(for: 1)

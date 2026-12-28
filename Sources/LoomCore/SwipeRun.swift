@@ -34,6 +34,11 @@ public struct LoomSwipeRun {
         self.time = time
     }
 
+    init(direction: CGFloat, time: Double, motion: LoomSwipeMotion, awaitsUpdate: Bool, samples: LoomSwipeSamples) {
+        self.init(direction: direction, time: time)
+        (self.motion, self.awaitsUpdate, self.samples) = (motion, awaitsUpdate, samples)
+    }
+
     public var isFilling: Bool { motion.state == .filling }
 
     public var idleDelay: Double {
@@ -184,6 +189,10 @@ open class LoomRowSwipe<Option: LoomSwipeOptionItem & Equatable> {
             return .update
         }
         return .close
+    }
+    package func take(_ swipe: LoomRustSwipe) {
+        (run, pressed, delivered, tracking) = (swipe.run, swipe.pressed, swipe.delivered, swipe.tracking)
+        refills = run.isFilling && swipe.deadline != nil
     }
     public func finishDelivery() { delivering = false }
     public func closeAfterUpdate(active: Bool) -> Bool { active && run.awaitsUpdate }

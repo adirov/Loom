@@ -84,7 +84,6 @@ extension TextSystem {
     }
 }
 
-#if LOOM_NO_SWIFT_ENGINE
 extension LoomLayoutState {
     private func query(_ runtime: LoomRuntime, _ request: [Value], size: CGSize? = nil) -> LoomRustReader? {
         guard let text = measurer as? TextSystem else { return nil }
@@ -92,14 +91,16 @@ extension LoomLayoutState {
         return text.query(runtime.document, environment: runtime.environment ?? DefaultEnvironment(), slots: slots, trust: runtime.trust, request: request, size: size, rtl: rightToLeft)
     }
 
-    func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize {
+    func measureOffscreen(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize {
         var reader = query(runtime, [.string("measure"), .double(limit.width.isFinite ? Double(limit.width) : -1), .double(limit.height.isFinite ? Double(limit.height) : -1)])
         return reader?.size() ?? runtime.root.frame.size
     }
 
+    #if LOOM_NO_SWIFT_ENGINE
+    func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize { measureOffscreen(runtime, limit) }
     func placePage(_ runtime: LoomRuntime, in size: CGSize) -> Bool {
         guard var reader = query(runtime, [.string("openingFrames")], size: size) else { return false }
         return LoomRustPage.adoptFrame(runtime.root, &reader) && reader.isAtEnd
     }
+    #endif
 }
-#endif

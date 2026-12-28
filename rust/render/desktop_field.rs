@@ -87,7 +87,7 @@ impl Laid {
 pub(in crate::desktop) fn laid_rows(layout: &PageLayout) -> Rows {
     Laid::focused(layout, |laid, shown, prefix| {
         let rows = (0..laid.rows.len()).map(|row| laid.row(row, shown, prefix).0).collect();
-        Some(Rows { rows, visible_height: laid.area.height })
+        Some(Rows { rows, area: laid.area })
     })
     .unwrap_or_default()
 }
@@ -101,7 +101,7 @@ pub(in crate::desktop) fn laid_spot(layout: &PageLayout, point: Point, word: boo
         if word && (row.y..row.y + row.height).contains(&point.y) && let Some(letter) = letters.iter().find(is_over) {
             return Some(letter.start);
         }
-        Rows { rows: vec![row], visible_height: laid.area.height }.caret_at(point)
+        Rows { rows: vec![row], area: laid.area }.caret_at(point)
     })
 }
 

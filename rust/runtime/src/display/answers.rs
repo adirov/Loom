@@ -252,22 +252,38 @@ fn is_busy(session: &Session<'_>, instance: u32) -> Result<bool> {
 }
 
 impl PageLayout {
-    fn holds_pressed_glass(&self, session: &Session<'_>, e: u32) -> Result<bool> {
+    fn ancestor_pressed(&self, session: &Session<'_>, e: u32) -> Result<Option<u32>> {
         for &child in self.layout.tree.children(e) {
-            if glass_answers(session, self.instance_of(child))?.1
-                || self.layout.tree.n(child).kind.transparent() && self.holds_pressed_glass(session, child)?
+            let at = self.instance_of(child);
+            if glass_answers(session, at)?.1 {
+                return Ok(Some(at));
+            }
+            if self.layout.tree.n(child).kind.transparent()
+                && let Some(at) = self.ancestor_pressed(session, child)?
             {
-                return Ok(true);
+                return Ok(Some(at));
             }
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    pub(crate) fn pressed_glass(&self, session: &Session<'_>, e: u32) -> Result<Option<u32>> {
+        let mut at = e;
+        while at != NIL {
+            let instance = self.instance_of(at);
+            if glass_answers(session, instance)?.0 {
+                return Ok(Some(instance));
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        self.ancestor_pressed(session, e)
     }
 
     fn answer_style(&mut self, session: &Session<'_>, e: u32) -> Result<Style> {
         let mut style = Style {
             kind: self.layout.tree.n(e).kind,
             is_blocked: false,
-            on_glass: self.holds_pressed_glass(session, e)?,
+            on_glass: self.pressed_glass(session, e)?.is_some(),
             has_color: false,
             ripple: Ink::NONE,
             scale: 1.0,
@@ -277,7 +293,6 @@ impl PageLayout {
         while at != NIL {
             let instance = self.instance_of(at);
             style.is_blocked |= is_busy(session, instance)?;
-            style.on_glass |= glass_answers(session, instance)?.0;
             at = self.layout.tree.n(at).parent;
         }
         let values = session.values();

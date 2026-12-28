@@ -67,7 +67,7 @@ package extension LoomGestureHost {
     }
 
     func updatePinchRouting() {
-        let needed = runtime.pinchHandlers && isInWindow
+        let needed = hearsPinches && isInWindow
             && (activePointerTarget { $0.style.onMagnify != nil || $0.style.onRotate != nil } != nil || gestures.magnifyTarget != nil || gestures.rotateTarget != nil)
         if needed, gestures.pinchMonitor == nil {
             gestures.pinchMonitor = monitorPinches { [weak self] in self?.routePinch($0) == true }

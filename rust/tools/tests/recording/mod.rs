@@ -213,7 +213,11 @@ fn compare(recorded: &State, played: &State) -> [Vec<String>; 2] {
     sides
 }
 
-pub fn replay(name: &str, mut perform: impl FnMut(&Event) -> State) -> Replay {
+pub fn replay(name: &str, perform: impl FnMut(&Event) -> State) -> Replay {
+    replay_only(name, |_| true, perform)
+}
+
+pub fn replay_only(name: &str, compared: impl Fn(&str) -> bool, mut perform: impl FnMut(&Event) -> State) -> Replay {
     let mut result = Replay::default();
     let answers = read(name, "txt");
     let mut answers = answers.lines().filter(|line| !line.is_empty()).peekable();
@@ -245,6 +249,9 @@ pub fn replay(name: &str, mut perform: impl FnMut(&Event) -> State) -> Replay {
         );
         recorded.happened.clear();
         while let Some(line) = answers.next_if(|line| line.starts_with("  ")) {
+            if !line.starts_with("  ? ") && !compared(line.trim_start_matches([' ', '!'])) {
+                continue;
+            }
             if let Some(call) = line.strip_prefix("  ! ") {
                 recorded.happened.push(call.to_owned());
                 continue;

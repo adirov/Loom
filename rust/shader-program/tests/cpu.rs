@@ -498,6 +498,69 @@ fn a_local_read_before_it_is_written_keeps_what_a_partial_group_left() {
 }
 
 #[test]
+fn a_part_written_alone_is_there_for_an_index_known_only_at_run_time() {
+    let index = Expr::Convert(Scalar::Int, Box::new(x()));
+    let part = |i: u8| {
+        let value = op(Binary::Multiply, x(), Expr::Float(i as f32 + 0.5));
+        Stmt::Assign(0, vec![PathStep::Swizzle(vec![i])], value)
+    };
+    let mut body: Vec<_> = (0..4).map(part).collect();
+    body.push(color(Expr::Index(Box::new(Expr::Local(0)), Box::new(index))));
+    let mut m = Machine::<4>::new(&program(vec![Type::FLOAT4], body)).unwrap();
+    m.set_lanes(Input::Position, &[[0., 1., 2., 3.], [0.; 4]]);
+    assert_eq!(m.run(15)[0], [0., 1.5, 5., 10.5]);
+}
+
+#[test]
+fn a_local_read_before_it_is_written_keeps_what_the_last_run_left() {
+    let body = vec![
+        Stmt::Assign(1, vec![], op(Binary::Add, Expr::Local(0), Expr::Float(0.5))),
+        Stmt::Assign(0, vec![], op(Binary::Multiply, x(), Expr::Float(2.))),
+        color(Expr::Local(1)),
+    ];
+    let mut m = Machine::<4>::new(&program(vec![Type::FLOAT; 2], body)).unwrap();
+    m.set_lanes(Input::Position, &[[1., 2., 3., 4.], [0.; 4]]);
+    assert_eq!(m.run(15)[0], [0.5; 4]);
+    assert_eq!(m.run(15)[0], [2.5, 4.5, 6.5, 8.5]);
+}
+
+#[test]
+fn a_function_called_for_some_points_leaves_the_steps_to_the_others_as_they_are() {
+    let called = |value: Expr| {
+        let helper = Function {
+            parameters: 1,
+            locals: vec![Type::FLOAT; 2],
+            body: vec![
+                Stmt::Assign(1, vec![], op(Binary::Add, Expr::Local(0), Expr::Float(1.))),
+                Stmt::Result(Some(value)),
+            ],
+            returns: Type::FLOAT4,
+        };
+        let near = op(Binary::Less, x(), Expr::Float(1.));
+        let body = vec![
+            Stmt::Branch(near, vec![Stmt::Result(Some(Expr::Call(0, vec![x()])))], vec![]),
+            color(Expr::Float(7.)),
+        ];
+        let entry = Function { parameters: 0, locals: vec![], body, returns: Type::FLOAT4 };
+        Program { functions: vec![helper, entry], ..program(vec![], vec![]) }
+    };
+    let places = [[0.5, 3., 4., 5.], [0.; 4]];
+    let uv = Expr::Construct(Type::FLOAT2, vec![Expr::Local(1), Expr::Float(0.)]);
+    let mut m = Machine::<4>::new(&called(Expr::Sample(Image::Input0, Box::new(uv), None))).unwrap();
+    m.set_lanes(Input::Position, &places);
+    let mut found = vec![];
+    m.run_with(15, &mut |_, _, detail| {
+        found.push(detail);
+        [0.; 4]
+    });
+    assert_eq!(found, [Detail::Step { across: [-1.5, 0.], down: [-1.5, 0.] }]);
+    let slope = Expr::Intrinsic(Intrinsic::Dfdx, vec![Expr::Local(1)]);
+    let mut m = Machine::<4>::with_slopes(&called(Expr::Construct(Type::FLOAT4, vec![slope]))).unwrap();
+    m.set_lanes(Input::Position, &places);
+    assert_eq!(m.run(15)[0], [-1.5, 7., 7., 7.]);
+}
+
+#[test]
 fn a_uniform_choice_reads_a_dynamic_argument_after_a_constant_one() {
     let fixed = |k| Expr::Argument(Box::new(Expr::Int(k)));
     let first = |e| Expr::Swizzle(Box::new(e), vec![0]);
@@ -657,11 +720,15 @@ impl Dice {
         let count = 1 + self.roll(3);
         (0..count)
             .map(|_| match self.roll(if depth == 0 { 3 } else { 6 }) {
-                4 => Stmt::Branch(
-                    self.question(helpers, 1),
-                    self.body(helpers, depth - 1, loops),
-                    self.body(helpers, depth - 1, loops),
-                ),
+                4 => {
+                    let question = self.question(helpers, 1);
+                    let mut parts = [(); 2].map(|_| self.body(helpers, depth - 1, loops));
+                    if !self.is_entry && self.roll(3) == 0 {
+                        parts[self.roll(2) as usize].push(Stmt::Result(Some(Expr::Local(2))));
+                    }
+                    let [yes, no] = parts;
+                    Stmt::Branch(question, yes, no)
+                }
                 5 if loops < 2 => {
                     let mut body = self.body(helpers, depth - 1, loops + 1);
                     if self.roll(3) == 0 {

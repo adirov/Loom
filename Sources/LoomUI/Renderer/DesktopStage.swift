@@ -330,7 +330,7 @@ extension Screen: LoomViewSurface {
     }
 
     public func closeSwipedRow() {
-        painter.swipes.close()
+        closeSwipe()
         loom_host_redraw()
     }
 
@@ -1201,6 +1201,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public var hasPasteContent = { false }
     public func takesPaste(plain: Bool = false) -> Bool {
+        if menuHearsText { return true }
         if let target = pasteTarget, hasPasteContent() { window.makeFirstResponder(target) }
         return takesTyping && editing?.input.performCommand(plain ? "pasteAsPlainText:" : "paste:") == true
     }
@@ -1987,7 +1988,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func menuTakesText(_ kind: UInt32, _ text: String) -> Bool {
         guard menuHearsText else { return false }
-        if kind == 1 { return true }
+        if kind == 1 || kind == 4 { return true }
         let isSpace = text == " "
         guard kind == 0 || kind == Screen.repeatedText, isSpace || !LoomMenuNavigation.typed(text).isEmpty else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
@@ -2206,7 +2207,7 @@ public final class DesktopStage: LoomWindowSystem {
         let isHeld = holdsMenu || window.isPressingText || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, let pane = window.focusTarget as? PlacedPane, pane.isReachable { window.makeFirstResponder(nil) }
-        if kind == 1, button == 2, pastesSelection(at: p) { return true }
+        if kind == 1, button == 2, !LoomMenuPresenter.isShown, pastesSelection(at: p) { return true }
         let pressed = editor(window.pressedTextInput)
         if kind == 1 { untouchedSelection = selectedText() }
         let hadMenu = kind == 1 && LoomMenuWindow.accessibilityChildren(of: window.root) != nil

@@ -165,14 +165,13 @@ final class IntegerOrderingTests: XCTestCase {
     }
 
     func testOrderingAndSelectionOfLargeIdentifiers() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state output = nil
         on run(ids, rows) {
             output = [sort(ids), sortBy(rows, r => r.id), minBy(rows, r => r.id), maxBy(rows, r => r.id)]
         }
         Text("")
-        """)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         let lo = Value.int(9_007_199_254_740_992)
         let hi = Value.int(9_007_199_254_740_993)
         let loRow = Value.record(["id": lo, "name": .string("earlier")])

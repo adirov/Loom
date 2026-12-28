@@ -164,8 +164,7 @@ final class ListStabilityHarness {
     }
 
     func push() {
-        view.runtime.set("items", value())
-        view.updateNow()
+        set(view, "items", value())
     }
 
     var scroll: Element { view.firstScroll()! }
@@ -481,7 +480,7 @@ final class ListStabilityHarness {
     func rowModelRange(_ i: Int) -> ClosedRange<CGFloat>? {
         guard let fe = list, i < fe.rowOffsets.count, let l = fe.layoutParent else { return nil }
         let h = fe.rowHeights[i]
-        guard LayoutEngine.measured(h) || fe.lazyRows?[i] != nil else { return nil }
+        guard LoomRowGeometry.measured(h) || fe.lazyRows?[i] != nil else { return nil }
         let listTop = view.absoluteFrame(l).minY + l.style.padding.top
         let y = listTop + fe.rowOffsets[i]
         return y...(y + h)

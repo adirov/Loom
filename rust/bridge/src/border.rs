@@ -5112,6 +5112,37 @@ mod page_tests {
     mod selection;
 
     #[test]
+    fn glass_press_answers_include_the_pressed_pane_and_its_frame() {
+        let id = crate::page::motion_tests::test_page(r##"state taps = 0
+        ZStack {
+            if true { Rect().frame(width: 40, height: 30).glass(interactive: true, ancestorPress: true) }
+        }.frame(width: 90, height: 60).ripple("#00000000").onTap { taps += 1 }.onLongPress { taps += 10 }"##);
+        let send = |event, time| {
+            let input = packed(&[b"\x05\x12\0\0\0pointerWithRipples".to_vec(), event, int(170), int(680), int(0), int(time), vec![2], int(3), int(0)]);
+            let packet = [b"LPS1".to_vec(), input].concat();
+            read(crate::page::step(id, Some(&packet), crate::page::Output::Advance))
+        };
+        let down = || list(&[int(0), int(170), int(680), int(1)]);
+        let up = || list(&[int(1), int(170), int(680), vec![0], vec![1]]);
+        let answer = send(down(), 1);
+        let pane = &answer[answer.len() - 41..];
+        assert_eq!(pane[0], 1);
+        for (i, expected) in [190., 665., 40., 30.].into_iter().enumerate() {
+            let at = 9 + i * 8;
+            assert_eq!(f64::from_le_bytes(pane[at..at + 8].try_into().unwrap()), expected);
+        }
+        let changed = |reply: Vec<u8>| u32::from_le_bytes(reply[12..16].try_into().unwrap());
+        send(list(&[int(7)]), 1);
+        assert_eq!(changed(send(up(), 1)), 0);
+        send(down(), 2);
+        assert_eq!(changed(send(list(&[int(12), int(170), int(680)]), 3)), 1);
+        assert_eq!(changed(send(up(), 3)), 0);
+        send(down(), 4);
+        assert_eq!(changed(send(up(), 4)), 1);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_notice_of_the_host_is_read_back_until_its_time_is_over() {
         let doc = document();
         let surface = list(&[int(100), int(80), int(0), int(1), int(1), int(8), vec![0], int(0)]);
@@ -7811,6 +7842,7 @@ extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const 
 }
 
 control_calls! {
+    fn loom_paging_blocked(page:u64,x:f64,y:f64,slide:crate::page::Slide) -> bool = false, crate::page::paging_blocked(page,x,y,slide).unwrap_or(false);
     fn loom_wheel_blocked(page:u64,x:f64,y:f64,paging:bool,slide:crate::page::Slide) -> bool = false, crate::page::wheel_blocked(page,x,y,paging,slide).unwrap_or(false);
     fn loom_scroll_frame(page:u64,scroll:u32,slide:crate::page::Slide) -> ControlRect = ControlRect{x:f64::NAN,..Default::default()}, crate::page::scroll_frame(page,scroll,slide).unwrap_or(ControlRect{x:f64::NAN,..Default::default()});
     fn loom_wheel_hit(page:u64,x:f64,y:f64,horizontal:bool,bounce:bool,slide:crate::page::Slide) -> isize = -1, crate::page::wheel_hit(page,x,y,horizontal,bounce,slide).unwrap_or(-1);
@@ -7918,6 +7950,7 @@ control_calls! {
 
 control_calls! {
     fn loom_wheel_handler(page:u64,x:f64,y:f64,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::wheel_target(page,x,y,None,slide).unwrap_or(u64::MAX);
+    fn loom_pinch_handler(page:u64,x:f64,y:f64,rotate:bool,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::pinch_handler(page,x,y,rotate,slide).unwrap_or(u64::MAX);
     fn loom_swipe_target(page:u64,x:f64,y:f64,row:bool,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::swipe_target(page,x,y,row,slide).unwrap_or(u64::MAX);
 }
 

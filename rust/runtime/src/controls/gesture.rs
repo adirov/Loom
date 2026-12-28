@@ -232,6 +232,10 @@ impl SwipeSamples {
         self.samples.clear();
     }
 
+    pub fn all(&self) -> &[(f64, f64)] {
+        &self.samples
+    }
+
     pub fn translation(&self) -> f64 {
         self.samples.last().map_or(0., |s| s.1)
     }

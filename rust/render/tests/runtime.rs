@@ -1225,6 +1225,46 @@ fn textured_panel_uses_its_own_bounds_and_draws_into_the_world() {
 }
 
 #[test]
+fn a_panel_between_two_picture_sizes_ends_where_swift_ends_it() {
+    use loom_render::scene_pictures::{PanelTexture, ScenePictures};
+    use loom_runtime::{
+        display::Grid,
+        page::{Page, Surface},
+    };
+    let bytes = compiled(r##"Scene3D(camera: .perspective(fov: 40, position: [0, 0, 2.4], target: [0, 0, 0]), shadows: false) {
+        Panel3D(.texture, width: 1.2) { Rect().fill("#0000ff").frame(width: 66, height: 66) }.material(.unlit)
+    }.frame(width: 120, height: 100)"##);
+    let row = |scale: f64, drawn: f64| {
+        let side = drawn.ceil() as usize;
+        let last = 1. - (side as f64 - drawn);
+        let surface = Surface {
+            viewport: Size { width: 120., height: 100. },
+            grid: Grid { factor: 1., backing: scale },
+            ..Default::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let mut scenes = ScenePictures::default();
+        scenes.prepare_panels(&page.snapshot().unwrap(), scale, true, |_, _| {
+            let cover = |at: usize| if at + 1 == side { last } else { 1. };
+            let ink = |x: usize, y: usize| (cover(x) * cover(y) * 255.).round() as u8;
+            let picture = (0..side * side).flat_map(|at| [0, 0, ink(at % side, at / side), ink(at % side, at / side)]);
+            Ok(Some(PanelTexture::new(side, side, picture.collect()).unwrap()))
+        }).unwrap();
+        let image = &scenes.images()[0];
+        let start = image.width * (image.height / 2);
+        image.pixels.as_chunks::<4>().0[start..start + image.width].to_vec()
+    };
+    let changes = |scale: f64, drawn: f64| {
+        let blue: Vec<_> = row(scale, drawn).iter().map(|pixel| pixel[2]).collect();
+        (1..blue.len()).filter(|&x| blue[x] != blue[x - 1]).map(|x| (x, blue[x])).collect::<Vec<_>>()
+    };
+    assert_eq!(changes(1.25, 82.5), [(32, 255), (117, 180), (118, 0)]);
+    assert_eq!(changes(1., 66.), [(25, 64), (26, 255), (94, 64), (95, 0)]);
+    assert_eq!(changes(1.5, 99.), [(38, 128), (39, 255), (141, 128), (142, 0)]);
+    assert_eq!(changes(1.25, 60.5), [(32, 255), (116, 193), (117, 128), (118, 0)]);
+}
+
+#[test]
 #[allow(non_snake_case)]
 fn testSectionsFollowTheVisibleItems() {
     use loom_compiler::{Options, libraries::Libraries};
@@ -3483,6 +3523,68 @@ fn only_an_element_with_a_layer_keeps_a_place_between_pixels() {
         let layout = page.snapshot().unwrap().layout;
         let found = (0..layout.layout.tree.nodes.len() as u32).any(|e| loom_render::clip::is_fractional(layout, e));
         assert_eq!(found, expected, "{paint}");
+    }
+}
+
+#[test]
+fn only_what_stands_between_pixels_leaves_the_flat_list() {
+    use loom_runtime::{
+        display::{Grid, Op, Step},
+        page::{Page, Surface},
+    };
+    let shapes = [
+        "Rect().fill(\"#ff0000\")",
+        "Circle().fill(\"#ff0000\")",
+        "Image(\"source\").contentMode(\"stretch\")",
+    ];
+    for shape in shapes {
+        for right_to_left in [false, true] {
+            for (offset, snap, uneven) in [
+                (0.5, ".pixelSnap(false)", [true, true, true, false]),
+                (7.3, ".pixelSnap(false)", [true; 4]),
+                (4., ".pixelSnap(false)", [false; 4]),
+                (0.5, "", [false; 4]),
+                (0.5, ".pixelSnap(false).opacity(0)", [false; 4]),
+            ] {
+                let source = format!(
+                    "ZStack(alignment: .topLeading) {{ {shape}.frame(width: 24, height: 20).offset(x: 0, y: {offset}){snap} }}.frame(width: 120, height: 100)\n"
+                );
+                let bytes = compiled(&source);
+                for (backing, uneven) in [1., 1.25, 1.5, 2.].into_iter().zip(uneven) {
+                    let surface = Surface {
+                        viewport: Size { width: 120., height: 100. },
+                        grid: Grid { factor: 1., backing },
+                        right_to_left,
+                        ..Surface::default()
+                    };
+                    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+                    let drawing = page.snapshot().unwrap().display.drawing();
+                    let context = format!("{shape} {right_to_left} {offset}{snap} at {backing}");
+                    assert_eq!(drawing.is_some(), uneven, "{context}");
+                    let Some(scene) = drawing else { continue };
+                    let top = scene.commands.iter().find_map(|command| match command.step {
+                        Step::Fill { shell, .. } => Some(shell.frame.y),
+                        Step::Content(Op::Picture { frame, .. }) => Some(frame.y),
+                        _ => None,
+                    });
+                    assert!(top.is_some(), "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shape_without_ink_between_pixels_stays_on_the_flat_list() {
+    use loom_runtime::page::{Page, Surface};
+    for (ink, visible) in [("", false), (".fill(\"#ff000000\")", false), (".fill(\"#ff000001\")", true)] {
+        for shape in ["Rect()", "Circle()"] {
+            let source = format!("ZStack {{ {shape}{ink}.frame(width: 24, height: 20).offset(x: 0, y: 7.3).pixelSnap(false) }}\n");
+            let bytes = compiled(&source);
+            let surface = Surface { viewport: Size { width: 120., height: 100. }, ..Surface::default() };
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            assert_eq!(page.snapshot().unwrap().display.drawing().is_some(), visible, "{shape}{ink}");
+        }
     }
 }
 

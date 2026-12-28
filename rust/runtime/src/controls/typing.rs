@@ -1,5 +1,6 @@
 use super::{
     Point,
+    caret::SyncedText,
     caret_places::CaretPlaces,
     characters::Characters,
     clipboard::Permissions,
@@ -7,8 +8,8 @@ use super::{
     field::{EditKind, FieldEditor, FieldError, Grapheme},
     field_display::ActiveField,
     field_drag::FieldDrag,
-    input_keys::{System, editor_command},
-    keyboard::COMMAND,
+    input_keys::{System, editor_command, navigation},
+    keyboard::{COMMAND, OPTION, SHIFT},
 };
 use crate::{identity::InstanceId, model::Frame};
 use std::{borrow::Cow, ops::Range};
@@ -53,10 +54,25 @@ pub struct Row {
 #[derive(Default)]
 pub struct Rows {
     pub rows: Vec<Row>,
-    pub visible_height: f64,
+    pub area: Frame,
 }
 
 impl Rows {
+    pub fn frame(&self, units: Range<usize>) -> Frame {
+        let covered = self.rows.iter().find_map(|row| {
+            let (start, end) = (units.start.max(row.units.start), units.end.min(row.units.end));
+            let [from, to] = [start, end].map(|unit| row.places.place(unit).map(|place| place.x));
+            let (from, to) = (start < end).then_some(from.zip(to))??;
+            Some(Frame { x: from.min(to), y: row.y, width: (to - from).abs(), height: row.height })
+        });
+        let laid = self.rows.last().map_or(0, |row| row.units.end);
+        let found = covered.unwrap_or_else(|| self.caret(Caret { index: units.start.min(laid), upstream: false }));
+        let area = self.area;
+        let across = [found.x, found.x + found.width].map(|x| x.max(area.x).min(area.x + area.width));
+        let down = [found.y, found.y + found.height].map(|y| y.max(area.y).min(area.y + area.height));
+        Frame { x: across[0], y: down[0], width: across[1] - across[0], height: down[1] - down[0] }
+    }
+
     fn row(&self, at: Caret) -> Option<(usize, &Row)> {
         let found = if at.upstream {
             self.rows.iter().position(|r| r.units.end >= at.index)
@@ -125,13 +141,12 @@ impl TextGeometry for Rows {
     }
 
     fn closest(&self, point: Point) -> Caret {
-        let i = self
-            .rows
-            .iter()
-            .position(|r| point.y < r.y + r.height)
-            .unwrap_or_else(|| self.rows.len().saturating_sub(1));
-        let Some(row) = self.rows.get(i) else {
+        if self.rows.first().is_none_or(|first| point.y < first.y) {
             return Caret::default();
+        }
+        let Some((i, row)) = self.rows.iter().enumerate().find(|(_, r)| point.y < r.y + r.height) else {
+            let index = self.rows.last().map_or(0, |r| r.units.end);
+            return Caret { index, upstream: false };
         };
         let nearest = row
             .places
@@ -148,7 +163,7 @@ impl TextGeometry for Rows {
     fn metrics(&self) -> PageMetrics {
         PageMetrics {
             used_height: self.rows.last().map_or(0., |r| r.y + r.height),
-            visible_height: self.visible_height,
+            visible_height: self.area.height,
             line_height: self.rows.first().map_or(0., |r| r.height),
         }
     }
@@ -175,6 +190,12 @@ pub enum Typed<'a> {
         start: usize,
         end: usize,
     },
+    Replace {
+        range: [usize; 2],
+        text: &'a str,
+        marked: Option<[usize; 2]>,
+    },
+    Select([usize; 2]),
     Unmark,
     Focus(Option<usize>, Option<Press>),
     Caret { offset: usize, word: bool },
@@ -186,12 +207,15 @@ pub struct Outcome {
     pub handled: bool,
     pub copied: Option<String>,
     pub stored: Option<(u32, String)>,
+    pub returned: bool,
+    pub left: bool,
 }
 
 pub struct Typing {
     pub identity: InstanceId,
     pub editor: FieldEditor,
     pub drag: FieldDrag,
+    pub synced: SyncedText,
     editing: Editing,
 }
 
@@ -206,19 +230,21 @@ impl Typing {
         let mut editing = Editing::default();
         editing.windows = system == System::Windows;
         editing.mac = system == System::Mac;
+        editing.field = true;
         Self {
             identity,
             editor: FieldEditor::new(text, multiline, limit, 1),
             drag: FieldDrag::default(),
+            synced: SyncedText { text: text.to_owned() },
             editing,
         }
     }
 
-    pub fn follow(&mut self, text: &str) {
-        if self.editor.edit.committed_text() != text {
-            self.editor.edit.reset(text);
+    pub fn follow(&mut self, rules: &impl Characters, text: &str) -> Result<(), FieldError> {
+        if self.editor.edit.marked().is_none() && self.synced.receive(rules, &mut self.editor, text)? {
             self.editing.reset_selection();
         }
+        Ok(())
     }
 
     pub(crate) fn can_select_on_tab(&self, active: Option<&ActiveField>) -> bool {
@@ -229,13 +255,14 @@ impl Typing {
     }
 
     pub(crate) fn tab_to(&mut self, identity: InstanceId, text: &str, multiline: bool) {
-        if self.identity == identity {
-            self.follow(text);
-        } else {
+        if self.identity != identity {
             self.identity = identity;
             self.editor = FieldEditor::new(text, multiline, 0, 1);
+        } else if self.synced.text != text {
+            self.editor.edit.reset(text);
         }
         self.drag = FieldDrag::default();
+        text.clone_into(&mut self.synced.text);
         let edit = &mut self.editor.edit;
         edit.select(0, edit.length());
         self.editing.reset_selection();
@@ -250,13 +277,12 @@ impl Typing {
     ) -> Result<Outcome, FieldError> {
         let mut out = Outcome {
             handled: true,
-            copied: None,
-            stored: None,
+            ..Outcome::default()
         };
         let keeps_view = match input {
             Typed::Focus(..) | Typed::Caret { .. } | Typed::Reach(_) => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
-            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Unmark => false,
+            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark => false,
         };
         if !keeps_view {
             self.drag.show_caret();
@@ -279,8 +305,25 @@ impl Typing {
                 self.editor.edit.mark(text, Some(start..end));
                 self.editing.reset_selection();
             }
+            Typed::Replace { range: [from, to], text, marked } => {
+                let edit = &mut self.editor.edit;
+                match marked {
+                    Some([start, end]) => edit.mark_range(Some(from..to), text, Some(start..end)),
+                    None => {
+                        edit.replace_range(rules, Some(from..to), text, EditKind::Typing)?;
+                    }
+                }
+                self.editing.reset_selection();
+            }
+            Typed::Select([start, end]) => {
+                self.editor.edit.select(start, end);
+                self.editing.reset_selection();
+            }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
-            Typed::Focus(..) => self.drag.release(),
+            Typed::Focus(..) => {
+                self.drag.release();
+                self.editor.edit.unmark(rules)?;
+            }
             Typed::Caret { offset, word } => {
                 self.editing.click(&mut self.editor.edit, rules, offset, word)?;
             }
@@ -295,14 +338,33 @@ impl Typing {
                 flags,
             } => {
                 let edit = &mut self.editor.edit;
+                match navigation(code) {
+                    Some("escape") if edit.marked().is_some() => {
+                        edit.cancel();
+                        self.editing.reset_selection();
+                        return Ok(out);
+                    }
+                    Some("escape") => {
+                        out.left = true;
+                        return Ok(out);
+                    }
+                    Some("return") => {
+                        edit.unmark(rules)?;
+                        out.returned = !edit.multiline;
+                        if edit.multiline && flags & (SHIFT | OPTION) != 0 && flags & COMMAND == 0 {
+                            edit.replace(rules, "\n", EditKind::Typing)?;
+                        }
+                        self.editing.reset_selection();
+                        return Ok(out);
+                    }
+                    _ => {}
+                }
                 let Some(command) = editor_command(system, code, letter, flags) else {
                     out.handled = false;
                     return Ok(out);
                 };
                 let single = !edit.multiline;
-                if single && matches!(command, "insertNewline:" | "insertTab:")
-                    || command == "insertTab:"
-                {
+                if command == "insertTab:" {
                     out.handled = false;
                     return Ok(out);
                 }
@@ -349,6 +411,7 @@ mod tests {
     use super::{InstanceId, Point, Row, Rows, System, Typed, Typing, COMMAND};
     use crate::controls::characters::AsciiCharacters;
     use crate::controls::caret_places::{CaretPlaces, Letter};
+    use crate::model::Frame;
     use std::ops::Range;
 
     #[test]
@@ -431,7 +494,7 @@ mod tests {
             right_to_left: false,
             places: CaretPlaces::new(letters, false, false),
         };
-        let rows = Rows { rows: vec![row(0..1, 0., &letters), row(2..2, 20., &[])], visible_height: 40. };
+        let rows = Rows { rows: vec![row(0..1, 0., &letters), row(2..2, 20., &[])], area: Frame { x: 0., y: 0., width: 100., height: 40. } };
         assert_eq!(rows.caret_at(Point { x: 1., y: 10. }), Some(0));
         assert_eq!(rows.caret_at(Point { x: 9., y: 10. }), Some(1));
         assert_eq!([12., 25., 90.].map(|y| rows.caret_at(Point { x: 9., y })), [Some(1), Some(2), Some(2)]);
@@ -462,6 +525,48 @@ mod tests {
             assert_eq!(apply(Typed::Text("2")).2, shown);
             assert_eq!(apply(Typed::Paste("3")).2, shown);
             assert_eq!(apply(key(123, None, 0)).2, shown);
+        }
+    }
+
+    #[test]
+    fn the_place_of_text_is_its_line_inside_the_field() {
+        let row = |units: Range<usize>, y| {
+            let letters: Vec<_> = units.clone().zip(0..).map(|(start, i)| {
+                let leading = f64::from(i) * 10.;
+                Letter { start, end: start + 1, leading, trailing: leading + 10., rtl: false }
+            }).collect();
+            Row { units, y, height: 16., right_to_left: false, places: CaretPlaces::new(&letters, false, false) }
+        };
+        let area = Frame { x: 5., y: 4., width: 30., height: 26. };
+        let rows = Rows { rows: vec![row(0..5, 0.), row(6..8, 16.)], area };
+        for (units, [x, y, width, height]) in [
+            (1..3, [10., 4., 20., 12.]),
+            (0..1, [5., 4., 5., 12.]),
+            (3..8, [30., 4., 5., 12.]),
+            (6..8, [5., 16., 15., 14.]),
+            (7..7, [10., 16., 1., 14.]),
+            (9..9, [20., 16., 1., 14.]),
+        ] {
+            assert_eq!(rows.frame(units.clone()), Frame { x, y, width, height }, "{units:?}");
+        }
+    }
+
+    #[test]
+    fn an_input_method_replaces_selects_and_commits_ranges() {
+        let mut field = Typing::new(InstanceId(1), "abc", false, 0, System::Linux);
+        let rows = Rows::default();
+        let undo = Typed::Key { code: 6, letter: Some("z"), flags: COMMAND };
+        for (input, text, selection, marked) in [
+            (Typed::Replace { range: [1, 2], text: "xy", marked: None }, "axyc", 3..3, None),
+            (Typed::Replace { range: [1, 3], text: "nih", marked: Some([1, 3]) }, "anihc", 2..4, Some(1..4)),
+            (Typed::Replace { range: [1, 4], text: "n", marked: Some([1, 1]) }, "anc", 2..2, Some(1..2)),
+            (Typed::Focus(None, None), "anc", 2..2, None),
+            (Typed::Select([0, 2]), "anc", 0..2, None),
+            (undo, "axyc", 3..3, None),
+        ] {
+            field.apply(&AsciiCharacters, &rows, System::Linux, input).unwrap();
+            let edit = &field.editor.edit;
+            assert_eq!((edit.text(), edit.selection(), edit.marked()), (text, selection, marked), "{input:?}");
         }
     }
 }

@@ -896,8 +896,8 @@ fn on_pixels(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 }
 
 fn strip_pixels(strip: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
-    let shift = px(1. / 256. / scale);
-    on_pixels(strip + point(shift, shift), scale)
+    let whole = |edge: Pixels| px(snapped(edge, scale) / scale);
+    Bounds::from_corners(strip.origin.map(whole), strip.bottom_right().map(whole))
 }
 
 impl Item {
@@ -1141,9 +1141,7 @@ pub fn snapped(edge: Pixels, scale: f32) -> f32 {
 }
 
 fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
-    let bounds = keep_thin(bounds, scale);
-    let whole = |edge: Pixels| px(snapped(edge, scale) / scale);
-    Bounds::from_corners(bounds.origin.map(whole), bounds.bottom_right().map(whole))
+    strip_pixels(keep_thin(bounds, scale), scale)
 }
 
 fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -2234,6 +2232,28 @@ mod tests {
             let strips = layers(Some((rect(0., y, 590., 90.), Corners::default())), 180., &fade);
             let strips: Vec<_> = strips.into_iter().map(|strip| strip_pixels(strip.0.unwrap(), scale)).collect();
             assert!(strips.windows(2).all(|pair| (pair[0].bottom() - pair[1].top()).abs() < px(1e-3)), "{scale} {y}");
+        }
+    }
+
+    #[test]
+    fn a_gradient_leaves_no_gap_beside_the_fills_around_it() {
+        let stops: Vec<Stop> = (0..=32).map(|i| (i as f32 / 32., rgba(0xefeff400 + 7 * (32 - i)).into())).collect();
+        for scale in SCALES {
+            for step in 0..800 {
+                let (start, end) = (step as f32 * 0.25, step as f32 * 0.25 + 40.);
+                for (angle, bounds) in [(180., rect(0., start, 8., 40.)), (90., rect(start, 0., 40., 8.))] {
+                    let strips = layers(Some((bounds, Corners::default())), angle, &stops);
+                    let strips: Vec<_> = strips.into_iter().map(|strip| strip_pixels(strip.0.unwrap(), scale)).collect();
+                    let sides = |strip: &Bounds<Pixels>| {
+                        let sides = if angle == 180. { [strip.top(), strip.bottom()] } else { [strip.left(), strip.right()] };
+                        sides.map(|side| (f32::from(side) * scale * 64.).round() / 64.)
+                    };
+                    let place = format!("angle {angle}, {start} to {end}, scale {scale}");
+                    assert_eq!(sides(&strips[0])[0], snapped(px(start), scale), "{place}");
+                    assert_eq!(sides(&strips[31])[1], snapped(px(end), scale), "{place}");
+                    assert!(strips.windows(2).all(|pair| sides(&pair[0])[1] == sides(&pair[1])[0]), "{place}");
+                }
+            }
         }
     }
 

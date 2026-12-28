@@ -22,14 +22,12 @@ struct HostedLetters: MorphedText {
 
     let text: HostedText.Placed
     private let ink: Ink
-    private let shaped: [HostedText.Line]
-    private let bounds: [Range<Int>]
+    private let shaped: [(bytes: Range<Int>, origin: CGPoint, metrics: LoomLineMetrics, isMirrored: Bool, isMixed: Bool)]
     private let runs: [Run]
     private let isCut: Bool
     private let fills: (under: [(CGRect, Ink)], over: [(CGRect, Ink)])
 
     init(_ text: HostedText.Placed, ink: Ink, _ type: Typesetter) {
-        let string = text.text, shaped = text.hosted.shapedLines()
         var pieces: [HostedText.Piece] = [], under: [(CGRect, Ink)] = [], over: [(CGRect, Ink)] = []
         for step in text.hosted.steps {
             switch step {
@@ -45,13 +43,13 @@ struct HostedLetters: MorphedText {
         if let mark { runs.append(run(mark, end..<end + 1)) }
         self.text = text
         self.ink = ink
-        self.shaped = shaped
         self.runs = runs
         isCut = mark != nil
         fills = (under: under, over: over)
-        bounds = shaped.map { line in
-            let edges = Typesetter.bytes(of: string, from: line.units.lowerBound, to: line.units.upperBound)
-            return Int(edges.lowerBound)..<Int(edges.upperBound)
+        shaped = text.hosted.shapedLines.map { line, origin in
+            let range = line.characterRange
+            let edges = Typesetter.bytes(of: text.text, from: range.location, to: NSMaxRange(range))
+            return (Int(edges.lowerBound)..<Int(edges.upperBound), origin, line.metrics, !line.runsLeftToRight, line.mixesDirections)
         }
     }
 
@@ -63,8 +61,8 @@ struct HostedLetters: MorphedText {
 
     func sharesInk(with other: Self) -> Bool { ink == other.ink }
     func sharesLines(with other: Self) -> Bool { sharesInk(with: other) }
-    func bytes(of line: Int) -> Range<Int> { bounds[line] }
-    func line(of byte: Int) -> Int { bounds.firstIndex { byte < $0.upperBound } ?? lineCount }
+    func bytes(of line: Int) -> Range<Int> { shaped[line].bytes }
+    func line(of byte: Int) -> Int { shaped.firstIndex { byte < $0.bytes.upperBound } ?? lineCount }
     func metrics(of line: Int) -> LoomLineMetrics { shaped[line].metrics }
     func start(of line: Int) -> CGPoint { CGPoint(x: text.origin.x + shaped[line].origin.x, y: text.origin.y + shaped[line].origin.y) }
 

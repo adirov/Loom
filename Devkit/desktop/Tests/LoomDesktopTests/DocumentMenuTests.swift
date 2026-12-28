@@ -86,8 +86,8 @@ class DocumentMenuCase: DocumentsCase {
         for name in names { try press(name, modifiers) }
     }
 
-    func type(_ text: String) {
-        typeText(0, session: 0, text: text)
+    func type(_ text: String, session: UInt32 = 0) {
+        typeText(0, session: session, text: text)
         draw()
     }
 
@@ -235,17 +235,16 @@ final class DocumentMenuTests: DocumentMenuCase {
         """)
         try tap("name")
         let session = try XCTUnwrap(top?.painter.field?.session)
-        typeText(0, session: session, text: "a")
-        draw()
+        type("a", session: session)
         click(CGPoint(x: 200, y: 200), button: 1)
-        typeText(0, session: session, text: "t")
-        draw()
+        XCTAssertTrue(try XCTUnwrap(Desktop.stage).takesPaste())
+        typeText(4, session: session, text: "TEST123")
+        type("t", session: session)
+        XCTAssertEqual(top?.runtime.value(of: "text"), .string("a"))
         XCTAssertEqual(selected(), [1])
-        try keys("backspace", "delete")
-        try keys("escape")
+        try keys("backspace", "delete", "escape")
         XCTAssertNil(menu)
-        typeText(0, session: session, text: "b")
-        draw()
+        type("b", session: session)
         XCTAssertEqual(top?.runtime.value(of: "text"), .string("ab"))
     }
 

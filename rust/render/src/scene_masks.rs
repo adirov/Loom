@@ -91,7 +91,12 @@ impl ScenePaths {
         Ok(transform)
     }
 
-    fn stencil(&mut self, mask: &MaskOperand, bounds: Frame) -> Result<Command, Error> {
+    fn stencil(
+        &mut self,
+        mask: &MaskOperand,
+        bounds: Frame,
+        layers: &mut Vec<Layer>,
+    ) -> Result<Vec<Command>, Error> {
         let MaskOperand::Path {
             data,
             outline,
@@ -104,29 +109,88 @@ impl ScenePaths {
         else {
             return Err(Error::Effect);
         };
-        if !outline.is_empty() {
-            return Err(Error::Effect);
+        if outline.is_empty() {
+            return Ok(vec![self.path_with_trim(
+                Outline::Text(data),
+                bounds,
+                false,
+                if *stroke > 0. || trim.is_some() {
+                    PathStyle::Stroke {
+                        width: *stroke as f32,
+                        cap: *cap as u32,
+                        join: *join as u32,
+                        miter: 10.,
+                        dash: TableRange::default(),
+                    }
+                } else {
+                    PathStyle::Fill {
+                        even_odd: *even_odd,
+                    }
+                },
+                u32::MAX,
+                *trim,
+            )?]);
         }
-        self.path_with_trim(
+        let widths = if !*even_odd {
+            outline.clone()
+        } else {
+            let mut sorted = outline.clone();
+            sorted.sort_by(|a, b| b.total_cmp(a));
+            let mut rings = Vec::with_capacity(sorted.len());
+            for width in sorted {
+                if rings.last() == Some(&width) {
+                    rings.pop();
+                } else {
+                    rings.push(width);
+                }
+            }
+            rings
+        };
+        let Some(&first) = widths.first() else {
+            return Ok(Vec::new());
+        };
+        let style = |width: f64| PathStyle::Stroke {
+            width: width as f32,
+            cap: *cap as u32,
+            join: *join as u32,
+            miter: 10.,
+            dash: TableRange::default(),
+        };
+        let first_cmd = self.path_with_trim(
             Outline::Text(data),
             bounds,
             false,
-            if *stroke > 0. || trim.is_some() {
-                PathStyle::Stroke {
-                    width: *stroke as f32,
-                    cap: *cap as u32,
-                    join: *join as u32,
-                    miter: 10.,
-                    dash: TableRange::default(),
-                }
-            } else {
-                PathStyle::Fill {
-                    even_odd: *even_odd,
-                }
-            },
+            style(first),
             u32::MAX,
             *trim,
-        )
+        )?;
+        let Command::Path(base_index) = first_cmd else {
+            return Err(Error::Index);
+        };
+        let base = *self.paths.get(base_index as usize).ok_or(Error::Index)?;
+        let mut out = Vec::with_capacity(widths.len() * if *even_odd { 2 } else { 1 });
+        out.push(first_cmd);
+        for (index, &width) in widths.iter().enumerate().skip(1) {
+            let path_index = self.paths.len() as u32;
+            self.paths.push(Path {
+                style: style(width),
+                ..base
+            });
+            let cmd = Command::Path(path_index);
+            if *even_odd && index % 2 == 1 {
+                let layer_index = layers.len() as u32;
+                layers.push(Layer::Cut {
+                    bounds,
+                    mode: crate::list::Cutout::DestinationOut,
+                });
+                out.push(Command::Group {
+                    layer: layer_index,
+                    children: 1,
+                });
+            }
+            out.push(cmd);
+        }
+        Ok(out)
     }
 
     pub fn baked_rim(
@@ -221,16 +285,18 @@ impl ScenePaths {
         &mut self,
         scene: &Scene,
         commands: &mut Vec<Command>,
-        layers: &mut [Layer],
+        layers: &mut Vec<Layer>,
         following: &[(usize, Command)],
+        extra_stencils: &[(usize, Vec<Command>)],
     ) -> Result<(), Error> {
         struct Group {
             end: usize,
             header: usize,
             split: Option<usize>,
-            stencil: Option<Command>,
+            stencil: Vec<Command>,
         }
         let mut following = following.iter().peekable();
+        let mut extra_stencils = extra_stencils.iter().peekable();
         let mut stack = Vec::<Group>::new();
         let mut offsets = Vec::with_capacity(commands.len());
         let input = std::mem::take(commands);
@@ -238,9 +304,7 @@ impl ScenePaths {
             while stack.last().is_some_and(|group| group.end == at) {
                 let group = stack.pop().ok_or(Error::Group)?;
                 let after_body = commands.len();
-                if let Some(stencil) = group.stencil {
-                    commands.push(stencil);
-                }
+                commands.extend(group.stencil);
                 let count = commands.len() - group.header - 1;
                 let Command::Group { layer, children } = &mut commands[group.header] else {
                     return Err(Error::Group);
@@ -268,7 +332,7 @@ impl ScenePaths {
                     end,
                     header: commands.len(),
                     split: None,
-                    stencil: None,
+                    stencil: Vec::new(),
                 };
                 if let Effect::Mask {
                     operand,
@@ -280,19 +344,22 @@ impl ScenePaths {
                     use loom_runtime::display::MaskKind;
                     match kind {
                         MaskKind::Path => {
-                            group.stencil = Some(self.stencil(
+                            group.stencil = self.stencil(
                                 scene.masks.get(operand as usize).ok_or(Error::Index)?,
                                 bounds,
-                            )?)
+                                layers,
+                            )?;
                         }
                         MaskKind::Content => group.split = Some(stencil as usize),
                         _ => (),
                     }
+                } else if let Some((_, stencil)) = extra_stencils.next_if(|(index, _)| *index == at) {
+                    group.stencil = stencil.clone();
                 }
                 stack.push(group);
             }
             commands.push(command);
-            if let Some(&(_, next)) = following.next_if(|(index, _)| *index == at) {
+            while let Some(&(_, next)) = following.next_if(|(index, _)| *index == at) {
                 commands.push(next);
             }
         }

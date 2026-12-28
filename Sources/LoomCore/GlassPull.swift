@@ -7,11 +7,8 @@ public enum LoomGlassPressMotion: Equatable {
     public init(animated: Bool, tracking: Bool) { self = animated ? (tracking ? .liftOn : .liftOff) : .immediate }
 
     public var timing: LoomCurve? {
-        switch self {
-        case .immediate: return nil
-        case .liftOn: return Self.liftOnTiming
-        case .liftOff: return Self.liftOffTiming
-        }
+        guard self != .immediate else { return nil }
+        return self == .liftOn ? Self.liftOnTiming : Self.liftOffTiming
     }
 
     private static let liftOnTiming = LoomGlassPressSpringParameters.liftOn.curve
@@ -22,25 +19,28 @@ public final class LoomGlassPull {
     public typealias Press = (Element, LoomTransform3D?, LoomGlassPressMotion) -> Bool
 
     public private(set) weak var element: Element?
-    private let start: CGPoint
-    private let press: Press
+    private let update: (CGPoint?, Bool) -> Bool
 
-    public init?(on element: Element, at start: CGPoint, press: @escaping Press) {
+    public convenience init?(on element: Element, at start: CGPoint, press: @escaping Press) {
+        self.init(at: start, size: { [weak element] in element?.frame.size }) { [weak element] transform, motion in
+            element.map { press($0, transform, motion) } ?? false
+        }
         self.element = element
-        self.start = start
-        self.press = press
-        guard update(start, tracking: true, animated: true) else { return nil }
     }
 
-    public func drag(to point: CGPoint) { update(point, tracking: true, animated: false) }
-
-    public func end(animated: Bool) { update(start, tracking: false, animated: animated) }
-
-    @discardableResult
-    private func update(_ point: CGPoint, tracking: Bool, animated: Bool) -> Bool {
-        guard let element else { return false }
-        let delta = LoomGlassTouchPlan.delta(from: start, to: point, tracking: tracking)
-        let stretch = tracking ? LoomGlassTouchPlan.stretch(size: element.frame.size, tracking: tracking, delta: delta) : nil
-        return press(element, stretch?.transform, LoomGlassPressMotion(animated: animated, tracking: tracking))
+    package convenience init?(at start: CGPoint, size: @escaping () -> CGSize?, press: @escaping (LoomTransform3D?, LoomGlassPressMotion) -> Bool) {
+        self.init(element: nil, start: start) { point, animated in
+            guard let size = size() else { return false }
+            let stretch = point.map { LoomGlassTouchPlan.stretch(size: size, tracking: true, delta: LoomGlassTouchPlan.delta(from: start, to: $0, tracking: true)) }
+            return press(stretch?.transform, LoomGlassPressMotion(animated: animated, tracking: point != nil))
+        }
     }
+
+    package init?(element: Element?, start: CGPoint, update: @escaping (CGPoint?, Bool) -> Bool) {
+        (self.element, self.update) = (element, update)
+        guard update(start, true) else { return nil }
+    }
+
+    public func drag(to point: CGPoint) { _ = update(point, false) }
+    public func end(animated: Bool) { _ = update(nil, animated) }
 }

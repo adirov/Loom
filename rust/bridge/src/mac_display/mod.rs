@@ -2414,6 +2414,9 @@ impl Presenter {
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
                             style.args[1] = font_weight(text(26), weight);
+                            if matches!(spans, Value::List(_)) {
+                                node.resource = s.layout.theme.generation();
+                            }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
                             if last(131) != Value::Null && values.truth(last(131)).ok()?
                                 && shown_letters.is_none() && spans == Value::Null
@@ -2569,7 +2572,14 @@ impl Presenter {
                     let frame = snap_frame(frame);
                     style.kind = 4;
                     style.rect(frame);
-                    node.children = wave::layers(sample, frame, node.identity, node.instance, &mut tree, &mut reserve)?;
+                    let glass = !sample.disc && labels.as_ref().is_some_and(|h| h.glass_waves());
+                    let rim = glass.then_some(if s.layout.theme.dark { 0.135 } else { 0.3 });
+                    let (children, count) = wave::layers(sample, frame, node.identity, node.instance, rim, &mut tree, &mut reserve)?;
+                    node.children = children;
+                    if glass {
+                        style.kind = 19;
+                        style.args[0] = count as f64;
+                    }
                 }
                 Step::Control { kind: Kind::ChartPreview, frame } if self.direct_controls => {
                     let frame = snap_frame(frame);

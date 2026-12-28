@@ -310,6 +310,18 @@ ZStack(alignment: .topLeading) {
         ("a part of a card", f"ZStack {{ {card}{shade} }}.frame(width: 90, height: 70).background(\"#cc6633\")", "shrink@0.5"),
     ):
         replay_exit(swift, native, f"shadow: {name}", stack(f'if visible {{ {view}.transition("|{leaves}").animation(0.3) }}\n{hint}.offset(y: 37)'))
+    thinking = 'Text("Thinking about it").font(size: 15).color("#ffffff").mask("shimmer")'
+    for name, body in (
+        ("a text fades", f'if visible {{ {thinking}.transition("|fade/0.4") }}'),
+        ("a text slides away", f'if visible {{ {thinking}.transition("|slideLeft/0.4") }}'),
+        ("a text shrinks", f'if visible {{ {thinking}.transition("|shrink").animation(0.4) }}'),
+        ("a part of a view", f'if visible {{ VStack {{ {hint}\n{thinking}\n{hint} }}.transition("|fade/0.4") }}'),
+        ("two texts", f'if visible {{ VStack {{ {thinking}\n{hint}\n{thinking} }}.transition("|fade/0.4") }}'),
+        ("a see-through text", f'if visible {{ {thinking.replace(".mask", ".opacity(0.6).mask")}.transition("|fade/0.4") }}'),
+        ("a text in a round clip", f'ZStack {{ if visible {{ {thinking}.transition("|fade/0.4") }} }}.frame(width: 110, height: 30).background("#003399").cornerRadius(12).clip()'),
+        ("a text gives way to another", f'if visible {{ {thinking}.transition("|fade/0.4") }} else {{ Text("Here it is").font(size: 15).color("#ffffff").transition("fade/0.4") }}'),
+    ):
+        replay_exit(swift, native, f"shimmer: {name}", stack(f"{body}\n{hint}.offset(y: 37)"))
 
 
 def stack(body):

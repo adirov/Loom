@@ -188,6 +188,7 @@ impl LoomConic {
         }
     }
 
+    #[inline(always)]
     fn coverage(self, u: f32, v: f32, dx: f32, dy: f32) -> f32 {
         let r = match (u < 0.5, v < 0.5) {
             (true, true) => self.tl,
@@ -208,6 +209,83 @@ impl LoomConic {
         (0.5 - distance).clamp(0., 1.)
     }
 
+    #[inline(always)]
+    fn pack_covered8(
+        self,
+        dst: &mut [[u8; 4]; 8],
+        rgba: [[f32; 8]; 4],
+        u: [f32; 8],
+        v: [f32; 8],
+        dx: f32,
+        dy: f32,
+        uniform_r: bool,
+        lim_x: f32,
+        lim_y: f32,
+    ) {
+        let mut r = [self.tl; 8];
+        if !uniform_r {
+            for k in 0..8 {
+                let top = if u[k] < 0.5 { self.tl } else { self.tr };
+                let bottom = if u[k] < 0.5 { self.bl } else { self.br };
+                r[k] = if v[k] < 0.5 { top } else { bottom };
+            }
+        }
+        let mut x = [0f32; 8];
+        let mut y = [0f32; 8];
+        let mut solid = true;
+        let mut has_corner = false;
+        for k in 0..8 {
+            let ex = ((u[k] - 0.5).abs() - 0.5) * self.width;
+            let ey = ((v[k] - 0.5).abs() - 0.5) * self.height;
+            x[k] = ex + r[k];
+            y[k] = ey + r[k];
+            solid &= x[k] <= 0. && y[k] <= 0. && ex <= lim_x && ey <= lim_y;
+            has_corner |= x[k] > 0. && y[k] > 0.;
+        }
+        let alpha = if solid {
+            rgba[3]
+        } else {
+            let cover = if has_corner {
+                self.coverage8_corner(x, y, r, dx, dy)
+            } else {
+                let mut out = [0f32; 8];
+                for k in 0..8 {
+                    let distance = if x[k] > y[k] {
+                        (x[k] - r[k]) / dx
+                    } else {
+                        (y[k] - r[k]) / dy
+                    };
+                    out[k] = clamp01(0.5 - distance);
+                }
+                out
+            };
+            let mut a = [0f32; 8];
+            for k in 0..8 {
+                a[k] = rgba[3][k] * cover[k];
+            }
+            a
+        };
+        pack_bgra8_solid(dst, [rgba[0], rgba[1], rgba[2], alpha]);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn coverage8_corner(self, x: [f32; 8], y: [f32; 8], r: [f32; 8], dx: f32, dy: f32) -> [f32; 8] {
+        let mut out = [0f32; 8];
+        for k in 0..8 {
+            let distance = if x[k] > 0. && y[k] > 0. {
+                let length = x[k].hypot(y[k]);
+                (length - r[k]) * length / (x[k] * dx).hypot(y[k] * dy)
+            } else if x[k] > y[k] {
+                (x[k] - r[k]) / dx
+            } else {
+                (y[k] - r[k]) / dy
+            };
+            out[k] = clamp01(0.5 - distance);
+        }
+        out
+    }
+
     fn raster(self, key: &Key, angle: f32) -> Option<Arc<RenderImage>> {
         let [width, height] = key.size;
         let mut builder = SamplerBuilder::default();
@@ -218,35 +296,94 @@ impl LoomConic {
             });
         }
         let data = match builder.finish()? {
-            Sampler::Constant(color) => self.raster_pixels(key.size, angle, |_| color),
-            Sampler::Step(mut eval) => self.raster_pixels(key.size, angle, |t| eval.sample(t)),
-            Sampler::Unit(mut eval) => self.raster_pixels(key.size, angle, |t| eval.sample(t)),
-            Sampler::Single(mut eval) => self.raster_pixels(key.size, angle, |t| eval.sample(t)),
-            Sampler::Many(mut eval) => self.raster_pixels(key.size, angle, |t| eval.sample(t)),
+            Sampler::Constant(color) => self.fill_constant(key.size, color),
+            Sampler::Step(eval) => self.raster_eval(key.size, angle, eval),
+            Sampler::Unit(eval) => self.raster_eval(key.size, angle, eval),
+            Sampler::Single(eval) => self.raster_eval(key.size, angle, eval),
+            Sampler::Many(eval) => self.raster_eval(key.size, angle, eval),
         };
         straight(width, height, data)
     }
 
+    fn fill_constant(self, size: [u32; 2], color: [f32; 4]) -> Vec<u8> {
+        let [width, height] = size;
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        if !self.transformed {
+            data.as_chunks_mut::<4>().0.fill(pack_bgra(color, 1.));
+            return data;
+        }
+        let (w, h) = (width as f32, height as f32);
+        let dx = (self.a / w).hypot(self.c / h) * self.width;
+        let dy = (self.b / w).hypot(self.d / h) * self.height;
+        let uniform_r = self.tl == self.tr && self.tl == self.br && self.tl == self.bl;
+        let (lim_x, lim_y) = coverage_limits(dx, dy);
+        let rgba = [[color[0]; 8], [color[1]; 8], [color[2]; 8], [color[3]; 8]];
+        let b = super::soft::round_channel(color[2]);
+        let g = super::soft::round_channel(color[1]);
+        let r = super::soft::round_channel(color[0]);
+        let alpha = color[3];
+        let rows = data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
+        for (y, row) in rows.enumerate() {
+            let sy = (y as f32 + 0.5) / h;
+            let base_u = self.c * sy + self.tx;
+            let base_v = self.d * sy + self.ty;
+            let (chunks, rest) = row.as_chunks_mut::<8>();
+            let whole = chunks.len() * 8;
+            let mut x0 = 0.5_f32;
+            for chunk in chunks.iter_mut() {
+                let mut u = [0f32; 8];
+                let mut v = [0f32; 8];
+                for k in 0..8 {
+                    let sx = (x0 + OFFSETS[k]) / w;
+                    u[k] = self.a * sx + base_u;
+                    v[k] = self.b * sx + base_v;
+                }
+                self.pack_covered8(chunk, rgba, u, v, dx, dy, uniform_r, lim_x, lim_y);
+                x0 += 8.;
+            }
+            for (i, pixel) in rest.iter_mut().enumerate() {
+                let sx = ((whole + i) as f32 + 0.5) / w;
+                let u = self.a * sx + base_u;
+                let v = self.b * sx + base_v;
+                *pixel = [b, g, r, super::soft::round_channel(alpha * self.coverage(u, v, dx, dy))];
+            }
+        }
+        data
+    }
+
+    #[cfg(test)]
     fn raster_pixels(self, size: [u32; 2], angle: f32, colors: impl FnMut(f32) -> [f32; 4]) -> Vec<u8> {
+        struct FnEval<F>(F);
+        impl<F: FnMut(f32) -> [f32; 4]> Eval for FnEval<F> {
+            #[inline(always)]
+            fn sample(&mut self, t: f32) -> [f32; 4] {
+                (self.0)(t)
+            }
+        }
+        self.raster_eval(size, angle, FnEval(colors))
+    }
+
+    fn raster_eval(self, size: [u32; 2], angle: f32, eval: impl Eval) -> Vec<u8> {
         if self.is_radial() {
             if self.transformed {
-                self.fill_radial::<true>(size, colors)
+                self.fill_radial::<true>(size, eval)
             } else if self.b == 0. && self.c == 0. {
-                self.fill_radial_aligned(size, colors)
+                self.fill_radial_aligned(size, eval)
             } else {
-                self.fill_radial::<false>(size, colors)
+                self.fill_radial::<false>(size, eval)
             }
         } else if self.transformed {
-            self.fill_conic::<true>(size, angle, colors)
+            self.fill_conic::<true>(size, angle, eval)
         } else {
-            self.fill_conic::<false>(size, angle, colors)
+            self.fill_conic::<false>(size, angle, eval)
         }
     }
 
+    #[inline(never)]
     fn fill_radial_aligned(
         self,
         size: [u32; 2],
-        mut colors: impl FnMut(f32) -> [f32; 4],
+        mut eval: impl Eval,
     ) -> Vec<u8> {
         let [width, height] = size;
         let (w, h) = (width as f32, height as f32);
@@ -254,7 +391,7 @@ impl LoomConic {
         let inv_ry = 1. / self.ry;
         let step_u = (self.a / w) * inv_rx;
         let start_u = (self.a * (0.5 / w) + self.tx - self.cx) * inv_rx;
-        let edge = pack_bgra(colors(1.), 1.);
+        let edge = pack_bgra(eval.sample(1.), 1.);
         let mut data = vec![0u8; (width * height * 4) as usize];
         let rows = data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
         let finite_step = step_u != 0. && step_u.is_finite() && start_u.is_finite();
@@ -275,33 +412,68 @@ impl LoomConic {
                 let hi = (f_hi.ceil() + 1.).clamp(lo as f32, w) as usize;
                 row[..lo].fill(edge);
                 row[hi..].fill(edge);
-                for (offset, pixel) in row[lo..hi].iter_mut().enumerate() {
-                    let du = start_u + (lo + offset) as f32 * step_u;
+                let (chunks, rest) = row[lo..hi].as_chunks_mut::<8>();
+                let whole = chunks.len() * 8;
+                let mut x0 = lo as f32;
+                for chunk in chunks.iter_mut() {
+                    let mut ts = [0f32; 8];
+                    for k in 0..8 {
+                        let du = start_u + (x0 + OFFSETS[k]) * step_u;
+                        let d2 = du * du + dv2;
+                        ts[k] = if d2 >= 1. { 1. } else { d2.sqrt() };
+                    }
+                    pack_bgra8_solid(chunk, eval.sample8(ts));
+                    x0 += 8.;
+                }
+                for (offset, pixel) in rest.iter_mut().enumerate() {
+                    let du = start_u + (lo + whole + offset) as f32 * step_u;
                     let d2 = du * du + dv2;
                     let t = if d2 >= 1. { 1. } else { d2.sqrt() };
-                    *pixel = pack_bgra(colors(t), 1.);
+                    *pixel = pack_bgra(eval.sample(t), 1.);
                 }
             } else {
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    let sx = (x as f32 + 0.5) / w;
+                let (chunks, rest) = row.as_chunks_mut::<8>();
+                let whole = chunks.len() * 8;
+                let mut x0 = 0.5_f32;
+                for chunk in chunks.iter_mut() {
+                    let mut ts = [0f32; 8];
+                    for k in 0..8 {
+                        let sx = (x0 + OFFSETS[k]) / w;
+                        let du = (self.a * sx + self.tx - self.cx) * inv_rx;
+                        ts[k] = (du * du + dv2).sqrt().min(1.);
+                    }
+                    pack_bgra8_solid(chunk, eval.sample8(ts));
+                    x0 += 8.;
+                }
+                for (i, pixel) in rest.iter_mut().enumerate() {
+                    let sx = ((whole + i) as f32 + 0.5) / w;
                     let du = (self.a * sx + self.tx - self.cx) * inv_rx;
                     let t = (du * du + dv2).sqrt().min(1.);
-                    *pixel = pack_bgra(colors(t), 1.);
+                    *pixel = pack_bgra(eval.sample(t), 1.);
                 }
             }
         }
         data
     }
 
+    #[inline(never)]
     fn fill_radial<const TRANSFORMED: bool>(
         self,
         size: [u32; 2],
-        mut colors: impl FnMut(f32) -> [f32; 4],
+        mut eval: impl Eval,
     ) -> Vec<u8> {
         let [width, height] = size;
         let (w, h) = (width as f32, height as f32);
-        let dx = (self.a / w).hypot(self.c / h) * self.width;
-        let dy = (self.b / w).hypot(self.d / h) * self.height;
+        let (dx, dy) = if TRANSFORMED {
+            (
+                (self.a / w).hypot(self.c / h) * self.width,
+                (self.b / w).hypot(self.d / h) * self.height,
+            )
+        } else {
+            (0., 0.)
+        };
+        let uniform_r = self.tl == self.tr && self.tl == self.br && self.tl == self.bl;
+        let (lim_x, lim_y) = coverage_limits(dx, dy);
         let inv_rx = 1. / self.rx;
         let inv_ry = 1. / self.ry;
         let mut data = vec![0u8; (width * height * 4) as usize];
@@ -310,8 +482,32 @@ impl LoomConic {
             let sy = (y as f32 + 0.5) / h;
             let base_u = self.c * sy + self.tx;
             let base_v = self.d * sy + self.ty;
-            for (x, pixel) in row.iter_mut().enumerate() {
-                let sx = (x as f32 + 0.5) / w;
+            let (chunks, rest) = row.as_chunks_mut::<8>();
+            let whole = chunks.len() * 8;
+            let mut x0 = 0.5_f32;
+            for chunk in chunks.iter_mut() {
+                let mut u = [0f32; 8];
+                let mut v = [0f32; 8];
+                let mut ts = [0f32; 8];
+                for k in 0..8 {
+                    let sx = (x0 + OFFSETS[k]) / w;
+                    u[k] = self.a * sx + base_u;
+                    v[k] = self.b * sx + base_v;
+                    let du = (u[k] - self.cx) * inv_rx;
+                    let dv = (v[k] - self.cy) * inv_ry;
+                    let d2 = du * du + dv * dv;
+                    ts[k] = if d2 < 1. { d2.sqrt() } else { 1. };
+                }
+                let rgba = eval.sample8(ts);
+                if TRANSFORMED {
+                    self.pack_covered8(chunk, rgba, u, v, dx, dy, uniform_r, lim_x, lim_y);
+                } else {
+                    pack_bgra8_solid(chunk, rgba);
+                }
+                x0 += 8.;
+            }
+            for (i, pixel) in rest.iter_mut().enumerate() {
+                let sx = ((whole + i) as f32 + 0.5) / w;
                 let u = self.a * sx + base_u;
                 let v = self.b * sx + base_v;
                 let du = (u - self.cx) * inv_rx;
@@ -319,7 +515,7 @@ impl LoomConic {
                 let d2 = du * du + dv * dv;
                 let t = if d2 < 1. { d2.sqrt() } else { 1. };
                 let cover = if TRANSFORMED { self.coverage(u, v, dx, dy) } else { 1. };
-                *pixel = pack_bgra(colors(t), cover);
+                *pixel = pack_bgra(eval.sample(t), cover);
             }
         }
         data
@@ -329,41 +525,106 @@ impl LoomConic {
         self,
         size: [u32; 2],
         angle: f32,
-        mut colors: impl FnMut(f32) -> [f32; 4],
+        eval: impl Eval,
+    ) -> Vec<u8> {
+        let angle_turns = angle / TAU;
+        if angle_turns.abs() < 4_194_300. {
+            self.fill_conic_inner::<TRANSFORMED, true>(size, angle_turns, eval)
+        } else {
+            self.fill_conic_inner::<TRANSFORMED, false>(size, angle_turns, eval)
+        }
+    }
+
+    #[inline(never)]
+    fn fill_conic_inner<const TRANSFORMED: bool, const SMALL_ANGLE: bool>(
+        self,
+        size: [u32; 2],
+        angle_turns: f32,
+        mut eval: impl Eval,
     ) -> Vec<u8> {
         let [width, height] = size;
         let (w, h) = (width as f32, height as f32);
-        let dx = (self.a / w).hypot(self.c / h) * self.width;
-        let dy = (self.b / w).hypot(self.d / h) * self.height;
-        let angle_turns = angle / TAU;
+        let (dx, dy) = if TRANSFORMED {
+            (
+                (self.a / w).hypot(self.c / h) * self.width,
+                (self.b / w).hypot(self.d / h) * self.height,
+            )
+        } else {
+            (0., 0.)
+        };
+        let uniform_r = self.tl == self.tr && self.tl == self.br && self.tl == self.bl;
+        let (lim_x, lim_y) = coverage_limits(dx, dy);
+        let zero_b = self.b.to_bits() == 0;
         let mut data = vec![0u8; (width * height * 4) as usize];
         let rows = data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
         for (y, row) in rows.enumerate() {
             let sy = (y as f32 + 0.5) / h;
             let base_u = self.c * sy + self.tx;
             let base_v = self.d * sy + self.ty;
-            let turn = |x: usize| {
-                let sx = (x as f32 + 0.5) / w;
-                atan2_turns(self.b * sx + base_v - self.cy, self.a * sx + base_u - self.cx, angle_turns)
-            };
+            let (chunks, rest) = row.as_chunks_mut::<8>();
+            let whole = chunks.len() * 8;
+            let mut x0 = 0.5_f32;
             if !TRANSFORMED {
-                let (chunks, rest) = row.as_chunks_mut::<8>();
-                let whole = chunks.len() * 8;
-                for (i, chunk) in chunks.iter_mut().enumerate() {
-                    let turns: [f32; 8] = std::array::from_fn(|k| turn(i * 8 + k));
-                    for (pixel, t) in chunk.iter_mut().zip(turns) {
-                        *pixel = pack_bgra(colors(t), 1.);
+                if zero_b {
+                    let y_off = (base_v + 0.) - self.cy;
+                    for chunk in chunks.iter_mut() {
+                        let mut turns = [0f32; 8];
+                        for k in 0..8 {
+                            let sx = (x0 + OFFSETS[k]) / w;
+                            turns[k] = atan2_turns::<SMALL_ANGLE>(
+                                y_off,
+                                self.a * sx + base_u - self.cx,
+                                angle_turns,
+                            );
+                        }
+                        pack_bgra8_solid(chunk, eval.sample8(turns));
+                        x0 += 8.;
+                    }
+                } else {
+                    for chunk in chunks.iter_mut() {
+                        let mut turns = [0f32; 8];
+                        for k in 0..8 {
+                            let sx = (x0 + OFFSETS[k]) / w;
+                            turns[k] = atan2_turns::<SMALL_ANGLE>(
+                                self.b * sx + base_v - self.cy,
+                                self.a * sx + base_u - self.cx,
+                                angle_turns,
+                            );
+                        }
+                        pack_bgra8_solid(chunk, eval.sample8(turns));
+                        x0 += 8.;
                     }
                 }
                 for (i, pixel) in rest.iter_mut().enumerate() {
-                    *pixel = pack_bgra(colors(turn(whole + i)), 1.);
+                    let sx = ((whole + i) as f32 + 0.5) / w;
+                    let t = atan2_turns::<SMALL_ANGLE>(
+                        self.b * sx + base_v - self.cy,
+                        self.a * sx + base_u - self.cx,
+                        angle_turns,
+                    );
+                    *pixel = pack_bgra(eval.sample(t), 1.);
                 }
             } else {
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    let sx = (x as f32 + 0.5) / w;
+                for chunk in chunks.iter_mut() {
+                    let mut u = [0f32; 8];
+                    let mut v = [0f32; 8];
+                    let mut turns = [0f32; 8];
+                    for k in 0..8 {
+                        let sx = (x0 + OFFSETS[k]) / w;
+                        u[k] = self.a * sx + base_u;
+                        v[k] = self.b * sx + base_v;
+                        turns[k] = atan2_turns::<SMALL_ANGLE>(v[k] - self.cy, u[k] - self.cx, angle_turns);
+                    }
+                    let rgba = eval.sample8(turns);
+                    self.pack_covered8(chunk, rgba, u, v, dx, dy, uniform_r, lim_x, lim_y);
+                    x0 += 8.;
+                }
+                for (i, pixel) in rest.iter_mut().enumerate() {
+                    let sx = ((whole + i) as f32 + 0.5) / w;
                     let u = self.a * sx + base_u;
                     let v = self.b * sx + base_v;
-                    *pixel = pack_bgra(colors(turn(x)), self.coverage(u, v, dx, dy));
+                    let t = atan2_turns::<SMALL_ANGLE>(v - self.cy, u - self.cx, angle_turns);
+                    *pixel = pack_bgra(eval.sample(t), self.coverage(u, v, dx, dy));
                 }
             }
         }
@@ -371,17 +632,78 @@ impl LoomConic {
     }
 }
 
+const OFFSETS: [f32; 8] = [0., 1., 2., 3., 4., 5., 6., 7.];
+
 #[inline(always)]
-fn pack_bgra([r, g, b, a]: [f32; 4], cover: f32) -> [u8; 4] {
-    [b, g, r, a * cover].map(super::soft::round_channel)
+fn coverage_limits(dx: f32, dy: f32) -> (f32, f32) {
+    if dx > 0. && dy > 0. && dx.is_finite() && dy.is_finite() {
+        (-0.6 * dx, -0.6 * dy)
+    } else {
+        (f32::NEG_INFINITY, f32::NEG_INFINITY)
+    }
 }
 
 #[inline(always)]
-fn atan2_turns(y: f32, x: f32, angle_turns: f32) -> f32 {
+fn clamp01(value: f32) -> f32 {
+    let v = if value >= 0. { value } else { 0. };
+    if v <= 1. { v } else { 1. }
+}
+
+#[inline(always)]
+fn round_u32(x: f32) -> u32 {
+    const MAGIC: f32 = 8_388_608.;
+    let y = x + MAGIC;
+    let n = y - MAGIC;
+    (y.to_bits() & 0xff) + u32::from(x - n >= 0.5)
+}
+
+#[inline(always)]
+fn pack_bgra([r, g, b, a]: [f32; 4], cover: f32) -> [u8; 4] {
+    [
+        super::soft::round_channel(b),
+        super::soft::round_channel(g),
+        super::soft::round_channel(r),
+        super::soft::round_channel(a * cover),
+    ]
+}
+
+#[inline(always)]
+fn pack_bgra8_solid(dst: &mut [[u8; 4]; 8], [r, g, b, a]: [[f32; 8]; 4]) {
+    let mut out = [0u32; 8];
+    for i in 0..8 {
+        out[i] = round_u32(b[i])
+            | (round_u32(g[i]) << 8)
+            | (round_u32(r[i]) << 16)
+            | (round_u32(a[i]) << 24);
+    }
+    for i in 0..8 {
+        dst[i] = out[i].to_le_bytes();
+    }
+}
+
+#[inline(always)]
+fn floor_f32<const SMALL: bool>(x: f32) -> f32 {
+    if cfg!(target_arch = "aarch64") {
+        return x.floor();
+    }
+    if SMALL {
+        const BIAS: f32 = 12_582_912.;
+        let near = (x + BIAS) - BIAS;
+        return near - if near > x { 1. } else { 0. };
+    }
+    const WHOLE: f32 = 8_388_608.;
+    let near = ((x.abs() + WHOLE) - WHOLE).copysign(x);
+    let down = near - if near > x { 1. } else { 0. };
+    if x.abs() < WHOLE { down } else { x }
+}
+
+#[inline(always)]
+fn atan2_turns<const SMALL_ANGLE: bool>(y: f32, x: f32, angle_turns: f32) -> f32 {
     let ax = x.abs();
     let ay = y.abs();
-    let hi = ax.max(ay);
-    let lo = ax.min(ay);
+    let swap = ay > ax;
+    let hi = if swap { ay } else { ax };
+    let lo = if swap { ax } else { ay };
     let z = if hi > 0. { lo / hi } else { 0. };
     let u = z * z;
     let p = (((((1.217_273_3e-3_f32 * u - 5.786_942_3e-3_f32) * u + 1.322_998_6e-2_f32) * u
@@ -393,7 +715,7 @@ fn atan2_turns(y: f32, x: f32, angle_turns: f32) -> f32 {
         * u
         + 1.591_548_2e-1_f32;
     let mut a = z * p;
-    if ay > ax {
+    if swap {
         a = 0.25 - a;
     }
     if x < 0. {
@@ -403,7 +725,7 @@ fn atan2_turns(y: f32, x: f32, angle_turns: f32) -> f32 {
         a = -a;
     }
     let t = a - angle_turns;
-    t - t.floor()
+    t - floor_f32::<SMALL_ANGLE>(t)
 }
 
 struct Entry {
@@ -965,5 +1287,263 @@ mod tests {
             assert!((f32::from(bounds.left() - image.left()) - side * 0.5 / (across - 1) as f32).abs() < 0.01);
         }
         reset();
+    }
+
+    fn old_round_channel(value: f32) -> u8 {
+        if value < 0.5 { 0 } else { (value + 0.5) as u8 }
+    }
+
+    fn old_pack_bgra([r, g, b, a]: [f32; 4], cover: f32) -> [u8; 4] {
+        [b, g, r, a * cover].map(old_round_channel)
+    }
+
+    fn old_atan2_turns(y: f32, x: f32, angle_turns: f32) -> f32 {
+        let ax = x.abs();
+        let ay = y.abs();
+        let hi = ax.max(ay);
+        let lo = ax.min(ay);
+        let z = if hi > 0. { lo / hi } else { 0. };
+        let u = z * z;
+        let p = (((((1.217_273_3e-3_f32 * u - 5.786_942_3e-3_f32) * u + 1.322_998_6e-2_f32) * u
+            - 2.140_294e-2_f32)
+            * u
+            + 3.162_733_4e-2_f32)
+            * u
+            - 5.303_946_4e-2_f32)
+            * u
+            + 1.591_548_2e-1_f32;
+        let mut a = z * p;
+        if ay > ax {
+            a = 0.25 - a;
+        }
+        if x < 0. {
+            a = 0.5 - a;
+        }
+        if y < 0. {
+            a = -a;
+        }
+        let t = a - angle_turns;
+        t - t.floor()
+    }
+
+    fn old_raster_bytes(fill: LoomConic, size: [u32; 2], angle: f32, stops: &[gradient::Stop]) -> Vec<u8> {
+        let [width, height] = size;
+        let (w, h) = (width as f32, height as f32);
+        let dx = (fill.a / w).hypot(fill.c / h) * fill.width;
+        let dy = (fill.b / w).hypot(fill.d / h) * fill.height;
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        let rows = data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
+        if fill.is_radial() {
+            let inv_rx = 1. / fill.rx;
+            let inv_ry = 1. / fill.ry;
+            if !fill.transformed && fill.b == 0. && fill.c == 0. {
+                let step_u = (fill.a / w) * inv_rx;
+                let start_u = (fill.a * (0.5 / w) + fill.tx - fill.cx) * inv_rx;
+                let edge = old_pack_bgra(gradient::reference_interpolate(stops, 1.), 1.);
+                let finite_step = step_u != 0. && step_u.is_finite() && start_u.is_finite();
+                for (y, row) in rows.enumerate() {
+                    let v = fill.d * ((y as f32 + 0.5) / h) + fill.ty;
+                    let dv = (v - fill.cy) * inv_ry;
+                    let dv2 = dv * dv;
+                    if dv2 >= 1. {
+                        row.fill(edge);
+                        continue;
+                    }
+                    if finite_step {
+                        let max_du = (1. - dv2).sqrt();
+                        let t0 = (-max_du - start_u) / step_u;
+                        let t1 = (max_du - start_u) / step_u;
+                        let (f_lo, f_hi) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
+                        let lo = (f_lo.floor() - 1.).clamp(0., w) as usize;
+                        let hi = (f_hi.ceil() + 1.).clamp(lo as f32, w) as usize;
+                        row[..lo].fill(edge);
+                        row[hi..].fill(edge);
+                        for (offset, pixel) in row[lo..hi].iter_mut().enumerate() {
+                            let du = start_u + (lo + offset) as f32 * step_u;
+                            let d2 = du * du + dv2;
+                            let t = if d2 >= 1. { 1. } else { d2.sqrt() };
+                            *pixel = old_pack_bgra(gradient::reference_interpolate(stops, t), 1.);
+                        }
+                    } else {
+                        for (x, pixel) in row.iter_mut().enumerate() {
+                            let sx = (x as f32 + 0.5) / w;
+                            let du = (fill.a * sx + fill.tx - fill.cx) * inv_rx;
+                            let t = (du * du + dv2).sqrt().min(1.);
+                            *pixel = old_pack_bgra(gradient::reference_interpolate(stops, t), 1.);
+                        }
+                    }
+                }
+            } else {
+                for (y, row) in rows.enumerate() {
+                    let sy = (y as f32 + 0.5) / h;
+                    let base_u = fill.c * sy + fill.tx;
+                    let base_v = fill.d * sy + fill.ty;
+                    for (x, pixel) in row.iter_mut().enumerate() {
+                        let sx = (x as f32 + 0.5) / w;
+                        let u = fill.a * sx + base_u;
+                        let v = fill.b * sx + base_v;
+                        let du = (u - fill.cx) * inv_rx;
+                        let dv = (v - fill.cy) * inv_ry;
+                        let d2 = du * du + dv * dv;
+                        let t = if d2 < 1. { d2.sqrt() } else { 1. };
+                        let cover = if fill.transformed { fill.coverage(u, v, dx, dy) } else { 1. };
+                        *pixel = old_pack_bgra(gradient::reference_interpolate(stops, t), cover);
+                    }
+                }
+            }
+        } else {
+            let angle_turns = angle / TAU;
+            for (y, row) in rows.enumerate() {
+                let sy = (y as f32 + 0.5) / h;
+                let base_u = fill.c * sy + fill.tx;
+                let base_v = fill.d * sy + fill.ty;
+                for (x, pixel) in row.iter_mut().enumerate() {
+                    let sx = (x as f32 + 0.5) / w;
+                    let u = fill.a * sx + base_u;
+                    let v = fill.b * sx + base_v;
+                    let t = old_atan2_turns(v - fill.cy, u - fill.cx, angle_turns);
+                    let cover = if fill.transformed { fill.coverage(u, v, dx, dy) } else { 1. };
+                    *pixel = old_pack_bgra(gradient::reference_interpolate(stops, t), cover);
+                }
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn round_u32_matches_round_channel_at_every_half_boundary() {
+        for channel in 0..=254 {
+            let half = channel as f32 + 0.5;
+            for offset in -64..=64 {
+                let value = f32::from_bits(half.to_bits().wrapping_add_signed(offset));
+                assert_eq!(round_u32(value), u32::from(super::super::soft::round_channel(value)));
+                assert_eq!(round_u32(value), u32::from(old_round_channel(value)));
+            }
+        }
+        for value in [0., -0., f32::from_bits(1), f32::MIN_POSITIVE, 255.0_f32.next_down(), 255.] {
+            assert_eq!(round_u32(value), u32::from(super::super::soft::round_channel(value)));
+            assert_eq!(round_u32(value), u32::from(old_round_channel(value)));
+        }
+    }
+
+    #[test]
+    fn floor_f32_matches_standard_floor_bit_for_bit() {
+        let edges = [
+            0., 0.5, 1., 1.5, 2.5, 4_194_303., 4_194_303.5, 4_194_304., 8_388_607.5, 8_388_608.,
+            8_388_609., 1e30, f32::INFINITY, f32::MIN_POSITIVE, f32::from_bits(1),
+        ];
+        let near = edges
+            .iter()
+            .flat_map(|x: &f32| [x.to_bits().saturating_sub(1), x.to_bits(), x.to_bits() + 1]);
+        for bits in near
+            .chain((0..1u32 << 31).step_by(262_139))
+            .flat_map(|b| [b, b | (1 << 31)])
+        {
+            let x = f32::from_bits(bits);
+            let want = x.floor();
+            let got = floor_f32::<false>(x);
+            assert!(
+                got.to_bits() == want.to_bits() || got.is_nan() && want.is_nan(),
+                "general {x:e}: got={got:e} want={want:e}"
+            );
+            if x.is_finite() && x.abs() <= 4_194_303.5 {
+                let small = floor_f32::<true>(x);
+                assert_eq!(small, want, "small {x:e}: got={small:e} want={want:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn raster_matches_old_scalar_computation_bit_for_bit() {
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0
+            }
+            fn unit(&mut self) -> f32 {
+                (self.next() & 0xffff) as f32 / 65535.
+            }
+        }
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let sizes = [[1, 1], [7, 5], [8, 8], [9, 13], [17, 15], [33, 29], [64, 48], [97, 73]];
+        let angles = [0., -FRAC_PI_2, FRAC_PI_2, 0.73, -2.19, 27., -123.456, 3e7, f32::NAN];
+        for case in 0..48 {
+            let size = sizes[case % sizes.len()];
+            let angle = angles[case % angles.len()];
+            let radial = case % 3 == 0;
+            let transformed = case % 2 == 1;
+            let stop_count = [1, 2, 2, 3, 5, 8][case % 6];
+            let mut raw_stops = Vec::with_capacity(stop_count);
+            if stop_count == 5 && case % 12 < 6 {
+                for i in 0..5 {
+                    let c = rng.next() as u32;
+                    raw_stops.push((i as f32 * 0.25, rgba(c).into()));
+                }
+            } else if stop_count == 2 && case % 4 == 0 {
+                raw_stops.push((0.5, rgba(rng.next() as u32).into()));
+                raw_stops.push((0.5, rgba(rng.next() as u32).into()));
+            } else {
+                let mut locs: Vec<f32> = (0..stop_count).map(|_| rng.unit()).collect();
+                locs.sort_by(f32::total_cmp);
+                if stop_count >= 2 && case % 5 == 0 {
+                    locs[0] = 0.;
+                    locs[stop_count - 1] = 1.;
+                }
+                if stop_count >= 4 && case % 7 == 0 {
+                    locs[2] = locs[1];
+                }
+                let same_color = case % 16 == 0;
+                let base_color = rng.next() as u32;
+                for loc in locs {
+                    let c = if same_color { base_color } else { rng.next() as u32 };
+                    raw_stops.push((loc, rgba(c).into()));
+                }
+            }
+            let theta = rng.unit() * TAU;
+            let (s, c) = theta.sin_cos();
+            let mut fill = LoomConic {
+                cx: 0.1 + rng.unit() * 0.8,
+                cy: 0.1 + rng.unit() * 0.8,
+                rx: if radial { 0.15 + rng.unit() * 0.7 } else { 0. },
+                ry: if radial { 0.15 + rng.unit() * 0.7 } else { 0. },
+                a: if transformed { c * (0.7 + rng.unit() * 0.6) } else { 1. },
+                b: if transformed { s * (0.7 + rng.unit() * 0.6) } else if case % 9 == 0 { 0.2 } else { 0. },
+                c: if transformed { -s * (0.7 + rng.unit() * 0.6) } else if case % 9 == 0 { -0.15 } else { 0. },
+                d: if transformed { c * (0.7 + rng.unit() * 0.6) } else { 1. },
+                tx: if transformed { rng.unit() - 0.5 } else { 0. },
+                ty: if transformed { rng.unit() - 0.5 } else { 0. },
+                width: size[0] as f32,
+                height: size[1] as f32,
+                tl: if transformed && case % 4 == 1 { rng.unit() * 12. } else { 0. },
+                tr: if transformed && case % 4 == 1 { rng.unit() * 12. } else { 0. },
+                br: if transformed && case % 4 == 1 { rng.unit() * 12. } else { 0. },
+                bl: if transformed && case % 4 == 1 { rng.unit() * 12. } else { 0. },
+                transformed,
+                opacity: 1.,
+                ..Default::default()
+            };
+            if radial && !transformed && case % 18 == 0 {
+                fill.rx = 1e30;
+            }
+            let key = fill.key(size, angle, &raw_stops);
+            let colors: Vec<_> = key
+                .stops
+                .iter()
+                .map(|&(at, color)| gradient::Stop {
+                    location: f32::from_bits(at),
+                    color: color.to_be_bytes().map(f32::from),
+                })
+                .collect();
+            let got = fill.raster(&key, angle).unwrap();
+            let expected = old_raster_bytes(fill, size, angle, &colors);
+            assert_eq!(
+                got.as_bytes(0).unwrap(),
+                expected.as_slice(),
+                "case={case} size={size:?} radial={radial} transformed={transformed} angle={angle} stops={stop_count}"
+            );
+        }
     }
 }

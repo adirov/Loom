@@ -83,7 +83,9 @@ impl Batch<'_> {
             }
             host::loom_path_fill(faded(q.color, opacity), false);
         }
-        if q.border > 0. {
+        // A border wider than the box has no inner outline to follow.
+        let frame = q.shape.frame;
+        if q.border > 0. && f64::from(q.border) <= frame.width.min(frame.height) {
             contour(q, f64::from(q.border) / 2., transform);
             host::loom_path_stroke(
                 faded(q.border_color, opacity),

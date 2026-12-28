@@ -25,6 +25,15 @@ public extension LoomView {
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         #if os(macOS) && !LOOM_PORTABLE
+        if rustDeferredLayout, let page = rustPage, page.isLive {
+            guard limit > 0 else { return [] }
+            var elements: [Element] = []
+            page.inspect(false) { element, _, _ in
+                if match(element) { elements.append(element) }
+                return elements.count < limit
+            }
+            return elements
+        }
         wakeSwiftLayout()
         #endif
         return RenderedInspection.elements(in: runtime.root, limit: limit, where: match)

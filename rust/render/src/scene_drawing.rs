@@ -102,6 +102,7 @@ impl SceneDrawing {
         let fields = super::scene_content::FieldLabels::read(scene, display)?;
         let mut drawing = Self::default();
         let mut following = Vec::new();
+        let mut extra_stencils: Vec<(usize, Vec<Command>)> = Vec::new();
         let mut anchors = super::scene_strokes::PathAnchors::default();
         let mut glass_index = 0usize;
         let mut skip_glass_until = 0usize;
@@ -213,6 +214,71 @@ impl SceneDrawing {
                 }
             }
             let cmd = match step {
+                Step::Group {
+                    effect: Effect::TextReveal { frame, .. },
+                    end,
+                } => {
+                    let layer = match resources.reveal_bands(item.instance)? {
+                        None => Layer::Opacity(1.),
+                        Some(bands) => {
+                            let regions: Vec<Frame> = bands
+                                .iter()
+                                .filter(|b| b.width > 0. && b.height > 0.)
+                                .map(|b| Frame {
+                                    x: frame.x + b.x,
+                                    y: frame.y + b.y,
+                                    ..*b
+                                })
+                                .collect();
+                            match regions.as_slice() {
+                                [] => Layer::Clip(Frame::default()),
+                                &[region] => Layer::Clip(region),
+                                many => {
+                                    let mut left = many[0].x;
+                                    let mut top = many[0].y;
+                                    let mut right = many[0].x + many[0].width;
+                                    let mut bottom = many[0].y + many[0].height;
+                                    for region in &many[1..] {
+                                        left = left.min(region.x);
+                                        top = top.min(region.y);
+                                        right = right.max(region.x + region.width);
+                                        bottom = bottom.max(region.y + region.height);
+                                    }
+                                    let bounds = Frame {
+                                        x: left,
+                                        y: top,
+                                        width: right - left,
+                                        height: bottom - top,
+                                    };
+                                    let stencil = many
+                                        .iter()
+                                        .map(|&region| {
+                                            drawing.quad(Quad {
+                                                shape: BoxShape {
+                                                    frame: region,
+                                                    ..Default::default()
+                                                },
+                                                color: u32::MAX,
+                                                ..Default::default()
+                                            })
+                                        })
+                                        .collect();
+                                    extra_stencils.push((at, stencil));
+                                    Layer::Mask {
+                                        bounds,
+                                        content: 0,
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    let index = drawing.layers.len() as u32;
+                    drawing.layers.push(layer);
+                    Command::Group {
+                        layer: index,
+                        children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
+                    }
+                }
                 Step::Group { effect, end } => {
                     let layer = group(effect, at, viewport)?;
                     let index = drawing.layers.len() as u32;
@@ -359,6 +425,195 @@ impl SceneDrawing {
                     };
                     drawing.content(item.instance, item.element, frame, viewport, Some(op))
                 }
+                Step::Backdrop { shell, filter } => {
+                    let panel = filter.covered(shell, false).map_or(
+                        Quad {
+                            shape: shape(shell),
+                            ..Default::default()
+                        },
+                        |(cover, color)| Quad {
+                            shape: shape(cover),
+                            color: packed(color, 1.),
+                            ..Default::default()
+                        },
+                    );
+                    if filter.blurs() {
+                        let edge = filter.fade().map_or(0., |fade| {
+                            let edge = fade.edge.max(1.).min(shell.frame.height);
+                            if fade.rises { -edge } else { edge }
+                        });
+                        let frost = crate::glass::Frost {
+                            blur: filter.blur,
+                            saturation: filter.saturation,
+                            brightness: filter.brightness,
+                            tone: packed(filter.tone, 1.),
+                            darken: packed(filter.darken, 1.),
+                            tint: packed(filter.tint, 1.),
+                            edge,
+                        };
+                        let index = drawing.glass.len() as u32;
+                        drawing.glass.push(Glass {
+                            shadow: false,
+                            frost: Some(frost),
+                            program: TableRange::default(),
+                            panel,
+                        });
+                        Command::Glass(index)
+                    } else if panel.color & 255 != 0 {
+                        drawing.quad(panel)
+                    } else {
+                        drawing.quad(Quad::default())
+                    }
+                }
+                Step::Dust {
+                    specks,
+                    opacity,
+                    ..
+                } => {
+                    let specks = specks.slice(&scene.specks).ok_or(Error::Index)?;
+                    if opacity <= 0. || specks.is_empty() {
+                        drawing.quad(Quad::default())
+                    } else {
+                        if drawing.commands.len() + following.len() + specks.len() > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let mut first = None;
+                        for speck in specks {
+                            let quad = drawing.quad(Quad {
+                                shape: BoxShape {
+                                    frame: Frame {
+                                        x: speck.x,
+                                        y: speck.y,
+                                        width: speck.side,
+                                        height: speck.side,
+                                    },
+                                    ..Default::default()
+                                },
+                                color: packed([1.; 4], (speck.alpha * opacity).clamp(0., 1.)),
+                                ..Default::default()
+                            });
+                            if first.is_none() {
+                                first = Some(quad);
+                            } else {
+                                following.push((at, quad));
+                            }
+                        }
+                        first.unwrap_or_else(|| drawing.quad(Quad::default()))
+                    }
+                }
+                Step::Spark {
+                    art,
+                    spot: [x, y],
+                    scale,
+                    side,
+                    tint,
+                    color,
+                } => {
+                    let centered = |width: f64, height: f64| Frame {
+                        x: x - width / 2.,
+                        y: y - height / 2.,
+                        width,
+                        height,
+                    };
+                    if let Some(art) = art {
+                        let asset = resources.particle_art(art).ok_or(Error::Resource)?;
+                        if !(asset.size.width > 0. && asset.size.height > 0. && scale > 0.) {
+                            drawing.quad(Quad::default())
+                        } else {
+                            let frame = centered(asset.size.width * scale, asset.size.height * scale);
+                            let index = drawing.pictures.len() as u32;
+                            drawing.pictures.push(Picture {
+                                handle: asset.handle,
+                                time: asset.time,
+                                shape: BoxShape {
+                                    frame,
+                                    ..Default::default()
+                                },
+                                image: frame,
+                                tint: tint
+                                    .map(|[r, g, b, _]| packed([r, g, b, 1.], 1.))
+                                    .or(asset.tint),
+                                opacity: color[3].clamp(0., 1.) as f32,
+                                grows: asset.grows,
+                            });
+                            Command::Picture(index)
+                        }
+                    } else if side > 0. && scale > 0. {
+                        let frame = centered(side * scale, side * scale);
+                        drawing.quad(Quad {
+                            shape: BoxShape {
+                                frame,
+                                radii: [(frame.width / 2.) as f32; 4],
+                                ..Default::default()
+                            },
+                            color: packed(color, 1.),
+                            ..Default::default()
+                        })
+                    } else {
+                        drawing.quad(Quad::default())
+                    }
+                }
+                Step::Pattern {
+                    shell,
+                    pattern,
+                    frame,
+                } => {
+                    let entry = scene.patterns.get(pattern as usize).ok_or(Error::Index)?;
+                    if let Some(asset) = resources.pattern_image(pattern) {
+                        let tiles = entry.tiles([asset.size.width, asset.size.height], frame);
+                        let opacity = if entry.blends {
+                            entry.opacity.clamp(0., 1.) as f32
+                        } else {
+                            1.
+                        };
+                        if tiles.is_empty() || (entry.blends && opacity <= 0.) {
+                            drawing.quad(Quad::default())
+                        } else {
+                            let extra = tiles.len() + usize::from(entry.blends);
+                            if drawing.commands.len() + following.len() + 1 + extra > MAX_COMMANDS {
+                                return Err(Error::Limit);
+                            }
+                            let clip_layer = drawing.layers.len() as u32;
+                            drawing.layers.push(clip(shell));
+                            if entry.blends {
+                                let blend_layer = drawing.layers.len() as u32;
+                                drawing.layers.push(Layer::Blend {
+                                    mode: 8,
+                                    linear: false,
+                                });
+                                following.push((
+                                    at,
+                                    Command::Group {
+                                        layer: blend_layer,
+                                        children: tiles.len() as u32,
+                                    },
+                                ));
+                            }
+                            for tile in tiles {
+                                let index = drawing.pictures.len() as u32;
+                                drawing.pictures.push(Picture {
+                                    handle: asset.handle,
+                                    time: asset.time,
+                                    shape: BoxShape {
+                                        frame: tile,
+                                        ..Default::default()
+                                    },
+                                    image: tile,
+                                    tint: asset.tint,
+                                    opacity,
+                                    grows: asset.grows,
+                                });
+                                following.push((at, Command::Picture(index)));
+                            }
+                            Command::Group {
+                                layer: clip_layer,
+                                children: extra as u32,
+                            }
+                        }
+                    } else {
+                        drawing.quad(Quad::default())
+                    }
+                }
                 Step::Control {
                     kind: Kind::Media,
                     frame,
@@ -367,8 +622,20 @@ impl SceneDrawing {
             };
             drawing.commands.push(cmd);
         }
-        if !following.is_empty() || scene.masks.iter().any(|mask| matches!(mask, loom_runtime::display::MaskOperand::Path { .. })) {
-            drawing.paths.apply(scene, &mut drawing.commands, &mut drawing.layers, &following)?;
+        if !following.is_empty()
+            || !extra_stencils.is_empty()
+            || scene
+                .masks
+                .iter()
+                .any(|mask| matches!(mask, loom_runtime::display::MaskOperand::Path { .. }))
+        {
+            drawing.paths.apply(
+                scene,
+                &mut drawing.commands,
+                &mut drawing.layers,
+                &following,
+                &extra_stencils,
+            )?;
         }
         drawing
             .list()

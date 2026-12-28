@@ -1993,6 +1993,22 @@ fn a_view_leaves_in_its_place_inside_a_child_of_a_mirrored_group_with_a_blend() 
 }
 
 #[test]
+fn the_light_of_a_moving_mask_goes_on_while_its_view_leaves() {
+    let page = concat!(
+        "4c4f4f4d040007000573686f776e0723666666666666077368696d6d65720e7c666164652f322f6c696e65617207233030303030",
+        "3002676f0001010200020101000201000500010100000104110005110005020a0003500b0003504f000503330005040013000001",
+        "000f000126010001010200030a0003500b0003501100050501020301060000000700",
+    );
+    for x in [10, 20, 30] {
+        let [stays, leaves] = [&[][..], &[0]].map(|gone| leaving_pixels(page, &[(1., gone), (1.5, &[]), (2.4, &[])], [x, 20]));
+        for (at, opacity) in [(2, 0.75), (3, 0.3)] {
+            let [stays, leaves] = [stays[at][0], leaves[at][0]];
+            assert!(stays > 80 && leaves.abs_diff((f64::from(stays) * opacity).round() as u8) <= 1, "{x} {at} {stays} {leaves}");
+        }
+    }
+}
+
+#[test]
 fn a_gradient_mixes_with_what_is_below_it() {
     let page = concat!(
         "4c4f4f4d06000700072366663030303005616e676c6506636f6c6f72730723383038303830116d756c7469706c79426c656e644d",

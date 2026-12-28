@@ -8,6 +8,17 @@ public struct LoomSwipeSamples {
 
     public init() {}
 
+    init?(_ value: Value) {
+        guard case let .list(items) = value, items.count % 2 == 0 else { return nil }
+        for at in stride(from: 0, to: items.count, by: 2) {
+            guard let time = items[at].asDouble, let translation = items[at + 1].asDouble else { return nil }
+            samples.append((time, CGFloat(translation)))
+        }
+    }
+
+    var value: Value { .list(samples.flatMap { [.double($0.time), .double(Double($0.translation))] }) }
+
+    package var count: Int { samples.count }
     public var translation: CGFloat { samples.last?.translation ?? 0 }
 
     public var lastInterval: TimeInterval? {
@@ -29,13 +40,15 @@ public struct LoomSwipeSamples {
     public static func report(phase: String, translation: CGFloat, velocity: CGFloat, width: CGFloat, rightToLeft: Bool) -> Value {
         let sign: CGFloat = rightToLeft ? -1 : 1
         let progress = width > 0 ? min(1, max(-1, translation * sign / width)) : 0
-        return .record(LoomRecord(shape: reportShape, values: [
+        return report([
             .string(phase),
             .double(Double(progress)),
             .double(Double(translation * sign)),
             .double(Double(velocity * sign)),
-        ]))
+        ])
     }
+
+    static func report(_ values: [Value]) -> Value { .record(LoomRecord(shape: reportShape, values: values)) }
 }
 
 package final class LoomSwipeDragSession {
@@ -44,8 +57,9 @@ package final class LoomSwipeDragSession {
     private let element: () -> Element?
     private var samples = LoomSwipeSamples()
 
-    package init(width: CGFloat, element: @escaping () -> Element?) {
+    package init(width: CGFloat, samples: LoomSwipeSamples = LoomSwipeSamples(), element: @escaping () -> Element?) {
         self.width = width
+        self.samples = samples
         self.element = element
     }
 

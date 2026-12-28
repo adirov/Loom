@@ -88,6 +88,7 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testLayeredSvgRefitsWhenLogicalSizeChangesAtTheSamePixelSize() throws {
         let svg = ##"<svg viewBox="0 0 2 1"><rect width="2" height="1" fill="#ff0000"/></svg>"##
         let runtime = LoomRuntime(document: try LoomCompiler.compile("Svg(\"\"\"\(svg)\"\"\")"))
@@ -102,6 +103,7 @@ final class VectorTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(shape.path).boundingBoxOfPath, layer.bounds)
         }
     }
+    #endif
 
     func testSmallIconsAreShapeLayersThatFollowTheForeground() throws {
         let (view, window) = try render("VStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 48, height: 48).color(.accent).id(\"icon\") }")
@@ -142,8 +144,7 @@ final class VectorTests: XCTestCase {
         let h = try host(view, id: "icon")
         XCTAssertEqual(h.strokeLayers.count, 1)
         XCTAssertEqual(h.strokeLayers[0].strokeEnd, 0.25, accuracy: 0.001)
-        view.runtime.set("p", .double(1))
-        view.updateNow()
+        set(view, "p", .double(1))
         XCTAssertEqual(h.strokeLayers[0].strokeEnd, 1, accuracy: 0.001)
         XCTAssertNotNil(h.strokeLayers[0].animation(forKey: "strokeEnd"))
         _ = window
@@ -154,14 +155,14 @@ final class VectorTests: XCTestCase {
         let h = try host(view, id: "icon")
         let stroke = try XCTUnwrap(h.strokeLayers.first)
         XCTAssertEqual(stroke.strokeEnd, 0.25, accuracy: 0.001)
-        view.runtime.set("p", .null)
-        view.updateNow()
+        set(view, "p", .null)
         XCTAssertTrue(h.strokeLayers.first === stroke)
         XCTAssertEqual(stroke.strokeStart, 0)
         XCTAssertEqual(stroke.strokeEnd, 1)
         _ = window
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testGradientStrokeCoversOverriddenCapsAndJoins() throws {
         let gradient = ##"<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="20" y2="20"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs>"##
         let line = ##"<svg viewBox="0 0 24 24">\##(gradient)<path d="M4 12H20" fill="none" stroke="url(#g)" stroke-width="4"/></svg>"##
@@ -181,6 +182,7 @@ final class VectorTests: XCTestCase {
             _ = window
         }
     }
+    #endif
 
     func testRasterModeIsExactAndShared() throws {
         LoomVectorRender.cache.removeAll()
@@ -252,6 +254,7 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testSvgInAFlattenedRowDrawsIntoTheRowBitmap() throws {
         let svg = ##"<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="#0000ff"/></svg>"##
         let doc = try LoomCompiler.compile("VStack { HStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 20, height: 20); Text(\"row\") } }")
@@ -270,4 +273,5 @@ final class VectorTests: XCTestCase {
         XCTAssertGreaterThan(p[2], 240)
         XCTAssertLessThan(p[0], 15)
     }
+    #endif
 }
