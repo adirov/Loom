@@ -350,8 +350,24 @@ impl<'a> Viewport<'a> {
         };
         let tree = &self.page.layout.tree;
         let clip = |shown: Option<Frame>, w: f64, h: f64| clip_rect(shown?, w, h);
+        let apply_path = |f: Frame, base: Frame, shift: [f64; 2], scale: f64, mirrored: bool| {
+            let ax = if mirrored { base.x + base.width } else { base.x };
+            let ay = base.y;
+            Frame {
+                x: ax + (f.x - ax) * scale + shift[0],
+                y: ay + (f.y - ay) * scale + shift[1],
+                width: f.width * scale,
+                height: f.height * scale,
+            }
+        };
         let mut frame = tree.n(e).frame;
         let mut shown = (frame.width > 0. && frame.height > 0.).then_some(frame);
+        if let Some((base, shift, scale, mirrored)) = self.page.scroll_path_transform(e) {
+            frame = apply_path(frame, base, shift, scale, mirrored);
+            if let Some(s) = &mut shown {
+                *s = apply_path(*s, base, shift, scale, mirrored);
+            }
+        }
         let mut chain = Vec::new();
         let mut child = e;
         let mut ancestor = tree.n(e).parent;
@@ -390,6 +406,12 @@ impl<'a> Viewport<'a> {
                 if let Some(s) = &mut shown {
                     s.x += node.frame.x;
                     s.y += node.frame.y;
+                }
+                if let Some((base, shift, scale, mirrored)) = self.page.scroll_path_transform(ancestor) {
+                    frame = apply_path(frame, base, shift, scale, mirrored);
+                    if let Some(s) = &mut shown {
+                        *s = apply_path(*s, base, shift, scale, mirrored);
+                    }
                 }
             }
             child = ancestor;

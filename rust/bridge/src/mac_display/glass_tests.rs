@@ -183,3 +183,20 @@ fn a_held_or_pinned_row_stays_in_the_content_of_its_mask() {
     }
     assert!(crate::free(plain) && crate::free(pinned));
 }
+
+#[test]
+fn a_forced_blur_sits_above_the_panels_background_and_below_its_children() {
+    let tree = collect(r##"
+        ZStack {
+            Rect().fill("#ff0000").frame(width: 10, height: 10)
+        }.frame(width: 340, height: 138).background("#ffffff80").cornerRadius(20)
+            .backdrop(["material": "glass", "radius": 20, "tint": "card@0.35", "appearance": "dark", "shadow": false, "border": false, "forceBlur": true])
+    "##);
+    let node = |id| &tree.nodes.iter().find(|n| n.0 == id).unwrap().1;
+    let layers = node(0).children.iter().map(|&id| node(id)).collect::<Vec<_>>();
+    assert_eq!(layers.len(), 3);
+    assert_eq!(layers[1].style.kind, 40);
+    assert_eq!(layers[0].style.frame, layers[1].style.frame);
+    assert_eq!(&layers[0].style.color[..3], &[1.; 3]);
+    assert_eq!(layers[2].style.color, [1., 0., 0., 1.]);
+}

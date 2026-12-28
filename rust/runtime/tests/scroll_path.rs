@@ -108,6 +108,35 @@ fn an_element_is_tapped_where_its_path_shows_it() {
     assert!(is_tapped(&mut page, 59., 64., surface));
 }
 
+#[test]
+fn an_element_follows_the_list_of_another_page() {
+    let (data, surface) = (data(), surface(false));
+    let own = |distance: f64| {
+        let mut page = opened(&data, surface);
+        scroll(&mut page, distance, surface);
+        shown(&page)
+    };
+    let follow = |page: &mut Page<'_>, offset| {
+        page.follow_other_page(offset).unwrap();
+        page.step(&[], &[], surface, &mut Host).unwrap();
+        shown(page)
+    };
+    let mut page = opened(&data, surface);
+    for offset in [100., 700., 0., 60.] {
+        assert_eq!(follow(&mut page, Some(Some(offset))), own(offset));
+        scroll(&mut page, 30., surface);
+        assert_eq!(shown(&page), own(offset));
+    }
+    assert_eq!(follow(&mut page, Some(None)).0[0], [1., 0., 0., 1., 10., 100.]);
+    assert_eq!(follow(&mut page, None), own(120.));
+    assert!(page.follow_other_page(Some(Some(f64::NAN))).is_err());
+    for (offset, [x, y], is_hit) in [(0., [11., 101.], true), (0., [59., 64.], false), (100., [11., 101.], false), (100., [59., 64.], true)] {
+        let mut page = opened(&data, surface);
+        follow(&mut page, Some(Some(offset)));
+        assert_eq!(is_tapped(&mut page, x, y, surface), is_hit);
+    }
+}
+
 fn pinned(draws_pins: bool) -> Page<'static> {
     let data = code(include_str!("fixtures/row-pin.txt").trim());
     let plain = (loom_runtime::display::HostWallpaper::Plain, 0);

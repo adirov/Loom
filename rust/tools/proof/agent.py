@@ -16,7 +16,7 @@ def compare(swift,rust):
         tool("docs",topic=topic)
     for screen in ["unknown","card","other","new","../bad","components"]:
         tool("read_screen",id=screen)
-    for query in ["card","tap","missing"]:
+    for query in ["card","tap","missing","offer","Price"]:
         tool("graph",query=query)
     for n in [0,3,-1,True,0.5]:
         tool("graph",query="card",limit=n)
@@ -53,6 +53,7 @@ def compare(swift,rust):
         changes=root/"overrides"
         changes.mkdir()
         (screens/"card.loom").write_text('state title = "Buy"\nText(title).id("price")\n')
+        (screens/"offer.loom").write_text('Price()\n')
         (screens/"other.loom").write_text('Text("Other")\n')
         (changes/"other.loom").write_text('Text("User")\n')
         (changes/"new.loom").write_text('Text("New")\n')

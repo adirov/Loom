@@ -153,3 +153,18 @@ fn a_partially_visible_row_keeps_its_bottom_divider() {
         assert_eq!(ys, expected);
     });
 }
+
+#[test]
+fn a_page_with_a_protected_picture_shows_everything_but_that_picture() {
+    let source = r##"state shown = false
+VStack {
+    Rect().fill("#ff0000").frame(width: 36, height: 20)
+    ZStack { Rect().fill("#00ff00").frame(width: 30, height: 20) }.preventsCapture()
+    Rect().fill("#0000ff").frame(width: 24, height: 20).preventsCapture()
+}.frame(width: 300, height: 100)"##;
+    shown(source, |nodes| {
+        let shows = |color: [f64; 4]| nodes.iter().any(|(_, node)| node.style.color == color.map(|part| part as _));
+        assert!(shows([1., 0., 0., 1.]));
+        assert!(!shows([0., 1., 0., 1.]) && !shows([0., 0., 1., 1.]));
+    });
+}

@@ -15,6 +15,39 @@ impl Nearest {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct NearbyCells {
+    items: [u32; 9],
+    len: usize,
+}
+
+impl NearbyCells {
+    #[inline(always)]
+    fn new() -> Self {
+        Self { items: [0; 9], len: 0 }
+    }
+
+    #[inline(always)]
+    pub fn push(&mut self, index: u32) {
+        self.items[self.len] = index;
+        self.len += 1;
+    }
+
+    #[inline(always)]
+    pub fn as_slice(&self) -> &[u32] {
+        &self.items[..self.len]
+    }
+}
+
+impl std::ops::Deref for NearbyCells {
+    type Target = [u32];
+
+    #[inline(always)]
+    fn deref(&self) -> &[u32] {
+        self.as_slice()
+    }
+}
+
 impl Field {
     #[inline(always)]
     pub fn offset(&self, point: Point, cell: CellAt) -> f64 {
@@ -35,28 +68,33 @@ impl Field {
         (j.saturating_sub(1)..=(j + 1).min(rows - 1)).flat_map(move |j| across.clone().map(move |i| j * columns + i))
     }
 
-    fn by_distance(&self, point: Point, radius: f32, accepts: impl Fn(usize) -> bool) -> Vec<(f32, u32)> {
-        let is_open = |index: &usize| self.clearance[*index] >= radius && accepts(*index);
-        let mut found: Vec<(f32, u32)> = self
-            .around(point)
-            .filter(is_open)
-            .map(|index| {
+    fn by_distance(&self, point: Point, radius: f32, accepts: impl Fn(usize) -> bool) -> ([(f32, u32); 9], usize) {
+        let mut found = [(0.0f32, 0u32); 9];
+        let mut len = 0;
+        for index in self.around(point) {
+            if self.clearance[index] >= radius && accepts(index) {
                 let center = self.center(index);
                 let (x, z) = (center[0] - point[0], center[1] - point[1]);
-                (x * x + z * z, index as u32)
-            })
-            .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        found
+                found[len] = (x * x + z * z, index as u32);
+                len += 1;
+            }
+        }
+        found[..len].sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        (found, len)
     }
 
-    pub fn visible_cells(&mut self, point: Point, radius: f32, room: f32, accepts: impl Fn(usize) -> bool) -> Vec<u32> {
+    pub fn visible_cells(&mut self, point: Point, radius: f32, room: f32, accepts: impl Fn(usize) -> bool) -> NearbyCells {
+        let mut visible = NearbyCells::new();
         if room < radius {
-            return Vec::new();
+            return visible;
         }
-        let mut found = self.by_distance(point, radius, accepts);
-        found.retain(|(_, index)| self.sees(point, *index as usize, radius, room));
-        found.into_iter().map(|(_, index)| index).collect()
+        let (found, len) = self.by_distance(point, radius, accepts);
+        for &(_, index) in &found[..len] {
+            if self.sees(point, index as usize, radius, room) {
+                visible.push(index);
+            }
+        }
+        visible
     }
 
     fn sees(&mut self, point: Point, index: usize, radius: f32, room: f32) -> bool {
@@ -67,8 +105,11 @@ impl Field {
         if room < radius {
             return self.nearest_walkable(point, radius);
         }
-        let found = self.by_distance(point, radius, |_| true);
-        found.into_iter().map(|(_, index)| index as usize).find(|index| self.sees(point, *index, radius, room))
+        let (found, len) = self.by_distance(point, radius, |_| true);
+        found[..len]
+            .iter()
+            .map(|&(_, index)| index as usize)
+            .find(|&index| self.sees(point, index, radius, room))
     }
 
     pub fn has_exit(&mut self, point: Point, radius: f32, room: f32, labels: &[i32], target: i32) -> bool {

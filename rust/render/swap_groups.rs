@@ -39,6 +39,7 @@ struct Part {
 #[derive(Default)]
 pub(super) struct Marks {
     pub depth: usize,
+    pub follows_layers: bool,
     pub found: Vec<(usize, usize, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
 }
@@ -51,6 +52,63 @@ impl Marks {
     pub(super) fn truncate(&mut self, [found, cuts]: [usize; 2]) {
         self.found.truncate(found);
         self.cuts.truncate(cuts);
+    }
+
+    pub(super) fn drop_layer(&mut self, from: [usize; 2]) {
+        if self.follows_layers {
+            self.truncate(from);
+        }
+    }
+
+    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, ([found, cuts], start): ([usize; 2], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
+        if !batch.marks.follows_layers || batch.marks.count() == [found, cuts] {
+            return close(batch);
+        }
+        let look = || stage(|s| {
+            let inside = s.frame.items.get(start..).unwrap_or_default();
+            let keeps = inside.iter().take_while(|item| matches!(item.shape, Shape::Group(crate::desktop::group::Group::Keep { .. }, _))).count();
+            (inside.len(), keeps)
+        });
+        let (inside, before) = look();
+        let closed = close(batch);
+        let (left, after) = look();
+        let added = after.saturating_sub(before);
+        if left < inside + added {
+            batch.marks.truncate([found, cuts]);
+            return closed;
+        }
+        batch.marks.shift([found, cuts], added);
+        closed
+    }
+
+    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 2], usize), close: impl FnOnce() -> bool) -> bool {
+        let inside = count();
+        let closed = close();
+        if count() != inside + 1 {
+            batch.marks.drop_layer(from);
+        }
+        closed
+    }
+
+    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 2], usize), close: impl FnOnce() -> bool) {
+        let inside = count();
+        close();
+        if batch.marks.follows_layers {
+            batch.marks.shift(from, count() - inside);
+        }
+    }
+
+    fn shift(&mut self, [found, cuts]: [usize; 2], by: usize) {
+        for (.., items) in &mut self.found[found..] {
+            *items += by;
+        }
+        for cut in &mut self.cuts[cuts..] {
+            cut.shift(by);
+        }
+    }
+
+    pub(super) fn here(&self) -> ([usize; 2], usize) {
+        (self.count(), count())
     }
 
     pub(super) fn note(&mut self, at: usize) {

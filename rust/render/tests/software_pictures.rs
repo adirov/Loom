@@ -436,19 +436,64 @@ fn a_tinted_picture_replaces_the_bitmap_colour() {
 }
 
 #[test]
-fn a_picture_inside_a_transformed_group_is_refused() {
+fn a_picture_inside_a_transformed_group_renders_and_projection_is_refused() {
+    use loom_render::{list::Layer, turns::Projection};
+
     let group =
         r#"ZStack { Image("probe").frame(width: 4, height: 2) }.frame(width: 8, height: 6)"#;
     for modifier in [".rotation(90)", ".scale(0.5)"] {
         let page = format!("{group}{modifier}");
         for scale in [1., 2.] {
-            assert_eq!(
-                sample(&page, scale, 8., 6.).err(),
-                Some(PaintError::Unsupported("transformed picture")),
-                "{modifier} at {scale}x"
+            let rendered = sample(&page, scale, 8., 6.)
+                .unwrap_or_else(|e| panic!("{modifier} at {scale}x failed: {e:?}"));
+            let drawn = rendered
+                .bgra()
+                .chunks_exact(4)
+                .filter(|px| px[3] > 0)
+                .count();
+            assert!(drawn > 0, "{modifier} at {scale}x drew no pixels");
+            let base = sample(group, scale, 8., 6.).unwrap();
+            assert_ne!(
+                rendered.bgra(),
+                base.bgra(),
+                "{modifier} at {scale}x should transform pixels"
             );
         }
     }
+
+    // Verify projective transforms remain refused.
+    let list = DisplayList {
+        commands: &[
+            Command::Group {
+                layer: 0,
+                children: 1,
+            },
+            Command::Picture(0),
+        ],
+        layers: &[Layer::Project(Projection([1., 0., 0., 0., 1., 0., 0.01, 0., 1.]))],
+        pictures: &[picture()],
+        ..DisplayList::default()
+    };
+    let surface = Surface {
+        width: 8.,
+        height: 6.,
+        scale: 1.,
+        effects: true,
+    };
+    assert_eq!(
+        paint_with_pictures(
+            surface,
+            list,
+            RuntimeFrame {
+                display: &Display::default(),
+                resources: &(),
+            },
+            None,
+            &Tile,
+        )
+        .err(),
+        Some(PaintError::Unsupported("transformed picture"))
+    );
 }
 
 #[test]

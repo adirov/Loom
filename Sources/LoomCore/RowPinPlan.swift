@@ -119,7 +119,7 @@ public struct LoomRowPinHeldChange: Equatable {
 }
 
 public struct LoomRowPinHeldState {
-    private var floating: [String: Bool] = [:]
+    fileprivate var floating: [String: Bool] = [:]
 
     public mutating func update(_ now: [String: Bool]) -> [LoomRowPinHeldChange] {
         let old = floating
@@ -329,6 +329,7 @@ public final class LoomRowPinState {
     public private(set) var placed: [ObjectIdentifier: Placed] = [:]
     public var rowCache = LoomRowPinRowCache(), window = LoomRowPinWindow(), heldState = LoomRowPinHeldState(), scrollState = LoomRowPinScrollState()
     public private(set) var before: Snapshot?
+    package private(set) var hasDepartingPins = false
 
     public init() {}
 
@@ -363,15 +364,20 @@ public final class LoomRowPinState {
     }
 
     public func place(scroll: Element, rows: LoomPinRows, scale: CGFloat, heldAlong path: [CGFloat], awayAt spot: CGFloat,
-                      allowHop: Bool, apply: (LoomRowPinPlan, Step) -> Void = { _, _ in }) -> (moved: Bool, changes: [LoomRowPinHeldChange]) {
+                      allowHop: Bool, keepDeparting: Bool = false, apply: (LoomRowPinPlan, Step) -> Void = { _, _ in }) -> (moved: Bool, changes: [LoomRowPinHeldChange]) {
         let offset = scroll.scrollOffset.y, origin = scroll.rowPinTop + scroll.frame.minY
         let plan = LoomRowPinPlan(elements.map { ($0.spec, $0.element.frame.height) }, rows: rows, viewport: scroll.frame.height)
         var now: [String: Bool] = [:], moved = false
+        hasDepartingPins = false
         for (index, item) in plan.items.enumerated() {
             guard let item else { continue }
             let (element, spec, own) = elements[index], id = ObjectIdentifier(element), previous = placed[id]
             let placement = plan.placement(item, at: offset, scale: scale, heldAlong: path, awayAt: spot)
             if let away = placement.heldAway { now[spec.id] = away }
+            else if keepDeparting, placement.top + item.pin.height <= offset, let away = heldState.floating[spec.id] {
+                now[spec.id] = away
+                hasDepartingPins = true
+            }
             let shift = plan.shift(placement, origin: origin, own: own, rowTop: element.frame.minY)
             let top = placement.top - offset, leader = placement.leader.map { elements[$0].spec.id }
             placed[id] = Placed(element: element, shift: shift, top: top, resting: item.pin.placed(at: offset), leader: leader)

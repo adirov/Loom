@@ -47,6 +47,36 @@ fn backspace_removes_an_empty_pair_and_whole_characters() {
 }
 
 #[test]
+fn insertion_before_a_mark_leaves_the_caret_after_the_joined_character() {
+    let mut code = loom("\u{301}z", 0);
+    code.insert("e", None);
+    assert_eq!(code.selection(), NsRange::new(2, 0));
+    code.undo();
+    assert_eq!(code.text(), "\u{301}z");
+    code.redo();
+    assert_eq!(code.selection(), NsRange::new(2, 0));
+}
+
+#[test]
+fn caret_steps_separate_controls_from_following_marks() {
+    for (control, mark) in [('\n', '\u{301}'), ('\u{85}', '\u{fe0f}'), ('\n', '\u{200d}')] {
+        let mut code = loom(&format!("\u{10400}{control}{mark}x"), 2);
+        code.move_caret(Move::Right, false);
+        assert_eq!(code.selection(), NsRange::new(3, 0), "{control:?}{mark:?}");
+        code.delete(Move::Left);
+        assert_eq!(code.text(), format!("\u{10400}{mark}x"));
+    }
+}
+
+#[test]
+fn a_virama_after_latin_text_does_not_join_the_next_letter() {
+    let mut code = loom("x\r\n\u{10400}a\u{94d}b", 6);
+    assert_eq!(code.selection(), NsRange::new(5, 2));
+    code.move_head(8, false);
+    assert_eq!(code.destination(Move::Left), 7);
+}
+
+#[test]
 fn typed_letters_undo_together_and_a_caret_move_splits_them() {
     let mut code = loom("x", 1);
     type_each(&mut code, "abc");

@@ -328,6 +328,67 @@ fn check_fix_reports_only_repairs_to_the_proposal_even_on_errors() {
 }
 
 #[test]
+fn graph_follows_user_components_into_the_profile() {
+    let repo = Repo::new("graph-components");
+    let path = repo.0.join("overrides/components.loom");
+    let library = "component Offer(label) { PriceTag(label: label) }\n";
+    fs::write(&path, library).unwrap();
+    fs::write(
+        repo.0.join("overrides/shop.empty.loom"),
+        "Offer(label: \"Tea\")",
+    )
+    .unwrap();
+    let graph = |args: &str| repo.tool("graph", args);
+    let screen = graph(r#"{"query":"shop.empty"}"#);
+    assert_eq!(
+        screen.field("components"),
+        &list(["Offer", "PriceTag"].into_iter())
+    );
+    let hits = graph(r#"{"query":"Offer"}"#);
+    assert_eq!(hits.integer("scanned"), Some(2));
+    assert!(!hits.contains("errors"));
+    let users = hits.field("users").as_list().unwrap();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].string("screen"), Some("shop.empty"));
+    assert_eq!(users[0].field("edges"), &list(["components"].into_iter()));
+    assert_eq!(fs::read_to_string(path).unwrap(), library);
+}
+
+#[test]
+fn graph_follows_the_user_definition_when_it_replaces_a_profile_component() {
+    let repo = Repo::new("graph-shadow");
+    fs::write(
+        repo.0.join("overrides/components.loom"),
+        "component Badge(label) { Text(label) }\ncomponent PriceTag(label) { Badge(label: label) }",
+    )
+    .unwrap();
+    let result = repo.tool("graph", r#"{"query":"shop.home"}"#);
+    assert_eq!(
+        result.field("components"),
+        &list(["Badge", "PriceTag"].into_iter())
+    );
+}
+
+#[test]
+fn graph_reports_broken_user_components_for_the_requested_page() {
+    let repo = Repo::new("graph-broken");
+    fs::write(
+        repo.0.join("overrides/components.loom"),
+        "component Broken() {",
+    )
+    .unwrap();
+    let graph = |args: &str| repo.tool("graph", args);
+    assert!(graph(r#"{"query":"shop.home"}"#).contains("error"));
+    let page = graph(r#"{"query":"Broken","offset":1}"#);
+    assert_eq!(page.integer("scanned"), Some(1));
+    assert_eq!(page.integer("errors"), Some(1));
+    assert_eq!(page.field("unavailable"), &list(["shop.home"].into_iter()));
+    let empty = graph(r#"{"query":"Broken","offset":2}"#);
+    assert_eq!(empty.integer("scanned"), Some(0));
+    assert!(!empty.contains("errors"));
+}
+
+#[test]
 fn graph_cursor_checks_type_and_range() {
     let repo = Repo::new("graph");
     let graph = |args: &str| repo.tool("graph", args);

@@ -50,6 +50,7 @@ impl Painter<'_> {
             scale: self.scale,
             rounded_clip: self.rounded_clip,
             transformed: self.transformed,
+            projected: self.projected,
             depth: self.depth,
             effects: self.effects,
             flat_frost: self.flat_frost,

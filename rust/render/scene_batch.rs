@@ -17,6 +17,7 @@ mod segment_titles;
 #[path = "row_labels.rs"]
 mod row_labels;
 use super::super as host;
+use super::swap_groups::Marks;
 use super::{
     Batch, BoxShape, Command as Draw, DisplayList, Error, Frame, Gradient, GradientPicture, Layer, Path,
     PathStyle, Picture, Quad, RoundedRect, Shadow, TableRange, layer, placement, runtime_batch,
@@ -509,6 +510,7 @@ fn clipped(
     }
     let points = round.points(scale);
     let [x, y, w, h] = placement(points.frame);
+    let layer = batch.marks.here();
     if canvas.mixing && grouped(batch, shape.frame, false).is_some() {
         host::loom_clip_push(x, y, w, h);
         let before = batch.sources.len();
@@ -522,7 +524,7 @@ fn clipped(
             ..Default::default()
         };
         unclipped(batch, |batch| stage(|s| batch.quad(s, quad, 1.)))?;
-        host::loom_group_end(0, 1.);
+        Marks::close_group(batch, layer, || host::loom_group_end(0, 1.));
         return result;
     }
     let [a, b, c, d] = points.radii;
@@ -550,7 +552,7 @@ fn clipped(
     let arrivals = batch.arrivals.len();
     let result = body(batch);
     super::exit_groups::preserve(&mut batch.sources[before..]);
-    if let Some(round) = layer::finish_round(host::rect(x, y, w, h), host::corners(a, b, c, d), shape.smooth) {
+    if let Some(round) = Marks::close_layer(batch, layer, |_| layer::finish_round(host::rect(x, y, w, h), host::corners(a, b, c, d), shape.smooth)) {
         for (_, _, child) in &mut batch.arrivals[arrivals..] {
             std::rc::Rc::make_mut(child).rounds.push(round);
         }
@@ -677,12 +679,13 @@ fn turned(
     };
     let clips = batch.clips;
     let depth = batch.depth;
-    let (space, sources) = (batch.exit_space, batch.sources.len());
+    let (space, sources, marks) = (batch.exit_space, batch.sources.len(), batch.marks.count());
     if !even(space) {
         let (tx, ty) = back.then(inner.t).apply(space.tx, space.ty);
         batch.exit_space = Affine { tx, ty, ..inner.t };
     }
     let result = captured(batch, turn, |batch| body(batch, inner));
+    batch.marks.drop_layer(marks);
     if !even(space) {
         batch.exit_space = space;
         batch.sources.truncate(sources);
@@ -806,8 +809,10 @@ impl Painter<'_> {
             return self.walk_steps(batch, range, canvas);
         }
         batch.marks.depth += 1;
+        let follows_layers = std::mem::replace(&mut batch.marks.follows_layers, self.swap == 0);
         let end = range.end;
         let result = self.walk_steps(batch, range, canvas);
+        batch.marks.follows_layers = follows_layers;
         batch.marks.note(end);
         batch.marks.depth -= 1;
         result
@@ -1391,14 +1396,14 @@ impl Painter<'_> {
                     fades: false,
                     ..look
                 };
-                let before = batch.sources.len();
+                let (before, layer) = (batch.sources.len(), batch.marks.here());
                 self.softened(batch, range, inner, &plain)?;
                 super::exit_groups::preserve(&mut batch.sources[before..]);
-                layer::loom_mix_end(index, linear, canvas.alpha as f32);
+                Marks::close_layer(batch, layer, |_| layer::loom_mix_end(index, linear, canvas.alpha as f32));
                 Ok(())
             }
             Some(mix) => {
-                let bounds = self.bounds(range.clone());
+                let (bounds, layer) = (self.bounds(range.clone()), batch.marks.here());
                 let solid = Canvas {
                     alpha: 1.,
                     ..canvas
@@ -1413,7 +1418,7 @@ impl Painter<'_> {
                     self.softened(batch, range.clone(), ink, &look)?;
                     super::exit_groups::preserve(&mut batch.sources[before..]);
                     let kind = if mix == Mixing::SourceOut { 3 } else { 2 };
-                    if !host::loom_group_end(kind, 1.) {
+                    if !Marks::close_group(batch, layer, || host::loom_group_end(kind, 1.)) {
                         return Err(Error::Effect);
                     }
                     if mix == Mixing::Copy {
@@ -1497,12 +1502,12 @@ impl Painter<'_> {
             self.blurs += 1;
             host::soft::loom_blur_begin();
         }
-        let before = batch.sources.len();
+        let (before, layer) = (batch.sources.len(), batch.marks.here());
         let result = self.posed(batch, range, canvas, look);
         if look.blur > 0. {
             super::exit_groups::preserve(&mut batch.sources[before..]);
             let transform = look.deep.map_or(canvas.t, |tilt| tilt.flat);
-            super::exit_groups::end_blur(batch, (look.blur * transform.magnitude()) as f32);
+            Marks::close_layer(batch, layer, |batch| super::exit_groups::end_blur(batch, (look.blur * transform.magnitude()) as f32));
             self.blurs -= 1;
         }
         result
@@ -1543,10 +1548,10 @@ impl Painter<'_> {
             };
             let before = batch.sources.len();
             let joined = self.joined.clone();
-            let (batch_joined, lenses) = (batch.joined.len(), batch.lenses.len());
+            let (batch_joined, lenses, layer) = (batch.joined.len(), batch.lenses.len(), batch.marks.here());
             self.dressed(batch, look.own, range.clone(), inner)?;
             super::exit_groups::preserve(&mut batch.sources[before..]);
-            if layer::fade_end(canvas.alpha as f32, batch.keeps_wholes) {
+            if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes)) {
                 return Ok(());
             }
             self.joined = joined;
@@ -1611,7 +1616,7 @@ impl Painter<'_> {
         }
         let t = canvas.t;
         let (x, y) = t.apply(frame.x, frame.y);
-        let (sources, wholes) = (batch.sources.len(), batch.wholes.len());
+        let (sources, wholes, marks) = (batch.sources.len(), batch.wholes.len(), batch.marks.count());
         host::soft::loom_reveal_begin();
         let drawn = self.opened(batch, owner, body, canvas);
         super::exit_groups::preserve(&mut batch.sources[sources..]);
@@ -1619,6 +1624,7 @@ impl Painter<'_> {
         host::loom_smooth_corners(smooth);
         let [w, h, radius, a, b, c, d, x, y] = [frame.width, frame.height, radius, t.a, t.b, t.c, t.d, x, y].map(|v| v as f32);
         host::soft::loom_reveal_end(w, h, radius, mask.inverted, a, b, c, d, x, y);
+        batch.marks.drop_layer(marks);
         host::loom_smooth_corners(false);
         drawn
     }
@@ -1651,9 +1657,10 @@ impl Painter<'_> {
             refused: None,
             ..canvas
         };
-        let (clips, depth) = (batch.clips, batch.depth);
+        let (clips, depth, marks) = (batch.clips, batch.depth, batch.marks.count());
         let place = scaled(1. / size).then(moved(x, y)).then(flat);
         let result = captured(batch, place, |batch| self.dressed(batch, look.own, range, inner));
+        batch.marks.drop_layer(marks);
         for clip in &clips[..depth] {
             let shape = clip.points(scale);
             let [x, y, w, h] = placement(shape.frame);
@@ -1754,14 +1761,14 @@ impl Painter<'_> {
         }
         match effect {
             Effect::Composite(frame) => {
-                let area = canvas.t.bounds(frame);
+                let (area, layer) = (canvas.t.bounds(frame), batch.marks.here());
                 let is_radial = self.layout.is_some_and(|layout| layout.layout.tree.n(command.element).kind == Kind::RadialProgress);
                 let (inner, opacity) = if is_radial { (Canvas { alpha: 1., ..canvas }, canvas.alpha) } else { (canvas, 1.) };
                 if area.width > 0. && area.height > 0. && grouped(batch, area, true).is_some() {
                     let before = batch.sources.len();
                     super::exit_groups::walk(batch, self.scene, body, inner.alpha, |batch, range| self.walk(batch, range, inner))?;
                     super::exit_groups::preserve(&mut batch.sources[before..]);
-                    if !host::loom_group_end(1, opacity as f32) {
+                    if !Marks::close_group(batch, layer, || host::loom_group_end(1, opacity as f32)) {
                         return Err(Error::Effect);
                     }
                 }
@@ -1822,15 +1829,15 @@ impl Painter<'_> {
                 radius,
                 color,
             } => {
-                let t = canvas.t;
+                let (t, layer) = (canvas.t, batch.marks.here());
                 host::soft::loom_shade_begin();
                 let result = self.held(batch, command.element, body, canvas);
-                host::soft::loom_shade_end(
+                Marks::close_shadow(batch, layer, || host::soft::loom_shade_end(
                     (dx * t.a + dy * t.c) as f32,
                     (dx * t.b + dy * t.d) as f32,
                     (radius * t.magnitude()) as f32,
                     packed(color, 1.),
-                );
+                ));
                 result?;
             }
             Effect::Replicate { copies, frame } => {
@@ -1927,6 +1934,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
+        let layer = batch.marks.here();
         let result = self.held(batch, owner, body, canvas);
         let [gain, bias] = filter.threshold.unwrap_or([1., 0.]);
         let [r, g, b, a] = filter.tint;
@@ -1943,7 +1951,7 @@ impl Painter<'_> {
         for v in arguments {
             crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
         }
-        let _ = host::soft::loom_effect_end(
+        let _ = Marks::close_layer(batch, layer, |_| host::soft::loom_effect_end(
             9,
             0.,
             area.x as f32,
@@ -1954,7 +1962,7 @@ impl Painter<'_> {
             bounds.height as f32,
             [].as_slice().into(),
             0,
-        );
+        ));
         result
     }
 
@@ -2019,6 +2027,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
+        let layer = batch.marks.here();
         let result = self.held(batch, owner, body, canvas);
         for v in arguments {
             crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
@@ -2027,7 +2036,7 @@ impl Painter<'_> {
             let [x, y, w, h] = pass.within;
             host::soft::loom_effect_pass(pass.radius[0], pass.radius[1], pass.flags, x, y, w, h);
         }
-        let _ = host::soft::loom_effect_end(
+        let _ = Marks::close_layer(batch, layer, |_| host::soft::loom_effect_end(
             code,
             seconds,
             area.x as f32,
@@ -2038,7 +2047,7 @@ impl Painter<'_> {
             bounds.height as f32,
             starts.as_slice().into(),
             columns,
-        );
+        ));
         result
     }
 
@@ -2297,6 +2306,7 @@ impl Painter<'_> {
         if extent.width <= 0. || extent.height <= 0. {
             return Ok(());
         }
+        let layer = batch.marks.here();
         if grouped(batch, extent, false).is_none() {
             return Ok(());
         }
@@ -2321,7 +2331,7 @@ impl Painter<'_> {
             },
         });
         batch.blend = blend;
-        let done = host::loom_group_end(0, 1.);
+        let done = Marks::close_group(batch, layer, || host::loom_group_end(0, 1.));
         drawn?;
         cut?;
         done.then_some(()).ok_or(Error::Effect)

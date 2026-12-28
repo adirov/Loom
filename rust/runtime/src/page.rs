@@ -155,6 +155,7 @@ struct Interaction {
     rich_text: Option<(u64, u32, bool)>,
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
+    typing_system: Option<crate::controls::input_keys::System>,
     entry: Option<crate::identity::InstanceId>,
     entry_clicks: i64,
 }
@@ -1256,6 +1257,16 @@ impl<'doc> Page<'doc> {
             self.layout.redraw();
             self.host_changed = true;
         }
+    }
+
+    pub fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> Result<()> {
+        if offset.flatten().is_some_and(|offset| !offset.is_finite()) {
+            return Err(Error::InvalidReference);
+        }
+        if self.layout.follow_other_page(offset) {
+            self.show_rows_again();
+        }
+        Ok(())
     }
 
     pub fn slide_rows(&mut self, slides: impl IntoIterator<Item = (crate::identity::InstanceId, crate::display::RowSlide)>) {
@@ -2772,6 +2783,10 @@ impl<'doc> Page<'doc> {
         use crate::controls::{field_display::FieldUpdate, typing::{Keeper, Outcome, Typed, Typing}};
         self.step(&[], &[], surface, host)?;
         self.sync_controls()?;
+        self.interaction
+            .as_mut()
+            .ok_or(Error::PageFault)?
+            .typing_system = Some(system);
         let (mut committed, mut takes_press, mut part, mut cell) = (None, None, None, None);
         let was = self.focus();
         if let Typed::Focus(place, press) = input {
@@ -3111,15 +3126,20 @@ impl<'doc> Page<'doc> {
                 Some(update)
             } else if let Some(Input::Traverse { .. }) = pending
                 && let Some(instance) = interaction.controls.focus
-                && let Some(typing) = &mut interaction.typing
-                && typing.can_select_on_tab(previous_focus.and_then(|from| self.layout.active_field(from)))
+                && let Some(system) = interaction.typing_system
+                && interaction.typing.as_ref().is_none_or(|typing| {
+                    typing.can_select_on_tab(previous_focus.and_then(|from| self.layout.active_field(from)))
+                })
                 && let Some(node) = self.session.instances().get(instance as usize)
                 && node.kind == Kind::TextField as u8
                 && let Some(props) = node.properties.slice(self.session.properties())
                 && !props.iter().any(|p| p.key == crate::controls::field_label::SECRET_FIELD)
             {
                 let text = self.layout.content(&self.session, instance)?.0;
-                let (multiline, secure, _) = typing_lines(&self.session, props);
+                let (multiline, secure, limit) = typing_lines(&self.session, props);
+                let typing = interaction.typing.get_or_insert_with(|| {
+                    crate::controls::typing::Typing::field(node.identity, &text, multiline, limit, system, secure)
+                });
                 typing.tab_to(node.identity, &text, multiline, secure);
                 selected = typing.editor.edit.for_display();
                 Some(FieldUpdate { identity: node.identity, edit: &selected, key_window: true })

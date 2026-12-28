@@ -350,6 +350,18 @@ ZStack(alignment: .topLeading) {
     ):
         text = 'Text("Background 0123").font(size: 18).color("#ff8800")'
         replay_exit(swift, native, f"joined glass: {name}", stack(f'{text}\nif visible {{ {body}.transition("|{leaves}").animation(0.4) }}\n{hint}.offset(y: 37)'))
+    box = 'Rect().fill("#cc6633").frame(width: 40, height: 24)'
+    down = ".offset(y: step > 0 ? 14 : 0).animation(0.5)"
+    for name, body in (
+        ("a view by an offset", f'{box}{down}'),
+        ("a part by an offset", f'VStack(spacing: 2) {{ {box}{down}\n{hint} }}'),
+        ("a text by an offset", f'VStack(spacing: 2) {{ Text("Ab12").font(size: 15).color("#ffffff"){down}\n{hint} }}'),
+        ("a part by an offset with a spring", f'VStack(spacing: 2) {{ {box}.offset(x: step > 0 ? 9 : -5, y: step > 0 ? 14 : 0).animation(spring: 0.5)\n{hint} }}'),
+        ("a round corner", f'{box}.cornerRadius(step > 0 ? 12 : 0).animation(0.5)'),
+    ):
+        replay_exit(swift, native, f"goes on: {name}", "state step = 0\non hide() { step = step + 1 }\n\nZStack {\n"
+                    f'if step < 2 {{ {body}.transition("|fade/0.4").animation(0.4) }}\n{hint}.offset(y: 37)\n'
+                    '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}, {"advance": 100}])
 
 
 def stack(body):

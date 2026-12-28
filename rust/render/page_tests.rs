@@ -3111,6 +3111,28 @@ fn a_view_leaves_inside_a_container_that_leans_back() {
 }
 
 #[test]
+fn a_child_outside_the_window_still_casts_its_groups_shadow_inside() {
+    let bytes = kept_page(concat!(
+        "4c4f4f4d0600090004626c756505636f6c6f72076f70616369747904706174680672616469757301780372656407236161616161",
+        "6101050203040506000000000003110003110005010a0003380b000338000200024c0008000507030201030603172c0003960101",
+        "000200030a0003f0010b0003b401110005080101020000070000",
+    ));
+    let _guard = media::tests::exclusive();
+    let surface = PageSurface { viewport: Size { width: 120., height: 90. }, dark: true, ..Default::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut NativeHost::default()).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    for scale in [1, 2] {
+        let mut capture = Capture::open(120., 90., scale as f32).unwrap();
+        let mut native = NativePage::default();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let picture = capture.render_checkpoint(&mut CaptureHistory::default(), scene.revision(), scene.frame()).unwrap().unwrap();
+        let pixel = |x| picture.get_pixel(x * scale, 45 * scale).0;
+        assert_eq!(pixel(60), [170, 170, 170, 255]);
+        assert_eq!(pixel(117), [255, 69, 58, 255], "shadow at {scale}x");
+    }
+}
+
+#[test]
 fn a_view_leaves_with_the_shadow_and_the_effect_of_its_container() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 

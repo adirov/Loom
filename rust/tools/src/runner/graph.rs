@@ -208,11 +208,16 @@ fn compile(file: &Path, config: &Configured, prelude: &Components) -> Result<Edg
     ))
 }
 
-fn definitions(config: &Configured) -> Components {
+fn definitions(config: &Configured, allow_overrides: bool) -> Components {
     config
         .prelude
         .as_ref()
-        .and_then(|(_, s)| loom_compiler::parse(s).ok())
+        .and_then(|(_, source)| {
+            let tokens = loom_compiler::Lexer::new(source, 0, 1).tokens().ok()?;
+            loom_compiler::Parser::new(tokens, false)
+                .file(allow_overrides)
+                .ok()
+        })
         .map(|ast| ast.components)
         .unwrap_or_default()
 }
@@ -225,6 +230,7 @@ fn scan(
     query: &str,
     limit: usize,
     workers: usize,
+    allow_overrides: bool,
 ) -> Result<Vec<Usage>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     const FIELDS: [&str; 6] = [
@@ -238,7 +244,7 @@ fn scan(
     let next = AtomicUsize::new(0);
     let hits = AtomicUsize::new(0);
     let worker = |config: &Configured| {
-        let prelude = definitions(config);
+        let prelude = definitions(config, allow_overrides);
         let mut results = vec![];
         while hits.load(Relaxed) < limit {
             let i = next.fetch_add(1, Relaxed);
@@ -306,8 +312,9 @@ fn run(args: &[String], workers: usize, batch: usize) -> Result<String, String> 
         offset,
         workers,
         batch,
+        allow_overrides: false,
     };
-    slice(&parsed, &config, &files, page).map(|v| encode(&v))
+    slice(&parsed, || Ok(&config), &files, page).map(|v| encode(&v))
 }
 
 pub(crate) struct Page<'a> {
@@ -316,11 +323,12 @@ pub(crate) struct Page<'a> {
     pub offset: i64,
     pub workers: usize,
     pub batch: usize,
+    pub allow_overrides: bool,
 }
 
-pub(crate) fn slice(
+pub(crate) fn slice<'a>(
     parsed: &Arguments,
-    config: &Configured,
+    configure: impl FnOnce() -> Result<&'a Configured, String>,
     files: &BTreeMap<String, std::path::PathBuf>,
     page: Page,
 ) -> Result<Value, String> {
@@ -330,6 +338,7 @@ pub(crate) fn slice(
         offset,
         workers,
         batch,
+        allow_overrides,
     } = page;
     if query.is_empty() || limit <= 0 || !(0..=1_000_000).contains(&offset) {
         return Err("Expected a graph query, a positive limit and a nonnegative offset".into());
@@ -341,7 +350,8 @@ pub(crate) fn slice(
         output.set("ok", Value::Bool(true))
     }
     if let Some(file) = files.get(query) {
-        let edges = compile(file, config, &definitions(config))?;
+        let config = configure()?;
+        let edges = compile(file, config, &definitions(config, allow_overrides))?;
         output.set("screen", Value::string(query));
         output.set("symbols", Value::Bool(!edges["components"].is_empty()));
         for (key, values) in edges {
@@ -371,7 +381,22 @@ pub(crate) fn slice(
             .take(batch)
             .map(|p| p.as_path())
             .collect::<Vec<_>>();
-        let scanned_pages = scan(parsed, config, &pages, query, limit, workers)?;
+        let scanned_pages = if pages.is_empty() {
+            Vec::new()
+        } else {
+            match configure() {
+                Ok(config) => scan(
+                    parsed,
+                    config,
+                    &pages,
+                    query,
+                    limit,
+                    workers,
+                    allow_overrides,
+                )?,
+                Err(_) => vec![None; pages.len()],
+            }
+        };
         for (name, usage) in files.keys().skip(offset).zip(scanned_pages) {
             scanned += 1;
             let Some(used) = usage else {

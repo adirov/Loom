@@ -463,6 +463,10 @@ pub(super) struct Cut {
 }
 
 impl Cut {
+    pub(super) fn shift(&mut self, by: usize) {
+        self.items = self.items.start + by..self.items.end + by;
+    }
+
     fn holds(&self, clip: [f32; 4], scale: f64) -> bool {
         let [own, outer] = [self.sides(Default::default(), scale), sides(&self.outer)];
         (0..4).all(|at| if at < 2 { clip[at] > own[at].max(outer[at]) - 1e-3 } else { clip[at] < own[at].min(outer[at]) + 1e-3 })
@@ -1732,7 +1736,7 @@ impl Slide {
             by,
             growth: slid.growth.map(|side| side * size),
             radii: slid.radii.map(|radii| radii.map(|corners| corners.map(|radius| radius * size))),
-            sides: slid.sides.map(|sides| sides.scaled(size)),
+            sides: slid.sides.map(|sides| sides.scaled([size; 2])),
         }
     }
 }

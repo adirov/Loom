@@ -1180,7 +1180,7 @@ impl ExitGroups {
     fn follow(&mut self, page: &PageLayout, commands: &[Command], changed: bool) {
         let movers = &page.movers;
         let was = std::mem::replace(&mut self.known, [movers.runs, commands.len()]);
-        let turned = was != self.known || changed || movers.is_turned || !movers.glides;
+        let turned = was != self.known || changed || movers.is_turned || !movers.glides || self.slides.is_turned();
         if (!movers.glides || !turned) && self.slides.is_empty() {
             return;
         }

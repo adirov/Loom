@@ -207,3 +207,32 @@ fn outer_clip_hides_child_visible_within_inner_clip() {
     );
     assert_eq!(summary, "1 passed, 0 failed");
 }
+
+#[test]
+fn scroll_path_updates_bounds_and_visibility() {
+    let summary = run_case(
+        "scroll-path-bounds",
+        r#"state y = 0
+ZStack(alignment: .topLeading) {
+    ScrollView(offset: $y) { Rect().frame(height: 2000).fillWidth() }.id("list").fillWidth().fillHeight()
+    Rect().frame(width: 30, height: 30)
+        .scrollPath(offset: 0, at: [0, 200], y: [0, 900], scale: [1, 2]).id("mover")
+}.fillWidth().fillHeight()
+"#,
+        r#"test "scroll path moves element out of view" {
+    expect(element("mover").frame.y == 0)
+    expect(element("mover").frame.width == 30)
+    expect(element("mover").visible)
+    scroll(id: "list", to: 100)
+    expect(element("mover").frame.y == 450)
+    expect(element("mover").frame.width == 45)
+    expect(element("mover").visible)
+    scroll(id: "list", to: 200)
+    expect(element("mover").frame.y == 900)
+    expect(element("mover").frame.width == 60)
+    expect(!element("mover").visible)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}

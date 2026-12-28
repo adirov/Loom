@@ -54,6 +54,7 @@ fn equal_contents(a: &str, b: &str) -> bool {
     }
 }
 
+#[inline]
 pub fn less(a: &str, b: &str) -> bool {
     precedence(a, b).is_lt()
 }
@@ -106,10 +107,15 @@ fn difference(a: &str, b: &str) -> Option<usize> {
     None
 }
 
+#[inline]
 fn plain_order(a: &str, b: &str, place: usize) -> Option<Ordering> {
-    let (a, b) = (&a.as_bytes()[place..], &b.as_bytes()[place..]);
-    let is_plain = |text: &[u8]| text[0] < 0x80 && text.get(1).is_none_or(|&next| next < 0xcc);
-    (is_plain(a) && is_plain(b)).then(|| a[0].cmp(&b[0]))
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (left, right) = (x[place], y[place]);
+    if !(left | right).is_ascii() {
+        return None;
+    }
+    let simple = |bytes: &[u8]| bytes.get(place + 1).is_none_or(|&next| next < 0xcc);
+    (simple(x) && simple(y)).then(|| left.cmp(&right))
 }
 
 fn composed_order<'a>(mut a: &'a str, mut b: &'a str, mut place: usize) -> (Ordering, bool) {

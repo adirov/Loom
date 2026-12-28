@@ -27,6 +27,7 @@ final class LoomRowPins: LoomViewPlugin {
     }
 
     func sourceChanged() {
+        rowSlide = nil
         state.resetSource()
         for (element, _, _) in state.elements { view?.refreshTransform(element) }
         place()
@@ -39,6 +40,7 @@ final class LoomRowPins: LoomViewPlugin {
     func hold() {
         guard state.before == nil else { return }
         let source = view?.rowPinSource, scroll = source?.firstScroll()
+        rowSlide = nil
         heldOrigin = scroll?.rowMotionOrigin ?? 0
         state.hold(scroll: scroll, rows: source.flatMap { source in scroll.flatMap { rows($0, in: source) } })
     }
@@ -48,11 +50,21 @@ final class LoomRowPins: LoomViewPlugin {
     }
 
     func release(duration: Double, timing: CAMediaTimingFunction) {
-        let slide = rowSlide
-        heldOrigin = nil; rowSlide = nil
+        let animated = duration > 0 && view?.window != nil && !reducesMotion
+        heldOrigin = nil
+        if !animated { rowSlide = nil }
         place()
-        let motions = state.release(animated: duration > 0 && view?.window != nil && !reducesMotion)
-        guard let view, !motions.isEmpty else { return }
+        let motions = state.release(animated: animated), slide = rowSlide
+        guard let view, !motions.isEmpty else { rowSlide = nil; return }
+        let retiring = state.hasDepartingPins && slide != nil
+        if retiring {
+            LoomLayerTransaction.begin()
+            LoomLayerTransaction.onCompletion { [weak self] in
+                guard let self, self.rowSlide?.animation === slide?.animation else { return }
+                self.rowSlide = nil
+                self.place()
+            }
+        } else { rowSlide = nil }
         for move in motions {
             let key = nextMotionKey()
             for layer in view.rowPinLayers(move.element) {
@@ -64,6 +76,7 @@ final class LoomRowPins: LoomViewPlugin {
                 }
             }
         }
+        if retiring { LoomLayerTransaction.commit() }
         view.pluginMovedLayers()
     }
 
@@ -73,6 +86,7 @@ final class LoomRowPins: LoomViewPlugin {
         defer { view?.rustPage?.positionPins(self) }
         if rowsChanged { state.rowCache.reset() }
         guard heldOrigin == nil, let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = rows(scroll, in: source) else { return }
+        if scrolling { rowSlide = nil }
         let offset = scroll.scrollPosition
         if !announcing, state.updateWindow(rows: rows, at: offset, viewport: scroll.frame.height, in: view.runtime) != nil {
             announcing = true; view.updateNow(); announcing = false
@@ -81,7 +95,7 @@ final class LoomRowPins: LoomViewPlugin {
         let live = source.rustPage?.isLive == true
         let glide = (live ? nil : source.glidePath(of: scroll)) ?? Self.flightPath(of: scroll, page: live && loomRustControls ? source.rustPage : nil)
         LoomLayerTransaction.still {
-            result = state.place(scroll: scroll, rows: rows, scale: view.content.contentsScale, heldAlong: [offset] + (glide?.offsets ?? []).map { offset + $0 }, awayAt: offset, allowHop: !live && view.window != nil && !reducesMotion) { plan, step in
+            result = state.place(scroll: scroll, rows: rows, scale: view.content.contentsScale, heldAlong: [offset] + (glide?.offsets ?? []).map { offset + $0 }, awayAt: offset, allowHop: !live && view.window != nil && !reducesMotion, keepDeparting: rowSlide != nil) { plan, step in
                 if step.moved && (!live || step.element.renderObject != nil || step.shift == 0 || !LoomView.isPosed(step.element)) { view.refreshTransform(step.element) }
                 apply(step, in: view, direct: live && glide == nil, scrolling: scrolling, glide: glide) { path in
                     plan.glide(step.item, times: path.times, offsets: path.offsets, from: offset)

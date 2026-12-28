@@ -53,6 +53,17 @@ fn widened_clip(frame: Frame, margin: f64) -> Frame {
     }
 }
 
+fn shadow_source(clip: Frame, [dx, dy]: [f64; 2], radius: f64) -> Frame {
+    let reach = |offset: f64| (3. * radius + offset).clamp(0., CULL_MARGIN);
+    let (left, top) = (reach(dx), reach(dy));
+    Frame {
+        x: clip.x - left,
+        y: clip.y - top,
+        width: clip.width + left + reach(-dx),
+        height: clip.height + top + reach(-dy),
+    }
+}
+
 fn seen_in_bend(clip: Frame, view: Frame) -> Frame {
     let edge = view.y + view.height - BAND;
     if empty(clip) || clip.y + clip.height <= edge {
@@ -628,6 +639,7 @@ impl Scene {
 #[derive(Clone, Copy)]
 struct Scope<'a> {
     pinned: &'a [u32],
+    unshadowed: Option<&'a Frame>,
     physics: Option<(InstanceId,body::Container)>,
     clip: Frame,
     ink: Ink,
@@ -1105,7 +1117,7 @@ impl PageLayout {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let transforms = !self.poses.is_empty() || !self.watched.is_empty()
                 || self.effects.has_scroll_paths() || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty() || self.row_drag.is_some();
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms, holding_exit: false };
+            let scope = Scope { pinned: &[], unshadowed: None, physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms, holding_exit: false };
             let root = self.root();
             Traversal::Layout(self).compose(root, &scope, grid, into);
             if self.row_drag.is_some() {
@@ -1700,6 +1712,7 @@ impl PageLayout {
         let mut drawing = Scene { reduced_transparency: self.reduces_transparency, ..Scene::default() };
         let scope = Scope {
             pinned: &[],
+            unshadowed: None,
             physics: None,
             clip: Frame { x: 0., y: 0., ..frame },
             ink: Ink::NONE,
@@ -1760,6 +1773,7 @@ impl PageLayout {
         into.shown = None;
         let scope = Scope {
             pinned: &[],
+            unshadowed: None,
             physics: None,
             clip: Frame { x: 0., y: 0., ..frame },
             ink: self.inherited_ink(source, NIL, Ink::NONE),
@@ -1796,7 +1810,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.; 2], shift: None, stage: None, presenting: display.presenting, transforms: true, holding_exit: false };
+            let scope = Scope { pinned: &[], unshadowed: None, physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.; 2], shift: None, stage: None, presenting: display.presenting, transforms: true, holding_exit: false };
             Traversal::Displayed(self).compose(self.root(), &scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -2213,6 +2227,7 @@ impl Traversal<'_> {
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
         let mut clip = scope.clip;
+        let mut unshadowed = scope.unshadowed.copied();
         let transparent = kind.transparent();
         let mut paint = self.paints[e as usize];
         let mut owned_effects: Option<Arc<Effects>> = None;
@@ -2373,6 +2388,9 @@ impl Traversal<'_> {
         } else {
             None
         };
+        if into.native_loops && effects.is_some_and(|fx| fx.guarded) {
+            return;
+        }
         let impure = matches!(
             kind,
             Kind::Scroll | Kind::HScroll | Kind::Scene3D | Kind::Spinner | Kind::PieChart
@@ -2577,7 +2595,10 @@ impl Traversal<'_> {
         };
         if let Some(pose) = pose {
             match pose.inverse() {
-                Some(back) => clip = back.bounds(clip),
+                Some(back) => {
+                    clip = back.bounds(clip);
+                    unshadowed = unshadowed.map(|area| back.bounds(area));
+                }
                 None if scope.stage.is_some() || matches!(self, Self::Displayed(_)) => is_flat = true,
                 None => return,
             }
@@ -2806,7 +2827,16 @@ impl Traversal<'_> {
             }
         }
         let emits_particles = seen && is_plain(kind) && effects.is_some_and(|fx| fx.loses_particles || fx.missing == key::PARTICLES || fx.emitter().as_ref().is_some_and(|emitter| !emitter.is_plain()));
-        let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
+        let mut next = clip;
+        if clips {
+            next = self.seen_through(e, unshadowed.take().unwrap_or(clip), frame);
+        } else if !leaf && !empty(clip)
+            && let Some(shadow) = effects.and_then(|fx| fx.shadow)
+            && shadow.follows_content && shadow.opacity > 0. && self.color(shadow.ink, Named::Black)[3] > 0.
+        {
+            let visible = *unshadowed.get_or_insert(clip);
+            next = crossing(shadow_source(clip, shadow.offset, shadow.radius), widened_clip(visible, CULL_MARGIN));
+        }
         if effects.is_some_and(|fx| fx.bends_bottom) {
             next = seen_in_bend(next, frame);
             pen.into.bends = true;
@@ -2882,6 +2912,7 @@ impl Traversal<'_> {
             let slide = if scrolls { self.enter(e, scope.stage, &mut pen.into.wake) } else { [0.0; 2] };
             let inner = Scope {
                 pinned: if transparent { scope.pinned } else { &[] },
+                unshadowed: unshadowed.as_ref(),
                 clip: next,
                 ink,
                 chosen: match kind {
@@ -3851,10 +3882,10 @@ impl PageLayout {
                 continue;
             }
             let [cx, cy] = ripple.center;
-            let farthest = cx
-                .abs()
-                .max((frame.width - cx).abs())
-                .hypot(cy.abs().max((frame.height - cy).abs()));
+            let farthest = loom_motion::ripple_radius(
+                loom_motion::Point { x: cx, y: cy },
+                loom_motion::Rect::new(0.0, 0.0, frame.width, frame.height),
+            );
             if radius >= farthest - 0.01 {
                 pen.put(Step::Fill { shell, color });
             } else {
@@ -3954,7 +3985,7 @@ impl PageLayout {
                 return;
             }
             let plain = effects.gradient.is_none() && shader.is_none();
-            if glass.lens && shader.is_none() || baked && plain {
+            if glass.lens && shader.is_none() || (baked || glass.force_blur) && plain {
                 self.surface_fill(kind, paint, Some(effects), shell, moved, pen);
                 filled = true;
             }

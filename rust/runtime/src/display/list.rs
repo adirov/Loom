@@ -540,7 +540,7 @@ impl PageLayout {
             | self.uncovered_texts.tick(stage)
             | self.counters.tick(stage)
             | self.text_paths.tick(stage, &self.movers.clocks, &self.layout.tree)
-            | (!self.native_loops && self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree))
+            | self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree)
             | self.image_fades.tick(stage)
             | self.step_scales.tick(&self.layout.tree, stage)
             | self.tick_charts(&stage)

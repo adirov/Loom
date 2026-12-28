@@ -68,7 +68,7 @@ impl Painter<'_> {
         pixels: Bitmap<'_>,
     ) -> Result<(), PaintError> {
         use PaintError::Unsupported;
-        if self.transformed {
+        if self.projected {
             return Err(Unsupported("transformed picture"));
         }
         let bounds = Edges::frame(shape.frame).device(self.scale, true);

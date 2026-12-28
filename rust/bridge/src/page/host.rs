@@ -689,7 +689,7 @@ fn content_override(page: &Snapshot<'_, '_>, instance: u32) -> Option<(u16, Valu
 }
 
 fn drawn_on_parent(key: u16) -> bool {
-    matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 135 | 177..=180 | 288)
+    matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 135 | 173 | 177..=180 | 288)
 }
 
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {

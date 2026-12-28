@@ -127,9 +127,19 @@ pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn lock_folder(shared: &Path, cache: &Path) -> io::Result<PathBuf> {
+    let folder = shared.join("loom-screen-build-locks");
+    match fs::create_dir_all(&folder) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let folder = cache.with_file_name(".loom-screen-build-locks");
+            fs::create_dir_all(&folder).map(|_| folder)
+        }
+        made => made.map(|_| folder),
+    }
+}
+
 pub(super) fn locks(output: &Path, cache: &Path) -> io::Result<Vec<File>> {
-    let folder = std::env::temp_dir().join("loom-screen-build-locks");
-    fs::create_dir_all(&folder)?;
+    let folder = lock_folder(&std::env::temp_dir(), cache)?;
     let mut paths = Vec::new();
     for path in [output, cache] {
         let destination = linked(path)?;
@@ -146,4 +156,23 @@ pub(super) fn locks(output: &Path, cache: &Path) -> io::Result<Vec<File>> {
         locks.push(file);
     }
     Ok(locks)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn locks_lie_beside_the_cache_when_the_shared_folder_refuses() {
+        let root = std::env::temp_dir().join(format!("loom-locks-{}", std::process::id()));
+        let shared = root.join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o500)).unwrap();
+        let folder = lock_folder(&shared, &root.join("build/cache")).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(folder, root.join("build/.loom-screen-build-locks"));
+        assert!(folder.is_dir());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

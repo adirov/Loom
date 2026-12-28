@@ -257,6 +257,13 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 }
             }
         }
+        [Input::Text("pressScale"), Input::Int(node), Input::Int(name)] => {
+            let at = resolve(page, node, name)?;
+            let layout = page.snapshot().ok()?.layout;
+            let (scale, start) = layout.press_scale(layout.element(at as usize)?)?;
+            w.floats(&[scale.from, scale.to, start, loom_motion::PRESS_DURATION])?;
+            w.floats(&loom_motion::PressScale::SPRING)?;
+        }
         [Input::Text("revealMotions")] => {
             let motions = page.snapshot().ok()?.layout.reveal_flights().collect::<Vec<_>>();
             w.count(motions.len())?;
@@ -328,6 +335,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
         }
         [Input::Text("markText")] => {
             page.mark_text(None);
+            w.byte(1)?;
+        }
+        [Input::Text("scrollPathPage"), ref offset @ ..] => {
+            let offset = match offset {
+                [] => None,
+                [Input::Null] => Some(None),
+                &[offset] => Some(Some(number(offset)?)),
+                _ => return None,
+            };
+            page.follow_other_page(offset).ok()?;
             w.byte(1)?;
         }
         [Input::Text("slideRows"), Input::List(slides)] => {

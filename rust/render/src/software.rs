@@ -123,6 +123,7 @@ fn render(
         effects: surface.effects,
         rounded_clip: false,
         transformed: false,
+        projected: false,
         depth: 0,
         flat_frost: false,
         behind: None,
@@ -149,6 +150,7 @@ struct Painter<'a> {
     effects: bool,
     rounded_clip: bool,
     transformed: bool,
+    projected: bool,
     depth: usize,
     flat_frost: bool,
     behind: Option<&'a Behind<'a>>,
@@ -169,6 +171,7 @@ impl<'a> Painter<'a> {
             effects: self.effects,
             rounded_clip: self.rounded_clip,
             transformed: self.transformed,
+            projected: self.projected,
             depth: self.depth,
             flat_frost: self.flat_frost,
             behind: Some(behind),
@@ -313,6 +316,7 @@ impl<'a> Painter<'a> {
             Layer::Project(projection) => {
                 return Self {
                     transformed: true,
+                    projected: true,
                     flat_frost: true,
                     ..*self
                 }

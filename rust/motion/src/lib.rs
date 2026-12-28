@@ -50,6 +50,7 @@ pub use press::{
     PRESS_DURATION, PressFade, PressScale, PressTransform, RIPPLE_FADE, RIPPLE_GROWTH, RippleWave, fade_duration,
     press_remaining,
 };
+pub use placement::{ripple_frame, ripple_radius};
 pub use radial::{
     BodyKey, Content, Frame, Frames, Glyph, RadialProgress, RadialState, RingKey, RingPicture, Spin, SpinChange,
     SpinState,

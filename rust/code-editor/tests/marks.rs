@@ -38,6 +38,15 @@ fn missing_lines_share_the_utf16_end_without_hiding_earlier_lines() {
 }
 
 #[test]
+fn diagnostic_identifiers_include_marked_letters_and_digits_but_not_marked_punctuation() {
+    for (base, length) in [('l', 4), ('x', 4), ('1', 4), ('_', 1), ('@', 1)] {
+        let source = format!("a{base}\u{301}b");
+        let marked = CodeDiagnosticMarks::new(&[diagnostic(1, 1, "Error", true)], &source);
+        assert_eq!(marked.marks()[0].range, NsRange::new(0, length), "{source:?}");
+    }
+}
+
+#[test]
 fn changed_lines_cover_only_the_differing_middle() {
     assert_eq!(CodeLineChanges::lines("a\nb\nc", "a\nc"), BTreeSet::from([2]));
     assert_eq!(CodeLineChanges::lines("a\nb", "a\nb\nc"), BTreeSet::from([3]));

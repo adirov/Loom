@@ -11,10 +11,14 @@ def compare(swift,rust,profile):
         ["--profile","base"], ["--profile","base","--prelude","skin.loom"],
         ["--profile","base","--library","extra.json","--prelude","skin.loom"],
         ["--profile","base","--library","extra.json","--library","extra.json"],
-        ["--prelude","missing.loom"]
+        ["--prelude","missing.loom"], ["--prelude","missing.loom","--json"],
+        ["--profile","base","--profile","missing","--prelude","skin.loom","--prelude","missing.loom"],
+        ["--host-prelude","--repo",".","--json"], ["--library","extra.json","--library"]
     ]
     if profile:
         options.extend([["--profile",profile],["--profile",profile,"--prelude","skin.loom","--library","extra.json"]])
+    cases = [["result", *args] for args in options]
+    cases.extend([[], ["--json"], ["--drive"], ["--profile","base","result"], ["--host-prelude","result"]])
 
     def run(program,args):
         with tempfile.TemporaryDirectory() as tmp:
@@ -33,14 +37,14 @@ def compare(swift,rust,profile):
                      returnType="string",optional=1,kind="pure",access="user",examples=["a","b"])])))
             result=[]
             for _ in range(2):
-                p=subprocess.run([program,"export-profile","result",*args],cwd=root,capture_output=True,timeout=60)
+                p=subprocess.run([program,"export-profile",*args],cwd=root,capture_output=True,timeout=60)
                 out=root/"result"
                 files={str(f.relative_to(out)):f.read_bytes() if f.is_file() else None for f in out.rglob("*")}
                 result.append((p.returncode,p.stdout,p.stderr,files))
             return result
 
     equal=total=files=0
-    for args in options:
+    for args in cases:
         for a,b in zip(run(swift,args),run(rust,args)):
             total+=1
             if a==b:

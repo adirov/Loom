@@ -66,8 +66,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     var hasRowProxyModel: Bool { rowProxyPolicyID != nil }
     private(set) var isVirtualRowProxy = false
 
-    func adopted(by view: LoomView, _ element: Element, parent: AnyObject, link: Link? = nil) -> LoomAccessibilityElement {
-        (self.view, self.element, self.link) = (view, element, link)
+    func adopted(by view: LoomView, _ element: Element, parent: AnyObject, link: Link? = nil, host: HostTextIdentity? = nil) -> LoomAccessibilityElement {
+        (self.view, self.element, self.link, hostLink) = (view, element, link, host)
         if (accessibilityParent() as AnyObject?) !== parent { setAccessibilityParent(parent) }
         return self
     }
@@ -150,12 +150,9 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
 
     private func linkRect(in view: LoomView, element: Element) -> CGRect? {
         if let textAction { return view.textActionRect(element, index: textAction.index) }
-        guard view.usesAccessibilityLinkFrames, let box = element.textLayout as? TextBox,
+        guard view.usesAccessibilityLinkFrames, let box = view.textBox(element),
               let range = link?.range ?? (view.singleLink(element) != nil ? box.links.first?.range : nil) else { return nil }
-        let origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: element.frame.size),
-                                      inset: element.style.padding, align: element.style.textAlign)
-        let linkBounds = box.rects(for: [range]).reduce(CGRect.null) { $0.union($1) }
-        return linkBounds.offsetBy(dx: origin.x, dy: origin.y)
+        return view.elementRect(box.rects(for: [range]).reduce(CGRect.null) { $0.union($1) }, box: box, in: element)
     }
 
     override func accessibilityChildren() -> [Any]? {
@@ -364,9 +361,7 @@ extension LoomView {
         guard let text = accessibilityTextLinks(e), !text.links.isEmpty, e.singleLink(in: text) == nil else { return actions.isEmpty ? nil : actions }
         let host = (e.textLayout as? TextBox)?.key.host
         return actions + text.links.map { link in
-            let ax = LoomAccessibilityElement().adopted(by: self, e, parent: parent, link: (text.string.substring(with: link.range), link.target, link.range))
-            ax.hostLink = host
-            return ax
+            LoomAccessibilityElement().adopted(by: self, e, parent: parent, link: (text.string.substring(with: link.range), link.target, link.range), host: host)
         }
     }
 
@@ -459,8 +454,13 @@ extension LoomView {
                 group.groupChildren = (group.groupChildren ?? []) + makeTabs(tabs, of: element, item: item, owner: group)
             } else {
                 if !tabs.isEmpty { ax.groupChildren = makeTabs(tabs, of: element, item: item, owner: ax) }
-                let actions = element.style.onTextAction == nil ? [] : textActionAccessibilityChildren(of: element, parent: ax)
-                if !links.isEmpty || !actions.isEmpty { ax.groupChildren = actions + links.map { LoomAccessibilityElement().adopted(by: self, element, parent: ax, link: $0) } }
+                if element.kind == .text, LoomHostText.id(element.style.spans) != nil {
+                    ax.groupChildren = linkChildren(of: element, parent: ax)
+                    if ax.groupChildren != nil { ax.rustInfo = accessibilityInfo(for: element, prefix: "") }
+                } else if !links.isEmpty || element.style.onTextAction != nil {
+                    let actions = element.style.onTextAction == nil ? [] : textActionAccessibilityChildren(of: element, parent: ax)
+                    ax.groupChildren = actions + links.map { LoomAccessibilityElement().adopted(by: self, element, parent: ax, link: $0) }
+                }
                 live[id] = ax.adopted(by: self, element, parent: group ?? area ?? self)
                 if let group { group.groupChildren = (group.groupChildren ?? []) + [child] } else { roots.append(child) }
             }
@@ -532,6 +532,7 @@ extension LoomView {
         let localPoint = convert(window.convertPoint(fromScreen: point), from: nil)
         if activeHostedAccessibilityList == nil, let hit = rustAccessibilityChildren(at: localPoint) {
             if let element = (hit.first as? LoomAccessibilityElement)?.element, let native = nativeView(for: element) { return native.accessibilityHitTest(point) ?? native }
+            if let ax = hit.first as? LoomAccessibilityElement { return inlineLink(in: ax) }
             return hit.first ?? accessibilityHitFallback?(point) ?? self
         }
         if let list = activeHostedAccessibilityList {
@@ -585,7 +586,7 @@ extension LoomView {
         return hit(children) ?? accessibilityHitFallback?(point) ?? self
     }
 
-    fileprivate var usesAccessibilityLinkFrames: Bool { trust == .app && runtime.document.meta["accessibilityLinkFrames"]?.isTruthy == true }
+    var usesAccessibilityLinkFrames: Bool { trust == .app && runtime.document.meta["accessibilityLinkFrames"]?.isTruthy == true }
 
     private func accessibilityViewportContains(_ point: NSPoint, element: Element) -> Bool {
         var ancestor = element.layoutParent

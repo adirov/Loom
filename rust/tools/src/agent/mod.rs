@@ -11,7 +11,7 @@ use crate::{
     repair::{Findings, Fix, repair_with},
     runner::{ast, budget, contracts::test as contract_test, drive, graph},
 };
-use loom_compiler::{CompileError, Compiled, Document, Options, Trust};
+use loom_compiler::{CompileError, Compiled, Document, Options, Prelude, Trust};
 use std::{
     collections::BTreeMap,
     fs,
@@ -390,16 +390,33 @@ impl Host {
         Ok(object([("text", Value::string(&text))]))
     }
 
-    fn graph(&self, args: &Value) -> Result<Value> {
+    fn graph_config(&mut self) -> Result<&Configured> {
+        let user = self.components();
+        let user = user.strip_prefix('\u{feff}').unwrap_or(&user);
+        if !user.is_empty() {
+            let (_, source) = self
+                .config
+                .prelude
+                .get_or_insert_with(|| (None, String::new()));
+            if !source.is_empty() {
+                source.push('\n');
+            }
+            source.push_str(user);
+            self.config.env.prelude = Some(Prelude::parse(source).map_err(|e| e.to_string())?);
+        }
+        Ok(&self.config)
+    }
+
+    fn graph(mut self, args: &Value) -> Result<Value> {
         let query = required(args, "query")?;
         let offset = count(args, "offset", 0)?;
         let limit = count(args, "limit", 40)?.min(40);
-        let mut files = self.bundled.clone();
-        files.extend(self.changes.clone());
+        let mut files = std::mem::take(&mut self.bundled);
+        files.append(&mut self.changes);
         files.retain(|_, p| !p.is_symlink());
         graph::slice(
             &Arguments::default(),
-            &self.config,
+            || self.graph_config(),
             &files,
             graph::Page {
                 query,
@@ -407,6 +424,7 @@ impl Host {
                 offset,
                 workers: 1,
                 batch: 32,
+                allow_overrides: true,
             },
         )
     }
@@ -546,7 +564,7 @@ impl Host {
         )
     }
 
-    fn dispatch(&self, name: &str, args: &Value) -> Result<Value> {
+    fn dispatch(self, name: &str, args: &Value) -> Result<Value> {
         match name {
             "loom_docs" => self.docs(args),
             "loom_strings" => {

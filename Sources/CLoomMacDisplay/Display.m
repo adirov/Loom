@@ -2481,6 +2481,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.affineTransform = CGAffineTransformMake(s->args[0],s->args[1],s->args[2],s->args[3],s->args[4],s->args[5]);
             if (dl) {
                 dl->_dirty |= LoomDirtyTransform;
+                dlSetEdges(dl, s->flags & 4 ? 0 : kAllEdges);
                 dlSetOpacity(dl, s->flags & 64 ? (float)s->color[3] : 1.0f);
             } else {
                 layer.opacity = s->flags & 64 ? s->color[3] : 1;
@@ -2505,6 +2506,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             id prepared = getObj(display->_prepared, identifier);
             if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
                 LoomMacImagePaint *p = prepared;
+                if (s->kind == LoomMacResourcePicture && s->args[1] > 0 && p->_image && !p->_overlay && layer.contents && layer.contents != (__bridge id)p->_image) {
+                    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"contents"];
+                    fade.duration = s->args[1];
+                    fade.fromValue = layer.contents;
+                    fade.toValue = (__bridge id)p->_image;
+                    [layer addAnimation:fade forKey:@"contents"];
+                    if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+                }
                 CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
                 if (dl) {
                     BOOL pair = p->_overlayScale > 0 && (s->flags & 128) && length == 6 * sizeof(double);

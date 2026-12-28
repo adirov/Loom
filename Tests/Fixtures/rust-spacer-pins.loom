@@ -1,0 +1,6 @@
+state floating = false
+on rowPinHeld(id, held) { if id == "header" { floating = held } }
+ZStack(alignment: .topLeading) {
+    Circle().fill("#ff0000").frame(width: 30, height: 30).rowPin(id: "p3", from: 30, to: 39, line: 8, edge: .bottom, bottom: 4).id("p3")
+    ZStack { if floating { Rect().fill("#aaaaff").frame(height: 20).fillWidth().id("title") } }.frame(height: 20).fillWidth().rowPin(id: "header", from: 30, to: 33, line: 40)
+}.fillWidth().fillHeight()

@@ -1,0 +1,8 @@
+state taps = 0
+state held = -1
+ScrollView { List(spacing: 0) {
+    for i in range(60) key i {
+        Rect().fillWidth().frame(height: 44).id("r\(i)").pressScale(1.03)
+            .onLongPress(delay: 0.25) { held = i }.onTap { taps += 1 }
+    }.rowHeight(44)
+} }

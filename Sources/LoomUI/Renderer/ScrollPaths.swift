@@ -11,6 +11,7 @@ final class ScrollPaths {
     private weak var scroll: Element?
     private var seen: CGFloat?
     private(set) var moved = false
+    var offset: Double? { (scroll?.scrollOffset.y).map(Double.init) }
 
     func follow(_ screen: Screen) {
         let page = screen.scrollPathPage()

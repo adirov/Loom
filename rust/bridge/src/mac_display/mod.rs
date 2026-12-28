@@ -2229,6 +2229,9 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            if s.layout.press_scale(cmd.element).is_some() {
+                                style.flags |= 4;
+                            }
                             let [dx, dy] = pivot_shift(i);
                             let t = Affine::moved(-dx, -dy).then(t).then(Affine::moved(dx, dy));
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
@@ -2465,9 +2468,12 @@ impl Presenter {
                                 node.resource = s.layout.theme.generation();
                             }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
-                            if last(131) != Value::Null && values.truth(last(131)).ok()?
+                            let rolls = last(173) != Value::Null;
+                            let roll = if rolls { s.layout.text_roll(cmd.element) } else { None };
+                            let counter = !rolls && last(131) != Value::Null && values.truth(last(131)).ok()?;
+                            if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
-                                && [173, 244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
+                                && [244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
                                 && !s.layout.indents_from_right(cmd.element) && !node.name.contains(['\n', '\r'])
                                 && let Some(resources) = labels.as_deref_mut()
                             {
@@ -2477,19 +2483,20 @@ impl Presenter {
                                     _ => node.name.clone(),
                                 };
                                 let look = self.looks.of(&s, cmd.element, cmd.instance);
-                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, count, look, scale)
-                                    && run.fits(style)
+                                if let Some(run) = self.counters.get(
+                                    &s, resources, cmd.instance, &node.name, count, look, scale, roll.map(|r| r.turns),
+                                ) && run.fits(style)
                                 {
-                                    let mut names = std::mem::take(&mut tree.labels);
                                     node.name.clear();
-                                    names.push(std::mem::take(&mut node.name));
-                                    let parts = run.parts(style, resources, cmd.instance, node.identity, &mut names);
-                                    node.children = tree.add_parts(parts, &mut reserve)?;
-                                    tree.labels = names;
+                                    tree.labels.push(std::mem::take(&mut node.name));
+                                    node.children = run.parts(
+                                        style, resources, cmd.instance, node.identity, &mut tree, &mut reserve,
+                                        &s, roll.map_or(0., |r| r.progress),
+                                    )?;
                                     *style = Style { kind: 5, frame: style.frame, ..Style::default() };
                                     style.args[0] = 1.;
                                     node.resource = 0;
-                                } else {
+                                } else if counter {
                                     style.args[2] = 1.;
                                     node.resource_instance = resources.keep(crate::page::host::counter_text(&s, cmd.instance, &node.name, None)?)?;
                                 }
@@ -2519,6 +2526,7 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                style.args[1] = s.layout.image_fade_duration(cmd.element);
                                 let values = s.session.values();
                                 if loom_render::page_paint::checkmark_name(values, props).is_some() {
                                     style.flags |= 128;

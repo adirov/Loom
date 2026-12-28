@@ -109,6 +109,7 @@ impl<'a> Painter<'a> {
                 effects: self.effects,
                 rounded_clip: self.rounded_clip,
                 transformed: self.transformed,
+            projected: self.projected,
                 depth: self.depth + 1,
                 flat_frost: self.flat_frost,
                 behind: self.behind,

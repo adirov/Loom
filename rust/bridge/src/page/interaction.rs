@@ -271,6 +271,15 @@ pub(super) fn slide(scroll: Input<'_>, distance: Input<'_>) -> Option<Option<(u3
     })
 }
 
+pub(super) fn press_handler(event: Control<'_>) -> Option<Control<'static>> {
+    match event {
+        Control::ClickPress { point, .. } => Some(Control::PressHandlerBegin { point, replacing: true }),
+        Control::Release { point, .. } => Some(Control::PressHandlerEnd { point: Some(point) }),
+        Control::CancelPress => Some(Control::PressHandlerEnd { point: None }),
+        _ => None,
+    }
+}
+
 pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
     Some(match list(v)? {
         &[Input::Int(0), x, y, clicks] => Control::ClickPress {
@@ -442,6 +451,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                     continue;
                 }
                 let event = control(row)?;
+                if let Some(event) = press_handler(event) {
+                    events.push(TimedInput { time: surface.now, event });
+                }
                 if matches!(event, Control::ClickPress { .. } | Control::Key(_)) && modifiers & SHIFT != 0 {
                     events.push(TimedInput { time: surface.now, event: Control::HoldShift });
                 }
@@ -623,6 +635,84 @@ mod tests {
     }
 
     #[test]
+    fn hosted_wheel_lifts_over_titles_match_swift() {
+        let code = include_str!("../../../runtime/tests/fixtures/title-wheel.txt").trim();
+        let cases = include_str!("../../../runtime/tests/fixtures/title-lift.txt").lines();
+        assert_eq!(replay_wheel_lifts(code, cases, false), [(8, 52); 2]);
+    }
+
+    #[test]
+    fn hosted_swipe_lifts_and_cancellations_match_swift() {
+        let mut cases = include_str!("../../../runtime/tests/fixtures/swipe-lift.txt").lines();
+        let code = cases.next().unwrap();
+        assert_eq!(replay_wheel_lifts(code, cases, true), [(10, 41); 2]);
+    }
+
+    fn replay_wheel_lifts(code: &str, cases: std::str::Lines<'_>, swipe: bool) -> [(usize, usize); 2] {
+        use Input::{Bool, Double, Int, List, Null};
+        use loom_runtime::layout::tree::Kind;
+
+        let document: Vec<_> = (0..code.len()).step_by(2).map(|i| u8::from_str_radix(&code[i..i + 2], 16).unwrap()).collect();
+        let mut counts = [(0, 0); 2];
+        for line in cases {
+            let [rtl, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let rtl = rtl.parse::<bool>().unwrap();
+            let count = &mut counts[usize::from(rtl)];
+            count.0 += 1;
+            assert_eq!(steps.split(';').count(), expected.split(';').count(), "{line}");
+            let flags = if rtl { 2 } else { 0 };
+            let id = crate::page::host::tests::hosted_surface(&document, 0, flags);
+            let packet = |now, context: &[Input<'_>], controls: &[Input<'_>]| {
+                let surface = [Int(180), Int(300), Double(now), Int(1), Int(1), Int(flags), Null, Int(0)];
+                [b"LPI1", &written(&[List(&surface), List(&[]), List(context), List(controls)])[..]].concat()
+            };
+            let advance = |now| {
+                let frame = crate::page::step(id, Some(&packet(now, &[], &[])), Output::Advance);
+                assert_eq!(frame.state, crate::DONE, "{line}");
+            };
+            let mut now = 1.;
+            for (i, (action, expected)) in steps.split(';').zip(expected.split(';')).enumerate() {
+                count.1 += 1;
+                now += 0.016;
+                advance(now);
+                let wheel = |y, dx: f64, dy, phase| {
+                    let (x, y) = (Int(90), Double(y));
+                    let dx = Double(if rtl { -dx } else { dx });
+                    let input = [Int(3), x, y, dx, Double(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(true)];
+                    let data = packet(now, &[x, y, Int(0)], &[List(&input)]);
+                    let answer = dispatch(id, Some(&data));
+                    assert_eq!(answer.state, crate::DONE, "{line}, step {i}");
+                    assert!(crate::free(answer.id));
+                };
+                match action.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    ["turn", y, dx, dy] => wheel(y.parse().unwrap(), dx.parse().unwrap(), dy.parse().unwrap(), 0),
+                    ["lift"] => wheel(if swipe { 0. } else { 15. }, 0., 0., 8),
+                    ["cancel"] => wheel(0., 0., 0., 16),
+                    ["wait", seconds] => {
+                        now += seconds.parse::<f64>().unwrap();
+                        advance(now);
+                    }
+                    _ => panic!("{action}"),
+                }
+                let actual = crate::with_page_snapshot(id, |s| {
+                    let tree = &s.layout.layout.tree;
+                    let node = |kind| tree.nodes.iter().position(|n| n.kind == kind).unwrap() as u32;
+                    let offset = s.display.drawing().unwrap().segment_offset(s.layout, node(Kind::Segments));
+                    if swipe {
+                        let log = s.session.values().text(s.session.state()[0]).unwrap();
+                        format!("{offset:?} {log}")
+                    } else {
+                        format!("{:?} {offset:?}", tree.offset(node(Kind::Scroll)).y)
+                    }
+                }).unwrap();
+                assert_eq!(actual, expected, "rtl {rtl}, {steps}, step {i} ({action})");
+            }
+            assert!(crate::free(id));
+        }
+        counts
+    }
+
+    #[test]
     fn wheel_packets_move_and_close_a_revealed_row_as_recorded_in_swift() {
         use Input::{Bool, Double, Int, List, Null, Text};
         let recording = include_str!("../../../runtime/tests/fixtures/row-wheels.txt").replace("\r\n", "\n");
@@ -736,6 +826,42 @@ mod tests {
         let mut guard = handle.lock().unwrap();
         let live = guard.as_mut().unwrap();
         type_into(live, input, live.surface).unwrap()[4]
+    }
+
+    #[test]
+    fn tab_from_a_key_entry_selects_the_first_text_field() {
+        use Input::{Bool, Int, List};
+        let id = open(
+            r#"
+            state name = "Ada"
+            VStack { KeyEntry(text: "123", selection: [0, 0]).frame(height: 30).onChange {} TextField("Name", text: $name) }
+        "#,
+        );
+        type_field(id, Typed::Focus(Some(0), None));
+        {
+            let surface = [200, 100, 0, 1, 1, 4, 1, 1].map(Int);
+            let mut packet = b"LPI1".to_vec();
+            packet.extend(written(&[
+                List(&surface),
+                List(&[]),
+                List(&[Int(0); 3]),
+                List(&[List(&[Int(5), Bool(true)]), List(&[Int(19)])]),
+            ]));
+            let answer = dispatch(id, Some(&packet));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+            crate::with_page_snapshot(id, |s| {
+                assert_eq!(s.layout.focused_field().unwrap().1.edit.selection(), 0..3);
+            })
+            .unwrap();
+            type_field(id, Typed::Unmark);
+        }
+        type_field(id, Typed::Text("B"));
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "B");
+        })
+        .unwrap();
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -1109,6 +1235,32 @@ mod tests {
         replay_presses(document, recording, 54);
     }
 
+    #[test]
+    fn hosted_single_presses_in_and_beside_fields_match_the_swift_recordings() {
+        let document = include_str!("../../../runtime/tests/fixtures/press-fields.txt");
+        let recording = include_str!("../../../runtime/tests/fixtures/press-fields-swift.txt");
+        let singles = recording
+            .split("\n# ")
+            .filter(|case| !case.contains("\nwait "))
+            .map(|case| case.split("\nagain ").next().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n# ");
+        replay_presses(document, &singles, 53);
+    }
+
+    #[test]
+    fn cancelling_or_replacing_a_row_press_ends_its_handler_once() {
+        let document = include_str!("../../../runtime/tests/fixtures/press-fields.txt");
+        let events = "# cancel and replace
+down 200 10 | press(true,200,10) | text | -
+cancel 0 0 | press(false,200,10) | - | -
+cancel 0 0 | | - | -
+down 200 10 | press(true,200,10) | text | -
+down 210 10 | press(false,200,10) press(true,210,10) | text | -
+up 210 10 | press(false,210,10) tap(210,10) | - | -";
+        replay_presses(document, events, 6);
+    }
+
     fn replay_presses(document: &str, recording: &str, expected_steps: usize) {
         use Input::{Bool, Double, Int, List, Null};
 
@@ -1127,6 +1279,7 @@ mod tests {
                 let inputs: &[Input<'_>] = match kind {
                     "move" => &[List(&[Int(2), x, y, Null, Bool(false)]), List(&[Int(20), x, y, Bool(true)])],
                     "down" => &[List(&[Int(0), x, y, Int(1)])],
+                    "cancel" => &[List(&[Int(7)])],
                     "drag" => &[List(&[Int(6), x, y, Double(3.)])],
                     "up" => &[List(&[Int(1), x, y, Null, Bool(false)])],
                     _ => panic!("{line}"),
@@ -1865,9 +2018,13 @@ mod tests {
 
     #[test]
     fn a_row_or_a_part_of_it_scrolls_into_sight() {
-        for (index, y) in [(None, Some(60.)), (Some(1), Some(60.)), (Some(2), None), (Some(-1), None)] {
+        let offscreen = Frame { x: 0., y: 500., width: 100., height: 40. };
+        let revealed = Frame { y: 60., ..offscreen };
+        let before = (Some(offscreen), None);
+        let after = (Some(revealed), Some(revealed));
+        for (index, accepted) in [(None, true), (Some(1), true), (Some(2), false), (Some(-1), false)] {
             let id = open("state code = \"\"\nScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 500); CodeField(count: 2, code: $code).frame(width: 100, height: 40) } }.frame(width: 100, height: 100)");
-            let stands_at = || {
+            let frames = || {
                 let handle = find::<PageHandle>(id).unwrap();
                 let mut guard = handle.lock().unwrap();
                 let page = &mut guard.as_mut().unwrap().page;
@@ -1875,13 +2032,13 @@ mod tests {
                 let instance = view.access[1].instance;
                 let identity = view.session.instances()[instance as usize].identity;
                 let window = Frame { x: 0., y: 0., width: 1000., height: 1000. };
-                let frame = page.spoken_frame(instance, identity, (u32::MAX, 0.), window, false).unwrap();
-                frame.map(|frame| frame.y)
+                let mut frame = |clipped| page.spoken_frame(instance, identity, (u32::MAX, 0.), window, clipped).unwrap();
+                (frame(false), frame(true))
             };
-            assert_eq!(stands_at(), None);
+            assert_eq!(frames(), before);
             let packet = index.map_or(b"LPI1\x06\0\0\0\0".to_vec(), one);
-            assert_eq!(send_to(id, 1, 12, &packet), y.is_some());
-            assert_eq!(stands_at(), y);
+            assert_eq!(send_to(id, 1, 12, &packet), accepted);
+            assert_eq!(frames(), if accepted { after } else { before }, "{index:?}");
             assert!(!act(id, 12, &[1., 2.]));
             assert!(crate::free(id));
         }

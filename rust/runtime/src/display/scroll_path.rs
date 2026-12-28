@@ -172,7 +172,21 @@ impl ScrollPath {
 }
 
 impl PageLayout {
+    pub(crate) fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> bool {
+        if self.other_page_offset == offset {
+            return false;
+        }
+        self.other_page_offset = offset;
+        let elements = self.effects.scroll_paths();
+        elements.iter().for_each(|&e| self.repaint(e));
+        !elements.is_empty()
+    }
+
     pub(crate) fn follow_page(&mut self) {
+        if let Some(offset) = self.other_page_offset {
+            self.page_offset = offset;
+            return;
+        }
         let root = Some(self.root()).filter(|&root| root != NIL && self.effects.has_scroll_paths());
         self.page_offset = root.and_then(|root| self.first_scroll(root)).map(|e| self.layout.tree.offset(e).y);
     }
@@ -215,5 +229,13 @@ impl PageLayout {
     pub(crate) fn scroll_shift(&self, e: u32) -> Option<PathShift> {
         let path = self.effects.get(&e)?.scroll_path()?;
         path.change(self.page_offset?, self.layout.tree.n(e).has(bit::MIRRORED))
+    }
+
+    pub fn scroll_path_transform(&self, e: u32) -> Option<(Frame, [f64; 2], f64, bool)> {
+        let root = Some(self.root()).filter(|&root| root != NIL && self.effects.has_scroll_paths())?;
+        let path = self.effects.get(&e)?.scroll_path()?;
+        let offset = self.first_scroll(root).map(|s| self.layout.tree.offset(s).y)?;
+        let shift = path.change(offset, self.layout.tree.n(e).has(bit::MIRRORED))?;
+        Some((self.layout.tree.n(e).frame, shift.shift, shift.scale, shift.is_mirrored))
     }
 }
