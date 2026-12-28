@@ -30,6 +30,7 @@ struct Input {
     decoder: &'static str,
     is_fragmented: bool,
     is_plain_hd: bool,
+    likely_streamed: bool,
 }
 
 pub(super) fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
@@ -57,27 +58,38 @@ fn inside<'a>(data: &'a [u8], name: &'static [u8]) -> impl Iterator<Item = &'a [
     boxes(data).filter_map(move |(kind, body)| (kind == name).then_some(body))
 }
 
-fn video_entry(data: &[u8]) -> Option<(&[u8], &[u8])> {
+fn video_table(data: &[u8]) -> Option<&[u8]> {
     let media = inside(data, b"moov")
         .flat_map(|body| inside(body, b"trak"))
         .flat_map(|body| inside(body, b"mdia"))
         .find(|body| inside(body, b"hdlr").any(|body| body.get(8..12) == Some(b"vide")))?;
-    let table = inside(media, b"minf")
+    inside(media, b"minf")
         .flat_map(|body| inside(body, b"stbl"))
-        .flat_map(|body| inside(body, b"stsd"))
-        .next()?;
+        .next()
+}
+
+fn video_entry(table: &[u8]) -> Option<(&[u8], &[u8])> {
+    let table = inside(table, b"stsd").next()?;
     boxes(table.get(8..)?).next()
 }
 
-fn is_plain_hd(data: &[u8]) -> bool {
-    let entry = video_entry(data).map_or(&[][..], |(_, body)| body);
-    let Some(&[a, b, c, d]) = entry.get(24..).and_then(|size| size.first_chunk()) else {
-        return false;
-    };
+fn video_properties(table: &[u8]) -> Option<(bool, bool)> {
+    let (_, entry) = video_entry(table)?;
+    let &[a, b, c, d] = entry.get(24..)?.first_chunk()?;
     let (width, height) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
-    let mut details = boxes(entry.get(78..).unwrap_or_default());
-    (width >= 1280 || height > 576)
-        && !details.any(|(kind, body)| kind == b"colr" && names_matrix(body))
+    let details = || boxes(entry.get(78..).unwrap_or_default());
+    let plain_hd = (width >= 1280 || height > 576)
+        && !details().any(|(kind, body)| kind == b"colr" && names_matrix(body));
+    if details().any(|(kind, body)| kind == b"pasp" && body.get(..4) != body.get(4..8)) {
+        return Some((plain_hd, false));
+    }
+    let samples = inside(table, b"stsz")
+        .next()
+        .and_then(|sizes| sizes.get(8..)?.first_chunk())
+        .map_or(0, |count| u32::from_be_bytes(*count) as usize);
+    let streamed =
+        Size::new(width.into(), height.into()).is_some_and(|size| !Frames::new(size).fits(samples));
+    Some((plain_hd, streamed))
 }
 
 fn names_matrix(color: &[u8]) -> bool {
@@ -88,12 +100,20 @@ impl Input {
     fn new(data: &[u8], demuxer: &'static str, decoder: &'static str) -> Option<Self> {
         let mut file = NamedTempFile::new().ok()?;
         file.write_all(data).ok()?;
+        let (is_plain_hd, likely_streamed) = if demuxer == "mov" {
+            video_table(data)
+                .and_then(video_properties)
+                .unwrap_or_default()
+        } else {
+            (false, false)
+        };
         Some(Self {
             file,
             demuxer,
             decoder,
             is_fragmented: demuxer == "mov" && has_fragments(data),
-            is_plain_hd: demuxer == "mov" && is_plain_hd(data),
+            is_plain_hd,
+            likely_streamed,
         })
     }
 
@@ -118,12 +138,20 @@ impl Input {
         command
     }
 
-    fn command(&self, from: Option<i64>, frames: usize) -> FfmpegCommand {
+    fn pictures(&self, from: Option<i64>, frames: usize) -> FfmpegCommand {
         let mut command = self.source(from, frames);
+        command.args(["-vf", "scale=round(iw*sar):ih"]).args([
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base",
+            "1:1000000",
+        ]);
         command
-            .args(["-vf", "scale=round(iw*sar):ih"])
-            .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
-            .args(["-pix_fmt", "rgba", "-c:v", "rawvideo"]);
+    }
+
+    fn command(&self, from: Option<i64>, frames: usize) -> FfmpegCommand {
+        let mut command = self.pictures(from, frames);
+        command.args(["-pix_fmt", "rgba", "-c:v", "rawvideo"]);
         command
     }
 
@@ -143,6 +171,12 @@ impl Input {
     }
 
     fn preview(&self) -> Option<(Timeline, Frames, Option<Player>)> {
+        if self.likely_streamed
+            && let Some(full) = self.streamed_timeline()
+        {
+            let frames = Frames::new(full.size);
+            return Some((full, frames, None));
+        }
         let mut command = self.command(None, MAX_CLIP_FRAMES + 1);
         command.args([
             "-f",
@@ -189,6 +223,21 @@ impl Input {
             used: Instant::now(),
         });
         Some((full, frames, player))
+    }
+
+    fn streamed_timeline(&self) -> Option<Timeline> {
+        let mut command = self.pictures(None, MIN_SHOWN);
+        command.args(["-c:v", "wrapped_avframe"]);
+        let (info, packets) = thread::scope(|scope| {
+            let packets = scope.spawn(|| packet_times(&self.packets()?));
+            (listed(command), packets.join().ok().flatten())
+        });
+        let shown = timeline(&info?, MIN_SHOWN)?;
+        let full = packet_timeline(&packets?, &shown)?;
+        (shown.starts.len() == full.starts.len().min(MIN_SHOWN)
+            && !Frames::new(shown.size).fits(full.starts.len())
+            && full.duration <= MAX_DURATION)
+            .then_some(full)
     }
 
     fn open_whole(self) -> Option<Media> {
@@ -297,7 +346,9 @@ pub(super) fn decode(data: &[u8], demuxer: &'static str, decoder: &'static str) 
 }
 
 pub(super) fn film(data: &[u8]) -> Result<Media, String> {
-    let kind = video_entry(data).map_or(&[][..], |(kind, _)| kind);
+    let kind = video_table(data)
+        .and_then(video_entry)
+        .map_or(&[][..], |(kind, _)| kind);
     let (codec, decoder) = match kind {
         b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" => ("HEVC", process::decoder("HEVC", &["hevc"])?),
         b"av01" => ("AV1", process::decoder("AV1", &["libdav1d", "libaom-av1"])?),
@@ -601,6 +652,9 @@ fn timeline(info: &str, limit: usize) -> Option<Timeline> {
     if !info.lines().any(|line| line == "#tb 0: 1/1000000") {
         return None;
     }
+    let wrapped = info
+        .lines()
+        .any(|line| line == "#codec_id 0: wrapped_avframe");
     let mut times = Vec::new();
     for line in info.lines().filter(|s| !s.starts_with('#')) {
         let mut fields = line.split(',').map(str::trim);
@@ -609,7 +663,8 @@ fn timeline(info: &str, limit: usize) -> Option<Timeline> {
         }
         let start = fields.nth(1)?.parse().ok()?;
         let delay = fields.next()?.parse().ok()?;
-        if fields.next()?.parse::<usize>().ok()? != size.bytes {
+        let bytes = fields.next()?.parse::<usize>().ok()?;
+        if bytes == 0 || !wrapped && bytes != size.bytes {
             return None;
         }
         times.push((start, delay));
@@ -1294,6 +1349,16 @@ mod tests {
             ));
         }
         assert!(!has_fragments(b""));
+    }
+
+    #[test]
+    fn opening_a_streamed_clip_checks_its_times_without_packing_frames() {
+        let input = Input::new(include_bytes!("../fixtures/long.mp4"), "mov", "h264").unwrap();
+        let (actual, frames, _) = input.preview().unwrap();
+        let expected = decoded_timeline(&input).unwrap();
+        assert_eq!(actual.starts, expected.starts);
+        assert_eq!(actual.duration, expected.duration);
+        assert_eq!(frames.len(), 0);
     }
 
     #[test]

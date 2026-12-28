@@ -4,7 +4,7 @@ use crate::{
 };
 pub use loom_runtime::controls::field_capture::empty_host_slot;
 pub use loom_runtime::{
-    access::AccessHost,
+    access::{AccessHost, SpokenField},
     controls::{
         Point,
         actions::Tap,

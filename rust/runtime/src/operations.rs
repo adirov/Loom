@@ -161,7 +161,7 @@ impl Values<'_> {
         Ok(None)
     }
 
-    pub(crate) fn lookup(self, base: Value, field: &str) -> Result<Value> {
+    pub fn lookup(self, base: Value, field: &str) -> Result<Value> {
         Ok(match base {
             Record(id) => {
                 let (keys, values) = self.record(id)?;

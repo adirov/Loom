@@ -10,6 +10,7 @@ use loom_render::{
     scene_pictures::{AtlasCell, FillPicture, GlyphAtlas, NamedTexture, PanelTexture, ShaderGlyphAtlas, ShownTexture},
 };
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
+use std::sync::Arc;
 
 const MOST_EFFECT_WORK: f32 = 2e7;
 const MOST_TEXTURE_BYTES: usize = 32 << 20;
@@ -58,7 +59,7 @@ pub(super) struct DesktopScenes {
     assets: Vec<HeldAsset>,
     programs: Vec<Program>,
     frames: ScenePictures,
-    textures: Vec<DecodedPicture>,
+    textures: Vec<(DecodedPicture, Arc<[u8]>)>,
     uploaded: bool,
     generation: u64,
 }
@@ -161,13 +162,16 @@ impl DesktopScenes {
         let images = self.frames.images();
         for (index, image) in images.iter().enumerate() {
             let [w, h] = [image.width as u32, image.height as u32];
-            if let Some(texture) = self.textures.get(index) {
-                texture.replace(w, h, &image.pixels)?;
+            if let Some((texture, shown)) = self.textures.get_mut(index) {
+                if !Arc::ptr_eq(shown, &image.pixels) {
+                    texture.replace(w, h, &image.pixels)?;
+                    *shown = image.pixels.clone();
+                }
             } else {
                 self.textures
-                    .push(DecodedPicture::rgba(w, h, &image.pixels)?);
+                    .push((DecodedPicture::rgba(w, h, &image.pixels)?, image.pixels.clone()));
             }
-            handles.push((image.instance, self.textures[index].handle()?));
+            handles.push((image.instance, self.textures[index].0.handle()?));
         }
         self.textures.truncate(images.len());
         self.uploaded = true;

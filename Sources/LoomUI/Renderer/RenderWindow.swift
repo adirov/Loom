@@ -16,10 +16,11 @@ public struct RenderedField {
     public var caret: UInt32 = 0
     public var marked: Range<UInt32>?
     public var frame = CGRect.zero
+    public var opensKeyboard: Bool?
 
-    public init(session: UInt32, isOffered: Bool = false, text: String = "", isSecret: Bool = false, anchor: UInt32 = 0, caret: UInt32 = 0, marked: Range<UInt32>? = nil, frame: CGRect = CGRect()) {
+    public init(session: UInt32, isOffered: Bool = false, text: String = "", isSecret: Bool = false, anchor: UInt32 = 0, caret: UInt32 = 0, marked: Range<UInt32>? = nil, frame: CGRect = CGRect(), opensKeyboard: Bool? = nil) {
         (self.session, self.text, self.isSecret, self.anchor, self.caret, self.marked) = (session, text, isSecret, anchor, caret, marked)
-        (self.isOffered, self.frame) = (isOffered, frame)
+        (self.isOffered, self.frame, self.opensKeyboard) = (isOffered, frame, opensKeyboard)
     }
 }
 
@@ -83,6 +84,7 @@ public extension LoomRenderWindow {
     func open(link: String) { loom_host_open_url(link) }
 
     func publish(_ field: RenderedField) {
+        loom_host_keyboard(field.session, field.opensKeyboard != nil, field.opensKeyboard == true)
         if field.isOffered { return loom_host_offer_field(field.session) }
         loom_host_field(field.session, field.text, field.isSecret, field.anchor, field.caret, field.marked?.lowerBound ?? .max, field.marked?.upperBound ?? .max,
                         Float(field.frame.minX), Float(field.frame.minY), Float(field.frame.width), Float(field.frame.height))

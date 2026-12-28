@@ -1,0 +1,10 @@
+state picked = -1
+VStack(alignment: .leading, spacing: 0) {
+    Rect().frame(width: 40, height: 30)
+    ScrollView(.horizontal) {
+        HStack(spacing: 0) {
+            for i in range(30) key i { Rect().fill(i % 2 == 0 ? "#ff0000" : "#0000ff").frame(width: 47, height: 40).onTap { picked = i } }
+        }
+    }.frame(width: 200, height: 40).id("strip")
+    Rect().frame(width: 10, height: 90)
+}.fillWidth().fillHeight()

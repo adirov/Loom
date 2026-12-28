@@ -30,8 +30,8 @@ use super::{Error, Presenter, Revision, Scene, Surface, TableRange, desktop_fiel
 use loom_render::{
     bindings::{HostedRevisions, PageResources, PageScene, Prepared},
     page_paint::PagePaint,
-    page_text::TextRequest,
-    runtime::{HostedPage, Snapshot, packed},
+    page_text::{TextRequest, field_speech::FieldSpeech},
+    runtime::{HostedPage, Op, Snapshot, packed},
     text::Value,
 };
 
@@ -128,8 +128,6 @@ impl NativePage {
         leaving.clear();
         leaving_before.clear();
         pictures.begin_slots();
-        let is_active = pictures.proof_appearance.is_some() || loom_host_active();
-        players.begin(snapshot.seconds, is_active, snapshot.session.instances().iter().map(|i| i.identity.0));
         exits.begin(snapshot).map_err(|e| format!("hosted exits: {e:?}"))?;
         let paint = PagePaint::new(snapshot.session);
         let scale = snapshot.layout.layout.scale;
@@ -310,6 +308,17 @@ impl NativePage {
             .map_err(|_| Error::Resource)
     }
 
+    pub fn field_speech(&self, snapshot: &Snapshot<'_, '_>, row: u32) -> Result<Option<FieldSpeech>, Error> {
+        let Some(field) = snapshot.spoken_field(row).map_err(|_| Error::Index)? else { return Ok(None) };
+        let (instance, display) = (snapshot.access[row as usize].instance, snapshot.display);
+        let seen = display.layers.iter().position(|layer| layer.instance == instance).and_then(|index| {
+            let glyphs = display.ops(index).iter().find(|op| matches!(op, Op::Text { .. }))?;
+            let scene = self.resources.scene(snapshot, Prepared::default());
+            desktop_field::speech(scene.frame().resources, &display.layers[index], *glyphs, &field)
+        });
+        Ok(seen.or_else(|| FieldSpeech::unseen(&field.edit, field.is_edited)))
+    }
+
     pub fn proof_scene<'a>(
         &'a mut self,
         snapshot: &Snapshot<'a, '_>,
@@ -343,8 +352,16 @@ impl NativePage {
         self.tooltip.prepare(&mut self.resources.tooltip, &mut self.paragraphs, snapshot)
     }
 
+    pub(super) fn plays(&self) -> bool {
+        self.players.moves()
+    }
+
     fn generation(&self) -> u64 {
-        self.scenes.generation().wrapping_add(self.tokens.generation).wrapping_add(self.pictures.arrivals()).wrapping_add(self.tooltip.generation())
+        self.scenes.generation()
+            .wrapping_add(self.tokens.generation)
+            .wrapping_add(self.pictures.arrivals())
+            .wrapping_add(self.tooltip.generation())
+            .wrapping_add(self.players.generation())
     }
 
     #[cfg(test)]
@@ -373,11 +390,12 @@ impl NativePage {
             };
         }
         self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
-        self.tokens.time = if strict {
+        let time = if strict {
             snapshot.seconds
         } else {
             crate::desktop::window::staged_at()
         };
+        self.tokens.time = time;
         let changed = self.resources.text.revision() != Some(snapshot.into());
         if changed {
             let prepared_before = self.prepared.take();
@@ -424,6 +442,7 @@ impl NativePage {
             self.text_cache.begin(env);
             self.labels.begin(env);
             self.letters.begin();
+            self.players.prepare(snapshot.session_id, &self.resources.images);
             self.rolls.begin(snapshot.session_id);
             self.tokens
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
@@ -612,7 +631,37 @@ impl NativePage {
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }
+        self.players.begin(time, strict || loom_host_active(), snapshot.session.instances().iter().map(|i| i.identity.0));
+        self.players.advance_images(&mut self.resources.images);
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Placing {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+    pub opacity: f32,
+    pub is_flat: bool,
+    pub background: u32,
+}
+
+impl Placing {
+    fn is_valid(&self) -> bool {
+        [self.x, self.y, self.zoom, self.opacity].iter().all(|v| v.is_finite()) && self.zoom > 0. && (0. ..=1.).contains(&self.opacity)
+    }
+
+    fn split(&self, surface: Surface) -> (super::Pose, Surface, Self) {
+        let pose = super::Pose { alpha: self.opacity.into(), flat: self.is_flat, ..Default::default() };
+        if self.zoom == 1. {
+            return (pose, surface, *self);
+        }
+        let [x, y] = [self.x, self.y].map(|v| (v * surface.scale).floor() / surface.scale);
+        let (dx, dy, zoom) = (self.x - x, self.y - y, f64::from(self.zoom));
+        let t = loom_render::geometry::Affine { a: zoom, b: 0., c: 0., d: zoom, tx: dx.into(), ty: dy.into() };
+        let shown = Surface { width: surface.width * self.zoom + dx, height: surface.height * self.zoom + dy, ..surface };
+        (super::Pose { t, ..pose }, shown, Self { x, y, ..*self })
     }
 }
 
@@ -684,8 +733,8 @@ impl DesktopPages {
         self.page(handle)?.draw(handle, surface)
     }
 
-    pub(crate) fn place(&mut self, handle: u64, surface: Surface, x: f32, y: f32, background: u32) -> Result<bool, Error> {
-        self.page(handle)?.place(handle, surface, x, y, background)
+    pub(crate) fn place(&mut self, handle: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
+        self.page(handle)?.place(handle, surface, placing)
     }
 
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
@@ -856,11 +905,9 @@ impl DesktopPage {
         &mut self,
         handle: u64,
         surface: Surface,
-        x: f32,
-        y: f32,
-        background: u32,
+        placing: Placing,
     ) -> Result<bool, Error> {
-        if !x.is_finite() || !y.is_finite() {
+        if !placing.is_valid() {
             return Err(Error::Geometry);
         }
         static TABS: std::sync::LazyLock<bool> =
@@ -871,7 +918,14 @@ impl DesktopPage {
         {
             return Err(Error::Effect);
         }
-        self.draw(handle, surface)?;
+        let (pose, shown, by) = placing.split(surface);
+        if self.presenter.pose(pose) {
+            self.last = None;
+        }
+        self.draw(handle, shown)?;
+        if self.presenter.reads_below {
+            return Err(Error::Effect);
+        }
         let scene = self.take().ok_or(Error::Resource)?;
         if self.root.tokens.moving
             || self.children.iter().enumerate().any(|(i, (_, _, page))| {
@@ -880,17 +934,17 @@ impl DesktopPage {
         {
             crate::desktop::window::loom_host_wake(1. / 60.);
         }
-        self.put(&scene, surface, x, y, background)
+        self.put(&scene, super::rect(placing.x, placing.y, surface.width * placing.zoom, surface.height * placing.zoom), by)
     }
 
-    pub(super) fn put(&self, scene: &Scene, surface: Surface, x: f32, y: f32, background: u32) -> Result<bool, Error> {
+    pub(super) fn put(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, Placing { x, y, opacity, background, .. }: Placing) -> Result<bool, Error> {
+        let background = super::faded(background, opacity.into());
         let by = gpui::point(gpui::px(x), gpui::px(y));
         let (zooms, is_seen) = super::stage(|stage| {
             if !stage.is_painting || stage.blend.is_some() {
                 return Err(Error::Effect);
             }
             let outer = *stage.clips.last().ok_or(Error::Geometry)?;
-            let bounds = super::rect(x, y, surface.width, surface.height);
             let shown = outer.intersect(&bounds);
             let before = stage.frame.items.len();
             let stops = stage.frame.stops.len();
@@ -968,8 +1022,8 @@ impl DesktopPage {
     }
 
     pub(crate) fn plays(&self) -> bool {
-        self.root.players.moves()
-            || self.children.iter().enumerate().any(|(i, (_, _, page))| self.active_children & (1 << i) != 0 && page.players.moves())
+        self.root.plays()
+            || self.children.iter().enumerate().any(|(i, (_, _, page))| self.active_children & (1 << i) != 0 && page.plays())
     }
 
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {

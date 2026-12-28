@@ -3,15 +3,17 @@ use crate::desktop::text;
 use loom_render::{
     Frame,
     drawing::Ink,
-    list::TextLine,
+    list::{Picture, TextLine},
     page_text::{
         TextOutput,
         caret_places::{CaretPlaces, FieldText},
         field::TextEdit,
         field_display::{FieldInks, FieldPaint},
         field_geometry::{FieldBytes, FieldLayout, Line, Placement, ShapedField},
+        field_speech::FieldSpeech,
     },
-    runtime::{Align, DisplayLayer, Op, PageLayout, Rgba, Size},
+    runtime::{Align, Bindings, DisplayLayer, Op, PageLayout, Rgba, Size, SpokenField},
+    search_icon::IconMark,
 };
 use std::ops::{Range, RangeInclusive};
 
@@ -27,6 +29,40 @@ impl<'a> Shape<'a> {
     pub(in crate::desktop) fn new(rows: &'a [TextLine], lines: &'a [Line], prefix: &'a str, edit: &'a TextEdit) -> Self {
         Self { rows, text: FieldText { prefix, edit, lines } }
     }
+
+    fn layout(&self, area: Frame, align: Align) -> Option<FieldLayout<'_, Self>> {
+        let FieldText { prefix, edit, lines } = self.text;
+        let first = self.rows.first()?;
+        let hint = prefix.is_empty() && edit.text().is_empty();
+        Some(FieldLayout {
+            edit,
+            bytes: FieldBytes::Plain { prefix: prefix.len() },
+            shape: self,
+            lines,
+            placement: Placement { area, clip: area, left: area.x, top: 0., hang: 0., text_width: area.width, overflow: 0. },
+            ascent: text::loom_text_ascent(first.block).into(),
+            descent: text::loom_text_descent(first.block).into(),
+            hint_at_end: hint && align == Align::End,
+            wraps: edit.multiline,
+            spot: None,
+        })
+    }
+}
+
+fn typed_rows<'a>(layout: &PageLayout, layer: &DisplayLayer, rows: &'a [TextLine]) -> &'a [TextLine] {
+    if layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
+        &rows[rows.partition_point(|row| row.tint.is_some())..]
+    } else {
+        rows
+    }
+}
+
+fn typed_lines(rows: &[TextLine], area: Frame) -> Vec<Line> {
+    let line = |row: &TextLine| {
+        let [left, right] = [-f32::MAX, f32::MAX].map(|x| text::loom_text_byte(row.block, row.line, x) as usize);
+        Line { start: left.min(right), end: left.max(right), lead: f64::from(row.x) - area.x, baseline: row.baseline.into() }
+    };
+    rows.iter().map(line).collect()
 }
 
 impl ShapedField for Shape<'_> {
@@ -50,6 +86,11 @@ impl ShapedField for Shape<'_> {
 
     fn is_right_to_left(&self, line: usize) -> bool {
         self.text.is_right_to_left(line)
+    }
+
+    fn is_backwards(&self, line: usize, byte: usize) -> bool {
+        let row = self.rows[line];
+        text::loom_text_right_to_left(row.block, row.line) && text::batch::glyph_edges(row, byte).rtl
     }
 
     fn extents(&self, line: usize, bytes: Range<usize>, mut emit: impl FnMut(RangeInclusive<f64>)) {
@@ -88,6 +129,40 @@ pub(in crate::desktop) fn shift(
     output.field_shift(area, size, &Shape::new(&drawn, &lines, &active.prefix, &active.edit), &lines, height, has_suffix)
 }
 
+pub(super) fn typed_area(
+    resources: &dyn Bindings,
+    layer: &DisplayLayer,
+    frame: Frame,
+    images: &[Picture],
+    icons: &[IconMark],
+    shift: f64,
+) -> Option<Frame> {
+    let tokens = resources.token_field(layer.instance).map(|tokens| tokens.editor);
+    let area = tokens.or_else(|| loom_render::page_text::field_clip(resources.layout()?, layer, frame, images, icons))?;
+    Some(Frame { x: area.x + shift, ..area })
+}
+
+pub(in crate::desktop) fn speech(resources: &dyn Bindings, layer: &DisplayLayer, glyphs: Op, field: &SpokenField<'_>) -> Option<FieldSpeech> {
+    let Op::Text { frame, color, align } = glyphs else {
+        return None;
+    };
+    let (rows, images, icons) = (
+        resources.text(layer, frame, color, align).ok()?,
+        resources.attachments(layer).ok()?,
+        resources.text_icons(layer).ok()?,
+    );
+    let shift = resources.search_shift(layer).ok()?;
+    let area = typed_area(resources, layer, frame, images, icons, shift)?;
+    let rows = typed_rows(resources.layout()?, layer, rows);
+    let lines = typed_lines(rows, area);
+    let mut speech = Shape::new(rows, &lines, &field.prefix, &field.edit).layout(area, align)?.speech(field.is_edited)?;
+    for line in speech.lines.iter_mut().flatten() {
+        line.frame.x -= layer.frame.x + shift;
+        line.frame.y -= layer.frame.y;
+    }
+    Some(speech)
+}
+
 pub(super) fn paint(
     layout: &PageLayout,
     layer: &DisplayLayer,
@@ -102,51 +177,13 @@ pub(super) fn paint(
         (None, Some(field)) => (&field.edit, &field.prefix),
         (None, None) => return None,
     };
-    let rows = if layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
-        &rows[rows.partition_point(|row| row.tint.is_some())..]
-    } else {
-        rows
-    };
-    let first = rows.first()?;
     let Op::Text { color, align, .. } = glyphs else {
         return None;
     };
-    let lines: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            let left = text::loom_text_byte(row.block, row.line, -f32::MAX) as usize;
-            let right = text::loom_text_byte(row.block, row.line, f32::MAX) as usize;
-            Line {
-                start: left.min(right),
-                end: left.max(right),
-                lead: f64::from(row.x) - area.x,
-                baseline: row.baseline.into(),
-            }
-        })
-        .collect();
-    let hint = prefix.is_empty() && edit.text().is_empty();
-    let field = FieldLayout {
-        edit,
-        bytes: FieldBytes::Plain {
-            prefix: prefix.len(),
-        },
-        shape: &Shape::new(rows, &lines, prefix, edit),
-        lines: &lines,
-        placement: Placement {
-            area,
-            clip: area,
-            left: area.x,
-            top: 0.,
-            hang: 0.,
-            text_width: area.width,
-            overflow: 0.,
-        },
-        ascent: text::loom_text_ascent(first.block).into(),
-        descent: text::loom_text_descent(first.block).into(),
-        hint_at_end: hint && align == Align::End,
-        wraps: edit.multiline,
-        spot: None,
-    };
+    let rows = typed_rows(layout, layer, rows);
+    let lines = typed_lines(rows, area);
+    let shape = Shape::new(rows, &lines, prefix, edit);
+    let field = shape.layout(area, align)?;
     let mut inks = FieldInks::from_theme(&layout.theme, Ink::NONE, Ink::NONE);
     inks.foreground = color;
     if let Some(caret) = active.and_then(|active| active.caret) {

@@ -5,7 +5,7 @@ use super::{
     mocks::Mocks,
     run::Log,
     values::{export, reason, with_inputs},
-    viewport::{Fallback, LayoutHost, Viewport},
+    viewport::{Fallback, Fonts, LayoutHost, Viewport},
 };
 use crate::{
     Value,
@@ -22,7 +22,7 @@ use loom_runtime::{
         keyboard::{KeyChord, SHIFT},
         page::ControlPage,
     },
-    display::{Display, Grid, Stage},
+    display::{Display, Grid, Stage, Theme},
     document::decode,
     environment::Environment,
     host::{Binding, Effect, Kind},
@@ -43,6 +43,24 @@ fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
             format!("{}: {e:?}", doc.functions[i as usize])
         }
         _ => reason(e),
+    }
+}
+
+const COLORS_AT_ONCE: usize = 64;
+
+fn components(theme: &Theme, color: &Value) -> Value {
+    let one = |color: &Value| {
+        color
+            .as_str()
+            .and_then(|name| theme.resolve_color(name))
+            .map_or(Value::Null, |rgba| {
+                Value::list(rgba.map(Value::Double).to_vec())
+            })
+    };
+    match color.as_list() {
+        Some(colors) if colors.len() > COLORS_AT_ONCE => Value::Null,
+        Some(colors) => Value::list(colors.iter().map(one).collect()),
+        None => one(color),
     }
 }
 
@@ -158,15 +176,26 @@ impl Screen<'_> {
         nearest_only: bool,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::run_with_layout(
-            p,
-            scenario,
-            nearest_only,
-            &mut Fallback,
-            Some(Fallback),
-            None,
-            play,
-        )
+        match p.fonts {
+            Fonts::Fixed => Self::run_with_layout(
+                p,
+                scenario,
+                nearest_only,
+                &mut Fallback,
+                Some(Fallback),
+                None,
+                play,
+            ),
+            Fonts::Host(open) => Self::run_with_layout(
+                p,
+                scenario,
+                nearest_only,
+                &mut *open(scenario),
+                None,
+                None,
+                play,
+            ),
+        }
     }
 
     pub(super) fn run_measured<T>(
@@ -553,6 +582,12 @@ impl Screen<'_> {
                                 call: None,
                             });
                         }
+                    } else if name == "theme.components"
+                        && !self.scenario.libraries.contains_key(name)
+                    {
+                        let color = args.first().unwrap_or(&Value::Null);
+                        let colors = components(&self.viewport.page.theme, color);
+                        immediate.push((slot, generation, colors));
                     }
                 }
                 Some(Target::Reply(request, branch, _)) => {

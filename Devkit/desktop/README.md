@@ -114,7 +114,7 @@ Past the edge of the window the text becomes a drag of the system, also from Loo
 
 `emit("dragFiles", paths)` in `onDrag` lets the pointer take files out of the window, to a folder or another program. `paths` is one path or a list. Missing files are left out, and only a document with `app` trust may do it. The press ends without a tap, and a picture of the pressed view follows the pointer until it leaves the window. A view that prevents capture has no picture. Letting go inside the window drops nothing, except on X11 after the pointer was outside: then a view with `dropKinds("files")` in the window gets the files. `demo/shelf.loom` shows it.
 
-A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a file is ready. It returns false once the button is up, and it shows no picture. A `LoomView` in a window calls `dragFiles(paths, picture:)` in the same way: the picture is an image with its place in the view, for example from `LoomModalMorph.controlImage`, and without one the pressed view is shown. Works on Wayland, X11, Windows and macOS. On X11 the host speaks XDND itself once the pointer leaves the window. Escape cancels the drag there while the window has the keyboard, and the desktop shows no sign of a refused place because GPUI can't change the pointer outside its windows.
+A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a file is ready. It returns false once the button is up, and it shows no picture. A `LoomView` in a window calls `dragFiles(paths, picture:)` in the same way: the picture is an image with its place in the view, for example from `LoomModalMorph.controlImage`, and without one the pressed view is shown. Works on Wayland, X11, Windows and macOS. On X11 the host speaks XDND itself once the pointer leaves the window or is over another window that lies on it. Escape cancels the drag there while the window has the keyboard, and the desktop shows no sign of a refused place because GPUI can't change the pointer outside its windows.
 
 With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --features capture drag_out -- --ignored` in `Devkit/gpui` drags files over windows that answer late, refuse them or go away, and over two windows of the same program.
 
@@ -850,7 +850,7 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 }
 ```
 
-Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
+Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. An address for another program, such as `tg:`, passes only when the page itself asks for it: by a link, a form, a script or a redirect. Before WebKitGTK 2.52 a script of the page can set `location` to one only right after a click in the page. A web address that a frame asks for is a clicked link or a new window only in the ten seconds after a press of a button or a key in the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 

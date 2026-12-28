@@ -12,6 +12,7 @@ use loom_runtime::{
     model::Frame,
     session::{EvaluatedProperty, Session},
 };
+use std::cell::RefCell;
 
 pub(super) fn rows(text: &str, max_width: f64) -> impl Iterator<Item = (usize, usize)> {
     let columns = (max_width / 7.).floor().max(1.) as usize;
@@ -36,11 +37,17 @@ pub(super) fn rows(text: &str, max_width: f64) -> impl Iterator<Item = (usize, u
     })
 }
 
-pub(super) fn measure(text: &str, max_width: f64) -> (f64, usize) {
+fn measure(text: &str, max_width: f64) -> (f64, usize) {
     let (width, lines) = rows(text, max_width).fold((0, 0), |(width, lines), (_, count)| {
         (width.max(count), lines + 1)
     });
     (width as f64 * 7., lines)
+}
+
+#[derive(Clone, Copy)]
+pub enum Fonts {
+    Fixed,
+    Host(fn(&Scenario) -> Box<dyn LayoutHost>),
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +66,14 @@ impl Fallback {
     }
 }
 impl TextHost for Fallback {
+    fn text_lines(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        _: &Session<'_>,
+    ) -> Option<(f64, usize)> {
+        Some(measure(item.text, width))
+    }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
         TextAnswer {
             size: self.size(item.text, max_width, item.line_limit).0,
@@ -79,7 +94,13 @@ impl TextHost for Fallback {
     }
 }
 
-pub(super) trait LayoutHost {
+pub trait LayoutHost {
+    fn lines(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        session: &Session<'_>,
+    ) -> Option<(f64, usize)>;
     fn show(
         &mut self,
         page: &mut PageLayout,
@@ -90,6 +111,14 @@ pub(super) trait LayoutHost {
 }
 
 impl<T: TextHost> LayoutHost for T {
+    fn lines(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        session: &Session<'_>,
+    ) -> Option<(f64, usize)> {
+        self.text_lines(item, width, session)
+    }
     fn show(
         &mut self,
         page: &mut PageLayout,
@@ -109,7 +138,7 @@ impl<T: TextHost> LayoutHost for T {
 pub(super) struct Viewport<'a> {
     pub page: PageLayout,
     pub size: Size,
-    host: &'a mut dyn LayoutHost,
+    host: RefCell<&'a mut dyn LayoutHost>,
 }
 
 pub(super) fn record(frame: Frame) -> Value {
@@ -149,7 +178,25 @@ impl<'a> Viewport<'a> {
         page.layout.right_to_left = scenario.direction.as_deref() == Some("rtl");
         page.theme =
             loom_runtime::display::Theme::standard(scenario.theme.as_deref() == Some("dark"));
-        Self { page, size, host }
+        Self {
+            page,
+            size,
+            host: RefCell::new(host),
+        }
+    }
+    pub fn lines(
+        &self,
+        session: &Session<'_>,
+        index: usize,
+        text: &str,
+        width: f64,
+    ) -> Option<(f64, usize)> {
+        let item = TextItem {
+            text,
+            line_limit: 0,
+            instance: index as u32,
+        };
+        self.host.borrow_mut().lines(item, width, session)
     }
     pub fn show(
         &mut self,
@@ -157,7 +204,7 @@ impl<'a> Viewport<'a> {
         now: f64,
         reduces_motion: bool,
     ) -> Result<(), String> {
-        self.host.show(
+        self.host.get_mut().show(
             &mut self.page,
             session,
             self.size,

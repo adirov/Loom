@@ -491,6 +491,17 @@ impl PageImages {
         self.revision = Some(stamp);
         Ok(true)
     }
+
+    pub fn placed_pictures(&self) -> impl Iterator<Item = &[Picture]> {
+        self.drawings.iter().map(|drawing| drawing.list().pictures)
+    }
+
+    pub fn set_picture_time(&mut self, slot: usize, handle: u32, time: f64) -> bool {
+        self.drawings
+            .get_mut(slot)
+            .is_some_and(|drawing| drawing.set_time(handle, time))
+    }
+
     pub fn drawing(
         &self,
         layer: &DisplayLayer,

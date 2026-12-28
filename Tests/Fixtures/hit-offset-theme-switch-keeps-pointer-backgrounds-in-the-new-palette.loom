@@ -1,0 +1,9 @@
+state taps = 0
+ZStack(alignment: .topLeading) {
+    HStack { Text("Send") }.frame(width: 80, height: 36).background("#663399")
+        .hoverColor(.accent).pressColor(.red).onTap { taps += 1 }.id("themed")
+    HStack { Text("Cancel") }.frame(width: 80, height: 36).offset(x: 90)
+        .background(.surface).hoverColor("#008844").id("literal")
+    HStack { Text("Help") }.frame(width: 80, height: 36).offset(x: 180)
+        .background(.surface).pressColor(.green).onTap { taps += 1 }.id("pressOnly")
+}.fillWidth().fillHeight()

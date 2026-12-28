@@ -1,0 +1,9 @@
+state lx = -1
+state ly = -1
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 50, height: 50).background("#ff0000").offset(x: 10, y: 20).onDoubleTap { lx = x; ly = y }.onTap {}.id("leaf")
+        }.frame(width: 120, height: 120).offset(x: 30, y: 40)
+    }.frame(width: 200, height: 200).offset(x: 50, y: 60).id("outer")
+}.fillWidth().fillHeight()

@@ -119,9 +119,18 @@ fn render(
         rounded_clip: false,
         transformed: false,
         depth: 0,
+        flat_frost: false,
+        behind: None,
     };
     painter.draw(&mut image, list.commands, Edges::frame(frame))?;
     Ok(image)
+}
+
+#[derive(Clone, Copy)]
+struct Behind<'a> {
+    layer: &'a PictureLayer,
+    place: Affine,
+    parent: Option<&'a Behind<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -135,9 +144,30 @@ struct Painter<'a> {
     rounded_clip: bool,
     transformed: bool,
     depth: usize,
+    flat_frost: bool,
+    behind: Option<&'a Behind<'a>>,
 }
 
-impl Painter<'_> {
+impl<'a> Painter<'a> {
+    pub(super) fn under<'b>(&self, behind: &'b Behind<'b>) -> Painter<'b>
+    where
+        'a: 'b,
+    {
+        Painter {
+            list: self.list,
+            runtime: self.runtime,
+            glyphs: self.glyphs,
+            pictures: self.pictures,
+            scale: self.scale,
+            effects: self.effects,
+            rounded_clip: self.rounded_clip,
+            transformed: self.transformed,
+            depth: self.depth,
+            flat_frost: self.flat_frost,
+            behind: Some(behind),
+        }
+    }
+
     fn draw(
         &self,
         image: &mut PictureLayer,
@@ -248,6 +278,7 @@ impl Painter<'_> {
             Layer::Transform(t) => {
                 return Self {
                     transformed: self.transformed || t != Affine::IDENTITY,
+                    flat_frost: self.flat_frost || !t.straight() || t.inverse().is_none(),
                     ..*self
                 }
                 .turned(image, t, children, clip);
@@ -274,9 +305,14 @@ impl Painter<'_> {
             right: area.columns.end as f64,
             bottom: area.rows.end as f64,
         };
-        Self {
+        let behind = Behind {
+            layer: &*image,
+            place: Affine::IDENTITY,
+            parent: self.behind,
+        };
+        Painter {
             rounded_clip: self.rounded_clip || mask.is_some(),
-            ..*self
+            ..self.under(&behind)
         }
         .draw(&mut group, children, whole)?;
         if !integral(bounds) {

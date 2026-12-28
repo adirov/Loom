@@ -67,6 +67,7 @@ extension LoomView {
         scrollByUser(e, by: 0)
     }
     func visibleOffsetY(_ e: Element) -> CGFloat {
+        if e.kind == .hscroll { return 0 }
         if rustScrollSurface { return rustPage?.jump(e).map { CGFloat($0.value) } ?? e.scrollPosition }
         guard let layer = e.renderObject as? ScrollLayer else { return e.scrollPosition }
         return LoomScrollMotionPlan.resolvedVisibleOffsetY(scrollOffsetY: e.scrollPosition, hasActiveNavigation: layer.activeNavigation != nil, residualOffsetY: layer.residualOffsetY())

@@ -11,7 +11,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
     private let lock = NSLock()
     private let sending = NSLock()
     private let tones = NotificationTones()
-    private var names: [String] = []
+    private var names: [UInt32: [String]] = [:]
     private let questions = HostReplies<[String]?>()
     private let inhibitions = HostReplies<Bool?>()
     private let replies = HostReplies<UInt32?>()
@@ -71,12 +71,9 @@ public final class HostNotificationBus: DesktopNotificationBus {
     private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
         switch kind {
         case 1:
-            lock.withLock { names.append(text) }
+            lock.withLock { names[id, default: []].append(text) }
         case 2:
-            let names = lock.withLock {
-                defer { self.names = [] }
-                return self.names
-            }
+            let names = lock.withLock { self.names.removeValue(forKey: id) ?? [] }
             questions.answer(id, code == 1 ? names : nil)
         case 3:
             replies.answer(id, code == 0 ? nil : code)

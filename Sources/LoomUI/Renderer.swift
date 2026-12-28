@@ -1294,14 +1294,14 @@ final class Renderer {
         weak var layer: CALayer?
     }
 
+    private func attachedLayers(in e: Element) -> [LoomLayer] {
+        if let layer = e.renderObject as? LoomLayer, layer.superlayer != nil { return [layer] }
+        return e.children.flatMap(attachedLayers)
+    }
+
     func ghostRow(_ row: Element, key: Value) {
         guard key != .null, pendingGhosts[key] == nil else { return }
-        var tops: [LoomLayer] = []
-        func collect(_ x: Element) {
-            if let l = x.renderObject as? LoomLayer, l.superlayer != nil { tops.append(l); return }
-            x.children.forEach(collect)
-        }
-        collect(row)
+        let tops = attachedLayers(in: row)
         guard tops.count == 1, let top = tops.first, let host = top.superlayer, let ghost = snapshot(top) else { return }
         LoomLayerTransaction.begin(animated: false)
         host.insertSublayer(ghost, above: top)
@@ -1408,16 +1408,7 @@ final class Renderer {
                 return leave(f, LoomExit(e, root: e, ownFade: own, animation: animation), masks: [])
             }
         }
-        var tops: [LoomLayer] = []
-        if let top = e.renderObject as? LoomLayer, top.superlayer != nil {
-            tops.append(top)
-        } else {
-            func collect(_ x: Element) {
-                if let l = x.renderObject as? LoomLayer, l.superlayer != nil { tops.append(l); return }
-                x.children.forEach(collect)
-            }
-            collect(e)
-        }
+        let tops = attachedLayers(in: e)
         let exits = tops.map { LoomExit($0.owner ?? e, root: e, ownFade: own, animation: animation) }
         let blurredExits = crossfade == nil && !ghost && LoomExitLifting.used ? Renderer.blurredExits(tops: tops, exits: exits) : []
         let liftedLayers = blurredExits.isEmpty ? Set<ObjectIdentifier>() : Set(blurredExits.map { ObjectIdentifier($0.layer) })

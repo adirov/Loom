@@ -149,6 +149,7 @@ impl Hosted {
 
 pub(super) struct Source {
     space: Affine,
+    page_alpha: f64,
     wholes: Vec<Whole>,
     waves: Vec<(usize, Wave)>,
     arrivals: Vec<(usize, Rc<Arrival>)>,
@@ -167,6 +168,7 @@ pub(super) struct Source {
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
     slides: Vec<(Range<usize>, Slide)>,
+    cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
     saved: Option<Rc<Recorded>>,
     entered: Option<Pose>,
 }
@@ -193,6 +195,9 @@ impl Source {
             whole.items = span(&whole.items);
         }
         for (part, _) in &mut self.slides {
+            *part = span(part);
+        }
+        for (part, ..) in &mut self.cuts {
             *part = span(part);
         }
         for (at, _) in &mut self.lenses {
@@ -225,6 +230,7 @@ impl Source {
         self.colors.extend(below.colors);
         self.matched.extend(below.matched);
         self.slides.extend(below.slides);
+        self.cuts.extend(below.cuts);
         self.arrivals.extend(below.arrivals.into_iter().map(|(at, child)| (at + count, child)));
         self.media.extend(below.media.into_iter().map(|(at, hosted)| (at + count, hosted)));
         self.drops.extend(below.drops.into_iter().map(|(at, drop)| (at + count, drop)));
@@ -244,6 +250,36 @@ impl Source {
             adjust_opacity(shape, stops, factor);
         }
     }
+}
+
+#[derive(Clone)]
+pub(super) struct Cut {
+    at: usize,
+    items: Range<usize>,
+    frame: Frame,
+    radii: [f64; 4],
+    outer: gpui::Bounds<gpui::Pixels>,
+}
+
+impl Cut {
+    fn holds(&self, clip: [f32; 4], scale: f64) -> bool {
+        let [own, outer] = [self.sides(Default::default(), scale), sides(&self.outer)];
+        (0..4).all(|at| if at < 2 { clip[at] > own[at].max(outer[at]) - 1e-3 } else { clip[at] < own[at].min(outer[at]) + 1e-3 })
+    }
+
+    fn sides(&self, slid: drawing::Slid, scale: f64) -> [f32; 4] {
+        let Frame { x, y, width, height } = self.frame;
+        let ([width, height], radii) = grown(slid, [width, height], self.radii);
+        let mut frame = Frame { x: x + slid.by[0], y: y + slid.by[1], width, height };
+        if radii != [0.; 4] {
+            frame = loom_render::geometry::Edges::frame(frame).device(scale, false).points(scale);
+        }
+        sides(&gpui::bounds(gpui::point(gpui::px(frame.x as f32), gpui::px(frame.y as f32)), gpui::size(gpui::px(frame.width as f32), gpui::px(frame.height as f32))))
+    }
+}
+
+fn sides(bounds: &gpui::Bounds<gpui::Pixels>) -> [f32; 4] {
+    [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
 }
 
 #[derive(Default)]
@@ -358,8 +394,9 @@ pub(super) fn walk(
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
-        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, 0, scene, source, start..end) };
-        batch.sources.push(captured(batch, source.id, start..end, [base, first_whole], alpha, Marked { joined, arrivals, scales, fades, colors, matched, slides, entered: source.entered }));
+        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, [0; 2], scene, source, start..end) };
+        let cuts = moving_cuts(batch, [0; 2], scene, source, start..end);
+        batch.sources.push(captured(batch, source.id, start..end, [base, first_whole], alpha, Marked { joined, arrivals, scales, fades, colors, matched, slides, cuts, entered: source.entered }));
     }
     for source in sources().filter(|source| source.is_unseen) {
         hold_unseen(batch, scene, source, alpha, &mut draw)?;
@@ -380,12 +417,12 @@ fn hold_unseen(
     let (wholes, depth, clip) = (batch.wholes.len(), batch.depth, stage(|s| s.clips.last().copied()));
     let keeps_wholes = std::mem::replace(&mut batch.keeps_wholes, true);
     let (waves, arrivals, whole) = (batch.waves.len(), batch.arrivals.len(), source.start..source.end);
-    let marked = batch.marks.found.len();
+    let marked = batch.marks.count();
     draw(batch, source.start + 1..source.end)?;
     batch.keeps_wholes = keeps_wholes;
     let items = start..marks().0;
-    let slides = slides(batch, marked, scene, source, items.clone());
-    batch.marks.found.truncate(marked);
+    let (slides, cuts) = (slides(batch, marked, scene, source, items.clone()), moving_cuts(batch, marked, scene, source, items.clone()));
+    batch.marks.truncate(marked);
     batch.sources.push(Source {
         wholes: batch.wholes.split_off(wholes).into_iter().filter(|whole| whole.depth == depth && whole.clip == clip).collect(),
         waves: batch.waves.split_off(waves),
@@ -397,6 +434,7 @@ fn hold_unseen(
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
         space: batch.exit_space,
+        page_alpha: batch.pose.alpha,
         alpha,
         id: source.id,
         stops: batch.stops.split_off(stops).into_iter().map(|(_, area, reach)| (area, reach)).collect(),
@@ -405,6 +443,7 @@ fn hold_unseen(
         colors: source.colors.iter().filter(|(span, _)| *span == whole).map(|(_, track)| (items.clone(), track.clone())).collect(),
         matched: source.matched.iter().take(1).map(|&(_, element)| (items.clone(), element)).collect(),
         slides,
+        cuts,
         items,
         saved: None,
         entered: None,
@@ -425,7 +464,7 @@ fn hold_unseen(
 
 fn slides(
     batch: &Batch<'_>,
-    from: usize,
+    [from, _]: [usize; 2],
     scene: &drawing::Scene,
     source: &drawing::ExitSource,
     items: Range<usize>,
@@ -441,6 +480,46 @@ fn slides(
     found.collect()
 }
 
+pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell) -> Option<usize> {
+    let &(at, ..) = batch.marks.found.last().filter(|_| batch.marks.depth > 0)?;
+    let (start, outer) = stage(|s| Some((s.frame.items.len(), *s.clips.last()?)))?;
+    let magnitude = space.magnitude();
+    batch.marks.cuts.push(Cut {
+        at,
+        items: start..start,
+        frame: space.bounds(shell.frame),
+        radii: shell.radii.map(|radius| radius * magnitude),
+        outer,
+    });
+    Some(batch.marks.cuts.len() - 1)
+}
+
+pub(super) fn close(batch: &mut Batch<'_>, cut: Option<usize>) {
+    if let Some(cut) = cut.and_then(|at| batch.marks.cuts.get_mut(at)) {
+        cut.items.end = stage(|s| s.frame.items.len());
+    }
+}
+
+fn moving_cuts(
+    batch: &Batch<'_>,
+    [_, from]: [usize; 2],
+    scene: &drawing::Scene,
+    source: &drawing::ExitSource,
+    items: Range<usize>,
+) -> Vec<(Range<usize>, Cut, Option<Slide>)> {
+    let motion = &scene.exits.slides;
+    if source.slides.is_empty() {
+        return Vec::new();
+    }
+    let found = batch.marks.cuts.get(from..).unwrap_or_default().iter().filter(|cut| (source.start..source.end).contains(&cut.at));
+    let cuts: Vec<_> = found.filter_map(|cut| {
+        let span = cut.items.start.max(items.start)..cut.items.end.min(items.end);
+        let slide = || Some(Slide { motion: motion.clone(), part: motion.find(source.slides.clone(), cut.at)?, since: scene.exits.time, grows: true });
+        (!span.is_empty()).then(|| (span, cut.clone(), slide()))
+    }).collect();
+    if cuts.iter().any(|(.., slide)| slide.is_some()) { cuts } else { Vec::new() }
+}
+
 #[derive(Default)]
 struct Marked {
     joined: Vec<Rc<Lens>>,
@@ -450,12 +529,13 @@ struct Marked {
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
     slides: Vec<(Range<usize>, Slide)>,
+    cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
     entered: Option<Pose>,
 }
 
 fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]: [usize; 2], alpha: f64, marked: Marked) -> Source {
     let Range { start, end } = items;
-    let Marked { joined, arrivals, scales, fades, colors, matched, slides, entered } = marked;
+    let Marked { joined, arrivals, scales, fades, colors, matched, slides, cuts, entered } = marked;
     let is_drawn = |(at, wave): &&(usize, Wave)| {
         (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
     };
@@ -467,6 +547,7 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]
             .collect(),
         waves: batch.waves.iter().filter(is_drawn).copied().collect(),
         space: batch.exit_space,
+        page_alpha: batch.pose.alpha,
         scroll_snap: batch.scroll_snap,
         lenses: batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect(),
         joined,
@@ -483,6 +564,7 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]
         colors,
         matched,
         slides,
+        cuts,
         saved: None,
         entered,
     }
@@ -504,7 +586,7 @@ pub(super) fn keep_settled(
     }
     let count = || stage(|s| s.frame.items.len());
     let (start, base, before) = (count(), batch.lenses.len(), batch.sources.len());
-    let (arrivals, marks, wholes) = (batch.arrivals.len(), batch.marks.found.len(), batch.wholes.len());
+    let (arrivals, marks, wholes) = (batch.arrivals.len(), batch.marks.count(), batch.wholes.len());
     let keeps_wholes = std::mem::replace(&mut batch.keeps_wholes, true);
     unshown(batch, |batch| {
         let drawn = draw(batch);
@@ -513,7 +595,7 @@ pub(super) fn keep_settled(
         let end = count();
         if start < end {
             let nested: Vec<_> = batch.arrivals[arrivals..].iter().map(|(_, slot, child)| (*slot - start, child.clone())).collect();
-            let marked = |source| Marked { arrivals: nested.clone(), slides: slides(batch, marks, scene, source, start..end), ..Marked::default() };
+            let marked = |source| Marked { arrivals: nested.clone(), slides: slides(batch, marks, scene, source, start..end), cuts: moving_cuts(batch, marks, scene, source, start..end), ..Marked::default() };
             let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, source.id, start..end, [base, wholes], alpha, marked(source))).collect();
             preserve(&mut kept);
             batch.sources.truncate(before);
@@ -537,7 +619,7 @@ pub(super) fn keep(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> R
 fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>) -> Result<(), Error> {
     let start = stage(|s| s.frame.items.len());
     let (lenses, wholes, waves, stops) = (batch.lenses.len(), batch.wholes.len(), batch.waves.len(), batch.stops.len());
-    let (arrivals, marks, joined, swaps) = (batch.arrivals.len(), batch.marks.found.len(), batch.joined.len(), batch.swapped.len());
+    let (arrivals, marks, joined, swaps) = (batch.arrivals.len(), batch.marks.count(), batch.joined.len(), batch.swapped.len());
     let bending = batch.bending.take();
     let drawn = draw(batch);
     batch.bending = bending;
@@ -547,7 +629,7 @@ fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<()
     batch.waves.truncate(waves);
     batch.stops.truncate(stops);
     batch.arrivals.truncate(arrivals);
-    batch.marks.found.truncate(marks);
+    batch.marks.truncate(marks);
     batch.joined.truncate(joined);
     batch.swapped.truncate(swaps);
     batch.exit_media.split_off(&start);
@@ -726,7 +808,7 @@ impl Groups {
                 let Some(items) = record.items.get(source.items.clone()) else {
                     continue;
                 };
-                let share = alpha.map_or(1., |alpha| alpha / source.alpha);
+                let share = alpha.map_or(batch.pose.alpha / source.page_alpha, |alpha| alpha / source.alpha);
                 let (boost, opacity) = ((pose.opacity * share).max(1.), (pose.opacity * share).min(1.));
                 let geometry = sample.geometry.filter(|_| items.iter().all(|item| {
                     matches!(&item.shape, Shape::Image(image) if image.radii == Default::default() && covers(&item.clip, &item.shape))
@@ -884,6 +966,9 @@ impl Groups {
                                 .filter(|(span, _)| geometry.is_none() && span.contains(&index))
                                 .map(|(_, slide)| slide.at(sample.time, from.a));
                             let masks_only = masks.iter().any(|part| part.contains(&local));
+                            let own = source.clip(index, &item.clip, slid.map_or([0.; 2], |slid| slid.by), sample.time, f64::from(s.scale))
+                                .filter(|_| geometry.is_none());
+                            let within = own.unwrap_or(item.clip);
                             if cuts_anew && !masks_only && let Some(whole) = whole(index) {
                                 if index == whole.items.start {
                                     batch.quad(s, whole.placed(scale, by), whole.opacity * fade * opacity)?;
@@ -896,7 +981,7 @@ impl Groups {
                                 && s.fades_part_by_part()
                             {
                                 let place = |v: f32, axis: usize| (f64::from(v) * scale + by[axis]) as f32;
-                                let clip = stretched(&item.clip, scale, place).intersect(seen);
+                                let clip = stretched(&within, scale, place).intersect(seen);
                                 let factor = if masks_only { 1. } else { fade * opacity };
                                 let mut drop = *drop;
                                 if let Some(slid) = slid {
@@ -966,14 +1051,14 @@ impl Groups {
                                     source.fade(local, &mut shape, &mut s.frame.stops, factor);
                                 }
                             }
-                            let mut clip = item.clip;
+                            let mut clip = within;
                             if let Some(seen) = &seen && scales {
                                 let place = |value: f32, axis: usize| (f64::from(value) * size + [x, y][axis]) as f32;
                                 stretch(&mut shape, size, place);
                                 if let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
                                     *zooms = s.zooms(*scale);
                                 }
-                                clip = if geometry.is_some() || covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, size, place).intersect(seen) };
+                                clip = if geometry.is_some() || own.is_none() && covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, size, place).intersect(seen) };
                             } else if let Some(seen) = &seen {
                                 clip = if geometry.is_some() { *seen } else { clip.intersect(seen) };
                             }
@@ -1215,6 +1300,29 @@ fn mask_parts(items: &[Item]) -> Vec<Range<usize>> {
         }
     }
     parts
+}
+
+impl Source {
+    fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, by: [f64; 2], time: f64, scale: f64) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let mut kept = sides(clip);
+        let cuts: Vec<_> = self.cuts.iter().filter(|(span, cut, _)| span.contains(&index) && cut.holds(kept, scale)).collect();
+        cuts.iter().find(|(.., slide)| slide.is_some())?;
+        let is_near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let outer = sides(&cuts[0].1.outer);
+        for (at, side) in kept.iter_mut().enumerate() {
+            if cuts.iter().any(|(_, cut, _)| is_near(cut.sides(Default::default(), scale)[at], *side)) {
+                *side = outer[at];
+            } else if !is_near(outer[at], *side) {
+                *side += by[at % 2] as f32;
+            }
+        }
+        for (_, cut, slide) in &cuts {
+            let now = cut.sides(slide.as_ref().map(|slide| slide.at(time, self.space.a)).unwrap_or_default(), scale);
+            kept = std::array::from_fn(|at| if at < 2 { kept[at].max(now[at]) } else { kept[at].min(now[at]) });
+        }
+        let [left, top, right, bottom] = kept.map(gpui::px);
+        Some(gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right.max(left), bottom.max(top))))
+    }
 }
 
 impl Slide {
@@ -1734,6 +1842,7 @@ mod tests {
             wholes: Vec::new(),
             waves: vec![(1, Wave { id: 5, layer: 0, offset: [0.; 2], t, key: 9 })],
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
@@ -1750,6 +1859,7 @@ mod tests {
             colors: Vec::new(),
             matched: vec![(1..2, 42)],
             slides: vec![(1..2, Default::default())],
+            cuts: Vec::new(),
             saved: None,
             entered: None,
         }];
@@ -1770,6 +1880,7 @@ mod tests {
             waves: Vec::new(),
             colors: Vec::new(),
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             arrivals: Vec::new(),
@@ -1785,6 +1896,7 @@ mod tests {
             fades: Vec::new(),
             matched: Vec::new(),
             slides: Vec::new(),
+            cuts: Vec::new(),
             saved: None,
             entered: None,
         };
@@ -2010,6 +2122,7 @@ mod tests {
             wholes: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
@@ -2022,6 +2135,7 @@ mod tests {
             colors: Vec::new(),
             matched: Vec::new(),
             slides: Vec::new(),
+            cuts: Vec::new(),
             saved: None,
             entered: None,
         };
@@ -2207,6 +2321,7 @@ mod tests {
             wholes: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: snaps[0],
             lenses: Vec::new(),
             joined: Vec::new(),
@@ -2223,6 +2338,7 @@ mod tests {
             colors: Vec::new(),
             matched: Vec::new(),
             slides: Vec::new(),
+            cuts: Vec::new(),
             saved: None,
             entered: None,
         };

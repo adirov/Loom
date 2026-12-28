@@ -113,7 +113,7 @@ impl<'a> Painter<'a> {
         if !device.is_finite() {
             return Err(Error::Geometry.into());
         }
-        let (content, whole) = self.isolated(image, children)?;
+        let (content, whole) = self.isolated_under(image, device, children)?;
         let area = content.area().clone();
         let (width, height) = (
             (area.columns.end - area.columns.start) as usize,
@@ -139,6 +139,15 @@ impl<'a> Painter<'a> {
     /// The children drawn upright into a blank layer of the picture's size,
     /// with the edges of the whole layer.
     pub(super) fn isolated(&self, image: &PictureLayer, children: &[Command]) -> Result<(PictureLayer, Edges), PaintError> {
+        self.isolated_under(image, Affine::IDENTITY, children)
+    }
+
+    pub(super) fn isolated_under(
+        &self,
+        image: &PictureLayer,
+        place: Affine,
+        children: &[Command],
+    ) -> Result<(PictureLayer, Edges), PaintError> {
         let mut content = image.empty();
         let area = content.area().clone();
         let whole = Edges {
@@ -147,7 +156,12 @@ impl<'a> Painter<'a> {
             right: area.columns.end as f64,
             bottom: area.rows.end as f64,
         };
-        self.draw(&mut content, children, whole)?;
+        let behind = super::Behind {
+            layer: image,
+            place,
+            parent: self.behind,
+        };
+        self.under(&behind).draw(&mut content, children, whole)?;
         Ok((content, whole))
     }
 

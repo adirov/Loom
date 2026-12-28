@@ -58,6 +58,10 @@ fn sizes(v: Values<'_>, args: &[Value]) -> Result<(f64, Vec<(usize, f64)>)> {
     Ok((base, runs))
 }
 
+pub(crate) fn answers(name: &str) -> bool {
+    matches!(name, "text.lines" | "text.clusters")
+}
+
 pub(crate) fn answer(
     c: &Constants<'_>,
     a: &mut Arena,
@@ -65,7 +69,7 @@ pub(crate) fn answer(
     name: &str,
     args: &[Value],
 ) -> Result<Option<Value>> {
-    if !matches!(name, "text.lines" | "text.clusters") {
+    if !answers(name) {
         return Ok(None);
     }
     let v = Values {

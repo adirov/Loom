@@ -1201,6 +1201,7 @@ pub(super) fn shape<'a>(
                         radius: radius as f32,
                         color: font.color,
                         covers_text: false,
+                        block: None,
                     })?;
                 }
             }

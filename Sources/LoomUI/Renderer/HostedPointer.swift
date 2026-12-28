@@ -10,9 +10,9 @@ extension Screen {
 
     private var shownCursors: [UInt32] { underPointer.flatMap(\.shownCursors) + [shownCursor ?? nil].compactMap { $0 } }
 
-    var tooltip: (text: String, at: CGPoint)? {
-        if let drag = painter.textDrag, drag.isActive { return (drag.label, placement.apply(drag.pointer)) }
-        if !isUnderMenu, let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at)) }
+    var tooltip: (text: String, at: CGPoint, palette: Palette)? {
+        if let drag = painter.textDrag, drag.isActive { return (drag.label, placement.apply(drag.pointer), painter.palette) }
+        if !isUnderMenu, let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at), painter.palette) }
         return underPointer.lazy.filter(isNested).compactMap(\.tooltip).first ?? nested.values.lazy.compactMap(\.tooltip).first
     }
 

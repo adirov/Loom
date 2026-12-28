@@ -1,3 +1,4 @@
+use super::fills::FillImage;
 use loom_runtime::display::{ShaderTexture, TextureFilter, TextureSource, TextureWrap};
 use loom_shader_program::Detail;
 use std::{array::from_fn, sync::Arc};
@@ -176,6 +177,33 @@ pub(super) fn sample_rgba(columns: usize, rows: usize, rgba: &[u8], uv: [f32; 2]
             [0, 1, 2, 3].map(|c| f32::from(rgba[i + c]) / 255.)
         })
     })
+}
+
+pub(super) fn sample_layer(image: &FillImage, at: [f32; 2], size: [f32; 2]) -> Color {
+    let density = [image.width as f32 / size[0], image.height as f32 / size[1]];
+    let [x, y] = from_fn(|i| at[i] * density[i] - 0.5);
+    if !(x > -1. && y > -1. && x < image.width as f32 && y < image.height as f32) {
+        return [0.; 4];
+    }
+    let (left, top) = ((x + 1.) as i32 - 1, (y + 1.) as i32 - 1);
+    let (right, bottom) = (x - left as f32, y - top as f32);
+    let (above, below) = ((1. - bottom) / 255., bottom / 255.);
+    let texel = |x: i32, y: i32| {
+        let place = place(TextureWrap::Zero, x, image.width as i32).zip(place(TextureWrap::Zero, y, image.height as i32));
+        place.map_or([0; 4], |(x, y)| image.pixels.as_chunks::<4>().0[y * image.width + x])
+    };
+    let mut color = [0.; 4];
+    for (pixel, share) in [
+        (texel(left, top), (1. - right) * above),
+        (texel(left + 1, top), right * above),
+        (texel(left, top + 1), (1. - right) * below),
+        (texel(left + 1, top + 1), right * below),
+    ] {
+        for (sum, v) in color.iter_mut().zip(pixel) {
+            *sum += f32::from(v) * share;
+        }
+    }
+    color
 }
 
 pub(super) fn sample(texture: Option<&ShaderTexture>, picture: Option<&FillPicture>, uv: [f32; 2], detail: Detail) -> Color {

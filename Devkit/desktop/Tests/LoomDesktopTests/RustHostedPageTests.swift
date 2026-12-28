@@ -6,10 +6,41 @@ import LoomCore
 import XCTest
 
 final class RustHostedPageTests: XCTestCase {
-    func testTheRustPageDrawsAsSwiftAfterPressesThatChangeItsState() throws {
+    private let size = CGSize(width: 400, height: 240)
+
+    private func open(_ source: String, _ size: CGSize, _ parts: [String: Screen] = [:]) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        screen.embedded = { parts[$0] }
+        return screen
+    }
+
+    private func compare(_ message: String = "", _ picture: (Bool) throws -> (Data, pages: [Screen], count: Int)) throws {
         let was = RustHostedPage.isOn
         defer { RustHostedPage.isOn = was }
-        let size = CGSize(width: 400, height: 240)
+        let shown = try [true, false].map { rust in
+            RustHostedPage.isOn = rust
+            let (data, pages, count) = try picture(rust)
+            for page in pages {
+                XCTAssertEqual(page.drawsRustPage, rust, message)
+                XCTAssertEqual(page.runtime.value(of: "count"), .int(count), message)
+            }
+            return data
+        }
+        XCTAssertEqual(shown[0], shown[1], message)
+    }
+
+    private func counter(_ width: Int) -> String {
+        """
+        state count = 0
+        VStack {
+            Text("Pressed \\(count) times")
+            Button("Press me").frame(width: \(width), height: 60).onTap { count += 1 }
+            if count == 0 { Text("Leaves").transition("fade/3/linear|fade/3/linear") }
+        }
+        """
+    }
+
+    func testTheRustPageDrawsAsSwiftAfterPressesThatChangeItsState() throws {
         let source = """
         state count = 0
         VStack(spacing: 16) {
@@ -17,53 +48,33 @@ final class RustHostedPageTests: XCTestCase {
             Button("Press me").frame(width: 400, height: 100).onTap { count += 1 }
         }
         """
-        let press: [Options.Step] = [.click(200, 150), .wait(1), .click(200, 150), .wait(1)]
-        func picture(rust: Bool) throws -> Data {
-            RustHostedPage.isOn = rust
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-            let data = try pictureData(screen, steps: press)
-            XCTAssertEqual(screen.drawsRustPage, rust)
-            XCTAssertEqual(screen.runtime.value(of: "count"), .int(2))
-            return data
+        try compare { _ in
+            let screen = try open(source, size)
+            return (try pictureData(screen, steps: [.click(200, 150), .wait(1), .click(200, 150), .wait(1)]), [screen], 2)
         }
-        XCTAssertEqual(try picture(rust: true), try picture(rust: false))
     }
 
     func testARustPageInAPartOfAnotherPageDrawsAsSwiftAndTakesPresses() throws {
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
-        let size = CGSize(width: 400, height: 240)
-        let child = """
-        state count = 0
-        VStack {
-            Text("Pressed \\(count) times")
-            Button("Press me").frame(width: 200, height: 60).onTap { count += 1 }
+        try compare { _ in
+            let part = try open(counter(200), CGSize(width: 240, height: 160))
+            let whole = try open("VStack { Text(\"Above\"); Media(\"screen:child\").frame(width: 240, height: 160) }", size, ["screen:child": part])
+            return (try pictureData(whole, steps: [.click(200, 160), .wait(1)]), [part], 1)
         }
-        """
-        func picture(rust: Bool) throws -> Data {
-            RustHostedPage.isOn = rust
-            let part = try Screen(document: LoomCompiler.compile(child), title: "", size: CGSize(width: 240, height: 160), state: [:])
-            let whole = try Screen(document: LoomCompiler.compile("VStack { Text(\"Above\"); Media(\"screen:child\").frame(width: 240, height: 160) }"), title: "", size: size, state: [:])
-            whole.embedded = { _ in part }
-            let data = try pictureData(whole, steps: [.click(200, 160), .wait(1)])
-            XCTAssertEqual(part.drawsRustPage, rust)
-            XCTAssertEqual(part.runtime.value(of: "count"), .int(1))
-            return data
+    }
+
+    func testARustPageThatIsTurnedScaledFadedOrBlendedDrawsAsSwiftAndTakesPresses() throws {
+        let looks = [(".rotation(90)", 180, 190), (".scale(1.4)", 280, 145), (".scale(x: 1.3, y: 0.7)", 285, 135), (".opacity(0.6)", 200, 140), (".blend(\"multiply\")", 200, 140),
+                     (".offset(x: 13.3, y: 7.7).scale(0.83).rotation(20).opacity(0.7).blend(\"multiply\")", 200, 140), (".opacity(on ? 1 : 0.2).scale(on ? 1 : 0.6).animation(duration: 4, curve: \"linear\").onAppear { on = true }", 200, 135)]
+        for (look, x, y) in looks {
+            try compare(look) { _ in
+                let part = try open(counter(180), CGSize(width: 200, height: 120))
+                let whole = try open("state on = false\nZStack { Rect().fill(\"#80C0A0\").frame(width: 120, height: 240); Media(\"screen:child\").frame(width: 200, height: 120)\(look) }", size, ["screen:child": part])
+                return (try pictureData(whole, steps: [.click(Double(x), Double(y)), .wait(1)]), [part], 1)
+            }
         }
-        XCTAssertEqual(try picture(rust: true), try picture(rust: false))
     }
 
     func testTwoRustPagesInOnePageEachKeepTheirPlaceUnderSwiftGlass() throws {
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
-        let size = CGSize(width: 400, height: 240)
-        let child = """
-        state count = 0
-        VStack {
-            Text("Pressed \\(count) times")
-            Button("Press me").frame(width: 180, height: 60).onTap { count += 1 }
-        }
-        """
         let source = """
         ZStack {
             HStack(spacing: 0) {
@@ -73,22 +84,11 @@ final class RustHostedPageTests: XCTestCase {
             VStack { Text("Glass").frame(width: 160, height: 30).glass(); Spacer() }.padding(44)
         }
         """
-        func picture(rust: Bool) throws -> Data {
-            RustHostedPage.isOn = rust
-            func part() throws -> Screen {
-                try Screen(document: LoomCompiler.compile(child), title: "", size: CGSize(width: 200, height: 160), state: [:])
-            }
-            let parts = ["screen:a": try part(), "screen:b": try part()]
-            let whole = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-            whole.embedded = { parts[$0] }
-            let data = try pictureData(whole, steps: [.click(100, 130), .wait(1), .click(300, 130), .wait(1)])
-            for part in parts.values {
-                XCTAssertEqual(part.drawsRustPage, rust)
-                XCTAssertEqual(part.runtime.value(of: "count"), .int(1))
-            }
-            return data
+        try compare { _ in
+            let parts = try ["screen:a", "screen:b"].map { ($0, try open(counter(180), CGSize(width: 200, height: 160))) }
+            let whole = try open(source, size, Dictionary(uniqueKeysWithValues: parts))
+            return (try pictureData(whole, steps: [.click(100, 130), .wait(1), .click(300, 130), .wait(1)]), parts.map(\.1), 1)
         }
-        XCTAssertEqual(try picture(rust: true), try picture(rust: false))
     }
 }
 #endif

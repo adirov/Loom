@@ -336,7 +336,6 @@ impl InputHandler for Session {
         self.place(Some(range), window)
     }
 
-    #[cfg(target_os = "android")]
     fn element_bounds(&mut self, window: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
         self.place(None, window)
     }
@@ -452,6 +451,29 @@ mod tests {
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
         assert_eq!(KIND.get(), Some(4));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_tap_finds_the_field_and_opens_the_keyboard() {
+        use gpui::{AppContext, TestAppContext};
+
+        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {}
+        extern "C" fn rect(_: u32, _: u32, _: u32) -> LoomHostRect {
+            LoomHostRect { x: 0., y: 0., w: 1., h: 16., found: true }
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 { NONE }
+
+        let _guard = super::super::media::tests::exclusive();
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        loom_host_text_input(edited, rect, index);
+        reset();
+        let window = cx.open_window(size(px(420.), px(560.)), super::super::window::screen_view);
+        cx.run_until_parked();
+        loom_host_field(9, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 200., 24.);
+        let field = cx.update_window(window.into(), |_, window, cx| Session(9).element_bounds(window, cx)).unwrap();
+        assert_eq!(field, Some(bounds(point(px(0.), px(0.)), size(px(1.), px(16.)))), "a tap finds the field and opens the keyboard");
+        reset();
     }
 
     #[cfg(all(feature = "capture", target_os = "linux"))]

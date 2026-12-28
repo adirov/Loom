@@ -389,6 +389,66 @@ test "mock" { scenario("half") expect(element("ease").text == "0.500000") }
 }
 
 #[test]
+fn a_page_gets_the_colors_of_its_theme_unless_a_scenario_gives_others() {
+    let dir = std::env::temp_dir().join(format!("loom-theme-colors-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("inks.loom");
+    fs::write(
+        &path,
+        r##"import theme
+state chosen = "#219949"
+state one = nil from theme.components(chosen)
+state many = nil from theme.components([.text, .background, "#0088ff|#30a1f5", "accent@0.5", "clear", "no such color", 5])
+state none = 1 from theme.components([])
+state crowd = 1 from theme.components(map(range(0, 65), i => "#000000"))
+Text("page")
+"##,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r##"test "light" {
+    expect(state("one") == [33 / 255, 153 / 255, 73 / 255, 1.0])
+    expect(state("many")[0] == [0.0, 0.0, 0.0, 1.0])
+    expect(state("many")[1] == [1.0, 1.0, 1.0, 1.0])
+    expect(state("many")[2] == [0.0, 136 / 255, 1.0, 1.0])
+    expect(state("many")[3] == [36 / 255, 129 / 255, 204 / 255, 0.5])
+    expect(state("many")[4] == [0.0, 0.0, 0.0, 0.0])
+    expect(state("many")[5] == nil)
+    expect(state("many")[6] == nil)
+    expect(count(state("many")) == 7)
+    expect(state("none") == [])
+    expect(state("crowd") == nil)
+    set(chosen: "#ffffff")
+    expect(state("one") == [1.0, 1.0, 1.0, 1.0])
+}
+test "dark" {
+    scenario("dark")
+    expect(state("many")[0] == [1.0, 1.0, 1.0, 1.0])
+    expect(state("many")[2] == [48 / 255, 161 / 255, 245 / 255, 1.0])
+}
+test "scripted" {
+    scenario("scripted")
+    expect(state("one") == [0, 1, 0, 1])
+}
+test "silent" {
+    scenario("silent")
+    expect(state("one") == nil)
+}
+"##,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"dark":{"theme":"dark"},"scripted":{"libraries":{"theme.components":{"value":[0,1,0,1]}}},"silent":{"libraries":{"theme.components":{"byArgument":{}}}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "4 passed, 0 failed");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn typing_extends_the_shown_text_and_opacity_hides_descendants() {
     let dir = std::env::temp_dir().join(format!("loom-field-opacity-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

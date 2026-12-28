@@ -10,7 +10,7 @@ extension LoomTimingCurve {
     }
 }
 
-struct LoomSplitEdges {
+struct LoomSplitEdges: Equatable {
     var leading: CGFloat = 0, trailing: CGFloat = 0
 }
 

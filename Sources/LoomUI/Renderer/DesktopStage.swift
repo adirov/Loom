@@ -1111,7 +1111,7 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var followedTarget: LoomFocusTarget?
     private var session: UInt32 = 0
     private var isOffered = false
-    private var inputMethodComposes = false
+    private var inputMethodComposes = false, typedSecretly = false, moves = 0
     var onFieldSync: ((LoomDocumentTextInput) -> Void)?
 
     public init(_ window: LoomViewWindow, title: String) throws {
@@ -1261,7 +1261,8 @@ public final class DesktopStage: LoomWindowSystem {
         let caret = view.convert(input.rect(for: input.selection)?.rect ?? .zero, to: nil), selection = input.selection, marked = input.markedRange
         let isComposing = marked.location != NSNotFound
         RenderWindows.current.publish(RenderedField(session: session, text: input.string, anchor: UInt32(selection.location), caret: UInt32(NSMaxRange(selection)),
-                                                    marked: isComposing ? UInt32(marked.location)..<UInt32(NSMaxRange(marked)) : nil, frame: caret))
+                                                    marked: isComposing ? UInt32(marked.location)..<UInt32(NSMaxRange(marked)) : nil, frame: caret, opensKeyboard: view.opensKeyboard))
+        view.opensKeyboard? = false
         onFieldSync?(input)
     }
 
@@ -1922,6 +1923,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+        moves += modifiers & 14 == 0 ? 0 : 1
         guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
@@ -2096,7 +2098,7 @@ public final class DesktopStage: LoomWindowSystem {
             RenderWindows.current.publish(RenderedField(session: session, isOffered: true))
             return true
         }
-        isOffered = false
+        (isOffered, typedSecretly, moves) = (false, typing?.text.isSecret == true || view.isInSecureTextField, 0)
         let endedComposition = inputMethodComposes && editing?.input.markedRange.location == NSNotFound
         if typedView !== view || session == 0 || endedComposition {
             typedView = view
@@ -2135,7 +2137,9 @@ public final class DesktopStage: LoomWindowSystem {
             defer { publish(edited.input, of: edited.view) }
             return edit(edited.input, kind, range: range, text: text, selected: selected)
         }
-        if asked == 0, kind == 0 || kind == Screen.repeatedText, text.count == 1, screen.painter.menu == nil {
+        let isLetter = (kind == 0 || kind == Screen.repeatedText) && range == nil && text.count == 1 && screen.painter.menu == nil
+        let mayMove = isLetter && asked != 0 && asked == session && !typedSecretly && !inputMethodComposes && moves < 2
+        if isLetter && asked == 0 || mayMove && editing?.view.isInSecureTextField == false {
             let name = text.lowercased()
             if !holdsText, takesKey(name, modifiers: (name == text ? 0 : 1) | (kind == 0 ? 0 : 32)) { return true }
             if let editing { return edit(editing.input, kind, range: nil, text: text, selected: nil) }
@@ -2143,7 +2147,7 @@ public final class DesktopStage: LoomWindowSystem {
             typing.pane.edit(.insert(text))
             return true
         }
-        guard asked != 0, asked == session, let (pane, shown) = typing else { return false }
+        guard asked != 0, asked == session, let (pane, shown) = typing, pane === typedView || mayMove && !shown.isSecret else { return false }
         switch kind {
         case 1: pane.edit(.compose(text))
         case 2: if !shown.composed.isEmpty { pane.edit(.insert(shown.composed)) }
@@ -2167,6 +2171,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        moves += kind == 1 ? 1 : 0
         if kind == 1 { LoomPresentedWindow.presenter?.becameKey(window) }
         let showsMenu = screen.showsMenu
         switch kind {

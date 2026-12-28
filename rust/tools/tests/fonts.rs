@@ -1,0 +1,170 @@
+#![forbid(unsafe_code)]
+use loom_runtime::{
+    layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{TextHost, TextItem},
+    },
+    session::Session,
+};
+use loom_tools::{
+    json,
+    protocol::Fields,
+    runner::{
+        Fonts, budget,
+        drive::{query, tree, validate},
+        run,
+    },
+};
+use std::{cell::Cell, fs, path::PathBuf};
+
+const PAGE: &str = r#"
+VStack(align: .leading) {
+    Text("Hello").id("short")
+    Text("Hello there").lineLimit(1).frame(width: 90).id("long")
+}
+"#;
+
+thread_local! {
+    static ASKED: Cell<usize> = const { Cell::new(0) };
+}
+
+struct Wide;
+
+impl TextHost for Wide {
+    fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+        ASKED.set(ASKED.get() + 1);
+        TextAnswer {
+            size: Size {
+                width: item.text.len() as f64 * 10.,
+                height: 20.,
+            },
+            reusable: true,
+        }
+    }
+    fn text_lines(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        _: &Session<'_>,
+    ) -> Option<(f64, usize)> {
+        let full = item.text.len() as f64 * 10.;
+        Some((full, (full / width).ceil() as usize))
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+const WIDE: Fonts = Fonts::Host(|_| Box::new(Wide));
+
+struct Page(PathBuf);
+
+impl Page {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("loom-fonts-{name}-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("page.loom"), PAGE).unwrap();
+        Self(root)
+    }
+    fn words(&self, more: &[&str]) -> Vec<String> {
+        let page = self.0.join("page.loom").to_str().unwrap().to_owned();
+        let more = more.iter().map(|word| word.to_string());
+        [page].into_iter().chain(more).collect()
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn frames_and_truncation_follow_the_fonts_of_the_host() {
+    let page = Page::new("frames");
+    let measured = |fonts: Fonts| {
+        let words = page.words(&["width>=0"]);
+        let found = json::parse(&query(&words, fonts).unwrap()).unwrap();
+        let rows = found.field("matches").as_list().unwrap();
+        let sizes = rows[1..].iter().map(|row| {
+            let frame = row.field("frame").as_list().unwrap();
+            let measurement = row.field("measurement");
+            (
+                [2, 3].map(|side| frame[side].as_double().unwrap()),
+                measurement.field("fullWidth").as_double().unwrap(),
+                measurement.field("truncated").is_truthy(),
+            )
+        });
+        sizes.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        measured(Fonts::Fixed),
+        [([35., 16.], 35., false), ([90., 16.], 77., false)]
+    );
+    assert_eq!(
+        measured(WIDE),
+        [([50., 20.], 50., false), ([90., 20.], 110., true)]
+    );
+    let outline = tree(&page.words(&[]), WIDE).unwrap();
+    assert!(outline.contains("50×20) \"Hello\""), "{outline}");
+    let words = page.words(&[]);
+    assert!(
+        !validate(&words, Fonts::Fixed)
+            .unwrap()
+            .contains("truncation")
+    );
+    let findings = validate(&words, WIDE).unwrap();
+    assert!(findings.contains("110.0 pt in 90.0 pt"), "{findings}");
+}
+
+#[test]
+fn every_command_asks_the_host_it_is_given() {
+    let page = Page::new("asked");
+    let budget_file = page.0.join("page.budget.json");
+    fs::write(budget_file, r#"{"frameMs":1000000000}"#).unwrap();
+    let journal = page.0.join("journal.json");
+    let journal = ["--journal", journal.to_str().unwrap()];
+    let commands: [(&str, &dyn Fn(Fonts)); 5] = [
+        ("tree", &|fonts| {
+            drop(tree(&page.words(&[]), fonts).unwrap())
+        }),
+        ("validate", &|fonts| {
+            drop(validate(&page.words(&[]), fonts).unwrap())
+        }),
+        ("query", &|fonts| {
+            drop(query(&page.words(&["kind=text"]), fonts).unwrap())
+        }),
+        ("run", &|fonts| {
+            drop(run::command(&page.words(&journal), fonts).unwrap())
+        }),
+        ("budget", &|fonts| {
+            drop(budget::command(&page.words(&[]), fonts).unwrap())
+        }),
+    ];
+    for (name, command) in commands {
+        ASKED.set(0);
+        command(Fonts::Fixed);
+        assert_eq!(ASKED.get(), 0, "{name}");
+        command(WIDE);
+        assert!(ASKED.get() > 0, "{name}");
+    }
+}
+
+#[test]
+fn a_page_that_measures_text_itself_keeps_the_fixed_letters() {
+    let page = Page::new("own");
+    for (call, answer) in [
+        ("measure(\"Hello\")[0]", "35"),
+        ("size(\"Hello\")[0]", "35"),
+        ("drawingSize(\"Hello\")[0]", "35"),
+        ("lines(\"Hello\")[0].width", "35"),
+        ("clusters(\"Hello\")[4].x", "28"),
+    ] {
+        let source = format!("import text\nVStack {{ Text(str(text.{call})) }}");
+        fs::write(page.0.join("page.loom"), source).unwrap();
+        let outline = tree(&page.words(&[]), WIDE).unwrap();
+        let shown = format!("14×16) \"{answer}\"");
+        assert!(outline.contains(&shown), "{call}: {outline}");
+    }
+}

@@ -1,0 +1,6 @@
+state taps = 0
+ZStack(alignment: .topLeading) {
+    Media("under").frame(width: 300, height: 400)
+    Rect().frame(width: 40, height: 24).background("#000000").cornerRadius(12)
+        .offset(x: 120, y: 200).onTap { taps += 1 }.aboveNatives().id("edit")
+}.fillWidth().fillHeight()

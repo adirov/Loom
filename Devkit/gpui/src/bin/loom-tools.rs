@@ -8,9 +8,12 @@ use loom_render::{
     scene_drawing::SceneDrawing,
     software::{GlyphSource, paint_on_background},
 };
-use loom_tools::runner::{
-    previews,
-    shot::{self, HostedShot, PageSnapshot},
+use loom_tools::{
+    runner::{
+        Fonts, LayoutHost, previews,
+        shot::{self, HostedShot, PageSnapshot},
+    },
+    scenario::Scenario,
 };
 use std::process::ExitCode;
 
@@ -18,6 +21,7 @@ fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     loom_tools::driver::run_with_captures(
         &args,
+        |command| with_glyphs(|_| command(Fonts::Host(fonts))),
         |args| {
             shot::command_with_host(args, |shot| {
                 hosted(shot, |shot, host, glyphs| {
@@ -40,13 +44,22 @@ fn main() -> ExitCode {
     )
 }
 
+fn fonts(scenario: &Scenario) -> Box<dyn LayoutHost> {
+    Box::new(measurer(scenario, HostedShot::BACKING))
+}
+
+fn measurer(scenario: &Scenario, backing: f64) -> DesktopMeasurer {
+    let mut host = DesktopMeasurer::new(backing);
+    host.proof(scenario.theme.as_deref() == Some("dark"));
+    host
+}
+
 fn hosted<T>(
     shot: HostedShot<'_>,
     capture: impl FnOnce(HostedShot<'_>, &mut DesktopMeasurer, &dyn GlyphSource) -> Result<T, String>,
 ) -> Result<T, String> {
     with_glyphs(|glyphs| {
-        let mut host = DesktopMeasurer::new(shot.backing());
-        host.proof(shot.scenario.theme.as_deref() == Some("dark"));
+        let mut host = measurer(shot.scenario, shot.backing());
         capture(shot, &mut host, glyphs)
     })
 }

@@ -22,6 +22,10 @@ mod x11 {
         false
     }
 
+    pub fn covered(_: &Window) -> bool {
+        false
+    }
+
     pub fn moved() {}
 
     pub fn released(_: &Window, _: Point<Pixels>, _: bool) {}
@@ -234,7 +238,7 @@ fn is_inside(position: Point<Pixels>, window: &Window) -> bool {
 
 fn leave(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let is_carried = PRESS.get().is_some_and(|press| press.stage == Stage::Gone && press.pane == panes::current()) && cx.has_active_drag();
-    if !is_inside(position, window) && is_carried && !holds_text() && FILES.with_borrow(|files| x11::begin(window, files)) {
+    if is_carried && !holds_text() && (!is_inside(position, window) || x11::covered(window)) && FILES.with_borrow(|files| x11::begin(window, files)) {
         cx.stop_active_drag(window);
         set_stage(Stage::Outside);
     }

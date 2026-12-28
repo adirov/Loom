@@ -440,6 +440,10 @@ fn exact(side: f64) -> Value {
     }
 }
 
+pub fn asks_letters(name: &str) -> bool {
+    measures(name) || text_rows::answers(name)
+}
+
 fn measures(name: &str) -> bool {
     matches!(name, "text.measure" | "text.size" | "text.drawingSize")
 }

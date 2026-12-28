@@ -913,6 +913,7 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
             out.background(loom_render::page_text::TextBackground {
                 frame: r.inner, radius: 2., color: 0x123456ff,
                 covers_text: false,
+                block: None,
             })?;
             count += 1;
             out.line(TextLine {
@@ -3655,6 +3656,98 @@ LOOM_MATERIAL(stripe) {
 }
 
 #[test]
+fn a_3d_scene_is_drawn_again_only_when_its_picture_changes() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    use std::sync::Arc;
+    let clock = "shader made \"\"\"\nLOOM_MATERIAL(made) { return half4(half3(fract(u.time), 0.2, 0.8), 1.0); }\n\"\"\"\n";
+    let still = clock.replace("fract(u.time)", "surface.normal.y");
+    for (material, shader, clouds, reads_time) in [
+        ("", "", "", false),
+        (".material(.pbr(\"#cc7744\", roughness: 0.4))", "", "", false),
+        (".material(.shader(\"made\"))", still.as_str(), "", false),
+        (".material(.shader(\"made\"))", clock, "", true),
+        ("", "", ", cloudShadows: true", true),
+    ] {
+        let source = format!(r##"
+state width = 10
+state tint = "#cc7744"
+VStack {{
+    Scene3D(camera: .perspective(fov: 40, position: [0, 2, 9], target: [0, 0, 0]){clouds}) {{
+        Light(.ambient, intensity: 0.4)
+        Light(.directional, intensity: 0.8, direction: [-0.4, -1, -0.5])
+        Mesh(.sphere).size(3).color(tint){material}
+        Mesh(.plane).size([9, 1, 9]).position([0, -2, 0])
+    }}.frame(width: 96, height: 72)
+    Rect().fill("#ff0000").frame(width: width, height: 10)
+}}
+{shader}"##);
+        let bytes = compiled(&source);
+        let mut surface = Surface { viewport: Size { width: 96., height: 96. }, now: 1., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut pictures = ScenePictures::default();
+        let mut last = None;
+        let mut draw = |now, scale, event: Option<(u32, Input<'_>)>| {
+            surface.now = now;
+            let events: Vec<_> = event.map(|(slot, value)| Event::Set(SlotId(slot), value)).into_iter().collect();
+            let snap = page.step(&events, &[], surface, &mut Room).unwrap();
+            pictures.prepare_frame(&snap, scale, true).unwrap();
+            let pixels = pictures.images()[0].pixels.clone();
+            let is_kept = last.as_ref().is_some_and(|last| Arc::ptr_eq(last, &pixels));
+            if !reads_time {
+                let mut fresh = ScenePictures::default();
+                fresh.prepare_frame(&snap, scale, true).unwrap();
+                assert!(fresh.images()[0].pixels == pixels, "{material} at {now}");
+            }
+            last = Some(pixels);
+            is_kept
+        };
+        assert!(!draw(1., 1., None));
+        assert_eq!(draw(1.1, 1., Some((0, Input::Int(20)))), !reads_time, "{material}{clouds}");
+        assert!(draw(1.1, 1., Some((0, Input::Int(30)))), "{material}{clouds}");
+        assert!(!draw(1.1, 1., Some((1, Input::Text("#44cc77")))));
+        assert_eq!(draw(1.2, 1., Some((0, Input::Int(40)))), !reads_time);
+        assert!(!draw(1.2, 2., Some((0, Input::Int(50)))));
+        assert!(draw(1.2, 2., Some((0, Input::Int(60)))));
+    }
+}
+
+#[test]
+fn a_moving_3d_scene_is_drawn_once_for_each_step_of_its_clock() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    use std::sync::Arc;
+    let bytes = compiled(r##"
+state width = 10
+state turn = 0
+VStack {
+    Scene3D(camera: .perspective(fov: 40, position: [0, 2, 9], target: [0, 0, 0])) {
+        Light(.directional, intensity: 0.8, direction: [-0.4, -1, -0.5])
+        Mesh(.box).size(3).rotation([0, turn, 0]).animation(.easeInOut(1))
+    }.frame(width: 96, height: 72)
+    Rect().fill("#ff0000").frame(width: width, height: 10)
+}
+"##);
+    let mut surface = Surface { viewport: Size { width: 96., height: 96. }, now: 1., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut pictures = ScenePictures::default();
+    let mut frames = Vec::new();
+    let steps = [(1., 0, 10), (1.1, 1, 80), (1.2, 0, 11), (1.3, 0, 12), (1.3, 0, 13), (1.301, 0, 14), (1.4, 0, 15)];
+    let rest = (15..30).map(|i| (f64::from(i) / 10., 0, i64::from(i) + 1));
+    for (now, slot, value) in steps.into_iter().chain(rest) {
+        surface.now = now;
+        let snap = page.step(&[Event::Set(SlotId(slot), Input::Int(value))], &[], surface, &mut Room).unwrap();
+        pictures.prepare_frame(&snap, 1., true).unwrap();
+        frames.push(pictures.images()[0].pixels.clone());
+    }
+    let kept: Vec<_> = frames.windows(2).map(|pair| Arc::ptr_eq(&pair[0], &pair[1])).collect();
+    assert_eq!(kept[..6], [false, false, false, true, true, false]);
+    assert_eq!(kept[kept.len() - 5..], [true; 5]);
+    assert!(kept[6..12].iter().all(|kept| !kept));
+    assert!(frames[2] != frames[3] && frames[3] != frames[6] && frames[6] != frames[7]);
+}
+
+#[test]
 fn matched_geometry_departs_from_the_animated_scene_frame() {
     use loom_runtime::{
         display::Step,
@@ -4319,6 +4412,128 @@ LOOM_INSTANCE(glyphFill) {
     let center = (image.height / 2 * image.width + image.width / 2) * 4;
     assert_eq!(&image.pixels[center..center + 4], &[255, 0, 0, 255]);
     assert_eq!(&image.pixels[0..4], &[0, 0, 0, 0]);
+}
+
+#[test]
+fn the_passes_after_instances_read_what_they_left_even_without_an_alpha() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let row = |passes: &str| {
+        let source = r##"
+MetalView("mark", instances: [["x": 3, "y": 1, "width": 2, "height": 2, "opacity": 0.6]], passes: PASSES)
+    .frame(width: 8, height: 2)
+
+shader mark """
+LOOM_INSTANCE(mark) { return half4(half(instance.opacity), 0, 0, 0); }
+"""
+shader aside """
+LOOM_LAYER_EFFECT(aside) { return half4(0, layer.sample(position - float2(u.args[0].x, 0)).r, 0, 0); }
+"""
+shader swap """
+LOOM_COLOR_EFFECT(swap) { return half4(color.g, color.r, 0, 0); }
+"""
+shader mirror """
+LOOM_DISTORTION_EFFECT(mirror) { return float2(u.size.x - position.x, position.y); }
+"""
+shader cover """
+LOOM_LAYER_EFFECT(cover) { return half4(0, 0, 0, layer.sample(position).g); }
+"""
+"##;
+        let bytes = compiled(&source.replace("PASSES", passes));
+        let surface = Surface { viewport: Size { width: 8., height: 2. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut pictures = ScenePictures::default();
+        pictures.prepare_frame(&page.snapshot().unwrap(), 1., true).unwrap();
+        let image = pictures.images().first().unwrap();
+        assert_eq!((image.width, image.height), (8, 2));
+        assert_eq!(image.pixels[..32], image.pixels[32..]);
+        assert!(image.pixels[..32].chunks(4).all(|pixel| pixel[..3] == [0; 3]));
+        <[u8; 8]>::try_from(image.pixels[..32].chunks(4).map(|pixel| pixel[3]).collect::<Vec<_>>()).unwrap()
+    };
+    let cover = r#"["shader": "cover"]"#;
+    let aside = |by: f64| format!(r#"["shader": "aside", "args": [{by}]]"#);
+    assert_eq!(row(&format!("[{}, {cover}]", aside(0.))), [0, 0, 153, 153, 0, 0, 0, 0]);
+    assert_eq!(row(&format!("[{}, {cover}]", aside(3.))), [0, 0, 0, 0, 0, 153, 153, 0]);
+    assert_eq!(row(&format!("[{}, {cover}]", aside(4.5))), [0, 0, 0, 0, 0, 0, 77, 153]);
+    assert_eq!(row(&format!(r#"[["shader": "swap"], {cover}]"#)), [0, 0, 153, 153, 0, 0, 0, 0]);
+    assert_eq!(row(&format!(r#"[["shader": "swap"], ["shader": "mirror"], {cover}]"#)), [0, 0, 0, 0, 153, 153, 0, 0]);
+    assert_eq!(row("[]"), [0; 8]);
+}
+
+#[test]
+fn a_colour_and_a_layer_effect_after_a_fill_read_the_one_before_in_order() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let ends = |passes: &str| {
+        let source = r##"
+MetalView("halves", passes: PASSES).frame(width: 40, height: 20)
+
+shader halves """
+LOOM_FILL(halves) { return position.x < u.size.x * 0.5 ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1); }
+"""
+shader swap """
+LOOM_COLOR_EFFECT(swap) { return half4(color.b, color.g, color.r, color.a) * half(loom_arg(u, 0, 1.0)); }
+"""
+shader mirror """
+LOOM_LAYER_EFFECT(mirror) { return layer.sample(float2(u.size.x - position.x, position.y)); }
+"""
+"##;
+        let bytes = compiled(&source.replace("PASSES", passes));
+        let surface = Surface { viewport: Size { width: 40., height: 20. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut pictures = ScenePictures::default();
+        pictures.prepare_frame(&page.snapshot().unwrap(), 1., true).unwrap();
+        let image = pictures.images().first().unwrap();
+        [5, 35].map(|x| <[u8; 4]>::try_from(&image.pixels[(5 * 40 + x) * 4..][..4]).unwrap())
+    };
+    assert_eq!(ends(r#"[["shader": "swap"]]"#), [[0, 0, 255, 255], [255, 0, 0, 255]]);
+    assert_eq!(ends(r#"[["shader": "swap", "args": [0.6]], ["shader": "mirror"]]"#), [[153, 0, 0, 153], [0, 0, 153, 153]]);
+}
+
+#[test]
+fn passes_after_instances_keep_the_resolution_that_the_rounds_of_their_loops_allow() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state radius = 1
+state seconds = 0
+ZStack {
+    MetalView("mark", instances: [["x": 48, "y": 32, "width": 64, "height": 32]], passes: [["shader": "soft", "args": [radius]]])
+        .frame(width: 96, height: 64)
+    Text("\(seconds)")
+}
+
+shader mark """
+LOOM_INSTANCE(mark) { return half4(0, 0, 0, 1); }
+"""
+shader soft """
+LOOM_LAYER_EFFECT(soft) {
+    int radius = int(u.args[0].x);
+    float alpha = 0;
+    for (int x = -radius; x <= radius; x++) { alpha += float(layer.sample(position + float2(x, 0) / u.scale).a); }
+    return half4(0, 0, 0, half(alpha / float(2 * radius + 1)));
+}
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 96., height: 64. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut pictures = ScenePictures::default();
+    let mut shown = |events: &[Event<'_>]| {
+        let snap = page.step(events, &[], surface, &mut Room).unwrap();
+        pictures.prepare_frame(&snap, 2., true).unwrap();
+        let image = pictures.images().first().unwrap();
+        ([image.width, image.height], image.pixels.clone())
+    };
+    let (sides, first) = shown(&[]);
+    assert_eq!(sides, [192, 128]);
+    let edge = 64 * 192 + 32;
+    let alphas: Vec<_> = (edge - 2..edge + 2).map(|at| first[at * 4 + 3]).collect();
+    assert_eq!(alphas, [0, 85, 170, 255]);
+    let (_, same) = shown(&[Event::Set(SlotId(1), Input::Int(1))]);
+    assert!(std::sync::Arc::ptr_eq(&same, &first));
+    let sides = [200, 201, 1, 2].map(|radius| shown(&[Event::Set(SlotId(0), Input::Int(radius))]).0);
+    assert_eq!(sides, [[192, 128], [163, 109], [161, 108], [192, 128]]);
 }
 
 #[test]

@@ -4,9 +4,9 @@ public struct LoomTabGroupElements {
     public let items: [Element]
 
     public init?(_ id: String, in root: Element) {
-        guard let group = Self.element(id, in: root), !group.style.hidden else { return nil }
+        guard let group = root.descendant(id: id), !group.style.hidden else { return nil }
         self.group = group
-        container = Self.element(id + ".items", in: group) ?? group
+        container = group.descendant(id: id + ".items") ?? group
         var items: [Element] = []
         Self.collect(id + ".item.", in: container, into: &items)
         self.items = items
@@ -35,13 +35,6 @@ public struct LoomTabGroupElements {
         var icons: [Element] = []
         for item in items { collect(id + ".icon.", in: item, into: &icons) }
         return icons
-    }
-
-    private static func element(_ id: String, in root: Element) -> Element? {
-        for c in root.children {
-            if let found = c.style.id == id ? c : element(id, in: c) { return found }
-        }
-        return nil
     }
 
     private static func collect(_ prefix: String, in root: Element, into items: inout [Element]) {

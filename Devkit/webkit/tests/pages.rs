@@ -106,6 +106,21 @@ impl Engine {
             if event["event"] == "resource" {
                 let url = event["url"].as_str().unwrap();
                 let frame = url.strip_prefix("app://site/frame-").map(|kind| format!("<body style='margin:0'><iframe src='go-{kind}' style='border:0'></iframe>"));
+                let asks = url.split_once("/asks-").and_then(|(_, how)| how.split_once('-')).map(|(kind, how)| {
+                    let act = match how {
+                        "script" => "location.href = to",
+                        "link" => "document.links[0].click()",
+                        "loose" => "Object.assign(document.createElement('a'), {href: to}).click()",
+                        "event" => "Object.assign(document.createElement('a'), {href: to}).dispatchEvent(new MouseEvent('click'))",
+                        "form" => "document.forms[0].submit()",
+                        "blank" => "document.forms[1].submit()",
+                        "window" => "window.open(to)",
+                        _ => "0",
+                    };
+                    format!("<body style='margin:0'><a href='{kind}://x' style='position:absolute;width:100px;height:40px'>a</a><form action='{kind}://x'></form><form action='{kind}://x' target=_blank></form>\
+<script>const to = '{kind}://x'; setTimeout(() => {act}, 50); setTimeout(() => window.webkit.messageHandlers.app.postMessage('over'), 400)</script>")
+                });
+                let shows = url.strip_prefix("app://site/shows-").map(|how| format!("<iframe src='app://advert/asks-{how}' style='position:absolute;left:0;top:0;border:0'></iframe>"));
                 let body = match url {
                     "app://site/first" => PAGE,
                     "app://site/look" => "<style>body{background:#fff}@media(prefers-color-scheme:dark){body{background:#123}}</style><body><script>const look = matchMedia('(prefers-color-scheme:dark)'), seen = [look.matches]; look.onchange = () => seen.push(look.matches)</script>",
@@ -120,7 +135,7 @@ impl Engine {
                     "app://site/go-post" => "<body style='margin:0'><form action=second method=post><button style='position:absolute;width:100px;height:40px'>b</button></form>",
                     "app://site/menus" => MENUS,
                     "app://site/frame" => "<script>window.webkit.messageHandlers.app.postMessage({from:'frame'})</script>",
-                    _ => frame.as_deref().unwrap_or_default(),
+                    _ => frame.as_deref().or(asks.as_deref()).or(shows.as_deref()).unwrap_or_default(),
                 };
                 let answer = json!({"status": 200, "headers": {"Content-Type": "text/html"}, "body": glib::base64_encode(body.as_bytes()).as_str()});
                 self.send(json!({"do": "answer", "question": event["question"], "value": answer}));
@@ -394,6 +409,7 @@ fn serve() -> u16 {
                 let (status, headers) = match request.split(' ').nth(1) {
                     Some("/moved") => ("302 Found", "Location: /page\r\n"),
                     Some("/lost") => ("302 Found", "Location: /refused\r\n"),
+                    Some("/app") => ("302 Found", "Location: tg://x\r\n"),
                     Some("/file") => ("200 OK", "Content-Type: application/zip\r\n"),
                     Some("/slow") => {
                         thread::sleep(Duration::from_secs(30));
@@ -420,6 +436,52 @@ fn only_the_first_page_is_told_where_it_stands() {
         engine.until("finished");
         assert_eq!(engine.call("return document.referrer", json!({}), false)["value"], url.as_str());
     }
+}
+
+fn leaves(event: &Value) -> bool {
+    let address = event["url"].as_str().unwrap_or_default();
+    address.contains("://x") && (event["event"] == "window" || event["event"] == "decide" && (event["link"] == true || address.starts_with("tg:")))
+}
+
+#[test]
+fn a_frame_opens_nothing_outside_the_page_by_itself() {
+    let mut engine = Engine::start(json!({}));
+    engine.refused = "://x";
+    let opened = |engine: &mut Engine| engine.seen.drain(..).any(|event| leaves(&event));
+    for by_key in [false, true] {
+        engine.send(json!({"do": "load", "url": "app://site/shows-https-nothing"}));
+        engine.wait(|event| event["body"] == "over");
+        if by_key {
+            engine.send(json!({"do": "focus", "value": true}));
+            for key in ["tab", "enter"] {
+                for down in [true, false] {
+                    engine.send(json!({"do": "key", "key": key, "down": down}));
+                }
+            }
+        } else {
+            engine.click(50, 20);
+        }
+        engine.wait(leaves);
+        engine.seen.clear();
+    }
+    for kind in ["tg", "https"] {
+        for how in ["script", "link", "loose", "event", "form", "blank", "window"] {
+            for page in ["asks", "shows"] {
+                engine.refused = if how == "blank" { "refused" } else { "://x" };
+                engine.send(json!({"do": "load", "url": format!("app://site/{page}-{kind}-{how}")}));
+                engine.wait(|event| event["body"] == "over");
+                assert_eq!(opened(&mut engine), page == "asks" && (kind == "tg" || !["script", "form"].contains(&how)), "{page}-{kind}-{how}");
+            }
+        }
+    }
+    let port = serve();
+    engine.load(&format!("http://127.0.0.1:{port}/page"));
+    let frame = "document.body.append(Object.assign(document.createElement('iframe'), {src})); await new Promise(done => setTimeout(done, 400))";
+    engine.call(frame, json!({"src": format!("http://localhost:{port}/app")}), false);
+    assert!(!opened(&mut engine), "a frame that is sent on");
+    engine.send(json!({"do": "run", "script": "location.href = '/app'", "call": 1}));
+    engine.until("failed");
+    assert!(opened(&mut engine), "a page that is sent on");
 }
 
 #[test]

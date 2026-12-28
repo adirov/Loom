@@ -22,6 +22,7 @@ pub mod field_capture;
 pub mod field_display;
 pub mod field_geometry;
 pub mod field_label;
+pub mod field_speech;
 pub mod field_spot;
 pub mod field_style;
 pub mod field_viewport;

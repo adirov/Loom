@@ -60,7 +60,7 @@ final class RustBlurLayerTests: XCTestCase {
         XCTAssertEqual(parent.bounds.size, CGSize(width: 100, height: 60))
         XCTAssertNotNil(parent.backgroundColor)
         XCTAssertFalse(parent.masksToBounds)
-        XCTAssertEqual(try layers(open("Text(\"Header\").blur(6)").view).flatMap { $0.filters ?? [] }.map { "\(type(of: $0))" }, ["CAFilter"]); XCTAssertEqual(try layers(open("ZStack { Text(\"Header\").shadow(radius: 4, y: 3) }").view).filter { $0.shadowOpacity > 0 }.count, 1, "shadow")
+        XCTAssertEqual(try layers(open("Text(\"Header\").blur(6)").view).flatMap { $0.filters ?? [] }.map { "\(type(of: $0))" }, ["CAFilter"]); XCTAssertEqual(try layers(open("ZStack { Text(\"Header\").shadow(radius: 4, y: 3) }").view).filter { $0.shadowOpacity > 0 }.count, 1, "shadow"); for moved in ["", ".offset(x: 20)", ".rotation(8)", ".scale(1.2)", ".rotation(8).offset(x: 20)"] { let found = try layers(open("ZStack { Rect().fill(\"#ff8800\").frame(width: 80, height: 50); Rect().fill(\"#0088ff\").frame(width: 80, height: 50)" + moved + ".blend(\"multiply\") }.frame(width: 160, height: 120)").view).filter { $0.compositingFilter != nil }; XCTAssertEqual(found.count, 1, moved); XCTAssertEqual(found.first.flatMap { blend in blend.superlayer?.sublayers?.prefix { $0 !== blend }.isEmpty }, false, moved) }
     }
 
     func testAFadingBlurIsTheOneOfSwift() throws {

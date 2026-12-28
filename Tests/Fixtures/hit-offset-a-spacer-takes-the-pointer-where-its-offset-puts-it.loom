@@ -1,0 +1,10 @@
+state taps = 0
+state menus = 0
+state over = 0
+state gx = -1
+state gy = -1
+ZStack(alignment: .topLeading) {
+    Spacer().frame(width: 60, height: 30).offset(x: 150, y: 200).onTap { taps += 1 }.onMenu { menus += 1 }.onHover { over = hovering ? 1 : 0 }.id("moved")
+    Spacer().frame(width: 40, height: 40).offset(x: 20, y: 300).onDrag { gx = x; gy = y }.id("dragged")
+    Spacer().frame(width: 40, height: 40).margin(leading: 220, top: 100).scale(2).onTap {}.id("scaled")
+}.fillWidth().fillHeight()

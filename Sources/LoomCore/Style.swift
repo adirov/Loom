@@ -1016,14 +1016,13 @@ struct RareLayout: StylePart {
 
     public var hasNonShapeEffects: Bool {
         guard let f = rare?.v.fx else { return false }
-        return f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.preventsCapture || f.v.hidesBackface || f.v.cube != .null || !f.v.pathData.isEmpty || Style.surface(f)
+        return f.v.preventsCapture || f.v.hidesBackface || Style.paints(f)
     }
-    public var hasSurface: Bool {
-        get {
-            guard let f = rare?.v.fx else { return false }
-            return Style.surface(f)
-        }
+    var paintsEffects: Bool { rare?.v.fx.map(Style.paints) == true || hasBoxShape }
+    static func paints(_ f: StyleBox<RareFx>) -> Bool {
+        f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.cube != .null || !f.v.pathData.isEmpty || surface(f)
     }
+    public var hasSurface: Bool { rare?.v.fx.map(Style.surface) == true }
     static func surface(_ f: StyleBox<RareFx>) -> Bool {
         f.v.alphaMorphology != .null || f.v.pointerTransform != .null || f.v.particles != .null || f.v.replicate != .null || f.v.transform != .null || f.v.anchor != .null || !f.v.blend.isEmpty || !f.v.sampling.isEmpty || f.v.backdrop != .null
             || f.v.stroke != .null || f.v.dash != .null || !f.v.lineCap.isEmpty || !f.v.lineJoin.isEmpty || !f.v.fillRule.isEmpty

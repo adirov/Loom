@@ -427,6 +427,7 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
         radius: 0.,
         color: 0,
         covers_text: false,
+        block: None,
     }];
     let spoilers = [frame()];
     let icons = [IconMark {
@@ -1657,4 +1658,155 @@ ZStack {{
         assert_eq!(mid, expected, "{extra}");
         assert_eq!(edge, mid, "{extra}");
     }
+}
+
+#[test]
+fn frosted_glass_blurs_stripes_and_applies_custom_tint_when_effects_are_on() {
+    let scene_of = |modifier: &str| {
+        let source = format!(
+            r##"
+ZStack {{
+    HStack(spacing: 0) {{
+        Rect().fill("#FF0000").frame(width: 40, height: 48)
+        Rect().fill("#0000FF").frame(width: 40, height: 48)
+    }}.frame(width: 80, height: 48)
+    ZStack {{}}.frame(width: 56, height: 32).cornerRadius(topLeading: 4, topTrailing: 12, bottomLeading: 14, bottomTrailing: 6){modifier}
+}}.frame(width: 80, height: 48)
+"##
+        );
+        let mut layout = page(&source, 80, 48);
+        let size = Size { width: 80., height: 48. };
+        let frame = Frame { width: 80., height: 48., ..Default::default() };
+        let mut scene = Scene::default();
+        layout.scene(size, Grid { backing: 2., ..Grid::default() }, &mut scene);
+        SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap()
+    };
+
+    let custom = scene_of(r##".glass(forceBlur: true, tint: "#E7458099", customTint: true)"##);
+    let surface_on = Surface { width: 80., height: 48., scale: 2., effects: true };
+    let surface_off = Surface { effects: false, ..surface_on };
+    let frosted = paint(surface_on, custom.list(), &custom.content).unwrap();
+    let flat = paint(surface_off, custom.list(), &custom.content).unwrap();
+    let at = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        img.bgra().as_chunks::<4>().0[y * 160 + x]
+    };
+    let left_on = at(&frosted, 70, 48);
+    let right_on = at(&frosted, 90, 48);
+    assert!(left_on[2] > 180 && left_on[2] > left_on[1] + 60, "{left_on:?}");
+    assert!(left_on[0].abs_diff(right_on[0]) <= 15, "{left_on:?} vs {right_on:?}");
+    assert_ne!(at(&frosted, 80, 48), at(&flat, 80, 48));
+    let outside_bl = at(&frosted, 26, 78);
+    assert!(outside_bl[0] == 0 && outside_bl[1] == 0 && outside_bl[2] > 230, "{outside_bl:?}");
+
+    let regular = scene_of(r##".glass(forceBlur: true, tint: "#289AF4", tintAlpha: 0.6)"##);
+    let frosted_reg = paint(surface_on, regular.list(), &regular.content).unwrap();
+    let flat_reg = paint(surface_off, regular.list(), &regular.content).unwrap();
+    let reg_on = at(&frosted_reg, 80, 48);
+    let reg_off = at(&flat_reg, 80, 48);
+    assert!(reg_on[0].abs_diff(reg_on[2]) < 20, "{reg_on:?}");
+    assert!(reg_off[0] > reg_off[2] + 80, "{reg_off:?}");
+}
+
+#[test]
+fn frosted_glass_samples_under_groups_and_matches_block_and_blur_limits() {
+    use loom_render::{
+        TableRange,
+        glass::Frost,
+        list::Glass,
+    };
+    let stripes = r##"
+        HStack(spacing: 0) {
+            Rect().fill("#FF0000").frame(width: 40, height: 64)
+            Rect().fill("#0000FF").frame(width: 40, height: 64)
+        }.frame(width: 80, height: 64)
+    "##;
+    let draw = |body: &str, effects: bool| {
+        let src = format!("ZStack {{ {stripes} {body} }}.frame(width: 80, height: 64)");
+        let mut layout = page(&src, 80, 64);
+        let size = Size { width: 80., height: 64. };
+        let frame = Frame { width: 80., height: 64., ..Default::default() };
+        let mut scene = Scene::default();
+        layout.scene(size, Grid { backing: 1., ..Grid::default() }, &mut scene);
+        let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
+        paint(
+            Surface { width: 80., height: 64., scale: 1., effects },
+            drawing.list(),
+            &drawing.content,
+        )
+        .unwrap()
+    };
+    let at = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        img.bgra().as_chunks::<4>().0[y * 80 + x]
+    };
+
+    let op = draw(r#"ZStack {}.frame(width: 48, height: 32).glass(forceBlur: true, radius: 8, shadow: false, border: false).opacity(0.6)"#, true);
+    let op_m = at(&op, 40, 32);
+    assert!((op_m[2] as i32 - 126).abs() <= 4 && (op_m[1] as i32 - 123).abs() <= 4 && (op_m[0] as i32 - 228).abs() <= 4, "{op_m:?}");
+
+    let rc = draw(r#"ZStack { ZStack {}.frame(width: 48, height: 32).glass(forceBlur: true, radius: 0, shadow: false, border: false) }.frame(width: 48, height: 32).cornerRadius(12).clip()"#, true);
+    let rc_l = at(&rc, 28, 32);
+    assert!(rc_l[2] < 230 && rc_l[2] > 195 && rc_l[2] > rc_l[1] + 2, "{rc_l:?}");
+    assert_eq!(at(&rc, 17, 17), [0, 0, 255, 255]);
+
+    for (body, probe) in [
+        (r#"ZStack {}.frame(width: 48, height: 32).glass(forceBlur: true, radius: 8, shadow: false, border: false).offset(x: 6, y: 4)"#, (46, 36)),
+        (r#"ZStack {}.frame(width: 40, height: 24).glass(forceBlur: true, radius: 6, shadow: false, border: false).scale(1.2)"#, (40, 32)),
+    ] {
+        let on = draw(body, true);
+        let off = draw(body, false);
+        let p = at(&on, probe.0, probe.1);
+        assert!(p[2] < 230 && p[2] > 195 && p != at(&off, probe.0, probe.1), "{body}: {p:?}");
+    }
+
+    for body in [
+        r#"ZStack {}.frame(width: 48, height: 32).glass(forceBlur: true, radius: 8, shadow: false, border: false).rotation(15)"#,
+        r#"ZStack {}.frame(width: 48, height: 32).glass(forceBlur: true, radius: 8, shadow: false, border: false).scale(x: -1, y: 1)"#,
+    ] {
+        assert_eq!(draw(body, true).bgra(), draw(body, false).bgra(), "{body}");
+    }
+
+    let partial = paint(
+        Surface { width: 10., height: 16., scale: 1., effects: true },
+        DisplayList {
+            commands: &[Command::Quad(0), Command::Quad(1), Command::Glass(0)],
+            quads: &[solid(0., 0., 9., 16., 0xff0000ff), solid(9., 0., 1., 16., 0x0000ffff)],
+            glass: &[Glass {
+                shadow: false,
+                frost: Some(Frost { blur: 30., saturation: 1., brightness: 0., tone: 0, tint: 0 }),
+                program: TableRange::default(),
+                panel: Quad {
+                    shape: BoxShape { frame: Frame { x: 0., y: 0., width: 10., height: 16. }, ..Default::default() },
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        },
+        &Display::default(),
+    )
+    .unwrap();
+    let p9 = partial.bgra().as_chunks::<4>().0[8 * 10 + 9];
+    assert!(p9[0] > 95, "{p9:?}");
+
+    let capped = |blur: f64| {
+        paint(
+            Surface { width: 64., height: 16., scale: 2., effects: true },
+            DisplayList {
+                commands: &[Command::Quad(0), Command::Quad(1), Command::Glass(0)],
+                quads: &[solid(0., 0., 32., 16., 0xff0000ff), solid(32., 0., 32., 16., 0x0000ffff)],
+                glass: &[Glass {
+                    shadow: false,
+                    frost: Some(Frost { blur, saturation: 1., brightness: 0., tone: 0, tint: 0 }),
+                    program: TableRange::default(),
+                    panel: Quad {
+                        shape: BoxShape { frame: Frame { x: 0., y: 0., width: 64., height: 16. }, ..Default::default() },
+                        ..Default::default()
+                    },
+                }],
+                ..Default::default()
+            },
+            &Display::default(),
+        )
+        .unwrap()
+    };
+    assert_eq!(capped(200.).bgra(), capped(300.).bgra());
 }

@@ -264,6 +264,7 @@ final class TestRenderWindow: LoomRenderWindow {
     var redraws = 0
     var offers: [String] = []
     var cursors: [UInt32] = []
+    var keyboards: [Bool?] = []
     var announcements = Announcements()
     var shown: [Screen] { [screen].compactMap { $0 } }
     var stage: DesktopStage?
@@ -283,6 +284,7 @@ final class TestRenderWindow: LoomRenderWindow {
     func show(cursor: UInt32) { cursors.append(cursor) }
     func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
     func dragText(_ text: String) { offers.append(text) }
+    func publish(_ field: RenderedField) { keyboards.append(field.opensKeyboard) }
 }
 
 func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {

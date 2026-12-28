@@ -13,6 +13,7 @@ use crate::{
     arguments::{Arguments, OPTIONS},
     files,
     inspector::{Command, Error, Incoming, Server},
+    runner::Fonts,
 };
 use loom_compiler::{NodeKind, PropKey};
 use std::{
@@ -739,7 +740,7 @@ impl Shape {
 }
 
 /// `loom-tools inspect <screen>`: serves the inspector until the process is stopped.
-pub fn command(args: &[String]) -> Result<String, String> {
+pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend([
         "--case", "--state", "--strings", "--data", "--size", "--socket", "--info",
@@ -758,7 +759,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
         ],
     )?;
     parsed.require("inspect", 1..=1)?;
-    let config = parsed.runtime_environment()?;
+    let config = parsed.runtime_environment()?.measured_with(fonts);
     let name = parsed.words[0];
     let file = files::screen(config.root.as_deref(), name)
         .ok_or_else(|| format!("cannot open {name}"))?;

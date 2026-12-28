@@ -6,6 +6,7 @@ mod fonts;
 #[path = "../../src/ime.rs"]
 mod ime;
 mod input;
+mod keyboard;
 mod keys;
 mod pacing;
 mod platform;

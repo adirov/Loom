@@ -342,17 +342,16 @@ public final class LoomSplit {
         modes.next(width: frame.width - fixedWidth(collapsed: false), state: state, canChange: canChangeState, collapses: mustMinimisize, single: collapseToSingle, planner: planner)
     }
 
-    public var nextLayout: LoomSplitState { mode.state }
-
     public func needFullsize() { changeSize(minimize: false) }
 
     public func needMinimisize() { changeSize(minimize: true) }
 
     private func changeSize(minimize: Bool) {
-        SplitInteractionPolicy.transition(minimize: minimize, prepare: {
-            mustMinimisize = $0
-            isAutoMinimisize = false
-        }, next: nextLayout, current: state, notice: { forceNotice = $0 }, setState: { state = $0 })
+        mustMinimisize = minimize
+        isAutoMinimisize = false
+        let next = minimize ? .minimisize : mode.state, stays = state == next
+        state = next
+        forceNotice = minimize || stays
         needsLayout = true
     }
 
@@ -362,28 +361,29 @@ public final class LoomSplit {
     }
 
     public func updateSidebarLayout(animated: Bool, _ update: () -> Void) {
-        let frames = entries.compactMap { entry in entry.pane.map { (ObjectIdentifier(entry), $0.splitPaneIsLoaded ? $0.splitPaneView.frame : entry.rect) } }
-        let slides = SplitInteractionPolicy.slides(animated: animated, visible: animationsVisible, resizing: inLiveResize, reduced: Host.reducesMotion)
-        sidebarSlide = slides ? LoomSplitSlide(frames: Dictionary(uniqueKeysWithValues: frames), size: frame.size, edges: shownEdges) : nil
+        let frames = entries.map { (ObjectIdentifier($0), placedView($0)?.frame ?? $0.rect) }
+        sidebarSlide = animated && animationsVisible && !inLiveResize && !Host.reducesMotion ? LoomSplitSlide(frames: Dictionary(uniqueKeysWithValues: frames), size: frame.size, edges: shownEdges) : nil
         update()
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if slides {
+        if let slide = sidebarSlide, slide.edges != columnEdges || entries.contains(where: { slide.frames[ObjectIdentifier($0)] != $0.rect }) {
             host.beginHandleLiveResize(in: view)
             runClock()
+        } else {
+            sidebarSlide = nil
         }
     }
 
     public func layout() {
-        if let slide = sidebarSlide, slide.size != frame.size || inLiveResize || handleDrag.isDown {
-            sidebarSlide = nil
-        }
         let next = mode
         if let collapsed = next.collapsedByWidth { isAutoMinimisize = collapsed }
         if state != next.state { state = next.state }
         if forceNotice {
             forceNotice = false
             delegate?.splitViewDidNeedSwapToLayout(state: state)
+        }
+        if let slide = sidebarSlide, slide.size != frame.size || inLiveResize || handleDrag.isDown || Set(slide.frames.keys) != Set(entries.map(ObjectIdentifier.init)) {
+            sidebarSlide = nil
         }
 
         let accessory = sidebarAccessory?.pane
@@ -459,7 +459,7 @@ public final class LoomSplit {
             }
             let grab = CGPoint(x: arguments[2].asFiniteDouble ?? 0, y: arguments[3].asFiniteDouble ?? 0)
             if arguments[1].isTruthy {
-                host.endHandleLiveResize()
+                if sidebarSlide == nil { host.endHandleLiveResize() }
                 handleDrag.begin(at: CGPoint(x: handleFrame.minX + grab.x, y: handleFrame.minY + grab.y))
             }
             handleDragged(to: handleDrag.point(movedBy: CGPoint(x: arguments[4].asFiniteDouble ?? 0, y: arguments[5].asFiniteDouble ?? 0)))
@@ -488,7 +488,7 @@ public final class LoomSplit {
     private func handleUp() {
         guard handleDrag.end() else { return }
         delegate?.splitViewDidEndResize()
-        host.endHandleLiveResize()
+        if sidebarSlide == nil { host.endHandleLiveResize() }
         render()
     }
 
@@ -779,11 +779,13 @@ extension LoomSplit {
         return pane.splitPaneSlot
     }
 
+    private func placedView(_ entry: Entry) -> LoomPlatformView? {
+        entry.pane.flatMap { $0.splitPaneIsLoaded && $0.splitPaneView.superview === view ? $0.splitPaneView : nil }
+    }
+
     func placeSlots() {
         for entry in mounted {
-            guard let pane = entry.pane, pane.splitPaneIsLoaded else { continue }
-            let paneView = pane.splitPaneView
-            if paneView.superview === view { place(paneView, sidebarSlide?.rect(ObjectIdentifier(entry), to: entry.rect) ?? entry.rect) }
+            if let paneView = placedView(entry) { place(paneView, sidebarSlide?.rect(ObjectIdentifier(entry), to: entry.rect) ?? entry.rect) }
         }
         if let trailingSlot, host.trailingContainer.superview?.isDescendant(of: view) == true { place(host.trailingContainer, trailingSlot) }
     }

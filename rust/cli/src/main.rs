@@ -23,7 +23,6 @@ fn uses_runtime(args: &[String]) -> bool {
                     | "record"
                     | "budget"
                     | "bench"
-                    | "survey"
             )
         )
 }
@@ -64,11 +63,11 @@ mod tests {
     #[test]
     fn source_and_runtime_commands() {
         for command in [
-            "test", "drive", "bench", "shot", "previews", "run", "record",
-            "validate",
+            "test", "drive", "bench", "shot", "previews", "run", "record", "validate",
         ] {
             assert!(uses_runtime(&[command.into()]));
         }
+        assert!(!uses_runtime(&["survey".into()]));
         assert!(uses_runtime(&["page.loom".into(), "--drive".into()]));
         let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
         for ported in [
@@ -96,6 +95,7 @@ mod tests {
             "ast",
             "find",
             "export-profile",
+            "survey",
         ] {
             let args = [command.into()];
             assert!(!uses_runtime(&args));

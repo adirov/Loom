@@ -121,11 +121,18 @@ extension Element {
     }
 
     package func lendSlot() -> () -> Void {
-        let style = storedStyle
-        return { [unowned self] in storedStyle = style; invalidateLayout() }
+        let (style, above) = (storedStyle, parent)
+        return { [unowned self] in (storedStyle, parent) = (style, above); invalidateLayout() }
     }
 
-    package func adoptSlot(_ rect: CGRect) { frame = rect; rendered = true }
+    package func adoptSlot(_ rect: CGRect, under above: Element?) { frame = rect; rendered = true; parent = above }
+
+    package static func slotAncestor(_ kind: NodeKind, _ rect: CGRect, corners: Value, radius: CGFloat, clips: Bool, opacity: CGFloat = 1) -> Element {
+        let element = Element(node: 0, kind: kind, scope: .empty)
+        element.updateStyle { ($0.clip, $0.corners, $0.cornerRadius, $0.opacity) = (clips, corners, radius, opacity) }
+        element.frame = rect
+        return element
+    }
 
     package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint) -> (moved: Bool, resized: Bool) {
         let bounce = kind == .scroll ? overscroll : 0, old = (scrollOffset, contentSize)

@@ -127,6 +127,7 @@ impl FingerDrag {
                     });
                 }
             }
+            (FingerEvent::Held, Self::Dragging(_)) => (),
             (FingerEvent::Held, _) => {
                 *self = if reach(point) == Reach::AfterHold {
                     Self::Holding(point)
@@ -322,6 +323,20 @@ mod tests {
             f.send(Up, 5., Reach::Scroll),
             [FingerStep::Move(p(5.)), FingerStep::Release(p(5.))]
         );
+    }
+    #[test]
+    fn held_event_keeps_an_immediate_drag_claimed() {
+        let mut f = Finger::default();
+        assert_eq!(
+            f.send(Down, 0., Reach::Immediate),
+            [FingerStep::Press {
+                point: p(0.),
+                lifts: false
+            }]
+        );
+        assert!(f.send(Held, 0., Reach::Scroll).is_empty());
+        assert!(f.drag.claimed());
+        assert_eq!(f.send(Up, 0., Reach::Scroll), [FingerStep::Release(p(0.))]);
     }
     #[test]
     fn held_drag_waits_past_slop() {

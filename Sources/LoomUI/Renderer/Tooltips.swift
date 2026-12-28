@@ -66,13 +66,13 @@ extension Painter {
         return CGRect(origin: CGPoint(x: max(4, min(p.x, size.width - box.width - 4)), y: y), size: box)
     }
 
-    func paint(tooltip text: String, at p: CGPoint, in size: CGSize, on canvas: Canvas) {
+    func paint(tooltip text: String, at p: CGPoint, in size: CGSize, _ colors: Palette, on canvas: Canvas) {
         var face = palette.face(.init())
         face.size = 11
-        let block = type.block(Typesetter.Key(spans: [Span(text: text, face: face, ink: palette.ink(.token("tooltipText"), "text"))], width: max(40, min(300, Double(size.width) - 24)), limit: 20))
+        let block = type.block(Typesetter.Key(spans: [Span(text: text, face: face, ink: colors.ink(.token("tooltipText"), "text"))], width: max(40, min(300, Double(size.width) - 24)), limit: 20))
         let frame = Self.tooltipFrame(block.size, at: p, in: size), radii = Radii(5)
         canvas.shadow(frame, radius: 5, dx: 0, dy: 2, blur: 8, Ink(0, 0, 0, 0.2))
-        canvas.fill(frame, radii, palette.ink(.token("tooltip"), "background").opaque(1), border: 0.5, borderInk: palette.ink(.token("tooltipBorder"), "separator"))
+        canvas.fill(frame, radii, colors.ink(.token("tooltip"), "background").opaque(1), border: 0.5, borderInk: colors.ink(.token("tooltipBorder"), "separator"))
         canvas.text(block, x: Double(frame.minX) + 8, y: Double(frame.minY) + 4, width: Double(block.size.width), align: LoomTextDirection.startsRightToLeft(text) ? .end : .start)
     }
 }

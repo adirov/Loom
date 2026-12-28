@@ -27,6 +27,9 @@ pub trait ShapedField {
     fn caret_x(&self, line: usize, unit: usize) -> Option<f64> {
         self.caret_places(line)?.place(unit).map(|place| place.x)
     }
+    fn is_backwards(&self, _line: usize, _byte: usize) -> bool {
+        false
+    }
     fn extents(&self, line: usize, bytes: Range<usize>, emit: impl FnMut(RangeInclusive<f64>));
 }
 

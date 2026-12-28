@@ -356,6 +356,10 @@ package struct LoomRustReader {
     }
 
     mutating func count() -> Int? { integer(4).map { Int($0) } }
+    mutating func counts() -> [Int]? {
+        guard let n = count(), n <= (end - at) / 4 else { return nil }
+        return (0..<n).compactMap { _ in count() }
+    }
     package mutating func double() -> Double? { integer(8).map { Double(bitPattern: $0) } }
 
     mutating func size() -> CGSize? { guard let w = double(), let h = double() else { return nil }; return CGSize(width: w, height: h) }
@@ -834,12 +838,16 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         return inputLayer(e)?.owner ?? fieldLayers.values.first { $0.owner?.kind == e.kind && $0.owner?.node == e.node && $0.owner?.locals.elementsEqual(e.locals) == true }?.owner
     }
     func raisesInput(_ e: Element) -> Bool { inputLayer(e)?.isDescendant(of: display.upperRoot) == true }
-    func ownsField(_ key: ObjectIdentifier) -> Bool { fieldLayers[key] != nil || mediaFrames[key] != nil }
+    func ownsField(_ key: ObjectIdentifier) -> Bool { fieldLayers[key] != nil || mediaScrolls[key] != nil }
     func inputField(id: String) -> Element? { fieldLayers.values.first { ($0.owner?.kind == .textField || $0.owner?.kind == .searchField) && $0.owner?.style.id == id }?.owner }
     func isPinned(_ key: ObjectIdentifier, by pin: Element) -> Bool { mediaPins[key].map { pagePins[$0] === pin } == true }
-    func inputFrame(_ e: Element) -> CGRect? { mediaFrames[ObjectIdentifier(e)] ?? inputLayer(e).map { $0.convert($0.bounds, to: view.content) } }
+    func inputFrame(_ e: Element) -> CGRect? {
+        guard let scrolls = mediaScrolls[ObjectIdentifier(e)] else { return inputLayer(e).map { $0.convert($0.bounds, to: view.content) } }
+        return slid.map(scrolls.contains) == true ? e.frame.offsetBy(dx: 0, dy: -shown) : e.frame
+    }
 
-    private var mediaElements: [UInt64: Element] = [:], mediaFrames: [ObjectIdentifier: CGRect] = [:], mediaPins: [ObjectIdentifier: UInt64] = [:], mediaBytes: [UInt8]?
+    private var mediaElements: [UInt64: Element] = [:], mediaScrolls: [ObjectIdentifier: ArraySlice<Int>] = [:], mediaPins: [ObjectIdentifier: UInt64] = [:], mediaBytes: [UInt8]?
+    private var mediaAncestors: [Element] = [], mediaShift: CGFloat = 0, mediaStale = true
     private(set) var mediaOrder: [ObjectIdentifier: Int]?
     private var borrowedSlots: [(element: Element, restore: () -> Void)] = []
     private func lentElement(_ layer: FieldLayer) -> Element? {
@@ -858,24 +866,28 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         return returned
     }
     func forgetMediaSlots() {
-        for key in mediaFrames.keys { view.renderer.controls[key] = nil }
+        for e in mediaElements.values { view.renderer.controls[ObjectIdentifier(e)] = nil; e.adoptSlot(e.frame, under: nil) }
         for (e, restore) in borrowedSlots {
             restore()
             view.renderer.controls[ObjectIdentifier(e)] = e
         }
         borrowedSlots.removeAll()
         view.retiredSlots += mediaElements.values
-        mediaElements.removeAll(); mediaFrames.removeAll(); mediaPins.removeAll(); mediaBytes = nil; mediaOrder = nil
+        mediaElements.removeAll(); mediaScrolls.removeAll(); mediaAncestors.removeAll(); mediaPins.removeAll(); mediaBytes = nil; mediaOrder = nil
     }
     private func placeMediaSlots() -> Bool {
         guard view.rustMediaSlots || !mediaElements.isEmpty else { return true }
+        let moved = mediaShift != shown
+        if !mediaStale, !moved { return true }
+        mediaShift = shown
         guard let page else { return false }
         let query = LoomRustPacket(.list([.string("mediaSlots")])).bytes
-        guard let bytes = try? loom_page_observe(page.id, query, query.count).bytes() else { return false }
-        if mediaBytes == bytes { return true }
+        guard let bytes = mediaStale ? try? loom_page_observe(page.id, query, query.count).bytes() : mediaBytes else { return false }
+        mediaStale = false
+        if mediaBytes == bytes { if moved { view.syncFields(resizeOnly: true) }; return true }
         var reader = LoomRustReader(bytes)
         guard let count = reader.count() else { return false }
-        var next: [UInt64: Element] = [:], frames: [ObjectIdentifier: CGRect] = [:], pins: [ObjectIdentifier: UInt64] = [:], order: [ObjectIdentifier: Int] = [:]
+        var next: [UInt64: Element] = [:], scrolls: [ObjectIdentifier: ArraySlice<Int>] = [:], ancestors: [Element] = [], riders: [Element] = [], pins: [ObjectIdentifier: UInt64] = [:], order: [ObjectIdentifier: Int] = [:]
         for rank in 0..<count {
             guard let kind = reader.byte(), let id = reader.integer(8) else { return false }
             if kind == NodeKind.textField.rawValue {
@@ -885,22 +897,34 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             }
             var style = Style()
             guard kind == NodeKind.media.rawValue, let index = reader.count(), view.runtime.document.nodes.indices.contains(index),
-                  let pin = reader.integer(8), let frame = reader.rect(), let locals = reader.values(), let size = reader.count(), var props = reader.slice(size), let leaf = props.readLeaf(into: &style), leaf.kind == .media else { return false }
+                  let pin = reader.integer(8), let frame = reader.rect(), let opacity = reader.double(), let moves = reader.byte(),
+                  let own = reader.counts(), let clips = reader.count() else { return false }
+            var chain: [Element] = []
+            for _ in 0..<clips {
+                guard let kind = reader.byte(), let depth = reader.count(), depth <= own.count, let rect = reader.rect(), let radius = reader.double(), let corners = reader.value() else { return false }
+                let clip = Element.slotAncestor(kind == 0 ? .zstack : kind == 1 ? .hscroll : .scroll, rect, corners: corners, radius: radius, clips: kind != 1 || chain.contains { $0.kind == .scroll })
+                scrolls[ObjectIdentifier(clip)] = own[depth...]; chain.append(clip)
+            }
+            if opacity != 1 { chain.append(.slotAncestor(.zstack, .zero, corners: .null, radius: 0, clips: false, opacity: opacity)) }
+            for (e, above) in zip(chain, chain.dropFirst()) { e.adoptSlot(e.frame, under: above) }
+            ancestors += chain
+            guard let locals = reader.values(), let size = reader.count(), var props = reader.slice(size), let leaf = props.readLeaf(into: &style), leaf.kind == .media else { return false }
             var former = mediaElements[id]
             if former == nil, let kept = view.renderer.controls.values.first(where: { $0.kind == .media && $0.node == Int32(index) && $0.locals.elementsEqual(locals) }) {
                 former = kept
-                if mediaFrames[ObjectIdentifier(kept)] == nil { borrowedSlots.append((kept, kept.lendSlot())) }
+                if mediaScrolls[ObjectIdentifier(kept)] == nil { borrowedSlots.append((kept, kept.lendSlot())) }
             }
             let e = Element.hostedField(former, node: Int32(index), props: view.runtime.document.nodes[index].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: .media)
-            e.adoptSlot(frame); next[id] = e; frames[ObjectIdentifier(e)] = frame; order[ObjectIdentifier(e)] = rank
+            e.adoptSlot(frame, under: chain.first); next[id] = e; scrolls[ObjectIdentifier(e)] = own[...]; order[ObjectIdentifier(e)] = rank
+            if moves != 0 { riders.append(e) }
             if pin != 0 { pins[ObjectIdentifier(e)] = pin }
         }
         guard reader.isAtEnd else { return false }
-        for key in mediaFrames.keys where frames[key] == nil { view.renderer.controls[key] = nil }
+        for e in mediaElements.values where scrolls[ObjectIdentifier(e)] == nil { view.renderer.controls[ObjectIdentifier(e)] = nil; e.adoptSlot(e.frame, under: nil) }
         for e in next.values { view.renderer.controls[ObjectIdentifier(e)] = e }
-        mediaElements = next; mediaFrames = frames; mediaPins = pins; mediaBytes = bytes; mediaOrder = next.isEmpty ? nil : order
+        mediaElements = next; mediaScrolls = scrolls; mediaAncestors = ancestors; mediaPins = pins; mediaBytes = bytes; mediaOrder = next.isEmpty ? nil : order
         view.syncFields()
-        return true
+        return !riders.contains { view.nativeControl(for: $0).map { $0.followsAncestorMotion || $0.followsAncestorOpacity || $0.followsAncestorTransforms } == true }
     }
 
     private let fieldPlaces = NSHashTable<CALayer>.weakObjects(), looseFields = NSHashTable<Element>.weakObjects()
@@ -1255,7 +1279,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
 
     private func open() -> Bool {
         if page != nil { pageAudio?.endPageAudio() }
-        displaySession = nil; page = nil
+        displaySession = nil; page = nil; mediaStale = true
         let scene = view.plugins.first { $0 is LoomPage3D } as? LoomPage3D
         display.sceneModel = scene?.usesPageScene == true ? scene?.sceneModel : nil
         display.sceneChanged = { [weak self] in self?.resources += 1; self?.sync(.update) }
@@ -1310,6 +1334,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
 
     private func step(_ events: [Value], _ scrolls: [Value]) -> Bool {
         guard let page, let surface else { return false }
+        mediaStale = true
         if let session = view.runtime.pageSession as? LoomRustSession { return session.render(surfaceValues(surface), scrolls) }
         let packet = LoomRustPacket(.list([.list(surfaceValues(surface)), .list([]), .list(events), .list(scrolls)]), compact: true)
         return LoomRustAdvance(page.id, packet.bytes, packet.bytes.count).state == 0
@@ -1815,7 +1840,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         }
         guard shifts != pinShifts else { return }
         let values = shifts.map { Value.list([.int(Int(bitPattern: UInt($0.key))), .double($0.value)]) }
-        let moved = mediaPins.values.contains { shifts[$0] != pinShifts[$0] }
+        let moved = mediaPins.values.contains { shifts[$0] != pinShifts[$0] }; if moved { mediaStale = true }
         if observe([.string("positionPins"), .list(values)]) != nil, !moved || placeMediaSlots() { pinShifts = shifts }
         else { needsSwiftPins = true; view.wakeSwiftLayout() }
     }
@@ -2152,6 +2177,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             }
             if sceneTick > 0 { let dt = sceneTick; sceneTick = 0; view.handleTick(dt) }
             if !slipped.isEmpty { let moved = slipped; slipped = []; for scroll in moved { view.applyScroll(scroll) } }
+            if isLive, view.pendingReveal != nil { view.schedulePendingReveal() }
             if contentResized { contentResized = false; if isLive, view.rustDeferredLayout, reason == .update { view.onUpdate?(view.metrics) } }
         }
         let opened = page != nil, start = CACurrentMediaTime()

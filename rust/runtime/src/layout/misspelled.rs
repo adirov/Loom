@@ -2,7 +2,7 @@ use super::{page::PageLayout, tree::Kind};
 use crate::{
     controls::{
         field::TextEdit,
-        field_label::{LINE_LIMIT, PREFIX, SECRET_FIELD, SECRET_TEXT, SECURE, affix},
+        field_label::{LINE_LIMIT, SECRET_FIELD, SECRET_TEXT, SECURE, field_prefix},
     },
     identity::InstanceId,
     model::Value,
@@ -81,10 +81,6 @@ impl PageLayout {
         if has(SECURE, &truth) || has(SECRET_FIELD, &truth) || has(SECRET_TEXT, &truth) || !has(LINE_LIMIT, &|value| values.integer(value).unwrap_or(1) > 1) {
             return Ok(None);
         }
-        let prefix = props.iter().rev().find_map(|p| match p.value {
-            Value::String(id) if p.key == PREFIX && p.action.is_none() => values.string(id).ok(),
-            _ => None,
-        });
-        Ok(Some(affix(prefix.unwrap_or(""), true).into_owned()))
+        Ok(Some(field_prefix(values, props, Kind::TextField, true).into_owned()))
     }
 }

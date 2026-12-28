@@ -163,41 +163,4 @@ extension LoomLineGeometry {
         let end = caret(at: NSMaxRange(selection)).primary
         return end != 0 && spans[0].upperBound - spans[0].lowerBound > abs(end - start) + 0.5 ? spans : []
     }
-
-    func visualSpans(_ range: NSRange, skipsTokens: Bool = false) -> [ClosedRange<CGFloat>] {
-        if mixesDirections {
-            let spans = runSpans(range, skipsTokens: skipsTokens)
-            if !spans.isEmpty { return spans }
-        }
-        let start = caret(at: range.location).primary
-        let end = caret(at: NSMaxRange(range)).primary
-        return [min(start, end)...max(start, end)]
-    }
-
-    func runSpans(_ selection: NSRange, skipsTokens: Bool = false, in runs: [LoomLineRun]? = nil) -> [ClosedRange<CGFloat>] {
-        var spans: [ClosedRange<CGFloat>] = []
-        for run in runs ?? directionRuns {
-            let part = NSIntersectionRange(selection, run.range)
-            guard part.length > 0, let extent = run.extent, !(skipsTokens && run.isToken) else { continue }
-            let leading = run.isRightToLeft ? extent.maxX : extent.minX
-            let trailing = run.isRightToLeft ? extent.minX : extent.maxX
-            let start = part.location == run.range.location ? leading : caret(at: part.location).primary
-            let end = NSMaxRange(part) == NSMaxRange(run.range) ? trailing : caret(at: NSMaxRange(part)).primary
-            if start != end { spans.append(min(start, end)...max(start, end)) }
-        }
-        guard spans.count > 1 else { return spans }
-        spans.sort { $0.lowerBound < $1.lowerBound }
-        var last = 0
-        for i in 1..<spans.count {
-            let span = spans[i], previous = spans[last]
-            if span.lowerBound <= previous.upperBound + 0.5 {
-                spans[last] = previous.lowerBound...max(previous.upperBound, span.upperBound)
-            } else {
-                last += 1
-                spans[last] = span
-            }
-        }
-        spans.removeLast(spans.count - last - 1)
-        return spans
-    }
 }

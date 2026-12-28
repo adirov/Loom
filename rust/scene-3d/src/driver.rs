@@ -46,6 +46,7 @@ pub struct Frame<'a> {
     pub ascii: Option<AsciiFrame<'a>>,
     pub tick: Option<f64>,
     pub lively: bool,
+    pub reads_time: bool,
     pub panels: &'a [PanelView],
 }
 pub struct AsciiFrame<'a> {
@@ -313,6 +314,14 @@ impl Driver {
             || snapshot.tweening
             || !self.camera.settled
             || sprites_active;
+        let detail = &picture.detail;
+        let reads_time = picture.view.light.clouds.is_some()
+            || !detail.grass.is_empty()
+            || !detail.particles.is_empty()
+            || !detail.emitters.is_empty()
+            || !self.sprites.is_empty()
+            || picture.instances.iter().any(|item| item.surface.glyph.is_some())
+            || self.materials.values().any(|program| program.reads_time());
         self.panels.compose(&snapshot, size, layout, picture);
         let ascii = self.ascii.as_ref().filter(|_| picture.view.ascii).and_then(|style| {
             let target = self.raster_size?;
@@ -339,6 +348,7 @@ impl Driver {
             projection,
             tick,
             lively,
+            reads_time,
         }
     }
 }

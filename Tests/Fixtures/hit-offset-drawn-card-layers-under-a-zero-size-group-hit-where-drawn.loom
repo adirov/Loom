@@ -1,0 +1,26 @@
+state taps = ""
+state g = ["id": "row", "w": 0, "h": 0, "x": 0, "y": 0, "clip": false, "layers": [
+    ["t": "fill", "x": 60, "y": 8, "w": 200, "h": 120, "c": "#dddddd"],
+    ["t": "tap", "x": 70, "y": 20, "w": 120, "h": 40, "s": "open"],
+    ["t": "hover", "x": 70, "y": 80, "w": 120, "h": 30, "c": "#00000010", "tip": "Details"]
+]]
+component Leaf(l) {
+    if l.t == "fill" {
+        Rect().background(l.c).frame(width: l.w, height: l.h).offset(x: l.x, y: l.y)
+    }
+    if l.t == "tap" {
+        Rect().background("clear").frame(width: l.w, height: l.h).offset(x: l.x, y: l.y).onTap { taps = l.s }
+    }
+    if l.t == "hover" {
+        Rect().background("clear").hoverColor(l.c).tooltip(l.tip).frame(width: l.w, height: l.h).offset(x: l.x, y: l.y)
+    }
+}
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            for l in g.layers {
+                Leaf(l: l)
+            }
+        }.frame(width: g.w, height: g.h).clip(g.clip).offset(x: g.x, y: g.y)
+    }
+}.frame(height: 140).fillWidth()

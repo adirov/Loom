@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
-use loom_tools::{Value, budget::Budget, json, protocol::Fields, runner::budget::command};
+use loom_tools::{
+    Value,
+    budget::Budget,
+    json,
+    protocol::Fields,
+    runner::{Fonts, budget::command},
+};
 use std::fs;
 
 const NAMES: [&str; 6] = [
@@ -45,7 +51,7 @@ Scroll {
         .map(|name| format!(r#""{name}":1000000000"#))
         .join(",");
     fs::write(&limits, format!("{{{kept}}}")).unwrap();
-    let (text, passed) = command(&words(&["--json"])).unwrap();
+    let (text, passed) = command(&words(&["--json"]), Fonts::Fixed).unwrap();
     let report = json::parse(&text).unwrap();
     assert!(passed, "{text}");
     assert_eq!(report.field("ok"), &Value::Bool(true));
@@ -63,7 +69,7 @@ Scroll {
         r#"{"cpuMs":0,"prepareMs":0,"frameMs":1e9,"hitches":1e9}"#,
     )
     .unwrap();
-    let (text, passed) = command(&words(&["--scenario", "update"])).unwrap();
+    let (text, passed) = command(&words(&["--scenario", "update"]), Fonts::Fixed).unwrap();
     let report = json::parse(&text).unwrap();
     assert!(!passed);
     assert_eq!(report.field("ok"), &Value::Null);
@@ -82,7 +88,7 @@ Scroll {
     assert_eq!(wide.integer("firstFrameMs"), Some(50));
     fs::write(&limits, r#"{"seconds":1}"#).unwrap();
     assert_eq!(
-        command(&words(&[])).unwrap_err(),
+        command(&words(&[]), Fonts::Fixed).unwrap_err(),
         "Unknown or invalid screen budget: seconds"
     );
     fs::remove_dir_all(root).unwrap();

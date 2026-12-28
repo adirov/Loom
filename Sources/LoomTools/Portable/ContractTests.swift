@@ -44,14 +44,6 @@ public enum LoomContractTests {
         #endif
     }
 
-    private static func findElement(id: String, in element: Element) -> Element? {
-        if element.style.id == id { return element }
-        for child in element.children {
-            if let found = findElement(id: id, in: child) { return found }
-        }
-        return nil
-    }
-
     private static func checkSizes(
         _ contract: LoomComponentContract,
         elements: [Element],
@@ -71,7 +63,7 @@ public enum LoomContractTests {
         for (index, rule) in rules.enumerated() {
             let (id, key, expression) = rule
             guard let element = elements.first(where: { $0.style.id == id }),
-                  let raw = findElement(id: "size.\(index)", in: host.runtime.root)?.style.text,
+                  let raw = host.runtime.root.descendant(id: "size.\(index)")?.style.text,
                   let expected = Double(raw), expected.isFinite else {
                 issues.append("size \(id).\(key) could not evaluate \(expression)")
                 continue

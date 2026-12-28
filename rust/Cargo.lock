@@ -262,6 +262,7 @@ dependencies = [
  "loom-model-payload",
  "loom-motion",
  "loom-physics",
+ "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",
  "loom-shader-program",

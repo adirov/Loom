@@ -1,0 +1,9 @@
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Spacer().frame(width: 20, height: 20).onTap {}.id("still")
+        Spacer().frame(width: 20, height: 20).offset(x: 60, y: 10).onTap {}.id("moved")
+    }.frame(width: 50, height: 50).offset(x: 40, y: 100)
+    ZStack(alignment: .topLeading) {
+        Spacer().frame(width: 20, height: 20).offset(x: 10, y: 20).onTap {}.id("doubled")
+    }.frame(width: 50, height: 50).margin(leading: 100, top: 250).scale(2)
+}.fillWidth().fillHeight()

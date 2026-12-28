@@ -226,6 +226,17 @@ impl ImageDrawing {
         self.append(bitmap, mode, source, place, scale, viewport)
     }
 
+    pub(crate) fn set_time(&mut self, handle: u32, time: f64) -> bool {
+        let mut found = false;
+        for picture in &mut self.pictures {
+            if picture.handle == handle {
+                picture.time = time;
+                found = true;
+            }
+        }
+        found
+    }
+
     pub(crate) fn clear(&mut self) {
         self.pictures.clear();
         self.commands.clear();

@@ -47,6 +47,7 @@ pub struct Screen {
 struct Area {
     work: Bounds<Pixels>,
     is_lent: bool,
+    scaled_minimum: Option<Size<Pixels>>,
 }
 
 #[derive(Default)]
@@ -240,7 +241,7 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(WindowBounds, WindowKind)> {
     }
     let work = work_area(panes::front_id());
     if let Some(work) = work {
-        AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: true }));
+        AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: true, scaled_minimum: None }));
     }
     let frame = scaled(frame, asked_scale(id), work);
     let parent = panes::front(cx, |window| (window.window_handle(), corner(window), window.content_scale(), is_wayland(window)));
@@ -255,9 +256,14 @@ pub fn floats(id: u32) -> bool {
     FLOATS.with_borrow(|floats| floats.contains(&id))
 }
 
+fn minimum(id: u32) -> Option<Size<Pixels>> {
+    let least = wm::least(id)?;
+    Some(extent(least.width.into(), least.height.into()))
+}
+
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
     let start = STARTS.with_borrow_mut(|starts| starts.remove(&id)).unwrap_or_default();
-    let minimum = wm::least(id).map(|least| self::extent(least.width.into(), least.height.into()));
+    let minimum = minimum(id);
     let least = minimum.unwrap_or_default();
     let place = start.place.unwrap_or_default();
     let Some(mut frame) = place.frame() else {
@@ -281,7 +287,10 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
 }
 
 fn tell(id: u32, work: Bounds<Pixels>) {
-    AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: false }));
+    AREAS.with_borrow_mut(|areas| {
+        let scaled_minimum = areas.get(&id).and_then(|area| area.scaled_minimum);
+        areas.insert(id, Area { work, is_lent: false, scaled_minimum });
+    });
     if let Some(told) = WORK_AREA.get() {
         told(id, LoomWindowPlace::of(WindowBounds::Windowed(work)));
     }
@@ -301,7 +310,55 @@ pub fn tell_work_area(id: u32, window: &Window, cx: &App) {
 }
 
 pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
-    window.set_content_scale(asked_scale(id), cx);
+    let scale = asked_scale(id);
+    if scale != 1. || scale != window.content_scale() {
+        fit(id, scale, window, cx);
+    }
+    window.set_content_scale(scale, cx);
+}
+
+fn fit(id: u32, scale: f32, window: &mut Window, cx: &App) {
+    let Some(area) = AREAS.with_borrow(|areas| areas.get(&id).copied()) else { return };
+    if area.is_lent || (scale == 1. && area.scaled_minimum.is_none()) {
+        return;
+    }
+    let least = minimum(id);
+    if (least.is_none() && area.scaled_minimum.is_none()) || wm::settles(id) || !window.is_resizable() {
+        return;
+    }
+    let frame = window.bounds();
+    let current = content(window);
+    let border = frame.size - current;
+    let decorations = window.window_decorations();
+    let mut available = (area.work.size - border).max(&size(px(1.), px(1.)));
+    if is_wayland(window) && matches!(decorations, gpui::Decorations::Server) {
+        available = available.min(&current);
+    }
+    let least = least.map(|size| size.map(|side| (side * scale).ceil()).min(&available));
+    let next = least.filter(|_| scale != 1.);
+    if area.scaled_minimum == next || window.is_fullscreen() || window.is_maximized()
+        || matches!(decorations, gpui::Decorations::Client { tiling } if tiling.is_tiled())
+    {
+        return;
+    }
+    AREAS.with_borrow_mut(|areas| {
+        if let Some(area) = areas.get_mut(&id) {
+            area.scaled_minimum = next;
+        }
+    });
+    window.set_min_size(least);
+    let Some(least) = least else { return };
+    let grown = current.max(&least);
+    if grown != current && !is_wayland(window) {
+        let size = grown + border;
+        let origin = area.work.origin + offset(window, cx);
+        let room = (area.work.size - size).max(&Size::default());
+        let limit = origin + point(room.width, room.height);
+        let moved = frame.origin.clamp(&origin, &limit);
+        if moved != frame.origin {
+            window.set_bounds(Bounds::new(moved, size), None);
+        }
+    }
 }
 
 pub fn closed(id: u32) {
@@ -348,8 +405,9 @@ pub fn move_asked(cx: &mut App) {
     });
 }
 
-pub fn moved(window: &Window, cx: &App) {
+pub fn moved(window: &mut Window, cx: &App) {
     DISPLAY.set(None);
+    fit(panes::current(), window.content_scale(), window, cx);
     report(window, cx);
 }
 
@@ -665,6 +723,41 @@ mod tests {
         let bar = title_bar(91, "Loom".into());
         assert_eq!((bar.title.as_deref(), bar.appears_transparent, bar.traffic_light_position), (Some("Loom"), true, Some(point(px(19.), px(18.)))));
         assert!(!title_bar(92, "Loom".into()).appears_transparent);
+    }
+
+    #[test]
+    fn the_minimum_follows_the_interface_scale_and_fits_the_work_area() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| gpui::Empty);
+        cx.update_window(window.into(), |_, window, cx| {
+            let small = bounds(900., 130., 380., 550.);
+            tell(90, bounds(0., 0., 1280., 960.));
+            limit(90, 380., 550.);
+            window.set_bounds(small, None);
+            loom_host_scale_window(90, 2.);
+            scale(90, window, cx);
+            assert_eq!(window.bounds(), bounds(520., 0., 760., 960.));
+            loom_host_scale_window(90, 1.);
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(760., 960.));
+            window.set_bounds(small, None);
+            window.zoom_window();
+            loom_host_scale_window(90, 1.5);
+            scale(90, window, cx);
+            assert_eq!(window.bounds(), small);
+            window.zoom_window();
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(570., 825.));
+            limit(90, 420., 550.);
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(630., 825.));
+            limit(90, 0., 0.);
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(630., 825.));
+            closed(90);
+            wm::closed(90);
+        })
+        .unwrap();
     }
 
     #[test]

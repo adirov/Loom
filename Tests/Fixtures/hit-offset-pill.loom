@@ -1,0 +1,10 @@
+state taps = 0
+state under = 0
+state holds = 0
+state menus = 0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 300, height: 400).background("#ffffff").onTap { under += 1 }
+    Rect().frame(width: 60, height: 30).background("#ff0000").offset(x: 150, y: 200)
+        .onTap { taps += 1 }.onLongPress { holds += 1 }.onMenu { menus += 1 }.tooltip("pill").id("pill")
+    Rect().frame(width: 40, height: 20).background("#00ff00").margin(leading: 70).id("sibling")
+}.fillWidth().fillHeight()

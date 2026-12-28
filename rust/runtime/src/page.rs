@@ -109,6 +109,13 @@ pub struct Snapshot<'s, 'doc> {
 }
 
 impl Snapshot<'_, '_> {
+    pub fn spoken_field(&self, row: u32) -> Result<Option<access::SpokenField<'_>>> {
+        match self.access.get(row as usize) {
+            Some(node) => access::spoken_field(self.session, self.layout, node),
+            None => Ok(None),
+        }
+    }
+
     pub fn has_tabs_or_steps(&self) -> bool {
         let layers = self.display.layers.iter().map(|layer| layer.element);
         let scene = self.display.drawing();
@@ -1074,6 +1081,11 @@ impl<'doc> Page<'doc> {
         self.sync_controls()?;
         let state = self.interaction.as_ref().ok_or(Error::PageFault)?;
         state.view.translated_frame(instance).ok_or(Error::PageFault)
+    }
+
+    pub fn inspected_frame(&mut self, instance: u32) -> Result<Frame> {
+        self.sync_controls()?;
+        self.interaction.as_ref().and_then(|state| state.view.inspected_frame(instance)).ok_or(Error::PageFault)
     }
 
     pub fn context_hit(&mut self, point: Point, text_menu: bool) -> Result<Option<crate::controls::hit::Hit>> {

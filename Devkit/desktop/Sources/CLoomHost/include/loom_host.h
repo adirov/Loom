@@ -24,6 +24,9 @@ void loom_android_chrome(uint32_t color);
 void loom_android_observe_system(void (*_Nonnull changed)(void));
 void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
+void loom_host_keyboard(uint32_t session, bool waits, bool asked);
+#else
+static inline void loom_host_keyboard(uint32_t session, bool waits, bool asked) {}
 #endif
 
 typedef struct {
@@ -523,7 +526,7 @@ void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_media_source(LoomPageImageSource _Nullable source);
 LoomPageImage loom_host_fixture_animation(const char *_Nonnull name, double edge, double seconds);
 void loom_host_page_begin(void);
-bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, uint32_t background);
+bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, float opacity, bool is_flat, uint32_t background);
 bool loom_host_page_child(const char *_Nonnull name, uint64_t handle);
 bool loom_host_page_draw(uint64_t handle, float width, float height, float scale);
 double loom_host_refresh(void);

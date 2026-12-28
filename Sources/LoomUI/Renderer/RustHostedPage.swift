@@ -34,7 +34,7 @@ final class RustHostedPage {
     static func refusal(_ document: Document, _ runtime: LoomRuntime) -> String? {
         if !document.sources.isEmpty { return "sources" }
         if runtime.hasHandler("loadMore") { return "loadMore" }
-        if runtime.hasGeometryBindings || runtime.hasBusy || runtime.dropTargets { return "geometry, busy or drop target" }
+        if runtime.dropTargets { return "drop target" }
         for node in document.nodes {
             switch node.kind {
             case .scroll, .hscroll: return "scrolling"
@@ -45,9 +45,7 @@ final class RustHostedPage {
             default: break
             }
             if node.props.contains(where: { $0.key == .physics }) { return "game or 3D scene" }
-            if node.props.contains(where: { $0.key == .onChangeOf || $0.key == .onAppear || $0.key == .onDisappear || $0.key == .particles }) {
-                return "change or appearance handler"
-            }
+            if node.props.contains(where: { $0.key == .particles }) { return "particles" }
         }
         return nil
     }
@@ -124,7 +122,7 @@ final class RustHostedPage {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes() else { return false }
         var reader = Reader(bytes: bytes)
         guard let moving = reader.number(1), let due = reader.number(8).map({ Double(bitPattern: $0) }) else { return false }
-        isMoving = moving != 0
+        isMoving = moving & 1 != 0
         deadline = due
         return true
     }
@@ -294,6 +292,7 @@ extension Screen {
         }
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
+        if needsSwiftLayout { runHandlers(in: size, at: time) }
         let held = hostedPage ?? RustHostedPage()
         hostedPage = held
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!Self.isWindowActive() ? 64 : 0)

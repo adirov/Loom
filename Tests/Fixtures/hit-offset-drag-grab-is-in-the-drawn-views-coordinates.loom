@@ -1,0 +1,5 @@
+state gx = -1
+state gy = -1
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 80, height: 60).background("#ff0000").offset(x: 100, y: 50).onDrag { gx = x; gy = y }.id("tile")
+}.fillWidth().fillHeight()

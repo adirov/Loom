@@ -161,6 +161,17 @@ impl SceneDrawing {
                             _ => {}
                         }
                     }
+                    let opaque = style.force_blur
+                        && style.custom_tint
+                        && style.tint.is_some_and(|tint| tint[3] >= 1.);
+                    let frost = (!lens && style.force_blur && scene.allows_lenses() && !opaque)
+                        .then(|| {
+                            crate::glass::Frost::from_panel(
+                                true,
+                                style.dark,
+                                style.tint.filter(|_| style.custom_tint),
+                            )
+                        });
                     let program = if lens {
                         if drawing.programs.is_empty() {
                             drawing.programs.push(0);
@@ -172,7 +183,7 @@ impl SceneDrawing {
                     let index = drawing.glass.len() as u32;
                     drawing.glass.push(Glass {
                         shadow,
-                        frost: None,
+                        frost,
                         program,
                         panel,
                     });

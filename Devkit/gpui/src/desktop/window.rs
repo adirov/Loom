@@ -285,9 +285,9 @@ pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, background: u32) -> bool {
+pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f32, is_flat: bool, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
-    show_rust_page(handle, |page| page.place(handle, surface, x, y, background))
+    show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }))
 }
 
 #[ffi_export]
@@ -429,12 +429,17 @@ fn restage(window: &mut Window, cx: &mut App) {
         surface::unchanged();
         settle(window, cx);
     } else {
-        let is_kept = !shown.waits && !window.is_a11y_active() && !shown.scene.has_parts() && !scene.has_parts();
-        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
+        let is_plain = !window.is_a11y_active();
+        let is_kept = is_plain && !shown.waits && !shown.scene.has_parts() && !scene.has_parts();
+        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten();
         if steps.is_some() {
             cx.notify(shown.view);
         } else {
             window.refresh();
+        }
+        let steps = steps.or_else(|| is_plain.then(|| stage::Steps::whole(&scene, shown.steps.as_deref(), cx)).flatten()).map(Rc::new);
+        if let Some(steps) = &steps {
+            steps.show(&scene, cx);
         }
         NEXT.set(Some(Shown { scene, steps, waits: false, ..shown }));
     }
@@ -464,7 +469,8 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         return restage(window, cx);
     };
     let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
-    let steps = shown.steps.clone().unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
+    let steps = shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
+    steps.show(&scene, cx);
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
 }
@@ -2519,7 +2525,7 @@ mod tests {
                 let slot = std::ffi::CString::new(slot).unwrap();
                 assert!(loom_host_page_child(slot.as_c_str().into(), page));
             }
-            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 0));
+            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 1., 1., false, 0));
         }
         extern "C" fn touched(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
             IS_TOUCHED.set(true);
@@ -3489,23 +3495,23 @@ mod tests {
         const CHECK: &str = "4c4f4f4d04000500134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64000000000001110007500005017e00050214000503150003065a0005040a0003500b000350000000000700";
         const CHECK_RING_SPINNER_PLAY: &str = "4c4f4f4d04000700134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64086665746368696e6704706c6179000000000005110007500005017e00050214000503150003065a0005040a0003500b000350001f000500000505760004333333333333d33f120005030a0003500b000350001500020a0003280b000328001f00050000050676000300120005030a0003500b000350000100010100031004000102030400000700";
         thread_local! {
-            static PLACED: Cell<(Option<u64>, f32, f32, u32, bool)> = Cell::default();
+            static PLACED: Cell<(Option<u64>, [f32; 4], u32, bool)> = Cell::default();
             static IS_DRAWN: Cell<bool> = Cell::default();
         }
         extern "C" fn placed(_: f32, _: f32, scale: f32, _: f64) {
-            let (page, x, y, background, is_software) = PLACED.get();
+            let (page, [x, y, zoom, opacity], background, is_software) = PLACED.get();
             glass::ask_renderer(now(), || Some(is_software));
             if let Some(page) = page {
                 let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
                 let is_stepped = loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state == 0;
                 loom_host_page_begin();
-                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, background));
+                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity, false, background));
             } else {
                 stage::loom_path_begin();
-                stage::loom_path_move(x + 8., y + 20.);
-                stage::loom_path_line(x + 16., y + 28.);
-                stage::loom_path_line(x + 32., y + 12.);
-                stage::loom_path_stroke(0xffff_ffff, 3., 1, 0);
+                stage::loom_path_move(x + 8. * zoom, y + 20. * zoom);
+                stage::loom_path_line(x + 16. * zoom, y + 28. * zoom);
+                stage::loom_path_line(x + 32. * zoom, y + 12. * zoom);
+                stage::loom_path_stroke(0xffff_ff00 | (opacity * 255.).round() as u32, 3. * zoom, 1, 0);
             }
         }
         extern "C" fn stop(_: u32) -> bool { false }
@@ -3514,25 +3520,25 @@ mod tests {
         let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
         let most = |a: &image::RgbaImage, b: &image::RgbaImage| a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).max();
         for (scale, is_software) in [(1., false), (1.5, false), (1.5, true)] {
-            let picture = |page: Option<&str>, x: f32, y: f32, background: u32| {
+            let picture = |page: Option<&str>, place: [f32; 4], background: u32| {
                 let page = page.map(|page| open_page(page, scale.into(), false));
-                PLACED.set((page, x, y, background, is_software));
+                PLACED.set((page, place, background, is_software));
                 IS_DRAWN.set(page.is_none());
                 assert!(loom_host_capture(path.as_c_str().into(), 240., 120., scale, placed, mouse, scroll, key, stop));
-                assert!(IS_DRAWN.get(), "{scale} {is_software} {x}");
+                assert!(IS_DRAWN.get(), "{scale} {is_software} {place:?}");
                 assert!(page.is_none_or(|page| loom_bridge::loom_bridge_free(page)));
                 image::open(&file).unwrap().to_rgba8()
             };
             let [width, height] = [200., 100.].map(|n| (n * scale) as u32);
             let [here, there] = [(0., 0.), (24., 12.)].map(|(x, y)| {
-                let mut whole = picture(Some(CHECK_RING_SPINNER_PLAY), x, y, 0x2040_60ff);
+                let mut whole = picture(Some(CHECK_RING_SPINNER_PLAY), [x, y, 1., 1.], 0x2040_60ff);
                 image::imageops::crop(&mut whole, (x * scale) as u32, (y * scale) as u32, width, height).to_image()
             });
             assert!(most(&here, &there) <= Some(1), "{scale} {is_software}");
-            for (x, y) in [(0., 0.), (10.3, 7.7)] {
-                let [hand, page] = [None, Some(CHECK)].map(|page| picture(page, x, y, 0));
+            for place in [[0., 0., 1., 1.], [10.3, 7.7, 1., 1.], [10.3, 7.7, 1.3, 1.], [4., 6., 0.8, 1.], [10.3, 7.7, 1., 0.4], [6.4, 3.1, 1.7, 0.6]] {
+                let [hand, page] = [None, Some(CHECK)].map(|page| picture(page, place, 0));
                 assert!(page.pixels().any(|pixel| pixel != page.get_pixel(0, 0)));
-                assert_eq!(most(&hand, &page), Some(0), "{scale} {is_software} {x}");
+                assert_eq!(most(&hand, &page), Some(0), "{scale} {is_software} {place:?}");
             }
         }
         glass::reset();

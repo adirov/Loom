@@ -1,4 +1,4 @@
-use crate::check_command;
+use crate::{check_command, runner::Fonts};
 
 use std::{
     fs,
@@ -59,13 +59,17 @@ pub fn run_with_shot(
     args: &[String],
     shot: impl FnOnce(&[String]) -> Result<String, String>,
 ) -> ExitCode {
-    run_with_captures(args, shot, |_| {
-        Err("previews needs the desktop-tools build of loom-tools for text and labels".into())
-    })
+    run_with_captures(
+        args,
+        |command| command(Fonts::Fixed),
+        shot,
+        |_| Err("previews needs the desktop-tools build of loom-tools for text and labels".into()),
+    )
 }
 
 pub fn run_with_captures(
     args: &[String],
+    measured: impl FnOnce(&dyn Fn(Fonts) -> ExitCode) -> ExitCode,
     shot: impl FnOnce(&[String]) -> Result<String, String>,
     previews: impl FnOnce(&[String]) -> Result<String, String>,
 ) -> ExitCode {
@@ -166,22 +170,11 @@ pub fn run_with_captures(
             }
             Err(e) => command_result(args, Err(e)),
         },
-        [cmd, args @ ..] if cmd == "contract-test" || cmd == "budget" => {
-            let command = match cmd.as_str() {
-                "budget" => crate::runner::budget::command,
-                _ => crate::runner::contracts::command,
-            };
-            match command(args) {
-                Ok((text, passed)) => {
-                    println!("{text}");
-                    if passed {
-                        ExitCode::SUCCESS
-                    } else {
-                        ExitCode::FAILURE
-                    }
-                }
-                Err(e) => command_result(args, Err(e)),
-            }
+        [cmd, args @ ..] if cmd == "contract-test" => {
+            verdict(args, crate::runner::contracts::command(args))
+        }
+        [cmd, args @ ..] if cmd == "budget" => {
+            measured(&|fonts| verdict(args, crate::runner::budget::command(args, fonts)))
         }
         [cmd, args @ ..] if cmd == "ast" => command_result(args, crate::runner::ast::command(args)),
         [cmd, args @ ..] if cmd == "diff" => command_result(args, crate::elements::command(args)),
@@ -190,26 +183,32 @@ pub fn run_with_captures(
         [cmd, args @ ..] if cmd == "graph" => {
             command_result(args, crate::runner::graph::command(args))
         }
-        [cmd, args @ ..] if cmd == "run" => command_result(args, crate::runner::run::command(args)),
+        [cmd, args @ ..] if cmd == "run" => {
+            measured(&|fonts| command_result(args, crate::runner::run::command(args, fonts)))
+        }
         [cmd, args @ ..] if cmd == "bench" => {
             command_result(args, crate::runner::bench::command(args))
         }
         [cmd, args @ ..] if cmd == "profile" => {
             command_result(args, crate::runner::profile::command(args))
         }
-        [cmd, args @ ..] if cmd == "inspect" => match crate::runner::drive::inspect(args) {
-            Ok(_) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::from(2)
-            }
-        },
-        [cmd, args @ ..] if cmd == "validate" => {
-            command_result(args, crate::runner::drive::validate(args))
+        [cmd, args @ ..] if cmd == "inspect" => {
+            measured(&|fonts| match crate::runner::drive::inspect(args, fonts) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::from(2)
+                }
+            })
         }
-        [cmd, args @ ..] if cmd == "tree" => command_result(args, crate::runner::drive::tree(args)),
+        [cmd, args @ ..] if cmd == "validate" => {
+            measured(&|fonts| command_result(args, crate::runner::drive::validate(args, fonts)))
+        }
+        [cmd, args @ ..] if cmd == "tree" => {
+            measured(&|fonts| command_result(args, crate::runner::drive::tree(args, fonts)))
+        }
         [cmd, args @ ..] if cmd == "query" => {
-            command_result(args, crate::runner::drive::query(args))
+            measured(&|fonts| command_result(args, crate::runner::drive::query(args, fonts)))
         }
         [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
@@ -330,6 +329,20 @@ pub fn run_with_captures(
             eprintln!("usage: loom-tools fmt <file>");
             ExitCode::from(2)
         }
+    }
+}
+
+fn verdict(args: &[String], result: Result<(String, bool), String>) -> ExitCode {
+    match result {
+        Ok((text, passed)) => {
+            println!("{text}");
+            if passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => command_result(args, Err(e)),
     }
 }
 

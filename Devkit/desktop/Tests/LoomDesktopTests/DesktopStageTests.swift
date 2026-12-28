@@ -95,9 +95,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testADelayedActionOfAPageThatLeftDoesNotRunWhenThePageIsBack() throws {
         let (stage, view, _) = try slotted("state ticks = 0\non run { after(1) { ticks += 1 } every(1) { ticks += 1 } }\nText(str(ticks))")
         let root = try XCTUnwrap(view.superview), size = CGSize(width: 100, height: 100)
-        func draw(_ time: Double) {
-            stage.draw(in: size, at: time)
-        }
+        func draw(_ time: Double) { stage.draw(in: size, at: time) }
         draw(0)
         XCTAssertTrue(view.runtime.handle("run", []))
         draw(1.5)
@@ -113,9 +111,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func drawFrames(of stage: DesktopStage) {
-        for _ in 0 ..< 3 {
-            stage.draw(in: CGSize(width: 100, height: 100))
-        }
+        for _ in 0 ..< 3 { stage.draw(in: CGSize(width: 100, height: 100)) }
     }
 
     func testAMeasuredFrameReachesTheDocumentAndItsSlotBeforeTheFirstFrame() throws {
@@ -597,8 +593,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             }
         }
         for button: UInt32 in 0...2 {
-            mouse(1, 15, 30, button, 1, 0)
-            mouse(2, 15, 30, button, 1, 0)
+            for kind: UInt32 in 1...2 { mouse(kind, 15, 30, button, 1, 0) }
         }
         XCTAssertEqual(heard, ["primaryDown 15,30", "secondaryDown 15,30"])
         XCTAssertEqual(sheet.log.filter { $0 == "mouse 1 5,10" }.count, 3)
@@ -2344,9 +2339,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let row = SpokenRow("Passcode", children: [SpokenRow("4321", children: [SpokenRow("4321")]), button])
         (row.read.isSecure, row.read.value, row.read.help) = (true, "4321", "Four digits")
         view.hostedAccessibilityList = LoomHostedAccessibilityList(rows: { [row] })
-        for readsSensitive in [false, true] {
-            XCTAssertEqual(stage.screen.accessNodes(readsSensitive: readsSensitive).map { [$0.label, $0.value, $0.help] }, [["Passcode", "", "Four digits"]])
-        }
+        for readsSensitive in [false, true] { XCTAssertEqual(stage.screen.accessNodes(readsSensitive: readsSensitive).map { [$0.label, $0.value, $0.help] }, [["Passcode", "", "Four digits"]]) }
         view.hostedAccessibilityList = nil
         (view.accessibility.isSecure, view.accessibility.label, view.accessibility.value) = (true, "Passcode", "4321")
         for isElement in [true, false] {
@@ -2618,8 +2611,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             XCTAssertEqual(drops.drop(40, 40), ["page drop [/tmp/a, /tmp/b]", "page card false", "page zone false 2"])
             XCTAssertEqual(drops.leave(), [])
             if hosted.contains("onTap") {
-                mouse(1, 40, 40, 0, 1, 0)
-                mouse(2, 40, 40, 0, 1, 0)
+                for kind: UInt32 in 1...2 { mouse(kind, 40, 40, 0, 1, 0) }
                 XCTAssertEqual(drops.leave(), [])
             }
         }
@@ -3017,9 +3009,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()
         }.fillWidth().fillHeight()
         """
-        for hosting in Hosting.allCases {
-            XCTAssertEqual(try blue(source, hosting, at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)]), [false, true, true, true, false, true], "\(hosting)")
-        }
+        for hosting in Hosting.allCases { XCTAssertEqual(try blue(source, hosting, at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)]), [false, true, true, true, false, true], "\(hosting)") }
     }
 
     func testAHostedViewIsCutByTwoRoundedCardsAtOnce() throws {
@@ -3099,9 +3089,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         return try sampledColors(at: points, channels: 3, settled: true).map { names[$0] ?? "\($0)" }
     }
 
-    private func press(_ x: Float, _ y: Float) {
-        for kind: UInt32 in 0...2 { mouse(kind, x, y, 0, kind == 0 ? 0 : 1, 0) }
-    }
+    private func press(_ x: Float, _ y: Float) { for kind: UInt32 in 0...2 { mouse(kind, x, y, 0, kind == 0 ? 0 : 1, 0) } }
 
     func testContentOverAHostedViewOfAScrollLiesOverItAndTakesItsPresses() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
@@ -4375,13 +4363,10 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAnEditorOfAViewTakesKeysTextCompositionsAndPresses() throws {
         prepareDesktopText()
         let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
-        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(view)
-        window.root.addSubview(plain)
-        let editor = LoomTypesetEditor()
+        let (plain, editor) = try plainEditor(at: 200)
         var copied = ""
         hold(Screen.copy, { copied = $0; return true }) { Screen.copy = $0 }
-        editor.attach(to: plain)
         settle()
         XCTAssertFalse(stage.isTyping)
         XCTAssertTrue(view.focusField(id: "field"))
@@ -4425,6 +4410,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertFalse(stage.isTyping)
         XCTAssertFalse(stage.publishText(on: stage.screen))
         XCTAssertNil(stage.caret(session))
+    }
+
+    private func plainEditor(at y: Double) throws -> (view: LoomView, editor: LoomTypesetEditor) {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: y, width: 200, height: 100), trust: .app), editor = LoomTypesetEditor()
+        window.root.addSubview(view)
+        editor.attach(to: view)
+        return (view, editor)
     }
 
     private func typedEditor() throws -> (editor: LoomTypesetEditor, session: UInt32) {
@@ -4507,9 +4499,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(editor.string, "draft")
         session = Screen.nextSession() - 1
         XCTAssertTrue(stage.publishText(on: stage.screen))
-        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: " two", selected: nil))
-        settle()
-        XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: "!", selected: nil))
+        for text in [" two", "!"] { XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: text, selected: nil), text); settle() }
         XCTAssertEqual(editor.string, "draft two!")
     }
 
@@ -4527,13 +4517,10 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAnEditorAndSelectedTextShareThePressesAndTheKeys() throws {
         prepareDesktopText()
         let words = LoomView(document: try LoomCompiler.compile("VStack(spacing: 0) { Text(\"plain words\").id(\"words\").selectable() }"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
-        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(words)
-        window.root.addSubview(plain)
-        let editor = LoomTypesetEditor()
+        let (plain, editor) = try plainEditor(at: 200)
         var copied: [String] = []
         hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
-        editor.attach(to: plain)
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
         settle()
         for kind: UInt32 in 1...2 { mouse(kind, 60, 220, 0, 1, 0) }
@@ -4636,10 +4623,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.selectedText, "it")
 
         var copied: [String] = []
-        view.copyText = {
-            copied.append($0)
-            return true
-        }
+        view.copyText = { copied.append($0); return true }
         screen.key("c", modifiers: 4)
         XCTAssertEqual(copied, ["it"])
         var permits = true
@@ -5640,16 +5624,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.selectedText, "today")
         try pressCopyKeys()
         XCTAssertEqual(visible, ["today"])
-        view.copyText = {
-            plain.append($0)
-            return true
-        }
+        view.copyText = { plain.append($0); return true }
         try pressCopyKeys()
         XCTAssertEqual(plain, ["today"])
-        view.copyAttributedText = {
-            rich.append($0)
-            return true
-        }
+        view.copyAttributedText = { rich.append($0); return true }
         try pressCopyKeys()
         XCTAssertEqual(rich.map(\.string), ["today"])
         XCTAssertEqual(LoomFont.attribute(rich.first?.attribute(.font, at: 0, effectiveRange: nil))?.pointSize, 14)
@@ -5787,12 +5765,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testTheFocusFollowsTheTextThatIsSelectedAndTheEditorThatIsPressed() throws {
         let (view, body) = try viewOfSelectableText(LoomUIContext(theme: .light, localize: { $0 })), today = try word("today", of: body, in: view)
-        let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 300, width: 200, height: 100), trust: .app)
-        let editor = LoomTypesetEditor()
+        let (plain, editor) = try plainEditor(at: 300)
         var copied: [String] = []
         hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
-        window.root.addSubview(plain)
-        editor.attach(to: plain)
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
         settle()
         press(CGPoint(x: 60, y: 320))
@@ -6673,9 +6648,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         try XCTUnwrap(view.surface as? Screen).draw { _, _, _ in draws += 1; return true }
         XCTAssertNotNil(view.snapshotImage(scale: 1))
         XCTAssertEqual(draws, 1)
-        for row in 0 ..< 20 {
-            XCTAssertNotNil(view.snapshotPicture(in: CGRect(x: 0, y: row * 10, width: 80, height: 10)))
-        }
+        for row in 0 ..< 20 { XCTAssertNotNil(view.snapshotPicture(in: CGRect(x: 0, y: row * 10, width: 80, height: 10))) }
         XCTAssertEqual(draws, 1)
     }
 
@@ -7144,9 +7117,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let (drew, screen, shown) = (Desktop.drawsFrames, Desktop.screen, Desktop.stage)
         addTeardownBlock { (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (drew, screen, shown) }
         (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (true, stage.screen, stage)
-        for _ in 0 ..< 3 {
-            stage.draw(in: size)
-        }
+        for _ in 0 ..< 3 { stage.draw(in: size) }
         return Walk(window: window, stage: stage, views: views)
     }
 
@@ -7204,9 +7175,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             (["b"], CGRect(x: 200, y: 0, width: 100, height: 100), true, false),
         ])
         walk.views["ghost"]?.isHidden = true
-        for _ in 0 ..< 3 {
-            walk.stage.draw(in: CGSize(width: 600, height: 400))
-        }
+        for _ in 0 ..< 3 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
         try begin(walk, at: "a")
         XCTAssertEqual((try tabStops(walk, 3)), ["b", "a", "b"])
     }
@@ -7218,14 +7187,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         ])
         try begin(walk, at: "field")
         try press("tab")
-        for _ in 0 ..< 4 {
-            walk.stage.draw(in: CGSize(width: 600, height: 400))
-        }
+        for _ in 0 ..< 4 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
         XCTAssertEqual(holder(walk), "next")
         try press("tab", 1)
-        for _ in 0 ..< 4 {
-            walk.stage.draw(in: CGSize(width: 600, height: 400))
-        }
+        for _ in 0 ..< 4 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
         XCTAssertEqual(holder(walk), "field")
     }
 

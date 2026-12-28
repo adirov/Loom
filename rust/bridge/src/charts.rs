@@ -2,9 +2,9 @@
 
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_charts::{
-    ChartData, ChartKind, HitTest, Life, PieCount, PieLayout, PlotInput, PlotLayout, Point, Sector,
-    Series, Size, Span, XFormat, XTicks, decimate_bars, decimate_stacked, hit_test, simulate, tracks,
-    vertical_scale, x_ticks, y_range,
+    ChartData, ChartKind, HitTest, Life, PieCount, PieLayout, PlotInput, PlotLayout, Point,
+    Samples, Sector, Series, Size, Span, XFormat, XTicks, decimate_bars, decimate_stacked,
+    hit_test, simulate, tracks, vertical_scale, x_ticks, y_range,
 };
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -52,23 +52,28 @@ fn write(output: &mut [f64], numbers: &[f64]) -> bool {
 
 pub(crate) fn series(values: Option<&[f64]>) -> LoomBridgeAnswer {
     keep(
-        |series: &Series| series.values().len(),
-        || Some(Series::new("", values?.to_vec())),
+        |_| values.map_or(0, <[f64]>::len),
+        || Some(Samples::new(values?.to_vec())),
     )
 }
 
+fn kept_series(id: u64) -> Option<Series> {
+    find::<Samples>(id).map(Series::from)
+}
+
 pub(crate) fn data(x: Option<&[f64]>, series: Option<&[u64]>) -> LoomBridgeAnswer {
-    let kept = |&id: &u64| match id {
-        0 => Some(Series::new("", Vec::new())),
-        id => find::<Series>(id).map(|series| (*series).clone()),
-    };
     keep(
         |_| 0,
         || {
-            Some(ChartData::new(
-                x?.to_vec(),
-                series?.iter().map(kept).collect::<Option<_>>()?,
-            ))
+            let (x, ids) = (x?.to_vec(), series?);
+            let mut kept = Vec::with_capacity(ids.len());
+            for &id in ids {
+                kept.push(match id {
+                    0 => Series::new("", Vec::new()),
+                    id => kept_series(id)?,
+                });
+            }
+            Some(ChartData::new(x, kept))
         },
     )
 }
@@ -324,7 +329,7 @@ pub(crate) fn spreads(
     output: &mut [f64],
 ) -> bool {
     let (rows, rest) = output.as_chunks_mut();
-    let Some(series) = find::<Series>(series).filter(|_| size > 0 && first <= end) else {
+    let Some(series) = kept_series(series).filter(|_| size > 0 && first <= end) else {
         return false;
     };
     let is_whole = rows.len() == (end - first).div_ceil(size) && rest.is_empty();
@@ -617,6 +622,16 @@ mod tests {
             assert!(free(id));
             assert!(!limits(id, 3, 0, 2, false, weights, &mut output));
         }
+    }
+
+    #[test]
+    fn a_chart_holds_the_kept_numbers_themselves() {
+        let id = series(Some(&[3.0, 5.0])).id;
+        let kept = find::<Samples>(id).unwrap();
+        let charts = [(); 2].map(|_| data(Some(&[1.0, 2.0]), Some(&[id])).id);
+        assert_eq!(Arc::strong_count(&kept), 4);
+        assert!(free(id) && charts.into_iter().all(free));
+        assert_eq!(Arc::strong_count(&kept), 1);
     }
 
     #[test]

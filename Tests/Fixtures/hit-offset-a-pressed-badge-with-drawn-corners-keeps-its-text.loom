@@ -1,0 +1,3 @@
+ZStack(alignment: .topLeading) {
+    HStack { Text("12").id("count") }.frame(width: 40, height: 20).background("#0000ff").cornerRadius(9, curve: "drawn").pressColor("#ff0000").onTap { }.id("badge")
+}.fillWidth().fillHeight()

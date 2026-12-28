@@ -73,6 +73,7 @@ pub struct Step {
 pub struct Change {
     pub shift: [f64; 2],
     pub curve: Option<Curve>,
+    pub recolors: bool,
 }
 
 struct Track {
@@ -191,7 +192,7 @@ impl Morph {
             taken[j] = true;
             let target = &new[j];
             let [dx, dy] = [target.left - letter.left, target.baseline - letter.baseline];
-            let ghost = !letter.looks_like(target);
+            let ghost = change.recolors || !letter.looks_like(target);
             moved.push(Track {
                 shown: Shown::New(j),
                 from: Pose { x: sx - dx + known.x, y: sy - dy + known.y, scale: known.scale, opacity: if ghost { 0. } else { known.opacity } },
@@ -398,7 +399,7 @@ mod tests {
         };
         let old = [letter(0., 0, 8., 0), letter(10., 0, 8., 0), letter(0., 1, 8., 0)];
         let new = [letter(30., 0, 8., 0), letter(40., 1, 8., 0)];
-        let change = Change { shift: [1., 2.], curve: None };
+        let change = Change { shift: [1., 2.], ..Change::default() };
         let plan = morph(&old, &new, &[Some(0), Some(0), None], change);
         let tracks = |shown: Shown| plan.tracks.iter().filter(move |track| track.shown == shown).collect::<Vec<_>>();
         assert_eq!(plan.tracks.len(), 4);
@@ -411,6 +412,8 @@ mod tests {
             let steps = morph(&old[..1], &[letter(20., 0, width, style)], &[Some(0)], Change::default()).tracks.len();
             assert_eq!(steps, if is_ghost { 2 } else { 1 });
         }
+        let recolored = Change { recolors: true, ..Change::default() };
+        assert_eq!(morph(&old[..1], &old[..1], &[Some(0)], recolored).tracks.len(), 2);
     }
 
     #[test]
@@ -424,7 +427,7 @@ mod tests {
     #[test]
     fn kept_letters_stay_visible_while_only_the_new_ones_fade_in() {
         let [old, new] = ["Follow", "Following"].map(|shown| text(shown, 0., 0));
-        let plan = morph(&old, &new, &first(6, 6), Change { shift: [12., 0.], curve: None });
+        let plan = morph(&old, &new, &first(6, 6), Change { shift: [12., 0.], ..Change::default() });
         let start = at(&plan, 0.);
         assert_eq!(start.len(), 6);
         assert!(start.iter().enumerate().all(|(i, step)| step.shown == Shown::New(i) && step.pose == moved(12., 0.)));
@@ -442,7 +445,7 @@ mod tests {
     #[test]
     fn removed_letters_leave_from_their_old_place() {
         let [old, new] = ["Following", "Follow"].map(|shown| text(shown, 0., 0));
-        let plan = morph(&old, &new, &first(6, 9), Change { shift: [-6., 4.], curve: None });
+        let plan = morph(&old, &new, &first(6, 9), Change { shift: [-6., 4.], ..Change::default() });
         let leaving = |elapsed| {
             let mut steps = at(&plan, elapsed);
             steps.retain(|step| matches!(step.shown, Shown::Old(_)));
@@ -505,7 +508,7 @@ mod tests {
     #[test]
     fn an_interrupted_morph_goes_on_from_the_shown_letters() {
         let [follow, following, follows] = ["Follow", "Following", "Follows"].map(|shown| text(shown, 0., 0));
-        let running = morph(&follow, &following, &first(6, 6), Change { shift: [12., 0.], curve: None });
+        let running = morph(&follow, &following, &first(6, 6), Change { shift: [12., 0.], ..Change::default() });
         let shown = at(&running, 0.12);
         let pose = |index: usize| shown[index].pose;
         let next = Morph::letters(&following, &follows, &first(6, 9), None, Change::default(), pose).unwrap();
@@ -520,7 +523,7 @@ mod tests {
     fn interrupted_morph_keeps_in_flight_glyph_offset_and_fade() {
         let one = |left, baseline, style| [Letter { left, baseline, width: 8., height: 10., style, ..Letter::default() }];
         let plan = |new: &[Letter], hits: &[Option<usize>], shift, known| {
-            let change = Change { shift, curve: None };
+            let change = Change { shift, ..Change::default() };
             Morph::letters(&one(0., 0., 0), new, hits, None, change, |_| known).unwrap().tracks
         };
         let returned = &plan(&one(0., 0., 0), &[Some(0)], [-0.32, 0.], moved(0.32, 0.))[0];
@@ -537,7 +540,7 @@ mod tests {
 
     #[test]
     fn the_animation_of_the_view_moves_the_letters() {
-        let change = Change { shift: [10., 0.], curve: Some(Curve::named("linear", 0.4, 0.1)) };
+        let change = Change { shift: [10., 0.], curve: Some(Curve::named("linear", 0.4, 0.1)), ..Change::default() };
         let plan = morph(&text("ab", 0., 0), &text("ab c", 0., 0), &first(2, 2), change);
         assert_eq!(at(&plan, 0.1)[0].pose.x, 10.);
         assert!(close(at(&plan, 0.3)[0].pose.x, 5.));
@@ -560,7 +563,7 @@ mod tests {
             bytes.map(|at| Letter { bytes: at..at + 1, line: 3, left: at as f64 * 10., width: 10., height: 20., baseline: 75., ..Letter::default() }).collect()
         };
         let kept = [Part { bytes: 0..700, from: [0., 4.] }, Part { bytes: 707..1407, from: [-20., 4.] }];
-        let change = Change { shift: [0., 4.], curve: None };
+        let change = Change { shift: [0., 4.], ..Change::default() };
         let plan = Morph::letters(&letters(701..704), &letters(701..706), &[None; 3], Some(&kept), change, |_| Pose::REST).unwrap();
         let start = at(&plan, 0.);
         assert_eq!(start[..3].iter().map(|step| step.shown).collect::<Vec<_>>(), [0, 1, 2].map(Shown::Old));
@@ -579,7 +582,7 @@ mod tests {
 
     #[test]
     fn lines_leave_and_enter_from_the_top() {
-        let plan = Morph::lines(3, 5, &[], Change { shift: [6., 0.], curve: None });
+        let plan = Morph::lines(3, 5, &[], Change { shift: [6., 0.], ..Change::default() });
         let start = at(&plan, 0.);
         assert_eq!(start.iter().map(|step| step.pose).collect::<Vec<_>>(), [moved(6., 0.); 3]);
         let steps = at(&plan, 0.16);

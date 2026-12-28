@@ -373,10 +373,10 @@ public final class TextBlock {
 
     enum Region { case text, link, spoiler }
 
-    func rects(_ from: Int, _ to: Int, for region: Region = .text, trailing: Bool = false, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+    func rects(_ from: Int, _ to: Int, for region: Region = .text, lineBreak: (Int) -> Double? = { _ in nil }, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
         rows(from, to).flatMap { line -> [CGRect] in
             let at = origin(line), (above, below) = reach(line, region), y = at.y + CGFloat(baselines[line]) - above
-            return extents(line, from, to, trailing: trailing).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
+            return extents(line, from, to, trailing: lineBreak(line) != nil, lineBreak: lineBreak(line)).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
         }
     }
 
@@ -389,7 +389,7 @@ public final class TextBlock {
     }
 
     private func rows(_ from: Int, _ to: Int) -> Range<Int> {
-        bounds[line(of: from)...].prefix { $0.lowerBound < to }.indices
+        bounds[line(of: from - 1)...].prefix { $0.lowerBound < to }.indices
     }
 
     private func reach(_ line: Int, _ region: Region) -> (above: CGFloat, below: CGFloat) {
@@ -400,22 +400,22 @@ public final class TextBlock {
         }
     }
 
-    func extents(_ line: Int, _ from: Int, _ to: Int, trailing: Bool = false) -> [ClosedRange<Double>] {
+    func extents(_ line: Int, _ from: Int, _ to: Int, trailing: Bool = false, lineBreak: Double? = nil) -> [ClosedRange<Double>] {
         let last = end(line)
         let a = max(from, start(line)), b = min(to, last)
-        guard a < b else { return [] }
+        guard a < b else {
+            guard let lineBreak, from <= last, to > last, start(line + 1) > last else { return [] }
+            let edge = x(line, last)
+            return [min(edge, edge + lineBreak)...max(edge, edge + lineBreak)]
+        }
         return trailing || mirrored[line] ? extents(line, a..<b) : [extent(line, a..<b, lineEnd: last)]
     }
 
     func selectionRects(_ range: Range<Int>, lineHeight: CGFloat, origin: (Int) -> CGPoint) -> [CGRect] {
         (0..<lines).flatMap { line -> [CGRect] in
-            let at = origin(line), last = end(line)
+            let at = origin(line)
             let band = LoomSelectionShapeModel.band(baseline: at.y + CGFloat(baselines[line]), lineHeight: lineHeight, metrics: lineMetrics[line])
-            var parts = extents(line, range.lowerBound, range.upperBound)
-            if parts.isEmpty, range.lowerBound <= last, range.upperBound > last, start(line + 1) > last {
-                parts = [x(line, last)...x(line, last)]
-            }
-            return parts.map { CGRect(x: at.x + CGFloat($0.lowerBound), y: band.y, width: CGFloat($0.upperBound - $0.lowerBound), height: band.height) }
+            return extents(line, range.lowerBound, range.upperBound, lineBreak: 0).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: band.y, width: CGFloat($0.upperBound - $0.lowerBound), height: band.height) }
         }
     }
 

@@ -720,6 +720,68 @@ static const uint32_t displacementGroup = 44;
 static const uint32_t wallpaperPattern = 42;
 static const uint32_t rowPinned = 43;
 static const uint32_t particleImage = 45;
+static const uint32_t finAnimation = 47;
+
+static CAKeyframeAnimation *finCycle(const LayerStyle *s, const uint8_t *bytes, size_t length) {
+    NSUInteger count = s->flags;
+    if (!count || count > 64 || length != count * sizeof(double)) return nil;
+    CGFloat w = s->frame[2], h = s->frame[3], scale = s->args[5];
+    CGFloat pw = ceil(w * scale), ph = ceil(h * scale);
+    if (!(pw >= 1 && ph >= 1 && pw <= 8192 && ph <= 8192 && pw * ph <= 4096 * 4096)) return nil;
+    static NSCache *cycles;
+    if (!cycles) {
+        cycles = [[NSCache alloc] init];
+        cycles.countLimit = 16;
+        cycles.totalCostLimit = 4 * 1024 * 1024;
+    }
+    const double key[] = { w, h, scale, s->color[0], s->color[1], s->color[2] };
+    NSData *token = [NSData dataWithBytes:key length:sizeof(key)];
+    CAKeyframeAnimation *cycle = [cycles objectForKey:token];
+    if (cycle) return cycle;
+    const double *alpha = (const double *)bytes;
+    NSMutableArray *frames = [NSMutableArray arrayWithCapacity:count];
+    NSMutableArray *times = [NSMutableArray arrayWithCapacity:count + 1];
+    for (NSUInteger phase = 0; phase < count; ++phase) {
+        CGContextRef ctx = CGBitmapContextCreate(NULL, pw, ph, 8, 0, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+        if (!ctx) return nil;
+        CGContextScaleCTM(ctx, scale, scale);
+        CGContextTranslateCTM(ctx, 0, h);
+        CGContextScaleCTM(ctx, 1, -1);
+        CGContextTranslateCTM(ctx, w / 2, h / 2);
+        CGContextSetLineWidth(ctx, s->args[2]);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        for (NSUInteger i = 0; i < count; ++i) {
+            double rgba[] = { s->color[0], s->color[1], s->color[2], alpha[(phase + count - i) % count] };
+            CGContextSetStrokeColorWithColor(ctx, srgb(rgba));
+            CGContextMoveToPoint(ctx, 0, s->args[0]);
+            CGContextAddLineToPoint(ctx, 0, s->args[1]);
+            CGContextClosePath(ctx);
+            CGContextStrokePath(ctx);
+            CGContextRotateCTM(ctx, s->args[3]);
+        }
+        CGImageRef image = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+        if (!image) return nil;
+        [frames addObject:CFBridgingRelease(image)];
+        [times addObject:@((double)phase / count)];
+    }
+    [times addObject:@1];
+    cycle = [CAKeyframeAnimation animationWithKeyPath:@"contents"];
+    cycle.values = frames;
+    cycle.keyTimes = times;
+    cycle.calculationMode = kCAAnimationDiscrete;
+    cycle.duration = s->args[4] * count;
+    cycle.repeatCount = HUGE_VALF;
+    cycle.removedOnCompletion = NO;
+    if (@available(macOS 12.0, *)) {
+        float fps = 1 / s->args[4];
+        cycle.preferredFrameRateRange = CAFrameRateRangeMake(fps, fps, fps);
+    }
+    [cycles setObject:cycle forKey:token cost:pw * ph * 4 * count];
+    return cycle;
+}
+
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
@@ -1253,6 +1315,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return started;
         }
         case 0: {
+            if (s->kind == finAnimation) {
+                CAKeyframeAnimation *cycle = finCycle(s, bytes, length);
+                if (cycle) setObj(display->_prepared, identifier, cycle);
+                return true;
+            }
             if (s->kind == wallpaperPattern) {
                 NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
                 if (name && display.wallpaperImage && loom_ca_bitmap_info) {
@@ -1455,6 +1522,21 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.position = frame.origin;
     }
     switch (s->kind) {
+        case finAnimation: {
+            dl->_dirty |= LoomDirtyUnpoolable;
+            CAKeyframeAnimation *cycle = getObj(display->_prepared, identifier);
+            layer.contentsScale = s->args[5];
+            layer.contents = cycle.values.firstObject;
+            if (cycle) {
+                CAAnimation *running = [layer animationForKey:@"spin"];
+                CAKeyframeAnimation *play = [cycle copy];
+                play.beginTime = running ? running.beginTime : [layer convertTime:CACurrentMediaTime() fromLayer:nil];
+                [layer addAnimation:play forKey:@"spin"];
+            } else {
+                [layer removeAnimationForKey:@"spin"];
+            }
+            break;
+        }
         case rowPinned:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             if (!display->_pinned) display->_pinned = [NSMapTable strongToWeakObjectsMapTable];

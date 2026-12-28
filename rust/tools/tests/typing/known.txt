@@ -24,23 +24,6 @@
 > {"at": 2.5, "kind": "set", "state": "asks", "to": false}
   - ! focus "reason" false
 
-# Rust is right: `main` stops at a line break since #4314. Swift on `rust` doesn't have that yet.
-== typing-keys-linux: a word deleted to the right stops at the line
-> {"at": 6.0, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
-  - ! change "note" "one "
-  - text "one "
-  - reads.note "one "
-  - reads.last "Last: one"
-  + ! change "note" "one  three"
-  + text "one  three"
-  + reads.note "one  three"
-  + reads.last "Last: one  three"
-
-# Rust is right: `main` stops at a line break since #4314. Swift on `rust` doesn't have that yet.
-== typing-keys-linux: a word deleted to the right stops at the line
-> {"at": 6.1, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
-  + ! change "note" "one "
-
 # A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
 == typing-limits: a composition longer than the field allows
 > {"at": 1.7, "kind": "mark", "text": "abc"}
@@ -63,34 +46,6 @@
 > {"at": 2.9, "kind": "mark", "text": "6"}
   - reads.digits "124536"
   + reads.digits "12453"
-
-# Rust is right: `main` stops at a line break since #4314. Swift on `rust` doesn't have that yet.
-== typing-lines: a deleted word stops at the line
-> {"at": 9.9, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
-  - ! change "note" "one three"
-  - text "one three"
-  - selection 4 4
-  - reads.note "one three"
-  - reads.last "Last: one three"
-  + ! change "note" "one two\nthree"
-  + text "one two\nthree"
-  + selection 8 8
-  + reads.note "one two\nthree"
-  + reads.last "Last: one two\nthree"
-
-# Rust is right: `main` stops at a line break since #4314. Swift on `rust` doesn't have that yet.
-== typing-lines: a deleted space stops at the line
-> {"at": 10.4, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
-  - ! change "note" "one three"
-  - text "one three"
-  - selection 4 4
-  - reads.note "one three"
-  - reads.last "Last: one three"
-  + ! change "note" "one twothree"
-  + text "one twothree"
-  + selection 7 7
-  + reads.note "one twothree"
-  + reads.last "Last: one twothree"
 
 # A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
 == typing-search: a search field

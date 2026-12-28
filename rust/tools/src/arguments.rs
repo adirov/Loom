@@ -1,6 +1,7 @@
 use crate::{
     check::Environment,
     profile::{Profile, manifest},
+    runner::Fonts,
 };
 use loom_compiler::{Prelude, Trust};
 use std::{
@@ -154,6 +155,13 @@ pub struct Configured {
     pub(crate) profile_inputs: Vec<PathBuf>,
     pub prelude: Option<(Option<PathBuf>, String)>,
     pub root: Option<PathBuf>,
+}
+
+impl Configured {
+    pub fn measured_with(mut self, fonts: Fonts) -> Self {
+        self.env.fonts = fonts;
+        self
+    }
 }
 
 pub const OPTIONS: &[&str] = &["--repo", "--profile", "--prelude", "--library", "--trust"];

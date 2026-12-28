@@ -53,6 +53,12 @@ impl Peer {
         Some(Self { connection, window, atoms })
     }
 
+    fn watch(&self) -> Option<()> {
+        let events = SelectionEventMask::SET_SELECTION_OWNER | SelectionEventMask::SELECTION_WINDOW_DESTROY | SelectionEventMask::SELECTION_CLIENT_CLOSE;
+        self.connection.xfixes_query_version(5, 0).ok()?.reply().ok()?;
+        self.connection.xfixes_select_selection_input(self.window, self.atoms.CLIPBOARD, events).ok()?.check().ok()
+    }
+
     fn wait<T>(&self, end: Instant, wanted: impl Fn(Event) -> Option<T>) -> Option<T> {
         let deadline = end.min(Instant::now() + PATIENCE);
         while Instant::now() < deadline {
@@ -68,14 +74,22 @@ impl Peer {
         None
     }
 
+    fn ask(&self, target: Atom) -> Option<()> {
+        self.connection.convert_selection(self.window, self.atoms.CLIPBOARD, target, self.atoms.LOOM_PASTEBOARD, CURRENT_TIME).ok()?.check().ok()
+    }
+
     fn fetch(&self, target: Atom, limit: usize, time: Duration) -> Option<Vec<u8>> {
         let end = Instant::now() + time;
-        let (connection, property) = (&self.connection, self.atoms.LOOM_PASTEBOARD);
-        connection.convert_selection(self.window, self.atoms.CLIPBOARD, target, property, CURRENT_TIME).ok()?.check().ok()?;
+        self.ask(target)?;
         let answered = self.wait(end, |event| match event {
             Event::SelectionNotify(e) if e.target == target => Some(e.property),
             _ => None,
         })?;
+        self.receive(answered, limit, end)
+    }
+
+    fn receive(&self, answered: Atom, limit: usize, end: Instant) -> Option<Vec<u8>> {
+        let (connection, property) = (&self.connection, self.atoms.LOOM_PASTEBOARD);
         if answered == NONE {
             return None;
         }
@@ -105,8 +119,23 @@ impl Peer {
         }
     }
 
-    fn formats(&self) -> Option<Vec<String>> {
-        let targets = self.fetch(self.atoms.TARGETS, FORMAT_LIMIT * 4, TRANSFER_TIME)?;
+    fn formats(&self, silent: impl FnOnce() -> bool) -> Option<Vec<String>> {
+        let targets = self.atoms.TARGETS;
+        let answer = |event| match event {
+            Event::SelectionNotify(e) if e.target == targets => Some(Some(e.property)),
+            Event::XfixesSelectionNotify(_) => Some(None),
+            _ => None,
+        };
+        self.watch()?;
+        self.ask(targets)?;
+        let mut answered = self.wait(Instant::now() + PATIENCE, answer);
+        if answered.is_none() {
+            silent().then_some(())?;
+        }
+        while answered.is_none() {
+            answered = answer(self.connection.wait_for_event().ok()?);
+        }
+        let targets = self.receive(answered??, FORMAT_LIMIT * 4, Instant::now() + TRANSFER_TIME).unwrap_or_default();
         let atoms = targets.as_chunks::<4>().0.iter().map(|bytes| u32::from_ne_bytes(*bytes));
         let names: Vec<_> = atoms.map(|atom| self.connection.get_atom_name(atom)).collect::<Result<_, _>>().ok()?;
         Some(names.into_iter().filter_map(|name| String::from_utf8(name.reply().ok()?.name).ok()).collect())
@@ -123,10 +152,16 @@ impl Desktop {
         if owner == self.peer.window {
             return Ok(());
         }
-        let formats = if owner == NONE { Vec::new() } else { Peer::connect().and_then(|peer| peer.formats()).unwrap_or_default() };
+        let silent = || self.found(owner, Vec::new(), changes).unwrap_or(false);
+        let peer = if owner == NONE { None } else { Peer::connect() };
+        let Some(formats) = peer.map_or(Some(Vec::new()), |peer| peer.formats(silent)) else { return Ok(()) };
+        self.found(owner, formats, changes).map(drop)
+    }
+
+    fn found(&self, owner: Window, formats: Vec<String>, changes: Changes) -> Result<bool, ReplyError> {
         let mut selection = locked(&self.selection);
         if self.owner()? != owner {
-            return Ok(());
+            return Ok(false);
         }
         let lost = selection.own.take().is_some();
         let had = !std::mem::replace(&mut selection.foreign, formats.clone()).is_empty();
@@ -134,7 +169,7 @@ impl Desktop {
         if lost || had || owner != NONE {
             changes.publish(&formats);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn follow(&self, mut answers: Answers, refresh: mpsc::SyncSender<()>) {
@@ -217,16 +252,11 @@ impl Clipboard for Shared {
 
 pub fn connect(changes: Changes) -> Option<Box<dyn Clipboard>> {
     let peer = Peer::connect()?;
-    peer.connection.xfixes_query_version(5, 0).ok()?.reply().ok()?;
-    let events = SelectionEventMask::SET_SELECTION_OWNER | SelectionEventMask::SELECTION_WINDOW_DESTROY | SelectionEventMask::SELECTION_CLIENT_CLOSE;
-    peer.connection.xfixes_select_selection_input(peer.window, peer.atoms.CLIPBOARD, events).ok()?.check().ok()?;
+    peer.watch()?;
     let answers = Answers::new(&peer.connection)?;
-    let desktop = Desktop { peer, selection: Mutex::default() };
-    if desktop.owner().ok()? != NONE {
-        locked(&desktop.selection).foreign = Peer::connect()?.formats().unwrap_or_default();
-    }
-    let desktop = Arc::new(desktop);
+    let desktop = Arc::new(Desktop { peer, selection: Mutex::default() });
     let (refresh, requests) = mpsc::sync_channel(1);
+    refresh.try_send(()).ok()?;
     let observer = Arc::clone(&desktop);
     thread::Builder::new().name("loom-pasteboard-formats".into()).spawn(move || {
         while requests.recv().is_ok() {
@@ -240,8 +270,14 @@ pub fn connect(changes: Changes) -> Option<Box<dyn Clipboard>> {
 
 #[cfg(test)]
 mod tests {
-    use super::Peer;
-    use std::{env, thread, time::Duration};
+    use super::{Changes, PATIENCE, Peer, connect};
+    use safer_ffi::prelude::char_p;
+    use std::{
+        env, fs,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
     use x11rb::{
         CURRENT_TIME,
         connection::Connection as _,
@@ -249,11 +285,42 @@ mod tests {
             Event,
             xproto::{
                 Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, PropMode, Property, SELECTION_NOTIFY_EVENT,
-                SelectionNotifyEvent,
+                SelectionNotifyEvent, SelectionRequestEvent,
             },
         },
+        rust_connection::RustConnection,
         wrapper::ConnectionExt as _,
     };
+
+    fn notify(connection: &RustConnection, asked: SelectionRequestEvent) {
+        let answer = SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: asked.time,
+            requestor: asked.requestor,
+            selection: asked.selection,
+            target: asked.target,
+            property: asked.property,
+        };
+        connection.send_event(false, asked.requestor, EventMask::NO_EVENT, answer).unwrap();
+    }
+
+    fn copy(format: &str) -> mpsc::Sender<()> {
+        let owner = Peer::connect().unwrap();
+        let format = owner.connection.intern_atom(false, format.as_bytes()).unwrap().reply().unwrap().atom;
+        owner.connection.set_selection_owner(owner.window, owner.atoms.CLIPBOARD, CURRENT_TIME).unwrap().check().unwrap();
+        let (busy, turns) = mpsc::channel();
+        thread::spawn(move || {
+            while let Ok(event) = owner.connection.wait_for_event() {
+                let Event::SelectionRequest(asked) = event else { continue };
+                let _ = turns.recv();
+                owner.connection.change_property32(PropMode::REPLACE, asked.requestor, asked.property, AtomEnum::ATOM, &[format]).unwrap();
+                notify(&owner.connection, asked);
+                owner.connection.flush().unwrap();
+            }
+        });
+        busy
+    }
 
     fn own(chunks: usize) -> Atom {
         let owner = Peer::connect().unwrap();
@@ -268,16 +335,7 @@ mod tests {
                         let events = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
                         connection.change_window_attributes(asked.requestor, &events).unwrap();
                         connection.change_property32(PropMode::REPLACE, asked.requestor, asked.property, owner.atoms.INCR, &[4]).unwrap();
-                        let answer = SelectionNotifyEvent {
-                            response_type: SELECTION_NOTIFY_EVENT,
-                            sequence: 0,
-                            time: asked.time,
-                            requestor: asked.requestor,
-                            selection: asked.selection,
-                            target: asked.target,
-                            property: asked.property,
-                        };
-                        connection.send_event(false, asked.requestor, EventMask::NO_EVENT, answer).unwrap();
+                        notify(connection, asked);
                     }
                     Event::PropertyNotify(event) if event.state == Property::DELETE => {
                         thread::sleep(Duration::from_millis(10));
@@ -306,5 +364,50 @@ mod tests {
         assert_eq!(taken.as_deref(), Some(&b"texttexttext"[..]));
         let text = own(500);
         assert_eq!(Peer::connect().unwrap().fetch(text, 1 << 20, Duration::from_millis(200)), None);
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+    fn formats_of_a_busy_program_arrive_until_somebody_else_copies() {
+        extern "C" fn changed(_: char_p::Raw) {}
+        assert_eq!(env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), env::var("DISPLAY").unwrap());
+        let (busy, start, moment) = (copy("busy"), Instant::now(), Duration::from_millis(500));
+        let clipboard = connect(Changes(changed)).unwrap();
+        assert!(start.elapsed() < PATIENCE);
+        let becomes = |formats: &[&str], time: Duration| {
+            let end = Instant::now() + time;
+            while clipboard.formats() != formats && Instant::now() < end {
+                thread::sleep(Duration::from_millis(5));
+            }
+            clipboard.formats() == formats
+        };
+        thread::sleep(PATIENCE + moment);
+        assert!(clipboard.formats().is_empty());
+        drop(busy);
+        assert!(becomes(&["busy"], PATIENCE));
+
+        let late = copy("late");
+        thread::sleep(moment);
+        let next = copy("next");
+        drop(late);
+        assert!(!becomes(&["late"], moment));
+        drop(next);
+        assert!(becomes(&["next"], PATIENCE / 2));
+
+        let threads = || {
+            let names = fs::read_dir("/proc/self/task").unwrap().map(|task| fs::read_to_string(task.unwrap().path().join("comm")));
+            names.flatten().filter(|name| name.starts_with("loom-pasteboard")).count()
+        };
+        let before = threads();
+        let silent = [(); 3].map(|()| {
+            let silent = copy("silent");
+            assert!(becomes(&[], PATIENCE + moment));
+            silent
+        });
+        assert_eq!(threads(), before);
+        drop(copy("last"));
+        assert!(becomes(&["last"], PATIENCE / 2));
+        drop(silent);
+        assert!(!becomes(&["silent"], moment));
     }
 }

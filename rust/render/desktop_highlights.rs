@@ -5,18 +5,25 @@ use super::{
 use loom_render::{
     Frame,
     inline::Band,
-    page_text::{TextBackground, TextOutput},
+    page_text::{BlockPart, TextBackground, TextOutput},
     text::{ShownLetter, characters},
 };
+
+const BLOCK_PADDING: f64 = 5.;
+const BLOCK_INNER_RADIUS: f64 = 5.;
+const BLOCK_OUTER_RADIUS: f64 = 10.;
+const BLOCK_MERGE: f64 = 40.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Shape {
     Plain,
     Badge,
     Pill,
+    Block,
     Strike,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Highlight {
     pub shape: Shape,
     pub bytes: TableRange,
@@ -60,6 +67,157 @@ pub(super) fn line_metrics(
     Ok((f64::from(ascent), f64::from(descent)))
 }
 
+struct BlockCorner {
+    line: usize,
+    left: bool,
+    top: bool,
+    inner: bool,
+    point: [f64; 2],
+    center: [f64; 2],
+}
+
+fn block_rects(mut rects: Vec<Frame>) -> Vec<Frame> {
+    let mut order: Vec<usize> = (0..rects.len()).collect();
+    order.sort_by(|&a, &b| rects[b].width.total_cmp(&rects[a].width));
+    for index in order {
+        for other in [index.checked_sub(1), index.checked_add(1)].into_iter().flatten() {
+            if other < rects.len() && (rects[other].width - rects[index].width).abs() < BLOCK_MERGE {
+                rects[other].width = rects[other].width.max(rects[index].width);
+            }
+        }
+    }
+    let top_pad = (-BLOCK_PADDING / 2.).floor();
+    for rect in &mut rects {
+        rect.x -= BLOCK_PADDING;
+        rect.y += top_pad;
+        rect.width += BLOCK_PADDING * 2.;
+        rect.height += BLOCK_PADDING;
+    }
+    rects
+}
+
+fn block_corners(rects: &[Frame], outer: f64, inner: f64) -> Vec<BlockCorner> {
+    let mut corners = Vec::new();
+    for (index, rect) in rects.iter().enumerate() {
+        let before = index.checked_sub(1).and_then(|i| rects.get(i));
+        let after = rects.get(index + 1);
+        let gap = match (before, after) {
+            (Some(a), Some(b)) => inner.min(((b.y - (a.y + a.height)) / 2.).floor()),
+            _ => inner,
+        };
+        for corner in 0..4 {
+            let left = corner % 2 == 0;
+            let top = corner < 2;
+            let x = if left { rect.x } else { rect.x + rect.width };
+            let y = if top { rect.y } else { rect.y + rect.height };
+            let dx = if left { 1. } else { -1. };
+            let dy = if top { 1. } else { -1. };
+            let adjacent = if top { before } else { after };
+            let probe = if left { x } else { x - 1. };
+            if let Some(n) = adjacent
+                .filter(|n| probe >= n.x && probe < n.x + n.width && y >= n.y && y < n.y + n.height)
+            {
+                let difference = if left && top {
+                    rect.x - n.x
+                } else {
+                    rect.x + rect.width - (n.x + n.width)
+                };
+                if difference.abs() < inner || gap <= 0. {
+                    continue;
+                }
+                let point_y = if top { n.y + n.height } else { n.y };
+                corners.push(BlockCorner {
+                    line: index,
+                    left,
+                    top,
+                    inner: true,
+                    point: [x, point_y],
+                    center: [x - dx * gap, point_y + dy * gap],
+                });
+            } else if outer > 0. {
+                corners.push(BlockCorner {
+                    line: index,
+                    left,
+                    top,
+                    inner: false,
+                    point: [x, y],
+                    center: [x + dx * outer, y + dy * outer],
+                });
+            }
+        }
+    }
+    corners
+}
+
+fn emit_block(rects: Vec<Frame>, color: u32, group: u32, output: &mut TextOutput<'_>) -> Result<(), Error> {
+    if rects.is_empty() {
+        return Ok(());
+    }
+    let padded = block_rects(rects);
+    if padded.len() == 1 {
+        let frame = padded[0];
+        if frame.width > 0. {
+            output.background(TextBackground {
+                frame,
+                radius: (frame.height / 2.) as f32,
+                color,
+                covers_text: false,
+                block: None,
+            })?;
+        }
+        return Ok(());
+    }
+    let corners = block_corners(&padded, BLOCK_OUTER_RADIUS, BLOCK_INNER_RADIUS);
+    let mut min_x = padded[0].x;
+    let mut max_x = padded[0].x + padded[0].width;
+    for rect in &padded[1..] {
+        min_x = min_x.min(rect.x);
+        max_x = max_x.max(rect.x + rect.width);
+    }
+    let mut radii = vec![[0_f32; 4]; padded.len()];
+    for corner in &corners {
+        let r = (corner.center[0] - corner.point[0]).abs() as f32;
+        if !corner.inner {
+            let slot = match (corner.top, corner.left) {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, false) => 2,
+                (false, true) => 3,
+            };
+            radii[corner.line][slot] = r;
+            continue;
+        }
+        if corner.center[0] < min_x || corner.center[0] > max_x {
+            continue;
+        }
+        let fx = corner.point[0].min(corner.center[0]);
+        let fy = corner.point[1].min(corner.center[1]);
+        let fw = (corner.center[0] - corner.point[0]).abs();
+        let fh = (corner.center[1] - corner.point[1]).abs();
+        if fw > 0. && fh > 0. {
+            output.background(TextBackground {
+                frame: Frame { x: fx, y: fy, width: fw, height: fh },
+                radius: 0.,
+                color,
+                covers_text: false,
+                block: Some(BlockPart::Fillet { left: corner.left, top: corner.top, group }),
+            })?;
+        }
+    }
+    for (frame, rect_radii) in padded.into_iter().zip(radii) {
+        if frame.width > 0. && frame.height > 0. {
+            output.background(TextBackground {
+                frame,
+                radius: 0.,
+                color,
+                covers_text: false,
+                block: Some(BlockPart::Rect { radii: rect_radii, group }),
+            })?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn paint(
     highlights: &[Highlight],
     block: u32,
@@ -73,7 +231,21 @@ pub(super) fn paint(
     if bands.len() != rows.len() {
         return Err(Error::Index);
     }
+    let mut blocks: Vec<Highlight> = Vec::new();
     for highlight in highlights {
+        if highlight.shape == Shape::Block {
+            if let Some(existing) = blocks.iter_mut().find(|existing| {
+                existing.color == highlight.color
+                    && existing.bytes.start + existing.bytes.count == highlight.bytes.start
+            }) {
+                existing.bytes.count += highlight.bytes.count;
+                existing.ascent = existing.ascent.max(highlight.ascent);
+                existing.descent = existing.descent.max(highlight.descent);
+            } else {
+                blocks.push(*highlight);
+            }
+            continue;
+        }
         let start = highlight.bytes.start;
         let end = start + highlight.bytes.count;
         let first = rows.partition_point(|row| row.bytes.start + row.bytes.count <= start);
@@ -100,7 +272,7 @@ pub(super) fn paint(
             let left = f64::from(extent.left);
             let right = f64::from(extent.right);
             let (frame, radius) = match highlight.shape {
-                Shape::Strike => continue,
+                Shape::Strike | Shape::Block => continue,
                 Shape::Plain => {
                     let leading = if from == start { highlight.padding } else { 0. };
                     let left = text_left.max(x + left - leading);
@@ -161,8 +333,39 @@ pub(super) fn paint(
                 radius: radius as f32,
                 color: highlight.color,
                 covers_text: false,
+                block: None,
             })?;
         }
+    }
+    for (group, highlight) in blocks.into_iter().enumerate() {
+        let start = highlight.bytes.start;
+        let end = start + highlight.bytes.count;
+        let first = rows.partition_point(|row| row.bytes.start + row.bytes.count <= start);
+        let mut rects = Vec::new();
+        for (index, row) in rows
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take_while(|(_, row)| row.bytes.start < end)
+        {
+            let from = start.max(row.bytes.start);
+            let to = end.min(row.bytes.start + row.bytes.count);
+            if from >= to {
+                continue;
+            }
+            let extent = crate::desktop::text::loom_text_extent(block, index as u32, from, to);
+            let line_width = f64::from(crate::desktop::text::loom_text_line_width(block, index as u32));
+            let left = f64::from(extent.left).max(0.);
+            let right = f64::from(extent.right).min(line_width);
+            let [x, y] = bands[index].origin;
+            rects.push(Frame {
+                x: x + left,
+                y: y - highlight.ascent.floor() + 2.,
+                width: (right - left).max(0.),
+                height: (highlight.ascent + highlight.descent).floor(),
+            });
+        }
+        emit_block(rects, highlight.color, group as u32, output)?;
     }
     Ok(())
 }
@@ -213,6 +416,7 @@ fn strike(
                 radius: 0.,
                 color: highlight.color,
                 covers_text: true,
+                block: None,
             })?;
         }
     }
@@ -369,3 +573,51 @@ impl Lines<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn block_rects_merges_near_widths_and_pads_like_swift() {
+        let near = block_rects(vec![
+            Frame { x: 10., y: 20., width: 120., height: 18. },
+            Frame { x: 10., y: 40., width: 95., height: 18. },
+        ]);
+        assert_eq!(near[0], Frame { x: 5., y: 17., width: 130., height: 23. });
+        assert_eq!(near[1], Frame { x: 5., y: 37., width: 130., height: 23. });
+
+        let stepped = block_rects(vec![
+            Frame { x: 10., y: 20., width: 140., height: 18. },
+            Frame { x: 10., y: 40., width: 60., height: 18. },
+        ]);
+        assert_eq!(stepped[0].width, 150.);
+        assert_eq!(stepped[1].width, 70.);
+    }
+
+    #[test]
+    fn block_corners_produces_outer_radii_and_concave_inner_fillets() {
+        let rects = block_rects(vec![
+            Frame { x: 10., y: 20., width: 140., height: 18. },
+            Frame { x: 10., y: 38., width: 60., height: 18. },
+        ]);
+        let min_x = rects.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+        let max_x = rects.iter().map(|r| r.x + r.width).fold(f64::NEG_INFINITY, f64::max);
+        let corners = block_corners(&rects, BLOCK_OUTER_RADIUS, BLOCK_INNER_RADIUS);
+        let inner: Vec<&BlockCorner> = corners
+            .iter()
+            .filter(|c| c.inner && c.center[0] >= min_x && c.center[0] <= max_x)
+            .collect();
+        let outer: Vec<&BlockCorner> = corners.iter().filter(|c| !c.inner).collect();
+        assert_eq!(inner.len(), 1);
+        assert!(!inner[0].left);
+        assert!(inner[0].top);
+        assert_eq!(inner[0].line, 1);
+        assert!((inner[0].center[0] - inner[0].point[0] - BLOCK_INNER_RADIUS).abs() < 1e-6);
+        assert!((inner[0].center[1] - inner[0].point[1] - BLOCK_INNER_RADIUS).abs() < 1e-6);
+        assert!(outer.iter().any(|c| c.line == 0 && c.left && c.top));
+        assert!(outer.iter().any(|c| c.line == 0 && !c.left && !c.top));
+        assert!(outer.iter().any(|c| c.line == 1 && !c.left && !c.top));
+    }
+}
+

@@ -51,6 +51,8 @@ impl Painter<'_> {
             transformed: self.transformed,
             depth: self.depth,
             effects: self.effects,
+            flat_frost: self.flat_frost,
+            behind: self.behind,
         };
         if opacity == 1. {
             return nested.draw(image, list.commands, part);

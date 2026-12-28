@@ -59,6 +59,9 @@ impl MaterialProgram {
             args: shaders::arguments(r),
         })
     }
+    pub(crate) fn reads_time(&self) -> bool {
+        self.executor.single.first.uses(Input::Time)
+    }
     pub(crate) fn prepare(
         &self,
         model: Matrix,

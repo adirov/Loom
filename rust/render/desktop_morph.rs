@@ -106,7 +106,8 @@ struct Run {
     decorations: Decorations,
     uncovered: f64,
     looks: Vec<Look>,
-    base: (u64, u32),
+    face: u64,
+    tint: Option<u32>,
     frame: Frame,
     local: Frame,
     splits: bool,
@@ -159,7 +160,8 @@ impl Run {
             decorations: Decorations::default(),
             uncovered: 0.,
             looks: Vec::new(),
-            base: next.base,
+            face: next.face,
+            tint: Some(face.color),
             frame: next.frame,
             local: next.local,
             splits: true,
@@ -384,7 +386,11 @@ fn resting(source: &Run, target: &Run, moves: bool) -> [f64; 2] {
 impl Moving {
     fn begin(last: Label, target: &Run, sample: TextMorph, moves: bool) -> Result<Self, Error> {
         let Label { target: source, moving, .. } = last;
-        let change = Change { shift: resting(&source, target, moves), curve: sample.curve };
+        let change = Change {
+            shift: resting(&source, target, moves),
+            curve: sample.curve,
+            recolors: source.tint != target.tint,
+        };
         let done = |source, morph, drawn| Ok(Self { source, morph, drawn, start: sample.start });
         let splits = !sample.only_fades && source.draws_letters() && target.draws_letters();
         if splits && let Some((a, b)) = letters(&source.value).zip(letters(&target.value)) {
@@ -408,7 +414,7 @@ impl Moving {
             }
         }
         let edit = Edit::new(&source.value, &target.value);
-        let keeps = source.base == target.base && !source.block.truncated && !target.block.truncated;
+        let keeps = !change.recolors && source.face == target.face && !source.block.truncated && !target.block.truncated;
         if keeps && splits
             && let Some(parts) = kept_parts(&source, target, &edit, change.shift)
             && let Some([a, b]) = edit.letters()
@@ -611,7 +617,8 @@ impl Labels {
             decorations: output.take_decorations(),
             uncovered: request.uncovered,
             looks: spans.iter().map(look).collect(),
-            base: (font(face, 0., 0.), face.color),
+            face: font(face, 0., 0.),
+            tint: request.span_values.is_plain(request.spans).map_err(|_| Error::Resource)?.then_some(face.color),
             splits: is_plain && only_letters,
             streams: is_streamed,
             starts: matches!(request.alignment, Align::Start | Align::Stretch),
@@ -907,7 +914,7 @@ mod tests {
     }
 
     fn tint(frame: Frame) -> TextBackground {
-        TextBackground { frame, radius: 2., color: 255, covers_text: false }
+        TextBackground { frame, radius: 2., color: 255, covers_text: false, block: None }
     }
 
     #[test]

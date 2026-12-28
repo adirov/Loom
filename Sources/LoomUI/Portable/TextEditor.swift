@@ -327,14 +327,7 @@ public class LoomTextEditor: NSObject {
         switch name {
         case "selectAll:":
             select(NSRange(location: 0, length: length))
-        case "copy:":
-            return copySelection()
-        case "cut:", "delete:":
-            guard isEditable else { return false }
-            let wasMarked = composition != nil
-            guard commitMarkedText(forDeletion: true) else { return true }
-            guard selection.length > 0 else { return wasMarked }
-            return deleteText(in: selection, kind: .other, copying: name == "cut:")
+        case "copy:": return copySelection()
         case "paste:", "pasteAsPlainText:":
             return paste(rich: name == "paste:" && allowsRichPaste)
         case "undo:", "redo:":
@@ -348,16 +341,10 @@ public class LoomTextEditor: NSObject {
             insert("\n", replacing: NSRange(location: NSNotFound, length: 0))
         case "insertTab:", "insertTabIgnoringFieldEditor:":
             insert("\t", replacing: NSRange(location: NSNotFound, length: 0))
-        case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
-            delete { caret in
-                guard caret > 0 else { return nil }
-                let start = self.characters.rangeOfComposedCharacterSequence(at: caret - 1).location
-                return start + LoomTextEdit.unitsKept(erasing: self.characters.substring(with: NSRange(location: start, length: caret - start)))
-            }
-        case "deleteForward:", "deleteWordBackward:", "deleteWordForward:", "deleteToBeginningOfLine:", "deleteToEndOfLine:",
+        case "cut:", "delete:", "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:", "deleteForward:",
+             "deleteWordBackward:", "deleteWordForward:", "deleteToBeginningOfLine:", "deleteToEndOfLine:",
              "deleteToBeginningOfParagraph:", "deleteToEndOfParagraph:":
-            let movement = movement(for: name.replacingOccurrences(of: "delete", with: "move"))
-            delete { _ in movement?.target(self) }
+            return delete(name)
         default:
             return performTextAction(name) ?? performHostAction(name, sender: sender)
         }
@@ -374,23 +361,27 @@ public class LoomTextEditor: NSObject {
         typingAttributes = attributes
     }
 
-    func delete(to boundary: (Int) -> Int?) {
-        guard isEditable, commitMarkedText(forDeletion: true) else { return }
+    private func delete(_ name: String) -> Bool {
+        let selectionOnly = name == "cut:" || name == "delete:", wasMarked = composition != nil
+        guard isEditable else { return !selectionOnly }
+        guard commitMarkedText(forDeletion: true) else { return true }
         var range = selection
         if range.length == 0 {
-            let caret = range.location
-            guard let edge = boundary(caret), edge != caret else { return }
+            guard !selectionOnly else { return wasMarked }
+            let caret = range.location, backward = name.hasPrefix("deleteBackward")
+            let target = backward ? horizontalTarget(forward: false, extending: true) : movement(for: name.replacingOccurrences(of: "delete", with: "move"))?.target(self)
+            guard var edge = target, edge != caret else { return true }
+            if backward {
+                edge += LoomTextEdit.unitsKept(erasing: characters.substring(with: NSRange(location: edge, length: caret - edge)))
+            } else if name.hasPrefix("deleteWord"), lines is TextEditorTypesetterLayout {
+                edge = LoomFieldCaret.wordDeletionEdge(in: characters, from: caret, to: edge)
+            }
             range = NSRange(location: min(edge, caret), length: abs(edge - caret))
         }
-        _ = deleteText(in: range, kind: .deleting)
-    }
-
-    func deleteText(in range: NSRange, kind: EditKind, copying: Bool = false) -> Bool {
-        let before = editState
-        let empty = NSAttributedString(string: "")
+        let before = editState, empty = NSAttributedString(string: "")
         guard shouldChangeText?(range, empty) != false, isEditable, editState == before else { return true }
-        if copying, !copySelection() { return false }
-        _ = edit(kind, replacing: range, with: empty, checks: false)
+        if name == "cut:", !copySelection() { return false }
+        _ = edit(selectionOnly ? .other : .deleting, replacing: range, with: empty, checks: false)
         return true
     }
 
@@ -472,10 +463,7 @@ public class LoomTextEditor: NSObject {
         return result
     }
 
-    func copySelection() -> Bool {
-        let range = selection
-        return range.length > 0 && writeCopy(exportedText(in: range))
-    }
+    private func copySelection() -> Bool { selection.length > 0 && writeCopy(exportedText(in: selection)) }
 
     func paste(rich: Bool) -> Bool {
         guard isEditable else { return false }

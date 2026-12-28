@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
-use loom_tools::{Value, elements::query::find, json, protocol::Fields, runner::drive::query};
+use loom_tools::{
+    Value,
+    elements::query::find,
+    json,
+    protocol::Fields,
+    runner::{Fonts, drive::query},
+};
 use std::{fs, process::Command};
 
 const ROWS: &str = r##"[
@@ -105,7 +111,7 @@ VStack(spacing: 4) {
         let page = page.to_str().unwrap();
         let words = [page].into_iter().chain(words.iter().copied());
         let words = words.map(str::to_owned);
-        query(&words.collect::<Vec<_>>())
+        query(&words.collect::<Vec<_>>(), Fonts::Fixed)
     };
     assert_eq!(
         ask(&["component=Badge and truncated"]).unwrap(),

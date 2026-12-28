@@ -253,6 +253,16 @@ impl Source {
         Ok(self.connection.get_geometry(window)?.reply()?.root)
     }
 
+    fn covered(&self, window: Window) -> Result<bool, ReplyError> {
+        let root = self.root(window)?;
+        let above = self.connection.query_pointer(root)?.reply()?.child;
+        let mut own = window;
+        while own != above && own != root && own != NONE {
+            own = self.connection.query_tree(own)?.reply()?.parent;
+        }
+        Ok(above != NONE && own != above)
+    }
+
     fn watch(&self, window: Window, events: EventMask) -> bool {
         let asked = self.connection.change_window_attributes(window, &ChangeWindowAttributesAux::new().event_mask(events));
         asked.is_ok_and(|asked| asked.check().is_ok())
@@ -384,6 +394,12 @@ pub fn begin(surface: &Surface, files: &[PathBuf]) -> bool {
     let Some(source) = SOURCE.get_or_init(Source::connect).as_ref().filter(|_| !list.is_empty()) else { return false };
     source.begin(window, list);
     true
+}
+
+pub fn covered(surface: &Surface) -> bool {
+    let Some(window) = handle(surface) else { return false };
+    let source = SOURCE.get_or_init(Source::connect).as_ref();
+    source.is_some_and(|source| source.covered(window).unwrap_or(false))
 }
 
 pub fn moved() {
@@ -652,6 +668,31 @@ mod tests {
         taker.hears(atoms.XdndLeave, root);
         taker.connection.send_event(false, taker.window, EventMask::NO_EVENT, ClientMessageEvent::new(32, taker.window, atoms.LOOM_DRAG, [0; 5])).unwrap().check().unwrap();
         taker.hears(atoms.LOOM_DRAG, taker.window);
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+    fn files_reach_a_window_that_lies_over_this_one() {
+        let _guard = exclusive();
+        run("Covered", |_, window| {
+            let taker = Taker::connect();
+            let place = ConfigureWindowAux::new().x(0).y(0);
+            taker.connection.configure_window(window, &place).unwrap().check().unwrap();
+            let above = taker.window(taker.root, 10);
+            taker.set(above, taker.atoms.XdndAware, VERSION);
+            let source = Source::connect().unwrap();
+            thread::sleep(Duration::from_millis(500));
+            taker.point(200);
+            assert!(!source.covered(window).unwrap());
+            taker.button(BUTTON_PRESS_EVENT);
+            taker.point(150);
+            taker.point(50);
+            let (from, _) = taker.enter(above, spot(50));
+            assert!(source.covered(window).unwrap());
+            taker.answer(from, above, true);
+            taker.button(BUTTON_RELEASE_EVENT);
+            taker.hears(taker.atoms.XdndDrop, above);
+        });
     }
 
     #[test]

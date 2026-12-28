@@ -386,10 +386,9 @@ impl PageLayout {
                 _ => None,
             })
         };
-        let prefix = if !secure && Element::from_code(node.kind) == Some(Element::TextField) {
-            crate::controls::field_label::affix(string(166).unwrap_or(""), edit.multiline)
-        } else {
-            "".into()
+        let prefix = match Element::from_code(node.kind) {
+            Some(kind) if !secure => crate::controls::field_label::field_prefix(values, props, kind, edit.multiline),
+            _ => "".into(),
         };
         let caret = string(285).and_then(|name| self.theme.resolve_color(name));
         if self.active_field(instance).is_some_and(|f| {

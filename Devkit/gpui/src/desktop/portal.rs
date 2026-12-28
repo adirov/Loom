@@ -6,13 +6,12 @@ use shortcuts::{Shortcut, Signal};
 use std::{
     collections::HashMap,
     ffi::OsStr,
-    num::NonZeroU32,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
     thread,
 };
 use zbus::{
-    blocking::{Connection, MessageIterator, connection::Builder, fdo::DBusProxy},
+    blocking::{Connection, fdo::DBusProxy},
     message::{Message, Type},
     zvariant::{DynamicType, Fd, ObjectPath, OwnedObjectPath, OwnedValue, Value},
 };
@@ -50,21 +49,48 @@ type Located = extern "C" fn(char_p::Raw, LoomLocation);
 type Appeared = extern "C" fn(u32, bool, LoomPortalAppearance);
 type Filter = (String, Vec<(u32, String)>);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Reply {
-    Handle(u32),
-    Awake(u32),
+    Handle(u32, &'static str, String),
+    Awake(u32, String),
     Appearance(u32, Appeared),
 }
 
 impl Reply {
+    fn request(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::Handle(_, interface, token) => Some((*interface, token)),
+            Self::Awake(_, token) => Some((REQUEST, token)),
+            Self::Appearance(..) => None,
+        }
+    }
+
+    fn timeout(self, event: Event) {
+        if let Some((interface, token)) = self.request()
+            && !token.is_empty()
+            && let Some(sender) = portal(|p| p.connection.unique_name().cloned()).flatten()
+        {
+            let sender = sender.as_str().trim_start_matches(':').replace('.', "_");
+            let folder = if interface == SESSION { "session" } else { "request" };
+            close(&format!("{PATH}/{folder}/{sender}/{token}"), interface);
+        }
+        self.fail(event);
+    }
+
+    fn fail(self, event: Event) {
+        match self {
+            Self::Handle(id, ..) => emit(event, 1, id, 2, ""),
+            Self::Awake(..) | Self::Appearance(..) => self.finish(event, None),
+        }
+    }
+
     fn finish(self, event: Event, message: Option<&Message>) {
         match self {
-            Self::Handle(id) => {
+            Self::Handle(id, ..) => {
                 let (code, handle) = handle(message);
                 emit(event, 1, id, code, &handle);
             }
-            Self::Awake(id) => {
+            Self::Awake(id, _) => {
                 let (code, handle) = match handle(message) {
                     (0 | 1, handle) => awake::hold(handle),
                     refused => refused,
@@ -99,7 +125,7 @@ struct Portal {
     owner_generation: u64,
     network_signals: bool,
     network_changed: Option<extern "C" fn()>,
-    pending: HashMap<NonZeroU32, Reply>,
+    pending: bus::Calls<Reply>,
     options: HashMap<String, Value<'static>>,
     filters: Vec<Filter>,
 }
@@ -163,8 +189,17 @@ fn receive(event: Event, located: Located, message: &Message) {
     let genuine = portal(|p| is_genuine(message.message_type(), sender, &p.owner)) == Some(true);
     match message.message_type() {
         Type::MethodReturn | Type::Error if genuine => {
-            if let Some(reply) = header.reply_serial().and_then(|serial| portal(|p| p.pending.remove(&serial)).flatten()) {
-                reply.finish(event, Some(message));
+            match header.reply_serial().and_then(|serial| portal(|p| p.pending.take(serial)).flatten()) {
+                Some(bus::Answer::OnTime(reply)) => reply.finish(event, Some(message)),
+                Some(bus::Answer::Late(reply)) if message.message_type() == Type::MethodReturn => {
+                    let (code, handle) = handle(Some(message));
+                    if code == 1
+                        && let Some((interface, _)) = reply.request()
+                    {
+                        close(&handle, interface);
+                    }
+                }
+                _ => {}
             }
         }
         Type::Signal => match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
@@ -231,15 +266,20 @@ fn receive(event: Event, located: Located, message: &Message) {
                 };
                 if name == SERVICE {
                     let started = !new.is_empty();
-                    portal(|p| {
-                        if !old.is_empty() {
-                            p.owner_generation = p.owner_generation.wrapping_add(1);
-                        }
+                    let lost = portal(|p| {
                         p.owner = new;
+                        if old.is_empty() {
+                            return Vec::new();
+                        }
+                        p.owner_generation = p.owner_generation.wrapping_add(1);
+                        p.pending.reset()
                     });
                     if !old.is_empty() {
                         awake::release_all();
                         emit(event, 4, 0, 0, "");
+                        for reply in lost.unwrap_or_default() {
+                            reply.fail(event);
+                        }
                     }
                     if started {
                         emit(event, 7, 0, 0, "");
@@ -254,7 +294,7 @@ fn receive(event: Event, located: Located, message: &Message) {
 }
 
 fn connect(connection: Connection, event: Event, located: Located) -> zbus::Result<()> {
-    let messages = MessageIterator::from(&connection);
+    let (pending, messages) = bus::messages(&connection);
     let bus = DBusProxy::new(&connection)?;
     let rules = [
         format!("type='signal',sender='{SERVICE}',interface='{REQUEST}',member='Response'"),
@@ -278,16 +318,15 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
     let name = connection.unique_name().map(|name| name.to_string()).unwrap_or_default();
     *lock() = Some(Portal {
         connection, event, owner, owner_generation: 0, network_signals, network_changed: None,
-        pending: HashMap::new(), options: HashMap::new(), filters: Vec::new(),
+        pending, options: HashMap::new(), filters: Vec::new(),
     });
     emit(event, 0, 0, 0, &name);
     thread::Builder::new().name("loom-portal".into()).spawn(move || {
-        for message in messages {
-            match message {
-                Ok(message) => receive(event, located, &message),
-                Err(_) => break,
-            }
-        }
+        messages.listen(
+            || portal(|p| p.pending.next()),
+            |message| receive(event, located, message),
+            |reply| reply.timeout(event),
+        );
         let changed = lock().take().and_then(|p| p.network_changed);
         if let Some(changed) = changed {
             changed();
@@ -300,11 +339,7 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
 
 #[ffi_export]
 pub fn loom_portal_connect(event: extern "C" fn(u32, u32, u32, char_p::Raw), located: extern "C" fn(char_p::Raw, LoomLocation)) -> bool {
-    lock().is_none()
-        && Builder::session()
-            .and_then(|builder| builder.method_timeout(std::time::Duration::from_secs(3)).build())
-            .and_then(|connection| connect(connection, event, located))
-            .is_ok()
+    lock().is_none() && bus::session().and_then(|connection| connect(connection, event, located)).is_ok()
 }
 
 fn open(member: &str, target: impl serde::Serialize + zbus::zvariant::Type, direct: Option<&OsStr>) -> bool {
@@ -368,8 +403,9 @@ pub fn loom_portal_rule(kind: u32, pattern: char_p::Ref<'_>) {
     });
 }
 
-fn call(id: u32, interface: &str, member: &str, body: &(impl serde::Serialize + DynamicType)) {
-    request(Reply::Handle(id), interface, member, body);
+fn call(id: u32, interface: &str, member: &str, token: &str, body: &(impl serde::Serialize + DynamicType)) {
+    let kind = if interface == location::INTERFACE && member == "CreateSession" { SESSION } else { REQUEST };
+    request(Reply::Handle(id, kind, token.to_owned()), interface, member, body);
 }
 
 fn request(reply: Reply, interface: &str, member: &str, body: &(impl serde::Serialize + DynamicType)) {
@@ -378,15 +414,11 @@ fn request(reply: Reply, interface: &str, member: &str, body: &(impl serde::Seri
             .and_then(|call| call.destination(SERVICE))
             .and_then(|call| call.interface(interface))
             .and_then(|call| call.build(body));
-        let Ok(message) = message else { return Some(p.event) };
-        let serial = message.primary_header().serial_num();
-        p.pending.insert(serial, reply);
-        if p.connection.send(&message).is_ok() {
-            return None;
-        }
-        p.pending.remove(&serial).map(|_| p.event)
+        let Ok(message) = message else { return Some((p.event, reply)) };
+        let timeout = if p.owner.is_empty() { bus::STARTUP } else { bus::PATIENCE };
+        p.pending.send(&p.connection, &message, reply, timeout).err().map(|reply| (p.event, reply))
     });
-    if let Some(Some(event)) = failed {
+    if let Some(Some((event, reply))) = failed {
         reply.finish(event, None);
     }
 }
@@ -464,26 +496,27 @@ pub fn loom_portal_send(id: u32, member: char_p::Ref<'_>, parent: char_p::Ref<'_
     if !filters.is_empty() {
         options.insert("filters".into(), Value::from(filters));
     }
-    call(id, CHOOSER, member.to_str(), &(parent::or_window(parent.to_str()), title.to_str(), options));
+    let token = options.get("handle_token").and_then(|v| v.downcast_ref::<&str>().ok()).unwrap_or_default();
+    call(id, CHOOSER, member.to_str(), token, &(parent::or_window(parent.to_str()), title.to_str(), &options));
 }
 
 #[ffi_export]
 pub fn loom_portal_create_session(id: u32, token: char_p::Ref<'_>, accuracy: u32) {
     let options = HashMap::from([("session_handle_token", Value::from(token.to_str())), ("accuracy", Value::from(accuracy))]);
-    call(id, location::INTERFACE, "CreateSession", &(options,));
+    call(id, location::INTERFACE, "CreateSession", token.to_str(), &(options,));
 }
 
 #[ffi_export]
 pub fn loom_portal_start_session(id: u32, session: char_p::Ref<'_>, token: char_p::Ref<'_>) {
     let session = ObjectPath::try_from(session.to_str()).unwrap_or_default();
     let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
-    call(id, location::INTERFACE, "Start", &(session, parent::or_window(""), options));
+    call(id, location::INTERFACE, "Start", token.to_str(), &(session, parent::or_window(""), options));
 }
 
 #[ffi_export]
 pub fn loom_portal_inhibit(id: u32, token: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
     let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("reason", Value::from(reason.to_str()))]);
-    request(Reply::Awake(id), INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
+    request(Reply::Awake(id, token.to_str().to_owned()), INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
 }
 
 #[cfg(feature = "pipewire-camera")]
@@ -498,13 +531,13 @@ pub(super) fn camera_remote() -> Option<std::os::fd::OwnedFd> {
 #[ffi_export]
 pub fn loom_portal_access_camera(id: u32, token: char_p::Ref<'_>) {
     let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
-    call(id, CAMERA, "AccessCamera", &(options,));
+    call(id, CAMERA, "AccessCamera", token.to_str(), &(options,));
 }
 
 #[ffi_export]
 pub fn loom_portal_create_shortcuts(id: u32, token: char_p::Ref<'_>, session: char_p::Ref<'_>) {
     let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("session_handle_token", Value::from(session.to_str()))]);
-    call(id, shortcuts::INTERFACE, "CreateSession", &(options,));
+    call(id, shortcuts::INTERFACE, "CreateSession", token.to_str(), &(options,));
 }
 
 #[ffi_export]
@@ -523,7 +556,7 @@ pub fn loom_portal_bind_shortcut(
         details.insert("preferred_trigger", Value::from(trigger.to_str()));
     }
     let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
-    call(id, shortcuts::INTERFACE, "BindShortcuts", &(session, [(shortcut.to_str(), details)].as_slice(), parent::or_window(parent.to_str()), options));
+    call(id, shortcuts::INTERFACE, "BindShortcuts", token.to_str(), &(session, [(shortcut.to_str(), details)].as_slice(), parent::or_window(parent.to_str()), options));
 }
 
 fn close(handle: &str, interface: &str) {
@@ -583,6 +616,56 @@ mod tests {
             assert!(!is_genuine(kind, "", ""));
             assert_eq!(is_genuine(kind, BUS, ":1.7"), kind == Type::Error);
         }
+    }
+
+    #[test]
+    fn a_silent_portal_fails_only_the_unanswered_request() {
+        use std::sync::{OnceLock, mpsc};
+
+        static REPLIES: OnceLock<mpsc::Sender<(u32, u32)>> = OnceLock::new();
+        extern "C" fn answered(kind: u32, id: u32, code: u32, _: char_p::Raw) {
+            if kind == 1 {
+                let _ = REPLIES.get().unwrap().send((id, code));
+            }
+        }
+        extern "C" fn located(_: char_p::Raw, _: LoomLocation) {}
+
+        let (_daemon, address) = bus::testing::daemon();
+        let service = bus::testing::client(&address);
+        service.request_name(SERVICE).unwrap();
+        let messages = zbus::blocking::MessageIterator::from(&service);
+        let (incoming, calls) = mpsc::channel();
+        thread::spawn(move || {
+            for message in messages.map_while(Result::ok) {
+                if message.message_type() == Type::MethodCall && incoming.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let (send, replies) = mpsc::channel();
+        REPLIES.set(send).unwrap();
+        connect(bus::testing::client(&address), answered, located).unwrap();
+        let next = || replies.recv_timeout(bus::PATIENCE * 2);
+        let request = || calls.recv_timeout(bus::PATIENCE).unwrap();
+        let accept = |message: &Message, path: &str| service.reply(&message.header(), &ObjectPath::try_from(path).unwrap()).unwrap();
+
+        loom_portal_text(char_p::new("handle_token").as_ref(), char_p::new("file").as_ref());
+        loom_portal_send(1, char_p::new("OpenFile").as_ref(), char_p::new("").as_ref(), char_p::new("Attach").as_ref());
+        let file = request();
+        loom_portal_access_camera(2, char_p::new("camera").as_ref());
+        accept(&request(), "/camera");
+        assert_eq!(next(), Ok((2, 1)));
+        assert_eq!(next(), Ok((1, 2)));
+        let close = request();
+        assert_eq!(close.header().member().unwrap().as_str(), "Close");
+        assert!(close.header().path().unwrap().as_str().ends_with("/file"));
+        accept(&file, "/request");
+        let late = request();
+        assert_eq!(late.header().member().unwrap().as_str(), "Close");
+        assert_eq!(late.header().path().unwrap().as_str(), "/request");
+        loom_portal_access_camera(3, char_p::new("again").as_ref());
+        accept(&request(), "/again");
+        assert_eq!(next(), Ok((3, 1)));
     }
 
     #[test]

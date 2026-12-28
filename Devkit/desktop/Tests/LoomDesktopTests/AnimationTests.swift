@@ -58,6 +58,30 @@ final class AnimationTests: XCTestCase {
         }
     }
 
+    func testCulledEndlessRotationSleepsUntilRevealedAtTheAngleOfTheTime() throws {
+        let stage = try box("""
+            .offset(x: on ? 0 : 400).keyframes(rotation: [0, 360], duration: 1, curve: "linear", repeat: true)
+            """)
+        XCTAssertNil(stage.draw(0))
+        XCTAssertNil(stage.draw(0.25))
+        let revealed = try stage.paint(1.25, ["on": .bool(true)])
+        XCTAssertNotNil(revealed.wake)
+        XCTAssertEqual(revealed.look.turn.angle, 90, accuracy: 0.01)
+    }
+
+    func testACulledRotationKeepsWakingWhereItCanStillComeIntoView() throws {
+        let arm = try Stage("""
+            ZStack(alignment: .topLeading) { Rect().fill("#ff0000").frame(width: 300, height: 10).anchor(x: 0, y: 0.5).offset(x: 350)
+                .keyframes(rotation: [0, 360], duration: 4, curve: "linear", repeat: true).id("box") }.fillWidth().fillHeight()
+            """)
+        XCTAssertNotNil(arm.draw(0))
+        XCTAssertNotNil(arm.draw(1))
+        let once = try box(#".offset(x: 400).keyframes(rotation: [0, 360], duration: 1, curve: "linear")"#)
+        XCTAssertNotNil(once.draw(0))
+        let travelling = try box(#".keyframes(x: [400, 0], rotation: [0, 360], duration: 1, curve: "linear", repeat: true)"#)
+        XCTAssertNotNil(travelling.draw(0))
+    }
+
     func testKeyframesSleepWhileTheyHoldAValue() throws {
         let shine = try box(#".keyframes(x: [0, 40, 40], times: [0, 0.35, 1], duration: 2, curve: "linear", repeat: true)"#)
         for (time, wake) in [(0, 1.0 / 60), (0.5, 1.0 / 60), (0.75, 1.25), (1.9, 0.1), (1.99, 1.0 / 60), (2, 1.0 / 60), (3, 1)] {

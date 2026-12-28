@@ -4,32 +4,6 @@ import XCTest
 final class SplitInteractionPolicyTests: XCTestCase {
     private typealias Policy = SplitInteractionPolicy
 
-    func testTransitionOrder() {
-        var events = [String]()
-        func next() -> LoomSplitState { events.append("next"); return .dual }
-        func change(_ minimize: Bool) {
-            Policy.transition(minimize: minimize, prepare: { events.append("prepare \($0)") }, next: next(), current: .dual,
-                              notice: { events.append("notice \($0)") }, setState: { events.append("state \($0)") })
-        }
-        change(false)
-        XCTAssertEqual(events, ["prepare false", "next", "notice true", "state dual"])
-        events = []
-        change(true)
-        XCTAssertEqual(events, ["prepare true", "state minimisize", "notice true"])
-    }
-
-    func testSlide() {
-        var calls = 0
-        func reduced() -> Bool { calls += 1; return true }
-        XCTAssertFalse(Policy.slides(animated: false, visible: true, resizing: false, reduced: reduced()))
-        XCTAssertFalse(Policy.slides(animated: true, visible: false, resizing: false, reduced: reduced()))
-        XCTAssertFalse(Policy.slides(animated: true, visible: true, resizing: true, reduced: reduced()))
-        XCTAssertEqual(calls, 0)
-        XCTAssertFalse(Policy.slides(animated: true, visible: true, resizing: false, reduced: reduced()))
-        XCTAssertEqual(calls, 1)
-        XCTAssertTrue(Policy.slides(animated: true, visible: true, resizing: false, reduced: false))
-    }
-
     func testSidebarAndResizeCursor() {
         let p = CGPoint(x: 5, y: 3)
         XCTAssertEqual(Policy.sidebar(p, right: true, maxX: 90, fixed: 20, accessory: 4), CGPoint(x: 101, y: 3))

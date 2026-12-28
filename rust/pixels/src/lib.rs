@@ -32,6 +32,7 @@ pub use picture::{Clip, Page, bounds, coverage, draw};
 pub use round::{Round, round_coverage};
 pub use runs::{Run, Runs, fill as polygon_coverage};
 pub use shape::Place;
+pub use strips::{share, workers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
