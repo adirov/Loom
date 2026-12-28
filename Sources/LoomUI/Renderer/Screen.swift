@@ -3187,11 +3187,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func forEachVisibleField(pickers: Bool = false, _ body: (Element) -> Void) {
-        func visit(_ e: Element) {
+        runtime.root.forEachInSubtree { e in
             if Field.takes(e) || pickers && e.kind == .timePicker, fieldIsVisible(e) { body(e) }
         }
-        visit(runtime.root)
-        runtime.root.forEachDescendant(visit)
     }
 
     private static let tabKinds = Field.kinds.union([.timePicker])

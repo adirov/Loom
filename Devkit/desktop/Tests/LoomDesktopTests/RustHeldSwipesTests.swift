@@ -126,6 +126,15 @@ final class RustHeldSwipesTests: XCTestCase {
     func testDraggedRowsAndSwipedViewsAnswerInRustAsInSwift() throws {
         try compare(rows(drag), side(75, -14) + [lift] + rests(4) + side(125, 12, 4) + [press(150, 225), release(150, 225), lift, rest], pictures: [4, 9], directions: [false, true])
         try compare(rows(view), side(75, -14) + [lift] + rests(4) + side(125, 14) + [lift] + side(125, 4, 3) + [lift, rest], pictures: [9], directions: [false, true])
+        for alone in [drag, view] {
+            try compare("state log = \"\"\nlet i = 7\nText(log).frame(width: 300, height: 300).background(\"#eef2ff\")" + alone, side(75, -14) + [lift, rest], pictures: [4])
+        }
+    }
+
+    func testKeysPressTheOutermostViewInRustAsInSwift() throws {
+        hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
+        let field = "state log = \"\"\nVStack { TextField(\"Note\", text: $log).frame(width: 200, height: 36) }.frame(width: 300, height: 300).onTap { log = log + \"tap,\" }"
+        try compare(field, [press(150, 150), release(150, 150)] + ["tab", "space", "enter"].map { name in { $0.key(name, modifiers: 0) } } + [rest], pictures: [])
     }
 
     func testAnOpenRowGoesToSwiftAndBackWithItsPlaceAndSpeed() throws {

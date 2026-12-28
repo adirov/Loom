@@ -140,9 +140,7 @@ final class RustHostedPage {
 
     private func places(_ runtime: LoomRuntime) -> [(element: Element, place: LoomRustPlace)] {
         var known: [Int32: [Element]] = [:]
-        let keep = { (element: Element) in if element.kind.isScroll { known[element.node, default: []].append(element) } }
-        keep(runtime.root)
-        runtime.root.forEachDescendant(keep)
+        runtime.root.forEachInSubtree { if $0.kind.isScroll { known[$0.node, default: []].append($0) } }
         return scrolls.compactMap { scroll in
             var same = known[scroll.node] ?? []
             if same.count > 1 || scrolls.contains(where: { $0.node == scroll.node && $0.instance != scroll.instance }) {
@@ -165,7 +163,7 @@ final class RustHostedPage {
 
     private func rows(_ node: Int32) -> (rust: [(id: Int, locals: [Value])], swift: [Element]) {
         var elements: [Element] = []
-        runtime?.root.forEachDescendant { if $0.node == node { elements.append($0) } }
+        runtime?.root.forEachInSubtree { if $0.node == node { elements.append($0) } }
         return ((ask([.string("rows"), .int(Int(node))]) ?? []).compactMap {
             guard case let .list(row) = $0, row.count == 2, case let .int(id) = row[0], case let .list(locals) = row[1] else { return nil }
             return (id, locals)

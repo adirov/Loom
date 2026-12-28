@@ -86,13 +86,11 @@ final class RowMoves {
     }
 
     func cancelEntrance(of element: Element) {
-        func clear(_ e: Element) {
+        element.forEachInSubtree { e in
             let id = ObjectIdentifier(e)
             if moves[id]?.link.element === e { moves[id] = nil }
             if !queued.isEmpty { cancelled.insert(id) }
         }
-        clear(element)
-        element.forEachDescendant(clear)
     }
 
     func removeSettled(at time: Double) {
