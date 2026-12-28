@@ -349,7 +349,7 @@ fn malformed_glyph_masks_are_refused_even_beyond_the_clip() {
 fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
     use loom_render::{
         TableRange,
-        page_text::{QuoteBox, TextBackground, TextLayer},
+        page_text::{BlockPart, QuoteBox, TextBackground, TextLayer},
         quote_bar::QuoteBar,
         runtime::{Align, Bindings, DisplayLayer, Op, Rgba},
         search_icon::{IconMark, SearchIcon},
@@ -441,14 +441,64 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
         bar: QuoteBar::new([0.; 4], None, None),
         header: None,
     }];
+    for layer in [
+        TextLayer {
+            backgrounds: &backgrounds,
+            ..entry
+        },
+        TextLayer { quotes, ..entry },
+    ] {
+        assert_eq!(draw(&Cached(layer)).unwrap().bgra(), image.bgra());
+    }
+    let green = TextBackground {
+        color: 0x00ff00ff,
+        ..backgrounds[0]
+    };
+    for (covers_text, expected) in [(false, [0, 96, 64, 160]), (true, [0, 128, 32, 160])] {
+        let painted = draw(&Cached(TextLayer {
+            backgrounds: &[TextBackground {
+                covers_text,
+                ..green
+            }],
+            ..entry
+        }))
+        .unwrap();
+        assert_eq!(painted.bgra().as_chunks::<4>().0[32], expected);
+    }
+    let block = |group| TextBackground {
+        block: Some(BlockPart::Rect {
+            group,
+            radii: [0.; 4],
+        }),
+        ..green
+    };
+    for (group, alpha) in [(0, 128), (1, 192)] {
+        let painted = draw(&Cached(TextLayer {
+            backgrounds: &[block(0), block(group)],
+            ..entry
+        }))
+        .unwrap();
+        assert_eq!(painted.bgra().as_chunks::<4>().0[88], [0, alpha, 0, alpha]);
+    }
+    let quote = QuoteBox {
+        fill: [0., 0., 1., 1.],
+        bar: QuoteBar::new([1., 0., 0., 1.], None, None),
+        ..quotes[0]
+    };
+    let painted = draw(&Cached(TextLayer {
+        quotes: &[quote],
+        clip: Some(Frame {
+            width: 6.,
+            ..frame()
+        }),
+        ..entry
+    }))
+    .unwrap();
+    let pixels = painted.bgra().as_chunks::<4>().0;
+    assert_eq!(pixels[98], [64, 0, 128, 192]);
+    assert_eq!(pixels[102], [128, 0, 0, 128]);
+    assert_eq!(pixels[108], [0; 4]);
     for (layer, reason) in [
-        (
-            TextLayer {
-                backgrounds: &backgrounds,
-                ..entry
-            },
-            "text background",
-        ),
         (
             TextLayer {
                 spoilers: &spoilers,
@@ -463,7 +513,6 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
             },
             "text icon",
         ),
-        (TextLayer { quotes, ..entry }, "text quote"),
     ] {
         assert_eq!(
             draw(&Cached(layer)).err(),
