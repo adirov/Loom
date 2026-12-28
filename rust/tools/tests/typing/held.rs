@@ -105,7 +105,7 @@ impl Held {
             "unmark" => self.send(Typed::Unmark),
             "select" => {
                 let [from, to] = ["from", "to"].map(|end| event.number(end).unwrap() as usize);
-                self.send(Typed::Caret { offset: from, word: false });
+                self.send(Typed::Caret { offset: from, clicks: 1 });
                 let arrow = code(if to < from { "left" } else { "right" }).unwrap();
                 while self.screen.page.field_edit().is_some_and(|edit| edit.caret() != to) {
                     self.send(Typed::Key { code: arrow, letter: None, flags: flags(self.system, &["shift"]) });

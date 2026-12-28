@@ -162,10 +162,10 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
         return None;
     }
     if let Some(Press { point, clicks, extends }) = press.filter(|_| outcome.handled && live.page.entry_frame().is_none()) {
-        let word = clicks == 2;
-        live.page.press_field(room, focused, !word, surface.now);
-        if let Some(offset) = host.and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, word)) {
-            let input = if extends && !word { Typed::Reach(offset) } else { Typed::Caret { offset, word } };
+        let single = clicks <= 1;
+        live.page.press_field(room, focused, clicks != 2, surface.now);
+        if let Some(offset) = host.and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, !single)) {
+            let input = if extends && single { Typed::Reach(offset) } else { Typed::Caret { offset, clicks } };
             live.page
                 .type_into(input, &rules, &rows, system, surface, &mut live.metrics)
                 .ok()?;
@@ -706,6 +706,20 @@ mod tests {
     }
 
     #[test]
+    fn told_rows_keep_the_destination_of_a_single_link() {
+        let id = hosted(r#"VStack {
+            Text("Plain")
+            Text("[Terms](https://example.com/terms)").markdown()
+        }"#);
+        let rows = told(id, false).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].len(), 16);
+        assert_eq!(rows[1].len(), 17);
+        assert_eq!(rows[1][16], format!("{:?}", Input::Text("https://example.com/terms")));
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn told_rows_hold_the_drawn_frames_and_follow_what_the_reader_does() {
         let frame = |row: &[String]| row[7..11].join(" ");
         let id = open("ZStack { Toggle(true).onChange { }.padding(5).rotation(30) }.rotation(30)");
@@ -724,6 +738,42 @@ mod tests {
         assert_eq!(crate::page::follow_told(id, u64::MAX, Some(3), None), Some(false));
         assert!(crate::free(id));
         assert_eq!(told(id, false), None);
+    }
+
+    #[test]
+    fn only_a_trusted_page_can_report_the_whole_partly_visible_frame() {
+        for modifier in [".accessibilityUnclippedFrame()", ".accessibility(unclippedFrame: true)"] {
+            let document = test_document(&format!(r#"ZStack(alignment: .topLeading) {{
+                Rect().frame(width: 120, height: 40).offset(y: 80).accessibility("Half"){modifier}
+            }}"#));
+            let heights = [0, 2].map(|trust| {
+                let id = crate::page::open(Some(&document), trust, Some(&crate::page::motion_tests::packet(None, None))).id;
+                let rows = told(id, false).unwrap();
+                assert!(crate::free(id));
+                rows[0][10].clone()
+            });
+            assert_eq!(heights, ["20", "40"], "{modifier}");
+        }
+    }
+
+    #[test]
+    fn hosted_access_preserves_media_order_clipping_and_busy_ancestors() {
+        let id = hosted(r#"ZStack(alignment: .topLeading) {
+            Text("Start").frame(height: 20)
+            VStack { Media("screen:child").frame(width: 120, height: 40) }.frame(width: 120, height: 40).offset(y: 80).busy(true)
+            Media("screen:hidden").accessibility(role: "none")
+            Media("screen:secret").accessibility(role: "sensitive")
+            Media("picture").accessibility("Caption")
+        }"#);
+        let rows = told(id, false).unwrap();
+        assert!(crate::free(id));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0][12], format!("{:?}", Input::Text("Start")));
+        assert_eq!(rows[1].len(), 6);
+        assert_eq!(rows[1][0], format!("{:?}", Input::Text("screen:child")));
+        assert_eq!(rows[1][1], format!("{:?}", Input::Bool(true)));
+        assert_eq!(rows[1][2..], ["0", "80", "120", "20"]);
+        assert_eq!(rows[2][12], format!("{:?}", Input::Text("Caption")));
     }
 
     #[test]
@@ -848,7 +898,7 @@ mod tests {
                 Some(FieldRoom { view, asked: Some(view), placement })
             },
         });
-        let id = open("state name = \"0123456789012345678901234567890\"\nTextField(\"Name\", text: $name).frame(width: 100)");
+        let id = open("state name = \"0123456789 12345678901234567890\"\nTextField(\"Name\", text: $name).frame(width: 100)");
         let settings = |now| {
             let [width, height, one, zero] = [200, 100, 1, 0].map(Input::Int);
             [width, height, Input::Double(now), one, one, zero, one, one]
@@ -891,8 +941,13 @@ mod tests {
         assert_eq!(send(2., &press(30., 1, true)), (5, 3));
         assert_eq!(send(2.1, &pull(90.)), (5, 9));
         assert_eq!(send(2.2, &release), (5, 9));
-        assert_eq!(send(3., &press(30., 2, false)), (0, 31));
-        assert_eq!(send(3.1, &pull(90.)), (0, 31));
+        assert_eq!(send(3., &press(30., 2, false)), (0, 10));
+        assert_eq!(send(3.1, &pull(90.)), (0, 10));
+        assert_eq!(send(3.2, &release), (0, 10));
+        assert_eq!(send(4., &press(30., 3, false)), (0, 31));
+        assert_eq!(send(4.1, &pull(50.)), (0, 31));
+        assert_eq!(send(4.2, &release), (0, 31));
+        assert_eq!(send(5., &press(30., 4, true)), (0, 31));
         assert!(crate::free(id));
     }
 
@@ -1002,6 +1057,24 @@ mod tests {
             assert_eq!(crate::page::step(id, Some(&packet.0), Output::Advance).state, crate::DONE);
             assert_eq!(typed("3"), "1 0 hours=23 minutes=5 seconds=none");
             assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn a_key_entry_reports_its_text_separately_from_its_spoken_description() {
+        let id = hosted(r#"VStack {
+            KeyEntry(text: "Ann", selection: [0, 0]).accessibility("Name", value: "typed")
+            KeyEntry(text: "Bob", selection: [0, 0]).accessibility("Name", value: "", help: "Type it")
+            KeyEntry(text: "hidden", selection: [0, 0]).secure().accessibility("Code", value: "private")
+            KeyEntry(text: "hidden", selection: [0, 0]).accessibility(role: "sensitive")
+        }"#);
+        let rows = told(id, false).unwrap();
+        assert!(crate::free(id));
+        assert_eq!(rows.len(), 3);
+        for (row, (text, help)) in rows.iter().zip([("Ann", "typed"), ("Bob", "Type it"), ("", "")]) {
+            assert_eq!(row[2], format!("{:?}", Input::Int(10)));
+            assert_eq!(row[13], format!("{:?}", Input::Text(text)));
+            assert_eq!(row[14], format!("{:?}", Input::Text(help)));
         }
     }
 

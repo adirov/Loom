@@ -113,11 +113,12 @@ extension Element {
         subtreeNeedsLayout = false
     }
 
-    package func adoptPageFrames(_ reader: inout LoomRustReader, pose: ((Element) -> Void)? = nil) -> Bool {
+    package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, pose: ((Element) -> Void)? = nil) -> Bool {
         guard reader.count() == Int(node), reader.byte() == kind.rawValue,
               let direction = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
         adoptRustFrame(frame, direction: direction, choice: choice)
         if hasExtendedStyle { pose?(self) }
+        if ancestors { return reader.isAtEnd || parent?.adoptPageFrames(&reader, ancestors: true, pose: pose) == true }
         return children.allSatisfy { $0.adoptPageFrames(&reader, pose: pose) }
     }
 
@@ -160,8 +161,8 @@ extension Document {
     package func withoutBehaviour() -> Document {
         var copy = self
         copy.actions = actions.map { _ in Action(ops: []) }
-        copy.handlers = []
-        copy.sources = []
+        (copy.handlers, copy.sources) = ([], [])
+        for name in ["widthState", "heightState"] where meta[name] != nil { copy.meta[name] = nil }
         return copy
     }
 }

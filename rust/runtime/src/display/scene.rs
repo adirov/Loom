@@ -1474,7 +1474,7 @@ impl PageLayout {
             || matches!(kind, Kind::Scroll | Kind::HScroll | Kind::Button)
     }
 
-    fn layer_base(&self, element: u32, mut base: [f64; 2]) -> [f64; 2] {
+    pub(super) fn layer_base(&self, element: u32, mut base: [f64; 2]) -> [f64; 2] {
         let tree = &self.layout.tree;
         let mut e = tree.n(element).parent;
         for _ in 0..MAX_DEPTH {
@@ -3008,7 +3008,7 @@ impl Traversal<'_> {
             pen.into.swaps.close(swap, pen.into.commands.len(), shell, snapshot);
             let is_live = self.swaps_children(e) && (pen.into.guarded || pen.into.is_layered(e, first));
             pen.into.swaps.table[swap].live = is_live;
-            if is_live || pen.into.guarded_before {
+            if is_live || pen.into.guarded_before || pen.into.swaps.table[swap].motion.is_some() {
                 let Scene { swaps, commands, .. } = &mut *pen.into;
                 self.part_swap(e, swap, first, commands, swaps);
             }
@@ -3210,7 +3210,7 @@ impl Traversal<'_> {
         if self.watched.is_empty() || !matches!(self, Self::Layout(_)) { return None }
         let start = pen.into.commands.len();
         let (index, moves) =
-            pen.into.swaps.open(self, e, scope.stage?, start, self.layer_base(e, scope.origin), frame)?;
+            pen.into.swaps.open(self, e, scope.stage?, start, scope.origin, frame)?;
         if moves { pen.again(FRAME); }
         Some(index)
     }
@@ -3598,8 +3598,8 @@ impl PageLayout {
     pub(crate) fn clips_children_with(&self, e: u32, kind: Kind, effects: Option<&Effects>) -> bool {
         let is_glass = effects.is_some_and(|fx| fx.glass().is_some_and(|g| g.lens || g.baked));
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
-        let clips = scrolls || (self.paints[e as usize].clips || kind == Kind::InfiniteProgress) && !is_glass;
-        clips && effects.is_none_or(|effects| effects.path().is_none() && effects.plain_shadow == 0.0)
+        let clips = (self.paints[e as usize].clips || kind == Kind::InfiniteProgress) && !is_glass;
+        scrolls || clips && effects.is_none_or(|effects| effects.path().is_none() && effects.plain_shadow == 0.0)
     }
 
     fn put_dust(&self, e: u32, dust: super::media_dust::MediaDust, frame: Frame, clip: Frame, stage: Option<Stage>, pen: &mut Pen<'_>) {

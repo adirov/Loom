@@ -2965,34 +2965,23 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     package func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
-        guard let found = unfilteredHit(e, p, match) else { return nil }
-        if runtime.hasBusy, found.0.isInBusySubtree { return nil }
-        return found
-    }
-
-    private func unfilteredHit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
-        if e === runtime.root, pointerHitPoint == p {
-            for h in hits(at: p) where match(h.0) { return h }
-            return nil
-        }
-        return walk(e, e === runtime.root ? projectedPoint(fromView: p) : p) { x, _ in match(x) }
+        let found: (Element, CGPoint)?
+        if e === runtime.root, pointerHitPoint == p || rustOnly && hitTestDepthContainerID != nil {
+            found = hits(at: p).first { match($0.0) }
+        } else { found = walk(e, e === runtime.root ? projectedPoint(fromView: p) : p) { x, _ in match(x) } }
+        return runtime.hasBusy && found?.0.isInBusySubtree == true ? nil : found
     }
 
     private func walk(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
         hitTransforms || runtime.root.hitFlags & LoomView.hitPosedBelow != 0 ? walkPosingHit(e, p, true, match) : walkHit(e, p, match)
     }
 
-    @inline(__always) func ordersHitsByDepth(_ element: Element) -> Bool {
-        guard let hitTestDepthContainerID, trust == .app else { return false }
-        return element.style.id == hitTestDepthContainerID
-    }
+    @inline(__always) func ordersHitsByDepth(_ element: Element) -> Bool { trust == .app && element.style.id == hitTestDepthContainerID }
 
     @inline(__always) func hitChildren(_ e: Element) -> [Element] {
         let children = LoomView.shownChildren(e)
-        return ordersHitsByDepth(e) ? hitChildrenInDepthOrder(children) : children
+        return ordersHitsByDepth(e) ? hitDepthOrder.sorted(children) : children
     }
-
-    private func hitChildrenInDepthOrder(_ children: [Element]) -> [Element] { hitDepthOrder.sorted(children) }
 
     func activeTextInteractionOccluder() -> String? {
         guard let id = textInteractionOccluderID, !id.isEmpty, trust == .app else { return nil }
@@ -3019,10 +3008,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func collectPointerHits(at point: CGPoint) -> [(Element, CGPoint)] {
         var hits: [(Element, CGPoint)] = []
-        _ = walk(runtime.root, projectedPoint(fromView: point)) { e, local in
-            hits.append((e, local))
-            return false
+        if rustOnly, hitTestDepthContainerID != nil {
+            _ = placesFromPage()
+            if trust == .app, let page = rustPage, page.isLive {
+                guard var rows = page.hits("hitRows", at: point) else { return [] }
+                while let id = rows.integer(8), let x = rows.double(), let y = rows.double() {
+                    if let row = page.lendRow([.int(Int(truncatingIfNeeded: id))]) { hits.append((row, CGPoint(x: x, y: y))) }
+                }
+                return hits
+            }
         }
+        _ = walk(runtime.root, projectedPoint(fromView: point)) { e, local in hits.append((e, local)); return false }
         return hits
     }
 
@@ -3423,7 +3419,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func pagePointer(_ kind: Int, event: NSEvent, extra: [Value]) -> (focus: Bool, cursor: String, handled: Bool, selectable: Bool, editor: Bool)? {
         guard kind != 0 && rustPress || rustDeferredLayout && focused == nil && pointerLockState == nil && !runtime.lookHandlers && (rustOnly || !usesNativeParagraphTextInteraction) &&
-              (kind == 2 || hitTestDepthContainerID == nil) && (kind != 0 || onSegmentPick == nil) &&
+              (kind == 2 || hitTestDepthContainerID == nil || trust == .app) && (kind != 0 || onSegmentPick == nil) &&
               (rustOnly || textSelection.element == nil) && reorder == nil && pressed == nil && (kind == 2 || !event.modifierFlags.contains(.control)) else { return nil }
         let loc = event.locationInWindow, point = convert(loc, from: nil)
         guard rustPress || plugins.allSatisfy({ $0 is LoomRowPins || $0 is LoomScrollPaths || listens($0) && (kind != 0 || $0 is LoomPagePressPlugin || !$0.wantsPress(self, at: point)) }) else { return nil }
@@ -5389,10 +5385,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return firstMouse?(event) ?? documentTextInput?.acceptsFirstMouse(event) ?? true
     }
 
-    func pageTakesClick(at point: CGPoint) -> Bool? { hitTestDepthContainerID == nil ? rustPage?.hasControl(at: projectedPoint(fromView: point), painted: true) : nil }
+    func pageTakesClick(at point: CGPoint) -> Bool? { rustPage?.hasControl(at: projectedPoint(fromView: point), painted: true) }
     func hitsControl(at point: CGPoint) -> Bool {
         if rustDeferredLayout, runtime.hasPendingChanges { updateNow() }
-        if hitTestDepthContainerID == nil, rustNativeBlocker == nil || rustOnly, let hit = rustPage?.hasControl(at: projectedPoint(fromView: point)) { return hit }
+        if rustNativeBlocker == nil || rustOnly, let hit = rustPage?.hasControl(at: projectedPoint(fromView: point)) { return hit }
         prepareInput(); return hit(runtime.root, point, isInteractive) != nil
     }
 

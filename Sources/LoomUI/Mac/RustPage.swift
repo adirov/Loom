@@ -1296,15 +1296,17 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     func lendRow(_ name: [Value]) -> Element? {
         if let openingAnchor, name == [.string(openingAnchor.style.id)] { return openingAnchor }
         guard var reply = answer([.string("lentRow")] + name, geometry: true, allowsPending: true, awake: true), let identity = reply.integer(8),
-              let node = reply.integer(4), let ordinal = reply.integer(4), let direction = reply.byte(), let frame = reply.rect() else { return nil }
+              let node = reply.integer(4), let ordinal = reply.integer(4), let direction = reply.byte(), let frame = reply.rect(),
+              let size = direction & 4 == 0 ? 0 : reply.count(), var path = reply.slice(size) else { return nil }
         if let strip = pageStrips[Int32(truncatingIfNeeded: node)], ordinal == 0 { return strip }
         let known = lentRows[identity], row: Element
-        if known == nil || known?.parent != nil, let own = namedElement(node << 32 | ordinal) { row = own }
-        else {
-            guard let lent = readTarget(&reply, node: Int(node), keeping: known, inspecting: name.first?.asString != nil) else { return nil }
+        if known == nil || known === view.runtime.root || known?.parent != nil, let own = namedElement(node << 32 | ordinal) {
+            if !path.isAtEnd { _ = own.adoptPageFrames(&path, ancestors: true) }
+            row = own
+        } else if let lent = readTarget(&reply, node: Int(node), keeping: known, inspecting: name.first?.asString != nil) {
             lent.adoptRustFrame(frame, direction: direction, choice: 0)
             lent.rendered = true; row = lent
-        }
+        } else { return nil }
         lentRows[identity] = row
         foundRows = (foundRows.filter { $0 != identity } + [identity]).suffix(3)
         lentRows = lentRows.filter { heldRows.contains($0.key) || foundRows.contains($0.key) }
@@ -1320,15 +1322,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return display.hold(row: identity, isHeld: true)
     }
     func releaseRow(_ row: Element?) {
-        for (identity, element) in lentRows where element === row && heldRows.remove(identity) != nil {
-            display.hold(row: identity, isHeld: false)
-        }
+        for (id, e) in lentRows where e === row && heldRows.remove(id) != nil { display.hold(row: id, isHeld: false) }
     }
     private func namedElement(_ target: UInt64) -> Element? {
-        guard target != .max else { return nil }
         var found: Element?
-        forEachName(where: { UInt32(bitPattern: $0.node) == UInt32(target >> 32) }) { e, name in
-            if name == UInt32(truncatingIfNeeded: target) { found = e }
+        Self.forEachName(view.runtime.root, nodes: [Int32(truncatingIfNeeded: target >> 32)], where: { _ in true }) {
+            if $1 == UInt32(truncatingIfNeeded: target) { found = $0 }
         }
         return found
     }
@@ -2375,8 +2374,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             guard let size = reader.count(), var own = reader.slice(size), let node = own.count(), let kind = own.byte(),
                   let direction = own.byte(), let choice = own.count(), let frame = own.rect() else { return false }
             guard let at = next.firstIndex(where: { Int($0.node) == node && $0.kind.rawValue == kind }) else { continue }
-            let element = next[at]
-            next = next[(at + 1)...]
+            let element = next[at]; next = next[(at + 1)...]
             element.adoptRustFrame(frame, direction: direction, choice: choice)
             element.rendered = true
             if element.hasExtendedStyle { LoomView.notePose(element, LoomView.localPose(element) != nil) }

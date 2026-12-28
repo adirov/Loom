@@ -175,6 +175,7 @@ impl NativePage {
             let current = packed(snapshot.layout.theme.color(style.foreground, "text"), 1.);
             let index = layer.instance as usize;
             let element = snapshot.session.instances().get(index).map_or(0, |i| i.identity.0);
+            let mut hidden = false;
             let mut remember = |picture| {
                 if let Some((departure, owner_parent)) = snapshot.layout.media_departure(index) {
                     let saved = loom_render::hosted_exit::MediaFrame {
@@ -195,7 +196,7 @@ impl NativePage {
                     {
                         for source in &scene.exits.sources {
                             if source.id != element && (source.start..source.end).contains(&at) {
-                                exits.remember_group(source.id, &saved);
+                                hidden |= exits.remember_source(source, &saved);
                                 if source.id == departure.owner.0 && saved.picture.is_none() {
                                     return Ok(());
                                 }
@@ -218,10 +219,9 @@ impl NativePage {
             );
             if image.id == 0 {
                 remember(None)?;
-                // Swift reports every unresolved media source to the proof host,
-                // including a slot retained under a leaving transition. Keep
-                // held sources in the request audit as well.
-                missing(&slot.source)?;
+                if !hidden {
+                    missing(&slot.source)?;
+                }
                 continue;
             }
             let time = if media.held { 0. } else { players.time(element, &slot.source, image.id) };

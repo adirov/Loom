@@ -75,6 +75,8 @@ pub struct PageImages {
     pub(crate) patterns: Vec<Option<ImageAsset>>,
     pub(crate) row_icons: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize), ImageAsset>,
+    pub(crate) uncut: std::collections::BTreeSet<u32>,
+    pub grouped: Vec<u32>,
 }
 
 impl PageImages {
@@ -171,6 +173,7 @@ impl PageImages {
         self.arts.clear();
         self.patterns.clear();
         self.row_icons.clear();
+        self.uncut.clear();
         if self.session != Some(snapshot.session_id) {
             self.session = Some(snapshot.session_id);
             self.has_segments = snapshot
@@ -361,6 +364,9 @@ impl PageImages {
                 let drawing = &mut self.drawings[used];
                 drawing.prepare(plain.picture, plain.placement, plain.size, parent, snapshot.layout.layout.scale, None)?;
                 drawing.sample(plain.sampling, plain.placement);
+                if plain.picture.shape.radii != [0.; 4] && !plain.placement.clips() {
+                    self.uncut.insert(layer.instance);
+                }
                 total += drawing.list().commands.len();
                 if total > MAX_COMMANDS {
                     return Err(Error::Limit);
@@ -417,6 +423,9 @@ impl PageImages {
             if !is_scrubber && (frame.width <= 0. || frame.height <= 0.) {
                 self.instances.push((layer.instance, None));
                 return Ok(());
+            }
+            if request.shape.radii != [0.; 4] && !request.placement.clips() {
+                self.uncut.insert(layer.instance);
             }
             if let Some((old, tint, progress)) = snapshot.layout.image_fade(layer.element) {
                 let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);

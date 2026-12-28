@@ -2,7 +2,7 @@
 use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::{
     binary::DecodeProfile,
-    display::{Grid, Scene, Stage},
+    display::{Grid, Op, Scene, Stage, Step},
     document::decode,
     layout::{
         box_model::Size,
@@ -93,6 +93,69 @@ Scroll {
             let element = scene.commands[swap.range.start as usize].element;
             assert_eq!(page.content_base(element), swap.base);
             assert_eq!(swap.base, [0., top]);
+        }
+    }
+}
+
+#[test]
+fn a_text_leaves_from_where_its_moved_row_was_last_shown() {
+    let source = r##"
+state above = 40
+state tint = "#00FF00"
+state label = "11"
+on lift() { above = above - 20 }
+on repaint() { above = above - 20; tint = "#0000FF" }
+on next() { label = "22" }
+component Row() {
+    HStack(spacing: 0) { Rect().frame(width: 10, height: 16).background(tint); content }.frame(width: 50, height: 20)
+}
+VStack(spacing: 0, alignment: .leading) {
+    Rect().frame(width: 10, height: above)
+    Row { Text(label).contentTransition("push") }
+    Row { Text(label).contentTransition("fade") }
+    Row { Text(label) }
+    Row { Text(label).counter() }
+    ZStack { Row { Text(label).contentTransition("push") } }.background("#FF0000")
+}.frame(width: 50, height: 160).justify(.start)
+"##;
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let size = Size { width: 50., height: 160. };
+    for moves in [&["lift"][..], &["repaint"], &["lift", "lift"], &["repaint", "lift"], &["lift", "repaint"]] {
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene, mut above) = (PageLayout::default(), Scene::default(), 40.);
+        for (at, &step) in [""].iter().chain(moves).chain(&["next"]).enumerate() {
+            let label = format!("{step} at {at} of {moves:?}");
+            if !step.is_empty() {
+                session.step(&[Event::Handler(step, &[])]).unwrap();
+            }
+            page.show(&mut session, &mut Lines, size).unwrap();
+            page.scene_at(Stage::at(at as f64), size, Grid::default(), &mut scene);
+            if matches!(step, "lift" | "repaint") {
+                above -= 20.;
+                assert_eq!(scene.kept_commands() > 0, step == "lift", "{label}");
+            }
+            let bases: Vec<_> = scene.swaps().iter().map(|swap| swap.base).collect();
+            assert_eq!(bases, [[0., 0.], [0., 0.], [0., above + 80.]], "{label}");
+            assert!(scene.swaps().iter().all(|swap| swap.motion.is_some() == (step == "next")), "{label}");
+            let bars: Vec<_> = scene.commands.iter().filter_map(|command| match command.step {
+                Step::Fill { shell, .. } if shell.frame.width == 10. && shell.frame.height == 16. => Some(shell.frame.y),
+                _ => None,
+            }).collect();
+            let texts: Vec<_> = scene.commands.iter().filter_map(|command| match command.step {
+                Step::Content(Op::Text { frame, .. }) => Some(frame.y),
+                _ => None,
+            }).collect();
+            assert_eq!(bars, [0., 20., 40., 60., 80.].map(|y| above + y + 2.), "{label}");
+            assert_eq!(texts, bars, "{label}");
         }
     }
 }

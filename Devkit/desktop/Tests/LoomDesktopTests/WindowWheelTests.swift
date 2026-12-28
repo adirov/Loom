@@ -37,6 +37,7 @@ final class WindowWheelTests: XCTestCase {
             time = fields[0]
             let consumed = screen.scroll(CGPoint(x: fields[1], y: fields[2]), dx: fields[3], dy: fields[4], precise: fields[5] == 1)
             screen.frame(size, scale: 1, time: time)
+            screen.wakeHostedPage()
             var visible: [String] = []
             rows(screen.runtime.root, in: CGRect(origin: .zero, size: size), into: &visible)
             XCTAssertEqual("\(consumed ? 1 : 0) \(visible.sorted().joined(separator: " "))", parts[1], "event \(line): \(parts[0])")
@@ -46,9 +47,9 @@ final class WindowWheelTests: XCTestCase {
     #if os(Linux) || os(Windows)
     func testTheWheelTellsARustPageTheTimeOfItsPictures() throws {
         let screen = try Screen(document: LoomCompiler.compile("Rect()"), title: "", size: size, state: [:])
-        let draws = Screen.rustDrawing
-        Screen.rustDrawing = true
-        defer { Screen.rustDrawing = draws }
+        let draws = RustHostedPage.isOn
+        RustHostedPage.isOn = true
+        defer { RustHostedPage.isOn = draws }
         var times: [Double] = []
         _ = try film(screen, size, 1, steps: 3) { _ in
             XCTAssertTrue(screen.drawsRustPage)
@@ -58,7 +59,7 @@ final class WindowWheelTests: XCTestCase {
     }
 
     func testACancelledOrLiftedWheelCanTakeAnotherDirectionOnARustPageAsInSwift() throws {
-        hold(Screen.rustDrawing, false) { Screen.rustDrawing = $0 }
+        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
         hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         let source = """
         ScrollView { VStack(spacing: 0) {
@@ -68,7 +69,7 @@ final class WindowWheelTests: XCTestCase {
         """
         let p = CGPoint(x: 150, y: 30), ends: [(Screen) -> Void] = [{ _ in }, { _ = $0.lift() }, { $0.cancelScroll() }]
         func picture(rust: Bool, _ end: @escaping (Screen) -> Void) throws -> Data {
-            Screen.rustDrawing = rust
+            RustHostedPage.isOn = rust
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
             return try film(screen, size, 1, steps: 5) { step in
                 XCTAssertEqual(screen.drawsRustPage, rust)

@@ -22,12 +22,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if os(Linux) || os(Windows)
     public typealias DisplayPage = (handle: UInt64, children: [(String, UInt64)])
     public static var rustPage: ((Screen, CGSize, Double, Double) throws -> DisplayPage)?
-    #if DEBUG
-    static var rustDrawing = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1" &&
-        !(ProcessInfo.processInfo.environment["TG_ISOLATED_PROFILE"] ?? "").isEmpty
-    #else
-    static var rustDrawing = false
-    #endif
     var hostedPage: RustHostedPage?
     var hostedRefusal: (runtime: ObjectIdentifier, reason: String)?
     private var swiftPointerNeed: (runtime: ObjectIdentifier, needs: Bool)?
@@ -56,7 +50,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         drawsRustPage = false
         rustPagePlace = nil
         rustPageTime = nil
-        guard Self.rustDrawing || RustHostedPage.isOn else { return false }
+        guard RustHostedPage.isOn else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               secretInputs.isEmpty, type.secrets.isEmpty, !holdsOldSecrets else { return fallback("protected surface") }
         guard canvas.t.isEven, canvas.blend == nil, !canvas.isInlineImage else { return fallback("canvas transform or blend") }
@@ -172,6 +166,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             wakeHostedPage()
             return nil
         }
+        let before = hostedPage?.scrolls
         let answer = wheelRustPage(page.handle, page.size, scale: page.scale, at: p, dx: dx, dy: dy, precise: precise, phase: phase, momentum: momentum)
         let begins = phase == 0 && momentum == 0
         if begins { glideOwner = .page }
@@ -183,7 +178,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if answer.moved { lookAfterRustScroll(p) }
         if precise, answer.consumed || answer.moved { rustTurnedAt = clock.now }
         if answer.consumed || answer.moved { loom_host_redraw() }
-        return answer.consumed || momentum == 0 && answer.moved
+        guard !answer.consumed, momentum == 0, answer.moved, let before, let hostedPage else { return answer.consumed }
+        return !before.elementsEqual(hostedPage.scrolls) { $0.instance == $1.instance && $0.offset == $1.offset }
     }
 
     private func turnsSwiftPage(dx: Double, dy: Double) -> Bool {

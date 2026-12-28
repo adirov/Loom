@@ -1,12 +1,13 @@
 use super::super as host;
 use super::{
-    Batch, BoxShape, Command, DisplayList, Error, MAX_COMMANDS, Quad, layer, placement, stage,
+    Batch, BoxShape, Command, DisplayList, Error, MAX_COMMANDS, Picture, Quad, layer, placement, stage,
 };
 use loom_render::clip::RoundedRect;
 use loom_render::drawing::SwapPose;
 use loom_render::geometry::Affine;
 use loom_render::page_text::{QuoteBox, TextBackground, TextPart};
-use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
+use loom_render::placement::Placement;
+use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, Size, packed, rectangle, transform};
 use std::ops::Range;
 
 #[path = "desktop_field.rs"]
@@ -181,6 +182,20 @@ fn plain_layers(
     Ok(())
 }
 
+pub(super) fn attached(batch: &Batch<'_>, list: DisplayList<'_>, place: Affine) -> Option<Vec<Picture>> {
+    let viewport = batch.viewport.filter(|_| !list.attached.is_empty())?;
+    let mut pictures = list.pictures.to_vec();
+    for &(at, area) in list.attached {
+        let picture = pictures.get_mut(at)?;
+        let frame = picture.shape.frame;
+        let placed = Placement::Viewport(area).parts(Size::default(), frame, place, 1., Some(viewport), |_, image| picture.image = image);
+        if placed.is_err() {
+            picture.opacity = 0.;
+        }
+    }
+    Some(pictures)
+}
+
 pub(super) fn draw(
     batch: &mut Batch<'_>,
     input: RuntimeFrame<'_>,
@@ -227,7 +242,9 @@ pub(super) fn draw(
             }
             Op::Picture { frame, radius } => {
                 if let Some(list) = resources.placed_picture(layer)? {
-                    drawing(batch, list, opacity, exact)?;
+                    let attached = attached(batch, list, exact.unwrap_or(Affine::IDENTITY));
+                    let pictures = attached.as_deref().unwrap_or(list.pictures);
+                    drawing(batch, DisplayList { pictures, ..list }, opacity, exact)?;
                     continue;
                 }
                 let mut image = resources.picture(layer, frame)?;
@@ -660,6 +677,7 @@ pub(super) fn draw(
         let [x, y, w, h] = placement(t.bounds(layer.frame));
         host::loom_clip_push(x, y, w, h);
         batch.hosted_depth += 1;
+        let viewport = batch.viewport.take();
         let bending = batch.bending.take();
         let answer = if let Some(scene) = page.display.drawing() {
             super::scene_batch::page(batch, page, scene, origin, opacity)
@@ -677,6 +695,7 @@ pub(super) fn draw(
             )
         };
         batch.bending = bending;
+        batch.viewport = viewport;
         batch.hosted_depth -= 1;
         host::loom_clip_pop();
         answer?;

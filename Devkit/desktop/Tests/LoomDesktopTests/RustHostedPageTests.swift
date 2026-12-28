@@ -54,6 +54,18 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
+    func testAPageWithAProtectedFieldIsDrawnBySwiftWhereverTheFieldStands() throws {
+        let field = "TextField(\"Password\").secretField(\"word\").frame(width: 200, height: 30)"
+        let later = "state on = false\nVStack { Button(\"On\").frame(width: 400, height: 100).onTap { on = true }; if on { \(field) } }"
+        for source in [field, later, "component Door() { \(field) }\nVStack { Door() }", "ScrollView { VStack { for i in range(9) key i { \(field) } } }", "Text(\"\").secretText(\"word\")"] {
+            try compare(source) { _ in
+                let screen = try open(source, size), picture = try pictureData(screen, steps: [.click(200, 50), .wait(1)])
+                XCTAssertFalse(screen.drawsRustPage, source)
+                return (picture, [], 0)
+            }
+        }
+    }
+
     func testARustPageInAPartOfAnotherPageDrawsAsSwiftAndTakesPresses() throws {
         try compare { _ in
             let part = try open(counter(200), CGSize(width: 240, height: 160))
@@ -352,17 +364,20 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
-    func testAVerticalSliderKeepsTheWheelWhileRustDrawsThePage() throws {
+    func testAVerticalSliderUsesTheRustWheelWhileRustDrawsThePage() throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         let screen = try open("state level = 0.5\nSlider(value: $level, vertical: true).frame(width: 40, height: 100)", CGSize(width: 200, height: 100))
-        for on in [true, false] {
-            Screen.rustWheel = on
-            XCTAssertEqual(RustHostedPage.wheelRefusal(screen.document), on ? "vertical slider" : nil)
-            XCTAssertFalse(screen.usesRustWheel)
-            _ = try paintedData(screen.size) { screen.frame(screen.size, scale: $0, time: 1) }
-            XCTAssertTrue(screen.drawsRustPage)
-        }
+        XCTAssertNil(RustHostedPage.wheelRefusal(screen.document))
+        XCTAssertTrue(screen.usesRustWheel)
+        _ = try paintedData(screen.size) { screen.frame(screen.size, scale: $0, time: 1) }
+        XCTAssertTrue(screen.drawsRustPage)
+
+        let point = CGPoint(x: 20, y: 50)
+        XCTAssertTrue(screen.scroll(point, dx: 0, dy: 6, precise: true))
+        XCTAssertEqual(screen.runtime.value(of: "level"), .double(0.6))
+        XCTAssertTrue(screen.scroll(point, dx: 0, dy: -560, precise: false))
+        XCTAssertEqual(screen.runtime.value(of: "level"), .double(0.4))
     }
 
     func testAPressRightAfterTheHostMovedAListLightsTheRowUnderItInRustAsInSwift() throws {
@@ -476,9 +491,42 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
-    func testATimePickerTakesClicksDigitsTabAndEscapeAsInSwift() throws {
+    private func compareSteps(_ source: String, _ size: CGSize, _ acts: [(name: String, act: Act)], until ends: [Int]) throws {
         hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
         hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
+        hold(Screen.copy, Screen.copy) { Screen.copy = $0 }
+        func play(rust: Bool, until end: Int) throws -> (log: [String], picture: Data) {
+            RustHostedPage.isOn = rust
+            let window = TestRenderWindow(), screen = try open(source, size)
+            var log: [String] = [], heard = ""
+            window.screen = screen
+            Screen.copy = {
+                heard += " copied \($0)"
+                return true
+            }
+            screen.emitted = { name, args in
+                let fields = args.first?.fields.map { $0.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.text)" }.joined(separator: " ") }
+                heard += " \(name)[\(fields ?? args.first?.text ?? "")]"
+                return true
+            }
+            let picture = try captureData(size, frame: { scale in window.perform { screen.frame(size, scale: scale, time: 0) } }, step: { step in
+                XCTAssertEqual(screen.drawsRustPage, rust, "\(step)")
+                guard step < end else { return false }
+                window.perform { acts[step].act(screen) }
+                log.append("\(acts[step].name): \(screen.runtime.value(of: "note")?.text ?? "") \(screen.editing) \(window.field?.isSecret == true)\(heard)")
+                heard = ""
+                return true
+            })
+            return (log, picture)
+        }
+        for end in ends {
+            let swift = try play(rust: false, until: end), rust = try play(rust: true, until: end)
+            XCTAssertEqual(swift.log, rust.log)
+            XCTAssertEqual(swift.picture, rust.picture, "the picture after \(acts[end - 1].name)")
+        }
+    }
+
+    func testATimePickerTakesClicksDigitsTabAndEscapeAsInSwift() throws {
         let source = """
         state time = ["hours": 9, "minutes": 5, "seconds": 7]
         state note = ""
@@ -507,36 +555,10 @@ final class RustHostedPageTests: XCTestCase {
             ("field", click("note")), ("field text", type("ab")), ("beside again", click("time")), ("still the field", type("c")), ("hours again", click("time", 0)), ("off", click("off", 0)), ("after off", type("7")), ("chosen", click("time", 2)),
             ("escape", key("escape", 0)), ("gone", type("5")),
         ]
-        func play(rust: Bool, until end: Int) throws -> ([String], Data) {
-            RustHostedPage.isOn = rust
-            let window = TestRenderWindow(), screen = try open(source, size)
-            var log: [String] = [], heard = ""
-            window.screen = screen
-            screen.emitted = { name, args in
-                heard += " \(name)" + ["hours", "minutes", "seconds"].compactMap { args.first?.fields?[$0]?.asInt }.map { ":\($0)" }.joined()
-                return true
-            }
-            let picture = try captureData(size, frame: { scale in window.perform { screen.frame(size, scale: scale, time: 0) } }, step: { step in
-                XCTAssertEqual(screen.drawsRustPage, rust, "\(step)")
-                guard step < end else { return false }
-                window.perform { acts[step].1(screen) }
-                log.append("\(acts[step].0): \(screen.runtime.value(of: "note")?.text ?? "") \(screen.editing) \(window.field?.isSecret == true)\(heard)")
-                heard = ""
-                return true
-            })
-            return (log, picture)
-        }
-        for end in [1, 3, 5, 9, 12, 14, 17, 19, 21, 23, 25, acts.count] {
-            let swift = try play(rust: false, until: end), rust = try play(rust: true, until: end)
-            XCTAssertEqual(swift.0, rust.0)
-            XCTAssertEqual(swift.1, rust.1, "the picture after \(acts[end - 1].0)")
-        }
+        try compareSteps(source, size, acts, until: [1, 3, 5, 9, 12, 14, 17, 19, 21, 23, 25, acts.count])
     }
 
     func testAKeyEntryTellsItsDocumentTheSameAsInSwift() throws {
-        hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
-        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
-        hold(Screen.copy, Screen.copy) { Screen.copy = $0 }
         let source = """
         state amount = "12.5"
         state note = ""
@@ -574,35 +596,7 @@ final class RustHostedPageTests: XCTestCase {
             ("back", click("entry")), ("tab", key("tab", 0)), ("after tab", type("ab")), ("shift tab", key("tab", 1)), ("there", type("6")), ("note", click("note")), ("text", type("c")),
             ("again", click("entry")), ("escape", key("escape", 0)), ("gone", type("5")),
         ]
-        func play(rust: Bool, until end: Int) throws -> ([String], Data) {
-            RustHostedPage.isOn = rust
-            let window = TestRenderWindow(), screen = try open(source, size)
-            var log: [String] = [], heard = ""
-            window.screen = screen
-            Screen.copy = {
-                heard += " copied \($0)"
-                return true
-            }
-            screen.emitted = { name, args in
-                let fields = args.first?.fields.map { $0.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.text)" }.joined(separator: " ") }
-                heard += " \(name)[\(fields ?? args.first?.text ?? "")]"
-                return true
-            }
-            let picture = try captureData(size, frame: { scale in window.perform { screen.frame(size, scale: scale, time: 0) } }, step: { step in
-                XCTAssertEqual(screen.drawsRustPage, rust, "\(step)")
-                guard step < end else { return false }
-                window.perform { acts[step].1(screen) }
-                log.append("\(acts[step].0): \(screen.runtime.value(of: "note")?.text ?? "") \(screen.editing) \(window.field?.isSecret == true)\(heard)")
-                heard = ""
-                return true
-            })
-            return (log, picture)
-        }
-        for end in [2, 17, 18, 25, acts.count] {
-            let swift = try play(rust: false, until: end), rust = try play(rust: true, until: end)
-            for (swift, rust) in zip(swift.0, rust.0) { XCTAssertEqual(swift, rust) }
-            XCTAssertEqual(swift.1, rust.1, "the picture after \(acts[end - 1].0)")
-        }
+        try compareSteps(source, size, acts, until: [2, 17, 18, 25, acts.count])
     }
 
     func testATimePickerThatPutsAnotherOneAboveItselfKeepsItsDigits() throws {

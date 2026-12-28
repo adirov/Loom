@@ -74,6 +74,14 @@ pub trait Bindings {
         &[]
     }
 
+    fn blurs_itself(&self, _picture: u32) -> bool {
+        true
+    }
+
+    fn cuts_blur(&self, _instance: u32) -> bool {
+        true
+    }
+
     fn hosted_pages(&self) -> &[HostedPage<'_>] {
         &[]
     }

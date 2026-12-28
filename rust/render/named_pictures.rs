@@ -8,6 +8,7 @@ use loom_render::{
     list::{Error, Revision},
     page_images::{ImageAsset, PageImages},
     page_paint::ImageRequest,
+    placement::Placement,
     runtime::{KeptRange, Size, Snapshot},
 };
 use safer_ffi::prelude::*;
@@ -23,6 +24,7 @@ pub struct HostPicture {
     pub ticket: u64,
     pub template: bool,
     pub has_tint: bool,
+    pub is_hosted: bool,
     pub fallback_tint: u32,
 }
 
@@ -197,6 +199,7 @@ pub struct NamedPictures {
     slot_images: Vec<still::DerivedImage>,
     samples: Samples,
     reported: HashSet<String>,
+    grouped: Vec<u32>,
     pub missing: std::collections::BTreeSet<String>,
     revision: Option<Revision>,
     absent: HashMap<Asked, Rc<Cell<u64>>>,
@@ -311,6 +314,9 @@ impl NamedPictures {
         if super::loom_image_stamp(hold.id) != hold.stamp {
             return None;
         }
+        if matches!(&origin, Origin::Host(request) if request.answer.is_hosted) {
+            self.grouped.push(hold.id);
+        }
         self.holds.push(Hold { origin, ..*hold });
         Some(self.holds.len() as u32 - 1)
     }
@@ -347,9 +353,13 @@ impl NamedPictures {
             self.missing.clear();
             self.absent.retain(|_, used| used.get() == last);
         }
-        rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
+        self.grouped.clear();
+        let is_new = rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
             pictures.resolve_row(request, page, instance)
         })?;
+        if is_new {
+            std::mem::swap(&mut rows.grouped, &mut self.grouped);
+        }
         self.revision = Some(revision);
         Ok(())
     }
@@ -537,6 +547,7 @@ impl NamedPictures {
                 return Ok(None);
             }
         }
+        let is_vector = image.ticket != 0;
         let mut hosted = false;
         if image.id == 0 && let Some(dark) = self.proof_appearance {
             #[cfg(feature = "capture")]
@@ -590,6 +601,10 @@ impl NamedPictures {
         let tint = request.tint_rgba.or_else(|| {
             (image.template && !request.original_colors).then_some(request.accent_rgba)
         }).or(image.has_tint.then_some(image.fallback_tint)).filter(|_| !image.is_inked());
+        let hosted = hosted || image.is_hosted;
+        if hosted && matches!(request.placement, Placement::Viewport(_)) {
+            request.placement = Placement::Fill;
+        }
         let mut id = image.id;
         if hosted {
             request.sampling = Default::default();
@@ -600,6 +615,9 @@ impl NamedPictures {
             self.origin = Origin::Other;
         } else if let Some(host) = host.filter(|host| host.answer.id == id && host.answer.ticket == 0) {
             self.origin = Origin::Host(host);
+        }
+        if hosted || image.is_hosted || is_vector {
+            self.grouped.push(id);
         }
         Ok(Some(ImageAsset {
             handle: id,
@@ -624,7 +642,7 @@ impl Drop for NamedPictures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_render::{Frame, list::BoxShape, text::Value};
+    use loom_render::{Frame, list::BoxShape, placement::Placement, text::Value};
 
     #[test]
     fn image_requests_keep_their_child_during_nested_preparation() {
@@ -758,6 +776,41 @@ mod tests {
         assert_eq!(pictures.resolve(&mut image, 1., None).unwrap().unwrap().handle, id);
         image.shape.frame.width = 23.;
         assert_ne!(pictures.resolve(&mut image, 1., None).unwrap().unwrap().handle, id);
+    }
+
+    #[test]
+    fn only_a_picture_of_the_page_itself_is_attached_to_its_scroll_view() {
+        let mut pictures = NamedPictures::default();
+        pictures.proof_appearance = Some(false);
+        for (name, id) in [("own", 1), ("\x1f4038000000000000x4038000000000000\x1flive", 2)] {
+            pictures.catalog.insert((false, name.into()), HostPicture { id, width: 48., height: 24., ..Default::default() });
+        }
+        let attached = Placement::parse("viewport 0 0 48 96").unwrap();
+        for (name, placement) in [("own", attached), ("live", Placement::Fill)] {
+            let mut image = ImageRequest { name: name.into(), placement: attached, ..request() };
+            assert!(pictures.resolve(&mut image, 1., None).unwrap().is_some());
+            assert_eq!(image.placement, placement, "{name}");
+        }
+    }
+
+    #[test]
+    fn hosted_art_keeps_its_own_pixels_even_without_a_sized_catalog_entry() {
+        let _guard = super::super::tests::exclusive();
+        let bitmap = crate::desktop::runtime_render::resources::DecodedPicture::rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+        let id = bitmap.handle().unwrap();
+        let mut pictures = NamedPictures::default();
+        pictures.proof_appearance = Some(false);
+        pictures.catalog.insert((false, "live".into()), HostPicture { id, width: 1., height: 1., is_hosted: true, ..Default::default() });
+        let mut image = ImageRequest {
+            name: "live".into(),
+            placement: Placement::parse("viewport 0 0 48 96").unwrap(),
+            grayscale: true,
+            sampling: loom_render::sampling::Sampling::Nearest,
+            ..request()
+        };
+        assert_eq!(pictures.resolve(&mut image, 1., None).unwrap().unwrap().handle, id);
+        assert_eq!(image.placement, Placement::Fill);
+        assert_eq!(image.sampling, loom_render::sampling::Sampling::Linear);
     }
 
     #[test]

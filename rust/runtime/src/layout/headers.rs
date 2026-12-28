@@ -200,7 +200,7 @@ impl PageLayout {
         (self.shown_rows(rows, &seen), self.sticking(rows, &seen))
     }
 
-    pub(crate) fn pinned_views(&self, rows: u32) -> Option<(Vec<u32>, f64)> {
+    pub fn pinned_views(&self, rows: u32) -> Option<(Vec<u32>, f64)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         if facts.sticky.is_empty() {
             return None;

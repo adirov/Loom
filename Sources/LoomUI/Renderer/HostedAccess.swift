@@ -43,7 +43,7 @@ struct HostedOwners {
 
     mutating func name(_ nodes: inout [Access.Node], of screen: Screen) {
         var named: [ObjectIdentifier: Entry] = [:]
-        for index in nodes.indices where nodes[index].screen === screen {
+        for index in nodes.indices where nodes[index].screen === screen && nodes[index].hostedID == nil {
             guard let owner = nodes[index].owner, owner !== screen else { continue }
             let key = ObjectIdentifier(owner), known = entries[key].flatMap { $0.owner === owner ? $0 : nil }
             let entry = known ?? Entry(owner: owner, id: Self.nextID())

@@ -302,16 +302,19 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let point = Point { x: number(x)?, y: number(y)? };
             w.put(&page.field_at(u8::try_from(kind).ok()?, point).ok()??.to_le_bytes())?;
         }
-        [Input::Text("hitIDs"), x, y] => {
-            let mut hits = Vec::new();
-            page.hit_target(Point { x: number(x)?, y: number(y)? }, |at, _| {
-                hits.push(at as usize);
-                false
-            }).ok()?;
+        [Input::Text(kind @ ("hitIDs" | "hitRows")), x, y] => {
+            let hits = page.hits_at(Point { x: number(x)?, y: number(y)? }).ok()?;
             let snapshot = page.snapshot().ok()?;
-            for at in hits {
-                let name = snapshot.layout.id(snapshot.session, snapshot.layout.element(at)?);
-                if !name.is_empty() { w.string(&name)?; }
+            for hit in hits {
+                let at = hit.instance as usize;
+                if kind == "hitRows" {
+                    let item = snapshot.session.instances().get(at)?;
+                    w.put(&item.identity.0.to_le_bytes())?;
+                    w.floats(&[hit.point.x, hit.point.y])?;
+                } else {
+                    let name = snapshot.layout.id(snapshot.session, snapshot.layout.element(at)?);
+                    if !name.is_empty() { w.string(&name)?; }
+                }
             }
         }
         [Input::Text(kind @ ("hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap")), x, y] => {
@@ -360,7 +363,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.count(action.index)?;
                 w.floats(&[rect.x, rect.y, rect.width, rect.height])?;
                 let frame = live.page.control_frame(hit.instance).ok()?;
-                write_lent_target(&live.page, hit.instance, frame, &mut w)?;
+                write_lent_target(&live.page, hit.instance, frame, false, &mut w)?;
             }
         }
         [Input::Text(name @ ("contextMenu" | "pageMenu")), x, y, Input::Bool(text_menu)] => {
@@ -450,7 +453,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             if let Some(local) = point { w.floats(&[local.x - frame.x, local.y - frame.y])?; }
             frame.x += origin.x;
             frame.y += origin.y;
-            write_lent_target(page, at, frame, &mut w)?;
+            write_lent_target(page, at, frame, false, &mut w)?;
         }
         [Input::Text("text"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -843,12 +846,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 open.push((index as u32, w.0.len()));
                 w.u32(0)?;
                 let node = snapshot.layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
-                w.u32(item.node.0)?;
-                w.byte(item.kind)?;
-                w.byte(node.map_or(0, direction))?;
-                w.u32(node.map_or(0, |n| u32::from(n.choice)))?;
-                let f = node.map(|n| n.frame).unwrap_or_default();
-                w.floats(&[f.x, f.y, f.width, f.height])?;
+                write_page_frame(item, node, &mut w)?;
             }
             while let Some((_, start)) = open.pop() {
                 close_record(&mut w.0, start)?;
@@ -892,7 +890,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("lentRow"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let frame = page.inspected_frame(at).ok()?;
-            write_lent_target(page, at, frame, &mut w)?;
+            write_lent_target(page, at, frame, true, &mut w)?;
         }
         [Input::Text("lentRow"), Input::Int(node), Input::Int(name)] => {
             let at = resolve(page, node, name)?;
@@ -1001,12 +999,21 @@ fn direction(node: &loom_runtime::layout::tree::Node) -> u8 {
     u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1
 }
 
-fn write_lent_row(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
-    let frame = page.control_frame(at).ok()?;
-    write_lent_target(page, at, frame, w)
+fn write_page_frame(item: &loom_runtime::session::Instance, node: Option<&loom_runtime::layout::tree::Node>, w: &mut Writer) -> Option<()> {
+    w.u32(item.node.0)?;
+    w.byte(item.kind)?;
+    w.byte(node.map_or(0, direction))?;
+    w.u32(node.map_or(0, |n| u32::from(n.choice)))?;
+    let f = node.map(|n| n.frame).unwrap_or_default();
+    w.floats(&[f.x, f.y, f.width, f.height])
 }
 
-fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_runtime::model::Frame, w: &mut Writer) -> Option<()> {
+fn write_lent_row(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
+    let frame = page.control_frame(at).ok()?;
+    write_lent_target(page, at, frame, false, w)
+}
+
+fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_runtime::model::Frame, with_path: bool, w: &mut Writer) -> Option<()> {
     let snapshot = page.snapshot().ok()?;
     let session = snapshot.session;
     let items = session.instances();
@@ -1015,8 +1022,20 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
     w.put(&item.identity.0.to_le_bytes())?;
     w.u32(item.node.0)?;
     w.u32(crate::mac_display::name(items, at as usize))?;
-    w.byte(direction(own))?;
+    w.byte(direction(own) | (u8::from(with_path) << 2))?;
     w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+    if with_path {
+        let start = w.0.len();
+        w.u32(0)?;
+        let mut current = Some(at);
+        while let Some(index) = current {
+            let item = items.get(index as usize)?;
+            let element = snapshot.layout.element(index as usize)?;
+            write_page_frame(item, Some(snapshot.layout.layout.tree.n(element)), w)?;
+            current = item.parent;
+        }
+        close_record(&mut w.0, start)?;
+    }
     write_target(session, at, w)
 }
 
@@ -1339,6 +1358,11 @@ ScrollView {
             let lend = |name| query(id, &[Input::Text("lentRow"), Input::Text(name)]);
             let target = lend("child").unwrap();
             assert_eq!(&target[17..49], frame.as_slice());
+            assert_eq!(target[16] & 4, 4);
+            let path = u32::from_le_bytes(target[49..53].try_into().unwrap());
+            assert!(path >= 2 * 42);
+            assert_eq!(f64::from_le_bytes(target[79..87].try_into().unwrap()), 60.);
+            assert_eq!(f64::from_le_bytes(target[87..95].try_into().unwrap()), 20.);
             assert!(lend("unknown").is_none());
             assert_eq!(f64::from_le_bytes(frame[16..24].try_into().unwrap()), 30.);
             assert_eq!(f64::from_le_bytes(frame[24..32].try_into().unwrap()), 10.);

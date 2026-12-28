@@ -203,6 +203,7 @@ pub struct DisplayList<'a> {
     pub text: &'a [TextLine],
     pub pictures: &'a [Picture],
     pub sampling: crate::sampling::Sampling,
+    pub attached: &'a [(usize, Frame)],
     pub glass: &'a [Glass],
     pub backdrops: &'a [Backdrop],
     pub gradients: &'a [GradientPicture],
@@ -278,8 +279,18 @@ impl DisplayList<'_> {
 
     pub(crate) fn validate_layers(&self, layers: usize) -> Result<(), Error> {
         let mut covered = 0usize;
-        if self.commands.len() > MAX_COMMANDS {
+        if self.commands.len() > MAX_COMMANDS || self.attached.len() > MAX_COMMANDS {
             return Err(Error::Limit);
+        }
+        for &(at, area) in self.attached {
+            if at >= self.pictures.len() {
+                return Err(Error::Index);
+            }
+            if ![area.x, area.y, area.width, area.height].into_iter().all(f64::is_finite)
+                || area.width <= 0. || area.height <= 0.
+            {
+                return Err(Error::Geometry);
+            }
         }
         let mut ends = [0; MAX_GROUP_DEPTH];
         let mut splits = [0; MAX_GROUP_DEPTH];

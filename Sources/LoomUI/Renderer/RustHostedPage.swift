@@ -6,7 +6,7 @@ import LoomBridge
 import LoomCore
 
 final class RustHostedPage {
-    static var isOn = ProcessInfo.processInfo.environment["TG_RUST_UI_PAGES"] == "1"
+    static var isOn = ProcessInfo.processInfo.environment["TG_RUST_UI_PAGES"] != "0"
     private static var pages: [UInt64: Unowned] = [:], lastHost: UInt64 = 0
     private struct Unowned { weak var page: RustHostedPage? }
     private struct Opening: Equatable { let runtime: ObjectIdentifier, theme: Int, isDark: Bool, locale: String }
@@ -51,13 +51,13 @@ final class RustHostedPage {
 
     static func wheelRefusal(_ document: Document) -> String? {
         if !loomRustControls, document.uses(.reveal, .onSwipe) { return "swipe actions" }
-        if Screen.rustWheel, document.uses(.vertical), document.nodes.contains(where: { $0.kind == .slider && $0.props.contains { $0.key == .vertical } }) { return "vertical slider" }
         if document.uses(.pager), document.uses(.reveal, .onSwipe) { return "swipe actions on pages that turn" }
         return nil
     }
 
     private static func takesKeys(_ runtime: LoomRuntime) -> Bool {
-        guard !["key", "fieldKey", "paste"].contains(where: runtime.hasHandler) else { return false }
+        guard runtime.document.nodes.contains(where: { [.textField, .timePicker, .keyEntry].contains($0.kind) }),
+              !["key", "fieldKey", "paste"].contains(where: runtime.hasHandler) else { return false }
         return runtime.document.nodes.allSatisfy { node in
             switch node.kind {
             case .textField: return !node.props.contains { [.onChange, .onTap, .onFocus, .secure, .limit, .allow, .secretField].contains($0.key) }
@@ -427,6 +427,7 @@ extension Screen {
         if let refused = hostedRefusal, refused.runtime == identity { return refused.reason }
         func refuse(_ reason: String) -> String { hostedRefusal = (identity, reason); return reason }
         if hostedPage == nil, document.uses(.physics), document.uses(.body, .joint, .game) { return refuse("host physics bodies") }
+        if document.uses(.secretField, .secretText) { return refuse("protected field") }
         if painter.isStage { return "stage" }
         if reorder != nil { return "rows are dragged" }
         if painter.swipes.tracks, hostedPage?.shows(runtime, theme) != true { return "scrolling" }

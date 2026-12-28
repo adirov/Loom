@@ -826,7 +826,18 @@ fn flip(
         height: size * bounds.height,
     };
     local.radii = shape.radii.map(|v| v * size as f32);
-    let drawn = face(batch, size).and_then(|()| {
+    let viewport = batch.viewport;
+    let flat = Affine {
+        a: width / size,
+        d: scale / size,
+        tx: x - hw * width,
+        ty: y - hh * scale,
+        ..Affine::IDENTITY
+    };
+    batch.viewport = viewport.zip(flat.inverse()).map(|(t, back)| t.then(back));
+    let shown = face(batch, size);
+    batch.viewport = viewport;
+    let drawn = shown.and_then(|()| {
         let color = 0x003a8000 | (wave * 0.55 * 255.).round() as u32;
         stage(|s| {
             batch.quad(

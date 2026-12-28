@@ -45,6 +45,7 @@ const MAX_NODES: usize = 200_000;
 
 pub(crate) mod key {
     pub const TEXT: u16 = 0;
+    pub const IMAGE: u16 = 29;
     pub const VALUE: u16 = 30;
     pub const PLACEHOLDER: u16 = 33;
     pub const ON_TAP: u16 = 35;
@@ -84,6 +85,10 @@ pub(crate) mod key {
 
 pub trait AccessHost {
     fn reads_sensitive(&self) -> bool {
+        false
+    }
+
+    fn marks_media(&self) -> bool {
         false
     }
 
@@ -355,6 +360,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         let checkmark = kind == Kind::Image && self.checks(e)?;
         Ok(match Role::infer(kind, traits.adjust, traits.tap, traits.press, labelled, checkmark) {
             Reading::Role(role) => Some(role),
+            Reading::Silent if kind == Kind::Media && traits.role.is_empty() && self.host.marks_media() => Some(Role::Group),
             Reading::Silent => (self.drawn_controls && kind == Kind::Image && traits.tap).then_some(Role::Button),
             Reading::Text => {
                 if self.host.offers_text_actions(self.page.instance_of(e)) {
@@ -497,6 +503,14 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 view.value = given;
             }
             Kind::StepSlider => self.steps(e, given, &mut view)?,
+            Kind::KeyEntry => {
+                if !is_secret(self.session, self.page.instance_of(e))? {
+                    view.value = Some(self.string(e, key::TEXT)?);
+                    if let Some(description) = given {
+                        view.help = description;
+                    }
+                }
+            }
             Kind::TextField | Kind::SearchField | Kind::TokenField => {
                 if unnamed {
                     view.label = self.string(e, key::PLACEHOLDER)?;

@@ -1654,6 +1654,17 @@ impl<'doc> Page<'doc> {
         Ok(answer)
     }
 
+    pub fn hits_at(&mut self, point: Point) -> Result<Vec<crate::controls::hit::Hit>> {
+        self.after_slide(None, |_, scene, _| {
+            let mut hits = Vec::new();
+            crate::controls::hit::HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
+                hits.push(hit);
+                false
+            });
+            hits
+        })
+    }
+
     pub fn hit_target(
         &mut self,
         point: Point,
@@ -2616,7 +2627,7 @@ impl<'doc> Page<'doc> {
         let identity = self.layout.focused_field()?.1.identity;
         let typing = self.interaction.as_mut()?.typing.as_mut().filter(|typing| typing.identity == identity && typing.drag.is_held())?;
         let point = typing.drag.pull(room(&self.layout), typing.editor.edit.multiline, point, now);
-        spot(&self.layout, point, false)
+        spot(&self.layout, point, typing.drag.paragraph.is_some())
     }
 
     pub fn field_edit(&self) -> Option<&crate::controls::field::TextEdit> {

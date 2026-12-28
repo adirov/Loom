@@ -76,6 +76,15 @@ pub(crate) fn module_file(
     name: &str,
     importer: Option<&str>,
 ) -> Result<(PathBuf, Vec<u8>), String> {
+    module_file_observing(root, name, importer, &|_| {})
+}
+
+fn module_file_observing(
+    root: &Path,
+    name: &str,
+    importer: Option<&str>,
+    observe: &dyn Fn(&Path),
+) -> Result<(PathBuf, Vec<u8>), String> {
     if name
         .split_once(':')
         .is_some_and(|(prefix, _)| !prefix.contains('/'))
@@ -100,13 +109,23 @@ pub(crate) fn module_file(
     if path == root || !path.starts_with(&root) {
         return Err("module path leaves the source directory".into());
     }
+    observe(&path);
     let data = bytes(&path, 1 << 20, true)
         .map_err(|_| "module must be a regular file of at most 1 MiB")?;
     Ok((path, data))
 }
 
 pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
-    let (path, data) = module_file(root, name, importer)?;
+    module_observing(root, name, importer, &|_| {})
+}
+
+pub(crate) fn module_observing(
+    root: &Path,
+    name: &str,
+    importer: Option<&str>,
+    observe: &dyn Fn(&Path),
+) -> Result<ModuleSource, String> {
+    let (path, data) = module_file_observing(root, name, importer, observe)?;
     let text = String::from_utf8(data).map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
     Ok(ModuleSource {
         id: path.to_string_lossy().into_owned(),

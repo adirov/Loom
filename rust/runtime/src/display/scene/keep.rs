@@ -506,12 +506,11 @@ pub(super) fn keep_scene_subtree(
     for swap in &into.last.swaps[seen.swap_first as usize..seen.swap_end as usize] {
         let mut swap = *swap;
         swap.range.start = at(swap.range.start as usize) as u32;
-        swap.base = [swap.base[0] + dx, swap.base[1] + dy];
         shift_frame(&mut swap.shell.frame, dx, dy);
         if let Some((frame, _)) = &mut swap.snapshot {
             shift_frame(frame, dx, dy);
         }
-        into.swaps.keep(swap);
+        into.swaps.keep(page, swap, [dx, dy]);
     }
     let (verb_end, point_end) = into.traces.lens();
     into.kept += cmd_count;

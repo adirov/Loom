@@ -1510,7 +1510,7 @@ fn a_press_starts_the_blinking_again_and_a_window_behind_shows_no_caret() {
     };
     let end = look(&mut page, Typed::Focus(Some(0), None), at(1., false)).3.end;
     let identity = page.focused_identity();
-    let click = Typed::Caret { offset: 0, word: false };
+    let click = Typed::Caret { offset: 0, clicks: 1 };
     let held = |now| FieldHold { view: Some([24., 0.]), pressed: Some(now) };
     page.press_field(room, None, true, 2.);
     assert_eq!(look(&mut page, click, at(2., false)), (true, true, FieldHold { view: None, ..held(2.) }, 0..0));
@@ -1558,7 +1558,7 @@ fn tab_and_backtab_select_the_text_to_replace_even_in_a_single_field() {
             if hex == single {
                 type_into(&mut page, &mut host, Typed::Text("Ada"));
             }
-            type_into(&mut page, &mut host, Typed::Caret { offset: 1, word: false });
+            type_into(&mut page, &mut host, Typed::Caret { offset: 1, clicks: 1 });
             let steps = [(true, next, ["B", "y"], "By"), (false, previous, ["E", "l"], "El")];
             for (forward, expected, letters, result) in steps {
                 let tab = TimedInput { time: 0., event: Input::Traverse { forward } };

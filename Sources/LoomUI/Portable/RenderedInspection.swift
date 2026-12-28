@@ -11,7 +11,10 @@ public extension LoomView {
 
     func element(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        if let field = rustPage?.inputField(id: id) { return field }
+        if let page = rustPage, let field = page.inputField(id: id) {
+            if rustOnly, rustDeferredLayout, !id.isEmpty, field.parent != nil { _ = page.lendRow([.string(id)]) }
+            return field
+        }
         if rustOnly, rustDeferredLayout, !id.isEmpty { return rustPage?.lendRow([.string(id)]) }
         if !id.isEmpty, rustPage?.excludesElement(id, built: true) == true { return nil }
         if LoomSwiftTrial.enabled { prepareInput(id: id) } else { wakeSwiftLayout(id: id) }
@@ -19,9 +22,7 @@ public extension LoomView {
         return element(id: id, within: runtime.root)
     }
 
-    func element(id: String, within root: Element) -> Element? {
-        LoomInputLookup.element(id: id, in: root)
-    }
+    func element(id: String, within root: Element) -> Element? { LoomInputLookup.element(id: id, in: root) }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         #if os(macOS) && !LOOM_PORTABLE
@@ -64,10 +65,7 @@ enum RenderedInspection {
                 out.append(element)
                 if out.count == limit { return true }
             }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if visit(child) { return true }
-            }
-            return false
+            return element.children.contains { element.hostsChosenAlternative($0) && visit($0) }
         }
         _ = visit(root)
         return out

@@ -204,7 +204,7 @@ pub enum Typed<'a> {
     Unmark,
     Focus(Option<usize>, Option<Press>),
     Drag(Press),
-    Caret { offset: usize, word: bool },
+    Caret { offset: usize, clicks: i64 },
     Reach(usize),
 }
 
@@ -344,13 +344,24 @@ impl Typing {
                 self.drag.release();
                 self.editor.edit.unmark(rules)?;
             }
-            Typed::Caret { offset, word } => {
-                self.editing.click(&mut self.editor.edit, rules, offset, word)?;
+            Typed::Caret { offset, clicks } => {
+                let edit = &mut self.editor.edit;
+                self.editing.click(edit, rules, offset, clicks)?;
+                self.drag.paragraph = (clicks > 2 && self.drag.is_held()).then(|| edit.selection());
             }
             Typed::Drag(_) => {}
             Typed::Reach(offset) => {
                 let edit = &mut self.editor.edit;
-                edit.select(edit.anchor(), offset);
+                if let Some(pressed) = &self.drag.paragraph {
+                    let target = self.editing.paragraph_range(edit, offset);
+                    if target.start < pressed.start {
+                        edit.select(pressed.end, target.start);
+                    } else {
+                        edit.select(pressed.start, target.end);
+                    }
+                } else {
+                    edit.select(edit.anchor(), offset);
+                }
                 self.editing.reset_selection();
             }
             Typed::Key {
@@ -436,6 +447,43 @@ mod tests {
     use std::ops::Range;
 
     #[test]
+    fn a_triple_click_selects_the_whole_field_or_the_paragraph_with_its_line_break() {
+        for system in [System::Linux, System::Windows] {
+            for (text, multiline, offset, selected) in [
+                ("one two, three", false, 5, "one two, three"),
+                ("one two\nthree four\nfive six", true, 10, "three four\n"),
+                ("one\r\ntwo\r\nthree", true, 8, "two\r\n"),
+                ("one\ntwo three", true, 6, "two three"),
+            ] {
+                let mut field = Typing::new(InstanceId(1), text, multiline, 0, system);
+                let mut apply = |input| field.apply(&AsciiCharacters, &Rows::default(), system, input).unwrap();
+                apply(Typed::Caret { offset, clicks: 3 });
+                let copy = Typed::Key { code: 8, letter: Some("c"), flags: COMMAND };
+                assert_eq!(apply(copy).copied.as_deref(), Some(selected));
+            }
+        }
+    }
+
+    #[test]
+    fn holding_the_third_press_extends_the_selection_by_paragraph_in_both_directions() {
+        for system in [System::Linux, System::Windows] {
+            let mut field = Typing::new(InstanceId(1), "one two\nthree four\nfive six", true, 0, system);
+            field.drag.press(None, true, 1.);
+            let mut apply = |input| {
+                field.apply(&AsciiCharacters, &Rows::default(), system, input).unwrap();
+                (field.editor.edit.anchor(), field.editor.edit.caret())
+            };
+            assert_eq!(apply(Typed::Caret { offset: 10, clicks: 3 }), (8, 19));
+            assert_eq!(apply(Typed::Reach(21)), (8, 27));
+            assert_eq!(apply(Typed::Reach(2)), (19, 0));
+            assert_eq!(apply(Typed::Reach(15)), (8, 19));
+            field.drag.release();
+            field.apply(&AsciiCharacters, &Rows::default(), system, Typed::Reach(15)).unwrap();
+            assert_eq!(field.editor.edit.selection(), 8..15);
+        }
+    }
+
+    #[test]
     fn a_double_click_copies_the_word_and_a_single_click_clears_it() {
         for system in [System::Linux, System::Windows] {
             let mut field = Typing::new(InstanceId(1), "one two, three", false, 0, system);
@@ -443,9 +491,9 @@ mod tests {
             let mut apply = |input| field.apply(&AsciiCharacters, &rows, system, input).unwrap();
             let copy = Typed::Key { code: 8, letter: Some("c"), flags: COMMAND };
             for (offset, expected) in [(2, "one"), (3, " "), (6, "two"), (7, ","), (9, "three")] {
-                apply(Typed::Caret { offset, word: true });
+                apply(Typed::Caret { offset, clicks: 2 });
                 assert_eq!(apply(copy).copied.as_deref(), Some(expected));
-                apply(Typed::Caret { offset, word: false });
+                apply(Typed::Caret { offset, clicks: 1 });
                 assert_eq!(apply(copy).copied, None);
             }
         }
@@ -534,7 +582,7 @@ mod tests {
                 let edit = &field.editor.edit;
                 ((edit.anchor(), edit.caret()), copied, field.drag.hold(), field.drag.is_held())
             };
-            assert_eq!(apply(Typed::Caret { offset: 4, word: false }), ((4, 4), None, held, true));
+            assert_eq!(apply(Typed::Caret { offset: 4, clicks: 1 }), ((4, 4), None, held, true));
             for offset in [9, 14, 1, 4, 7] {
                 assert_eq!(apply(Typed::Reach(offset)), ((4, offset), None, held, true));
             }
@@ -566,7 +614,7 @@ mod tests {
         let rows = Rows { rows, area };
         for system in [System::Linux, System::Windows] {
             let mut field = Typing::new(InstanceId(1), &"abcd ".repeat(8), true, 0, system);
-            field.apply(&AsciiCharacters, &rows, system, Typed::Caret { offset: 37, word: false }).unwrap();
+            field.apply(&AsciiCharacters, &rows, system, Typed::Caret { offset: 37, clicks: 1 }).unwrap();
             for (input, caret, place) in [
                 (end, 40, [50., 205.]),
                 (home, 35, [0., 205.]),

@@ -86,7 +86,7 @@ impl Role {
             Kind::Image if checkmark => Role::CheckBox,
             Kind::Image if labelled => Role::Image,
             Kind::Image => return Reading::Silent,
-            Kind::TextField | Kind::SearchField | Kind::TokenField => Role::TextField,
+            Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::KeyEntry => Role::TextField,
             Kind::Segments => Role::RadioGroup,
             Kind::Chart => Role::Image,
             Kind::ChartLegend => Role::Group,

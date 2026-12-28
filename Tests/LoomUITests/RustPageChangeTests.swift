@@ -934,22 +934,25 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testLazyPointerRoutesHoverAndPressToTheVisibleRustRow() throws {
-        var hover: NSBitmapImageRep?
-        try exercisePages(Self.fixture("rust-page-pointer-rows")) { reference, page in
-            try inTurn(reference, page) { view in
-                scrollAndFlush(view, try XCTUnwrap(view.firstScroll()), to: 200)
-                let frame = try XCTUnwrap(view.frame(ofElement: "row5"))
-                view.renderer.nativeKinds.insert(.toggle)
-                XCTAssertTrue(view.hitsControl(at: CGPoint(x: frame.midX, y: frame.midY)))
-                try mouse(view, .mouseMoved, frame.midX, frame.midY)
-                XCTAssertEqual(view.runtime.value(of: "over"), .int(5))
-                if let hover { XCTAssertEqual(try differing(hover, picture(view)), 0) } else { hover = try picture(view) }
-                try mouse(view, .leftMouseDown, frame.midX, frame.midY)
-                XCTAssertEqual(view.runtime.value(of: "picked"), .int(5))
-                try mouse(view, .leftMouseUp, frame.midX, frame.midY)
-                flush(view)
-                XCTAssertEqual(view.runtime.value(of: "activations"), .int(1)); XCTAssertEqual(view.runtime.value(of: "phases"), .string("downup"))
-                if view === page { XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(realizedCount(in: view), 0) }
+        let source = try Self.fixture("rust-page-pointer-rows")
+        for document in [source, "meta hitTestDepthContainer = \"rowStack\"\n\(source).id(\"rowStack\")"] {
+            var hover: NSBitmapImageRep?
+            try exercisePages(document) { reference, page in
+                try inTurn(reference, page) { view in
+                    scrollAndFlush(view, try XCTUnwrap(view.firstScroll()), to: 200)
+                    let frame = try XCTUnwrap(view.frame(ofElement: "row5"))
+                    view.renderer.nativeKinds.insert(.toggle)
+                    XCTAssertTrue(view.hitsControl(at: CGPoint(x: frame.midX, y: frame.midY)))
+                    try mouse(view, .mouseMoved, frame.midX, frame.midY)
+                    XCTAssertEqual(view.runtime.value(of: "over"), .int(5))
+                    if let hover { XCTAssertEqual(try differing(hover, picture(view)), 0) } else { hover = try picture(view) }
+                    try mouse(view, .leftMouseDown, frame.midX, frame.midY)
+                    XCTAssertEqual(view.runtime.value(of: "picked"), .int(5))
+                    try mouse(view, .leftMouseUp, frame.midX, frame.midY)
+                    flush(view)
+                    XCTAssertEqual(view.runtime.value(of: "activations"), .int(1)); XCTAssertEqual(view.runtime.value(of: "phases"), .string("downup"))
+                    if view === page { XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(realizedCount(in: view), 0) }
+                }
             }
         }
     }
@@ -1399,6 +1402,7 @@ final class RustPageChangeTests: XCTestCase {
                 inTurn(reference, page) { set("wide", .bool(wide), in: $0) }
                 let frame = try XCTUnwrap(page.frame(ofElement: "target"))
                 XCTAssertEqual(frame.size, CGSize(width: wide ? 120 : 40, height: 30))
+                if page.rustOnly { XCTAssertEqual(page.element(id: "target")?.frame.size, frame.size) }
                 if let reference { XCTAssertEqual(frame, try XCTUnwrap(reference.frame(ofElement: "target"))) }
                 XCTAssertEqual(page.renderedImage(ofElement: "target", scale: 2)?.frame, frame)
                 XCTAssertEqual(page.visualStyle(ofElement: "target")?.opacity, reference.map { $0.visualStyle(ofElement: "target")?.opacity } ?? (wide ? 0.75 : 0.25))
@@ -3100,6 +3104,7 @@ final class RustPageChangeTests: XCTestCase {
         try inBothDisplays(source, state: [:], size: CGSize(width: 420, height: 500)) { view, isRust in
             let fields = view.fields.values.map { $0.convert($0.bounds, to: view) }.sorted { $0.minY < $1.minY }
             XCTAssertEqual(fields.count, 2, "rust \(isRust)"); frames.append(fields)
+            if view.rustOnly { XCTAssertEqual(view.element(id: "g")?.frame.size, view.frame(ofElement: "g")?.size) }
             for field in fields { XCTAssertTrue(view.hitTest(view.convert(CGPoint(x: field.midX, y: field.midY), to: view.superview)) is NSTextField, "rust \(isRust)") }
         }
         XCTAssertEqual(frames.count, pageDisplays.count)

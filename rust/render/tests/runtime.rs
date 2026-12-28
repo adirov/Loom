@@ -5633,6 +5633,49 @@ VStack(spacing: 0) {{
 }
 
 #[test]
+fn hosted_media_keeps_its_order_when_a_group_hides_and_reappears() {
+    use loom_render::hosted_exit::{Exits, MediaFrame};
+    use loom_runtime::{page::{Page, Surface}, session::Event};
+    let bytes = compiled(r#"
+meta structuralAnimation = 0
+state show = true
+ZStack {
+    if show {
+        ZStack { Media("a").frame(width: 10, height: 10) }
+            .keyframes(opacity: [0, 1, 0, 1, 0], duration: 1).transition("|fade/1/linear")
+        ZStack { Media("b").frame(width: 10, height: 10) }.transition("|fade/1/linear")
+    }
+}.frame(width: 64, height: 64)
+on hide() { show = false }
+"#);
+    let surface = Surface { viewport: Size { width: 64., height: 64. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.step(&[], &[], surface, &mut Room).unwrap();
+    let sources = &snap.display.drawing().unwrap().exits.sources;
+    let a = sources.iter().find(|s| s.is_unseen).unwrap();
+    let b = sources.iter().find(|s| !s.is_unseen).unwrap();
+    let frame = |element| MediaFrame {
+        element, source: element.to_string(), mode: "fill".into(), current: 0, width: 10., height: 10.,
+        picture: None, followers: Vec::new(), owner_parent: None,
+    };
+    let mut exits = Exits::default();
+    exits.begin(&snap).unwrap();
+    assert!(exits.remember_source(a, &frame(1)));
+    exits.remember_group(b.id, &frame(2));
+    assert!(exits.remember_source(a, &frame(3)));
+    exits.remember_group(b.id, &frame(4));
+    page.step(&[Event::Handler("hide", &[])], &[], surface, &mut Room).unwrap();
+    let all = &[1, 2, 3, 4][..];
+    let visible = &[2, 4][..];
+    for (now, expected) in [(0., visible), (0.25, all), (0.5, visible), (0.75, all), (1.2, &[])] {
+        let snap = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
+        exits.begin(&snap).unwrap();
+        assert_eq!(exits.playing().map(|f| f.element).collect::<Vec<_>>(), expected);
+        assert_eq!(exits.grouped().iter().map(|(_, f)| f.element).collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
 fn hosted_media_exit_follows_ancestor_transition_when_ancestor_leaves() {
     let picture = loom_render::list::Picture {
         handle: 1,

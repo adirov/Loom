@@ -2451,6 +2451,10 @@ pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
 struct Spoken(bool);
 
 impl AccessHost for Spoken {
+    fn marks_media(&self) -> bool {
+        true
+    }
+
     fn reads_sensitive(&self) -> bool {
         self.0
     }

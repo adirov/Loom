@@ -145,12 +145,19 @@ for name, program in (("swift", swift_program), ("rust", rust_program)):
     (out / f"{name}.txt").write_text(run.stdout)
     if run.returncode != 0:
         done = run.stdout.count("\n")
-        sys.exit(f"{name} stopped with {run.returncode} after {done} steps, at: {text.split(chr(10))[done][:300]}\n{run.stderr[-1500:]}")
-    answers[name] = run.stdout.split("\n")
-    (out / f"{name}.txt").write_text(run.stdout)
-inputs = text.split("\n")
-if len(answers["swift"]) != len(answers["rust"]):
-    sys.exit(f"{len(answers['swift'])} lines from Swift, {len(answers['rust'])} from Rust")
+        step = lines[done][:300] if done < len(lines) else "<after the last command>"
+        sys.exit(f"{name} stopped with {run.returncode} after {done} steps, at: {step}\n{run.stderr[-1500:]}")
+    replies = run.stdout.split("\n")
+    if not run.stdout.endswith("\n"):
+        sys.exit(f"{name} returned {run.stdout.count(chr(10))} complete replies for {len(lines)} commands, without a final newline")
+    replies.pop()
+    if len(replies) != len(lines):
+        sys.exit(f"{name} returned {len(replies)} replies for {len(lines)} commands")
+    for index, (command, reply) in enumerate(zip(lines, replies)):
+        if not reply.strip() and not command.startswith("P lines "):
+            sys.exit(f"{name} returned an empty reply for command {index + 1}: {command[:300]}")
+    answers[name] = replies
+inputs = lines
 SEARCH = ("mi=", "mw=")
 
 

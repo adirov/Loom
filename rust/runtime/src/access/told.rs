@@ -34,6 +34,7 @@ pub enum ToldRole {
     Slider,
     Progress,
     Meter,
+    Field,
     RadioGroup = 14,
     Row,
     MenuItem,
@@ -50,6 +51,8 @@ pub struct Told {
     pub label: String,
     pub value: String,
     pub help: String,
+    pub link: Option<String>,
+    pub media: Option<String>,
     pub is_enabled: bool,
     pub on: Option<bool>,
     pub is_selected: Option<bool>,
@@ -158,6 +161,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             Role::MenuItem => ToldRole::MenuItem,
             Role::TabGroup => ToldRole::TabGroup,
             Role::RadioGroup => ToldRole::RadioGroup,
+            Role::TextField if kind == Kind::KeyEntry => ToldRole::Field,
             Role::TextField | Role::ScrollBar | Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
         }))
     }
@@ -192,6 +196,24 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             self.tell_segments(node, rows)?;
             return Ok(true);
         }
+        if kind == Kind::Media && node.role == Role::Group
+            && self.value(instance, key::LABEL)? == Value::Null && self.value(instance, key::ROLE)? == Value::Null
+        {
+            let mut name = self.session.values().text(self.value(instance, key::IMAGE)?)?;
+            if name.is_empty() {
+                name = self.session.values().text(self.value(instance, key::TEXT)?)?;
+            }
+            if !name.is_empty() {
+                rows.push(Told {
+                    instance,
+                    media: Some(name),
+                    frame: self.frame(node, kind)?,
+                    is_enabled: !waits(self.session, instance)?,
+                    ..Told::default()
+                });
+            }
+            return Ok(true);
+        }
         let Some(role) = self.role(node, kind)? else { return Ok(false) };
         if kind == Kind::Text {
             let is_plain = Role::named(&self.session.values().text(self.value(instance, key::ROLE)?)?).is_none();
@@ -210,6 +232,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             label: node.label.clone(),
             value: node.value.clone().unwrap_or_default(),
             help: node.help.clone(),
+            link: node.link.clone(),
             is_enabled: node.enabled,
             on: node.on,
             is_selected: if selected == Value::Null { None } else { Some(self.session.values().truth(selected)?) },

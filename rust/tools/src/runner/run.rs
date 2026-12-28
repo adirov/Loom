@@ -1,4 +1,4 @@
-use super::{Fonts, Screen, compiled_with, prepare, values::export};
+use super::{Fonts, Screen, compiled_with_observer, prepare, values::export};
 use crate::{
     Record, Value, arguments::Arguments, export::pretty_with, files, protocol::printed,
     scenario::Scenarios,
@@ -316,22 +316,42 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     let output = crate::agent::task::standardized(Path::new(output));
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
-    if let Ok(destination) = output.canonicalize() {
-        if destination == file {
+    let destination = output.canonicalize().ok();
+    if let Some(destination) = &destination {
+        if destination == &file {
             return Err("the journal path would overwrite the input source".into());
         }
-        if super::shot::protected_inputs(Some(&file), &parsed, &configured).contains(&destination) {
+        if super::shot::protected_inputs(Some(&file), &parsed, &configured).contains(destination) {
             return Err("the journal path would overwrite an input file".into());
         }
     }
     let env = &configured.env;
     let log = Rc::new(Log::default());
+    let module_collision = Cell::new(false);
+    let observe = |path: &Path| {
+        if destination.as_deref() == Some(path) {
+            module_collision.set(true);
+        }
+    };
     let played = (|| {
         let name = parsed.values.get("--scenario").copied();
-        let scenarios = Scenarios::load(&file)?;
-        let scenario = scenarios.resolve(name.unwrap_or("default"))?;
-        let source = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-        let page = compiled_with(&file, &source, env, &env.libraries, false)?;
+        let scenarios = Scenarios::load(&file);
+        let scenario = scenarios
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|scenarios| scenarios.resolve(name.unwrap_or("default")));
+        let compile = || {
+            let source = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+            compiled_with_observer(&file, &source, env, &env.libraries, false, &observe)
+        };
+        // A failed scenario is written to the journal too. Resolve imports
+        // before any such write to an existing file, but retain error order.
+        let page = destination.is_some().then(compile);
+        let scenario = scenario?;
+        let page = page.unwrap_or_else(compile)?;
+        if module_collision.get() {
+            return Err("the journal path would overwrite an input file".into());
+        }
         scenario.validate(&page.document, &env.libraries)?;
         let slots = page.document.state.iter().map(|slot| slot.name.to_string());
         *log.names.borrow_mut() = slots.collect();
@@ -346,6 +366,9 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
         })?;
         log.faults.borrow().first().cloned().map_or(Ok(()), Err)
     })();
+    if module_collision.get() {
+        return Err("the journal path would overwrite an input file".into());
+    }
     if let Err(message) = &played {
         log.failed(message)
     }

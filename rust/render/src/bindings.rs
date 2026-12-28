@@ -270,6 +270,14 @@ impl Bindings for Prepared<'_> {
             .ok_or(Error::Index)
     }
 
+    fn blurs_itself(&self, picture: u32) -> bool {
+        self.image_rows.is_none_or(|(rows, _)| !rows.grouped.contains(&picture))
+    }
+
+    fn cuts_blur(&self, instance: u32) -> bool {
+        self.image_rows.is_none_or(|(rows, _)| !rows.uncut.contains(&instance))
+    }
+
     fn placed_picture(&self, layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
         if let Some((rows, expected)) = self.image_rows {
             return rows.drawing(layer, expected).map(Some);
