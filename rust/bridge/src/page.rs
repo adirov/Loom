@@ -11,6 +11,7 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
+mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
