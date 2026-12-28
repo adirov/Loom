@@ -90,5 +90,35 @@ final class RustHostedPageTests: XCTestCase {
             return (try pictureData(whole, steps: [.click(100, 130), .wait(1), .click(300, 130), .wait(1)]), parts.map(\.1), 1)
         }
     }
+
+    func testAChangeWithATimeMovesOnTheRustPageAsInSwift() throws {
+        let source = """
+        state count = 0
+        state on = false
+        state far = 0
+        on timed() { withAnimation(0.4) { on = !on } }
+        on plain() { on = !on }
+        on slide() { withAnimation(0.4) { far = far == 0 ? 60 : 0 } }
+        on two() { withAnimation(0.2) { on = !on }; withAnimation(0.6) { far = 60 } }
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 60, height: 40).offset(x: on ? 200 : 20, y: 20).opacity(on ? 1 : 0.3)
+            Rect().fill("#0000ff").frame(width: 60, height: 40).offset(x: 20 + far, y: 90)
+            if on { Rect().fill("#00ff00").frame(width: 60, height: 40).offset(x: 20, y: 160).transition("|fade") }
+        }.frame(width: 400, height: 240)
+        """
+        for steps in [[1: "timed"], [1: "plain"], [1: "spring"], [1: "two"], [1: "slide", 4: "slide"], [1: "plain", 4: "timed"]] {
+            for last in 0 ..< 13 {
+                try compare("\(steps) \(last)") { _ in
+                    let screen = try open(source, size)
+                    var frame = 0
+                    return (try captureData(size, frame: { scale in
+                        if steps[frame] == "spring" { screen.runtime.animateNextFlush(0.5, curve: .spring(response: 0.5, bounce: 0.3)) }
+                        if let step = steps[frame] { _ = screen.runtime.handle(step == "spring" ? "plain" : step) }
+                        screen.frame(self.size, scale: scale, time: 1 + Double(frame) * 0.06)
+                    }, step: { _ in frame += 1; return frame <= last }), [screen], 0)
+                }
+            }
+        }
+    }
 }
 #endif

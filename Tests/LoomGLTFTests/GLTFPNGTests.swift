@@ -5,24 +5,6 @@ import XCTest
 @testable import LoomGLTF
 
 final class GLTFPNGTests: XCTestCase {
-    private struct Sample {
-        let name: String
-        let width: Int
-        let height: Int
-        let checksum: UInt32
-        let png: String
-    }
-
-    private let samples = [
-        Sample(name: "grayWithAlpha", width: 5, height: 5, checksum: 0x1A2A0F66, png: "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAQAAAAnZu5uAAAAI0lEQVR4XgE3AMj/BCgg+G2CDH6HAIQANLBZWSCNoa4gcgGNcuzn+Uwat8sAAAAfSURBVMYbf3z7AcsQRGx+ESDlrMwEV2JK9vz2/QDH4ns0Gb3aEJYUAAAAAElFTkSuQmCC"),
-        Sample(name: "deepColor", width: 6, height: 5, checksum: 0xC5FC33C0, png: "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAFEAIAAAC5qtbyAAAABnRSTlPCPpR5j1J86y+5AAAAN0lEQVR4XgG5AEb/AsI+lHmPUiSzS92nNbTIUu60yGWTtMgEFMI++xa0yLTIwj5QgQSDr5eHwS9QDjZBdEQsiwAAAI1JREFULvDXTO/H0rkvMpwATG2OQ+Bjt5dkAH8gACIDQBx/eShBkFhIpVvd08gLGjnfmPbeBAsaEuk3LNEVQJqv+WgwAx84BkXlqh3vq8HW8+wl7DU1Zhsqcr2JXY9VoEeEf+ccqXaDBgJyvd4BN09tK+w6V/IcB3K9nLnTnz3nh8ufc22E8opTcugeEARTx1V5K+JVRgAAAABJRU5ErkJggg=="),
-        Sample(name: "blackAndWhite", width: 9, height: 7, checksum: 0x4CBB1D53, png: "iVBORw0KGgoAAAANSUhEUgAAAAkAAAAHAQAAAADy4FrNAAAAGUlEQVR4XmNcepvhawPTfgYW1TMMGQwMmg1Mlg0AQ9DdQAAAAARJREFUUOgGeflcB6MAAAAASUVORK5CYII="),
-        Sample(name: "interlacedColor", width: 5, height: 5, checksum: 0x46DF3865, png: "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAAH6aBZzAAAAd0lEQVR4XgFvAJD/AZxdPj4DGfdMTANMa0w+a/UmaATfXTQ+BF/v1w4BPkA1XR8d/67h7xgzA0ycPrLlDz5EAEw6E9tXTIELAr8i+GPnJstBA8ALmV3ODhHd5QIeBs4Galg3OfY8AUwLwQO/QZxaiuDh0fExAFbG782H4tOPOTIAAAADSURBVNgsHSBnLV0AAAAASUVORK5CYII="),
-        Sample(name: "interlacedPalette", width: 5, height: 17, checksum: 0xED5CC4A8, png: "iVBORw0KGgoAAAANSUhEUgAAAAUAAAARBAMAAAGQAUvNAAAADFBMVEVu4XVpmNRvXufFNkubJ+20AAAAAnRSTlOTDCVJWMoAAAAYSURBVHheDcuxDYAwDATA99sFZYAFIhbAivcfAZqLzeQAAAA+SURBVCkdXVYgiIIycP0pxHWyxK7OYFOYWxUX2DxEdkjiliVQ2OyxDEXAWRGLWwOkjKGvnliTs9//xsF6pQ+gnRNiSltwkgAAAABJRU5ErkJggg=="),
-    ]
-
-    private func bytes(_ sample: Sample) throws -> [UInt8] { [UInt8](try XCTUnwrap(Data(base64Encoded: sample.png))) }
-
     private func png(_ width: Int, _ depth: Int, _ kind: UInt8, _ rows: [[UInt8]], _ distance: Int, filter: (Int) -> Int) -> [UInt8] {
         var raw: [UInt8] = []
         for (y, row) in rows.enumerated() {
