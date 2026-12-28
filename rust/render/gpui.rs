@@ -624,6 +624,7 @@ impl<'a> Batch<'a> {
                 Command::Picture(i) => {
                     self.picture(self.sampled(i, 1.), opacity)?;
                 }
+                Command::Pixels(_) => return Err(Error::Effect),
                 Command::GradientPicture(i) => {
                     self.gradient_picture(i, loom_render::geometry::Affine::IDENTITY, opacity)?;
                 }

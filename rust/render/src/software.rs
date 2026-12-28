@@ -14,6 +14,7 @@ mod gradients;
 mod layers;
 mod path;
 mod pictures;
+mod pixels;
 mod shadow;
 mod text;
 mod vector;
@@ -246,6 +247,7 @@ impl<'a> Painter<'a> {
                 }
                 Command::Text(i) => self.line(image, self.list.text[i as usize], clip)?,
                 Command::Picture(i) => self.picture(image, self.list.pictures[i as usize], clip)?,
+                Command::Pixels(i) => self.pixels(image, &self.list.pixels[i as usize], clip)?,
                 Command::GradientPicture(i) => {
                     self.gradient_picture(image, self.list.gradients[i as usize], clip)?
                 }
