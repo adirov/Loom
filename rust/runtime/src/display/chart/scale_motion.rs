@@ -70,18 +70,24 @@ pub(super) struct Shown {
 }
 
 impl Shown {
-    fn advance(&mut self, target: Self, elapsed: f64) -> bool {
+    fn advance(&mut self, target: Self, elapsed: f64) {
         let factor = 1. - (-18. * elapsed.clamp(0.001, 0.05)).exp();
-        let mut active = false;
-        let mut mix = |from: Span, to: Span| {
+        let mix = |from: Span, to: Span| {
             let lower = from.lower + (to.lower - from.lower) * factor;
             let upper = (from.upper + (to.upper - from.upper) * factor).max(lower + 1e-9);
-            active |= (lower - to.lower).abs().max((upper - to.upper).abs())
-                > (to.upper - to.lower).max(1e-6) * 0.002;
             Span::new(lower, upper)
         };
         self.left = mix(self.left, target.left);
         self.right = target.right.map(|to| mix(self.right.unwrap_or(to), to));
+    }
+
+    fn settle(&mut self, target: Self) -> bool {
+        let far = |from: Span, to: Span| {
+            (from.lower - to.lower).abs().max((from.upper - to.upper).abs())
+                > (to.upper - to.lower).max(1e-6) * 0.002
+        };
+        let active = far(self.left, target.left)
+            || self.right.zip(target.right).is_some_and(|(from, to)| far(from, to));
         if !active {
             *self = target
         }
@@ -92,6 +98,7 @@ impl Shown {
 struct Track {
     axes: Axes,
     last: Option<(f64, f64, Shown)>,
+    moving: bool,
 }
 
 #[derive(Default)]
@@ -112,7 +119,7 @@ impl StepScales {
         if let Ok(Some(axes)) = axes {
             self.tracks
                 .entry(element)
-                .or_insert(Track { axes, last: None })
+                .or_insert(Track { axes, last: None, moving: false })
                 .axes = axes;
         } else {
             self.forget(element)
@@ -136,6 +143,7 @@ impl StepScales {
                 right: right.map(|r| r.range()),
             };
             let mut next = target;
+            let moved = std::mem::take(&mut track.moving);
             if let Some((h, time, mut shown)) = track.last {
                 if axes.animated
                     && !stage.reduces_motion
@@ -144,7 +152,11 @@ impl StepScales {
                     && stage.time.is_finite()
                     && time.is_finite()
                 {
-                    self.moving |= shown.advance(target, stage.time - time);
+                    if moved {
+                        shown.advance(target, stage.time - time);
+                    }
+                    track.moving = shown.settle(target);
+                    self.moving |= track.moving;
                     next = shown;
                 }
                 changed |= Some(next) != track.last.map(|(_, _, v)| v);
@@ -169,15 +181,18 @@ mod tests {
             left: Span::new(30., 31.),
             right: Some(Span::new(0., 60.)),
         };
-        assert!(shown.advance(target, 1.));
+        shown.advance(target, 1.);
+        assert!(shown.settle(target));
         assert_eq!(shown.left.lower, 30. * (1. - (-0.9f64).exp()));
         assert_eq!(shown.right, target.right);
         for _ in 0..60 {
-            if !shown.advance(target, 1. / 60.) {
+            shown.advance(target, 1. / 60.);
+            if !shown.settle(target) {
                 break;
             }
         }
         assert_eq!(shown, target);
-        assert!(!shown.advance(target, 0.));
+        shown.advance(target, 0.);
+        assert!(!shown.settle(target));
     }
 }

@@ -34,7 +34,7 @@ final class ElementTreeTests: ScreenTestCase {
         let rows = try tree(source, ["--tap", "open"])
         XCTAssertEqual(rows[1]["frame"] as? [Int], [0, 0, 60, 20])
         XCTAssertEqual(rows[1]["tappable"] as? Bool, true)
-        XCTAssertEqual(rows[1]["hovered"] as? Bool, true)
+        XCTAssertEqual(rows.map { $0["hovered"] as? Bool }, [nil, nil, true, nil])
         let style = try XCTUnwrap(rows[1]["style"] as? [String: Any])
         XCTAssertEqual(style["foreground"] as? String, "#FF0000FF")
         XCTAssertTrue((style["font"] as? String)?.contains(" ") == true)

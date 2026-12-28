@@ -1,0 +1,13 @@
+state picked = -1
+state hint = ""
+state box = ["width": 0, "height": 0]
+
+VStack(spacing: 0) {
+    Segments(titles: ["One", "Two", "Three"], selected: 0).frame(width: 240, height: 34).onMenu { picked = segment }.id("s")
+    Rect().frame(width: 240, height: 40)
+    ZStack(alignment: .topLeading) {
+        if box.width > 0 { Rect().frame(width: box.width, height: box.height) }
+        HStack { Text(hint).font(size: 13).frame(maxWidth: 350) }
+            .padding(h: 12, v: 8).frame(minWidth: 40).geometry($box)
+    }
+}

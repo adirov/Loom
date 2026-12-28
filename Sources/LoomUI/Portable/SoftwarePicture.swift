@@ -25,10 +25,6 @@ struct LoomPixelGrid {
     let bytesPerRow: Int
     let pixels: [UInt8]
 
-    init(width: Int, height: Int, bytesPerRow: Int, pixels: [UInt8]) {
-        (self.width, self.height, self.bytesPerRow, self.pixels) = (width, height, bytesPerRow, pixels)
-    }
-
     var holdsItsRows: Bool { LoomBitmapPlan.holds(pixels.count, width: width, height: height, bytesPerRow: bytesPerRow) }
 
     @inline(__always)
@@ -205,12 +201,10 @@ struct LoomPixelProgram {
 
     func holdsAnotherImage(than step: LoomPictureDrawing.Step) -> Bool {
         guard !images.isEmpty else { return false }
-        var needed = step.masks.compactMap { mask -> LoomPixelImage? in
-            if case let .image(image, _) = mask.shape { return image }
-            return nil
-        }
-        if case let .image(image, _, _) = step.content { needed.append(image) }
-        return needed.contains { image in !images.contains { $0.image == image } }
+        func missing(_ image: LoomPixelImage) -> Bool { !images.contains { $0.image == image } }
+        if case let .image(image, _, _) = step.content, missing(image) { return true }
+        for case let .image(image, _) in step.masks.lazy.map(\.shape) where missing(image) { return true }
+        return false
     }
 
     mutating func add(_ step: LoomPictureDrawing.Step, _ transform: CGAffineTransform, base: CGAffineTransform, width: Int, height: Int, grid: (LoomPixelImage) -> LoomPixelGrid?) {
@@ -229,16 +223,12 @@ struct LoomPixelProgram {
             numbers.append(0)
             add(transform)
             add(.rect(rect), transform)
-        case let .fill(color, rect):
+        case let .fill(color, rect), let .ellipse(color, rect):
             numbers.append(1)
             add(color)
             add(transform)
-            add(.rect(rect), transform)
-        case let .ellipse(color, rect):
-            numbers.append(1)
-            add(color)
-            add(transform)
-            add(.ellipse(rect), transform)
+            if case .ellipse = step.content { add(.ellipse(rect), transform) }
+            else { add(.rect(rect), transform) }
         case let .ellipseStroke(color, rect, width):
             let hasHole = min(rect.width, rect.height) > width
             numbers.append(2)
@@ -393,9 +383,7 @@ struct LoomSoftwarePicture {
         return loom_pixels_draw(numbers, numbers.count, bytes, bytes.count, mask, mask.count, &pixels, pixels.count) == LOOM_BRIDGE_DONE
     }
 
-    var grid: LoomPixelGrid {
-        LoomPixelGrid(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
-    }
+    var grid: LoomPixelGrid { LoomPixelGrid(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels) }
 
     consuming func adjusted(_ adjust: (inout [UInt8], Int, Int, Int) -> Void) -> LoomPixelGrid {
         adjust(&pixels, width, height, bytesPerRow)

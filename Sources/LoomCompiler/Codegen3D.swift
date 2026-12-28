@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "idleFps", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "tiltShift", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused", "frost", "gust", "wetness", "mist", "cloudShadows", "linear", "ticks", "tickFps"]
     static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
@@ -20,11 +19,6 @@ extension Codegen {
     static let springBones3DLabels: Set<String> = ["joints", "stiffness", "damping", "gravity", "wind"]
     static let locomotion3DLabels: Set<String> = ["walk", "run", "idle", "speeds", "lean", "face", "turn", "blend"]
     static let maxSpringChains3D = 8
-    static let body3DLabels = Set(["type", "shape", "density", "friction", "restitution", "bullet", "sensor", "events", "linearDamping", "angularDamping", "gravityScale", "fixedRotation", "velocity", "spin", "collide", "minVolume", "step", "slope", "jump", "vehicle", "drive", "engine", "brake", "steer", "hertz", "damping", "travel", "grip", "layer", "collidesWith", "mass", "inertia"]).union(deformableLabels)
-    static let body3DTypes = bodyTypes.subtracting(["fluid", "particles", "platformer"]).union(["character", "vehicle", "wheel", "custom"])
-    static let body3DShapes: Set<String> = ["box", "sphere", "capsule", "hull"]
-    static let joint3DLabels: Set<String> = ["to", "kind", "at", "anchor", "axis", "lower", "upper", "motor", "force", "hertz", "damping", "min", "max", "length", "collide", "breakImpulse", "ratio", "pulleyAnchor"]
-    static let joint3DKinds: Set<String> = ["ball", "hinge", "fixed", "slider", "distance", "spring", "weld", "prismatic", "revolute", "wheel", "rope", "motor", "mouse", "gear", "pulley"]
     static let maxJoints3DPerNode = 16
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
     static let meshGeometryKeys: Set<String> = ["positions", "normals", "colors", "indices"]
@@ -72,8 +66,7 @@ extension Codegen {
 
     func splashGlyphs(_ e: ExprAST, _ loc: Location) throws {
         switch e {
-        case let .literal(v) where v.asString != nil:
-            try glyphString(v, "Particles3D(splash:)", loc)
+        case let .literal(v) where v.asString != nil: try glyphString(v, "Particles3D(splash:)", loc)
         case let .record(fields):
             for (key, value) in fields where key == "glyphs" {
                 if case let .literal(v) = value { try glyphString(v, "Particles3D(splash: [\"glyphs\": …])", loc) }
@@ -176,16 +169,12 @@ extension Codegen {
                         }
                     }
                     guard fields.contains(where: { $0.0 == "color" }) else { throw error(".materialColors for \"\(name)\" needs color:", m.loc) }
-                default:
-                    continue
+                default: continue
                 }
             }
-        case .literal(.null):
-            break
-        case .literal:
-            throw error(shape, m.loc)
-        default:
-            break
+        case .literal(.null): break
+        case .literal: throw error(shape, m.loc)
+        default: break
         }
         return e
     }
@@ -229,8 +218,7 @@ extension Codegen {
             case "depth":
                 guard case let .enumCase(d, _) = e, d == "back" || d == "front" else { throw error("Sprites3D(depth:) is .back or .front", loc) }
                 fields.append(("depth", .literal(.string(d))))
-            default:
-                throw error(usage, loc)
+            default: throw error(usage, loc)
             }
         }
         guard let name else { throw error(usage, loc) }
@@ -371,15 +359,15 @@ extension Codegen {
     static let maxVoxelColors = 60
 
     static func isScene3D(_ args: [Arg]) -> Bool {
-        args.contains { $0.label.map { scene3DLabels.contains($0) } ?? false }
+        args.contains { $0.label.map { LoomSyntax.scene3DLabels.contains($0) } ?? false }
     }
 
     mutating func scene3DProps(_ args: [Arg], scope: Scope, loc: Location) throws -> Prop {
         var fields: [(String, ExprAST)] = []
         for a in args {
             let loc = a.loc ?? loc
-            guard case let .expr(e) = a.value, let label = a.label else { throw error("Scene3D(camera:) takes labelled values (\(Codegen.scene3DLabels.sorted().joined(separator: ", ")))", loc) }
-            guard Codegen.scene3DLabels.contains(label) else { throw error("unknown Scene3D argument \(label) (\(Codegen.scene3DLabels.sorted().joined(separator: ", ")))", loc) }
+            guard case let .expr(e) = a.value, let label = a.label else { throw error("Scene3D(camera:) takes labelled values (\(LoomSyntax.scene3DLabels.sorted().joined(separator: ", ")))", loc) }
+            guard LoomSyntax.scene3DLabels.contains(label) else { throw error("unknown Scene3D argument \(label) (\(LoomSyntax.scene3DLabels.sorted().joined(separator: ", ")))", loc) }
             if label == "camera", case let .record(r) = e, let c = r.first(where: { $0.0 == "case" }), case let .literal(.string(kind)) = c.1, !["perspective", "ortho", "follow"].contains(kind) {
                 throw error("camera is .perspective(fov:), .ortho(size:) or .follow(\"id\", offset:, smoothing:)", loc)
             }
@@ -409,8 +397,7 @@ extension Codegen {
             }
         case .literal(.null):
             return
-        case .literal:
-            throw error(shape, loc)
+        case .literal: throw error(shape, loc)
         default:
             return
         }
@@ -444,8 +431,7 @@ extension Codegen {
                 guard items.count == 2 else { throw error(".ascii(fog:) is [near, far] in world units", m.loc) }
             case ("aerialRange", .list(let items)):
                 guard items.count == 2 else { throw error(".ascii(aerialRange:) is [near, far] in world units", m.loc) }
-            default:
-                break
+            default: break
             }
             fields.append((label, e))
         }
@@ -775,9 +761,9 @@ extension Codegen {
 
     mutating func body3D(_ m: Modifier, terrain: Bool) throws -> ExprAST {
         var terrainNonStatic = false
-        var fields = try parse3DModifierFields(m, name: "body3d", allowed: Codegen.body3DLabels, positional: ["type"]) { label, expr in
+        var fields = try parse3DModifierFields(m, name: "body3d", allowed: LoomSyntax.body3DLabels, positional: ["type"]) { label, expr in
             guard ["type", "shape", "material"].contains(label) else { return expr }
-            let allowed = label == "type" ? Codegen.body3DTypes : (label == "material" ? Codegen.physicsMaterials : Codegen.body3DShapes)
+            let allowed = label == "type" ? LoomSyntax.body3DTypes : (label == "material" ? LoomSyntax.physicsMaterials : LoomSyntax.body3DShapes)
             let choice = try validatedEnumCase(expr, allowed: allowed, subject: "body3d \(label)", loc: m.loc)
             if terrain && label == "type" && choice != "static" { terrainNonStatic = true }
             return .literal(.string(terrain && label == "type" ? "static" : choice))
@@ -788,9 +774,9 @@ extension Codegen {
     }
 
     func joint3D(_ m: Modifier) throws -> ExprAST {
-        var fields = try parse3DModifierFields(m, name: "joint3d", allowed: Codegen.joint3DLabels, positional: ["to"]) { label, expr in
+        var fields = try parse3DModifierFields(m, name: "joint3d", allowed: LoomSyntax.joint3DLabels, positional: ["to"]) { label, expr in
             guard label == "kind" else { return expr }
-            return .literal(.string(try validatedEnumCase(expr, allowed: Codegen.joint3DKinds, subject: "joint3d kind", loc: m.loc)))
+            return .literal(.string(try validatedEnumCase(expr, allowed: LoomSyntax.joint3DKinds, subject: "joint3d kind", loc: m.loc)))
         }
         if !fields.contains(where: { $0.0 == "kind" }) { fields.append(("kind", .literal(.string("ball")))) }
         return .record(fields)
@@ -887,8 +873,7 @@ extension Codegen {
             case "scale":
                 guard let d = v.asDouble, d.isFinite, d > 0, d <= 100 else { throw error("voxels scale: is a positive number", loc) }
                 scale = d
-            default:
-                throw error("unknown voxels argument \(label) (data, palette, scale, size)", loc)
+            default: throw error("unknown voxels argument \(label) (data, palette, scale, size)", loc)
             }
         }
         guard size.count == 3 else { throw error("voxels need size: [x, y, z]", loc) }

@@ -1,0 +1,5 @@
+state time = ["hours": 12, "minutes": 5, "seconds": nil]
+VStack {
+    CodeField(count: 5).secretField("auth").frame(width: 252, height: 40).id("code")
+    TimePicker(time: time).frame(width: 120, height: 30).id("time")
+}

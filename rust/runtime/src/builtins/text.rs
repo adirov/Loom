@@ -28,6 +28,14 @@ pub(crate) fn utf16_count(text: &str) -> usize {
         + usize::from(tail.iter().map(width).sum::<u8>())
 }
 
+fn is_right_to_left_script(c: char) -> bool {
+    matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff)
+}
+
+pub fn contains_right_to_left(text: &str) -> bool {
+    text.chars().any(|c| c == '\u{200f}' || is_right_to_left_script(c))
+}
+
 pub(crate) fn strong_direction(paragraph: &str) -> Option<bool> {
     let mut isolates = 0usize;
     for c in paragraph.chars() {
@@ -41,14 +49,7 @@ pub(crate) fn strong_direction(paragraph: &str) -> Option<bool> {
             _ if c.is_alphabetic()
                 && loom_regex::matches(c.encode_utf8(&mut [0; 4]), r"\p{L}") == Some(true) =>
             {
-                return Some(matches!(
-                    c as u32,
-                    0x590..=0x8ff
-                        | 0xfb1d..=0xfdff
-                        | 0xfe70..=0xfeff
-                        | 0x10800..=0x10fff
-                        | 0x1e800..=0x1efff
-                ));
+                return Some(is_right_to_left_script(c));
             }
             _ => {}
         }
@@ -973,6 +974,8 @@ mod tests {
             assert!(!is_right_to_left(text), "{text:?}");
         }
         assert!(is_right_to_left(&"\u{05D0}".repeat(4096)));
+        assert!(["a \u{5d0} b", "a\u{200f}", "\u{1e900}"].into_iter().all(super::contains_right_to_left));
+        assert!(!super::contains_right_to_left("a\u{200e} \u{4e2d}"));
         assert!(!is_right_to_left(&"\u{05D0}".repeat(4097)));
         assert!(is_right_to_left(&"\u{10D00}".repeat(2048)));
         assert!(!is_right_to_left(&"\u{10D00}".repeat(2049)));

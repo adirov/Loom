@@ -254,11 +254,16 @@ final class WebViewTests: XCTestCase {
     func testCtrlAndTheWheelLeaveTheSizeOfThePage() throws {
         try typing { typing in
             let size = typing.browser.ask("return [devicePixelRatio, innerWidth].join()") as? String
-            for _ in 0 ..< 3 { typing.browser.page?.scroll(at: CGPoint(x: 100, y: 100), dx: 0, dy: 120, modifiers: 18) }
+            for _ in 0 ..< 3 { XCTAssertEqual(typing.browser.page?.scroll(at: CGPoint(x: 100, y: 100), dx: 0, dy: 120, modifiers: 18), true) }
             WebViewTests.turn(for: 0.5)
             XCTAssertTrue(typing.heard().contains("Ctrl+wheel"))
             XCTAssertEqual(typing.browser.ask("return [devicePixelRatio, innerWidth].join()") as? String, size)
         }
+    }
+
+    func testAPageThatDoesntScrollLeavesTheWheelToItsDocument() throws {
+        let browser = try Browser { $0.scrollsVertically = false }
+        XCTAssertEqual([(0.0, 40.0), (0, -4), (40, 40)].map { browser.page?.scroll(at: .zero, dx: $0, dy: $1, modifiers: 0) }, [false, false, true])
     }
 
     private static func turn(for seconds: Double = 0.005) {

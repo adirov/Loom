@@ -82,27 +82,21 @@ final class LoomSpriteView: SKView, SpriteHost {
     fileprivate static func drawn(_ particles: SpriteParticles, theme: LoomTheme, scale: CGFloat) -> SKEmitterNode {
         let node = SKEmitterNode(), emission = particles.emission, spread = particles.spread, side = particles.textureSize, name = particles.texture
         let size = CGSize(width: side, height: side)
-        let image = name.isEmpty ? Renderer.dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
+        let image = name.isEmpty ? dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
         if let image {
             node.particleTexture = SKTexture(cgImage: image)
             node.particleSize = size
         }
         node.particleBirthRate = emission.birthRate
-        node.particleLifetime = emission.lifetime
-        node.particleLifetimeRange = emission.lifetimeRange
-        node.particleSpeed = emission.velocity
-        node.particleSpeedRange = emission.velocityRange
-        node.emissionAngle = -emission.direction
-        node.emissionAngleRange = emission.emissionRange
-        node.particleRotationSpeed = emission.spin
-        node.particleRotationRange = emission.spinRange
-        node.particleScale = emission.scale
-        node.particleScaleRange = emission.scaleRange
+        (node.particleLifetime, node.particleLifetimeRange) = (emission.lifetime, emission.lifetimeRange)
+        (node.particleSpeed, node.particleSpeedRange) = (emission.velocity, emission.velocityRange)
+        (node.emissionAngle, node.emissionAngleRange) = (-emission.direction, emission.emissionRange)
+        (node.particleRotationSpeed, node.particleRotationRange) = (emission.spin, emission.spinRange)
+        (node.particleScale, node.particleScaleRange) = (emission.scale, emission.scaleRange)
         node.particleScaleSpeed = emission.scaleSpeed
         node.particleAlphaSpeed = emission.alphaSpeed
         node.particleAlphaRange = emission.alphaRange
-        node.xAcceleration = emission.xAcceleration
-        node.yAcceleration = -emission.yAcceleration
+        (node.xAcceleration, node.yAcceleration) = (emission.xAcceleration, -emission.yAcceleration)
         node.particlePositionRange = CGVector(dx: spread.width, dy: spread.height)
         node.numParticlesToEmit = particles.count
         node.particleColorBlendFactor = 1
@@ -114,6 +108,13 @@ final class LoomSpriteView: SKView, SpriteHost {
         node.particleScaleSequence = particles.scales.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
         node.particleAlphaSequence = particles.alphas.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
         return node
+    }
+
+    private static func dot(size: CGFloat, scale: CGFloat) -> CGImage? {
+        let pixels = max(1, (size * scale).rounded(.down))
+        var drawing = LoomPictureDrawing(size: CGSize(width: pixels, height: pixels), space: LoomRasterSpace.sRGB)
+        drawing.fillEllipse(drawing.bounds, LoomTheme.rgb(0xFFFFFF))
+        return drawing.image()
     }
 
     private static func sequence(_ values: [Any], _ times: [Double]) -> SKKeyframeSequence {
@@ -141,13 +142,17 @@ extension LoomView {
         var views: [ObjectIdentifier: LoomSpriteView] = [:]
         swap(&views, &spriteViews)
         defer { swap(&views, &spriteViews) }
-        LoomSpriteView.sync(renderer.sprites, in: &views, frame: renderer.layerFrameInRoot, attach: addSubview) { view, e in
+        func frame(_ element: Element) -> CGRect? {
+            if let page = rustPage, page.isLive { return page.displayFrame(element).map(viewRect(fromProjection:)) }
+            return element.appKitLayer?.superlayer == nil ? nil : rect(of: element)
+        }
+        LoomSpriteView.sync(renderer.sprites, in: &views, frame: frame, attach: addSubview) { view, e in
             let particles = SpriteParticles(e.style.particles, image: e.style.image, foreground: e.style.foreground)
-            let theme = renderer.theme
-            view.configure(particles, isDark: theme.isDark, limit: SpriteLimit(particles: renderer.limits.particles),
+            let theme = appliedTheme
+            view.configure(particles, isDark: theme.isDark, limit: SpriteLimit(particles: LoomLimits.of(trust).particles),
                            color: { theme.color($0, default: "white").components ?? [] },
                            load: { SKEmitterNode(fileNamed: $0) },
-                           draw: { LoomSpriteView.drawn($0, theme: theme, scale: renderer.scale) })
+                           draw: { LoomSpriteView.drawn($0, theme: theme, scale: themeScale) })
         }
     }
 }

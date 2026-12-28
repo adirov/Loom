@@ -63,7 +63,8 @@ const KEYWORDS: [&str; 41] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Syn {
+#[repr(u32)]
+pub enum Syn {
     Keyword,
     View,
     Identifier,
@@ -77,14 +78,14 @@ enum Syn {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SynToken {
-    kind: Syn,
-    range: NsRange,
+pub struct SynToken {
+    pub kind: Syn,
+    pub range: NsRange,
 }
 
-struct SynPage {
-    start: usize,
-    tokens: Vec<SynToken>,
+pub struct SynPage {
+    pub start: usize,
+    pub tokens: Vec<SynToken>,
 }
 
 fn is_uppercase(character: &str) -> bool {
@@ -151,9 +152,19 @@ fn tokens_of(units: &[u16]) -> Vec<SynToken> {
 
 /// The tokens of Loom source in pages that start where the lexer can start again.
 fn token_pages(units: &[u16]) -> (Vec<SynPage>, bool) {
-    let source = String::from_utf16_lossy(units);
-    let scan = SyntaxScan::new(&source, true);
-    let length = units.len();
+    pages(&String::from_utf16_lossy(units), units.len())
+}
+
+pub fn syntax_pages(source: &str, paged: bool) -> (Vec<SynPage>, bool) {
+    if paged {
+        return pages(source, source.encode_utf16().count());
+    }
+    let scan = SyntaxScan::new(source, false);
+    (vec![SynPage { start: 0, tokens: syn_tokens(&scan) }], scan.is_closed)
+}
+
+fn pages(source: &str, length: usize) -> (Vec<SynPage>, bool) {
+    let scan = SyntaxScan::new(source, true);
     let mut starts = vec![0usize];
     for &(offset, _) in &scan.restart_points {
         let index = scan.tokens.partition_point(|token| token.loc.offset < offset);

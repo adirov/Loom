@@ -264,10 +264,11 @@ impl PageLayout {
     pub(crate) fn begin_update(&mut self, session: &Session<'_>) {
         self.entrances.timer_pending = session.has_timers();
         let updates = &mut self.movers.updates;
-        let duration = f64::from(session.animation_ms()) / 1000.0;
-        let is_asked = duration > 0.0 && updates.announced != session.revision();
-        updates.asked =
-            is_asked.then(|| Update { curve: Curve::named("easeOut", duration, 0.0), only_moves: false });
+        updates.asked = session
+            .animation()
+            .filter(|_| updates.announced != session.revision())
+            .map(|curve| Update { curve, only_moves: false });
+        let is_asked = updates.asked.is_some();
         updates.records = is_asked;
         updates.rearranged = false;
         updates.hidden.clear();
@@ -289,11 +290,12 @@ impl PageLayout {
         let is_structural = self.movers.updates.rearranged;
         let structural = (self.structural_animation > 0.0 && (is_structural || places.iter().any(grows)))
             .then(|| Update { curve: Curve::named("easeOut", self.structural_animation, 0.0), only_moves: true });
+        let faded = self.queue_row_moves(asked.or(structural).map(|update| update.curve));
         let Some(update) = asked.or(structural) else { return };
         self.entrances.update_duration = self.entrances.update_duration.max(update.curve.duration);
         for (e, old) in places {
             let node = self.layout.tree.n(e);
-            if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e) {
+            if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e) || !faded.is_empty() && self.is_part_of(e, &faded) {
                 continue;
             }
             let layer = self.layer(e, old);

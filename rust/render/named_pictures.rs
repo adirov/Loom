@@ -26,6 +26,12 @@ pub struct HostPicture {
     pub fallback_tint: u32,
 }
 
+impl HostPicture {
+    pub fn is_inked(&self) -> bool {
+        self.has_tint && self.fallback_tint == 0
+    }
+}
+
 #[cfg(feature = "capture")]
 #[path = "hosted_frames.rs"]
 mod hosted_frames;
@@ -562,20 +568,12 @@ impl NamedPictures {
         }
         let tint = request.tint_rgba.or_else(|| {
             (image.template && !request.original_colors).then_some(request.accent_rgba)
-        }).or(image.has_tint.then_some(image.fallback_tint));
+        }).or(image.has_tint.then_some(image.fallback_tint)).filter(|_| !image.is_inked());
         let mut id = image.id;
-        if !hosted {
-            if request.grayscale && tint.is_none() {
-                id = self.samples.gray(id).unwrap_or(id);
-            }
-            if request.sampling != loom_render::sampling::Sampling::Linear
-                && !matches!(request.placement, loom_render::placement::Placement::Slice(_))
-            {
-                let source = Size { width: image.width, height: image.height };
-                request.placement.parts(source, request.shape.frame, Affine::IDENTITY, scale, None, |_, placed| {
-                    id = self.samples.picture(id, request.sampling, [placed.width * scale, placed.height * scale]);
-                })?;
-            }
+        if hosted {
+            request.sampling = Default::default();
+        } else if request.grayscale && tint.is_none() {
+            id = self.samples.gray(id).unwrap_or(id);
         }
         if id != image.id {
             self.origin = Origin::Other;

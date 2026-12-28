@@ -39,19 +39,3 @@ extension LoomPaintedHitHost {
         return e.paintsItself
     }
 }
-
-extension Element {
-    func stopsClick(interactive: (Element) -> Bool) -> Bool {
-        let s = style
-        guard s.opacity > 0 else { return false }
-        var ancestor: Element? = self
-        while let current = ancestor {
-            if current.style.hitThrough { return false }
-            ancestor = current.parent
-        }
-        if interactive(self) || s.onDrag != nil || s.onPress != nil || s.onScroll != nil || s.onMagnify != nil || s.onRotate != nil || s.onDoubleTap != nil || s.onMenu != nil || s.onDrop != nil || s.onDropHover != nil { return true }
-        if kind.isScroll || kind == .list || kind == .hlist { return true }
-        if kind == .media { return false }
-        return paintsItself
-    }
-}

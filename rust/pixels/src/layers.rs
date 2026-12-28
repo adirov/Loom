@@ -170,6 +170,29 @@ impl Canvas {
         self.change_with(&area, 4, |lines, y, _, out| plan.paint(lines, y, |row| image.row(row), out, opacity, None));
     }
 
+    pub fn shade_alpha(
+        &mut self,
+        colors: &[[f32; 4]],
+        places: &[f64],
+        parameter: impl Fn(f64, f64) -> Option<f64> + Sync,
+    ) {
+        let table = ramp(colors, Some(places));
+        if table.is_empty() {
+            return;
+        }
+        self.change_with(&self.whole().clone(), 4, |(), row, first, line| {
+            for (x, pixel) in (first..).zip(line) {
+                if pixel[3] != 0 {
+                    let part = parameter(x as f64 + 0.5, row as f64 + 0.5);
+                    *pixel = part.map_or([0; 4], |value| {
+                        let index = (value.clamp(0., 1.) * (STEPS - 1) as f64).round() as usize;
+                        crate::grid::levels(times(table[index], f32::from(pixel[3])))
+                    });
+                }
+            }
+        });
+    }
+
     pub fn draw_gradient(&mut self, gradient: &Gradient, area: &Area, inverse: &Place, round: &Round) {
         let table = ramp(gradient.colors, gradient.places);
         if !(gradient.size[0] > 0.0 && gradient.size[1] > 0.0) || table.is_empty() {

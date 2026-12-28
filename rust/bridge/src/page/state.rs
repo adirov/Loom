@@ -156,28 +156,59 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         })
                         .ok()?;
                 }
-                [Input::Text("pointer"), event, wx, wy, mods, now, Input::Bool(buttons)] => {
-                    use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}};
+                [Input::Text("pointer"), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age] => {
+                    use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}, page::PointerRoute};
                     let event = super::interaction::control(event)?;
                     let point = match event {
                         Control::ClickPress { point, .. } | Control::Hover { point, .. } => Some(point),
-                        Control::MovePress { .. } | Control::Release { .. } | Control::CancelPress => None,
+                        Control::MovePress { .. } | Control::Release { .. } | Control::CheckHold { .. } | Control::DoubleTap { .. } | Control::CancelPress | Control::HoverAction { .. } | Control::LeaveLook => None,
                         _ => return None,
                     };
-                    if let Some(point) = point {
-                        if live.page.needs_platform_pointer(point, matches!(event, Control::ClickPress { .. })).ok()? { return None; }
-                    }
+                    let route = match point {
+                        Some(p) => {
+                            let platform_reorder = !live.metrics.hosted.as_ref().is_some_and(|host| host.raw_inputs);
+                            live.page.pointer_route_with_reorder(p, matches!(event, Control::ClickPress { .. }), platform_reorder).ok()?
+                        }
+                        None => PointerRoute::Page,
+                    };
+                    if route == PointerRoute::Platform { return None; }
                     let mut surface = live.surface;
                     surface.now = number(now)?;
                     let modifiers = integer(mods)?;
                     let window = Point { x: number(wx)?, y: number(wy)? };
                     let allows_focus = match event { Control::ClickPress { point, .. } => !live.page.declines_focus_at(point).ok()?, _ => false };
                     let revision = live.page.snapshot().ok()?.revision;
-                    let (snapshot, changes) = live.page.step_inputs(&[], &[TimedInput { time: surface.now, event }], surface, &mut live.metrics,
+                    live.page.set_keeps_hovered(true);
+                    let mut inputs = [TimedInput { time: surface.now, event }; 3];
+                    let first = match event {
+                        Control::ClickPress { point, .. } => Some(Control::PressHandlerBegin { point, replacing: true }),
+                        Control::Release { point, .. } => Some(Control::PressHandlerEnd { point: Some(point) }),
+                        Control::CancelPress => Some(Control::PressHandlerEnd { point: None }),
+                        _ => None,
+                    };
+                    let drag = match event {
+                        Control::ClickPress { point, .. } if route == PointerRoute::Drag => Some(Control::DragBegin { point }),
+                        Control::MovePress { point, .. } => Some(Control::DragMove { point, threshold: number(threshold)?, modifiers }),
+                        Control::Release { point, .. } => Some(Control::DragEnd { point, threshold: number(threshold)?, modifiers }),
+                        _ => None,
+                    };
+                    let sample_time = surface.now - number(age)?;
+                    let mut start = 2;
+                    for event in [drag, first].into_iter().flatten() {
+                        start -= 1;
+                        inputs[start] = TimedInput { time: sample_time, event };
+                    }
+                    let (snapshot, changes) = live.page.step_inputs(&[], &inputs[start..], surface, &mut live.metrics,
                         |_, local, _| Tap { local: local.unwrap_or_default(), window, modifiers }).ok()?;
-                    let changed = revision != snapshot.revision || !changes.is_empty() || live.metrics.missing;
+                    let changed = revision != snapshot.revision || !changes.is_empty() || live.metrics.missing
+                        || snapshot.moves_on && !matches!(event, Control::Hover { .. });
                     live.surface = surface;
-                    pointer_result = Some((changed, allows_focus, if let Some(at) = point { live.page.cursor_at(at, buttons).ok()?.unwrap_or("").to_owned() } else { String::new() }));
+                    let hold = match event {
+                        Control::ClickPress { .. } => live.page.hold_deadline().map(|due| (due - surface.now).max(0.)),
+                        _ => None,
+                    };
+                    let cursor = if let Some(at) = point { live.page.cursor_at(at, buttons).ok()?.unwrap_or("") } else { "" };
+                    pointer_result = Some((changed, allows_focus, cursor.to_owned(), hold));
                 }
                 [Input::Text("drop"), Input::Text(phase), x, y, kinds, Input::List(paths), Input::Text(content), Input::Text(board)] => {
                     use loom_runtime::controls::{Point, drops::{DropContents, DropKinds}};
@@ -237,6 +268,15 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page
                         .with_session(|s| s.refresh_environment(env))
                         .ok()?;
+                }
+                [Input::Text("rowMoves"), fades, backdrop] => {
+                    let backdrop = match backdrop {
+                        Input::Text(token) => Some(token),
+                        Input::Null => None,
+                        _ => return None,
+                    };
+                    live.page.follow_row_moves(integer::<u8>(fades)? != 0, backdrop);
+                    return Some(vec![1]);
                 }
                 [Input::Text("suspend")] => {
                     live.page.suspend_sources();
@@ -300,11 +340,12 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             }
             let mut reply = outcome(live.page.snapshot().ok()?.session, before)?;
             reply.extend(drop_result.map(u8::from));
-            if let Some((changed, allows_focus, cursor)) = pointer_result {
+            if let Some((changed, allows_focus, cursor, hold)) = pointer_result {
                 let mut writer = frame::Writer(reply);
                 writer.byte(changed.into())?;
                 writer.byte(allows_focus.into())?;
                 writer.string(&cursor)?;
+                writer.floats(&[hold.unwrap_or(-1.)])?;
                 return Some(writer.0)
             }
 

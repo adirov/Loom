@@ -28,12 +28,8 @@ pub(super) fn submit(
     batch: &mut Batch<'_>,
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
-    let leaving = frame.resources.departing_pictures();
-    for &(_, picture) in leaving.iter().filter(|p| p.0) {
-        batch.departing(picture)?;
-    }
     submit_page(frame, batch, solid_clip)?;
-    for &(_, picture) in leaving.iter().filter(|p| !p.0) {
+    for &picture in frame.resources.departing_pictures() {
         batch.departing(picture)?;
     }
     Ok(())
@@ -151,7 +147,8 @@ fn plain_layers(
         host::loom_clip_push(x, y, w, h);
         let alpha = layer.opacity.clamp(0., 1.) * parent_alpha;
         let pose = pose(layer);
-        let mut render = |opacity| {
+        let start = stage(|s| s.frame.items.len());
+        let render = |batch: &mut Batch<'_>, opacity| {
             if let Some(parent) = parent {
                 let t = transform(layer.frame, pose)?.then(parent);
                 return draw(batch, frame, layer, ops, opacity, Some(t));
@@ -160,70 +157,28 @@ fn plain_layers(
                 return draw(batch, frame, layer, ops, opacity, None);
             }
             let t = transform(layer.frame, pose)?;
-            if direct_transform(t, ops) {
-                return draw(batch, frame, layer, ops, opacity, Some(t));
-            }
-            if !host::soft::loom_turn_begin() {
-                return Err(Error::Effect);
-            }
-            draw(batch, frame, layer, ops, 1., None)?;
-            if !host::soft::loom_turn_end(
-                t.a as f32,
-                t.b as f32,
-                t.c as f32,
-                t.d as f32,
-                t.tx as f32,
-                t.ty as f32,
-                opacity as f32,
-            ) {
-                draw(batch, frame, layer, ops, opacity, Some(t))?;
-            }
-            Ok(())
+            super::scene_batch::posed(batch, [layer.frame.x, layer.frame.y], t, opacity, |batch, t, opacity| {
+                draw(batch, frame, layer, ops, opacity, Some(t))
+            })
         };
         let group = alpha < 1.
             && (ops.len() > 1 || frame.has_hosted_content(layer.instance))
             && layer::loom_fade_begin();
         if group {
-            render(1.)?;
+            render(batch, 1.)?;
         }
         if !group || !layer::loom_fade_end(alpha as f32) {
-            render(alpha)?;
+            render(batch, alpha)?;
+        }
+        if let Some(layout) = layout.filter(|layout| layout.morphs_text(layer.element)) {
+            let (t, own) = (parent.unwrap_or(Affine::IDENTITY), layer.opacity.clamp(0., 1.));
+            let text = super::swap_groups::ShownText { layout, element: layer.element, t, alpha: parent_alpha, own };
+            text.keep(batch, start, |batch, strength| render(batch, alpha * strength))?;
         }
         host::loom_clip_pop();
         cursor += 1;
     }
     Ok(())
-}
-
-fn direct_transform(t: Affine, ops: &[Op]) -> bool {
-    t.straight() && t.a == t.d && (t.a == 1. || matches!(ops, [Op::Text { .. }]))
-}
-
-#[test]
-fn scaled_labels_use_the_font_rasterizer_only_for_uniform_zoom() {
-    let frame = super::Frame {
-        x: 8.,
-        y: 4.,
-        width: 54.,
-        height: 18.,
-    };
-    let label = Op::Text {
-        frame,
-        color: [1.; 4],
-        align: loom_render::runtime::Align::Start,
-    };
-    let image = Op::Picture { frame, radius: 0. };
-    let zoom = Affine {
-        a: 0.7,
-        d: 0.7,
-        ..Affine::IDENTITY
-    };
-    assert!(direct_transform(zoom, &[label]));
-    assert!(!direct_transform(Affine { d: 1., ..zoom }, &[label]));
-    assert!(!direct_transform(Affine { b: 0.2, ..zoom }, &[label]));
-    assert!(!direct_transform(zoom, &[image]));
-    assert!(!direct_transform(zoom, &[label, image]));
-    assert!(direct_transform(Affine::IDENTITY, &[label, image]));
 }
 
 pub(super) fn draw(
@@ -372,6 +327,7 @@ pub(super) fn draw(
                     })
                 });
                 let change = resources.text_parts(layer)?;
+                batch.spend(change.parts.len())?;
                 if change.parts.is_empty() {
                     boxed(batch, quotes, opacity)?;
                 }
@@ -546,9 +502,14 @@ pub(super) fn draw(
                         return Ok(());
                     }
                     let _band = look.band.map(|band| {
-                        let shape = BoxShape { frame: exact.map_or(band, |t| t.bounds(band)), ..Default::default() };
+                        let frame = exact.map_or(band, |t| t.bounds(band));
                         let scale = stage(|s| f64::from(s.scale));
-                        let [x, y, w, h] = placement(RoundedRect::pixels(shape, scale).points(scale).frame);
+                        let [x, y, w, h] = placement(if look.turned.is_some() {
+                            let [left, right] = [frame.x, frame.x + frame.width].map(|side| (side * scale).round() / scale);
+                            super::Frame { x: left, width: right - left, ..frame }
+                        } else {
+                            RoundedRect::pixels(BoxShape { frame, ..Default::default() }, scale).points(scale).frame
+                        });
                         host::loom_clip_push(x, y, w, h);
                         TextClip
                     });
@@ -558,6 +519,9 @@ pub(super) fn draw(
                 let painted = fills(batch, under).and_then(|_| {
                     if let Some(progress) = change.dissolved {
                         let [old, new] = change.parts else { return Err(Error::Index) };
+                        if batch.old_text_is_drawn {
+                            return clipped(batch, new, &|batch| part(batch, new, opacity));
+                        }
                         return super::swap_groups::dissolved(batch, progress, 1., |batch, leaving, strength| {
                             let (look, opacity) = (if leaving { old } else { new }, opacity * strength);
                             clipped(batch, look, &|batch| {
@@ -570,7 +534,8 @@ pub(super) fn draw(
                         });
                     }
                     if !change.parts.is_empty() {
-                        return change.parts.iter().try_for_each(|look| {
+                        let turns = !exact.is_none_or(Affine::straight);
+                        return change.parts.iter().filter(|look| look.turned.is_none_or(|turned| turned == turns)).try_for_each(|look| {
                             clipped(batch, look, &|batch| part(batch, look, opacity * look.opacity))
                         });
                     }

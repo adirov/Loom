@@ -1,5 +1,5 @@
 use super::changes::identical;
-use super::kept_rows::{Before, HOST, SLOTS, Uses, is_strict};
+use super::kept_rows::{Before, SIZES, SLOTS, Uses, is_strict};
 use super::*;
 use crate::dependencies::Consumer;
 use crate::document::Instruction;
@@ -86,7 +86,7 @@ impl Reads {
                 let next = match *op {
                     Instruction::Apply(function, _) => {
                         let used = uses.function(doc, function)?;
-                        if used & HOST != 0 {
+                        if used & SIZES != 0 {
                             own.slots |= UNSURE;
                             self.outside = true;
                         }
@@ -101,7 +101,7 @@ impl Reads {
                         own.locals |= 1 << at.min(LOCALS);
                         None
                     }
-                    Instruction::Host(..) | Instruction::Call(IMAGE_SIZE, _) => {
+                    Instruction::Call(IMAGE_SIZE, _) => {
                         own.slots |= UNSURE;
                         self.outside = true;
                         None

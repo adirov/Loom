@@ -1,7 +1,8 @@
 import CLoomBridge
 import Foundation
 
-package let loomRustGeometry = ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
+package let loomRustOnly = ProcessInfo.processInfo.environment["TG_RUST_ONLY"] == "1"
+package let loomRustGeometry = loomRustOnly || ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
 
 private extension LoomControlRect {
     init(_ p: CGPoint) { self.init(x: p.x, y: p.y, width: 0, height: 0) }

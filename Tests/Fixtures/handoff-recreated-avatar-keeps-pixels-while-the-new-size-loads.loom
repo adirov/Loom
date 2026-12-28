@@ -1,0 +1,9 @@
+state large = false
+state name = "peer:1"
+VStack {
+    if large {
+        Image(name).frame(width: 56, height: 56)
+    } else {
+        ZStack { Image(name).frame(width: 40, height: 40) }
+    }
+}

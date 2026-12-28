@@ -17,18 +17,6 @@ package struct LoomBackdropStyle {
     }
 }
 
-extension Node {
-    package var hostsPlainTextField: Bool {
-        kind == .textField && !props.contains { prop in
-            if prop.key == .secure { return prop.value != .constant(.bool(false)) }
-            if prop.key == .secretField { return prop.value != .constant(.string("")) }
-            guard prop.key == .contentType else { return false }
-            guard case let .constant(value) = prop.value else { return true }
-            return ["password", "newPassword", "oneTimeCode"].contains(value.text)
-        }
-    }
-}
-
 extension Element {
     package static func isBoxKey(_ key: PropKey) -> Bool {
         switch key {
@@ -45,7 +33,7 @@ extension Element {
         return element
     }
 
-    package static func hostedField(_ previous: Element?, node: Int32, props: [Prop], locals: [Value], style: Style, font: FontSpec, foreground: ColorRef?, kind: NodeKind = .textField) -> Element {
+    package static func hostedTarget(_ previous: Element?, node: Int32, props: [Prop], locals: [Value], style: Style, font: FontSpec, foreground: ColorRef?, kind: NodeKind = .textField) -> Element {
         let field = previous ?? Element(node: node, kind: kind, scope: LocalScope.make(locals))
         field.updateStyle { s in
             s = style; s.font = font; s.foreground = foreground
@@ -56,6 +44,13 @@ extension Element {
                 case let (.onRemove, .action(action)): s.onRemove = action
                 case let (.onFocus, .action(action)): s.onFocus = action
                 case let (.onTap, .action(action)): s.onTap = action
+                case let (.onMenu, .action(action)): s.onMenu = action
+                case let (.onLink, .action(action)): s.onLink = action
+                case let (.onReveal, .action(action)): s.onReveal = action
+                case let (.onSwipe, .action(action)): s.onSwipe = action
+                case let (.onAccessibilityAction, .action(action)): s.onAccessibilityAction = action
+                case let (.onAccessibilityAdjust, .action(action)): s.onAccessibilityAdjust = action
+                case let (.onAccessibilityPress, .action(action)): s.onAccessibilityPress = action
                 default: break
                 }
             }
@@ -70,16 +65,6 @@ extension Element {
         if pin.style.rowPin != spec { pin.updateStyle { $0.rowPin = spec } }
         pin.frame = frame
         return pin
-    }
-
-    package static func tapTarget(_ row: LoomElementRow, node: Int32, locals: [Value], action: Int32, frame: CGRect, menu: Bool = false) -> Element {
-        let element = Element(node: node, kind: row.kind, scope: LocalScope.make(locals))
-        element.updateStyle { style in
-            for (key, value) in row.properties { style.apply(key, value) }
-            if menu { style.onMenu = action } else { style.onTap = action }
-        }
-        element.frame = frame
-        return element
     }
 
     package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
@@ -98,7 +83,7 @@ extension Element {
                     }
                 }
             }
-            if row.kind == .text || row.kind == .stepSlider, element.storedStyle.layoutDirection == Style.rightToLeftDirection { element.storedDirection = Element.directionRTL }
+            if row.kind == .text || row.kind == .stepSlider || row.kind == .segments, element.storedStyle.layoutDirection == Style.rightToLeftDirection { element.storedDirection = Element.directionRTL }
             if let child = chain.last {
                 element.children = [child]
                 child.parent = element
@@ -127,9 +112,9 @@ extension Element {
 
     package func adoptSlot(_ rect: CGRect, under above: Element?) { frame = rect; rendered = true; parent = above }
 
-    package static func slotAncestor(_ kind: NodeKind, _ rect: CGRect, corners: Value, radius: CGFloat, clips: Bool, opacity: CGFloat = 1) -> Element {
+    package static func slotAncestor(_ kind: NodeKind, _ rect: CGRect, corners: Value, path: Value = .null, radius: CGFloat, clips: Bool, opacity: CGFloat = 1) -> Element {
         let element = Element(node: 0, kind: kind, scope: .empty)
-        element.updateStyle { ($0.clip, $0.corners, $0.cornerRadius, $0.opacity) = (clips, corners, radius, opacity) }
+        element.updateStyle { ($0.clip, $0.corners, $0.cornerRadius, $0.opacity, $0.mask) = (clips, corners, radius, opacity, path == .null ? .null : .record(["path": path])) }
         element.frame = rect
         return element
     }
@@ -137,6 +122,7 @@ extension Element {
     package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint) -> (moved: Bool, resized: Bool) {
         let bounce = kind == .scroll ? overscroll : 0, old = (scrollOffset, contentSize)
         rendered = true; frame.size = size; contentSize = content
+        if content.height > size.height { contentLead = 0 }
         if loomRustControls { scrollOffset = CGPoint(x: offset.x, y: loom_slide_adopt(offset.y, bounce, kind == .scroll)) }
         else { scrollOffset = kind == .scroll ? CGPoint(x: offset.x, y: offset.y + bounce) : offset }
         if kind == .scroll { sticksToBottom = isAtBottom }; return (scrollOffset != old.0, contentSize != old.1)

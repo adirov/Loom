@@ -3,32 +3,28 @@ import LoomCore
 
 extension Document {
     func paths(to selected: [Bool]) -> [Bool] {
-        var found = selected, grows = true
+        zip(selected, holders(of: selected) { _ in true }).map { $0 || $1 }
+    }
+
+    func holders(of selected: [Bool], through passes: (NodeKind) -> Bool = \.isTransparent) -> [Bool] {
+        var holders = [Bool](repeating: false, count: nodes.count), grows = true
         while grows {
             grows = false
-            for index in found.indices.reversed() where !found[index] && nodes[index].children.contains(where: { found[Int($0)] }) {
-                (found[index], grows) = (true, true)
+            for index in holders.indices.reversed() where !holders[index] && nodes[index].children.contains(where: { selected[Int($0)] || passes(nodes[Int($0)].kind) && holders[Int($0)] }) {
+                (holders[index], grows) = (true, true)
             }
         }
-        return found
+        return holders
     }
 
     var cutHolders: [Bool] {
-        let cuts = nodes.map { node -> Bool in
+        holders(of: nodes.map { node in
             switch node.prop(.blend) {
             case nil: false
             case let .constant(name)?: Blend.cuts(name.text)
             default: true
             }
-        }
-        var holders = [Bool](repeating: false, count: nodes.count), grows = true
-        while grows {
-            grows = false
-            for index in holders.indices.reversed() where !holders[index] && nodes[index].children.contains(where: { cuts[Int($0)] || nodes[Int($0)].kind.isTransparent && holders[Int($0)] }) {
-                (holders[index], grows) = (true, true)
-            }
-        }
-        return holders
+        })
     }
 }
 

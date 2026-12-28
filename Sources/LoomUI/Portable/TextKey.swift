@@ -103,7 +103,10 @@ public struct TextKey: Hashable {
         }
     }
 
-    private var freshContentHash: Int { spans.isNull ? text.hashValue : spans.hashValue }
+    private var freshContentHash: Int {
+        if case let .list(items) = spans, items.count > 16 { return [Value.int(items.count), items[0], items[1], items[items.count - 2], items[items.count - 1]].hashValue }
+        return spans.isNull ? text.hashValue : spans.hashValue
+    }
 
     func hashingContentOnce() -> TextKey {
         guard contentHash.value == nil else { return self }

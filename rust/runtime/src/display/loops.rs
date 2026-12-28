@@ -47,8 +47,8 @@ impl PartialEq for Loop {
 }
 
 impl Loop {
-    pub(super) fn of(playing: &Playing, turn: Turn, has_line: bool, is_mirrored: bool, lag: f64, was: Option<Self>, begins: bool) -> Option<Self> {
-        if !playing.source.repeats_plainly() {
+    pub(super) fn of(playing: &Playing, turn: Turn, has_line: bool, is_mirrored: bool, lag: f64, was: Option<Self>, played: f64, begins: bool) -> Option<Self> {
+        if !playing.source.plays_plainly() || playing.progress(played).is_none() {
             return None;
         }
         let has = |wanted: &[Channel]| playing.has(|channel| wanted.contains(&channel));
@@ -66,8 +66,12 @@ impl Loop {
             return None;
         }
         let movement = was.map(|was| was.movement).filter(|was| was.is_mirrored == is_mirrored && was.playing.goes_as(playing));
-        let movement = movement.or_else(|| begins.then(|| Arc::new(Movement { playing: playing.clone(), is_mirrored })))?;
+        let movement = movement.or_else(|| (begins || playing.ends()).then(|| Arc::new(Movement { playing: playing.clone(), is_mirrored })))?;
         Some(Self { movement, lag })
+    }
+
+    pub(super) fn is_over(&self, now: Option<f64>) -> bool {
+        now.is_none_or(|now| self.movement.playing.progress(now - self.lag).is_none())
     }
 
     pub(super) fn later(&self, by: f64) -> Self {

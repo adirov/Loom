@@ -1,0 +1,11 @@
+state names = [["id": 1, "title": "Alice"], ["id": 2, "title": "Bob Smith"]]
+state q = ""
+state find = ""
+state removed = 0
+state count = 0
+state more = false
+VStack(spacing: 6, alignment: .leading) {
+    TokenField("Find", text: $q, tokens: more ? [["id": 1, "title": "Alice"], ["id": 4, "title": "Somebody With A Long Name"], ["id": 5, "title": "Charlie Brown"], ["id": 6, "title": "Dora"]] : names).id("tokens").fillWidth().onRemove { removed = id; count += 1 }
+    SearchField("Search", text: $find).id("find").fillWidth().frame(height: 30)
+    Rect().fill("#3070d0").frame(width: 60, height: 20)
+}.padding(8).fillWidth()

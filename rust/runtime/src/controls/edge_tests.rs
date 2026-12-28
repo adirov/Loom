@@ -99,6 +99,14 @@ fn input(words: &[&str], right_to_left: bool, by_window: bool) -> Vec<Input<'sta
     }]
 }
 
+pub(super) fn answer(recorded: &str) -> &str {
+    match recorded.split_once(" or on Linux and Windows ") {
+        Some((_, desktop)) if cfg!(any(target_os = "linux", target_os = "windows")) => desktop,
+        Some((mac, _)) => mac,
+        None => recorded,
+    }
+}
+
 #[test]
 fn pulls_past_the_end_of_a_list_match_swift() {
     let mut lines = include_str!("../../tests/fixtures/scroll-edge.txt").lines();
@@ -133,7 +141,7 @@ fn play(bytes: &[u8], line: &str, by_window: bool) {
         ..Default::default()
     };
     let mut page = Page::open_bytes(bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
-    for (index, (step, expected)) in steps.split(';').zip(expected.split(';')).enumerate() {
+    for (index, (step, expected)) in steps.split(';').zip(answer(expected).split(';')).enumerate() {
         surface.now += 0.016;
         let words: Vec<_> = step.split(' ').collect();
         page.step(&[], &[], surface, &mut Host).unwrap();

@@ -20,17 +20,10 @@ final class GlassPullTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        time = 0
-        GlassSetting.requested = .gpui
-        GlassSetting.supported = { true }
-        GlassClock.override = { [unowned self] in time }
-    }
-
-    override func tearDown() {
-        GlassSetting.requested = nil
-        LoomStandardLibrary.reduceMotionOverride = nil
-        GlassClock.override = nil
-        super.tearDown()
+        hold(GlassSetting.requested, .gpui) { GlassSetting.requested = $0 }
+        hold(GlassSetting.supported, { true }) { GlassSetting.supported = $0 }
+        hold(GlassClock.override, { [unowned self] in time }) { GlassClock.override = $0 }
+        hold(LoomStandardLibrary.reduceMotionOverride, nil) { LoomStandardLibrary.reduceMotionOverride = $0 }
     }
 
     private func screen(_ body: String, scale: Double = 1) throws -> Screen {
@@ -77,6 +70,22 @@ final class GlassPullTests: XCTestCase {
             let stretch = CGSize(width: e[2] > 0 ? e[2] : 1, height: e[3] > 0 ? e[3] : 1)
             return Shape(center: CGPoint(x: e[0], y: e[1]), size: CGSize(width: e[4] * 2 * Double(stretch.width), height: e[5] * 2 * Double(stretch.height)), stretch: stretch, radius: e[10])
         }
+    }
+
+    func testAReleasedGlassAsksForNoFramesOnceItStandsStill() throws {
+        let screen = try screen(button(CGSize(width: 40, height: 40), at: CGPoint(x: 100, y: 120))), p = CGPoint(x: 120, y: 140)
+        let rest = try XCTUnwrap(icons["icon"])
+        screen.down(p, button: 0, clicks: 1, modifiers: 0)
+        show(screen, at: 1)
+        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        var frames: [CGRect] = []
+        repeat {
+            show(screen, at: 1 + Double(frames.count) / 60)
+            frames.append(try XCTUnwrap(icons["icon"]))
+        } while screen.painter.wake != nil && frames.count < 200
+        XCTAssertEqual(frames.last, rest)
+        XCTAssertEqual(frames[frames.count - 2].minX, rest.minX, accuracy: 0.03)
+        XCTAssertTrue((30..<60).contains(frames.count), "\(frames.count)")
     }
 
     func testAPulledGlassAndItsIconStandWhereTheMacPutsThem() throws {

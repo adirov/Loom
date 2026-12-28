@@ -92,9 +92,11 @@ public final class HostedText {
     let reveal: (() -> Void)?
     let emoji: [InlineEmoji.Item]
     let emojiInk: Ink?
+    let before: (text: HostedText, since: Double)?
+    private let uncovered: ((text: HostedText, since: Double)) -> HostedText
 
     #if LOOM_PORTABLE
-    init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette) {
+    init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette, before: (text: HostedText, since: Double)? = nil) {
         self.generation = generation
         let string = layout.string as String
         text = string
@@ -145,10 +147,17 @@ public final class HostedText {
         reveal = layout.onSpoilerReveal
         emoji = layout.emojiRects
         emojiInk = layout.inlineMediaTint.flatMap(Ink.init)
+        self.before = before
+        uncovered = { HostedText(layout.withSpoilers([], color: nil), generation: generation, palette: palette, before: $0) }
     }
     #else
     init?() { nil }
     #endif
+
+    func uncovered(at time: Double) -> HostedText {
+        reveal?()
+        return uncovered((self, time))
+    }
 
     static func origin(of size: CGSize, _ e: Element, in inner: CGRect) -> CGPoint {
         let room = max(0, inner.width - size.width)
@@ -186,11 +195,14 @@ extension HostedText {
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible))
+        func paint(_ text: HostedText) -> (Canvas) -> Void { { self.draw(text, at: origin, ink: ink, $0, tiles: self.tiles(of: text, look, at: origin, ink: ink, c, visible)) } }
+        guard let (old, since) = text.before, time < since + Spoilers.duration else { return paint(text)(c) }
+        cross(.fade, max(0, time - since) / Spoilers.duration, by: .zero, on: c, from: paint(old), to: paint(text))
+        again(1.0 / 60)
     }
 
     private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
-        if look.tiles?.generation != text.generation { look.tiles = text.tiles.map { (text.generation, $0()) } }
+        if look.tiles?.text !== text { look.tiles = text.tiles.map { (text, $0()) } }
         guard let draw = look.tiles?.draw, let back = c.t.inverse else { return nil }
         var place = origin
         if c.t.isStraight {

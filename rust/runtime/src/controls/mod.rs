@@ -15,6 +15,7 @@ pub mod clipboard;
 pub mod code_entry;
 pub mod drops;
 mod edge;
+pub mod edit_menu;
 pub mod editing;
 pub mod editor_menu;
 pub mod field;
@@ -79,6 +80,7 @@ pub mod tokens;
 pub mod tooltip;
 pub mod track;
 pub mod tracking;
+pub mod typing;
 pub mod wheel;
 pub mod widgets;
 

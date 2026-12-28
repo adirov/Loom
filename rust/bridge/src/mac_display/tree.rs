@@ -6,6 +6,53 @@ pub(super) type Key = (u64, u32, u32);
 pub(super) type Place = (Key, Option<usize>);
 
 #[derive(Default)]
+pub(super) struct Ordinals {
+    slots: Vec<(u64, u32, u32, u32)>,
+    round: u32,
+    count: usize,
+}
+
+impl Ordinals {
+    pub(super) fn begin(&mut self) {
+        self.count = 0;
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 || self.slots.len() > 8192 {
+            (self.slots, self.round) = (Vec::new(), 1);
+        }
+    }
+
+    pub(super) fn next(&mut self, identity: u64, kind: u32) -> u32 {
+        if self.count * 2 >= self.slots.len() {
+            let grown = vec![(0, 0, 0, 0); (self.slots.len() * 2).max(256)];
+            for (identity, kind, next, round) in std::mem::replace(&mut self.slots, grown) {
+                if round == self.round {
+                    let at = self.slot(identity, kind);
+                    self.slots[at] = (identity, kind, next, round);
+                }
+            }
+        }
+        let at = self.slot(identity, kind);
+        let slot = &mut self.slots[at];
+        if slot.3 != self.round {
+            *slot = (identity, kind, 0, self.round);
+            self.count += 1;
+        }
+        slot.2 += 1;
+        slot.2 - 1
+    }
+
+    fn slot(&self, identity: u64, kind: u32) -> usize {
+        let mask = self.slots.len() - 1;
+        let hash = (identity.rotate_left(7) ^ u64::from(kind)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut at = (hash >> 32) as usize & mask;
+        while self.slots[at].3 == self.round && (self.slots[at].0, self.slots[at].1) != (identity, kind) {
+            at = (at + 1) & mask;
+        }
+        at
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Tree {
     pub(super) nodes: Vec<(u64, Node)>,
     pub(super) places: Vec<Place>,
@@ -48,6 +95,7 @@ impl Tree {
         (key, self.places.get(index).is_some_and(|place| place.0 == key).then_some(index))
     }
 
+    #[inline(always)]
     pub(super) fn add(&mut self, id: u64, node: Node, place: Place) {
         if self.nodes.len() == self.nodes.capacity() && self.nodes.len() >= 256 {
             self.nodes.reserve_exact(self.nodes.len() / 4);
@@ -124,6 +172,22 @@ mod tests {
             tree.add(id as u64, Node::default(), (*key, None));
         }
         tree
+    }
+
+    #[test]
+    fn ordinals_count_like_a_map() {
+        let (mut counts, mut seed) = (Ordinals::default(), 9u64);
+        for round in 0..40 {
+            counts.begin();
+            let mut expected = Map::<(u64, u32), u32>::default();
+            for _ in 0..round * 40 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let (identity, kind) = ((seed >> 33) % 700, (seed >> 50) as u32 % 3);
+                let next = expected.entry((identity, kind)).or_insert(0);
+                assert_eq!(counts.next(identity, kind), *next);
+                *next += 1;
+            }
+        }
     }
 
     #[test]

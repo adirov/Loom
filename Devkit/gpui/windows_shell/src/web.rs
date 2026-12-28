@@ -7,10 +7,11 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus},
+            Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -55,6 +56,13 @@ pub struct Area {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+impl Area {
+    fn relative_to(self, clip: Area) -> RECT {
+        let (left, top) = (self.x - clip.x, self.y - clip.y);
+        RECT { left, top, right: left + self.width, bottom: top + self.height }
+    }
 }
 
 pub struct Response {
@@ -615,7 +623,7 @@ impl Page {
         }
     }
 
-    pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64) {
+    pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64, covers: &[Area], reachable: bool) {
         if self.closed.get() {
             return;
         }
@@ -623,17 +631,33 @@ impl Page {
             return self.fail();
         }
         let window = HWND(window as _);
+        let was_disabled;
         let dpi = unsafe {
             let _ = SetParent(self.pane, Some(window));
             let _ = MoveWindow(self.pane, clip.x, clip.y, clip.width, clip.height, false);
+            let region = (!covers.is_empty()).then(|| {
+                let region = CreateRectRgn(0, 0, clip.width, clip.height);
+                for cover in covers {
+                    let rect = cover.relative_to(clip);
+                    let cut = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
+                    CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
+                    let _ = DeleteObject(cut.into());
+                }
+                region
+            });
+            if SetWindowRgn(self.pane, region, true) == 0 && let Some(region) = region {
+                let _ = DeleteObject(region.into());
+            }
+            was_disabled = EnableWindow(self.pane, reachable).as_bool();
+            if !reachable && self.has_keys() {
+                let _ = SetFocus(Some(window));
+            }
             let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             let _ = ShowWindow(self.pane, SW_SHOWNA);
             GetDpiForWindow(window)
         };
-        let (left, top) = (area.x - clip.x, area.y - clip.y);
-        let bounds = RECT { left, top, right: left + area.width, bottom: top + area.height };
-        self.show(true, Some((bounds, zoom(scale, dpi))));
-        if !self.shown.replace(true) {
+        self.show(true, Some((area.relative_to(clip), zoom(scale, dpi))));
+        if !self.shown.replace(true) || was_disabled && reachable {
             self.ask_for_keys();
         }
     }
@@ -659,7 +683,7 @@ impl Page {
 
     fn ask_for_keys(&self) {
         self.enqueue(|page, _| {
-            let is_active = page.window() == unsafe { GetActiveWindow() };
+            let is_active = unsafe { page.window() == GetActiveWindow() && IsWindowEnabled(page.pane).as_bool() };
             if let Some(step) = page.wanted.get().filter(|step| is_active && (*step != 0 || !page.has_keys()))
                 && let Some(controller) = &*page.controller.borrow()
             {
@@ -783,8 +807,15 @@ fn hear(page: &Weak<Page>, args: Option<ICoreWebView2WebMessageReceivedEventArgs
 }
 
 #[cfg(test)]
-mod zoom_tests {
-    use super::zoom;
+mod tests {
+    use super::{Area, RECT, zoom};
+
+    #[test]
+    fn a_cover_is_relative_to_the_clipped_page() {
+        let clip = Area { x: 10, y: 20, width: 60, height: 50 };
+        let cover = Area { x: 55, y: 5, width: 40, height: 25 };
+        assert_eq!(cover.relative_to(clip), RECT { left: 45, top: -15, right: 85, bottom: 10 });
+    }
 
     #[test]
     fn a_page_grows_with_the_interface_and_not_twice_with_the_monitor() {

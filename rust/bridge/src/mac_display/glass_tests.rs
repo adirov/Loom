@@ -24,6 +24,28 @@ fn glass_is_below_the_contents_and_limited_to_its_own_group() {
 }
 
 #[test]
+fn a_mask_counts_the_glass_container_once_and_keeps_both_shapes_in_the_stencil() {
+    let tree = collect(include_str!("../../../../Tests/Fixtures/rust-masked-glass.loom"));
+    let node = |id| &tree.nodes.iter().find(|n| n.0 == id).unwrap().1;
+    let mask = &tree.nodes.iter().find(|(_, n)| n.style.kind == 19).unwrap().1;
+    let group = node(mask.children[0]);
+    assert_eq!(group.style.kind, GLASS_GROUP);
+    assert_eq!(group.children.len(), 2);
+    assert_eq!(mask.style.args[0], 1.);
+    assert_eq!(mask.children.len(), 3);
+}
+
+#[test]
+fn segments_paint_their_glass_only_once() {
+    let tree = collect(r#"
+        Segments(titles: ["Posts", "Media", "Files"], selected: 1, fit: true)
+            .glass(radius: 20, tintAlpha: 0.3).frame(width: 220, height: 40)
+    "#);
+    assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 13).count(), 1);
+    assert!(tree.nodes.iter().all(|(_, n)| n.style.kind != 40));
+}
+
+#[test]
 fn no_container_for_empty_or_baked_glass() {
     for source in [
         "Rect().fill(.accent).frame(width: 10, height: 10)",

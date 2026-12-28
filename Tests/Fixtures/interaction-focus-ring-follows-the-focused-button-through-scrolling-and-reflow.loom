@@ -1,0 +1,10 @@
+state inserted = false
+state concealed = false
+ScrollView {
+    VStack(spacing: 0) {
+        Rect().frame(height: 100)
+        if inserted { Rect().frame(height: 40) }
+        Button("Send") {}.frame(height: 32).id("send").hidden(concealed)
+        Rect().frame(height: 800)
+    }.fillWidth()
+}.id("list")

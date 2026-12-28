@@ -140,9 +140,11 @@ pub struct StepChart {
     pub title: String,
     pub zoom: Option<(String, bool)>,
     pub plot: Frame,
+    pub local_plot: Frame,
     pub colors: Vec<String>,
     pub bands: Vec<(usize, Vec<loom_charts::Point>)>,
     pub strokes: Vec<(usize, Vec<loom_charts::Point>)>,
+    pub bars: Vec<(usize, Vec<loom_charts::Rect>)>,
     pub dual_axis: bool,
     pub currency: String,
     pub horizontal: Vec<(f64, String)>,
@@ -329,16 +331,7 @@ impl ChartSource<'_> {
     }
 
     pub fn stroke_chart(&self, bounds: Frame, scale: f64, dark: bool) -> Result<Option<StepChart>> {
-        if !matches!(
-            self.kind,
-            ChartKind::Step
-                | ChartKind::Line
-                | ChartKind::Area
-                | ChartKind::StackedArea
-                | ChartKind::Percent
-                | ChartKind::Pie
-        ) || bounds.width <= 32.
-        {
+        if bounds.width <= 32. {
             return Ok(None);
         }
         let full_data = self.data(1 << 20)?;
@@ -399,6 +392,7 @@ impl ChartSource<'_> {
         let colors = self.series_colors(dark)?;
         let mut bands = Vec::new();
         let mut strokes = Vec::new();
+        let mut bars = Vec::new();
         let mut pie_slices = Vec::new();
         let mut plot = Frame::default();
         if effective_kind == ChartKind::Pie {
@@ -418,7 +412,7 @@ impl ChartSource<'_> {
                     match series.shape {
                         Shape::Line { points, .. } => strokes.push((series.series, points.to_vec())),
                         Shape::Band { points } => bands.push((series.series, points.to_vec())),
-                        Shape::Bars { .. } => {}
+                        Shape::Bars { rects, .. } => bars.push((series.series, rects.to_vec())),
                     }
                 }
             })
@@ -434,12 +428,7 @@ impl ChartSource<'_> {
             .filter(|r| r.is_finite() && *r > 0.);
         let chart_options = self.chart_options(&settings, currency, rate)?;
         let glass = self.glass()?;
-        let local_plot = Frame {
-            x: plot.x - bounds.x,
-            y: plot.y - bounds.y,
-            width: plot.width,
-            height: plot.height,
-        };
+        let local_plot = self.plot_frame(Frame { x: 0., y: 0., ..bounds }, selection.header);
         if effective_kind == ChartKind::Pie {
             let hovered_slice = self.hovered.and_then(|[hx, hy]| {
                 let point = Point { x: hx - local_plot.x, y: hy - local_plot.y };
@@ -478,9 +467,11 @@ impl ChartSource<'_> {
                     None
                 },
                 plot,
+                local_plot,
                 colors,
                 bands,
                 strokes,
+                bars,
                 dual_axis: selection.dual_axis,
                 currency: currency.to_owned(),
                 horizontal: Vec::new(),
@@ -497,9 +488,11 @@ impl ChartSource<'_> {
                 None
             },
             plot,
+            local_plot,
             colors,
             bands,
             strokes,
+            bars,
             dual_axis: selection.dual_axis,
             currency: currency.to_owned(),
             horizontal: Vec::new(),
@@ -549,7 +542,7 @@ impl ChartSource<'_> {
                         number(value, ticks.fraction_digits, ticks.groups_digits) + suffix
                     }
                 };
-                let y = plot.y + plot.height - tick.normalized_y * plot.height;
+                let y = local_plot.y + plot.height - tick.normalized_y * plot.height;
                 chart.vertical.push((
                     y,
                     label,
@@ -778,17 +771,7 @@ impl ChartSource<'_> {
 
     pub fn stroke_preview(&self, area: Frame, scale: f64, dark: bool) -> Result<Option<StepPreview>> {
         use loom_charts::{PlotInput, PlotLayout, Size, Span, y_range};
-        if !matches!(
-            self.kind,
-            ChartKind::Step
-                | ChartKind::Line
-                | ChartKind::Area
-                | ChartKind::StackedArea
-                | ChartKind::Percent
-                | ChartKind::Pie
-        ) || area.width <= 1.
-            || area.height <= 1.
-        {
+        if area.width <= 1. || area.height <= 1. {
             return Ok(None);
         }
         let full_data = self.data(1 << 20)?;
@@ -799,7 +782,11 @@ impl ChartSource<'_> {
         let (data, preview_kind, range) = if let Some((window, zoom_range)) = &self.pie_zoom {
             (slice_data(&full_data, window.clone()), ChartKind::StackedBars, *zoom_range)
         } else {
-            let kind = if self.kind == ChartKind::Pie { ChartKind::Percent } else { self.kind };
+            let kind = match self.kind {
+                ChartKind::Bars => ChartKind::StackedBars,
+                ChartKind::Pie => ChartKind::Percent,
+                kind => kind,
+            };
             (full_data, kind, selection.range)
         };
         let colors = self.series_colors(dark)?;

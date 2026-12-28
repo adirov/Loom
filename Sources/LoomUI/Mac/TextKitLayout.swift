@@ -107,7 +107,7 @@ final class TextKitLayout: TextEditorLayout {
         content.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: content.length))
         let line = LoomTypesetter.line(content)
         let runs = line.directionRuns.filter(\.isRightToLeft).map { NSRange(location: range.location + $0.range.location, length: $0.range.length) }
-        return LoomBidiLine(range: range, full: full, rightToLeftBase: rightToLeft, rightToLeftRuns: runs) { origin + line.caret(at: $0 - range.location).primary }
+        return LoomBidiLine(range: range, full: full, rightToLeftBase: rightToLeft, rightToLeftRuns: runs) { let x = origin + line.caret(at: $0 - range.location).primary; return (x, x) }
     }
 
     func alignParagraphs(around range: NSRange, interfaceRightToLeft: Bool) {

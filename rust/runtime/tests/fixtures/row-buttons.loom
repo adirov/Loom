@@ -1,0 +1,12 @@
+state log = ""
+
+VStack(spacing: 0) {
+    ZStack { }.frame(width: 300, height: 60)
+        .reveal(leading: [["id": "a", "title": "Read"], ["id": "b", "title": "Pin", "color": "orange"]], trailing: [["id": "c", "title": "Delete", "color": "red", "fill": true]]) { log = log + action }
+    ZStack { }.frame(width: 300, height: 72)
+        .reveal(leading: [["id": "a", "title": "Read", "icon": "pin"], ["id": "b", "title": "Pin", "icon": "bin", "color": "orange", "textColor": "red"]], trailing: [["id": "c", "title": "Delete", "icon": "bin", "color": "red", "fill": true], ["id": "d", "title": "A long title", "icon": "missing", "iconColor": "black"]]) { log = log + action }
+    ZStack { }.frame(width: 300, height: 48)
+        .reveal(leading: [["id": "a", "title": "Read"]], trailing: [["id": "c", "title": "", "icon": "pin"], ["id": "d", "title": "Mute"]], style: "pills") { log = log + action }
+    ZStack { }.opacity(0.5).frame(width: 300, height: 60)
+        .reveal(leading: [["id": "a", "title": "Read"]], trailing: [["id": "c", "title": "Hide", "icon": "pin"]], surface: "separator", surfaceInset: 6, surfaceRadius: 40) { log = log + action }
+}.frame(width: 300, height: 240, alignment: .topLeading)

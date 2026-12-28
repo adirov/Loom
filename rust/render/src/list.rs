@@ -174,6 +174,7 @@ pub struct DisplayList<'a> {
     pub shadows: &'a [Shadow],
     pub text: &'a [TextLine],
     pub pictures: &'a [Picture],
+    pub sampling: crate::sampling::Sampling,
     pub glass: &'a [Glass],
     pub gradients: &'a [GradientPicture],
     pub layers: &'a [Layer],

@@ -21,10 +21,11 @@ struct Swipe {
     options: Vec<(u32, reveal::Item)>,
 }
 
-struct Move {
-    list: u32,
-    from: u32,
-    range: RangeInclusive<usize>,
+pub(crate) struct Move {
+    pub list: u32,
+    pub row: u32,
+    pub from: u32,
+    pub range: RangeInclusive<usize>,
 }
 
 pub(super) fn properties<'a>(session: &'a Session<'_>, instance: u32) -> Result<&'a [EvaluatedProperty]> {
@@ -38,7 +39,7 @@ pub(super) fn last(properties: &[EvaluatedProperty], key: u16) -> Option<&Evalua
     properties.iter().rev().find(|p| p.key == key)
 }
 
-pub(super) fn holds(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
+pub(crate) fn holds(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
     last(properties(session, instance)?, key).map_or(Ok(false), |p| session.values().truth(p.value))
 }
 
@@ -46,7 +47,7 @@ pub(super) fn acts(session: &Session<'_>, instance: u32, key: u16) -> Result<boo
     Ok(last(properties(session, instance)?, key).is_some_and(|p| p.action.is_some()))
 }
 
-pub(super) fn waits(session: &Session<'_>, instance: u32) -> Result<bool> {
+pub(crate) fn waits(session: &Session<'_>, instance: u32) -> Result<bool> {
     let mut at = Some(instance);
     while let Some(instance) = at {
         if holds(session, instance, key::BUSY)? {
@@ -103,7 +104,7 @@ fn swipe(session: &Session<'_>, instance: u32, named: &[OfferedAction]) -> Resul
     Ok(Some(Swipe { row, options }))
 }
 
-fn is_movable(session: &Session<'_>, layout: &PageLayout, e: u32) -> Result<bool> {
+pub(crate) fn is_movable(session: &Session<'_>, layout: &PageLayout, e: u32) -> Result<bool> {
     if holds(session, layout.instance_of(e), key::MOVE_DISABLED)? {
         return Ok(false);
     }
@@ -120,18 +121,23 @@ fn is_movable(session: &Session<'_>, layout: &PageLayout, e: u32) -> Result<bool
     Ok(true)
 }
 
-fn moving(session: &Session<'_>, layout: &PageLayout, instance: u32) -> Result<Option<Move>> {
+pub(crate) fn list_and_row(session: &Session<'_>, instance: u32) -> Result<Option<(u32, u32)>> {
     let instances = session.instances();
     let mut row = instance;
-    let list = loop {
-        let Some(parent) = instances[row as usize].parent else { return Ok(None) };
+    while let Some(parent) = instances[row as usize].parent {
         if reorder::row_group(instances[row as usize].kind, instances[parent as usize].kind)
             && acts(session, parent, key::ON_MOVE)?
         {
-            break parent;
+            return Ok(Some((parent, row)));
         }
         row = parent;
-    };
+    }
+    Ok(None)
+}
+
+pub(crate) fn moving(session: &Session<'_>, layout: &PageLayout, instance: u32, reach: usize) -> Result<Option<Move>> {
+    let instances = session.instances();
+    let Some((list, row)) = list_and_row(session, instance)? else { return Ok(None) };
     let (Some(from), Some(e)) = (instances[row as usize].row_index, layout.element(list as usize)) else {
         return Ok(None);
     };
@@ -139,15 +145,12 @@ fn moving(session: &Session<'_>, layout: &PageLayout, instance: u32) -> Result<O
     let lazy = tree.is_lazy(e).then(|| tree.rows(e));
     let rows = lazy.map_or(tree.children(e), |rows| &rows.elements);
     let at = from as usize;
-    let mut around = [None; 3];
-    for (found, index) in around.iter_mut().zip([at.checked_sub(1), Some(at), at.checked_add(1)]) {
-        if let Some(&row) = index.and_then(|index| rows.get(index)).filter(|&&row| row != NIL) {
-            *found = Some(is_movable(session, layout, row)?);
-        }
-    }
     let headers = lazy.map(|rows| rows.headers.as_slice());
-    let range = reorder::movable_range(at, rows.len(), 1, headers, |index| *around.get((index + 1).wrapping_sub(at))?);
-    Ok(range.map(|range| Move { list, from, range }))
+    let range = reorder::movable_range(at, rows.len(), reach, headers, |index| {
+        let row = rows.get(index).copied().filter(|&row| row != NIL)?;
+        Some(is_movable(session, layout, row).unwrap_or(false))
+    });
+    Ok(range.map(|range| Move { list, row, from, range }))
 }
 
 pub fn offered_actions(
@@ -172,7 +175,7 @@ pub fn visit_actions(
     if waits(session, instance)? {
         return Ok(());
     }
-    if let Some(Move { list, from, range }) = moving(session, layout, instance)? {
+    if let Some(Move { list, from, range, .. }) = moving(session, layout, instance, 1)? {
         let host = layout.element(list as usize).and_then(|e| layout.layout.tree.host_kind(e));
         let horizontal = host.is_some_and(reorder::horizontal);
         let moves = reorder::actions(from as usize, range, horizontal, |key| session.translation(key));
@@ -260,12 +263,12 @@ pub(crate) fn perform(
 
 fn shift(session: &mut Session<'_>, layout: &mut PageLayout, instance: u32, by: isize) -> Result<bool> {
     let row = session.instances()[instance as usize].identity;
-    let Some(asked) = moving(session, layout, instance)? else { return Ok(false) };
+    let Some(asked) = moving(session, layout, instance, 1)? else { return Ok(false) };
     let Some(to) = reorder::offset(asked.from as usize, by, &asked.range) else { return Ok(false) };
     let list = session.instances()[asked.list as usize].identity;
     layout.build_row_at(session, list, to as u32)?;
     let instance = layout.live(row).map(|e| layout.instance_of(e)).ok_or(Error::InvalidReference)?;
-    if let Some(Move { list, from, range }) = moving(session, layout, instance)?
+    if let Some(Move { list, from, range, .. }) = moving(session, layout, instance, 1)?
         && let Some(to) = reorder::offset(from as usize, by, &range)
     {
         session.step(&[Event::Move { instance: list, from, to: to as u32 }])?;

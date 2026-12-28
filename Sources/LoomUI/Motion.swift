@@ -72,13 +72,13 @@ extension LoomLayer {
         if event == "transform", let a = (from as? NSValue)?.caTransform3DValue {
             return LoomTransformAction(curve: curve, from: a)
         }
-        if Renderer.glassMotionRecording == nil, animatedImageMask == nil {
+        if LoomMotionLayer.glassMotionRecording == nil, animatedImageMask == nil {
             if event == "position" { return LoomSharedMove.position.animation(from: from, curve: curve) }
             if event == "bounds" { return LoomSharedMove.bounds.animation(from: from, curve: curve) }
         }
         let animation = curve.animation(keyPath: event, from: from)
         if event == "position" || event == "bounds",
-           let recording = Renderer.glassMotionRecording, recording.layer == ObjectIdentifier(self) {
+           let recording = LoomMotionLayer.glassMotionRecording, recording.layer == ObjectIdentifier(self) {
             LoomGlassPlacementMotion.recordInstallation(of: animation, at: recording.clock())
         }
         if event == "bounds", animatedImageMask != nil { return LoomBoundsAction(animation) }
@@ -297,6 +297,12 @@ extension Renderer {
 extension Renderer {
     var structuralCurve: LoomCurve { flushCurve ?? LoomCurve(kind: .timing("easeOut"), duration: animation, delay: 0) }
 
+    static func paintHosts(_ l: LoomLayer) -> [CALayer] { l.paintHost !== l ? [l, l.paintHost] : [l] }
+    static func gradientLayers(_ l: LoomLayer) -> [LoomGradientLayer] {
+        paintHosts(l).flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomGradientLayer } }
+    }
+
+    #if !LOOM_NO_SWIFT_ENGINE
     static let keyframePaths: [String: String] = ["opacity": "opacity", "scale": "transform.scale", "rotation": "transform.rotation.z", "x": "transform.translation.x", "y": "transform.translation.y", "width": "bounds.size.width", "height": "bounds.size.height", "scaleX": "transform.scale.x", "scaleY": "transform.scale.y", "shadowOpacity": "shadowOpacity", "blur": LoomBlur.keyPath, "cornerRadius": "cornerRadius"]
     static let keyframeKeys: [String] = LoomKeyframes.tracks.map { "loom.kf." + $0 } + LoomKeyframes.colorTracks.map { "loom.kf." + $0 } + ["loom.kf.width.edge", "loom.kf.height.edge", "loom.kf.shadowPath", "loom.kf.cornerRadius", LoomKeyframeGeometry.matrixKey]
     static let keyframeKeySet = Set(keyframeKeys)
@@ -569,11 +575,6 @@ extension Renderer {
         (l.mask as? LoomPathMask) ?? (l.mask?.mask as? LoomPathMask)
     }
 
-    static func gradientLayers(_ l: LoomLayer) -> [LoomGradientLayer] {
-        let hosts: [CALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
-        return hosts.flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomGradientLayer } }
-    }
-
     static func listTargets(_ l: LoomLayer) -> [CALayer] {
         var out: [CALayer] = gradientLayers(l) as [CALayer]
         if let mask = pathMask(l) { out.append(mask) }
@@ -582,8 +583,7 @@ extension Renderer {
     }
 
     static func pathLayers(_ l: LoomLayer) -> [LoomPathLayer] {
-        let hosts: [CALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
-        return hosts.flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomPathLayer } }
+        paintHosts(l).flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomPathLayer } }
     }
 
     static func conicSamples(_ angles: [Double], times: [Double]?, center: CGPoint, curve: (Int) -> CAMediaTimingFunction) -> ([NSValue], [Double]) {
@@ -599,9 +599,7 @@ extension Renderer {
 
     static func strokeShapes(_ l: LoomLayer) -> [CAShapeLayer] {
         var out: [CAShapeLayer] = []
-        var hosts: [CALayer] = [l]
-        if l.paintHost !== l { hosts.append(l.paintHost) }
-        for host in hosts {
+        for host in paintHosts(l) {
             for sub in host.sublayers ?? [] {
                 if let shape = sub as? LoomPathLayer, !out.contains(where: { $0 === shape }) {
                     out.append(shape)
@@ -615,6 +613,7 @@ extension Renderer {
         if let mask = pathMask(l), mask.strokeColor != nil { out.append(mask) }
         return out
     }
+    #endif
 
     func collectMatched(_ removed: [Element], retiring: Bool, exitsRetire: Bool = false) {
         matched.clear()

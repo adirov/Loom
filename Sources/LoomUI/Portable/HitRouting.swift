@@ -28,7 +28,7 @@ protocol LoomHitRoutingHost: AnyObject {
     var claimsUnhandledHit: ((CGPoint) -> Bool)? { get }
     var passesThroughNonInteractive: Bool { get }
     var passesThroughUnpainted: Bool { get }
-    func interactiveElement(at p: CGPoint) -> Element?
+    func hitsControl(at p: CGPoint) -> Bool
     func takesClick(at p: CGPoint) -> Bool
 }
 
@@ -42,7 +42,7 @@ extension LoomHitRoutingHost {
         if let claimsHitBeforeSubviews, !isHiddenOrHasHiddenAncestor, bounds.contains(local), claimsHitBeforeSubviews(local) { return ownHit }
         if passesThroughNonInteractive {
             guard !isHiddenOrHasHiddenAncestor else { return nil }
-            return bounds.contains(local) && interactiveElement(at: local) != nil ? ownHit : unhandledHit(at: local)
+            return bounds.contains(local) && hitsControl(at: local) ? ownHit : unhandledHit(at: local)
         }
         if let hit = overflowing() { return hit }
         let hit = native()

@@ -49,7 +49,7 @@ final class LoomChildDocumentControl: LoomHostProvider {
         for sub in child.subviews.reversed() where !sub.isHidden {
             if let hit = sub.hitTest(local) { return hit }
         }
-        return hitPolicy == .view && child.interactiveElement(at: local) != nil ? child : nil
+        return hitPolicy == .view && child.hitsControl(at: local) ? child : nil
     }
 }
 
@@ -72,8 +72,7 @@ extension LoomView {
             pendingChildViews.hold(control, for: e)
         }
         control.write(e.style.embedState)
-        let child = control.child
         let width = LoomChildDocumentPolicy.measurementWidth(maxWidth)
-        return child.layoutEngine.size(child.runtime.root, CGSize(width: width, height: .infinity))
+        return control.child.measurePage(in: CGSize(width: width, height: .infinity))
     }
 }

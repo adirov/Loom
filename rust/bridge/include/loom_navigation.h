@@ -111,7 +111,7 @@ bool loom_row_horizontal(uint8_t kind);
 LoomControlRect loom_row_slot(LoomControlRect slot, LoomControlRect frame, double mirror);
 LoomControlRect loom_row_empty(LoomControlRect slot, double end, bool horizontal);
 typedef struct { bool active, landing, dropRow, moved; uint8_t drag, release, cancel; } LoomRowState;
-LoomControlRect loom_row_content(uint64_t page, uint32_t instance, double slide);
+LoomControlRect loom_row_content(uint64_t page, uint32_t instance, LoomPageSlide slide);
 bool loom_row_gap(bool animated, LoomControlRect oldFrame, LoomControlRect newFrame);
 bool loom_row_timer(bool current, uint8_t phase);
 LoomRowState loom_row_state(uint8_t phase, intptr_t from, intptr_t hole);

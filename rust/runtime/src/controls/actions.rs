@@ -671,6 +671,7 @@ impl Actions {
                 | Change::ChooseToken { .. }
                 | Change::Finger(_)
                 | Change::Scroll { .. }
+                | Change::ScrollByKey { .. }
                 | Change::PressLook(_)
                 | Change::HoverContent(_)
                 | Change::HoverColor(_)

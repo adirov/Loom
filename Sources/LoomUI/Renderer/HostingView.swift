@@ -36,8 +36,13 @@ extension Screen {
     func cancelHostedRowEntrance(of element: Element) { hostingView.map { LoomRowMotion.cancelEntrance(of: element, in: $0) } }
 }
 
-extension LoomView {
-    var isReachable: Bool { window.flatMap { LoomDocumentModal.accessibilityChildren(of: $0.root) }?.contains { isDescendant(of: $0) } != false }
+extension LoomHostView {
+    static func reachableRoots(in root: LoomHostView) -> [LoomHostView]? { LoomMenuWindow.accessibilityChildren(of: root) ?? LoomDocumentModal.accessibilityChildren(of: root) }
+    var coversPanes: Bool {
+        self is LoomMenuPanel || self === (superview as? LoomModalView)?.containerView || self === (superview?.superview as? LoomDocumentModalView)?.containerHost
+    }
+
+    var isReachable: Bool { window.map { $0.system?.hasSheetOrMenu($0) != true && Self.reachableRoots(in: $0.root)?.contains { isDescendant(of: $0) } != false } ?? true }
 }
 #else
 extension Screen {

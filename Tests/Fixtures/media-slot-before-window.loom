@@ -1,0 +1,3 @@
+ZStack {
+    Media("panel").fillWidth().fillHeight().cornerRadius(22).clip()
+}.padding(24).fillWidth().fillHeight()

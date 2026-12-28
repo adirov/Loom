@@ -148,6 +148,12 @@ final class LiveStubsTests: XCTestCase {
         LoomLiveStubs(registry: registry, screenID: { [weak self] _ in self?.screen }, report: { [weak self] event, _ in self?.events.append(event) })
     }
 
+    private func stubbed(_ registry: LoomLiveRegistry) throws -> (LoomLiveStubs, LoomView) {
+        let stubs = makeStubs(registry), libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.stubs = { stubs.libraries }
+        return (stubs, view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries))
+    }
+
     private func view(_ document: Document, libraries: LoomLibraries, trust: LoomTrust = .app) -> LoomView {
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = libraries
@@ -191,10 +197,7 @@ final class LiveStubsTests: XCTestCase {
         {"libraries": {"demo.greeting": "Hello from the mock", "demo.shout": "HI!", "demo.fetch": {"value": "fetched from the mock"}}}
         """, to: directory.appendingPathComponent("screen.mock.json"))
         XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
-        let stubs = makeStubs(registry)
-        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
-        libraries.stubs = { stubs.libraries }
-        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        let (stubs, view) = try stubbed(registry)
 
         XCTAssertEqual(view.runtime.value(of: "greeting"), .string("Hello from the mock"))
         XCTAssertEqual(view.element(id: "shout")?.style.text, "HI!")
@@ -216,10 +219,7 @@ final class LiveStubsTests: XCTestCase {
         let registry = try makeRegistry(declared: true)
         try write("{\"libraries\": {\"demo.fetch\": \(mock)}}", to: directory.appendingPathComponent("screen.mock.json"))
         XCTAssertTrue(waitUntil { publishedDocument(registry) != nil }, file: file, line: line)
-        let stubs = makeStubs(registry)
-        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
-        libraries.stubs = { stubs.libraries }
-        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        let (_, view) = try stubbed(registry)
 
         let start = ProcessInfo.processInfo.systemUptime
         XCTAssertTrue(view.runtime.handle("fetch"), file: file, line: line)
@@ -235,10 +235,7 @@ final class LiveStubsTests: XCTestCase {
         {"libraries": {"demo.wave": {"reply": {"handler": "waved", "args": [3]}}}}
         """, to: directory.appendingPathComponent("screen.mock.json"))
         XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
-        let stubs = makeStubs(registry)
-        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
-        libraries.stubs = { stubs.libraries }
-        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        let (_, view) = try stubbed(registry)
 
         XCTAssertTrue(view.runtime.handle("wave"))
         XCTAssertTrue(waitUntil { view.runtime.value(of: "waved") == .int(3) })
@@ -250,10 +247,7 @@ final class LiveStubsTests: XCTestCase {
     func testMissingMockKeepsTheInitialValueReturnsTypedEmptyValuesAndWarns() throws {
         let registry = try makeRegistry(declared: true)
         XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
-        let stubs = makeStubs(registry)
-        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
-        libraries.stubs = { stubs.libraries }
-        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        let (_, view) = try stubbed(registry)
 
         XCTAssertEqual(view.runtime.value(of: "greeting"), .string("initial"))
         XCTAssertEqual(view.element(id: "shout")?.style.text, "")
@@ -269,10 +263,7 @@ final class LiveStubsTests: XCTestCase {
         let mock = directory.appendingPathComponent("screen.mock.json")
         try write("{\"libraries\": {\"demo.greeting\": \"first\"}}", to: mock)
         XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
-        let stubs = makeStubs(registry)
-        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
-        libraries.stubs = { stubs.libraries }
-        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        let (_, view) = try stubbed(registry)
         XCTAssertEqual(view.runtime.value(of: "greeting"), .string("first"))
 
         try write("{\"libraries\": {\"demo.greeting\": \"second\"}}", to: mock)
@@ -286,10 +277,7 @@ final class LiveStubsTests: XCTestCase {
         {"libraries": {"demo.greeting": {"value": "first", "publish": [{"value": "late first", "delayMs": 800}]}}}
         """, to: mock)
         XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
-        let stubs = makeStubs(registry)
-        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
-        libraries.stubs = { stubs.libraries }
-        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        let (stubs, view) = try stubbed(registry)
         XCTAssertEqual(view.runtime.value(of: "greeting"), .string("first"))
 
         try write("{\"libraries\": {\"demo.greeting\": \"second\"}}", to: mock)
@@ -343,10 +331,7 @@ final class LiveStubsTests: XCTestCase {
         try write("{\"libraries\": {\"demo.greeting\": \"open screen mock\"}}", to: directory.appendingPathComponent("screen.mock.json"))
         XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
         screen = nil
-        let stubs = makeStubs(registry)
-        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
-        libraries.stubs = { stubs.libraries }
-        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        let (_, view) = try stubbed(registry)
         XCTAssertEqual(view.runtime.value(of: "greeting"), .string("open screen mock"))
         XCTAssertEqual(events.first { $0.function == "demo.greeting" }?.screen, "screen")
     }

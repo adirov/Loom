@@ -1,0 +1,28 @@
+mark 日本 1 2 | - | 日本 | 1..2 | 0..2 | 0 | false
+copy | 本 | 日本 | 1..2 | - | 1 | false
+type X | - | 日X | 2..2 | - | 2 | false
+undo | - | 日本 | 1..2 | - | 1 | true
+undo | - | - | 0..0 | - | 0 | true
+redo | - | 日本 | 1..2 | - | 1 | true
+
+mark 日本 1 2 | - | 日本 | 1..2 | 0..2 | 0 | false
+cut | 本 | 日 | 1..1 | - | 2 | false
+type X | - | 日X | 2..2 | - | 3 | false
+undo | - | 日 | 1..1 | - | 2 | true
+undo | - | 日本 | 1..2 | - | 1 | true
+undo | - | - | 0..0 | - | 0 | true
+redo | - | 日本 | 1..2 | - | 1 | true
+
+mark 日本 2 2 | - | 日本 | 2..2 | 0..2 | 0 | false
+copy | - | 日本 | 2..2 | - | 1 | false
+type X | - | 日本X | 3..3 | - | 2 | false
+undo | - | 日本 | 2..2 | - | 1 | true
+undo | - | - | 0..0 | - | 0 | true
+redo | - | 日本 | 2..2 | - | 1 | true
+
+mark 日本 2 2 | - | 日本 | 2..2 | 0..2 | 0 | false
+cut | - | 日本 | 2..2 | - | 1 | false
+type X | - | 日本X | 3..3 | - | 2 | false
+undo | - | 日本 | 2..2 | - | 1 | true
+undo | - | - | 0..0 | - | 0 | true
+redo | - | 日本 | 2..2 | - | 1 | true

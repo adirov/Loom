@@ -1,5 +1,6 @@
 use crate::{
     Frame,
+    geometry::Edges,
     list::{Error, Revision},
     runtime::Snapshot,
     turns::OpenTurns,
@@ -209,6 +210,7 @@ pub struct ScenePictures {
     has_scene3d: bool,
     fills_active: bool,
     awaits: bool,
+    sharpens: bool,
     retained: Vec<Retained>,
     scratch: SceneInputs,
     fills: loom_scene_3d::DocumentFills,
@@ -245,7 +247,7 @@ impl ScenePictures {
     }
 
     pub fn refining(&self) -> bool {
-        self.retained.iter().any(|r| r.raster.refining())
+        self.sharpens || self.retained.iter().any(|r| r.raster.refining())
     }
 
     pub fn awaits(&self) -> bool {
@@ -298,11 +300,12 @@ impl ScenePictures {
         mut named_texture: impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
-        if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
+        if self.revision == Some(stamp) && !self.refining() {
             return Ok(false);
         }
         self.revision = None;
         self.awaits = false;
+        self.sharpens = false;
         self.images.clear();
         if self.session != Some(snapshot.session_id) {
             self.retained.clear();
@@ -326,6 +329,7 @@ impl ScenePictures {
                 }
             } else {
                 let mut turns = OpenTurns::default();
+                let window = Edges { left: 0., top: 0., right: snapshot.viewport.width, bottom: snapshot.viewport.height };
                 let mut containers = None;
                 if !scene.shaders.is_empty() || self.fills_active {
                     self.fills.begin(snapshot.session);
@@ -337,7 +341,7 @@ impl ScenePictures {
                 }
                 turns.enter(scene, index);
                 if let Step::Shader { shell, shader } = cmd.step {
-                    let magnitude = turns.scale(scene, snapshot.layout, scale);
+                    let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
@@ -346,6 +350,7 @@ impl ScenePictures {
                         .and_then(|spec| self.atlas(spec, scale));
                     let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
                     let mut pictures = FillPictures::default();
+                    let mut shows_element = false;
                     for (shown, texture) in pictures.shown.iter_mut().zip(&program.textures) {
                         let Some(ShaderTexture { source, filter, .. }) = texture else { continue };
                         let (id, asset) = match source {
@@ -358,8 +363,13 @@ impl ScenePictures {
                             *shown = found.picture;
                             pictures.is_moving |= found.is_moving;
                             self.awaits |= found.is_awaited;
+                            shows_element |= asset.is_none();
                         }
                     }
+                    if shows_element && self.fills.changes(element, program, size, magnitude, &pictures) {
+                        pictures.is_moving = true;
+                    }
+                    self.sharpens |= shows_element && pictures.is_moving && !program.moving;
                     if let Some(image) = self.fills.render_with_pictures(
                         snapshot.session,
                         element,
@@ -388,7 +398,7 @@ impl ScenePictures {
                 if self.leaves_files && DocumentScene::needs_files(snapshot.session, cmd.instance as usize) {
                     continue;
                 }
-                let magnitude = turns.scale(scene, snapshot.layout, scale);
+                let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;
                 };

@@ -567,9 +567,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
     }
 
     func testAForwardedWheelAndAPictureComeFromTheSurface() {
-        let event = InputEventStub()
-        event.locationInWindow = CGPoint(x: 15, y: 35)
-        view.scrollWheel(with: event)
+        view.scrollWheel(with: InputEventStub(.scroll, at: CGPoint(x: 15, y: 35)))
         XCTAssertEqual(surface.events, ["scroll 5 25"])
         XCTAssertEqual(view.snapshotImage(scale: 2)?.width, 2)
         XCTAssertFalse(view.isAccessibilityHidden)

@@ -1,3 +1,7 @@
+pub mod figure;
+pub mod glyph_mask;
+pub mod paint;
+
 use crate::{
     TableRange,
     list::{Error, TextLine},
@@ -116,6 +120,7 @@ pub fn place_lines(
 }
 
 pub use loom_runtime::{
+    host::{TextCluster, TextFacts, TextQueries, TextQuery, TextRow},
     access::{AccessHost, TextLink, text_links},
     identity::InstanceId,
     letters::characters,
@@ -124,6 +129,6 @@ pub use loom_runtime::{
 pub use loom_runtime::display::FoundMark;
 pub use loom_runtime::layout::{
     engine::TextAnswer,
-    page::{ImageItem, ShownLetter, ShownText, TextHost, TextItem, TextPress, TextSpot},
+    page::{ImageItem, ShownLetter, ShownText, TextHost, TextItem, TextPress, TextSpot, plain_text, span_text},
     text::{FirstLineIndent, LineGrid},
 };

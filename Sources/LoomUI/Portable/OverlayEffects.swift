@@ -79,8 +79,7 @@ extension LoomView {
 
     private func overlayRect(_ value: Value) -> CGRect? {
         guard let id = value.asString else { return LoomOverlayOptions.rect(value) }
-        guard let e = element(id: id), !e.style.hidden else { return nil }
-        return rect(of: e)
+        return pageRect(id: id, skipHidden: true)
     }
 
     private func runOverlayEffect(_ name: String, _ plan: OverlayEffectPlan, then: @escaping () -> Void) -> Bool {

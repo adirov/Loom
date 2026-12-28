@@ -1,0 +1,7 @@
+state hidden = false
+state disabled = false
+state holds = 0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 80, height: 30).fill(.red).hidden(hidden).disabled(disabled)
+        .onTap {}.onLongPress { holds = holds + 1 }.id("target")
+}.fillWidth().fillHeight()

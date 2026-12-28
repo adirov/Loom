@@ -1,0 +1,8 @@
+state taps = 0
+state holds = 0
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .trailing) {
+        Rect().frame(width: 20, height: 30).fill(.green).onTap {}.id("nested")
+    }.background(.red).frame(width: 80, height: 30)
+        .onTap { taps = taps + 1 }.onLongPress { holds = holds + 1 }.id("target")
+}.fillWidth().fillHeight()

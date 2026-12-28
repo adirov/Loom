@@ -2,6 +2,7 @@ use super::values::reason;
 use crate::{Value, protocol::object, scenario::Scenario};
 use loom_compiler::Document;
 use loom_runtime::{
+    host::TextQueries,
     layout::{
         box_model::Size,
         engine::TextAnswer,
@@ -95,6 +96,9 @@ impl TextHost for Fallback {
 }
 
 pub trait LayoutHost {
+    fn text_queries(&self) -> Option<TextQueries> {
+        None
+    }
     fn lines(
         &mut self,
         item: TextItem<'_>,
@@ -111,6 +115,9 @@ pub trait LayoutHost {
 }
 
 impl<T: TextHost> LayoutHost for T {
+    fn text_queries(&self) -> Option<TextQueries> {
+        TextHost::text_queries(self)
+    }
     fn lines(
         &mut self,
         item: TextItem<'_>,

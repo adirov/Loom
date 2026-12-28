@@ -1,0 +1,14 @@
+state name = "peer:1"
+state hide = false
+ScrollView {
+    List {
+        for i in [1] key i {
+            HStack {
+                VStack {
+                    Image(name).frame(width: 36, height: 36).id("avatar")
+                }.hidden(hide)
+                Image("peer:2").frame(width: 36, height: 36).id("other")
+            }.frame(height: 44).fillWidth()
+        }
+    }
+}

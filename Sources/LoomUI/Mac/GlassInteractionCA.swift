@@ -100,16 +100,16 @@ extension CALayer: LoomGlassMemberLayer {
     var unpressedShift: CGPoint? {
         guard let pressed = self as? LoomLayer, pressed.pressTransform != nil else { return nil }
         let geometry = LoomGlassPlacementGeometry(pressed)
-        let style = pressed.owner.flatMap { Renderer.localTransform($0, $0.style, pose: true) } ?? CATransform3DIdentity
+        let style = pressed.owner.flatMap { LoomPluginLayerPose.local($0, $0.style, pose: true) } ?? CATransform3DIdentity
         return CGPoint(x: geometry.origin.x - geometry.bounds.minX + style.m41, y: geometry.origin.y - geometry.bounds.minY + style.m42)
     }
 }
 
-extension Renderer {
-    func blendingGlassMotion(from member: CALayer, to group: CALayer, joining: Bool, now: CFTimeInterval)
+extension LoomGlassPlacementMotion {
+    static func placement(from member: CALayer, to group: CALayer, joining: Bool, now: CFTimeInterval, passStart: CFTimeInterval?, scale: CGFloat)
         -> (motion: LoomGlassPlacementMotion, initialFrame: CGRect, layer: CALayer, key: String)? {
         guard LoomGlassPlacementMotion.hasUnitLayerSpeed(from: member) else { return nil }
-        var initialFrame = joining ? Self.unpressedGlassFrame(member, in: group) : .zero
+        var initialFrame = joining ? LoomGlassMemberPress.restingFrame(of: member, in: group) : .zero
         var best: (motion: LoomGlassPlacementMotion, layer: CALayer, key: String)?
         var current: CALayer? = member
         while let layer = current, layer !== group {
@@ -120,7 +120,7 @@ extension Renderer {
                 let fresh: Bool
                 switch LoomGlassPlacementScanPolicy.scanCandidate(
                     isAdditive: geometry.isAdditive, installed: installed, mayMove: (layer as? LoomLayer)?.mayMove == true,
-                    passStart: glassMotionPassStart, joining: joining, outerSpeed: outer.speed, geometrySpeed: geometry.speed
+                    passStart: passStart, joining: joining, outerSpeed: outer.speed, geometrySpeed: geometry.speed
                 ) {
                 case .abort: return nil
                 case .skip: continue
@@ -140,16 +140,13 @@ extension Renderer {
             }
             if let sampled {
                 initialFrame = LoomGlassPlacementFrame.adjustedInitialFrame(
-                    initialFrame,
-                    sampled: sampled.frameValue,
-                    model: LoomGlassPlacementGeometry(layer).frameValue,
-                    isMember: layer === member
+                    initialFrame, sampled: sampled.frameValue, model: LoomGlassPlacementGeometry(layer).frameValue, isMember: layer === member
                 )
             }
             current = layer.superlayer
         }
         guard current === group, let best else { return nil }
-        return (best.motion, joining ? snap(initialFrame) : .zero, best.layer, best.key)
+        return (best.motion, joining ? loomSnapPixels(initialFrame, scale: scale) : .zero, best.layer, best.key)
     }
 }
 
@@ -167,9 +164,7 @@ extension LoomSpring {
                                                              settlingDuration: spring.duration, targetDuration: GlassPressDispatchPolicy.duration)
         return LoomSpring(mass: scaled.mass, stiffness: scaled.stiffness, damping: scaled.damping)
     }()
-}
 
-extension LoomSpring {
     func press(from: CATransform3D, to: CATransform3D) -> CAAnimation {
         let curve = LoomCurve(kind: .spring(mass: Double(mass), stiffness: Double(stiffness), damping: Double(damping)), duration: 0, delay: 0)
         let a = curve.animation(keyPath: "transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: to))
@@ -185,8 +180,7 @@ final class LoomGlassTouch {
     static let key = LoomGlassTouchPolicy.animationKey
 
     init(element: Element, start: CGPoint) {
-        self.element = element
-        self.start = start
+        (self.element, self.start) = (element, start)
     }
 
     static func target(_ e: Element) -> Element? {
@@ -194,15 +188,14 @@ final class LoomGlassTouch {
     }
 
     static func transform(size: CGSize, tracking: Bool, stretch: CGPoint, lift: Double = 4) -> CATransform3D {
-        let s = LoomGlassTouchPlan.stretch(size: size, tracking: tracking, delta: stretch, lift: lift)
-        return transform(s)
+        transform(LoomGlassTouchPlan.stretch(size: size, tracking: tracking, delta: stretch, lift: lift))
     }
 
     static func transform(_ s: LoomGlassStretch) -> CATransform3D { CATransform3D(s.transform) }
 
     static func apply(_ l: LoomLayer, _ press: CATransform3D?, spring: LoomSpring?) {
         l.pressTransform = press
-        let style = l.owner.flatMap { Renderer.localTransform($0, $0.style, pose: true) } ?? CATransform3DIdentity
+        let style = l.owner.flatMap { LoomPluginLayerPose.local($0, $0.style, pose: true) } ?? CATransform3DIdentity
         let target = press.map { CATransform3DConcat(style, $0) } ?? style
         LoomLayerTransaction.begin(animated: false)
         let from = l.presentation()?.transform ?? l.transform
@@ -213,7 +206,7 @@ final class LoomGlassTouch {
         }
         LoomLayerTransaction.commit()
         if let tier = l.surface?.hostedGlass?.group {
-            Renderer.pressGlassMembers(of: l, in: tier, transform: press ?? CATransform3DIdentity, spring: spring)
+            LoomGlassMemberPress.apply(to: l, in: tier, transform: press ?? CATransform3DIdentity, spring: spring)
         }
     }
 
@@ -243,19 +236,36 @@ final class LoomGlassTouch {
 }
 
 extension LoomView {
+    private func pressGlass(on page: LoomRustPage, id: String, transform: CATransform3D?, spring: LoomSpring?) -> Bool {
+        page.flushPendingSync()
+        let target: Element
+        if rustDeferredLayout {
+            guard let frame = page.rect(of: id, skipHidden: true), let element = page.style(of: id)?.element else { return false }
+            element.adoptSlot(frame, under: nil)
+            element.renderObject = LoomRustPage.BorrowedLayer(element)
+            target = element
+        } else {
+            guard let element = page.lendRow([.string(id)]), !element.style.hidden else { return false }
+            target = element
+        }
+        let rest = CATransform3DIdentity
+        return pressRustLayers(of: target, transform ?? rest, by: spring?.press(from: rest, to: rest), forKey: LoomGlassTouch.key, spring: spring)
+    }
+
     @discardableResult
     public func pressGlass(id: String, transform: CATransform3D, spring: LoomSpring?) -> Bool {
         let transform = reducesControlMotion ? CATransform3DIdentity : transform
+        if let page = rustPage, page.isLive {
+            return glassLayer(id: id) != nil && pressGlass(on: page, id: id, transform: transform, spring: spring)
+        }
         guard let element = glassElement(id: id), let layer = element.renderObject as? LoomLayer, let glass = layer.surface?.hostedGlass else { return false }
         GlassPressDispatchPolicy.dispatch(transform, identity: CATransform3DIsIdentity(transform), tier: glass.group,
-            members: { Renderer.pressGlassMembers(of: layer, in: $0, transform: $1, spring: spring) },
+            members: { LoomGlassMemberPress.apply(to: layer, in: $0, transform: $1, spring: spring) },
             apply: { LoomGlassTouch.apply(layer, $0, spring: spring) },
             follow: { followGlassPress(element, press: $0, spring: spring) })
         return true
     }
-}
 
-extension LoomView {
     static func pressSpring(keyPath: String, on: Bool) -> CASpringAnimation {
         let parameters = GlassPressDispatchPolicy.spring
         let spring = CASpringAnimation(keyPath, mass: parameters.mass, stiffness: parameters.stiffness, damping: parameters.damping)
@@ -273,9 +283,8 @@ extension LoomView {
     @discardableResult
     public func pressGlass(id: String, transform: CATransform3D?, motion: LoomGlassPressMotion) -> Bool {
         let transform = reducesControlMotion ? nil : transform
-        guard let e = glassElement(id: id) else { return false }
-        pressRustLayers(of: e, transform, spring: motion.spring)
-        guard let l = e.renderObject as? LoomLayer else { return rustPage?.isLive == true }
+        if let page = rustPage, page.isLive { return pressGlass(on: page, id: id, transform: transform, spring: motion.spring) }
+        guard let l = glassElement(id: id)?.renderObject as? LoomLayer else { return false }
         GlassPressDispatchPolicy.dispatchMotion(transform, hasPress: l.pressTransform != nil) {
             LoomGlassTouch.apply(l, $0, spring: motion.spring)
         }

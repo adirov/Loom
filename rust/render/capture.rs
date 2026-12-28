@@ -122,6 +122,11 @@ impl Capture {
         Ok(handle)
     }
 
+    #[cfg(test)]
+    pub(super) fn pose(&mut self, pose: super::Pose) {
+        self.presenter.borrow_mut().pose(pose, std::iter::empty());
+    }
+
     pub fn render_checkpoint<'a>(
         &mut self,
         history: &mut CaptureHistory,
@@ -156,7 +161,7 @@ impl Capture {
                 let damage = self
                     .presenter
                     .borrow_mut()
-                    .update(self.surface, revision, input);
+                    .update_scene(self.surface, revision, input, Some(super::damage::any));
                 media::read_asked();
                 damage
             })
@@ -165,6 +170,11 @@ impl Capture {
             return Ok(None);
         }
         self.expose().map(Some)
+    }
+
+    #[cfg(test)]
+    pub(super) fn replayed(&self) -> usize {
+        self.presenter.borrow().rows[0].replayed()
     }
 
     pub fn retried_media(&self) -> Vec<loom_render::runtime::DisplayLayer> {

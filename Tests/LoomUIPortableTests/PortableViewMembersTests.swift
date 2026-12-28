@@ -45,8 +45,7 @@ final class PortableViewMembersTests: XCTestCase {
     }
 
     private func send(_ kind: LoomEventKind, _ x: CGFloat, _ y: CGFloat) -> [String] {
-        let event = InputEventStub()
-        (event.eventKind, event.eventWindow, event.locationInWindow) = (kind, window, CGPoint(x: x, y: y))
+        let event = InputEventStub(kind, in: window, at: CGPoint(x: x, y: y))
         return after { _ = window.send(event) }
     }
 

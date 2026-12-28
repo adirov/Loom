@@ -253,6 +253,11 @@ fn finger_chooses_control_first() {
     assert_eq!(t.reach(), Reach::Immediate);
     t.menu = true;
     assert_eq!(t.reach(), Reach::AfterHold);
+    t.long_press = true;
+    assert_eq!(t.reach(), Reach::PressImmediate);
+    t.scrolling = true;
+    assert_eq!(t.reach(), Reach::AfterHold);
+    (t.scrolling, t.long_press) = (false, false);
     t.yields = true;
     t.below_control = true;
     assert_eq!(t.reach(), Reach::Scroll);

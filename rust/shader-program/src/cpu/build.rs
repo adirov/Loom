@@ -107,7 +107,7 @@ pub(super) fn compile<const N: usize>(p: &Program, prices: &[u64]) -> Result<Mac
     let mut flow = Flow { active: u32::MAX, ..Flow::default() };
     run(&prepare, &b.code, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
     prepare.drain(..settled);
-    let fast = b.frames.last().and_then(|entry| fast::compile(&b.code, entry, registers.len()));
+    let fast = fast::compile(&b.code, &b.frames, registers.len());
     let steps = b.code.iter().any(|op| matches!(op, Op::Sample(.., None)));
     Ok(Machine {
         kind: p.kind,

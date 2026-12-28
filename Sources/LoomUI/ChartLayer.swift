@@ -770,13 +770,6 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 }
 
-extension CALayer {
-    func shake(_ offsets: [Double], duration: CFTimeInterval, key: String) {
-        let motion = CAKeyframeAnimation("transform.translation.x", values: offsets, seconds: duration)
-        add(motion, forKey: key)
-    }
-}
-
 final class ChartSkeletonLayer: CALayer {
     private static let motionKey = "chartShimmer"
 
@@ -830,13 +823,5 @@ final class ChartSkeletonLayer: CALayer {
     func stop() {
         lastKey = nil
         shimmer.removeAnimation(forKey: Self.motionKey)
-    }
-}
-
-extension LoomActionlessDelegate {
-    static func layer() -> CALayer {
-        let layer = CALayer()
-        layer.delegate = shared
-        return layer
     }
 }

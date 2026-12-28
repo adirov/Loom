@@ -1,0 +1,17 @@
+state log = "none"
+
+component Rows(name: string, waits: bool = false) {
+    VStack(spacing: 0) {
+        for n in ["1", "2"] key n { ZStack { }.frame(width: 200, height: 40).background("#d94a4a").busy(waits) }
+            .onMove(hold: true) { log = "\(name) \(from)>\(to)" }
+    }
+}
+
+VStack(spacing: 0) {
+    ZStack { Rows(name: "empty"); ZStack { }.frame(width: 200, height: 80) }
+    ZStack { Rows(name: "through"); ZStack { }.frame(width: 200, height: 80).background("#00000040").hitThrough() }
+    ZStack { Rows(name: "covered"); ZStack { }.frame(width: 200, height: 80).background("#00000040") }
+    Rows(name: "row waits", waits: true)
+    ZStack { Rows(name: "list waits") }.busy()
+    Text(log).frame(height: 20)
+}.frame(width: 200, height: 420)

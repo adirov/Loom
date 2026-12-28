@@ -50,10 +50,8 @@ final class LoomGlass {
         guard let replacement = LoomGlassTemplatePlan.replacement(for: key, replacing: self.key, clone: LoomGlassTemplates.clone) else { return }
         self.key = key
         root.sublayers = nil
-        fill = nil
-        sized = []
-        rounded = []
-        backdrop = nil
+        (fill, backdrop) = (nil, nil)
+        (sized, rounded) = ([], [])
         layerLayout = LoomGlassLayerLayout()
         setSurface(replacement.surface, tint: tint)
         if replacement.surface == .template {
@@ -145,9 +143,7 @@ final class LoomGlass {
 final class LoomRootLayer: CALayer {
     var pinned = LoomPinnedLayers()
 
-    func isPinned(_ layer: CALayer) -> Bool {
-        pinned.contains(layer)
-    }
+    func isPinned(_ layer: CALayer) -> Bool { pinned.contains(layer) }
 
     override var sublayers: [CALayer]? {
         get { super.sublayers }
@@ -155,31 +151,24 @@ final class LoomRootLayer: CALayer {
     }
 
     override func addSublayer(_ layer: CALayer) {
-        if isPinned(layer) { return }
-        super.addSublayer(layer)
+        if !isPinned(layer) { super.addSublayer(layer) }
     }
 
     override func insertSublayer(_ layer: CALayer, at idx: UInt32) {
-        if isPinned(layer) { return }
-        super.insertSublayer(layer, at: idx)
+        if !isPinned(layer) { super.insertSublayer(layer, at: idx) }
     }
 
     override func insertSublayer(_ layer: CALayer, above sibling: CALayer?) {
-        if isPinned(layer) { return }
-        super.insertSublayer(layer, above: sibling)
+        if !isPinned(layer) { super.insertSublayer(layer, above: sibling) }
     }
 
     override func insertSublayer(_ layer: CALayer, below sibling: CALayer?) {
-        if isPinned(layer) { return }
-        super.insertSublayer(layer, below: sibling)
+        if !isPinned(layer) { super.insertSublayer(layer, below: sibling) }
     }
 
     override func replaceSublayer(_ old: CALayer, with new: CALayer) {
-        if isPinned(new) {
-            old.removeFromSuperlayer()
-            return
-        }
-        super.replaceSublayer(old, with: new)
+        if isPinned(new) { old.removeFromSuperlayer() }
+        else { super.replaceSublayer(old, with: new) }
     }
 }
 
@@ -191,14 +180,21 @@ extension CALayer: GlassMountLayer {
     }
 }
 
-extension Renderer {
-    static func glassPolicy(_ v: Value, radius: CGFloat, theme: LoomTheme) -> LoomGlassSpecPolicy {
-        LoomGlassSpecPolicy(v, cornerRadius: radius, darkTheme: theme.isDark,
-                            backgroundLightness: lightness(theme.color(.token("background"), default: "background")))
+extension LoomGlassSpecPolicy {
+    init(_ v: Value, radius: CGFloat, theme: LoomTheme) {
+        self.init(v, cornerRadius: radius, darkTheme: theme.isDark,
+                  backgroundLightness: Self.lightness(theme.color(.token("background"), default: "background")))
     }
 
+    static func lightness(_ c: CGColor) -> CGFloat {
+        guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
+        return LoomGlassSpecPolicy.lightness(rgb)
+    }
+}
+
+extension LoomMetalGlassHost {
     static func glassSpec(_ v: Value, radius: CGFloat, theme: LoomTheme) -> LoomGlassSpec {
-        let spec = glassPolicy(v, radius: radius, theme: theme)
+        let spec = LoomGlassSpecPolicy(v, radius: radius, theme: theme)
         return LoomGlassSpec(radius: spec.radius, tint: glassTint(spec, theme: theme), tintAlpha: spec.tintAlpha, appearance: spec.appearance,
                              shadow: spec.shadow, border: spec.border, forceBlur: spec.forceBlur, customTint: spec.customTint)
     }
@@ -213,11 +209,40 @@ extension Renderer {
         return spec.colorAlpha.flatMap { color.copy(alpha: $0) } ?? color
     }
 
-    static func lightness(_ c: CGColor) -> CGFloat {
-        guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
-        return LoomGlassSpecPolicy.lightness(rgb)
+    func glassOutline(_ l: CALayer, _ data: String) -> CGPath? {
+        guard !data.isEmpty, let path = LoomPathData.path(data) else { return nil }
+        var fit = LoomEffectGeometry.fit(path.boundingBoxOfPath, in: l.bounds)
+        return path.copy(using: &fit)
     }
+}
 
+protocol LoomGlassHost: LoomMetalGlassHost {
+    var glassFactory: LoomGlassFactory? { get }
+    var glassGroupFactory: LoomGlassGroupFactory? { get }
+    var glassPool: [LoomGlassKey: [LoomGlass]] { get set }
+    var hostedGlassPool: LoomHostedGlassPool<LoomHostedGlassSlot> { get }
+    var glassTierPool: LoomGlassTierPool<LoomGlassTier> { get }
+    var glassVisible: CGRect? { get }
+    var hostedGlassChecked: CGRect? { get set }
+    var hostedGlassTravel: CGFloat { get set }
+    var hostedGlassScrolls: [ObjectIdentifier: CGPoint] { get set }
+    var parkedHostedGlass: NSMapTable<LoomLayer, Element> { get }
+    var liveHostedGlass: NSMapTable<LoomLayer, Element> { get }
+    var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] { get set }
+    var blendingGlassGroupCount: Int { get set }
+    var blendingGlassContexts: NSMapTable<Element, LoomBlendingGlassContext> { get }
+    var pluginsMoveGlass: Bool { get }
+    var glassMotionPassStart: CFTimeInterval? { get }
+    var pendingBlendingGlass: [(layer: LoomLayer, slot: LoomHostedGlassSlot, spec: LoomGlassSpec)] { get set }
+    var glassPlacementClock: () -> CFTimeInterval { get }
+    var scheduleGlassPlacement: (CFTimeInterval, DispatchWorkItem) -> Void { get }
+    func blendingGlassRole(_ e: Element) -> LoomBlendingGlassRole
+    func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)?
+    func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value)
+    func dropBakedGlass(_ l: LoomLayer)
+}
+
+extension LoomGlassHost {
     static func glassTransition(_ curve: LoomCurve) -> LoomGlassTransition {
         switch curve.kind {
         case let .timing(name): return LoomGlassTransition(duration: curve.duration, timingFunction: curve.timingFunction(name))
@@ -236,7 +261,7 @@ extension Renderer {
             slot.size = size
             return
         }
-        let spec = Renderer.glassSpec(v, radius: cornerRadius, theme: theme)
+        let spec = Self.glassSpec(v, radius: cornerRadius, theme: theme)
         let key = LoomHostedGlassPoolPolicy.poolKey(appearance: spec.appearance, forceBlur: spec.forceBlur)
         let surface = l.surfaceIfNeeded()
         let isNewMember = surface.hostedGlass == nil
@@ -267,6 +292,7 @@ extension Renderer {
         let size = l.bounds.size
         let v = slot.backdrop
         LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
         if let old = replaced, let tier = old.group { replaceBlendingGlass(old, with: slot, in: tier) }
         let tier = slot.group?.owner?.blends == true ? slot.group : e.flatMap { enclosingPooledGlassGroup($0, l, v) }.flatMap { joinGlassGroup(slot, $0, owner: l) }
         if let tier {
@@ -282,24 +308,18 @@ extension Renderer {
             }
             slot.size = size
             if !blends { placeGlassMember(slot, in: tier) }
-            LoomLayerTransaction.commit()
             return
         }
         if let g = slot.group { leaveGlassGroup(slot, from: g) }
         slot.owner = l
-        guard let hl = slot.mount(in: self, owner: l) else {
-            LoomLayerTransaction.commit()
-            return
-        }
+        guard let hl = slot.mount(in: self, owner: l) else { return }
         let clip = LoomSurfaceValues.field(v, "clip")?.isTruthy == true
         if hl.masksToBounds != clip { hl.masksToBounds = clip }
         let radius = LoomHostedGlassPoolPolicy.clipRadius(spec.radius, size: size, clip: clip)
         if hl.cornerRadius != radius { hl.cornerRadius = radius }
         if clip, #available(macOS 10.15, *), hl.cornerCurve != .continuous { hl.cornerCurve = .continuous }
         let resized = slot.size != size
-        if resized {
-            slot.resizeWrapper(size)
-        }
+        if resized { slot.resizeWrapper(size) }
         if LoomHostedGlassPoolPolicy.needsUpdate(blends: false, resized: resized, specChanged: slot.spec != spec,
                                                  generationChanged: slot.generation != themeGeneration) {
             let morphs = resized && slot.size != .zero && l.animating
@@ -309,7 +329,7 @@ extension Renderer {
                 slot.heldSize = held == size ? nil : held
                 if held != size { settleHeldGlass(slot, owner: l, after: curve.delay + curve.duration) }
             } else {
-                slot.glass.update(spec, size: size, transition: morphs ? l.curve.map(Renderer.glassTransition) : nil)
+                slot.glass.update(spec, size: size, transition: morphs ? l.curve.map(Self.glassTransition) : nil)
                 slot.heldSize = nil
             }
             slot.spec = spec
@@ -327,7 +347,6 @@ extension Renderer {
         case .none:
             if hl.mask != nil { hl.mask = nil }
         }
-        LoomLayerTransaction.commit()
     }
 
     private func settleHeldGlass(_ slot: LoomHostedGlassSlot, owner l: LoomLayer, after delay: Double) {
@@ -335,16 +354,8 @@ extension Renderer {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay)) { [weak slot, weak l] in
             guard let slot, let l, slot.settleGeneration == generation, slot.owner === l, slot.heldSize != nil, let spec = slot.spec else { return }
             slot.heldSize = nil
-            LoomLayerTransaction.begin(animated: false)
-            slot.glass.update(spec, size: slot.size, transition: nil)
-            LoomLayerTransaction.commit()
+            LoomLayerTransaction.still { slot.glass.update(spec, size: slot.size, transition: nil) }
         }
-    }
-
-    func glassOutline(_ l: CALayer, _ data: String) -> CGPath? {
-        guard !data.isEmpty, let path = LoomPathData.path(data) else { return nil }
-        var fit = LoomEffectGeometry.fit(path.boundingBoxOfPath, in: l.bounds)
-        return path.copy(using: &fit)
     }
 
     func shapeGlass(_ target: CALayer, _ l: LoomLayer, _ data: String, offset: CGFloat = 0) {
@@ -425,21 +436,15 @@ extension Renderer {
             return
         case .legacy: break
         }
-        let spec = Renderer.glassPolicy(v, radius: s.cornerRadius, theme: theme)
-        let tint = Renderer.glassTint(spec, theme: theme) ?? LoomTheme.faded(theme.color(ColorRef(.string("card")), default: "card"), to: spec.tintAlpha)
+        let spec = LoomGlassSpecPolicy(v, radius: s.cornerRadius, theme: theme)
+        let tint = Self.glassTint(spec, theme: theme) ?? LoomTheme.faded(theme.color(ColorRef(.string("card")), default: "card"), to: spec.tintAlpha)
         let border = spec.dark ? LoomTheme.rgb(0xFFFFFF, 0.10) : LoomTheme.rgb(0x000000, 0.04)
         let rgba = (LoomTheme.srgbComponents(tint) ?? []).map { CGFloat(($0 * 1000).rounded() / 1000) }
         let key = LoomGlassKey(dark: spec.dark, tint: rgba, shaped: !s.pathData.isEmpty)
         let surface = l.surfaceIfNeeded()
-        let g: LoomGlass
-        if let existing = surface.glass {
-            g = existing
-        } else if var list = glassPool[key], let reused = list.popLast() {
-            glassPool[key] = list.isEmpty ? nil : list
-            g = reused
-            surface.glass = g
-        } else {
-            g = LoomGlass()
+        let g = surface.glass ?? glassPool[key]?.popLast() ?? LoomGlass()
+        if surface.glass == nil {
+            if glassPool[key]?.isEmpty == true { glassPool[key] = nil }
             surface.glass = g
         }
         if g.root.superlayer !== l { l.insertSublayer(g.root, at: 0) }
@@ -449,11 +454,9 @@ extension Renderer {
         g.outline((g.root.mask as? LoomGlassOutlineMask)?.path, tint: tint)
     }
 
-    static var lazyHostedGlass = ProcessInfo.processInfo.environment["TG_LOOM_LAZY_GLASS"] == "1"
-
     var tracksHostedGlass: Bool { parkedHostedGlass.count > 0 || liveHostedGlass.count > 0 }
 
-    private var hostedGlassParkable: Bool { LoomHostedGlassParkingPolicy.hostedGlassParkable(lazy: Renderer.lazyHostedGlass, blendingGlassGroupCount: blendingGlassGroupCount) }
+    private var hostedGlassParkable: Bool { LoomHostedGlassParkingPolicy.hostedGlassParkable(lazy: LoomHostedGlassSlot.lazyHostedGlass, blendingGlassGroupCount: blendingGlassGroupCount) }
 
     private func parksHostedGlass(_ l: LoomLayer, _ e: Element) -> Bool {
         guard let v = glassVisible, hostedGlassParkable else { return false }
@@ -527,8 +530,7 @@ extension LoomView {
     func unpressedFrame(_ r: CGRect, by glass: LoomPressedGlass, in content: CALayer?) -> CGRect {
         let p = glass.press
         guard let l = glass.layer, let parent = l.superlayer, p.m11 != 0, p.m22 != 0 else { return r }
-        let space = content ?? renderer.root
-        let (c, t) = LoomView.pressGeometry(l, parent, p, in: space)
+        let (c, t) = LoomView.pressGeometry(l, parent, p, in: content ?? self.content)
         return LoomGlassPressGeometry.unpressedFrame(r, center: c, translation: t, scaleX: p.m11, scaleY: p.m22)
     }
 

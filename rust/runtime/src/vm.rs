@@ -33,6 +33,10 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
+    pub(crate) fn expression_limit(trust: Trust) -> usize {
+        if trust == Trust::App { 4_000_000 } else { 100_000 }
+    }
+
     pub(crate) fn frame() -> Self {
         Self {
             calls: Default::default(),
@@ -208,14 +212,17 @@ impl Machine<'_, '_> {
     }
 
     pub(crate) fn eval_slow(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
-        self.budget.expression = if self.trust == Trust::App {
-            4_000_000
-        } else {
-            100_000
+        let most = Budget::expression_limit(self.trust);
+        self.budget.expression = most;
+        self.stack.clear();
+        let result = match self.budget.calls.texts.find(expr) {
+            Some(call) => self.costly_call(call, locals),
+            None => self.run(expr, locals, 0),
         };
         self.stack.clear();
-        let result = self.run(expr, locals, 0);
-        self.stack.clear();
+        if most - self.budget.expression >= calls::TEXT_WORK {
+            self.learn_costly(expr, &result);
+        }
         result
     }
 
@@ -295,6 +302,8 @@ impl Machine<'_, '_> {
             .collect();
         if requests.iter().any(|r| !env.local_translation(r.opcode)) {
             self.budget.calls.external += 1;
+        } else {
+            self.budget.calls.translated += 1;
         }
         let mut output = Vec::new();
         evaluate(
@@ -404,11 +413,7 @@ impl Machine<'_, '_> {
         locals: &[Value],
         stop: usize,
     ) -> Result<()> {
-        self.budget.expression = if self.trust == Trust::App {
-            4_000_000
-        } else {
-            100_000
-        };
+        self.budget.expression = Budget::expression_limit(self.trust);
         self.stack.clear();
         self.stack.extend_from_slice(locals);
         self.run_from(expr, 0, &[], 0, 0, stop, 0, false).map(|_| ())
@@ -421,11 +426,7 @@ impl Machine<'_, '_> {
         start: usize,
         held: &[Value],
     ) -> Result<Value> {
-        self.budget.expression = if self.trust == Trust::App {
-            4_000_000
-        } else {
-            100_000
-        };
+        self.budget.expression = Budget::expression_limit(self.trust);
         self.stack.clear();
         self.stack.extend_from_slice(locals);
         self.stack.extend_from_slice(held);
@@ -890,7 +891,22 @@ impl Machine<'_, '_> {
         } else {
             Vec::new()
         };
-        let mut best = None;
+        let mut best = Null;
+        let mut improves = |values: Values<'_>, key: Value| -> Result<bool> {
+            if matches!(key, Null) {
+                return Ok(false);
+            }
+            let order = if op == 9 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+            if matches!(best, Null) || values.compare(key, best)? == Some(order) {
+                best = key;
+                return Ok(true);
+            }
+            Ok(false)
+        };
         if count > 0 {
             let List(range) = source else {
                 return Err(Error::InvalidReference);
@@ -999,15 +1015,7 @@ impl Machine<'_, '_> {
                             }
                         }
                         9 | 10 => {
-                            let order = if op == 9 {
-                                std::cmp::Ordering::Less
-                            } else {
-                                std::cmp::Ordering::Greater
-                            };
-                            if best.is_none()
-                                || v.compare(result, best.unwrap_or(Null))? == Some(order)
-                            {
-                                best = Some(result);
+                            if improves(v, result)? {
                                 acc = item;
                             }
                         }
@@ -1074,15 +1082,7 @@ impl Machine<'_, '_> {
                             }
                         }
                         9 | 10 => {
-                            let order = if op == 9 {
-                                std::cmp::Ordering::Less
-                            } else {
-                                std::cmp::Ordering::Greater
-                            };
-                            if best.is_none()
-                                || v.compare(result, best.unwrap_or(Null))? == Some(order)
-                            {
-                                best = Some(result);
+                            if improves(v, result)? {
                                 acc = item;
                             }
                         }

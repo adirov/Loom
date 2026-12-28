@@ -18,7 +18,7 @@ public extension LoomView {
         public var key: Value
         public var offset: CGFloat
         public init(key: Value, offset: CGFloat) { (self.key, self.offset) = (key, offset) }
-        fileprivate var row: LoomHeldRow { LoomHeldRow(key: key, offset: offset) }
+        var row: LoomHeldRow { LoomHeldRow(key: key, offset: offset) }
     }
     func scrollElement(id: String) -> Element? { scrollIndex.scroll(id: id, in: runtime, committed: committed) }
     func scrollPosition() -> LoomScrollPosition? { firstScroll().flatMap { scrollPosition(of: $0) } }
@@ -27,19 +27,13 @@ public extension LoomView {
         if let rowPage { return rowPage.heldPosition(scroll) }
         return LoomHeldRow(firstShownIn: scroll, of: runtime).map { LoomScrollPosition(key: $0.key, offset: $0.offset) }
     }
-    func setScrollPosition(_ position: LoomScrollPosition?) { setScrollPosition(position, updateImmediately: true) }
-    func setScrollPosition(_ position: LoomScrollPosition?, updateImmediately: Bool) {
-        if let rowPage { return rowPage.holdPosition(position, firstScroll(), updateImmediately, false) }
+    func setScrollPosition(_ position: LoomScrollPosition?, in scroll: Element? = nil, updateImmediately: Bool = true) {
+        if let rowPage { return rowPage.holdPosition(position, scroll ?? firstScroll(), updateImmediately, false) }
         #if DEBUG
-        if LoomView.anchorLog { NSLog("loom.anchor hold %@ offset %.1f", position.map { "\($0)" } ?? "release", scrollIndex.first(in: runtime)?.scrollOffset.y ?? -1) }
+        if LoomView.anchorLog { NSLog("loom.anchor hold %@ offset %.1f", position.map { "\($0)" } ?? "release", (scroll ?? firstScroll())?.scrollOffset.y ?? -1) }
         #endif
-        heldRows.first = position?.row
-        if updateImmediately, position != nil, committed { updateNow() }
-    }
-    func setScrollPosition(_ position: LoomScrollPosition?, in scroll: Element, updateImmediately: Bool = true) {
-        if let rowPage { return rowPage.holdPosition(position, scroll, updateImmediately, false) }
-        heldRows.set(position?.row, in: scroll)
-        if updateImmediately, position != nil, committed { updateNow() }
+        if let scroll { heldRows.set(position?.row, in: scroll) } else { heldRows.first = position?.row }
+        if updateImmediately, position != nil, committed { forceUpdate() }
     }
     @discardableResult
     func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) -> Bool {
@@ -59,6 +53,11 @@ extension LoomView {
     func releaseHeldPositionForNavigation(_ scroll: Element? = nil) {
         if let rowPage { return rowPage.holdPosition(nil, scroll, false, false) }
         heldRows.release(scroll, firstScroll: scrollIndex.first(in: runtime))
+    }
+    func land(_ position: LoomScrollPosition, in scroll: Element) -> CGFloat {
+        if let rowPage { rowPage.holdPosition(position, scroll, true, true) }
+        else { anchorNextUpdate(position, in: scroll); forceUpdate() }
+        return scroll.scrollPosition
     }
     private func visitHeldRows(_ visit: (Element, LoomHeldRow, ObjectIdentifier?) -> Void) {
         if let row = heldRows.first, let scroll = scrollIndex.first(in: runtime) { visit(scroll, row, nil) }

@@ -1,13 +1,6 @@
 import LoomGeometry
 
-public struct GridGeometry: Equatable {
-    public var columns: Int
-    public var cellWidth: CGFloat
-    public var spacing: CGFloat
-    public var rowSpacing: CGFloat
-    public var width: CGFloat
-    public var cellHeight: CGFloat
-
+extension GridGeometry {
     public static func of(_ e: Element, width: CGFloat) -> GridGeometry {
         let s = e.storedStyle
         let spacing = s.spacing ?? 8
@@ -22,68 +15,6 @@ public struct GridGeometry: Equatable {
         }
         let cell = max(0, (w - spacing * CGFloat(n - 1)) / CGFloat(n))
         return GridGeometry(columns: n, cellWidth: cell, spacing: spacing, rowSpacing: rowSpacing, width: w, cellHeight: s.cellHeight)
-    }
-
-    @inline(__always)
-    public func x(column: Int) -> CGFloat { CGFloat(column) * (cellWidth + spacing) }
-}
-
-extension Element {
-    @inline(__always)
-    public var isLazyGrid: Bool { gridGeometry != nil && isLazy }
-
-    package var isLazyGridCell: Bool {
-        guard let list = layoutParent, list.kind == .list else { return false }
-        return list.children.first?.isLazyGrid == true
-    }
-
-    public func gridSectionStart(_ i: Int) -> (start: Int, header: Bool) {
-        guard let s = sectionRows, !s.isEmpty else { return (0, false) }
-        let a = s.prefixEnd { $0 <= i }
-        guard a > 0 else { return (0, false) }
-        let h = s[a - 1]
-        return h == i ? (i, true) : (h + 1, false)
-    }
-
-    public func gridColumn(_ i: Int) -> Int? {
-        guard let g = gridGeometry else { return nil }
-        let (start, header) = gridSectionStart(i)
-        return header ? nil : (i - start) % g.columns
-    }
-
-    public func gridRowStart(_ i: Int) -> Int {
-        guard let g = gridGeometry else { return i }
-        let (start, header) = gridSectionStart(i)
-        return header ? i : start + (i - start) / g.columns * g.columns
-    }
-
-    public func gridCellRect(_ i: Int) -> CGRect? {
-        guard let g = gridGeometry, i >= 0, i < rowOffsets.count, rowHeights.count == rowOffsets.count else { return nil }
-        guard let col = gridColumn(i) else {
-            return CGRect(x: 0, y: rowOffsets[i], width: g.width, height: headerHeight(at: i))
-        }
-        let h = LayoutEngine.measured(rowHeights[i]) ? rowHeights[i] : rowHeightEstimate
-        return CGRect(x: g.x(column: col), y: rowOffsets[i], width: g.cellWidth, height: h)
-    }
-
-    public func lazyIndex(atMain y: CGFloat) -> Int? {
-        let offsets = rowOffsets
-        guard !offsets.isEmpty, offsets.count == rowCount else { return nil }
-        return max(0, offsets.prefixEnd { $0 <= y } - 1)
-    }
-
-    public func gridIndex(at p: CGPoint) -> Int? {
-        guard let g = gridGeometry else { return nil }
-        let offsets = rowOffsets
-        guard offsets.count == rowCount, let first = offsets.first else { return nil }
-        let last = max(0, offsets.prefixEnd { $0 <= (p.y < first ? first : p.y) } - 1)
-        let (section, header) = gridSectionStart(last)
-        if header { return last }
-        let start = last - (last - section) % g.columns
-        let pitch = g.cellWidth + g.spacing
-        guard pitch != 0, !p.x.isNaN else { return start }
-        let col = Int(min(CGFloat(g.columns - 1), max(0, (p.x + g.spacing / 2) / pitch)))
-        return min(start + col, last)
     }
 }
 
@@ -120,52 +51,12 @@ struct GridSectionCursor {
     }
 }
 
-struct GridAnchor {
-    let scrollID: ObjectIdentifier
-    let offset: CGFloat
-    var candidates: [(row: Element?, key: Value?, index: Int, y: CGFloat)] = []
-}
-
 extension Element {
-    func captureGridAnchor(editing: Bool) {
-        let s = lazyState
-        guard offsetsValid, s.rowsPlaced, rowCount > 0,
-              s.rowOffsets.count == rowCount, s.rowHeights.count == rowCount,
-              let grid = layoutParent, let (scroll, y, _) = LayoutEngine.contentTop(grid),
-              !scroll.sticksToBottom else { return }
-        let offset = scroll.scrollOffset.y
-        if let anchor = s.gridAnchor {
-            guard anchor.offset != offset, s.reflowFrom == Int.max, s.placeFrom == Int.max,
-                  !children.contains(where: { $0.subtreeNeedsLayout }) else { return }
-            s.gridAnchor = nil
-        }
-        let top = offset - y - grid.storedStyle.padding.top
-        guard offset > 0.5, offset <= scroll.maxScrollOffset, top >= 0, top < totalHeight else { return }
-        var anchor = GridAnchor(scrollID: ObjectIdentifier(scroll), offset: offset)
-        let first = gridRowStart(max(0, s.rowOffsets.prefixEnd { $0 <= top } - 1))
-        let end = top + scroll.frame.height
-        var i = first
-        while i < rowCount && s.rowOffsets[i] < end {
-            let h = s.rowHeights[i]
-            let height = LayoutEngine.measured(h) ? h : rowHeightEstimate
-            if height > 0.5, s.rowOffsets[i] + height > top + 0.5, !gridSectionStart(i).header {
-                let row = s.lazyRows?[i]
-                if row != nil || !editing {
-                    anchor.candidates.append((row, row?.key, i, s.rowOffsets[i] - top))
-                    if !editing { break }
-                }
-            }
-            i += 1
-        }
-        guard !anchor.candidates.isEmpty else { return }
-        s.gridAnchor = anchor
-    }
-
     func restoreGridAnchor() {
         let s = lazyState
         guard let anchor = s.gridAnchor else { return }
         s.gridAnchor = nil
-        guard let grid = layoutParent, let (scroll, y, _) = LayoutEngine.contentTop(grid),
+        guard let grid = layoutParent, let (scroll, y, _) = GridAnchor.contentTop(grid),
               ObjectIdentifier(scroll) == anchor.scrollID, scroll.scrollOffset.y == anchor.offset,
               !scroll.sticksToBottom else { return }
         guard let first = anchor.candidates.first, !s.rowOffsets.isEmpty else { return }
@@ -198,7 +89,7 @@ extension Element {
 extension LayoutEngine {
     func gridHeight(_ c: Element, _ i: Int, estimate: CGFloat) -> CGFloat {
         let h = c.lazyState.rowHeights[i]
-        return LayoutEngine.measured(h) ? h : estimate
+        return LoomRowGeometry.measured(h) ? h : estimate
     }
 
     func fillGrid(_ c: Element, from: Int, _ g: GridGeometry) {
@@ -259,7 +150,7 @@ extension LayoutEngine {
                     while i < stop {
                         os[i] = y
                         let h = hs[i]
-                        rowH = max(rowH, LayoutEngine.measured(h) ? h : estimate)
+                        rowH = max(rowH, LoomRowGeometry.measured(h) ? h : estimate)
                         i += 1
                     }
                     y += rowH + g.rowSpacing
@@ -267,7 +158,7 @@ extension LayoutEngine {
                 if i < n {
                     os[i] = y
                     let h = hs[i]
-                    y += (LayoutEngine.measured(h) ? h : headerEstimate) + g.rowSpacing
+                    y += (LoomRowGeometry.measured(h) ? h : headerEstimate) + g.rowSpacing
                     i += 1
                 }
             }
@@ -277,7 +168,7 @@ extension LayoutEngine {
     }
 
     private func resizeGridCells(_ s: ScrollState, height: CGFloat) {
-        updateGridCells(s) { _, old in LayoutEngine.measured(old) ? height : 0 }
+        updateGridCells(s) { _, old in LoomRowGeometry.measured(old) ? height : 0 }
     }
 
     private func clearUnrealizedGridCells(_ s: ScrollState) {
@@ -343,15 +234,11 @@ extension LayoutEngine {
                 let y0 = s.rowOffsets[i]
                 let h0 = gridHeight(c, i, estimate: rowEstimate)
                 if y0 + h0 < b.lo || y0 > b.hi {
-                    if place {
-                        row.needsLayout = true
-                        row.subtreeNeedsLayout = true
-                    }
-                    markDeferred(c)
+                    deferRow(row, in: c, place: place)
                     continue
                 }
             }
-            if place && !refillAll && !row.subtreeNeedsLayout && LayoutEngine.measured(s.rowHeights[i]) { continue }
+            if place && !refillAll && !row.subtreeNeedsLayout && LoomRowGeometry.measured(s.rowHeights[i]) { continue }
             var h: CGFloat = 0
             if uniform && !header {
                 h = g.cellHeight
@@ -365,13 +252,13 @@ extension LayoutEngine {
                 if c.estimatedRowHeight == 0 && h > 0 { c.estimatedRowHeight = h }
             }
             let old = s.rowHeights[i]
-            let measured = LayoutEngine.measured(old)
+            let measured = LoomRowGeometry.measured(old)
             if !measured || old != h {
                 if measured {
                     rowsResized = true
                     if !header && widthChanged { cellHeightChanged = true }
                 }
-                s.setRowHeight(i, LayoutEngine.stored(h))
+                s.setRowHeight(i, LoomRowGeometry.stored(h))
                 if i < changedFrom, measured || h != rowEstimate {
                     if measured && !uniform && !refillAll && sections.hasSibling(atLeast: max(old, h), for: i, columns: g.columns, heights: s.rowHeights) { continue }
                     changedFrom = i
@@ -409,14 +296,7 @@ extension LayoutEngine {
                 listWalks += 1
             }
             s.placeFrom = min(s.placeFrom, c.gridRowStart(min(changedFrom, max(0, count - 1))))
-            if !place && !e.needsLayout {
-                e.needsLayout = true
-                var p = e.parent
-                while let a = p, !a.subtreeNeedsLayout {
-                    a.subtreeNeedsLayout = true
-                    p = a.parent
-                }
-            }
+            if !place && !e.needsLayout { requirePlacement(e) }
         }
         if place {
             if s.gridAnchor != nil {
@@ -435,9 +315,7 @@ extension LayoutEngine {
                     let y0 = offsets[i]
                     let h0 = gridHeight(c, i, estimate: col == nil ? placeHeaderEstimate : placeEstimate)
                     if y0 + h0 < b.lo || y0 > b.hi {
-                        row.needsLayout = true
-                        row.subtreeNeedsLayout = true
-                        markDeferred(c)
+                        deferRow(row, in: c)
                         continue
                     }
                 }
@@ -505,14 +383,5 @@ extension LayoutEngine {
             k = end
         }
         return CGSize(width: g.width, height: cells.isEmpty ? 0 : max(0, y - g.rowSpacing))
-    }
-}
-
-extension Element {
-    public var unrealisedRevealId: String? {
-        guard kind == .hscroll else { return nil }
-        let id = style.text
-        guard !id.isEmpty, revealed.id != id, LayoutEngine.descendant(of: self, id: id) == nil else { return nil }
-        return id
     }
 }

@@ -89,7 +89,7 @@ impl Arrival {
         let items = &self.record.items;
         let grouped = matches!(items.last().map(|i| &i.shape), Some(Shape::Group(Group::Over(_), _)));
         for (i, item) in items.iter().enumerate() {
-            let mut shape = copy_shape(&item.shape, &self.record, frame, 0, Default::default())?;
+            let mut shape = copy_shape(&item.shape, &self.record, frame, 0, Default::default(), 1.)?;
             if !grouped {
                 adjust_opacity(&mut shape, &mut frame.stops, alpha);
             } else if i + 1 == items.len() && let Shape::Group(Group::Over(a), _) = &mut shape {
@@ -213,7 +213,7 @@ impl Source {
         let mut whole = Recorded::default();
         for (record, items) in [(first, &self.items), (second, &below.items)] {
             for item in &record.items[items.clone()] {
-                let Ok(shape) = copy_shape(&item.shape, record, &mut whole, 0, Default::default()) else { return };
+                let Ok(shape) = copy_shape(&item.shape, record, &mut whole, 0, Default::default(), 1.) else { return };
                 whole.items.push(Item { clip: item.clip, shape, curve: item.curve });
             }
         }
@@ -350,7 +350,7 @@ pub(super) fn walk(
     for (index, &cut) in cuts.iter().enumerate() {
         let before = stage(|s| s.frame.items.len());
         let after = if let Some(ghosts) = ghosts.filter(|_| !scene.exits.samples.is_empty()) {
-            ghosts.draw(scene, batch, false, Some(cut), Some(alpha), |sample| sample.scope == Some(scope.start))?;
+            ghosts.draw(scene, batch, Some(cut), Some(alpha), |sample| sample.scope == Some(scope.start))?;
             stage(|s| s.frame.items.len())
         } else {
             before
@@ -361,7 +361,7 @@ pub(super) fn walk(
         }
     }
     batch.keeps_wholes = keeps_wholes;
-    if !even(batch.exit_space) {
+    if !batch.exit_space.straight() {
         return Ok(());
     }
     let boundary = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| boundaries.get(at)).ok_or(Error::Group);
@@ -657,7 +657,7 @@ pub(super) fn preserve(sources: &mut [Source]) {
             let stops = local.stops.len();
             let mut ok = true;
             for item in items {
-                match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default()) {
+                match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default(), 1.) {
                     Ok(shape) => local.items.push(Item {
                         clip: item.clip,
                         shape,
@@ -713,9 +713,8 @@ pub(super) fn clipped(
         && scene.exits.opens(body.start)
         && let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0)
     {
-        groups.draw(scene, batch, true, None, Some(alpha), |sample| sample.host == Some(element))?;
         walk(batch, scene, body, alpha, draw)?;
-        groups.draw(scene, batch, false, None, Some(alpha), |sample| sample.host == Some(element))
+        groups.draw(scene, batch, None, Some(alpha), |sample| sample.host == Some(element))
     } else {
         walk(batch, scene, body, alpha, draw)
     }
@@ -764,9 +763,8 @@ impl Groups {
         batch: &mut Batch<'_>,
         clip: Option<Frame>,
     ) -> Result<(), Error> {
-        self.draw(scene, batch, true, None, None, |sample| sample.host.is_none())?;
         runtime_batch::submit(frame, batch, clip)?;
-        self.draw(scene, batch, false, None, None, |sample| sample.host.is_none())?;
+        self.draw(scene, batch, None, None, |sample| sample.host.is_none())?;
         runtime_batch::front(frame, scene, batch)
     }
 
@@ -774,7 +772,6 @@ impl Groups {
         &self,
         scene: &drawing::Scene,
         batch: &mut Batch<'_>,
-        sinks: bool,
         before: Option<usize>,
         alpha: Option<f64>,
         belongs: impl Fn(&drawing::ExitSample) -> bool,
@@ -783,7 +780,7 @@ impl Groups {
             .exits
             .samples
             .iter()
-            .filter(|s| s.sinks == sinks && s.before == before && belongs(s))
+            .filter(|s| s.before == before && belongs(s))
         {
             let posed = |source: &Source| source.entered.map_or(sample.pose, |drawn| sample.pose.since(drawn));
             let space = batch.exit_space;
@@ -872,8 +869,8 @@ impl Groups {
                     }))
                 };
                 let placement = |delta: drawing::Affine| {
-                    let shift = |by: f64, factor: f64, start: f64| by * from.a + (1. - factor) * start;
-                    drawing::Affine { tx: shift(delta.tx, delta.a, from.tx), ty: shift(delta.ty, delta.d, from.ty), ..delta }
+                    let shift = |by: f64, factor: f64, start: f64| by + (1. - factor) * start;
+                    drawing::Affine { tx: shift(delta.tx * from.a, delta.a, from.tx), ty: shift(delta.ty * from.d, delta.d, from.ty), ..delta }
                 };
                 let reaches_corner = geometry.map_or(reaches_corner, |geometry| {
                     if batch.depth == 0 || !is_even { return false; }
@@ -924,8 +921,8 @@ impl Groups {
                         }
                     }
                     let repositions = scales || geometry.is_some();
-                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || batch.has_edge);
-                    if (repositions || batch.has_edge) && seen.is_none() {
+                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || transformed || batch.has_edge);
+                    if (repositions || transformed || batch.has_edge) && seen.is_none() {
                         return Ok(());
                     }
                     let has_skipped = !scene.exits.skipped.is_empty()
@@ -989,7 +986,7 @@ impl Groups {
                                 }
                                 return Ok(Some((drop, factor, clip, item.curve)));
                             }
-                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
+                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default(), 1.)?;
                             if let Shape::Image(image) = &mut shape
                                 && let Some((_, hosted)) = source.media.range(..=local).rev().find(|(_, hosted)| hosted.shows(image))
                                 && let Some(picture) = batch.runtime.and_then(|f| f.resources.grouped_media().iter()
@@ -1060,7 +1057,7 @@ impl Groups {
                                 }
                                 clip = if geometry.is_some() || own.is_none() && covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, size, place).intersect(seen) };
                             } else if let Some(seen) = &seen {
-                                clip = if geometry.is_some() { *seen } else { clip.intersect(seen) };
+                                clip = if geometry.is_some() || transformed && own.is_none() && covers(&item.clip, &item.shape) { *seen } else { clip.intersect(seen) };
                             }
                             if scales && let Shape::Group(_, bounds) = &mut shape {
                                 *bounds = super::layer::whole_pixels(*bounds, s.scale).intersect(seen.as_ref().unwrap_or(bounds));
@@ -1132,8 +1129,8 @@ impl Groups {
                         turned_layer(batch, start, turn, opacity)?;
                     }
                 }
-                if blur && !soft::loom_blur_end((pose.blur_radius * to.a) as f32) {
-                    return Err(Error::Effect);
+                if blur {
+                    soft::loom_blur_end((pose.blur_radius * to.a) as f32);
                 }
             }
         }
@@ -1142,7 +1139,7 @@ impl Groups {
 }
 
 fn placed(from: Affine, pose: Pose, [x, y]: [f64; 2], to: Affine) -> Affine {
-    let inner = Affine { a: 1. / from.a, d: 1. / from.a, tx: -from.tx / from.a, ty: -from.ty / from.a, ..Affine::IDENTITY };
+    let inner = Affine { a: 1. / from.a, d: 1. / from.d, tx: -from.tx / from.a, ty: -from.ty / from.d, ..Affine::IDENTITY };
     let pose = Affine {
         a: pose.scale,
         d: pose.scale,
@@ -1615,6 +1612,7 @@ pub(super) fn adjust_opacity(
         Shape::Pattern(pattern) => adjust(&mut pattern.opacity),
         Shape::Turned(turned) => adjust(&mut Rc::make_mut(turned).opacity),
         Shape::Backdrop(drop) => drop.place(drop.bounds, 1., factor as f32),
+        Shape::Glass(glass) => return replay::fade_glass(glass, factor),
         Shape::Masked(inner, _) => return adjust_opacity(inner, stops, factor),
         _ => return false,
     }
@@ -1627,6 +1625,7 @@ pub(super) fn copy_shape(
     next: &mut Recorded,
     depth: usize,
     by: gpui::Point<gpui::Pixels>,
+    scale: f32,
 ) -> Result<Shape, Error> {
     if depth > super::MAX_GROUP_DEPTH {
         return Err(Error::Limit);
@@ -1646,12 +1645,12 @@ pub(super) fn copy_shape(
         at as u32
     };
     let copied = match shape {
-        Shape::Glass(glass) if still => Shape::Glass(glass.clone()),
+        Shape::Glass(glass) => Shape::Glass(replay::place_glass(glass, by, scale).ok_or(Error::Effect)?),
         Shape::Turned(v) if still => Shape::Turned(v.clone()),
         Shape::Backdrop(v) if still => Shape::Backdrop(v.clone()),
         Shape::Specks(v) if still => Shape::Specks(v.clone()),
         Shape::Masked(value, clips) if still => Shape::Masked(
-            Box::new(copy_shape(value, old, next, depth + 1, by)?),
+            Box::new(copy_shape(value, old, next, depth + 1, by, scale)?),
             clips.clone(),
         ),
         other => replay::moved(other, by, copy_stops).ok_or(Error::Effect)?,
@@ -1708,7 +1707,7 @@ mod tests {
         };
         let shown = pattern(rect(10., 20., 200., 100.), rect(10., 20., 80., 100.), 8., 0.5);
         let mut next = Recorded::default();
-        let mut leaving = copy_shape(&shown, &Recorded::default(), &mut next, 0, point(px(4.), px(6.))).unwrap();
+        let mut leaving = copy_shape(&shown, &Recorded::default(), &mut next, 0, point(px(4.), px(6.)), 1.).unwrap();
         assert!(leaving == pattern(rect(14., 26., 200., 100.), rect(14., 26., 80., 100.), 8., 0.5));
         assert!(shifts(&leaving));
         stretch(&mut leaving, 0.5, |value, axis| value * 0.5 + [3., -5.][axis]);
@@ -1819,7 +1818,7 @@ mod tests {
         let old = Recorded { stops: vec![(0., gpui::red()), (1., gpui::blue())], ..Default::default() };
         let mut next = Recorded { stops: vec![(0., gpui::black())], ..Default::default() };
         let gradient = blended(Fill::Gradient { angle: 0., start: 0, len: 2 });
-        let mut moved = copy_shape(&gradient, &old, &mut next, 0, by).unwrap();
+        let mut moved = copy_shape(&gradient, &old, &mut next, 0, by, 1.).unwrap();
         assert!(moved == Shape::Blend(blend, bounds + by, Default::default(), Fill::Gradient { angle: 0., start: 1, len: 2 }));
         assert!(adjust_opacity(&mut moved, &mut next.stops, 0.5));
         assert_eq!(next.stops.iter().map(|(_, ink)| ink.a).collect::<Vec<_>>(), [1., 128. / 255., 128. / 255.]);
@@ -1924,7 +1923,6 @@ mod tests {
             scope: None,
             host: None,
             before: None,
-            sinks: false,
             frame,
             anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
@@ -2000,7 +1998,6 @@ mod tests {
             scope: Some(0),
             host: None,
             before: None,
-            sinks: false,
             frame,
             anchor: [0.5; 2],
             pose: Pose {
@@ -2146,7 +2143,6 @@ mod tests {
             scope: None,
             host: None,
             before: None,
-            sinks: false,
             frame,
             anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
@@ -2162,7 +2158,7 @@ mod tests {
         });
         host::begin(viewport, 1.);
         let mut batch = Batch::new(DisplayList::default(), false);
-        groups.draw(&scene, &mut batch, false, None, None, |_| true).unwrap();
+        groups.draw(&scene, &mut batch, None, None, |_| true).unwrap();
         let direct = LoomBackdrop { blur: (blur * scale) as f32, opacity: 0.5, ..look };
         assert!(loom_backdrop(2., 2., 36., 36., 0., 0., 0., 0., direct, (&[][..]).into()));
         let built = host::end();
@@ -2217,7 +2213,6 @@ mod tests {
             scope: Some(0),
             host: None,
             before: None,
-            sinks: false,
             frame: position.bounds(frame),
             anchor: [0.5; 2],
             pose: Pose { offset: Point { x: 0., y: 0. }, scale: 1., opacity: 1., blur_radius: 0., blur_own: 0. },
@@ -2348,7 +2343,6 @@ mod tests {
             scope: Some(0),
             host: None,
             before: None,
-            sinks: false,
             frame: pic_frame,
             anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
@@ -2368,7 +2362,7 @@ mod tests {
         host::begin(rect(0., 0., 64., 64.), 1.);
         let mut batch = Batch::new(DisplayList::default(), false);
         batch.scroll_snap = snaps[1];
-        groups.draw(&scene, &mut batch, false, None, None, |_| true).unwrap();
+        groups.draw(&scene, &mut batch, None, None, |_| true).unwrap();
         let built = host::end();
         host::swap(&mut local);
         built.frame.clone().unwrap()

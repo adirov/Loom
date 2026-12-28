@@ -1,0 +1,18 @@
+meta structuralAnimation = 0.25
+state names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
+state log = "none"
+
+func moved(l, from, to) {
+    let rest = slice(l, 0, from) + slice(l, from + 1, count(l))
+    return slice(rest, 0, to) + [l[from]] + slice(rest, to, count(rest))
+}
+
+VStack(spacing: 0) {
+    ScrollView {
+        List {
+            for n in names key n { ZStack { }.frame(width: 200, height: 40).background("#d94a4a") }
+                .rowHeight(40).onMove(hold: true) { names = moved(names, from, to); log = "\(from)>\(to)" }
+        }
+    }.frame(width: 200, height: 200)
+    Text(log).frame(height: 20)
+}.frame(width: 200, height: 220)

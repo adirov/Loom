@@ -1561,7 +1561,7 @@ fn fading_in_visits_the_chosen_and_visible_branch() {
         page.paints[panel as usize].clips = true;
         page.paints[clipper as usize].clips = clips;
         if overscan {
-            page.look_ahead(clipper, 1.);
+            page.look_ahead(clipper, 1., 0.);
         }
         page.paints[clipper as usize].opacity = opacity;
         page.effects.insert(panel, eased(0.2).into());
@@ -1755,7 +1755,7 @@ fn a_ring_in_a_view_hidden_by_its_keyframes_starts_when_the_view_is_first_seen()
             (0..=8).map(|tick| arc_at(tick, &mut page, &mut scene)).last().flatten()
         });
         assert!(alone.is_some());
-        assert_eq!(alone == leaving, !is_native);
+        assert_eq!(alone, leaving, "native={is_native}");
     }
 }
 

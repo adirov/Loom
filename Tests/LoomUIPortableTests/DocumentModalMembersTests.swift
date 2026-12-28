@@ -86,9 +86,7 @@ final class DocumentModalMembersTests: XCTestCase {
     }
 
     func testAnEventOfAnotherWindowIsNoInput() {
-        let window = Window(), event = InputEventStub()
-        event.eventKind = .keyDown
-        event.keyCode = 53
+        let window = Window(), event = InputEventStub(.keyDown, key: 53)
         XCTAssertNil(LoomDocumentModal.Input(event, in: window))
         event.eventWindow = Window()
         XCTAssertNil(LoomDocumentModal.Input(event, in: window))
@@ -97,9 +95,7 @@ final class DocumentModalMembersTests: XCTestCase {
     }
 
     func testAPressIsNeverReadAsTheKeyWithTheSameCode() {
-        let window = Window(), event = InputEventStub()
-        event.eventWindow = window
-        event.keyCode = 53
+        let window = Window(), event = InputEventStub(.primaryDown, in: window, key: 53)
         for kind in [LoomEventKind.primaryDown, .secondaryDown] {
             event.eventKind = kind
             XCTAssertEqual(LoomDocumentModal.Input(event, in: window), .press)

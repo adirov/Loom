@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimationCA
 
 public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
     private let textKit: TextKitLayout
@@ -37,7 +38,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
     public var undoManager: UndoManager? { undoHistory }
 
     var spellDocumentTag: Int?
-    private var baseInk: [LoomContextPaint] = []
+    private let insertionPoint = LoomActionlessCALayer()
 
     public init(attributes: [NSAttributedString.Key: Any] = [.font: LoomFont.systemFont(ofSize: LoomFont.systemFontSize), .foregroundColor: NSColor.textColor], textContainer: NSTextContainer? = nil) {
         textKit = TextKitLayout(textContainer)
@@ -54,6 +55,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
     }
 
     deinit {
+        insertionPoint.removeFromSuperlayer()
         if let spellDocumentTag { NSSpellChecker.shared.closeSpellDocument(withTag: spellDocumentTag) }
     }
 
@@ -69,6 +71,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
     }
 
     override func didDetach(from view: LoomView) {
+        insertionPoint.removeFromSuperlayer()
         view.setContextualPaint(nil)
         if backgroundColor != nil { view.layer?.backgroundColor = nil }
     }
@@ -91,20 +94,16 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         return allowsCommand(action)
     }
 
-    public func allowsCommand(_ action: Selector) -> Bool? {
-        commandValidator?(action) ?? allowsAction(NSStringFromSelector(action))
-    }
+    public func allowsCommand(_ action: Selector) -> Bool? { commandValidator?(action) ?? allowsAction(NSStringFromSelector(action)) }
 
     public func performCommand(_ action: Selector, sender: Any?) -> Bool {
-        if let commandHandler, commandHandler(action, sender) { return true }
-        return performAction(NSStringFromSelector(action), sender: sender)
+        commandHandler?(action, sender) == true || performAction(NSStringFromSelector(action), sender: sender)
     }
 
     public func acceptsFirstMouse(_ event: NSEvent?) -> Bool? {
         guard let event, let view else { return false }
         let point = view.convert(event.locationInWindow, from: nil)
-        if firstMouseHandler?(event, point) == true { return true }
-        return pointInSelection(point)
+        return firstMouseHandler?(event, point) == true || pointInSelection(point)
     }
 
     override func routePointer(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
@@ -113,9 +112,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         return pressHandler(event, point) { self.handlePointer(event, at: point) }
     }
 
-    public func handlePointer(_ event: NSEvent, at point: CGPoint) -> Bool {
-        press(event, at: point)
-    }
+    public func handlePointer(_ event: NSEvent, at point: CGPoint) -> Bool { press(event, at: point) }
 
     override func inputMethodTakes(_ event: LoomInputEvent) -> Bool {
         guard let event = event as? NSEvent else { return false }
@@ -129,31 +126,44 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         _ = view?.autoscroll(with: event)
     }
 
-    override func revealInEnclosingView(_ rect: CGRect) {
-        if let view, view.enclosingScrollView != nil { view.scrollToVisible(rect) }
-    }
+    override func revealInEnclosingView(_ rect: CGRect) { if let view, view.enclosingScrollView != nil { view.scrollToVisible(rect) } }
 
-    override func announceTextChange() {
-        if let view { NSAccessibility.post(element: view, notification: .valueChanged) }
-    }
+    override func announceTextChange() { if let view { NSAccessibility.post(element: view, notification: .valueChanged) } }
 
-    override func announceSelectionChange() {
-        if let view { NSAccessibility.post(element: view, notification: .selectedTextChanged) }
-    }
+    override func announceSelectionChange() { if let view { NSAccessibility.post(element: view, notification: .selectedTextChanged) } }
 
     public var paint: LoomContextPaint {
         .group(ink(basePaint(selectionRects())) + ink(caretPaint()))
     }
 
+    override func restartBlink() {
+        caretVisible = true
+        insertionPoint.removeAnimation(forKey: "blink")
+    }
+
     override func display(_ base: [TextEditorPaint]?, caret: [TextEditorPaint], invalidating area: CGRect?) {
         guard let view else { return }
-        if let base { baseInk = ink(base) }
-        let paint = LoomContextPaint.group(baseInk + ink(caret))
-        if let area {
-            view.setContextualPaint(paint, invalidating: area)
-        } else {
-            view.setContextualPaint(paint)
+        if let base {
+            let paint = LoomContextPaint.group(ink(base))
+            if let area {
+                view.setContextualPaint(paint, invalidating: area)
+            } else {
+                view.setContextualPaint(paint)
+            }
         }
+        guard case let .caret(place)? = caret.first, let root = view.layer, place.intersects(view.bounds) else {
+            insertionPoint.removeFromSuperlayer()
+            return
+        }
+        let rect = place.intersection(view.bounds)
+        if insertionPoint.frame != rect { insertionPoint.frame = rect }
+        if insertionPoint.backgroundColor != caretColor.cgColor { insertionPoint.backgroundColor = caretColor.cgColor }
+        if insertionPoint.superlayer !== root { root.addSublayer(insertionPoint) }
+        guard caretBlinkInterval > 0, insertionPoint.animation(forKey: "blink") == nil else { return }
+        let blink = CAKeyframeAnimation("opacity", values: [1, 0], times: [0, 0.5, 1], seconds: caretBlinkInterval * 2, mode: .discrete)
+        blink.repeatCount = .infinity
+        blink.isRemovedOnCompletion = false
+        insertionPoint.add(blink, forKey: "blink")
     }
 
     private func ink(_ items: [TextEditorPaint]) -> [LoomContextPaint] {
@@ -237,9 +247,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         }
     }
 
-    override func showMisspelling(_ word: String) {
-        NSSpellChecker.shared.updateSpellingPanel(withMisspelledWord: word)
-    }
+    override func showMisspelling(_ word: String) { NSSpellChecker.shared.updateSpellingPanel(withMisspelledWord: word) }
 
     override func performHostAction(_ name: String, sender: Any?) -> Bool {
         switch name {
@@ -269,13 +277,9 @@ final class EditorUndoManager: UndoManager, TextEditorHistory {
     var allowsChanges: (() -> Bool)?
     var didApply: (() -> Void)?
 
-    override var canUndo: Bool {
-        allowsChanges?() != false && (hasPendingGroup?() == true || super.canUndo)
-    }
+    override var canUndo: Bool { allowsChanges?() != false && (hasPendingGroup?() == true || super.canUndo) }
 
-    override var canRedo: Bool {
-        allowsChanges?() != false && super.canRedo
-    }
+    override var canRedo: Bool { allowsChanges?() != false && super.canRedo }
 
     private var applying = false
 
@@ -291,23 +295,13 @@ final class EditorUndoManager: UndoManager, TextEditorHistory {
         }
     }
 
-    override func undo() {
-        apply { super.undo() }
-    }
-
-    override func redo() {
-        apply { super.redo() }
-    }
-
-    override func undoNestedGroup() {
-        apply { super.undoNestedGroup() }
-    }
+    override func undo() { apply { super.undo() } }
+    override func redo() { apply { super.redo() } }
+    override func undoNestedGroup() { apply { super.undoNestedGroup() } }
 
     func register(for editor: LoomTextEditor, _ action: @escaping (LoomTextEditor) -> Void) {
         registerUndo(withTarget: editor, handler: action)
     }
 
-    func removeActions(of editor: LoomTextEditor) {
-        removeAllActions(withTarget: editor)
-    }
+    func removeActions(of editor: LoomTextEditor) { removeAllActions(withTarget: editor) }
 }

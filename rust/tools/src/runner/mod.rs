@@ -24,7 +24,7 @@ use crate::{
     files,
     fixture::{self, Block},
     protocol::{encode, object},
-    scenario::Scenarios,
+    scenario::{Scenario, Scenarios},
 };
 use loom_compiler::{Document, Options, libraries::Libraries};
 use loom_runtime::environment::{Translations, asks_letters};
@@ -394,7 +394,10 @@ impl<'a> Runner<'a> {
         functions: Functions,
     ) -> Result<Prepared<'r>, String> {
         let fonts = match self.env.fonts {
-            Fonts::Host(_) if doc.functions.iter().any(|name| asks_letters(name)) => {
+            Fonts::Host(open)
+                if doc.functions.iter().any(|name| asks_letters(name))
+                    && open(&Scenario::default()).text_queries().is_none() =>
+            {
                 eprintln!("this page measures text itself, so its letters are 7×16 pt");
                 Fonts::Fixed
             }

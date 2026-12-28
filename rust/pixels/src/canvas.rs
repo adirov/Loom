@@ -66,6 +66,16 @@ impl Canvas {
         self.pixels.as_flattened()
     }
 
+    pub fn replace_bytes(&mut self, bytes: &[u8]) -> bool {
+        let pixels = self.pixels.as_flattened_mut();
+        if bytes.len() != pixels.len() {
+            return false;
+        }
+        pixels.copy_from_slice(bytes);
+        self.used = self.whole.clone();
+        true
+    }
+
     pub fn is_clear(&self) -> bool {
         self.used.rows.clone().all(|row| self.line(row, &self.used.columns).iter().all(|level| *level == [0; 4]))
     }

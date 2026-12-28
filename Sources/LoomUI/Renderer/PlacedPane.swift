@@ -10,6 +10,10 @@ public protocol PlacedPane: LoomHostView {
     func takeFocus(step: Int32)
 }
 
+public protocol NativePane: PlacedPane {
+    var coverage: (areas: [CGRect], isReachable: Bool) { get set }
+}
+
 public struct PaneText {
     let caret: CGRect
     let fontSize: Double
@@ -35,6 +39,6 @@ public protocol PaintedPane: PlacedPane, LoomFocusObserver {
     var text: PaneText? { get }
     func edit(_ change: PaneEdit)
     func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32)
-    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32)
+    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool
 }
 #endif

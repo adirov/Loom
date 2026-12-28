@@ -2,9 +2,10 @@
 
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_charts::{
-    ChartData, ChartKind, HitTest, Life, PieCount, PieLayout, PlotInput, PlotLayout, Point,
-    Samples, Sector, Series, Size, Span, XFormat, XTicks, decimate_bars, decimate_stacked,
-    hit_test, simulate, tracks, vertical_scale, x_ticks, y_range,
+    ChartData, ChartKind, HitTest, Life, PieCount, PieLayout, PieSlice, PlotInput, PlotLayout,
+    Point, Samples, Sector, Series, Size, Span, XFormat, XTicks, cut_pie, decimate_bars,
+    decimate_stacked, hit_angles, hit_test, simulate, tracks, vertical_scale, weight_at, x_ticks,
+    y_range,
 };
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -404,6 +405,31 @@ pub(crate) fn hit(x: &[f64], test: HitTest) -> LoomChartPoint {
     })
 }
 
+pub(crate) fn slices(
+    data: u64,
+    range: Span,
+    selected: usize,
+    weights: &[f64],
+    output: &mut [PieSlice],
+) -> usize {
+    let Some(data) = find::<ChartData>(data) else {
+        return 0;
+    };
+    let weight = |index| weight_at(weights, index);
+    cut_pie(&data, weight, range, Some(selected), output)
+}
+
+pub(crate) fn slice_hit(
+    point: LoomChartPoint,
+    center: LoomChartPoint,
+    radius: f64,
+    angles: &[LoomChartPoint],
+) -> Option<usize> {
+    let place = |LoomChartPoint { x, y }| Point { x, y };
+    let angles = angles.iter().map(|angle| [angle.x, angle.y]);
+    hit_angles(place(point), place(center), radius, angles)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LoomPieCount {
@@ -632,6 +658,24 @@ mod tests {
         assert_eq!(Arc::strong_count(&kept), 4);
         assert!(free(id) && charts.into_iter().all(free));
         assert_eq!(Arc::strong_count(&kept), 1);
+    }
+
+    #[test]
+    fn slices_need_room_for_every_series_and_take_missing_weights_as_one() {
+        let id = keep_data(&[0.0, 1.0, 2.0], &[vec![1.0, 2.0, 3.0], vec![6.0]]);
+        let mut out = [PieSlice::default(); 2];
+        let ask = |selected, weights: &[f64], out: &mut [PieSlice]| {
+            slices(id, Span::new(0.0, 1.0), selected, weights, out)
+        };
+        assert_eq!(ask(usize::MAX, &[], &mut out[..1]), 0);
+        assert_eq!(ask(usize::MAX, &[], &mut out), 2);
+        assert_eq!((out[0].sum, out[1].percent), (6.0, 50));
+        assert_eq!(ask(usize::MAX, &[0.5], &mut out), 2);
+        assert_eq!((out[0].sum, out[1].percent), (3.0, 67));
+        assert_eq!(ask(2, &[1.0], &mut out), 1);
+        assert_eq!((out[0].sum, out[0].percent), (3.0, 100));
+        assert!(free(id));
+        assert_eq!(ask(usize::MAX, &[], &mut out), 0);
     }
 
     #[test]

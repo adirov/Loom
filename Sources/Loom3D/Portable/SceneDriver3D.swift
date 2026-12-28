@@ -160,10 +160,10 @@ public final class SceneDriver3D {
     public var width: Int { asciiPass?.width ?? raster.width }
     public var height: Int { asciiPass?.height ?? raster.height }
 
-    public func sync(_ element: Element, primary: Bool = true) {
+    public func sync(_ element: Element, primary: Bool = true, viewport: CGSize? = nil) {
+        if let viewport { element.place(viewport) }
         if self.primary != primary {
-            self.primary = primary
-            core.lastTick = scene.time
+            (self.primary, core.lastTick) = (primary, scene.time)
             if let physics { applyTiming(physics) }
         }
         let step = core.sync(element, configure: configure, syncPhysics: syncPhysics)

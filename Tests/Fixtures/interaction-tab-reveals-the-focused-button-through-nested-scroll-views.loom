@@ -1,0 +1,14 @@
+ScrollView {
+    VStack(spacing: 0) {
+        Button("First") {}.frame(height: 32).id("first")
+        Rect().frame(height: 420)
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 160)
+                Button("Nested") {}.frame(height: 32).id("nested")
+                Rect().frame(height: 160)
+            }.fillWidth()
+        }.frame(height: 96).id("inner")
+        Rect().frame(height: 400)
+    }.fillWidth()
+}.id("outer")

@@ -122,3 +122,29 @@ VStack {
     .unwrap();
     assert!(crate::free(id));
 }
+
+#[test]
+fn a_looping_image_emitter_does_not_wake_the_mac_page() {
+    use crate::page::{Output, motion, motion_tests, step};
+    let source = r##"state shown = false
+        if shown {
+            Particles(image: "star", shape: "circle", mode: "surface", width: 0.7, height: 0.7,
+                birthRate: 20, lifetime: 1.5, velocity: 10, velocityRange: 3, scale: 0.2, scaleRange: 0.16,
+                direction: 0, emissionRange: 360, colors: ["#ffbe2700", "#ffbe27", "#ffbe27", "#ffbe2700"])
+                .frame(width: 82, height: 36)
+        }"##;
+    let page = motion_tests::hosted(motion_tests::test_page(source));
+    let packet = motion_tests::packet(Some(true), None);
+    assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+    let answer = motion(page);
+    let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+    assert_eq!(bytes[0] & 1, 0);
+    assert_eq!(f64::from_le_bytes(bytes[1..9].try_into().unwrap()), f64::INFINITY);
+    crate::with_page_snapshot(page, |snapshot| {
+        let tree = super::Presenter::default().collect(snapshot, 2., &mut None).unwrap();
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 13).count(), 1);
+        assert!(!tree.nodes.iter().any(|(_, n)| n.style.kind == IMAGE));
+    })
+    .unwrap();
+    assert!(crate::free(answer.id) && crate::free(page));
+}

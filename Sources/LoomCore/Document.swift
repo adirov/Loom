@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public enum NodeKind: UInt8, CaseIterable {
     case vstack = 0
@@ -879,14 +880,15 @@ struct LoomDocumentFactsBox: Hashable {
 }
 
 package enum LoomSwiftTrial {
+    package static let rustOnly = loomRustOnly
     #if DEBUG
-    package static var enabled = ProcessInfo.processInfo.environment["TG_LOOM_SWIFT_OFF"] == "1" && ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
+    package static var enabled = rustOnly || ProcessInfo.processInfo.environment["TG_LOOM_SWIFT_OFF"] == "1" && ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
     #else
-    package static let enabled = false
+    package static let enabled = rustOnly
     #endif
     private static let lock = NSLock()
     package static func write(_ kind: String, _ page: String, _ caller: String, _ reason: String) -> String? {
-        let line = [kind, page, caller, reason].map { $0.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t") + "\n"
+        let line = [kind, page, caller, reason].map { $0.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t") + "\n"
         guard let path = ProcessInfo.processInfo.environment["TG_RUST_UI_LOG"] else { NSLog("[rust-ui] %@", line); return nil }
         lock.lock(); defer { lock.unlock() }
         if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
@@ -900,8 +902,8 @@ public struct Document: Hashable {
     public static let magic: [UInt8] = Array("LOOM".utf8)
     public static let formatVersion: UInt16 = 10
 
-    public var title: String
-    public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state) } }
+    public var title: String { didSet { facts = LoomDocumentFactsBox() } }
+    public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state); facts = LoomDocumentFactsBox() } }
     private var slotIndex: LoomSlotIndex
     public var exprs: [Expr] { didSet { facts = LoomDocumentFactsBox() } }
     public var actions: [Action] {
@@ -914,18 +916,19 @@ public struct Document: Hashable {
     public var nodes: [Node] { didSet { facts = LoomDocumentFactsBox() } }
     public var root: Int32 { didSet { facts = LoomDocumentFactsBox() } }
     private var facts = LoomDocumentFactsBox()
-    public var functions: [String]
+    public var functions: [String] { didSet { facts = LoomDocumentFactsBox() } }
     public var handlers: [Handler]
     public var sources: [Source]
-    public var meta: LoomRecord
-    public var vectors: [LoomVector]
+    public var meta: LoomRecord { didSet { facts = LoomDocumentFactsBox() } }
+    public var vectors: [LoomVector] { didSet { facts = LoomDocumentFactsBox() } }
     private var symbolSlot = LoomDebugSymbolSlot()
-    #if DEBUG
     package var pageID: String {
         get { symbolSlot.pageID ?? rustSignature }
         set { symbolSlot.pageID = newValue }
     }
-    #endif
+    package func refused(_ reason: String, _ caller: StaticString, _ id: String) {
+        _ = LoomSwiftTrial.write("refused." + reason, pageID, String(describing: caller), id.isEmpty ? "-" : id)
+    }
     package var rustSignature: String { "\(nodes.count).\(exprs.count).\(actions.count).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") }
     public var symbols: LoomDebugSymbols? {
         get { symbolSlot.symbols }

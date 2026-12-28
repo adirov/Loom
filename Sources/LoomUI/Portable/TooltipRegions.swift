@@ -39,9 +39,8 @@ extension LoomHitPoseHost {
         }
         let shown = pose(e).map { $0.concatenating(toRoot) } ?? toRoot
         let visible = e.frame.applying(shown).intersection(clip)
-        let onScreen = LoomTooltipSyncPlan.isVisibleOnScreen(isNull: visible.isNull, width: visible.width, height: visible.height)
-        guard onScreen || escapesFrame(e) else { return }
-        if onScreen, !e.style.tooltip.isEmpty { found.append(LoomTooltipRegion(rect: visible, text: e.style.tooltip)) }
+        guard !visible.isEmpty || escapesFrame(e) else { return }
+        if !visible.isEmpty, !e.style.tooltip.isEmpty { found.append(LoomTooltipRegion(rect: visible, text: e.style.tooltip)) }
         guard !e.children.isEmpty else { return }
         var inner = e.frame.origin
         if e.kind.isScroll {

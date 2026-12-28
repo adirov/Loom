@@ -121,6 +121,8 @@ the host registers it once, `view.childDocuments["wallet.card"] = LoomChildDocum
 
 ## Hosted layers that move
 
+Use a source beginning with `layer:` for media supplied only by the layer factory. For example, place `Media("layer:movie:42").hitThrough()` over an image in a clipped stack. The factory receives the whole name. On a Mac the Rust page keeps this layer in the painted tree even beside native controls. It inherits the stack’s clip and row motion, including a floating row pin. Keep the image in the stack so it shows while the player has no frame.
+
 A hosted layer takes its element's size at once, while the element's own layer may be springing to it. One whose own sublayers must move with the element adopts `LoomHostedMotionLayer`:
 ```swift
 final class VideoMedia: LoomHostedMotionLayer {

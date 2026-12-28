@@ -34,6 +34,7 @@ pub mod export;
 pub mod files;
 pub mod find;
 pub mod mcp;
+pub mod overrides;
 pub mod preview;
 #[allow(unsafe_code)]
 mod process_clock;

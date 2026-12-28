@@ -256,3 +256,13 @@ public extension String {
         return (end, removals)
     }
 }
+
+extension VM {
+    static func exactInt(_ value: Value) -> Int? {
+        switch value {
+        case let .int(i): return i
+        case let .double(d): return Int(exactly: d)
+        default: return nil
+        }
+    }
+}

@@ -419,9 +419,7 @@ public struct LoomScreenResolver {
 
     public func resolve(id: String, bundled: Document, opening: Bool = false) -> (Document, LoomScreenOrigin) {
         var result = resolvePage(id: id, bundled: bundled, opening: opening)
-        #if DEBUG
         if LoomSwiftTrial.enabled { result.0.pageID = id }
-        #endif
         return result
     }
 

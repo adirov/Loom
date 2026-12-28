@@ -1,0 +1,25 @@
+state items = range(60)
+state picked = -1
+state tint = "accent"
+state more = 0
+state tall = -1
+
+on pick(i) { picked = i }
+on paint() { tint = tint == "accent" ? "red" : "accent" }
+on count() { more = more + 1 }
+on grow(i) { tall = i }
+
+VStack(spacing: 0) {
+    ScrollView { List(spacing: 0) {
+        for i in items key i {
+            HStack(spacing: 6) {
+                Text("row \(i)")
+                if i % 5 == 0 { Text("\(picked == i ? more : i)").contentTransition("numericText").animation(0.2) }
+                if i % 5 == 1 { Rect().fill(tint).frame(width: 20, height: 20).keyframes(opacity: [1, 0.3, 1], duration: 0.8, repeat: true) }
+                if i % 5 == 2 { HStack { Text("grows") }.keyframes(scale: [0.5, 1.4, 1], duration: 0.7) }
+                if i % 5 == 3 { HStack { Text("turns") }.rotation(20).keyframes(rotation: [0, 90], duration: 0.5, repeat: true, autoreverse: true) }
+                if i % 5 == 4 { HStack { Text("\(more)").contentTransition("fade") }.opacity(picked == i ? 0.4 : 1).animation(0.3) }
+            }.padding(4).frame(width: 260, height: tall == i ? 90 : 36).background(i % 2 == 0 ? "card" : "surface")
+        }
+    } }.fillWidth().fillHeight()
+}.background("background")

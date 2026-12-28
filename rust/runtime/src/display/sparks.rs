@@ -257,6 +257,10 @@ impl Emitter {
         }))
     }
 
+    pub(super) fn loops_image(&self) -> bool {
+        self.playing && self.burst.is_none() && matches!(self.cells.as_slice(), [cell] if cell.art.is_some())
+    }
+
     pub(super) fn is_plain(&self) -> bool {
         self.playing && self.keys.is_empty() && matches!(self.cells.as_slice(), [cell] if cell.art.is_none())
     }

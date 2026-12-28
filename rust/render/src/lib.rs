@@ -40,6 +40,7 @@ pub mod scene_lens;
 pub mod scene_pictures;
 pub mod software;
 pub mod step_fills;
+pub mod edit_menu;
 pub mod tooltip;
 
 mod scene_masks;

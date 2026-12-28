@@ -135,6 +135,9 @@ impl Drag {
     pub fn hole(&self) -> usize {
         self.hole
     }
+    pub fn from(&self) -> usize {
+        self.from
+    }
     pub fn moved(&self) -> bool {
         self.from != self.hole
     }

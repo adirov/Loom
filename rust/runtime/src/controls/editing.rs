@@ -145,6 +145,18 @@ fn lines_per_page(metrics: PageMetrics) -> i64 {
 }
 
 impl Editing {
+    pub(super) fn click(&mut self, edit: &mut TextEdit, rules: &impl Characters, offset: usize, word: bool) -> Result<(), FieldError> {
+        if word {
+            self.words.update_dictionary(rules, edit.text())?;
+            let range = self.words.dictionary_word(offset);
+            edit.select(range.start, range.end);
+        } else {
+            edit.select(offset, offset);
+        }
+        self.reset_selection();
+        Ok(())
+    }
+
     pub fn reset_selection(&mut self) {
         self.upstream = None;
         self.goal = None;

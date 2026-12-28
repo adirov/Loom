@@ -56,8 +56,7 @@ public protocol LoomViewSurface: AnyObject {
     var controls: LoomSurfaceControls? { get }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector?
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage?
-    func wantShake(_ id: String, silent: Bool)
-    func wantShakeWhole(_ id: String, silent: Bool)
+    func wantShake(_ id: String, whole: Bool, silent: Bool)
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func opensMenu(at point: CGPoint) -> Bool?
     func speak(_ element: Element?)
@@ -250,8 +249,7 @@ public extension LoomViewSurface {
     var controls: LoomSurfaceControls? { nil }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { nil }
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
-    func wantShake(_ id: String, silent: Bool) {}
-    func wantShakeWhole(_ id: String, silent: Bool) {}
+    func wantShake(_ id: String, whole: Bool, silent: Bool) {}
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func bindSecretField(_ name: String, _ field: LoomSecretField) {}
     func search(in element: Element) -> LoomSurfaceSearch? { nil }
@@ -822,6 +820,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     private var documentColor: LoomColor { theme.color(ColorRef(string: backgroundToken), default: "clear") }
     var paintsBackground: Bool { documentColor.alpha > 0 }
+    func placesFromPage() -> Bool { false }
+    func pageTakesClick(at _: CGPoint) -> Bool? { nil }
+    func hitsControl(at point: CGPoint) -> Bool { interactiveElement(at: point) != nil }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }
     private var imageSourceChanged = false
     private var measuredImageScale: CGFloat?

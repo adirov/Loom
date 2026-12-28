@@ -221,7 +221,8 @@ extension Renderer {
             scansIdle = starts.budget > 0 && hostedStartScans % Renderer.idleHostScanInterval == 0
             if !scansIdle, activeHosts.count < playingHosts.count { heldHostedStarts = true }
         }
-        let tracked = hostsLeaveTheirTree || backgroundPlayback || !Renderer.skipsStableHostedPlayback ? nil : visible
+        let page = (hostView as? LoomView)?.rustPage
+        let tracked = page?.isLive == true || hostsLeaveTheirTree || backgroundPlayback || !Renderer.skipsStableHostedPlayback ? nil : visible
         let activeHold = tracked.map { activeSlack?.holds(visible: $0, paced: dwell > 0, root: root) ?? false } ?? false
         let idleHold = tracked.map { idleSlack?.holds(visible: $0, paced: dwell > 0, root: root) ?? false } ?? false
         var hosts = activeHold ? unplacedHosts.filter(\.hostedPlaying) : activeHosts.allObjects
@@ -246,6 +247,10 @@ extension Renderer {
                 playable = false
             } else if visible != nil, let target = playbackPresentation(for: l) {
                 playable = Self.attachedScrollContent(l, to: target) != nil
+            } else if let visible, let page, page.isLive {
+                let rect = page.isShown(l) ? l.convert(l.bounds, to: root) : CGRect.null
+                playable = FlatLevels.overlaps(rect, visible)
+                if playable, dwell > 0, !l.hostedPlaying { leaves = leavesBeforeFirstFrame(rect, visible: visible) }
             } else if let visible {
                 if l.hostedGeneration != LoomLayer.geometryGeneration {
                     l.hostedGeneration = LoomLayer.geometryGeneration

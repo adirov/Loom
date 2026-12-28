@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct ChartPieLayout: Equatable {
@@ -22,15 +23,9 @@ public struct ChartPieLayout: Equatable {
     }
 
     public func sector(_ slice: ChartPieSlice, sliceCount: Int, pop: Double) -> Sector {
-        let angle = (slice.startAngle + slice.endAngle) / 2, across = CGFloat(cos(angle)), down = CGFloat(sin(angle))
-        let shift = sliceCount > 1 ? CGFloat(pop) * (radius - sliceRadius) : 0
-        let tip = CGPoint(x: center.x + across * shift, y: center.y + down * shift)
-        guard slice.fraction >= 0.015 else { return Sector(center: tip, label: nil) }
-        let share = min(1, CGFloat(slice.fraction) * 8)
-        let distance = sliceRadius * (1 - share / 2)
-        return Sector(center: tip, label: Label(
-            center: CGPoint(x: tip.x + across * distance, y: tip.y + down * distance),
-            fontSize: max(1, (4 + (radius / 7 - 4) * share).rounded(.up))
-        ))
+        let circle = LoomChartCircle(x: center.x, y: center.y, radius: radius, reach: sliceRadius)
+        let place = loom_charts_slice_place(circle, slice.startAngle, slice.endAngle, slice.fraction, max(0, sliceCount), pop)
+        let label = place.size > 0 ? Label(center: CGPoint(x: place.label.x, y: place.label.y), fontSize: place.size) : nil
+        return Sector(center: CGPoint(x: place.center.x, y: place.center.y), label: label)
     }
 }

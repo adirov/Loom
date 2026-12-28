@@ -34,9 +34,8 @@ package final class LoomAppearanceTracker {
         return found
     }
 
-    package func update(_ runtime: LoomRuntime, engine: LayoutEngine) -> Bool {
+    package func update(_ runtime: LoomRuntime, switches: Int) -> Bool {
         guard runtime.pageSession == nil else { return false }
-        let switches = engine.alternativeSwitchCount
         guard runtime.hierarchyGeneration != generation || switches != alternativeSwitches else { return false }
         generation = runtime.hierarchyGeneration
         alternativeSwitches = switches

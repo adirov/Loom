@@ -79,6 +79,7 @@ struct Native {
     root: Option<FocusHandle>,
     focus: Option<FocusHandle>,
     seen: Field,
+    installed: u32,
     placed: Bounds<Pixels>,
 }
 
@@ -187,8 +188,19 @@ pub fn paste(text: &str) {
 }
 
 pub fn type_without_field(text: &str, is_held: bool) {
+    without_session(if is_held { REPEATED_TEXT } else { 0 }, text);
+}
+
+pub fn paste_keyboard(text: &str) {
+    if active() {
+        paste(text);
+    } else if !text.is_empty() {
+        without_session(4, text);
+    }
+}
+
+fn without_session(kind: u32, text: &str) {
     if let (Some(hooks), Some(text)) = (HOOKS.get(), sanitized_c_box(text)) {
-        let kind = if is_held { REPEATED_TEXT } else { 0 };
         (hooks.edit)(kind, 0, NONE, NONE, text.as_ref().into(), NONE, NONE);
     }
 }
@@ -237,6 +249,10 @@ pub fn active() -> bool {
     FIELD.with_borrow(|f| f.session != 0 && !f.offered)
 }
 
+pub fn takes_keys() -> bool {
+    active() && FIELD.with_borrow(|f| NATIVE.with_borrow(|n| f.session == n.installed))
+}
+
 pub fn moved() -> bool {
     FIELD.with_borrow(|f| NATIVE.with_borrow(|n| f.session != n.seen.session || f.session != 0 && f.rect != n.placed))
 }
@@ -245,12 +261,14 @@ pub fn install(window: &mut Window, cx: &mut App) {
     let (session, rect) = FIELD.with_borrow(|f| (f.session, f.rect));
     let Some(focus) = NATIVE.with_borrow(|n| n.focus.clone().filter(|_| session != 0 && n.seen.session == session)) else { return };
     window.handle_input(&focus, Session(session), cx);
-    if NATIVE.with_borrow_mut(|n| std::mem::replace(&mut n.placed, rect)) != rect {
+    if NATIVE.with_borrow_mut(|n| {
+        n.installed = session;
+        std::mem::replace(&mut n.placed, rect)
+    }) != rect {
         window.invalidate_character_coordinates();
     }
 }
 
-#[cfg(feature = "capture")]
 pub fn replay(kind: u32, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
     let mut session = Session(FIELD.with_borrow(|f| f.session));
     match kind {
@@ -451,6 +469,14 @@ mod tests {
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
         assert_eq!(KIND.get(), Some(4));
+        loom_host_field(0, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 1., 16.);
+        cx.simulate_keystrokes(window.into(), paste);
+        assert_eq!(EDITS.get(), 2);
+        #[cfg(not(target_os = "macos"))]
+        {
+            cx.simulate_keystrokes(window.into(), "ctrl-shift-v");
+            assert_eq!(EDITS.get(), 3);
+        }
     }
 
     #[cfg(feature = "capture")]

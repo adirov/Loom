@@ -428,7 +428,7 @@ fn an_element_built_again_takes_over_the_texts_that_stay() {
 }
 
 #[test]
-fn a_property_built_again_asks_the_host_again() {
+fn a_property_asks_for_pictures_in_every_build_and_the_host_after_a_refresh() {
     struct Clock(AtomicI64);
     impl PureHost for Clock {
         fn reply(&self, _: &str, _: Values<'_>, _: &[Value]) -> Result<Option<Input<'_>>, Error> {
@@ -464,12 +464,17 @@ fn a_property_built_again_asks_the_host_again() {
         replies: &[],
     };
     let clock = Clock(AtomicI64::new(7000));
-    let environment = Environment::default().with_pure_host(&clock);
+    let environment = || Environment::default().with_pure_host(&clock);
     let mut page =
-        Session::open_with_environment(document, Trust::App, &[], &[binding], environment).unwrap();
+        Session::open_with_environment(document, Trust::App, &[], &[binding], environment()).unwrap();
     let times = |page: &Session<'_>, time: &str| tree(page).iter().filter(|e| e.contains(time)).count();
     assert_eq!(times(&page, "7000"), 6);
     clock.0.store(7100, Ordering::Relaxed);
     page.step(&[opens]).unwrap();
+    assert_eq!((times(&page, "7000"), times(&page, "7100")), (6, 0));
+    page.step(&[Event::Refresh]).unwrap();
     assert_eq!((times(&page, "7000"), times(&page, "7100")), (0, 6));
+    clock.0.store(7200, Ordering::Relaxed);
+    page.refresh_environment(environment()).unwrap();
+    assert_eq!((times(&page, "7100"), times(&page, "7200")), (0, 6));
 }

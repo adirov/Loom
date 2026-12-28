@@ -220,7 +220,7 @@ final class SegmentsLayer: LoomLayer {
     var accessibilityTabs: [String: LoomSegmentAccessibilityItem] = [:]
     private(set) lazy var lens = LoomSelectionLens(stage: stage)
 
-    weak var renderer: Renderer?
+    weak var renderer: LoomMetalGlassHost?
     private(set) var native: LoomGlassSegmentedControl?
 
     override func commonInit() {
@@ -261,7 +261,7 @@ final class SegmentsLayer: LoomLayer {
         }
         let titles = LoomSegmentOption.read(s.steps).map(\.title)
         let index = LoomSegmentSelection.nearestIndex(of: s.value, count: titles.count)
-        let dark = Renderer.glassPolicy(s.backdrop, radius: s.cornerRadius, theme: theme).dark
+        let dark = LoomGlassSpecPolicy(s.backdrop, radius: s.cornerRadius, theme: theme).dark
         let key = LoomMetalGlass.stills ? LoomMetalGlass.stillKey : (renderer?.metalGlassKeyWindow ?? true)
         let control: LoomGlassSegmentedControl
         if let n = native {

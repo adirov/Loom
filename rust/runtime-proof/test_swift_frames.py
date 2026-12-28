@@ -240,7 +240,8 @@ class SwiftFrames(unittest.TestCase):
             (other_bundle / "a").write_bytes(b"other bundle art")
             (catalog / "manifest.json").write_text("{}")
             self.assertEqual(initial, key())
-            values = [initial, key("2"), key(LOOM_PROOF_WHITE_HOST="1"), key(LOOM_PROOF_ACTIVE="1")]
+            values = [initial, key("2"), key(LOOM_PROOF_WHITE_HOST="1"), key(LOOM_PROOF_ACTIVE="1"),
+                      key(TG_RUST_TOKENS="1")]
             (catalog / "night/a").write_bytes(b"art")
             values.append(key())
             (bundle / "script.json").write_text("{}")

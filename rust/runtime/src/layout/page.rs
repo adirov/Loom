@@ -20,7 +20,7 @@ use crate::identity::InstanceId;
 use crate::access::TextLink;
 use crate::model::{Frame, Value};
 use crate::session::{Edit, EvaluatedProperty, HostRows, Instance, Kept, RowFacts, RowInputs, Session};
-use std::collections::hash_map::Entry;
+use std::collections::{HashMap, hash_map::Entry};
 use crate::values::{Error, Result, Values};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -71,7 +71,7 @@ pub(crate) fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
     })
 }
 
-pub(super) struct Learned {
+pub(crate) struct Learned {
     pub facts: RowFacts,
     edit: Option<Edit>,
     in_place: bool,
@@ -149,6 +149,7 @@ pub(super) struct Bound {
     pub(super) content: u64,
     font: u64,
     pub(super) side: u16,
+    described: u32,
     new_for_drawing: bool,
     dynamic_layer: bool,
 }
@@ -248,6 +249,9 @@ pub trait TextHost {
     }
     fn image(&mut self, name: &str) -> Size;
     fn text_lines(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>) -> Option<(f64, usize)> { None }
+    fn icon_size(&mut self, name: &str) -> Option<Size> {
+        Some(self.image(name)).filter(|s| s.width > 0. && s.height > 0.)
+    }
     fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _spans: Value) -> TextAnswer {
         self.styled_text(item, width, session.values(), props)
     }
@@ -287,6 +291,9 @@ pub trait TextHost {
     fn shown_text(&mut self, _: TextSpot, _: &Session<'_>) -> Option<ShownText> {
         None
     }
+    fn text_queries(&self) -> Option<crate::host::TextQueries> {
+        None
+    }
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
         None
     }
@@ -315,6 +322,7 @@ pub struct ImageItem<'a> {
 
 pub struct PageLayout {
     pub layout: Layout,
+    drafts: Vec<(crate::identity::InstanceId, String)>,
     pub row_keep: Option<f64>,
     pub reduces_transparency: bool,
     pub nearest_rows_only: bool,
@@ -352,6 +360,7 @@ pub struct PageLayout {
     pub wave_seed: Option<i64>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
+    pub(crate) row_drag: Option<Box<crate::page::row_drag::RowDrag>>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
     pub(crate) answers: crate::display::Answers,
@@ -372,12 +381,14 @@ pub struct PageLayout {
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
+    pub(crate) row_moves: crate::display::RowMoves,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
     pub(crate) load_more: super::load_more::LoadMore,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
     pub(crate) page_offset: Option<f64>,
+    pub(crate) pin_shifts: HashMap<InstanceId, f64>,
     pub(crate) game_queries: Option<crate::host::GameLink>,
     pub(crate) physics_heard: crate::display::PhysicsHeard,
     pub(crate) physics_trust: crate::model::Trust,
@@ -399,13 +410,13 @@ pub struct PageLayout {
     pub(super) children: Vec<u32>,
     pub(super) removed: Vec<u32>,
     pub(super) flights: Flights,
-    pub(super) lists: Vec<u32>,
+    pub(crate) lists: Vec<u32>,
     pub(crate) scrolls: Vec<u32>,
     pub(super) margins: Margins,
-    keys: Map<u32, (u64, Vec<u64>)>,
+    pub(crate) keys: Map<u32, (u64, Vec<u64>)>,
     row_buffers: Option<RowLayoutBuffers>,
     pub(super) targets: Vec<Target>,
-    pub(super) facts: Map<InstanceId, Learned>,
+    pub(crate) facts: Map<InstanceId, Learned>,
     inputs: Map<u32, RowInputs>,
     const_inks: Vec<[Ink; 2]>,
     const_inks_gen: u64,
@@ -487,6 +498,7 @@ impl Default for PageLayout {
     fn default() -> Self {
         Self {
             layout: Layout::default(),
+            drafts: Vec::new(),
             row_keep: None,
             reduces_transparency: false,
             overscan: None,
@@ -522,6 +534,7 @@ impl Default for PageLayout {
             wave_seed: None,
             movers: Movers::default(),
             row_flights: Vec::new(),
+            row_drag: None,
             matching: Default::default(),
             tilts: Default::default(),
             answers: Default::default(),
@@ -542,12 +555,14 @@ impl Default for PageLayout {
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
+            row_moves: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
             animates: false,
             load_more: Default::default(),
             sprite_notes: Vec::new(),
             page_offset: None,
+            pin_shifts: HashMap::new(),
             game_queries: None,
             physics_heard: Default::default(),
             physics_trust: crate::model::Trust::Untrusted,
@@ -870,10 +885,33 @@ pub(crate) fn fingerprint_str(value: &str) -> u64 {
     hasher.finish()
 }
 
-pub(crate) fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
+pub fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
     let mut out = String::new();
     plain_text_into(values, value, &mut out)?;
     Ok(out)
+}
+
+pub fn span_text<'a>(values: Values<'a>, item: Value) -> Result<std::borrow::Cow<'a, str>> {
+    let text = match item {
+        Value::Record(id) => {
+            let (keys, fields) = values.record(id)?;
+            let mut found = Value::Null;
+            for (&key, &field) in keys.iter().zip(fields) {
+                if values.string(key)? == "text" {
+                    found = field;
+                }
+            }
+            found
+        }
+        other => other,
+    };
+    if let Value::String(id) = text
+        && let part = values.string(id)?
+        && part.len() <= crate::values::STRING_BYTES
+    {
+        return Ok(part.into());
+    }
+    values.text(text).map(Into::into)
 }
 
 fn plain_text_into(values: Values<'_>, value: Value, out: &mut String) -> Result<()> {
@@ -886,27 +924,7 @@ fn plain_text_into(values: Values<'_>, value: Value, out: &mut String) -> Result
         _ => return Ok(()),
     };
     for &item in items.iter().take(MAX_SPANS) {
-        let text = match item {
-            Value::Record(id) => {
-                let (keys, fields) = values.record(id)?;
-                let mut found = Value::Null;
-                for (&key, &field) in keys.iter().zip(fields) {
-                    if values.string(key)? == "text" {
-                        found = field;
-                    }
-                }
-                found
-            }
-            other => other,
-        };
-        if let Value::String(id) = text
-            && let part = values.string(id)?
-            && part.len() <= crate::values::STRING_BYTES
-        {
-            out.push_str(part);
-        } else {
-            out.push_str(&values.text(text)?);
-        }
+        out.push_str(&span_text(values, item)?);
         if out.len() > crate::values::STRING_BYTES {
             return Err(Error::Limit("span text"));
         }
@@ -960,8 +978,9 @@ fn watched(
 ) -> Result<Option<crate::display::Watched>> {
     use crate::display::Watched;
     let style = match last(props, &[149]) {
-        Some(value) if value != Value::Null => values.text(value)?,
-        _ => return Ok(None),
+        Some(Value::Null) => String::new(),
+        Some(value) => values.text(value)?,
+        None => return Ok(None),
     };
     Ok(match kind {
         Kind::Text if style == "textMorph" || last(props, &[131]).is_some_and(|v| v != Value::Null) => None,
@@ -1034,7 +1053,20 @@ impl PageLayout {
         let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = instance.properties.slice(session.properties());
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
-        content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
+        let spans = content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)?;
+        if (is_field(kind) || kind == Kind::TextField)
+            && let Some((_, draft)) = self.drafts.iter().find(|d| d.0 == instance.identity)
+        {
+            text.clone_from(draft);
+        }
+        Ok(spans)
+    }
+
+    pub(crate) fn keep_draft(&mut self, identity: crate::identity::InstanceId, text: &str) {
+        match self.drafts.iter_mut().find(|d| d.0 == identity) {
+            Some(draft) => text.clone_into(&mut draft.1),
+            None => self.drafts.push((identity, text.to_owned())),
+        }
     }
 
     pub(crate) fn dusts_words(&self, e: u32) -> bool {
@@ -1296,6 +1328,11 @@ impl PageLayout {
         pose
     }
 
+    pub fn shifted_frame(&self, e: u32) -> Frame {
+        let (frame, [x, y]) = (self.layout.tree.n(e).frame, self.pose(e).offset);
+        Frame { x: frame.x + x, y: frame.y + y, ..frame }
+    }
+
     pub fn root(&self) -> u32 {
         self.root
     }
@@ -1324,6 +1361,13 @@ impl PageLayout {
 
     pub(crate) fn holds_row_key(&self, list: u32, key: u64) -> bool {
         self.keys.get(&list).is_some_and(|(_, keys)| keys.contains(&key))
+    }
+
+    pub fn morphs_text(&self, element: u32) -> bool {
+        self.bound.get(element as usize).is_some_and(|bound| {
+            bound.side & side::TEXT_MORPH != 0
+                && (bound.side & side::WATCHED == 0 || self.text_morph(element).is_some_and(|morph| !morph.streams))
+        })
     }
 
     pub fn identity(&self, element: u32) -> InstanceId {
@@ -1535,7 +1579,7 @@ impl PageLayout {
         self.game_queries = session.game_queries();
         self.physics_trust = session.trust();
         self.physics_heard = session.heard();
-        self.limits = MotionLimits::of(session.trust());
+        self.limits = MotionLimits { draws_pins: self.limits.draws_pins, ..MotionLimits::of(session.trust()) };
         self.note(session);
         if self.revision == session.revision() {
             return Ok(());
@@ -1550,6 +1594,7 @@ impl PageLayout {
         if self.templates.sync_doc(&mut self.layout.tree, doc_tag) || self.revision == 0 {
             self.doc_has_targets = facts.doc_has_targets;
             self.matching.set_matches_views(facts.matches_views);
+            self.entrances.set_names_views(facts.has_sinking_exits);
         }
         self.templates.sync_limits(&mut self.layout.tree, self.limits);
         if self.revision == 0 || self.const_inks_gen != self.theme.generation() {
@@ -1689,6 +1734,7 @@ impl PageLayout {
             content: 0,
             font: 0,
             side: 0,
+            described: 0,
             new_for_drawing: self.entrances.observes(),
             dynamic_layer: false,
         };
@@ -1851,9 +1897,14 @@ impl PageLayout {
         }
     }
 
+    pub fn described(&self, e: u32) -> Option<(u64, u32)> {
+        self.bound.get(e as usize).map(|bound| (bound.identity.0, bound.described))
+    }
+
     pub(super) fn refresh(&mut self, session: &Session<'_>, index: usize) -> Result<()> {
         let e = self.elements[index];
         let instance = &session.instances()[index];
+        self.bound[e as usize].described = session.revision() as u32;
         let props = instance
             .properties
             .slice(session.properties())
@@ -1969,6 +2020,10 @@ impl PageLayout {
         } else if side & side::ENTRANCE != 0 {
             self.entrances.style(e, "");
         }
+        if self.entrances.names_views() {
+            self.entrances.name(e, last(props, &[ID]).map(|id| session.values().text(id)).transpose()?.as_deref().unwrap_or(""));
+            side |= side::ENTRANCE;
+        }
         if kind == Kind::Text && hides_words(session.values(), props)? != (side & side::HIDDEN_WORDS != 0) {
             side ^= side::HIDDEN_WORDS;
         }
@@ -1996,6 +2051,7 @@ impl PageLayout {
                 side &= !side::IMAGE_FADE;
             }
         }
+        let mut noted = None;
         if kind == Kind::Text {
             self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path()));
             self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll()));
@@ -2006,18 +2062,28 @@ impl PageLayout {
                     self.repaint(e);
                 }
             }
-            if next.has_text_morph
-                && matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph")
-            {
-                let (text, _) = content(session.values(), kind, props)?;
-                let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                self.text_morphs.update(e, text, curve);
+            let counts = self.layout.tree.style_by_id(next.style_id).has(flag::COUNTER);
+            let change = match last(props, &[149]) {
+                Some(Value::String(key)) if next.has_text_morph => Some(session.values().string(key)?),
+                other => other.filter(|_| next.has_text_morph).map(|_| ""),
+            };
+            if let Some(change) = change.filter(|&change| !counts && (change == "textMorph" || !self.native_loops)) {
+                let text = || content(session.values(), kind, props);
+                let color = self.theme.color(next.paint.foreground, "text");
+                match change {
+                    "stream" => self.text_morphs.stream(e, text()?.0, color),
+                    "textMorph" => {
+                        let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                        self.text_morphs.update(e, text()?.0, curve, color);
+                    }
+                    _ => noted = Some(color),
+                }
                 side |= side::TEXT_MORPH;
             } else if side & side::TEXT_MORPH != 0 {
                 self.text_morphs.forget(e);
                 side &= !side::TEXT_MORPH;
             }
-            if self.layout.tree.style_by_id(next.style_id).has(flag::COUNTER) {
+            if counts {
                 self.counters.update(e, &content(session.values(), kind, props)?.0);
                 side |= side::COUNTER;
             } else if side & side::COUNTER != 0 {
@@ -2026,7 +2092,13 @@ impl PageLayout {
             }
         }
         if next.has_watched_key {
-            let watched = watched(kind, props, session.values(), next.effects.as_deref())?;
+            let watched = watched(kind, props, session.values(), next.effects.as_deref())?.or_else(|| {
+                let shown = self.watched.get(&e).filter(|_| side & side::TEXT_MORPH != 0 && !self.native_loops);
+                shown.filter(|shown| matches!(shown, crate::display::Watched::Text { text, .. } if self.text_morphs.shows(e, text))).cloned()
+            });
+            if let (Some(color), Some(crate::display::Watched::Text { style, text })) = (noted, &watched) {
+                self.text_morphs.note(e, text, color, !style.is_empty());
+            }
             if watched.is_some() {
                 side |= side::WATCHED;
             } else {

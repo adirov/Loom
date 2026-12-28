@@ -534,6 +534,7 @@ private final class DesktopKeyframes {
     let path: PathTrack?
     let source: LoomKeyframes
     let onlyOpacityAndRectMask: Bool
+    let turnsForever: Bool
     private let onlyNumbers: Bool
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
@@ -572,6 +573,10 @@ private final class DesktopKeyframes {
         onlyOpacityAndRectMask = !k.sampled && k.timeline == nil && k.copies == nil &&
             k.colors.isEmpty && k.params.isEmpty && k.events.isEmpty &&
             k.values.keys.allSatisfy { $0 == "opacity" } &&
+            k.lists.keys.allSatisfy { $0 == "maskRect" }
+        turnsForever = loops && k.timeline == nil && k.copies == nil &&
+            k.colors.isEmpty && k.params.isEmpty && k.events.isEmpty &&
+            k.values.keys.allSatisfy { $0 == "rotation" || $0 == "opacity" } &&
             k.lists.keys.allSatisfy { $0 == "maskRect" }
         self.clock = LoomKeyframeClock(k, from: now, mediaOffset: mediaOffset, on: clock)
         var names = ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius", "width", "height", "blur"]
@@ -1067,6 +1072,11 @@ final class Animations {
     func canSleepWhenCulled(_ e: Element) -> Bool {
         guard let motion = found(e), !motion.running, motion.settling == nil else { return false }
         return motion.frames?.onlyOpacityAndRectMask == true
+    }
+
+    func turnsInPlace(_ e: Element) -> Bool {
+        guard let motion = found(e), !motion.running, motion.settling == nil else { return false }
+        return motion.frames?.turnsForever == true
     }
 
     func pausesLoops(_ e: Element) -> Bool { pausesHere?(e) == true }

@@ -5,10 +5,7 @@ package struct LoomHeldRow: Equatable {
     package var offset: CGFloat
     package var index: Int?
 
-    package init(key: Value, offset: CGFloat) {
-        self.key = key
-        self.offset = offset
-    }
+    package init(key: Value, offset: CGFloat) { (self.key, self.offset) = (key, offset) }
 
     package func place(in scroll: Element, of runtime: LoomRuntime) -> (index: Int, target: CGFloat?)? {
         for rows in runtime.lazyForEaches {
@@ -43,6 +40,7 @@ package struct LoomHeldRows {
     package init() {}
 
     package var isEmpty: Bool { first == nil && lists.isEmpty }
+    package var needsPlacement: Bool { first.map { $0.index == nil } == true || lists.values.contains { $0.row.index == nil } }
     package var movesRows: Bool { lists.values.contains { $0.once } }
 
     package mutating func set(_ row: LoomHeldRow?, in scroll: Element, once: Bool = false) {

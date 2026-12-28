@@ -29,20 +29,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         }
     }
 
-    private let document = """
-    state still = false
-    state name = "item:1@a"
-    VStack {
-        if still {
-            Image(name).frame(width: 40, height: 40)
-        } else {
-            ZStack(alignment: .topLeading) {
-                Image(name).frame(width: 40, height: 40)
-                Rect().background("#00000066").frame(width: 10, height: 10)
-            }.frame(width: 40, height: 40).clip()
-        }
-    }
-    """
+    private let document = try! ImageIdentityHandoffTests.fixture("handoff-document")
 
     private func imageLayer(_ view: LoomView) -> CALayer? {
         var found: CALayer?
@@ -59,22 +46,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
 
     func testFlattenedRowDropsTheOldImageWhenItsNameClearsOrItsContainerHides() throws {
         let images = FakeImageSource()
-        let view = try rendered("""
-        state name = "peer:1"
-        state hide = false
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    HStack {
-                        VStack {
-                            Image(name).frame(width: 36, height: 36).id("avatar")
-                        }.hidden(hide)
-                        Image("peer:2").frame(width: 36, height: 36).id("other")
-                    }.frame(height: 44).fillWidth()
-                }
-            }
-        }
-        """, width: 180, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-flattened-row-drops-the-old-image-when-its-name-clears-or-its-container-hides"), width: 180, height: 100, images: images)
         let avatar = try XCTUnwrap(view.element(id: "avatar"))
         let layer = try XCTUnwrap(avatar.renderObject as? ImageLayer)
         let row = try XCTUnwrap(layer.superlayer as? FlatLayer)
@@ -107,19 +79,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
 
     func testNewlyLoadedImageStaysBehindTheExistingForegroundInAFlattenedRow() throws {
         let images = FakeImageSource()
-        let view = try rendered("""
-        state background = ""
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    ZStack {
-                        Image(background).frame(width: 40, height: 40).id("back")
-                        Image("peer:2").frame(width: 16, height: 16).id("front")
-                    }.frame(width: 40, height: 40)
-                }
-            }
-        }
-        """, width: 180, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-newly-loaded-image-stays-behind-the-existing-foreground-in-a-flattened-row"), width: 180, height: 100, images: images)
         let front = try XCTUnwrap(view.element(id: "front")?.renderObject as? ImageLayer)
         let row = try XCTUnwrap(front.superlayer as? FlatLayer)
         view.runtime.set("background", .string("peer:1"))
@@ -131,24 +91,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
 
     func testKeyedAvatarsRestackWhenTheForegroundBadgeDisappears() throws {
         let images = FakeImageSource()
-        let view = try rendered("""
-        state peers = ["peer:1", "peer:2", "peer:3"]
-        state badge = true
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    ZStack {
-                        Image("peer:back").frame(width: 40, height: 40).id("peer:back")
-                        for peer in peers key peer {
-                            Image(peer).frame(width: 36, height: 36).id(peer)
-                        }
-                        Image("peer:front").frame(width: 12, height: 12).id("peer:front")
-                        if badge { Circle().frame(width: 8, height: 8).fill(.accent) }
-                    }.frame(width: 40, height: 40).id("row")
-                }
-            }
-        }
-        """, width: 180, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-keyed-avatars-restack-when-the-foreground-badge-disappears"), width: 180, height: 100, images: images)
         let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
         let names = ["peer:back", "peer:1", "peer:2", "peer:3", "peer:front"]
         let layers = try names.map { try XCTUnwrap(view.element(id: $0)?.renderObject as? ImageLayer) }
@@ -169,20 +112,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
 
     func testFlatRowClipsAnOversizedAvatarAndOverlayAtTheRowCorners() throws {
         let images = FakeImageSource()
-        let view = try rendered("""
-        state clipped = true
-        state radius = 22
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    ZStack(alignment: .topLeading) {
-                        Image("peer:1").frame(width: 72, height: 48).id("avatar")
-                        Rect().fill(.accent).frame(width: 12, height: 12)
-                    }.frame(width: 36, height: 36).cornerRadius(radius).clip(clipped).id("row")
-                }
-            }
-        }
-        """, width: 180, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-flat-row-clips-an-oversized-avatar-and-overlay-at-the-row-corners"), width: 180, height: 100, images: images)
         let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
         let avatar = try XCTUnwrap(view.element(id: "avatar")?.renderObject as? ImageLayer)
         let badge = try XCTUnwrap(row.overlays.first ?? nil)
@@ -210,20 +140,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
     func testNestedClipContainsTheAvatarWithoutClippingItsSibling() throws {
         let images = FakeImageSource()
         images.synchronous = false
-        let view = try rendered("""
-        state clipped = false
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    HStack {
-                        ZStack { Image("peer:1").frame(width: 60, height: 60).id("avatar") }
-                            .frame(width: 32, height: 32).cornerRadius(16).clip(clipped).id("mask")
-                        Text("Peer").id("name")
-                    }.id("row")
-                }
-            }
-        }
-        """, width: 180, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-nested-clip-contains-the-avatar-without-clipping-its-sibling"), width: 180, height: 100, images: images)
         let avatar = try XCTUnwrap(view.element(id: "avatar")?.renderObject as? ImageLayer)
         XCTAssertTrue(avatar.superlayer is FlatLayer)
         let photo = FakeImageSource.image("photo")
@@ -248,12 +165,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
 
     func testAListRowThatIsAnImageStaysAttachedAcrossAnUpdate() throws {
         let images = FakeImageSource()
-        let view = try rendered("""
-        state name = "peer:1"
-        ScrollView {
-            List { for i in [1] key i { Image(name).frame(width: 36, height: 36).id("avatar") } }
-        }
-        """, width: 180, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-a-list-row-that-is-an-image-stays-attached-across-an-update"), width: 180, height: 100, images: images)
         let layer = try XCTUnwrap(view.element(id: "avatar")?.renderObject as? ImageLayer)
         XCTAssertNotNil(layer.superlayer?.superlayer)
         view.runtime.set("name", .string("peer:2"))
@@ -268,9 +180,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         let second = FakeImageSource()
         second.synchronous = false
         second.keepsShown = true
-        let view = try rendered("""
-        VStack { Image("peer:1").frame(width: 36, height: 36).id("avatar") }
-        """, width: 180, height: 100, images: first)
+        let view = try rendered(Self.fixture("handoff-changing-provider-does-not-offer-the-previous-providers-avatar"), width: 180, height: 100, images: first)
         let previous = try XCTUnwrap(first.loads.first)
         XCTAssertTrue((view.element(id: "avatar")?.renderObject as? ImageLayer)?.contents as AnyObject? === FakeImageSource.image("peer:1"))
         view.images = second
@@ -314,12 +224,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
     func testBakedBlurRetiresClearPixelsBeforeAskingTheSource() throws {
         let images = Source()
         images.transforms = true
-        let view = try rendered("""
-        state radius = 0
-        VStack {
-            Image("item:1").frame(width: 40, height: 40).blur(radius)
-        }
-        """, width: 100, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-baked-blur-retires-clear-pixels-before-asking-the-source"), width: 100, height: 100, images: images)
         let layer = try XCTUnwrap(imageLayer(view) as? ImageLayer)
         let original = try XCTUnwrap(images.held["item:1"])
         let clear = FakeImageSource.image("clear")
@@ -353,16 +258,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         let images = Source()
         images.transforms = true
         images.synchronous = ["item:1@a"]
-        let view = try rendered("""
-        state hide = false
-        VStack {
-            if hide {
-                Image("item:1@b").frame(width: 40, height: 40).blur(8)
-            } else {
-                ZStack { Image("item:1@a").frame(width: 40, height: 40) }
-            }
-        }
-        """, width: 100, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-a-recreated-alias-cannot-hand-off-clear-pixels-to-a-blurred-image"), width: 100, height: 100, images: images)
         XCTAssertNotNil(imageLayer(view)?.contents)
         view.runtime.set("hide", .bool(true))
         view.updateNow()
@@ -380,10 +276,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         theme.images = { FakeImageSource.image($0) }
         let images = FakeImageSource()
         images.synchronous = false
-        let view = try rendered("""
-        state name = ""
-        VStack { Image(name).frame(width: 40, height: 40).crossfade() }
-        """, width: 100, height: 100, theme: theme, images: images)
+        let view = try rendered(Self.fixture("handoff-avatar-retires-only-the-previous-icons-fade-in"), width: 100, height: 100, theme: theme, images: images)
         let layer = try XCTUnwrap(imageLayer(view))
         func show(_ name: String) {
             view.runtime.set("name", .string(name))
@@ -411,12 +304,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         theme.images = { FakeImageSource.image($0) }
         let images = FakeImageSource()
         images.synchronous = false
-        let view = try rendered("""
-        state name = "handoff.initial"
-        VStack {
-            Image(name).frame(width: 40, height: 40).crossfade()
-        }
-        """, width: 100, height: 100, theme: theme, images: images)
+        let view = try rendered(Self.fixture("handoff-pending-avatar-cannot-inherit-a-themed-image-crossfade"), width: 100, height: 100, theme: theme, images: images)
         let layer = try XCTUnwrap(imageLayer(view))
         view.runtime.set("name", .string("handoff.next"))
         view.updateNow()
@@ -434,17 +322,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
 
     func testRecreatedAvatarKeepsPixelsWhileTheNewSizeLoads() throws {
         let images = FakeImageSource()
-        let view = try rendered("""
-        state large = false
-        state name = "peer:1"
-        VStack {
-            if large {
-                Image(name).frame(width: 56, height: 56)
-            } else {
-                ZStack { Image(name).frame(width: 40, height: 40) }
-            }
-        }
-        """, width: 100, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-recreated-avatar-keeps-pixels-while-the-new-size-loads"), width: 100, height: 100, images: images)
         let first = try XCTUnwrap(images.loads.first)
         let original = FakeImageSource.image("peer:1")
         XCTAssertTrue(imageLayer(view)?.contents as AnyObject? === original)
@@ -471,18 +349,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
     func testAProviderAliasAndAnImageNamedLikeTheAliasStayIndependent() throws {
         let images = Source()
         images.synchronous = ["item:1@a", "item:1"]
-        let view = try rendered("""
-        state swap = false
-        VStack {
-            if swap {
-                Image("item:1@b").frame(width: 48, height: 48).id("alias")
-                Image("item:1").frame(width: 48, height: 48).id("raw")
-            } else {
-                Image("item:1@a").frame(width: 32, height: 32)
-                Image("item:1").frame(width: 32, height: 32)
-            }
-        }
-        """, width: 100, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-a-provider-alias-and-an-image-named-like-the-alias-stay-independent"), width: 100, height: 100, images: images)
         images.synchronous = []
         view.runtime.set("swap", .bool(true))
         view.updateNow()
@@ -494,16 +361,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         let images = Source()
         images.transforms = true
         images.synchronous = ["item:1"]
-        let view = try rendered("""
-        state hide = false
-        VStack {
-            if hide {
-                Image("item:1").frame(width: 56, height: 56).blur(8)
-            } else {
-                ZStack { Image("item:1").frame(width: 40, height: 40) }
-            }
-        }
-        """, width: 100, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-recreated-image-does-not-offer-clear-pixels-for-a-baked-blur"), width: 100, height: 100, images: images)
         XCTAssertNotNil(imageLayer(view)?.contents)
         images.synchronous = []
         view.runtime.set("hide", .bool(true))
@@ -516,18 +374,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
     func testRecreatedAvatarsPreferTheirExactSizeWhenTwoSizesRetireTogether() throws {
         let images = FakeImageSource()
         images.synchronous = false
-        let view = try rendered("""
-        state swap = false
-        VStack {
-            if swap {
-                Image("peer:1").frame(width: 56, height: 56).id("big")
-                Image("peer:1").frame(width: 32, height: 32).id("small")
-            } else {
-                Image("peer:1").frame(width: 32, height: 32)
-                Image("peer:1").frame(width: 56, height: 56)
-            }
-        }
-        """, width: 100, height: 100, images: images)
+        let view = try rendered(Self.fixture("handoff-recreated-avatars-prefer-their-exact-size-when-two-sizes-retire-together"), width: 100, height: 100, images: images)
         let small = FakeImageSource.image("small")
         let big = FakeImageSource.image("big")
         for load in images.loads { load.update(load.size.width == 32 ? small : big, false) }

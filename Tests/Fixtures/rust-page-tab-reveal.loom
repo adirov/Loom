@@ -1,0 +1,11 @@
+state rows = []
+state picked = -1
+state y = 0
+ScrollView(offset: $y) {
+    VStack(spacing: 0) {
+        Rect().frame(height: 33)
+        List { for item in rows key item.id {
+            HStack { Text(item.body) }.frame(height: 40).fillWidth().onTap { picked = item.id }.id("r\(item.id)")
+        } }
+    }
+}.contentInsets(top: 60)

@@ -25,8 +25,7 @@ public final class LoomWindowOverlay {
     }
 
     public func rect(ofElement id: String, in source: LoomView) -> CGRect? {
-        guard let element = source.element(id: id) else { return nil }
-        return view.convert(source.rect(of: element), from: source)
+        source.pageRect(id: id).map { view.convert($0, from: source) }
     }
 
     @discardableResult

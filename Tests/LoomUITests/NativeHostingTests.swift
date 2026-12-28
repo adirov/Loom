@@ -111,16 +111,7 @@ final class NativeHostingTests: LoomUITestCase {
     func testASharedNativeViewHandedToANewElementInOnePassStaysAttachedAtTheNewFrame() throws {
         let shared = NSView()
         var made = 0
-        let (view, _) = try host("""
-        state a = true
-        ZStack(alignment: .topLeading) {
-            if a {
-                Media("v").frame(width: 40, height: 40).margin(leading: 10, top: 10).transition("fade/0.3/easeOut|fade/0.3/easeOut").id("a")
-            } else {
-                Media("v").frame(width: 80, height: 60).margin(leading: 100, top: 20).transition("fade/0.3/easeOut|fade/0.3/easeOut").id("b")
-            }
-        }.frame(width: 300, height: 200)
-        """) { view in
+        let (view, _) = try host(Self.fixture("native-media-changes-owner")) { view in
             view.media = { _, _ in
                 made += 1
                 return SharedViewControl(shared)

@@ -1,0 +1,5 @@
+state level = 0.5
+state waiting = false
+state routed = 0
+on key(name, modifiers) { routed = routed + 1 }
+Slider(value: $level).vertical().step(0.25).frame(width: 30, height: 80).busy(waiting).id("volume")

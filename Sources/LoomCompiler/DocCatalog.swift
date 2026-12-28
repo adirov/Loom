@@ -1,158 +1,9 @@
 import Foundation
 import LoomCore
 
-public struct LoomParameterDoc: Equatable {
-    public let name: String
-    public let type: String?
-    public let defaultValue: String?
-    public let optional: Bool
-    public let summary: String?
-
-    public init(name: String, type: String? = nil, defaultValue: String? = nil, optional: Bool = false, summary: String? = nil) {
-        self.name = name
-        self.type = type
-        self.defaultValue = defaultValue
-        self.optional = optional
-        self.summary = summary
-    }
-
-    public var displayLabel: String {
-        var out = name
-        if optional && defaultValue == nil { out += "?" }
-        if let type, !type.isEmpty { out += ": \(type)" }
-        if let defaultValue, !defaultValue.isEmpty { out += " = \(defaultValue)" }
-        return out
-    }
-}
-
-public enum LoomDocSource: Equatable {
-    case document(NSRange)
-    case module(path: String, symbol: String)
-    case prelude(symbol: String, range: NSRange, snippet: String)
-    case languageDoc(topic: String, section: String)
-    case library(name: String, function: String?)
-}
-
-public struct LoomDocEntry: Equatable {
-    public enum Kind: String, Equatable, CaseIterable {
-        case pure
-        case action
-        case source
-        case async
-        case view
-        case component
-        case modifier
-        case stdlib
-        case timer
-        case library
-        case state
-        case field
-        case enumCase
-        case type
-        case keyword
-        case token
-        case string
-        case value
-
-        public var badgeText: String { self == .enumCase ? "enum" : rawValue }
-    }
-
-    public let name: String
-    public let qualifiedName: String
-    public let category: String
-    public let kind: Kind
-    public let signature: String
-    public let parameters: [LoomParameterDoc]
-    public let returnType: String?
-    public let returnShape: String?
-    public let access: LoomAccess?
-    public let permission: String?
-    public let summary: String
-    public let detail: String
-    public let example: String?
-    public let insertTemplate: String?
-    public let sourceLocation: LoomDocSource?
-
-    public init(name: String, qualifiedName: String? = nil, category: String, kind: Kind, signature: String, parameters: [LoomParameterDoc] = [], returnType: String? = nil, returnShape: String? = nil, access: LoomAccess? = nil, permission: String? = nil, summary: String, detail: String? = nil, example: String? = nil, insertTemplate: String? = nil, sourceLocation: LoomDocSource? = nil) {
-        self.name = name
-        self.qualifiedName = qualifiedName ?? name
-        self.category = category
-        self.kind = kind
-        self.signature = signature
-        self.parameters = parameters
-        self.returnType = returnType
-        self.returnShape = returnShape
-        self.access = access
-        self.permission = permission
-        self.summary = summary
-        self.detail = detail ?? summary
-        self.example = example
-        self.insertTemplate = insertTemplate
-        self.sourceLocation = sourceLocation
-    }
-
-    public var trustDisplay: String? {
-        if let permission, !permission.isEmpty {
-            if let access, access != .public {
-                return "\(permission) · \(access.name)"
-            }
-            return permission
-        }
-        return access?.name
-    }
-
-    public var formattedDocumentation: String {
-        var lines: [String] = []
-        lines.append(signature)
-        var meta: [String] = [kind.badgeText]
-        if let trustDisplay { meta.append(trustDisplay) }
-        if !category.isEmpty { meta.append(category) }
-        lines.append(meta.joined(separator: " · "))
-        if !detail.isEmpty {
-            lines.append("")
-            lines.append(detail)
-        }
-        if !parameters.isEmpty {
-            lines.append("")
-            lines.append("Parameters:")
-            for p in parameters {
-                var row = "• \(p.displayLabel)"
-                if let ps = p.summary, !ps.isEmpty { row += " — \(ps)" }
-                lines.append(row)
-            }
-        }
-        if let returnType, !returnType.isEmpty {
-            lines.append("")
-            lines.append("Returns: \(returnType)")
-            if let returnShape, !returnShape.isEmpty {
-                lines.append("Shape: \(returnShape)")
-            }
-        } else if let returnShape, !returnShape.isEmpty {
-            lines.append("")
-            lines.append("Shape: \(returnShape)")
-        }
-        if let example, !example.isEmpty {
-            lines.append("")
-            lines.append("Example:")
-            lines.append(example)
-        }
-        return lines.joined(separator: "\n")
-    }
-}
-
-public struct LoomSignatureHelp: Equatable {
-    public let name: String
-    public let signature: String
-    public let parameters: [LoomParameterDoc]
-    public let activeParameter: Int
-    public let summary: String
-    public let doc: LoomDocEntry?
-}
-
 enum LoomTokenScan {
     struct ScannedParameter {
-        let doc: LoomParameterDoc
-        let range: NSRange
+        let doc: LoomParameterDoc, range: NSRange
     }
 
     static func tokenRange(_ token: Token) -> NSRange {
@@ -205,8 +56,7 @@ enum LoomTokenScan {
                     }
                     return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
                 }
-            default:
-                return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
+            default: return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
             }
         }
         return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
@@ -271,23 +121,14 @@ enum LoomTokenScan {
 
 public enum LoomDocCatalog {
     struct Spec {
-        let name: String
-        let signature: String
-        let params: [LoomParameterDoc]
-        let returnType: String?
-        let summary: String
-        let example: String?
-        let insert: String?
-        let section: String
+        let name: String, signature: String, params: [LoomParameterDoc]
+        let returnType: String?, summary: String, example: String?
+        let insert: String?, section: String
 
         init(_ name: String, _ signature: String, _ params: [LoomParameterDoc] = [], returns: String? = nil, summary: String, example: String? = nil, insert: String? = nil, section: String = "") {
-            self.name = name
-            self.signature = signature
-            self.params = params
+            (self.name, self.signature, self.params) = (name, signature, params)
             self.returnType = returns
-            self.summary = summary
-            self.example = example
-            self.insert = insert
+            (self.summary, self.example, self.insert) = (summary, example, insert)
             self.section = section
         }
     }
@@ -447,9 +288,7 @@ public enum LoomDocCatalog {
     }
 
     struct Prelude: Equatable {
-        let source: String
-        let host: String
-        let docs: String
+        let source, host, docs: String
 
         init(_ source: String) {
             let profile = LoomHostProfile.current

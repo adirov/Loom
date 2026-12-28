@@ -1,4 +1,4 @@
-use super::effects::{Fields, key};
+use super::effects::Fields;
 use super::motion::FRAME;
 use super::scene::{Effect, Pen, SceneGradient, Shell, Step, axial};
 use super::theme::{Ink, Rgba, Theme};
@@ -94,9 +94,6 @@ impl Shimmer {
     }
 
     pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
-        if pen.into.native_loops && self.outside.is_some() {
-            pen.into.missing.push((pen.element, key::GRADIENT));
-        }
         self.band(theme, shell, time, pen);
         if let Some(ink) = self.outside.and_then(Ink::shown)
             && shell.radii != [0.; 4]
@@ -145,7 +142,7 @@ impl Shimmer {
         }
         let Some(moment) = time.map(|time| self.moment(size, time)) else { return };
         let light = [(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))];
-        if pen.scene().native_loops && self.outside.is_none() {
+        if pen.scene().native_loops {
             if base[3] <= 0.0 {
                 let to = if self.vertical { [0.0, self.band] } else { [self.band, 0.0] };
                 shade(pen, shell, [0.0; 2], to, &light);

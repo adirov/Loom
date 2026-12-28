@@ -53,3 +53,23 @@ fn patterned_cards_keep_opacity_on_each_picture() {
     let pictures = tree.nodes.iter().map(|(_, node)| &node.style).filter(|s| s.kind == 10 && s.flags & 64 != 0);
     assert_eq!(pictures.map(|s| s.args[0]).collect::<Vec<_>>(), [0.25, 0.5, 0.75]);
 }
+
+#[test]
+fn scaled_fading_icon_effects_stay_with_the_icon() {
+    let page = crate::page::motion_tests::test_page(r##"
+        ZStack(alignment: .topLeading) {
+            ZStack {
+                Rect().fill("#ff0000").frame(width: 30, height: 30)
+                Rect().fill("#00ff00").frame(width: 30, height: 30)
+            }.frame(width: 30, height: 30).scale(0.5).opacity(0.6).blur(3).margin(leading: 350, top: 700)
+        }.frame(width: 420, height: 900)
+    "##);
+    let tree = crate::with_page_snapshot(page, |s| Presenter::default().collect(s, 2., &mut None)).flatten().unwrap();
+    assert!(crate::free(page));
+    let styles: Vec<_> = tree.nodes.iter().map(|(_, node)| &node.style).filter(|s| (5..=8).contains(&s.kind)).collect();
+    assert_eq!(styles.iter().map(|s| s.kind).collect::<Vec<_>>(), [6, 5, 8]);
+    for style in &styles {
+        assert_eq!(style.frame, [350., 700., 30., 30.]);
+    }
+    assert_eq!(styles[0].args, [0.5, 0., 0., 0.5, 7.5, 7.5]);
+}

@@ -559,7 +559,7 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().any(|layer| {
+            if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().any(|layer| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
@@ -707,7 +707,7 @@ impl PageLayout {
             let mut matched = self.matching.transform(e);
             if let Some(swipe) = self.row_flight(e) {
                 let instance = self.instance_of(e);
-                swipe.buttons(frame, |clip,shell,color| {
+                swipe.buttons(frame, |super::row_flight::ShownButton { clip, shell, color, .. }| {
                     if into.layers.len() >= MAX_LAYERS { into.overflow=true; return; }
                     into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:layer_clip(crossing(scope.clip,clip)),opacity:1.,ops:into.ops.len() as u32});
                     into.ops.push(Op::Fill {frame:shell.frame,color,radius:shell.radii[0],ellipse:false});
@@ -1028,6 +1028,12 @@ impl PageLayout {
         }
     }
 
+    pub(super) fn only_wraps(&self, e: u32, kind: Kind) -> bool {
+        let tree = &self.layout.tree;
+        let children = tree.children(e);
+        kind.transparent() && children.len() <= 4 && children.iter().any(|&child| tree.n(child).kids.count > 0)
+    }
+
     pub(super) fn has_inside(&self, e: u32, pinned: &[u32]) -> bool {
         let tree = &self.layout.tree;
         let Some(mut at) = pinned.first().map(|&view| tree.n(view).parent) else { return false };
@@ -1074,8 +1080,13 @@ impl PageLayout {
             })
     }
 
+    #[inline(always)]
     pub(super) fn is_layered(&self, e: u32) -> bool {
-        self.raised != 0 && self.has_raised_child(e, 0)
+        self.raised != 0 && self.layers_children(e)
+    }
+
+    fn layers_children(&self, e: u32) -> bool {
+        self.has_raised_child(e, 0) || self.lifts_child(e)
     }
 
     fn has_raised_child(&self, e: u32, level: usize) -> bool {
@@ -1139,6 +1150,9 @@ impl PageLayout {
             let depth = |id: u32| self.paints[id as usize].depth;
             depth(a).partial_cmp(&depth(b)).unwrap_or(std::cmp::Ordering::Equal)
         });
+        if self.has_lifts() {
+            order[first..].sort_by_key(|&id| self.is_lifted(id));
+        }
     }
 
     pub(crate) fn repaint(&mut self, e: u32) {
@@ -1210,7 +1224,7 @@ impl PageLayout {
             .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
         let swaps_words = || matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream");
-        let changes_letters = || !self.native_loops && self.text_morphs.holds(e);
+        let changes_letters = || !self.native_loops && (self.text_morphs.holds(e) || self.counters.holds(e));
         let mut sides = if hidden || transparent || empty(frame) && !linear_slider && !swaps_words() && !changes_letters() {
             NOWHERE
         } else if linear_slider && empty(frame) {
@@ -1263,7 +1277,9 @@ impl PageLayout {
         self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, scene_seen: NIL, nap: NIL };
+        let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.motions.contains_key(&e);
+        let scene_seen = if only_moved { self.reaches[e as usize].scene_seen } else { NIL };
+        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, scene_seen, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

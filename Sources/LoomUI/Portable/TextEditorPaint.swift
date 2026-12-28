@@ -18,7 +18,7 @@ extension LoomTextEditor {
     }
 
     private var caretPlace: CGRect? { selection.length == 0 ? caretRect(at: selection.location) : nil }
-    private var showsCaret: Bool { focused && isInKeyWindow && isEditable && selection.length == 0 && view?.isHiddenOrHasHiddenAncestor != true }
+    var showsCaret: Bool { focused && isInKeyWindow && isEditable && selection.length == 0 && view?.isHiddenOrHasHiddenAncestor != true }
 
     func caretPaint() -> [TextEditorPaint] { caretPaint(caretPlace) }
 
@@ -58,14 +58,6 @@ extension LoomTextEditor {
     func refreshSelection() {
         paintIsCurrent = false
         publishPaint()
-    }
-
-    func restartBlink() {
-        blinkTimer?.invalidate()
-        blinkTimer = nil
-        caretVisible = true
-        guard showsCaret, caretBlinkInterval > 0, viewport != nil else { return }
-        blinkTimer = startTimer(interval: caretBlinkInterval) { $0.blinkCaret() }
     }
 
     func blinkCaret() {

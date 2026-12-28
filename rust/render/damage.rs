@@ -1,5 +1,6 @@
 use super::{Fill, Scene, Shape, Surface};
 use gpui::{Bounds, Pixels};
+use std::ops::ControlFlow::{self, Break, Continue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Damage {
@@ -29,33 +30,35 @@ fn differing<'a, T: PartialEq>(before: &'a [T], after: &'a [T]) -> (&'a [T], &'a
     )
 }
 
-pub(super) fn changed(old: &Scene, new: &Scene, surface: Surface) -> Damage {
-    if old == new {
-        return Damage::None;
+fn has_unmeasured_shape(old: &Scene, new: &Scene) -> bool {
+    old.items().iter().chain(new.items()).any(|item| {
+        !matches!(
+            item.shape,
+            Shape::Specks(..)
+                | Shape::Quad(..)
+                | Shape::Shadow(..)
+                | Shape::Path(..)
+                | Shape::Image(..)
+                | Shape::Text(..)
+        )
+    })
+}
+
+fn visit_changes(
+    old: &Scene,
+    new: &Scene,
+    surface: Surface,
+    mut visit: impl FnMut(Bounds<Pixels>) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    if !old.cycles_alike(new) || !old.parts_alike(new) {
+        return Break(());
     }
-    let before = old.items();
-    let after = new.items();
-    if !old.cycles_alike(new)
-        || !old.parts_alike(new)
-        || before.iter().chain(after).any(|item| {
-            !matches!(
-                item.shape,
-                Shape::Specks(..)
-                    | Shape::Quad(..)
-                    | Shape::Shadow(..)
-                    | Shape::Path(..)
-                    | Shape::Image(..)
-                    | Shape::Text(..)
-            )
-        })
-    {
-        return Damage::Full;
-    }
-    let mut region: Option<Bounds<Pixels>> = None;
     let mut include = |bounds: Bounds<Pixels>, clip| {
         let bounds = bounds.intersect(&clip);
-        if !bounds.is_empty() {
-            region = Some(region.map_or(bounds, |r| r.union(&bounds)));
+        if bounds.is_empty() {
+            Continue(())
+        } else {
+            visit(bounds)
         }
     };
     let painted = |bounds| super::super::as_painted(bounds, surface.scale);
@@ -76,38 +79,68 @@ pub(super) fn changed(old: &Scene, new: &Scene, surface: Surface) -> Damage {
                     Shape::Quad(bounds, ..) => include(painted(*bounds), item.clip),
                     Shape::Path(outline, _) => include(outline.area, item.clip),
                     _ => unreachable!(),
-                }
+                }?
             }
         }
     }
-    let (before, after) = differing(before, after);
+    let (before, after) = differing(old.items(), new.items());
     if let ([a], [b]) = (before, after)
         && a.clip == b.clip
         && let (Shape::Specks(old), Shape::Specks(new)) = (&a.shape, &b.shape)
     {
         let (old, new) = differing(old, new);
         for speck in old.iter().chain(new) {
-            include(painted(speck.bounds()), a.clip);
+            include(painted(speck.bounds()), a.clip)?;
         }
     } else {
         for item in before.iter().chain(after) {
             match &item.shape {
-                Shape::Quad(bounds, ..) => include(painted(*bounds), item.clip),
-                Shape::Image(draw) => include(draw.bounds, item.clip),
+                Shape::Quad(bounds, ..) => include(painted(*bounds), item.clip)?,
+                Shape::Image(draw) => include(draw.bounds, item.clip)?,
                 Shape::Shadow(..) | Shape::Path(..) | Shape::Text(..) => {
                     match super::super::layer::drawn(item) {
-                        Some(b) => include(b, item.clip),
-                        None => return Damage::Full,
+                        Some(b) => include(b, item.clip)?,
+                        None => return Break(()),
                     }
                 }
                 Shape::Specks(values) => {
                     for speck in values {
-                        include(painted(speck.bounds()), item.clip);
+                        include(painted(speck.bounds()), item.clip)?;
                     }
                 }
-                _ => return Damage::Full,
+                _ => return Break(()),
             }
         }
+    }
+    Continue(())
+}
+
+#[cfg(feature = "capture")]
+pub(super) fn any(old: &Scene, new: &Scene, surface: Surface) -> Damage {
+    if old == new {
+        return Damage::None;
+    }
+    if visit_changes(old, new, surface, |_| Break(())).is_break() || has_unmeasured_shape(old, new) {
+        return Damage::Full;
+    }
+    Damage::None
+}
+
+pub(super) fn changed(old: &Scene, new: &Scene, surface: Surface) -> Damage {
+    #[cfg(test)]
+    super::DAMAGE_CHECKS.set(super::DAMAGE_CHECKS.get() + 1);
+    if old == new {
+        return Damage::None;
+    }
+    if has_unmeasured_shape(old, new) {
+        return Damage::Full;
+    }
+    let mut region: Option<Bounds<Pixels>> = None;
+    if visit_changes(old, new, surface, |bounds| {
+        region = Some(region.map_or(bounds, |r| r.union(&bounds)));
+        Continue(())
+    }).is_break() {
+        return Damage::Full;
     }
     let Some(region) = region else {
         return Damage::None;

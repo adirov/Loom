@@ -427,10 +427,11 @@ final class RowPinsTests: XCTestCase {
     }
 
     func testAPinTakesClicksFarOutsideItsParent() throws {
-        let pair = try Pair("VStack(spacing: 0) { ZStack { Rect().frame(height: 20).fillWidth().onTap { }.rowPin(id: \"day\", from: 10, to: 19).id(\"day\") }.frame(height: 20) }")
+        let pair = try Pair("VStack(spacing: 0) { ZStack { Rect().frame(height: 20).fillWidth().onTap { }.rowPin(id: \"day\", from: 10, to: 19).id(\"day\") }.frame(height: 20); HStack { Rect().frame(height: 20).fillWidth() }.id(\"rest\") }")
         pair.scroll(to: 300)
         check(pair.tops(["day"]), [200])
         XCTAssertEqual(pair.pins.hit(CGPoint(x: 50, y: 210), Screen.interactive)?.element.style.id, "day")
+        XCTAssertEqual(pair.pin("rest").map { pair.pins.painter.childrenReach(CGPoint(x: 50, y: 190), in: $0, pair.pins.painter.look($0)) }, false)
     }
 
     func testTheListUnderThePinsScrollsAndTakesClicks() throws {

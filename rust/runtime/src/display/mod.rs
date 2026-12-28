@@ -16,6 +16,7 @@ pub use swaps::{Edge, Motion as SwapMotion, Swap, SwapMove, SwapPart, SwapPose};
 pub(crate) use swaps::{Swaps, Watched};
 mod text_morph;
 pub use text_morph::TextMorph;
+pub use crate::builtins::text::contains_right_to_left;
 pub(crate) use text_morph::TextMorphs;
 mod text_path;
 pub use text_path::TextPath;
@@ -55,6 +56,7 @@ pub use pie::{PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_parti
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
+pub use loom_charts::Rect as ChartRect;
 pub use loom_vectors::path::Path as PathData;
 pub use chart::{
     ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage,
@@ -63,7 +65,9 @@ pub use chart::{
 mod affine;
 mod flight;
 mod row_flight;
+mod row_moves;
 pub(crate) use row_flight::RowFlight;
+pub use row_flight::RowLabel;
 mod matched;
 pub(crate) use matched::Matches;
 pub use flight::FlightGroup;
@@ -71,8 +75,9 @@ mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
 pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
-pub use keyframes::{ExitOpacity, ExitScale};
+pub use keyframes::{ExitOpacity, ExitScale, TextReveal};
 pub(crate) use element_transition::Partings;
+pub(crate) use row_moves::RowMoves;
 pub use motion::{ExitColor, ExitSlides, Slid, SlidSides};
 pub use voice_blob::LeavingWave;
 mod keyframes;
@@ -169,6 +174,10 @@ impl crate::layout::page::PageLayout {
             cap: line.and_then(|line| line.cap),
             join: line.and_then(|line| line.join),
         }
+    }
+
+    pub fn moving_opacity(&self, element: u32) -> Option<f64> {
+        self.movers.shown(element).map(|shown| shown.opacity)
     }
 
     pub fn moving_corners(&self, element: u32) -> Option<([f64; 4], bool)> {

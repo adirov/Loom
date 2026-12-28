@@ -10,17 +10,21 @@ final class RustHostedPage {
     private struct Unowned { weak var page: RustHostedPage? }
     private struct Opening: Equatable { let runtime: ObjectIdentifier, theme: Int, isDark: Bool, locale: String }
     private struct Surface: Equatable { let size: CGSize, scale: Double, flags: Int }
-    private var now = 0.0
+    struct RowRules: Equatable { var fades = false, backdrop: String? }
+    private(set) var now = 0.0
+    var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }
 
-    private let host: UInt64
+    private let host: UInt64, clock: Clock
     private var page: LoomBridgeObject?, opening: Opening?, surface: Surface?
+    private var pins: [UInt64: Element] = [:], pinShifts: [UInt64: CGFloat] = [:], pinEntriesRead: [LoomRowPinEntry]?
     private weak var runtime: LoomRuntime?
     private var type: Typesetter?
     private(set) var reason: String?, isMoving = false, deadline = Double.infinity
 
     var handle: UInt64? { page?.id }
 
-    init() {
+    init(_ clock: Clock) {
+        self.clock = clock
         Self.lastHost += 1
         host = Self.lastHost
         Self.pages[host] = Unowned(page: self)
@@ -38,16 +42,20 @@ final class RustHostedPage {
         for node in document.nodes {
             switch node.kind {
             case .scroll, .hscroll: return "scrolling"
+            case .textField where RustHostedPage.typesInto(node): break
             case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry: return "field"
-            case .particles: return "particles"
             case .scene3D: return "game or 3D scene"
             case .media: return "media"
             default: break
             }
             if node.props.contains(where: { $0.key == .physics }) { return "game or 3D scene" }
-            if node.props.contains(where: { $0.key == .particles }) { return "particles" }
         }
         return nil
+    }
+
+    static func typesInto(_ node: Node) -> Bool {
+        let held: [PropKey] = [.onChange, .onTap, .onFocus, .secure, .limit, .allow]
+        return Screen.rustKeys && !node.props.contains { prop in held.contains(prop.key) }
     }
 
     func update(_ runtime: LoomRuntime, palette: Palette, type: Typesetter, trust: LoomTrust, size: CGSize, scale: Double, time: Double, flags: Int) -> Bool {
@@ -65,6 +73,7 @@ final class RustHostedPage {
         let events = runtime.takeRustEvents()
         if events.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
         surface = nextSurface
+        pinEntriesRead = nil
         let packet = Self.packet(.list([.list(values(nextSurface)), .list([]), .list(events), .list([])]))
         reason = nil
         let answer = page.use { loom_page_advance($0, packet, packet.count) }
@@ -77,8 +86,10 @@ final class RustHostedPage {
 
     func send(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> [UInt8]? {
         guard let page, let surface else { return nil }
+        now = clock.now
         let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(modifiers))]
         let packet = Self.packet(.list([.list(values(surface)), .list([]), .list(at), .list(events.map { .list($0) })]))
+        pinEntriesRead = nil
         guard let data = try? page.use({ loom_page_input($0, packet, packet.count) }).bytes() else { return nil }
         _ = readMotion()
         return data
@@ -103,25 +114,67 @@ final class RustHostedPage {
 
     private func open(_ runtime: LoomRuntime, _ palette: Palette, _ trust: LoomTrust, _ surface: Surface) -> Bool {
         page = nil
+        (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
         reason = nil
         self.surface = surface
         let document = [UInt8](runtime.document.withoutBehaviour().encoded())
         var colors: [String: Value] = [:]
         for (name, ink) in palette.colors { colors[name] = .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }
         runtime.setRustSync(true)
-        let packet = Self.packet(.list([.list(values(surface)), .list(bindings(runtime, trust)), .list(runtime.slots.enumerated().map { .list([.int($0.offset), $0.element]) }), .record(colors), .null]))
+        let packet = Self.packet(.list([.list(values(surface)), .list(bindings(runtime, trust)), .list(runtime.slots.enumerated().map { .list([.int($0.offset), $0.element]) }), .record(colors), .null, .string("drawsPins")]))
         page = try? LoomBridgeObject(loom_page_open_hosted(document, document.count, UInt32(trust.rawValue), packet, packet.count, host, Self.ask))
         guard page != nil else {
             reason = reason ?? "open refused"
             return false
         }
+        if rowRules != RowRules() { sendRowRules() }
         return readMotion()
     }
 
-    private func readMotion() -> Bool {
+    private func sendRowRules() {
+        let packet = Array("LPS1".utf8) + Self.packet(.list([.string("rowMoves"), .int(rowRules.fades ? 1 : 0), rowRules.backdrop.map { .string($0) } ?? .null]))
+        _ = try? page?.use { loom_page_advance($0, packet, packet.count) }.bytes()
+        if rowRules.fades { _ = tick() }
+    }
+
+    func pinEntries() -> [LoomRowPinEntry]? {
+        if let pinEntriesRead { return pinEntriesRead }
+        guard var reader = observe([.string("pinEntries")]), let count = reader.count() else { return nil }
+        var entries: [LoomRowPinEntry] = [], next: [UInt64: Element] = [:]
+        for _ in 0..<count {
+            guard let id = reader.integer(8), let node = reader.integer(4), reader.integer(4) != nil, let frame = reader.rect(), let raw = reader.value() else { return nil }
+            guard let spec = LoomRowPinSpec(raw) else { continue }
+            let element = Element.pinned(pins[id], node: Int32(truncatingIfNeeded: node), spec: raw, frame: frame)
+            next[id] = element
+            entries.append((element, spec, 0))
+        }
+        (pins, pinEntriesRead) = (next, entries)
+        return entries
+    }
+
+    func placePins(_ shift: (Element) -> CGFloat?) -> Bool {
+        let shifts = pins.compactMapValues(shift)
+        guard shifts != pinShifts else { return true }
+        let values = shifts.map { Value.list([.int(Int(bitPattern: UInt($0.key))), .double($0.value)]) }
+        guard observe([.string("positionPins"), .list(values)]) != nil else { return false }
+        pinShifts = shifts
+        return tick()
+    }
+
+    private func tick() -> Bool {
+        let packet = Array("LPI0".utf8) + (0..<8).map { UInt8(truncatingIfNeeded: now.bitPattern >> (8 * $0)) }
+        return page?.use { loom_page_advance($0, packet, packet.count) }.state == LOOM_BRIDGE_DONE && readMotion()
+    }
+
+    private func observe(_ command: [Value]) -> LoomRustReader? {
+        let packet = Self.packet(.list(command))
+        return (try? page?.use { loom_page_observe($0, packet, packet.count) }.bytes()).map { LoomRustReader($0) }
+    }
+
+    func readMotion() -> Bool {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes() else { return false }
-        var reader = Reader(bytes: bytes)
-        guard let moving = reader.number(1), let due = reader.number(8).map({ Double(bitPattern: $0) }) else { return false }
+        var reader = LoomRustReader(bytes)
+        guard let moving = reader.byte(), let due = reader.double() else { return false }
         isMoving = moving & 1 != 0
         deadline = due
         return true
@@ -132,16 +185,16 @@ final class RustHostedPage {
         guard loom_bridge_read(request, &bytes, length), let page = pages[host]?.page else { return }
         if kind == 4 {
             page.reason = String(decoding: bytes, as: UTF8.self)
-        } else if let answer = page.answer(kind, Reader(bytes: bytes)) {
+        } else if let answer = page.answer(kind, LoomRustReader(bytes)) {
             _ = loom_page_answer(request, answer, answer.count)
         }
     }
 
-    private func answer(_ kind: UInt32, _ request: Reader) -> [UInt8]? {
+    private func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
         switch kind {
         case 0:
-            guard let width = request.number(8).map({ Double(bitPattern: $0) }), request.number(8) != nil, let type,
+            guard let width = request.double(), request.integer(8) != nil, let type,
                   let rows = request.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
             let maxWidth: CGFloat = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
             return withExtendedLifetime(made.ancestors) {
@@ -158,7 +211,7 @@ final class RustHostedPage {
             guard let name = request.text(), let args = request.values(), let value = runtime?.answer(function: name, args) else { return nil }
             return Self.packet(value)
         case 3:
-            guard let code = request.number(1).map({ UInt8($0) }), let args = request.values(), let value = runtime?.answer(builtin: code, args) else { return nil }
+            guard let code = request.byte(), let args = request.values(), let value = runtime?.answer(builtin: code, args) else { return nil }
             return Self.packet(value)
         default: return nil
         }
@@ -172,103 +225,8 @@ final class RustHostedPage {
         }
     }
 
-    private static func packet(_ size: CGSize) -> [UInt8] { packet(.list([.double(Double(size.width)), .double(Double(size.height))])) }
-
-    private static func packet(_ value: Value) -> [UInt8] {
-        var out: [UInt8] = [76, 80, 73, 49]
-        append(value, to: &out)
-        return out
-    }
-
-    private static func append(_ number: UInt64, _ width: Int, to out: inout [UInt8]) {
-        for shift in stride(from: 0, to: width * 8, by: 8) { out.append(UInt8(truncatingIfNeeded: number >> shift)) }
-    }
-
-    private static func append(_ text: String, to out: inout [UInt8]) {
-        append(UInt64(text.utf8.count), 4, to: &out)
-        out.append(contentsOf: text.utf8)
-    }
-
-    private static func append(_ value: Value, to out: inout [UInt8]) {
-        switch value {
-        case .null: out.append(0)
-        case let .bool(flag): out.append(flag ? 2 : 1)
-        case let .int(number): out.append(3); append(UInt64(bitPattern: Int64(number)), 8, to: &out)
-        case let .double(number): out.append(4); append(number.bitPattern, 8, to: &out)
-        case let .string(text): out.append(5); append(text, to: &out)
-        case let .list(items):
-            out.append(6); append(UInt64(items.count), 4, to: &out)
-            for item in items { append(item, to: &out) }
-        case let .record(record):
-            out.append(7); append(UInt64(record.count), 4, to: &out)
-            for i in record.values.indices { append(record.keys[i], to: &out); append(record.values[i], to: &out) }
-        case let .spans(parsed): append(parsed.asValueList(), to: &out)
-        }
-    }
-
-    private struct Reader {
-        let bytes: [UInt8]
-        var at = 0
-
-        mutating func number(_ width: Int) -> UInt64? {
-            guard width <= bytes.count - at else { return nil }
-            var result: UInt64 = 0
-            for i in 0..<width { result |= UInt64(bytes[at + i]) << (8 * UInt64(i)) }
-            at += width
-            return result
-        }
-
-        mutating func text() -> String? {
-            guard let n = number(4).map(Int.init), n <= bytes.count - at else { return nil }
-            defer { at += n }
-            return String(decoding: bytes[at..<at + n], as: UTF8.self)
-        }
-
-        mutating func values() -> [Value]? {
-            guard let n = number(4) else { return nil }
-            var items: [Value] = []
-            for _ in 0..<n {
-                guard let item = value() else { return nil }
-                items.append(item)
-            }
-            return items
-        }
-
-        mutating func value() -> Value? {
-            switch number(1) {
-            case 0: return .null
-            case 1: return .bool(false)
-            case 2: return .bool(true)
-            case 3: return number(8).map { .int(Int(Int64(bitPattern: $0))) }
-            case 4: return number(8).map { .double(Double(bitPattern: $0)) }
-            case 5: return text().map { .string($0) }
-            case 6: return values().map { .list($0) }
-            case 7:
-                guard let n = number(4) else { return nil }
-                var fields: [String: Value] = [:]
-                for _ in 0..<n {
-                    guard let key = text(), let item = value() else { return nil }
-                    fields[key] = item
-                }
-                return .record(fields)
-            default: return nil
-            }
-        }
-
-        mutating func rows() -> [LoomElementRow]? {
-            var rows: [LoomElementRow] = []
-            while at < bytes.count {
-                guard let kind = number(1).flatMap({ NodeKind(rawValue: UInt8($0)) }), let n = number(4) else { return nil }
-                var properties: [(PropKey, Value)] = []
-                for _ in 0..<n {
-                    guard let code = number(2), let item = value() else { return nil }
-                    if let key = PropKey(rawValue: UInt16(code)) { properties.append((key, item)) }
-                }
-                rows.append(LoomElementRow(kind: kind, properties: properties))
-            }
-            return rows
-        }
-    }
+    private static func packet(_ size: CGSize) -> [UInt8] { LoomRustPacket.size(size) }
+    private static func packet(_ value: Value) -> [UInt8] { LoomRustPacket(value).bytes }
 }
 
 extension Screen {
@@ -281,6 +239,7 @@ extension Screen {
         }
         if hostedPage == nil, let reason = RustHostedPage.refusal(document, runtime) { return refuse(reason) }
         if painter.isStage { return "stage" }
+        if reorder != nil { return "rows are dragged" }
         if !nested.isEmpty { return "child page" }
         if painter.menu != nil || painter.field != nil { return "open menu or field" }
         if focused != nil { return "keyboard focus" }
@@ -293,31 +252,21 @@ extension Screen {
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
         if needsSwiftLayout { runHandlers(in: size, at: time) }
-        let held = hostedPage ?? RustHostedPage()
+        let held = hostedPage ?? RustHostedPage(clock)
         hostedPage = held
-        let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!Self.isWindowActive() ? 64 : 0)
-        guard held.update(runtime, palette: theme, type: type, trust: trust, size: size, scale: scale, time: time, flags: flags) else { return refuse(held.reason ?? "page refused") }
+        held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, backdrop: session.hostRules.moveBackdrop)
+        let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0)
+        let step = { held.update(runtime, palette: self.theme, type: self.type, trust: self.trust, size: size, scale: scale, time: time, flags: flags) }
+        guard step() else { return refuse(held.reason ?? "page refused") }
+        if let pins = painter.rowPins, !pins.update(self, on: held, again: step) { return refuse(held.reason ?? "pinned views") }
         return nil
     }
 
-    func inputRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, events: [[UInt8]]) -> (consumed: Bool, moved: Bool) {
-        var packet: [UInt8] = [76, 80, 73, 49]
-        func list(_ count: Int) {
-            packet.append(6)
-            for shift in stride(from: 0, to: 32, by: 8) { packet.append(UInt8(truncatingIfNeeded: count >> shift)) }
-        }
-        list(4)
-        list(8)
+    func inputRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, events: [[Value]]) -> (consumed: Bool, moved: Bool) {
         let grid = RenderWindows.current.grid(density: scale)
-        for n in [Double(size.width), Double(size.height), rustPageNow, Double(grid.factor), Double(grid.backing)] { packet += Self.rustNumber(n) }
-        packet += Self.rustNumber(rustFlags)
-        packet.append(0)
-        packet += Self.rustNumber(0)
-        list(0)
-        list(3)
-        packet += Self.rustNumber(Double(p.x)) + Self.rustNumber(Double(p.y)) + Self.rustNumber(Int(scrollModifiers))
-        list(events.count)
-        for event in events { packet += event }
+        let surface: [Value] = [.double(Double(size.width)), .double(Double(size.height)), .double(rustPageNow), .double(Double(grid.factor)), .double(Double(grid.backing)), .int(rustFlags), .null, .int(0)]
+        let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(scrollModifiers))]
+        let packet = LoomRustPacket(.list([.list(surface), .list([]), .list(at), .list(events.map { .list($0) })])).bytes
         guard let data = try? loom_page_input(handle, packet, packet.count).bytes(), data.count >= 9 else { return (false, false) }
         let looks = (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
         return (data[4] != 0, data.count > 9 + 5 * looks)
@@ -325,31 +274,14 @@ extension Screen {
 
     var rustFlags: Int { (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | (GlassSetting.reducesTransparency ? 32 : 0) }
 
-    static func rustNumber(_ value: Double) -> [UInt8] { [4] + rustBytes(value.bitPattern) }
-    static func rustNumber(_ value: Int) -> [UInt8] { [3] + rustBytes(UInt64(bitPattern: Int64(value))) }
-    static func rustBytes(_ bits: UInt64) -> [UInt8] {
-        stride(from: 0, to: 64, by: 8).map { UInt8(truncatingIfNeeded: bits >> $0) }
-    }
-
     func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool, phase: Int) -> (consumed: Bool, moved: Bool) {
-        var rolls: [UInt8] = [6, 2, 0, 0, 0]
-        rolls += Self.rustNumber(9)
-        rolls.append(Self.rustWheelRolls ? 2 : 1)
-        var wheel: [UInt8] = [6, 10, 0, 0, 0]
-        wheel += Self.rustNumber(3)
         let line = precise ? 1 : Self.wheelLineHeight
-        for n in [Double(p.x), Double(p.y), dx / line, dy / line] { wheel += Self.rustNumber(n) }
-        wheel += Self.rustNumber(phase) + Self.rustNumber(0)
-        wheel.append(precise ? 2 : 1)
-        wheel += Self.rustNumber(Int(scrollModifiers))
-        wheel.append(painter.swipes.isInverted() ? 2 : 1)
-        return inputRustPage(handle, size, scale: scale, at: p, events: [rolls, wheel])
+        let wheel: [Value] = [.int(3), .double(Double(p.x)), .double(Double(p.y)), .double(dx / line), .double(dy / line), .int(phase), .int(0), .bool(precise), .int(Int(scrollModifiers)), .bool(painter.swipes.isInverted())]
+        return inputRustPage(handle, size, scale: scale, at: p, events: [[.int(9), .bool(Self.rustWheelRolls)], wheel])
     }
 
     func rollRustPage(_ handle: UInt64, _ size: CGSize, scale: Double) -> (consumed: Bool, moved: Bool) {
-        var frame: [UInt8] = [6, 1, 0, 0, 0]
-        frame += Self.rustNumber(10)
-        return inputRustPage(handle, size, scale: scale, at: .zero, events: [frame])
+        return inputRustPage(handle, size, scale: scale, at: .zero, events: [[.int(10)]])
     }
 }
 #endif

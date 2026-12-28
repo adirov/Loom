@@ -52,17 +52,16 @@ extension LoomVariableBlur {
     }
 }
 
-extension Renderer {
+extension LoomEffectHost {
     func applyVariableBlur(_ l: LoomLayer, _ v: Value) {
         guard LoomVariableBlurPlan.isVariableBlur(material: LoomSurfaceValues.field(v, "material")?.text) else {
-            if let current = l.surface?.variableBlur {
-                current.layer.removeFromSuperlayer()
-                l.surface?.variableBlur = nil
-            }
+            guard let current = l.surface?.variableBlur else { return }
+            current.layer.removeFromSuperlayer()
+            l.surface?.variableBlur = nil
             return
         }
         let existing = l.sublayers?.first { $0.name == LoomVariableBlur.layerName }
-        let radius = LoomVariableBlurPlan.clampedRadius(requested: LoomSurfaceValues.number(v, "blur", "radius", default: 1), limit: limits.blur)
+        let radius = LoomVariableBlurPlan.clampedRadius(requested: LoomSurfaceValues.number(v, "blur", "radius", default: 1), limit: LoomLimits.of(trust).blur)
         let blur: LoomVariableBlur
         if let current = l.surface?.variableBlur, current.radius == radius, current.layer === existing {
             blur = current
@@ -77,11 +76,9 @@ extension Renderer {
         let edgeSize = LoomSurfaceValues.number(v, "edgeSize", default: l.bounds.height)
         blur.update(size: l.bounds.size, edgeSize: edgeSize, fade: fade, scale: scale, curve: l.animating ? l.curve : nil)
     }
-}
 
-extension Renderer {
     func applyDisplacement(_ l: LoomLayer, _ backdrop: Value) {
-        guard let plan = LoomDisplacementPlan(backdrop, limit: limits.blur) else {
+        guard let plan = LoomDisplacementPlan(backdrop, limit: LoomLimits.of(trust).blur) else {
             removeDisplacement(l)
             return
         }
@@ -130,11 +127,11 @@ struct LoomAlphaMorphology {
     }
 }
 
-extension Renderer {
+extension LoomEffectHost {
     func applyMorphology(_ layer: LoomLayer, _ style: ElementStyle) {
         let value = style.alphaMorphology
         let tint = theme.color(LoomSurfaceValues.field(value, "color").flatMap(ColorRef.init), default: "white")
-        let limit = AlphaMorphologyPlan.limit(blur: limits.blur, trust: trust)
+        let limit = AlphaMorphologyPlan.limit(blur: LoomLimits.of(trust).blur, trust: trust)
         let previous = layer.surface?.morphology
         if let previous, previous.value == value, previous.tint == tint, previous.limit == limit { return }
         let next = LoomAlphaMorphology(value: value, tint: tint, limit: limit)

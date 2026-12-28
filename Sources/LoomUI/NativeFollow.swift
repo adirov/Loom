@@ -112,8 +112,7 @@ extension LoomView {
 
     private struct SharedMove {
         let space: ObjectIdentifier
-        let position: UInt64?
-        let bounds: UInt64?
+        let position: UInt64?, bounds: UInt64?
         let key: String
         let animations: LoomFollowedAnimations
     }
@@ -127,15 +126,14 @@ extension LoomView {
         if !renderer.raised.isEmpty { hub.active = true }
         guard hub.hasWork else { return }
         hub.walks += 1
-        var dirty = Set<ObjectIdentifier>()
-        var pending = Set<ObjectIdentifier>()
+        var dirty = Set<ObjectIdentifier>(), pending = Set<ObjectIdentifier>()
         swap(&dirty, &hub.dirty)
         swap(&pending, &hub.pending)
         let now = LoomNativeFollow.now()
         var processed: [ObjectIdentifier: Int] = [:]
         var shared: [ObjectIdentifier: SharedMove] = [:]
         for (id, control) in natives {
-            guard let e = renderer.controls[id], e.kind == .media, let superview = control.view.superview else { continue }
+            guard let e = controlElements[id], e.kind == .media, let superview = control.view.superview else { continue }
             let document = superview as? LoomMediaScrollContainer.Document
             guard superview === self || document != nil else { continue }
             if !pending.contains(id) {
@@ -244,7 +242,7 @@ extension LoomView {
                 }
                 guard stop != nil else { continue }
             } else {
-                target = LoomFollowTarget(layer: anchor.layer, space: renderer.root)
+                target = LoomFollowTarget(layer: anchor.layer, space: content)
             }
             guard followedTargets.contains(anchor.layer) || touches(parent, dirty) else { continue }
             let followed = followedMotion(shared: &shared, from: parent, until: stop, target: target, own: nil, appearing: nil, ownContent: nil,
@@ -350,7 +348,7 @@ extension LoomView {
     func followPress(of pressed: Element, layer host: LoomHostLayer) {
         guard !natives.isEmpty, let source = host.appKitLayer, source.animation(forKey: LoomView.pressScaleKey) != nil else { return }
         for (id, control) in natives where control.followsAncestorMotion {
-            guard let e = renderer.controls[id], e.kind == .media, e.isDescendant(of: pressed), let superview = control.view.superview,
+            guard let e = controlElements[id], e.kind == .media, e.isDescendant(of: pressed), let superview = control.view.superview,
                   superview === self || superview is LoomMediaScrollContainer.Document else { continue }
             if control.view.layer == nil { control.view.wantsLayer = true }
             guard let layer = control.view.layer, let space = layer.superlayer ?? superview.layer else { continue }
@@ -370,7 +368,9 @@ extension LoomView {
 
     func mediaContainerFrame(_ scroll: Element) -> CGRect {
         if nativesFollowAncestorScale, hasStaticScale(from: scroll) { return unposedFrameInRoot(scroll) }
-        return renderer.layerFrame(scroll, in: renderer.root) ?? .zero
+        if let page = rustPage, page.isLive, let frame = page.shownFrame(of: scroll) ?? page.inputFrame(scroll) { return frame }
+        guard let layer = layer(of: scroll), layer.superlayer != nil else { return .zero }
+        return layer.convert(layer.bounds, to: content)
     }
 
     func applyContainerScale(_ container: LoomMediaScrollContainer, scroll: Element) {

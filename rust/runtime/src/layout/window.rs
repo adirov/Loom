@@ -236,11 +236,16 @@ fn release(
     }
     let (first, end) = release_bounds(tree, rows, seen, asked, keep);
     let elements = &tree.rows(rows).elements;
+    let may_scroll = tree.scroll_count() > usize::from(list_place(tree, rows).is_some());
+    let holds = |element| {
+        debug_assert!(may_scroll || !holds_scrolled(tree, element));
+        may_scroll && holds_scrolled(tree, element)
+    };
     built.retain(|&row| {
         let element = elements[row as usize];
         (first..end).contains(&row)
             || Some(row) == header
-            || element != NIL && (kept.contains(&element) || holds_scrolled(tree, element))
+            || element != NIL && (kept.contains(&element) || holds(element))
     });
 }
 
@@ -687,6 +692,13 @@ impl PageLayout {
         range.contains(&tree.n(row).row)
     }
 
+    pub(crate) fn note_shown_rows(&self, viewport: Size, shown: &mut Vec<(u64, Range<u32>)>) {
+        shown.extend(self.lists.iter().map(|&rows| {
+            let seen = self.window(rows, viewport);
+            (self.identity(rows).0, seen.map_or(0..0, |seen| self.shown_rows(rows, &seen)))
+        }));
+    }
+
     pub(super) fn rows_within(&self, rows: u32, seen: &Window, ahead: f64) -> Range<u32> {
         wanted(&self.layout.tree, rows, Some(seen), false, ahead, ahead)
     }
@@ -906,13 +918,14 @@ impl PageLayout {
         let mut places = std::mem::take(&mut self.scratch.survivor_places);
         let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
         let mut pins = std::mem::take(&mut self.scratch.pins);
-        let moved = session.take_moved_rows();
+        let (moved, moved_places) = session.take_moved_rows();
         let result = (|| -> Result<()> {
             if !calm {
                 self.flights.built = false;
                 self.movers.updates.restructured = false;
                 self.layout.rows_resized = false;
                 self.learn(session)?;
+                self.note_row_moves(&moved_places);
                 self.sync(session)?;
                 self.build_revealed(session)?;
                 self.layout(session, host, viewport)?;

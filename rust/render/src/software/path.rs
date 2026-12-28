@@ -7,13 +7,14 @@ use crate::{
     geometry::{Affine, Edges},
     Frame,
     list::{ColorStop, Error, Quad},
-    path::{Path, PathStyle},
+    path::PathStyle,
     picture_layer::{CornerClip, Gradient, PictureLayer, Spread},
 };
 use loom_pixels::{Cap, Element, Join, Pen, polygon_coverage};
 
 impl Painter<'_> {
-    pub(super) fn path(&self, image: &mut PictureLayer, path: Path, clip: Edges) -> Result<(), PaintError> {
+    pub(super) fn path(&self, image: &mut PictureLayer, index: usize, clip: Edges) -> Result<(), PaintError> {
+        let path = self.list.paths[index];
         let verbs = path.verbs.slice(self.list.verbs).ok_or(Error::Index)?;
         let points = path.coordinates.slice(self.list.coordinates).ok_or(Error::Index)?;
         let elements = elements(verbs, points).ok_or(Error::Index)?;
@@ -89,6 +90,9 @@ impl Painter<'_> {
                 shown.keep_alpha(&layer)?;
                 layer = shown;
             }
+        }
+        if let Some(shade) = self.shades.and_then(|shades| shades.paths.get(&index)) {
+            shade.apply(&mut layer, self.scale)?;
         }
         let area = layer.area().clone();
         let whole = Edges {

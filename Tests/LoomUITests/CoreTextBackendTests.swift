@@ -77,12 +77,13 @@ final class CoreTextBackendTests: XCTestCase {
             streamed.sharedBoxes = nil
             var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
             var spans: [Value] = (0..<parts).map { index in
-                .record(["text": .string("Part \(index) keeps every word in its place. "), "bold": .bool(index % 3 == 0), "italic": .bool(index % 4 == 0)])
+                .record(["text": .string("Part \(index) keeps every word in its place. "), "bold": .bool(index % 3 == 0), "italic": .bool(index % 4 == 0), "color": index == 0 ? "accent" : .null])
             }
             var previous: TextBox?
             for step in 0..<40 {
-                spans.append(.record(["text": .string(words[step % words.count] + (step % 5 == 4 ? "" : " ")), "italic": .bool(step % 4 == 1), "code": .bool(step % 7 == 3)]))
-                key.spans = .list(spans)
+                if step % 6 == 5, case let .record(last)? = spans.last { spans[spans.count - 1] = .record(["text": .string((last["text"]?.text ?? "") + "\u{301} **grows** ")]) }
+                spans.append(.record(["text": .string(words[step % words.count] + (step % 5 == 4 ? "" : " ")), "italic": .bool(step % 4 == 1), "code": .bool(step % 7 == 3), "color": step % 8 == 6 ? "accent" : .null, "background": step % 9 > 6 ? "accent" : .null, "backgroundPadding": .int(step % 3)]))
+                (key.spans, key.markdown) = (.list(spans), parts == 60 ? "bold" : "")
                 let box = try XCTUnwrap(streamed.layout(key, width: width, generation: nil))
                 let cold = TextSystem(theme: .light)
                 cold.sharedBoxes = nil
@@ -90,7 +91,8 @@ final class CoreTextBackendTests: XCTestCase {
                 if let previous, previous.lines.count >= 5 { XCTAssertTrue(box.lines.first === previous.lines.first, "\(parts) parts, width \(width), step \(step)") }
                 XCTAssertEqual(glyphs(box), glyphs(fresh), "\(parts) parts, width \(width), step \(step)")
                 XCTAssertEqual(box.origins, fresh.origins)
-                XCTAssertEqual(box.size, fresh.size)
+                XCTAssertEqual("\(box.size) \(box.inks) \(box.backgroundInks) \(box.links)", "\(fresh.size) \(fresh.inks) \(fresh.backgroundInks) \(fresh.links)")
+                XCTAssertEqual(box.attributed(NSRange(location: 0, length: box.string.length)), fresh.attributed(NSRange(location: 0, length: fresh.string.length)))
                 previous = box
             }
         }

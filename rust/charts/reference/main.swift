@@ -255,6 +255,13 @@ func run(_ input: inout Reader, _ out: inout Writer) {
         while !input.isEmpty {
             out.add(ChartMath.hitTestPie(point: CGPoint(x: input.number(), y: input.number()), center: center, radius: 80, slices: slices) ?? -1)
         }
+    case "place":
+        let layout = ChartPieLayout(size: CGSize(width: input.number(), height: input.number()))
+        let start = input.number(), end = input.number(), fraction = input.number()
+        let slice = ChartPieSlice(seriesIndex: 0, sum: 0, fraction: fraction, startAngle: start, endAngle: end, percentText: "")
+        let sector = layout.sector(slice, sliceCount: input.int(), pop: input.number())
+        out.add([layout.sliceRadius, sector.center.x, sector.center.y].map(Double.init))
+        if let label = sector.label { out.add([label.center.x, label.center.y, label.fontSize].map(Double.init)) }
     case "tip":
         let kind = input.kind(), visible = input.flags(), zoomed = input.flag(), index = input.int(), sum = input.number()
         var options = ChartOptions()

@@ -37,13 +37,14 @@ pub struct Prepared<'a> {
     pub token_fields: &'a [(u32, crate::token_field::Layer)],
     pub steps: &'a [(u32, crate::step_fills::StepFills)],
     pub tooltip: Option<&'a crate::tooltip::TooltipDrawing>,
+    pub edit_menus: &'a [crate::edit_menu::EditMenuDrawing],
     pub scene_pictures: &'a [(u32,u32)],
     pub effects: &'a [SceneEffect],
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
     pub grouped_media: &'a [(u64, crate::hosted_exit::MediaFrame)],
-    pub departing_pictures: &'a [(bool, Picture)],
+    pub departing_pictures: &'a [Picture],
     pub departing_before: &'a [(u32, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
@@ -73,11 +74,18 @@ impl Bindings for Prepared<'_> {
             .map(|entry| &entry.1)
     }
 
+    fn keeps(&self, commands: std::ops::Range<u32>) -> bool {
+        self.text_rows.is_some_and(|(rows, _)| rows.keeps(&commands)) && self.image_rows.is_some_and(|(rows, _)| rows.keeps(&commands))
+    }
+
     fn particle_art(&self, art: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.arts.get(art as usize)?.as_ref()
     }
     fn pattern_image(&self, pattern: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.patterns.get(pattern as usize)?.as_ref()
+    }
+    fn row_icon(&self, label: u32) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.row_icons.get(&label)
     }
     fn mask_image(&self, operand: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.masks.get(&operand)
@@ -88,6 +96,10 @@ impl Bindings for Prepared<'_> {
 
     fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {
         self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
+    }
+
+    fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] {
+        self.edit_menus
     }
 
     fn tooltip(&self) -> Option<DisplayList<'_>> {
@@ -106,7 +118,7 @@ impl Bindings for Prepared<'_> {
         self.grouped_media
     }
 
-    fn departing_pictures(&self) -> &[(bool, Picture)] {
+    fn departing_pictures(&self) -> &[Picture] {
         self.departing_pictures
     }
 
@@ -240,6 +252,11 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.icons(layer)
     }
+    fn reveal_bands(&self, instance: u32) -> Result<Option<&[crate::Frame]>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.reveal_bands(instance)
+    }
     fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         if let Some((rows, expected)) = self.text_rows {
             if rows.revision() != Some(expected) {
@@ -320,7 +337,8 @@ pub struct PageResources {
     pub token_fields: Vec<(u32, crate::token_field::Layer)>,
     pub steps: Vec<(u32, crate::step_fills::StepFills)>,
     pub tooltip: Option<crate::tooltip::TooltipDrawing>,
-    pub departing_pictures: Vec<(bool, Picture)>,
+    pub edit_menus: Vec<crate::edit_menu::EditMenuDrawing>,
+    pub departing_pictures: Vec<Picture>,
     pub departing_before: Vec<(u32, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
     pub effects: Vec<SceneEffect>,
@@ -338,6 +356,7 @@ impl PageResources {
         prepared.steps = &self.steps;
         prepared.token_fields = &self.token_fields;
         prepared.tooltip = self.tooltip.as_ref();
+        prepared.edit_menus = &self.edit_menus;
         prepared.departing_pictures = &self.departing_pictures;
         prepared.departing_before = &self.departing_before;
         prepared.scene_pictures = &self.scene_pictures;

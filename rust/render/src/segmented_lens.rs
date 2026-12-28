@@ -13,19 +13,38 @@ pub struct Coverage {
     pub bounds: [i32; 4],
 }
 
+pub fn has_segment_size(titles: &SegmentTitles) -> bool {
+    titles
+        .glass
+        .as_deref()
+        .and_then(SegmentSize::from_name)
+        .is_some()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn segment_program(
     titles: &SegmentTitles,
     frame: Frame,
     viewport: Frame,
     scale: f64,
+    zoom: f64,
     dark: bool,
     active: bool,
     mut label: impl FnMut(&str, f32, [f32; 2], bool, bool) -> Option<(f32, Option<Coverage>)>,
 ) -> Option<Vec<u8>> {
     let size = SegmentSize::from_name(titles.glass.as_deref()?)?;
     let selected = SegmentSelection::nearest_index(titles.value, titles.labels.len())?;
+    let canvas = Size::new(viewport.width / zoom, viewport.height / zoom);
     if !scale.is_finite()
         || scale <= 0.
+        || !zoom.is_finite()
+        || zoom <= 1e-3
+        || ![viewport.width, viewport.height]
+            .into_iter()
+            .all(|v| v.is_finite() && v >= 1. && v * scale <= 32768.)
+        || ![canvas.width, canvas.height]
+            .into_iter()
+            .all(|v| v.is_finite() && v >= 1.)
         || !loom_glass::sdf::usable(&[
             frame.x,
             frame.y,
@@ -57,7 +76,7 @@ pub fn segment_program(
         key: active,
         origin,
     };
-    let (plan, _) = control.plan(Size::new(viewport.width, viewport.height), scale, 1., 2.2)?;
+    let (plan, _) = control.plan(canvas, scale, zoom, 2.2)?;
     let mut builder = Builder::new(ProgramFrame::window(plan.root_pixels));
     let mut masks = Vec::with_capacity(titles.labels.len());
     for (i, text) in titles.labels.iter().enumerate() {
@@ -111,7 +130,7 @@ fn segmented_lens_needs_a_known_size_and_complete_mask_rows() {
         width: 300.,
         height: 40.,
     };
-    let run = |name: &str, scale, count| {
+    let run = |name: &str, scale, zoom, count| {
         let titles = SegmentTitles {
             labels: vec!["One".into(), "Two".into(), "Three".into()],
             glass: Some(name.into()),
@@ -122,6 +141,7 @@ fn segmented_lens_needs_a_known_size_and_complete_mask_rows() {
             frame,
             viewport,
             scale,
+            zoom,
             false,
             true,
             |_, font, _, _, read| {
@@ -136,9 +156,10 @@ fn segmented_lens_needs_a_known_size_and_complete_mask_rows() {
             },
         )
     };
-    assert!(run("xl", 1., 4).is_some());
-    assert!(run("regular", 2., 4).is_some());
-    assert!(run("unknown", 1., 4).is_none());
-    assert!(run("xl", f64::INFINITY, 4).is_none());
-    assert!(run("xl", 2., 3).is_none());
+    assert!(run("xl", 1., 1., 4).is_some());
+    assert!(run("regular", 2., 1., 4).is_some());
+    assert!(run("unknown", 1., 1., 4).is_none());
+    assert!(run("xl", f64::INFINITY, 1., 4).is_none());
+    assert!(run("xl", 1., 0., 4).is_none());
+    assert!(run("xl", 2., 1., 3).is_none());
 }

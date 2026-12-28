@@ -1,7 +1,8 @@
-use super::{Fill, Group, Item, LoomSpeck, Shape, Stage, corners, group::MAX_DEPTH, loom_glass_supported, on_pixels, rect, soft, stage, text};
+use super::{Fill, Group, Item, LoomSpeck, Outline, PathStyleKey, Shape, Stage, Step, corners, group::MAX_DEPTH, loom_glass_supported, on_pixels, rect, soft, stage, text};
 use crate::desktop::{blend::Blend, blur::REACH, media::Draw};
 use gpui::{Bounds, CornerCurve, Corners, Edges, Hsla, Pixels, Point, point, px, size};
 use safer_ffi::prelude::*;
+use std::f32::consts::SQRT_2;
 
 const MAX_COMPARED: usize = 32;
 const EDGE_PIXELS: f32 = 2.;
@@ -107,11 +108,35 @@ impl Corner {
         })
     }
 
-    fn holds(&self, ink: &Bounds<Pixels>, edge: f32) -> bool {
+    fn holds(&self, shape: &Shape, ink: &Bounds<Pixels>, edge: f32) -> bool {
+        self.holds_box(ink, edge) || matches!(shape, Shape::Path(outline, _) if self.holds_outline(outline, edge))
+    }
+
+    fn holds_box(&self, ink: &Bounds<Pixels>, edge: f32) -> bool {
         let ink = ink.intersect(&self.square);
         let x = f32::from((self.center.x - ink.left()).max(ink.right() - self.center.x));
         let y = f32::from((self.center.y - ink.top()).max(ink.bottom() - self.center.y));
         x.hypot(y) <= f32::from(self.square.size.width) - edge
+    }
+
+    fn holds_outline(&self, outline: &Outline, edge: f32) -> bool {
+        let (bounds, area, steps) = (&outline.bounds, &outline.area, &outline.contours.steps);
+        let reach = match outline.contours.style {
+            PathStyleKey::Fill(_) => SQRT_2,
+            PathStyleKey::Stroke { width, join: 0, .. } => f32::from_bits(width) / 2. + f32::from((bounds.left() - area.left()).max(bounds.top() - area.top())),
+            PathStyleKey::Stroke { width, .. } => (f32::from_bits(width) / 2. + 1.) * SQRT_2,
+        };
+        let limit = f32::from(self.square.size.width) - edge - reach;
+        let (left, top) = (self.center.x > self.square.left(), self.center.y > self.square.top());
+        let is_in = |x: f32, y: f32| {
+            let (x, y) = (x - f32::from(self.center.x), y - f32::from(self.center.y));
+            (if left { -x } else { x }).max(0.).hypot((if top { -y } else { y }).max(0.)) <= limit
+        };
+        steps.len() <= MAX_COMPARED && steps.iter().all(|step| match *step {
+            Step::Move(x, y) | Step::Line(x, y) => is_in(x, y),
+            Step::Cubic([a, b, c, d, x, y]) => is_in(a, b) && is_in(c, d) && is_in(x, y),
+            Step::Close => true,
+        })
     }
 
     fn rounds(&self, draw: &Draw, slack: f32) -> bool {
@@ -161,7 +186,7 @@ impl Round {
             let Some(ink) = ink else { return false };
             active[..count].iter().flatten().any(|corner| {
                 corner.square.intersects(&ink)
-                    && !(self.curve == CornerCurve::Circular && corner.holds(&ink, edge))
+                    && !(self.curve == CornerCurve::Circular && corner.holds(&item.shape, &ink, edge))
                     && !matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.))
             })
         })
@@ -182,7 +207,7 @@ fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve
     let edge = EDGE_PIXELS / scale;
     Corner::all(clip, radii).any(|corner| {
         corner.square.intersects(&ink)
-            && !(curve == CornerCurve::Circular && corner.holds(&ink, edge))
+            && !(curve == CornerCurve::Circular && corner.holds(&item.shape, &ink, edge))
             && !matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.))
     })
 }
@@ -400,7 +425,9 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::{STAGE, begin, image, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_specks, reset};
+    use std::f32::consts::FRAC_PI_4;
+    use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, Transform};
+    use super::super::{STAGE, begin, image, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_cubic, loom_path_dash, loom_path_fill, loom_path_line, loom_path_miter, loom_path_move, loom_path_stroke, part::{loom_part_begin, loom_part_end}, loom_quad, loom_specks, reset};
     use super::super::soft::{loom_blur_begin, loom_blur_end};
     #[cfg(feature = "capture")]
     use crate::desktop::glass::loom_glass;
@@ -466,6 +493,7 @@ mod tests {
     }
 
     const PATH_MARGIN: f32 = 1.;
+    const ROUNDS: usize = 2000;
 
     fn is_cut(scale: f32, radii: [f32; 4], smooth: bool, (x, y): (f32, f32), side: f32) -> bool {
         reset();
@@ -487,6 +515,98 @@ mod tests {
 
     fn count() -> usize {
         STAGE.with_borrow(|s| s.frame.items.len())
+    }
+
+    fn ring(x: f32, y: f32, radius: f32, width: f32) {
+        loom_path_begin();
+        loom_path_move(x + radius, y);
+        for i in 0..8 {
+            let point = |turn: f32, reach: f32| ((turn * FRAC_PI_4).cos() * radius - (turn * FRAC_PI_4).sin() * reach, (turn * FRAC_PI_4).sin() * radius + (turn * FRAC_PI_4).cos() * reach);
+            let (from, reach) = (i as f32, radius * 4. / 3. * (FRAC_PI_4 / 4.).tan());
+            let (a, b, end) = (point(from, reach), point(from + 1., -reach), point(from + 1., 0.));
+            loom_path_cubic(x + a.0, y + a.1, x + b.0, y + b.1, x + end.0, y + end.1);
+        }
+        loom_path_stroke(0x00ff00ff, width, 1, 1);
+    }
+
+    #[test]
+    fn a_ring_in_the_last_row_of_a_card_moves_alone() {
+        extern "C" fn again(_: u32, _: f64) -> f64 {
+            0.
+        }
+        let _guard = exclusive();
+        for scale in [1., 1.25, 1.5, 2.] {
+            reset();
+            begin(rect(0., 0., 400., 400.), scale);
+            set_window_effects(true);
+            loom_round_begin();
+            loom_part_begin();
+            ring(132.5, 153.5, 20.5, 2.);
+            assert!(loom_part_end(0., again) > 0);
+            loom_round_end(100., 100., 300., 80., 20., 20., 20., 20., false);
+            assert!(groups().is_empty());
+            assert_eq!(STAGE.with_borrow_mut(|s| s.end_parts().len()), 1);
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_path_that_is_not_cut_leaves_the_corners_free() {
+        let _guard = exclusive();
+        let mut seed = 1_u32;
+        let mut random = |most: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % (most * 8)) as f32 / 8.
+        };
+        let mut wholes = [0; 4];
+        for round in 0..ROUNDS {
+            let (scale, radii) = ([1., 1.25, 1.5, 2.][round % 4], [random(24), random(24), random(24), random(24)]);
+            let (kind, width, cap, join) = (round / 4 % 4, 1. + random(6), random(3) as u32, random(3) as u32);
+            reset();
+            begin(rect(0., 0., 64., 64.), scale);
+            set_window_effects(true);
+            loom_clip_push(8., 8., 48., 48.);
+            loom_round_begin();
+            if kind == 0 {
+                ring(12. + random(40), 12. + random(40), 2. + random(22), width);
+            } else {
+                loom_path_begin();
+                loom_path_miter([4., 10., 40.][round / 16 % 3]);
+                if kind == 2 {
+                    loom_path_dash(1. + random(6));
+                }
+                loom_path_move(12. + random(40), 12. + random(40));
+                for _ in 0..1 + round / 48 % 3 {
+                    loom_path_line(12. + random(40), 12. + random(40));
+                    loom_path_cubic(12. + random(40), 12. + random(40), 12. + random(40), 12. + random(40), 12. + random(40), 12. + random(40));
+                }
+                if kind == 3 { loom_path_fill(0x00ff00ff, round % 3 == 0) } else { loom_path_stroke(0x00ff00ff, width, cap, join) }
+            }
+            loom_round_end(8., 8., 48., 48., radii[0], radii[1], radii[2], radii[3], false);
+            if !groups().is_empty() {
+                continue;
+            }
+            let Some(contours) = STAGE.with_borrow(|s| s.frame.items.first().map(|item| if let Shape::Path(outline, _) = &item.shape { outline.contours.clone() } else { panic!() })) else { continue };
+            let Some(mut path) = soft::outline(&contours.steps) else { continue };
+            if let PathStyleKey::Stroke { width, cap, join, miter } = contours.style {
+                let Some(stroke) = path.stroke(&soft::stroke(f32::from_bits(width), f32::from_bits(miter), cap, join, &contours.dash, 0.), scale) else { continue };
+                path = stroke;
+            }
+            let side = (64. * scale) as u32;
+            let map = |radii: [f32; 4]| {
+                let (mut clip, mut mask, mut map) = (PathBuilder::new(), Mask::new(side, side).unwrap(), Pixmap::new(side, side).unwrap());
+                soft::rounded(&mut clip, [8., 8., 56., 56.], radii);
+                mask.fill_path(&clip.finish().unwrap(), FillRule::Winding, true, Transform::from_scale(scale, scale));
+                map.fill_path(&path, &Paint::default(), FillRule::Winding, Transform::from_scale(scale, scale), Some(&mask));
+                map
+            };
+            assert!(map(radii) == map([0.; 4]), "round {round}: {radii:?} at {scale}");
+            wholes[kind] += 1;
+        }
+        assert!(wholes.iter().all(|&count| count > ROUNDS / 100), "{wholes:?}");
+        reset();
     }
 
     #[test]

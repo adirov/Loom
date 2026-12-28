@@ -1,0 +1,14 @@
+state rows = ["head": [], "pinned": [], "rest": []]
+state seen = 0
+on liveScroll(phase, offset, id, time) { seen = offset }
+ScrollView {
+    List(spacing: 0) {
+        for row in rows.head key row.id { Rect().frame(height: row.h).fillWidth() }
+        for row in rows.pinned key row.id { Rect().frame(height: row.h).fillWidth() }.onMove { emit("reorder", from, to) }
+        for row in rows.rest key row.id {
+            ZStack {
+                Rect().fill("#808080").frame(width: 50 + row.k, height: row.h)
+            }.frame(height: row.h).fillWidth().id(row.id)
+        }
+    }
+}.fillWidth().fillHeight()

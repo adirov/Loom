@@ -148,6 +148,7 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
     static let continuationLead = 0.04
 
     weak var row: CALayer?
+    let isHeld: Bool
     private(set) var buttons: [LoomSwipeButton]
     private let pills: Bool
     let container = CALayer()
@@ -177,9 +178,10 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
     private var nativePlacements: [NativePlacement] = []
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
-    init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
+    init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat, isHeld: Bool) {
         self.row = row
-        let follows = !row.masksToBounds
+        self.isHeld = isHeld
+        let follows = !row.masksToBounds && !isHeld
         containerFollowsRow = follows
         surfaceFollowsRow = follows && !(row is FlatLayer) && row.contents == nil
         self.pills = pills
@@ -581,7 +583,7 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
 
 extension LoomView {
     func revealElement(at p: CGPoint) -> Element? {
-        if loomRustControls, let page = rustPage, page.isLive { return page.wheelTarget(at: p, swipeRow: true) }
+        if loomRustControls, let page = rustPage, page.isLive { return page.swipeRow(at: p) }
         return hit(runtime.root, p, { element in
             guard let options = element.swipeFields, LoomSwipeOptionLists.isOffered(options), revealEdgeClaims(element, options, at: p) else { return false }
             return !LoomSwipeOptionLists.drags(options) || !overflowingStrip(at: p)
@@ -627,7 +629,8 @@ extension LoomView {
         }
         let live = loomRustControls && rustPage?.isLive == true
         if !live { drawForItself(e) }
-        let now = CACurrentMediaTime(), row = live ? attachmentLayer(for: e) : e.renderObject as? CALayer
+        let now = CACurrentMediaTime(), row = live ? rustPage?.heldLayer(of: e, starts: true) : e.renderObject as? CALayer
+        defer { if live, !isShowingReveal(of: e) { rustPage?.releaseRow(e) } }
         if let s = revealSession, s.element !== e || s.row !== row {
             revealSession = nil; closeOther(s, now)
         }
@@ -648,7 +651,7 @@ extension LoomView {
             let options = lists.options(direction: direction, rightToLeft: e.rightToLeft, theme: theme)
             guard !options.isEmpty else { return false }
             let surface = rec["surface"].flatMap { ColorRef($0) }.flatMap { theme.colorOrNil($0) }.map { ($0, CGFloat(rec["surfaceRadius"]?.asFiniteDouble ?? 14), CGFloat(rec["surfaceInset"]?.asFiniteDouble ?? 3)) }
-            let session = LoomSwipeSession(element: e, row: row, direction: direction, optionLists: lists, options: options, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, pills: rec["style"]?.asString == "pills", surface: surface, scale: window?.loomRasterScale ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asFiniteDouble ?? 0))
+            let session = LoomSwipeSession(element: e, row: row, direction: direction, optionLists: lists, options: options, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, pills: rec["style"]?.asString == "pills", surface: surface, scale: window?.loomRasterScale ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asFiniteDouble ?? 0), isHeld: live)
             _ = session.syncNativeViews(revealNativeViews(in: e))
             revealSession = session
         }
@@ -749,7 +752,10 @@ extension LoomView {
         s.invalidateTimer()
         if revealSession === s { revealSession = nil }
         closingReveals.removeAll { $0 === s }
+        if s.isHeld, !isShowingReveal(of: s.element) { rustPage?.releaseRow(s.element) }
     }
+
+    private func isShowingReveal(of row: Element?) -> Bool { revealSession?.element === row || closingReveals.contains { $0.element === row } }
 
     @discardableResult private func deliverReveal(_ s: LoomSwipeSession, _ option: LoomSwipeOption) -> Bool {
         guard let e = s.element, let delivery = s.deliver(option, busy: isBusy(e)) else { return false }
@@ -812,7 +818,7 @@ extension LoomView {
 
     func syncReveal(_ s: LoomSwipeSession) {
         guard let e = s.element, let row = s.row, row.superlayer != nil,
-              (loomRustControls && rustPage?.isLive == true ? attachmentLayer(for: e) : e.renderObject as? CALayer) === row else { finishReveal(s); return }
+              (s.isHeld ? rustPage?.heldLayer(of: e) : e.renderObject as? CALayer) === row else { finishReveal(s); return }
         let nativesChanged = s.syncNativeViews(revealNativeViews(in: e))
         guard row.bounds.size == s.rowSize else { finishReveal(s); return }
         guard let record = e.swipeFields else { finishReveal(s); return }
@@ -870,7 +876,10 @@ extension LoomView: LoomSwipeWheelHost, LoomSwipePressHost {
 
     func revealButton(at point: CGPoint) -> Int? { revealSession.flatMap { revealButton($0, point) } }
 
-    func revealRowContains(_ point: CGPoint) -> Bool { revealSession?.element.map { drawnContains($0, point) } ?? false }
+    func revealRowContains(_ point: CGPoint) -> Bool {
+        guard let s = revealSession, s.isHeld else { return revealSession?.element.map { drawnContains($0, point) } ?? false }
+        return s.row?.superlayer.map { CGRect(origin: s.rowOrigin, size: s.rowSize).contains($0.convert(point, from: content)) } ?? false
+    }
 
     func highlightReveal(_ button: Int, _ on: Bool) {
         guard let s = revealSession else { return }

@@ -76,6 +76,10 @@ impl<T> FrameBuckets<T> {
         self.entries.push(BucketEntry { hash, next, value, painted: true });
     }
 
+    pub(super) fn keep(&mut self, is_kept: impl Fn(&T) -> bool) {
+        self.entries.iter_mut().for_each(|entry| entry.painted |= is_kept(&entry.value));
+    }
+
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(T)) {
         let mut i = 0;
         while i < self.entries.len() {

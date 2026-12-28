@@ -97,6 +97,17 @@ struct TextQuote {
     var headerHeight: CGFloat = 0
     var link: String?
 
+    var fill: LoomColor {
+        let fill = code ? (tertiary ?? color) : color
+        return fill.copy(alpha: fill.alpha * TextQuoteMetrics.backgroundAlpha(code: code)) ?? fill
+    }
+
+    var headerFill: LoomColor { color.copy(alpha: color.alpha * TextQuoteMetrics.headerFillAlpha) ?? color }
+
+    var headerOrigin: CGPoint { TextQuoteMetrics.headerOrigin(in: frame, ascent: headerAscent, height: headerHeight) }
+
+    var bar: CGRect { TextQuoteMetrics.barFrame(in: frame) }
+
     var headerFrame: CGRect? { TextQuoteMetrics.headerFrame(in: frame, hasHeader: header != nil) }
 }
 
@@ -265,7 +276,7 @@ public struct LoomHostTextLayout {
     }
 
     public func withSpoilers(_ spoilers: [(range: NSRange, rect: CGRect)], color: LoomColor?) -> Self {
-        guard supported, !spoilers.isEmpty else { return self }
+        guard supported, !(spoilers.isEmpty && self.spoilers.isEmpty) else { return self }
         var result = self
         result.spoilers = spoilers
         result.spoilerColor = color

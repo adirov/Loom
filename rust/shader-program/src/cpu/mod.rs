@@ -164,6 +164,25 @@ impl<const N: usize> Machine<N> {
         }
         Ok(machine)
     }
+    pub fn with_lanes<const M: usize>(&self) -> Machine<M> {
+        Machine {
+            kind: self.kind,
+            code: Arc::clone(&self.code),
+            fast: self.fast.clone(),
+            prepare: Arc::clone(&self.prepare),
+            frames: Arc::clone(&self.frames),
+            registers: self.registers.iter().map(|lanes| [lanes[0]; M]).collect(),
+            inputs: self.inputs,
+            arguments: self.arguments,
+            dirty: true,
+            prepared_mask: 0,
+            settled: self.settled,
+            slopes: self.slopes,
+            settled_spared: self.settled_spared,
+            prepared_spared: 0,
+            spared: 0,
+        }
+    }
     pub fn spared(&self) -> u64 {
         self.spared
     }
@@ -240,7 +259,7 @@ impl<const N: usize> Machine<N> {
         let mut flow = Flow::new(active);
         match &self.fast {
             Some(fast) if lanes == full => {
-                fast::run_fast(fast, &self.code, body.end, &self.frames, &mut self.registers, &mut flow, sampler)
+                fast::run_fast(fast, 0..fast.len(), &self.code, &self.frames, &mut self.registers, &mut flow, sampler)
             }
             _ => run(&self.code, &self.code, body, &self.frames, &mut self.registers, &mut flow, sampler),
         }

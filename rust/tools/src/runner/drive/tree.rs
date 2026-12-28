@@ -17,7 +17,7 @@ use loom_runtime::{
 };
 
 const LIMIT: usize = 5000;
-const TOKENS: i64 = 8000;
+pub const TOKENS: i64 = 8000;
 
 #[derive(Clone, Copy, Default)]
 pub struct Query<'a> {
@@ -302,6 +302,24 @@ fn outline(rows: &[Value]) -> String {
         line
     };
     rows.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The rows of `loomc tree` for a tool call: the same list the command prints, not rendered to text.
+pub fn tool(
+    file: &std::path::Path,
+    env: &super::Environment,
+    query: Query<'_>,
+    width: Option<f64>,
+) -> Result<Value, String> {
+    let rows = super::chosen_at(file, env, width, "default", |screen| {
+        inspected_rows(screen, &query)
+    })?;
+    if let Some(element) = query.element
+        && rows.is_empty()
+    {
+        return Err(format!("No element {element} within the budget"));
+    }
+    Ok(Value::list(rows.into_iter().map(|row| row.fields).collect()))
 }
 
 pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {

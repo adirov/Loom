@@ -79,6 +79,7 @@ impl StepFills {
                 }
             }
         }
+        result.chart_overlay = result.commands.len();
         for item in pie.bubbles {
             if item.opacity <= 0. || item.text.is_empty() {
                 continue;

@@ -86,6 +86,20 @@ pub struct Offer {
     pub drag: bool,
     pub leading: Side,
     pub trailing: Side,
+    pub surface: Surface,
+}
+
+#[derive(Clone, Copy)]
+pub struct Surface {
+    pub color: Value,
+    pub inset: f64,
+    pub radius: f64,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Self { color: Value::Null, inset: 3., radius: 14. }
+    }
 }
 
 impl Offer {
@@ -125,6 +139,9 @@ impl Offer {
                 "style" => offer.pills = matches!(value, Value::String(id) if values.string(id)? == "pills"),
                 "edge" => offer.edge = values.double(value),
                 "drag" => offer.drag = values.truth(value)?,
+                "surface" => offer.surface.color = value,
+                "surfaceInset" => offer.surface.inset = values.double(value).unwrap_or(3.),
+                "surfaceRadius" => offer.surface.radius = values.double(value).unwrap_or(14.),
                 _ => (),
             }
         }
@@ -208,6 +225,15 @@ pub struct Snapshot<'a> {
 
 impl<'a> Snapshot<'a> {
     pub fn pills(&self) -> bool { self.offer.pills }
+
+    pub fn surface(&self) -> Result<Option<(Paint, f64, f64)>> {
+        let Surface { color, inset, radius } = self.offer.surface;
+        let Value::String(color) = color else {
+            return Ok(None);
+        };
+        Ok(Paint::parse(self.values.string(color)?).map(|paint| (paint, inset, radius)))
+    }
+
     pub(crate) fn at(
         session: &'a crate::session::Session<'_>,
         instance: u32,

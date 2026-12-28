@@ -313,6 +313,39 @@ fn access_rows(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
+pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtime::session::Instance]) -> Option<Vec<u8>> {
+    let mut w = Writer(b"LPI1\x06".to_vec());
+    w.count(rows.len())?;
+    for row in rows {
+        w.byte(6)?;
+        w.count(16)?;
+        let identity = instances.get(row.instance as usize)?.identity.0 as i64;
+        for number in [identity, row.part.into(), row.role as i64, row.allowed.0.into()] {
+            w.byte(3)?;
+            w.u64(number as u64)?;
+        }
+        for state in [Some(row.is_enabled), row.on, row.is_selected] {
+            w.byte(state.map_or(0, |is_on| 1 + is_on as u8))?;
+        }
+        let numbers = |w: &mut Writer, all: &[f64]| all.iter().try_for_each(|&n| w.byte(4).and_then(|_| w.floats(&[n])));
+        numbers(&mut w, &[row.frame.x, row.frame.y, row.frame.width, row.frame.height])?;
+        w.byte(6)?;
+        w.count(row.range.map_or(0, |range| range.len()))?;
+        numbers(&mut w, row.range.as_ref().map_or(&[], |range| range))?;
+        for text in [&row.label, &row.value, &row.help] {
+            w.byte(5)?;
+            w.string(text)?;
+        }
+        w.byte(6)?;
+        w.count(row.actions.len())?;
+        for name in &row.actions {
+            w.byte(5)?;
+            w.string(name)?;
+        }
+    }
+    Some(w.0)
+}
+
 pub(super) fn speech(speech: &loom_runtime::access::Speech) -> Option<Vec<u8>> {
     let mut w = Writer(b"LPA1".to_vec());
     w.count(speech.lines.len())?;

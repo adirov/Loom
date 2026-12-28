@@ -7,40 +7,89 @@ use crate::session::Session;
 
 const AHEAD: f64 = 480.;
 const LIST_AHEAD: f64 = 220.;
+const LIST_MOST: f64 = 250.;
+const FRAME: f64 = 1. / 120.;
 const BEHIND: f64 = 96.;
 const PART_OF_VIEW: f64 = 0.5;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Overscan {
     scroll: u32,
-    sides: [f64; 2],
+    offset: f64,
+    top: f64,
+    budget: f64,
+}
+
+impl Overscan {
+    fn sides(self) -> [f64; 2] {
+        let above = self.offset - self.top;
+        [above, self.budget - above]
+    }
+}
+
+fn list_ahead(distance: f64, elapsed: f64) -> f64 {
+    let two_frames = distance / (elapsed / FRAME).round() * 2. + 1.;
+    if two_frames <= LIST_MOST { two_frames.max(LIST_AHEAD) } else { LIST_AHEAD }
 }
 
 impl PageLayout {
-    pub fn look_ahead(&mut self, scroll: u32, distance: f64) {
+    pub fn look_ahead(&mut self, scroll: u32, distance: f64, elapsed: f64) {
         let node = self.layout.tree.n(scroll);
         if node.kind != Kind::Scroll || distance == 0. {
             return;
         }
         let limit = if self.lists.iter().any(|&rows| self.is_inside(rows, scroll) && !self.is_left_out(rows, true)) {
-            LIST_AHEAD
+            list_ahead(distance.abs(), elapsed)
         } else {
             AHEAD
         };
         let ahead = limit.min(node.frame.height * PART_OF_VIEW);
         let behind = BEHIND.min(ahead);
-        let sides = if distance > 0. { [behind, ahead] } else { [ahead, behind] };
-        self.overscan = Some(Overscan { scroll, sides });
+        let offset = self.layout.tree.offset(scroll).y;
+        let budget = ahead + behind;
+        if let Some(old) = &mut self.overscan
+            && old.scroll == scroll
+            && old.budget == budget
+            && (offset - old.offset).abs() < behind * 0.5
+        {
+            let above = offset - old.top;
+            if above.min(budget - above) >= behind * 0.5 {
+                old.offset = offset;
+                return;
+            }
+        }
+        let top = offset - if distance > 0. { behind } else { ahead };
+        self.overscan = Some(Overscan { scroll, offset, top, budget });
     }
 
     pub(super) fn scrolled_sides(&self) -> Option<(u32, [f64; 2])> {
-        self.overscan.map(|over| (over.scroll, over.sides))
+        self.overscan.map(|over| (over.scroll, over.sides()))
+    }
+
+    pub(crate) fn is_near_view(&self, e: u32, viewport: Size) -> bool {
+        let tree = &self.layout.tree;
+        let mut at = e;
+        while at != NIL {
+            let rows = tree.n(at).parent;
+            if rows != NIL && tree.is_lazy(rows) && let Some(seen) = self.window(rows, viewport) {
+                let [above, below] = self.overscan.filter(|over| seen.scroll == Some(over.scroll)).map_or([0.; 2], |over| over.sides());
+                let row = tree.n(at).row as usize;
+                let offsets = &tree.rows(rows).offsets;
+                let next = offsets.get(row + 1).copied().unwrap_or(f64::INFINITY);
+                if offsets.get(row).is_some_and(|&top| top >= seen.top + seen.length + below || next <= seen.top - above) {
+                    return false;
+                }
+            }
+            at = rows;
+        }
+        true
     }
 
     pub(crate) fn seen_through(&self, e: u32, clip: Frame, frame: Frame) -> Frame {
         match self.overscan {
-            Some(Overscan { scroll, sides: [above, below] }) if scroll == e => {
-                let widen = |frame: Frame| Frame { y: frame.y - above, height: frame.height + above + below, ..frame };
+            Some(over) if over.scroll == e => {
+                let above = over.offset - over.top;
+                let widen = |frame: Frame| Frame { y: frame.y - above, height: frame.height + over.budget, ..frame };
                 crossing(widen(clip), widen(frame))
             }
             _ => crossing(clip, frame),
@@ -48,7 +97,7 @@ impl PageLayout {
     }
 
     pub fn slides_freely(&self, session: &Session<'_>, scroll: u32, viewport: Size) -> Option<(Vec<u32>, [f64; 2])> {
-        let sides = self.overscan.filter(|over| over.scroll == scroll).map_or([0.; 2], |over| over.sides);
+        let sides = self.overscan.filter(|over| over.scroll == scroll).map_or([0.; 2], Overscan::sides);
         let tree = &self.layout.tree;
         let offset = tree.offset(scroll).y;
         let left = tree.max_offset(scroll) - offset;
@@ -109,6 +158,13 @@ impl PageLayout {
         (height > 0. && top < window.length && top + height > 0.).then_some((top, super::window::position(&self.layout.tree, window.scroll?), self.frame_in_page(window.scroll?)))
     }
 
+    pub(crate) fn row_on_screen(&self, list: u32, index: usize) -> Option<(f64, f64, f64, u32)> {
+        let window = self.window(list, Size::default()).filter(|window| !window.across)?;
+        let table = self.layout.tree.rows(list);
+        let height = super::rows::known(*table.heights.get(index)?, table.resolved_estimate());
+        Some((*table.offsets.get(index)? - window.top, height, window.length, window.scroll?))
+    }
+
     pub fn visible_rows(&self, scroll: u32, slide: f64) -> Option<(u32, std::ops::Range<usize>)> {
         self.lists.iter().find_map(|&rows| {
             if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
@@ -166,5 +222,19 @@ impl PageLayout {
             at = tree.n(at).parent;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_looks_two_frames_ahead_when_that_is_a_little_more() {
+        assert_eq!(list_ahead(330., 3. * FRAME), 221.);
+        assert_eq!(list_ahead(230., 2.1 * FRAME), 231.);
+        for (distance, elapsed) in [(240., 3. * FRAME), (390., 3. * FRAME), (8., 4.), (50., 0.), (0., 0.), (90., -FRAME), (90., f64::NAN)] {
+            assert_eq!(list_ahead(distance, elapsed), LIST_AHEAD, "{distance} in {elapsed}");
+        }
     }
 }

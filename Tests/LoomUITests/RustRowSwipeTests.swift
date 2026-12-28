@@ -1,0 +1,73 @@
+#if DEBUG && os(macOS)
+import AppKit
+import LoomCore
+@testable import LoomUI
+import XCTest
+
+final class RustRowSwipeTests: RustPageTestCase {
+    private func page(_ row: String) -> String {
+        """
+        state picked = ""
+        ScrollView { List(spacing: 0) {
+            for i in range(20) key i {
+                \(row).reveal(leading: [["id": "read", "title": "Read", "color": "#0000ff"]], trailing: [["id": "mute", "title": "Mute", "color": "#00aa00"], ["id": "archive", "title": "Archive", "color": "#0000ff"]]) { picked = action }.id("row" + str(i))
+            }.rowHeight(60)
+        } }.background("#ffffff")
+        """
+    }
+
+    private func swipe(_ hand: RustPageTestCase.Hand, by distance: Int32, at point: CGPoint) throws {
+        for step in 0 ... 7 {
+            let dx = step == 0 || step == 7 ? 0 : distance / 6
+            let made = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0))
+            made.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            made.setIntegerValueField(.scrollWheelEventScrollPhase, value: step == 0 ? 1 : step == 7 ? 4 : 2)
+            made.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1e9)
+            hand.view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: made)), at: point)
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.016))
+        }
+    }
+
+    private func check(_ row: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let place = CGPoint(x: 200, y: 90), size = CGSize(width: 300, height: 300)
+        for isRust in [false, true] {
+            let engine = isRust ? "Rust" : "Swift"
+            _ = try playInEngine(isRust: isRust, page(row), size: size, at: [CGPoint(x: 290, y: 90)]) { hand in
+                XCTAssertNotNil(hand.view.revealElement(at: place), "\(engine) finds no row", file: file, line: line)
+                try swipe(hand, by: -120, at: place)
+                try hand.look("open", after: 0.6)
+                XCTAssertTrue(hand.view.isRevealOpen, "\(engine): the buttons do not stay open", file: file, line: line)
+                XCTAssertNotEqual(hand.seen.last?.colors, hand.seen.first?.colors, "\(engine): the buttons are not drawn", file: file, line: line)
+                try swipe(hand, by: 160, at: place)
+                try hand.look("closed", after: 0.6)
+                XCTAssertFalse(hand.view.isRevealOpen, engine, file: file, line: line)
+                XCTAssertEqual(hand.seen.last?.colors, hand.seen.first?.colors, "\(engine): closed", file: file, line: line)
+                try swipe(hand, by: -290, at: place)
+                try hand.look("full", after: 0.6)
+                XCTAssertEqual(hand.view.runtime.value(of: "picked")?.asString, "archive", engine, file: file, line: line)
+            }
+        }
+    }
+
+    func testAViewSwipeReachesARowOfALongList() throws {
+        let page = "state picked = \"\"\nScrollView { List(spacing: 0) { for i in range(20) key i { Rect().fill(\"#dddddd\").frame(height: 60).fillWidth().onSwipe { picked = str(i) + \" \" + str(direction) } }.rowHeight(60) } }"
+        for isRust in [false, true] {
+            _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 300, height: 300)) { hand in
+                try swipe(hand, by: -120, at: CGPoint(x: 200, y: 90))
+                XCTAssertEqual(hand.view.runtime.value(of: "picked")?.asString, "1 1", isRust ? "Rust" : "Swift")
+            }
+        }
+    }
+
+    func testARowWithAFillOpens() throws { try check("Rect().fill(\"#dddddd\").frame(height: 60).fillWidth()") }
+
+    func testARowWithoutAFillOpens() throws {
+        try check("ZStack(alignment: .topLeading) { Rect().fill(\"#cc0000\").frame(width: 40, height: 40).margin(leading: 10, top: 10)\\n Text(\"Row\").margin(leading: 70, top: 20) }.frame(height: 60).fillWidth()".replacingOccurrences(of: "\\n", with: "\n"))
+    }
+
+    func testARowThatIsPressedAndClickedOpens() throws {
+        try check("ZStack(alignment: .topLeading) { Rect().fill(\"#cc0000\").frame(width: 40, height: 40).margin(leading: 10, top: 10) }.frame(height: 60).fillWidth().pressOpacity(1).tapOnPress().onTap { picked = \"tap\" }")
+    }
+}
+#endif

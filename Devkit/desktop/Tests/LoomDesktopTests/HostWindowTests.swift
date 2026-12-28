@@ -91,7 +91,7 @@ final class HostWindowTests: DocumentsCase {
     func testTheSizeOfAWindowIsItsOwn() throws {
         let second = try open()
         second.perform { frame(200, 150, 2, 1) }
-        XCTAssertEqual(Desktop.size, CGSize(width: 400, height: 300))
+        XCTAssertEqual(Desktop.window.size, CGSize(width: 400, height: 300))
         XCTAssertEqual(second.size, CGSize(width: 200, height: 150))
     }
 

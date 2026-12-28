@@ -77,9 +77,9 @@ fn cut_and_copy_have_different_backdrop_rules() {
     for (index, pixel) in [
         (0, [0, 0, 0, 255]),
         (1, [17, 12, 6, 255]),
-        (2, [88, 17, 223, 255]),
+        (2, [88, 17, 222, 255]),
         (4, [155, 114, 52, 255]),
-        (5, [47, 14, 97, 255]),
+        (5, [46, 14, 97, 255]),
     ] {
         assert_eq!(shots[index].get_pixel(33, 30).0, pixel);
     }

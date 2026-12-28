@@ -13,6 +13,7 @@ pub struct Panel<'a> {
     pub path: Option<&'a str>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn group_program(
     style: GlassStyle,
     tint: Option<Rgba>,
@@ -20,9 +21,11 @@ pub fn group_program(
     spacing: f64,
     viewport: Frame,
     scale: f64,
+    zoom: f64,
     active: bool,
     opacity: f64,
 ) -> Option<Vec<u8>> {
+    let canvas = Size::new(viewport.width / zoom, viewport.height / zoom);
     if !(2..=MAX_ELEMENTS).contains(&panels.len())
         || !style.lens
         || !(0.0..=1.).contains(&opacity)
@@ -30,9 +33,14 @@ pub fn group_program(
         || spacing <= 0.
         || !scale.is_finite()
         || scale <= 0.
+        || !zoom.is_finite()
+        || zoom <= 1e-3
         || ![viewport.width, viewport.height]
             .into_iter()
             .all(|v| v.is_finite() && v >= 1. && v * scale <= 32768.)
+        || ![canvas.width, canvas.height]
+            .into_iter()
+            .all(|v| v.is_finite() && v >= 1.)
     {
         return None;
     }
@@ -60,6 +68,7 @@ pub fn group_program(
         } = panel.frame;
         if width < 1.
             || height < 1.
+            || width.min(height) * zoom < 1.
             || !panel.radius.is_finite()
             || !loom_glass::sdf::usable(&[x, y, x + width, y + height])
         {
@@ -75,7 +84,6 @@ pub fn group_program(
             paths.push(None);
         }
     }
-    let canvas = Size::new(viewport.width, viewport.height);
     let mixed = paths.iter().any(Option::is_some);
     let mut scene = if mixed {
         let bounds = frames.iter().map(|p| p.0).reduce(|a, b| a.union(&b))?;
@@ -89,6 +97,7 @@ pub fn group_program(
     } else {
         recipe.scene("group", canvas, scale, &frames, 1.)
     };
+    scene.scale *= zoom;
     scene.render_options.target_gamma = 2.2;
     let plan = Plan::new(&scene, 8.)?;
     let mut builder = Builder::new(ProgramFrame::window(plan.root_pixels));
@@ -96,7 +105,7 @@ pub fn group_program(
     if mixed {
         let boxes = frames.iter().map(|p| p.0).collect::<Vec<_>>();
         let layout = GroupLayout::new(&boxes, spacing, style.dark);
-        if layout.rect.width * scale > 4096. || layout.rect.height * scale > 4096. {
+        if layout.rect.width * scene.scale > 4096. || layout.rect.height * scene.scale > 4096. {
             return None;
         }
         let origin = Point::new(glass.plan.canvas[0], glass.plan.canvas[1]);
@@ -116,7 +125,7 @@ pub fn group_program(
                     path.bounds,
                     image,
                     origin,
-                    scale,
+                    scene.scale,
                 )));
             } else {
                 let mut element = Element::new(rect.offset(-origin.x, -origin.y), radius);
@@ -168,7 +177,7 @@ fn analytic_and_mixed_groups_keep_the_spacing_and_canvas_limits() {
         radius: 37.,
         path,
     };
-    let run = |panels: &[Panel<'_>], spacing| {
+    let run = |panels: &[Panel<'_>], spacing, zoom| {
         group_program(
             style,
             None,
@@ -181,17 +190,19 @@ fn analytic_and_mixed_groups_keep_the_spacing_and_canvas_limits() {
                 height: 700.,
             },
             2.,
+            zoom,
             true,
             1.,
         )
     };
     let mut items = [panel(24., None), panel(102., None)];
-    assert!(run(&items, 24.).is_some());
-    assert!(run(&items, f64::NAN).is_none());
-    assert!(run(&items[..1], 24.).is_none());
+    assert!(run(&items, 24., 1.).is_some());
+    assert!(run(&items, f64::NAN, 1.).is_none());
+    assert!(run(&items[..1], 24., 1.).is_none());
+    assert!(run(&items, 24., 0.).is_none());
     items[1].path = Some("M0 0L10 10L0 10Z");
-    let narrow = run(&items, 8.).unwrap();
-    assert_ne!(narrow, run(&items, 24.).unwrap());
+    let narrow = run(&items, 8., 1.).unwrap();
+    assert_ne!(narrow, run(&items, 24., 1.).unwrap());
     items[1].frame.x = 5000.;
-    assert!(run(&items, 24.).is_none());
+    assert!(run(&items, 24., 1.).is_none());
 }

@@ -1,0 +1,16 @@
+state peers = ["peer:1", "peer:2", "peer:3"]
+state badge = true
+ScrollView {
+    List {
+        for i in [1] key i {
+            ZStack {
+                Image("peer:back").frame(width: 40, height: 40).id("peer:back")
+                for peer in peers key peer {
+                    Image(peer).frame(width: 36, height: 36).id(peer)
+                }
+                Image("peer:front").frame(width: 12, height: 12).id("peer:front")
+                if badge { Circle().frame(width: 8, height: 8).fill(.accent) }
+            }.frame(width: 40, height: 40).id("row")
+        }
+    }
+}

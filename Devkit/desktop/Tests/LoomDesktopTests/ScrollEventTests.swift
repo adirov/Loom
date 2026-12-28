@@ -29,20 +29,15 @@ final class ScrollEventTests: ScreenTestCase {
     }
 
     func testATrackpadGesturePassesItsPhases() throws {
-        let rests = Screen.endsScrollAtRest
-        defer { Screen.endsScrollAtRest = rests }
+        hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 }
         let screen = try open(input + "ScrollView { Rect().frame(height: 900) }")
-        var time = 0.0
         func seen(_ steps: () -> Void) -> [String] {
             events = []
             steps()
             return events
         }
         func scroll() { screen.scroll(point, dx: 0, dy: -20, precise: true) }
-        func rest() {
-            time += 0.5
-            screen.frame(size, scale: 1, time: time)
-        }
+        func rest() { screen.frame(size, scale: 1, time: screen.clock.now + 0.5) }
         let start = "scroll -20 began true false", step = "scroll -20 changed true false", end = "scroll 0 ended true false"
         for ends in [true, false] {
             Screen.endsScrollAtRest = ends

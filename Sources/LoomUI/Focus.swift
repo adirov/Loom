@@ -11,47 +11,36 @@ extension LoomView {
         return false
     }
 
-    func focusables(keeping kept: Element? = nil) -> [Element] {
-        LoomFocusTraversal.order(in: runtime, keeping: kept, isInteractive: isInteractive)
-    }
+    func focusables(keeping kept: Element? = nil) -> [Element] { LoomFocusTraversal.order(in: runtime, keeping: kept, isInteractive: isInteractive) }
 
     func clearFocusOutsideSelection() {
         if let focused, !LoomFocusTraversal.isVisible(focused, in: runtime, forTab: false) { focus(nil) }
     }
 
-    public func absoluteFrame(_ e: Element) -> CGRect {
-        LoomFocusTraversal.absoluteFrame(e)
-    }
+    public func absoluteFrame(_ e: Element) -> CGRect { LoomFocusTraversal.absoluteFrame(e) }
 
     public func moveFocus(forward: Bool) {
         let items = focusables(keeping: focused)
         if let next = LoomFocusTraversal.next(in: items, after: focused, forward: forward) { focus(next) }
     }
 
-    public func focus(_ e: Element?) {
-        let request = FocusPlan.request(e, isPassive: isPassivePreview)
-        if request == .ignore { return }
+    public func focus(_ e: Element?) { applyFocus(e, placed: false) }
+
+    func applyFocus(_ e: Element?, placed: Bool) {
+        if FocusPlan.request(e, isPassive: isPassivePreview) == .ignore { return }
         let announces = focused !== e && window?.firstResponder === self
+        if !placed { rustPage?.tabTarget = nil }
         focused = e
         defer { publishFocusedField() }
-        guard let e else {
-            focusRing.isHidden = true
-            return
-        }
-        if rustPage?.hostedInput(for: e) == nil { wakeSwiftLayout() }
-        guard takeFirstResponder(for: e) else {
-            focusRing.isHidden = true
-            focusRing.removeFromSuperlayer()
-            return
-        }
+        guard let e else { focusRing.isHidden = true; return }
+        if !placed, rustPage?.hostedInput(for: e) == nil { wakeSwiftLayout(id: e.style.id) }
+        guard takeFirstResponder(for: e) else { focusRing.isHidden = true; focusRing.removeFromSuperlayer(); return }
         revealFocused()
         if announces, window?.firstResponder === self, readsSensitive || !accessibilityElements.isEmpty,
            let ax = accessibilityFocusedUIElement as? LoomAccessibilityElement { focusAnnouncer(ax) }
     }
 
-    func holdsFirstResponder(for e: Element) -> Bool {
-        FocusPlan.holdsResponder(e, input: focusedInputElement, viewResponds: window?.firstResponder === self)
-    }
+    func holdsFirstResponder(for e: Element) -> Bool { FocusPlan.holdsResponder(e, input: focusedInputElement, viewResponds: window?.firstResponder === self) }
 
     func takeFirstResponder(for e: Element) -> Bool {
         let target = FocusPlan.responder(for: e, control: { keyFieldResponder($0) ?? materializedInput($0)?.responder }, field: textField(for:))
@@ -69,27 +58,21 @@ extension LoomView {
             if ancestor.kind == .hscroll { scroll(ancestor, byX: delta) }
             else { scroll(ancestor, by: delta) }
         }
-        drawFocusRing(around: e)
+        placeFocusRing(show: true)
     }
 
-    var holdsFocusRing: Bool { focused != nil && focusRing.superlayer != nil }
+    var holdsFocusRing: Bool { focused != nil && focusRing.superlayer != nil && !(rustDeferredLayout && rustPage?.tabTarget === focused) }
 
-    private var shownContent: CALayer { rustPage?.shownContent ?? content }
-
-    func drawFocusRing(around e: Element) {
+    func placeFocusRing(show: Bool = false) {
+        guard let e = focused, show || focusRing.superlayer != nil else { return }
+        let ring = rustPage?.tabTarget === e ? rustPage?.tabRing() : LoomFocusTraversal.ring(around: e, in: runtime)
+        let plane = rustPage?.shownContent ?? content
         LoomLayerTransaction.begin(animated: false)
-        focusRing.borderColor = theme.color(nil, default: "accent").copy(alpha: 0.6)
-        if focusRing.superlayer == nil { shownContent.addSublayer(focusRing) }
-        focusRing.zPosition = 1000
-        placeFocusRing()
-        LoomLayerTransaction.commit()
-    }
-
-    func placeFocusRing() {
-        guard let plane = focusRing.superlayer, let e = focused else { return }
-        let ring = LoomFocusTraversal.ring(around: e, in: runtime)
-        LoomLayerTransaction.begin(animated: false)
-        if plane !== shownContent { shownContent.addSublayer(focusRing) }
+        if show {
+            focusRing.borderColor = theme.color(nil, default: "accent").copy(alpha: 0.6)
+            focusRing.zPosition = 1000
+        }
+        if focusRing.superlayer !== plane { plane.addSublayer(focusRing) }
         if let ring {
             focusRing.frame = ring.frame
             focusRing.cornerRadius = ring.radius

@@ -59,7 +59,7 @@ final class PortablePictureTests: XCTestCase {
         XCTAssertEqual(grid.image?.pixels, bytes)
         var drawing = LoomPictureDrawing(size: CGSize(width: 1, height: 2))
         drawing.draw(source, in: drawing.bounds)
-        let picture = try XCTUnwrap(LoomSoftwarePicture(drawing, packedRows: true, grid: LoomPixelGrid.init))
+        let picture = try XCTUnwrap(LoomSoftwarePicture(drawing, packedRows: true, grid: { LoomPixelGrid($0) }))
         let output = picture.adjusted { pixels, _, _, row in
             XCTAssertEqual(row, 4)
             XCTAssertEqual(pixels, [0, 0, 255, 255, 255, 0, 0, 255])

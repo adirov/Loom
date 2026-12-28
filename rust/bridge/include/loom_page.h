@@ -3,10 +3,14 @@
 
 #include "loom_bridge.h"
 
+LoomBridgeAnswer loom_page_fill(uint64_t arguments, const uint8_t *_Nonnull strings, size_t length);
+LoomBridgeAnswer loom_page_compile_plan(uint64_t name_length, const uint8_t *_Nonnull plan, size_t length);
 LoomBridgeAnswer loom_page_schema(const uint8_t *_Nonnull document, size_t length, uint32_t trust);
 LoomBridgeAnswer loom_page_translations(const uint8_t *_Nonnull data, size_t length);
 LoomBridgeAnswer loom_page_open(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length);
 typedef void (*LoomPageAsk)(uint64_t host, uint32_t kind, uint64_t request, size_t length);
+LoomBridgeAnswer loom_expression_prepare(uint64_t reserved, const uint8_t *_Nonnull document, size_t length);
+LoomBridgeAnswer loom_expression_evaluate(uint64_t id, uint32_t expression, bool app, const uint8_t *_Nonnull input, size_t length, LoomPageAsk _Nonnull ask);
 LoomBridgeAnswer loom_page_open_hosted(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length, uint64_t host, LoomPageAsk _Nonnull ask);
 bool loom_page_answer(uint64_t request, const uint8_t *_Nonnull answer, size_t length);
 LoomBridgeAnswer loom_page_element(uint64_t id, uint32_t instance);
@@ -15,6 +19,9 @@ LoomBridgeAnswer loom_page_requirements(const uint8_t *_Nonnull document, size_t
 LoomBridgeAnswer loom_page_vectors(uint64_t id);
 LoomBridgeAnswer loom_page_accessibility_action(uint64_t id, uint64_t revision, uint32_t row, uint32_t action, const uint8_t *_Nonnull input, size_t length);
 LoomBridgeAnswer loom_page_accessibility(uint64_t id);
+LoomBridgeAnswer loom_page_told(uint64_t id, bool sensitive, double x, double y, double width, double height);
+uint64_t loom_page_told_place(uint64_t id, uint64_t identity);
+bool loom_page_follow_told(uint64_t id, uint64_t identity, bool named, uint32_t index);
 LoomBridgeAnswer loom_page_speech(uint64_t id, uint32_t frame, double time, bool covered);
 bool loom_page_announce(uint64_t id, const uint8_t *_Nonnull text, size_t length);
 LoomBridgeAnswer loom_page_observe(uint64_t id, const uint8_t *_Nonnull request, size_t length);

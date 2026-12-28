@@ -81,15 +81,13 @@ fn spot(sample: &ExitSample, scene: &Scene, spaces: &[Space]) -> (usize, Spot, A
         })
     });
     match host {
-        Some((at, _, _, Some(stencil))) if !sample.sinks || at + 1 == stencil => (stencil, Spot::Masked, inside(stencil)),
-        Some((at, ..)) if sample.sinks => (at + 1, Spot::Before, inside(at + 1)),
-        None if sample.sinks => (0, Spot::Before, inside(0)),
+        Some((_, _, _, Some(stencil))) => (stencil, Spot::Masked, inside(stencil)),
         Some((at, end, instance, _)) => (end, Spot::End(instance), space(spaces, |range| range.start <= at && end <= range.end)),
         None => (body.len(), Spot::Before, inside(body.len())),
     }
 }
 
-fn turn_of(style: &Style) -> Affine {
+pub(super) fn turn_of(style: &Style) -> Affine {
     let ([x, y, ..], [a, b, c, d, tx, ty]) = (style.frame, style.args);
     Affine::moved(-x, -y).then(Affine { a, b, c, d, tx, ty }).then(Affine::moved(x, y))
 }

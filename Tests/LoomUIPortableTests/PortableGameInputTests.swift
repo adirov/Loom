@@ -48,16 +48,13 @@ final class PortableGameInputTests: XCTestCase {
     }
 
     private func key(_ code: UInt16, _ text: String? = nil, modifiers: LoomModifierFlags = [], repeats: Bool = false) -> InputEventStub {
-        let event = InputEventStub()
-        (event.eventKind, event.eventWindow, event.keyCode, event.charactersIgnoringModifiers) = (.keyDown, window, code, text)
-        (event.eventModifiers, event.isARepeat) = (modifiers, repeats)
+        let event = InputEventStub(.keyDown, in: window, key: code, modifiers: modifiers)
+        (event.charactersIgnoringModifiers, event.isARepeat) = (text, repeats)
         return event
     }
 
     private func pointer(_ kind: LoomEventKind, _ y: CGFloat) -> InputEventStub {
-        let event = InputEventStub()
-        (event.eventKind, event.eventWindow, event.locationInWindow) = (kind, window, CGPoint(x: 10, y: y))
-        return event
+        return InputEventStub(kind, in: window, at: CGPoint(x: 10, y: y))
     }
 
     func testKeysReachTheHandlersOfTheDocumentByTheNamesOfTheMac() throws {

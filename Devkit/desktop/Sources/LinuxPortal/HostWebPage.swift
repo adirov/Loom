@@ -54,10 +54,6 @@ private final class HostWebHistoryItem: PlatformWebHistoryItem {
 }
 
 public final class HostWebPage: LinuxWebPage {
-    private struct Place: Equatable {
-        let width, height: Int, scale: Double, isDark: Bool
-    }
-
     private static let step = 40.0
     private static let steps: [String: LinuxWebStage] = ["started": .started, "redirected": .redirected, "committed": .committed, "finished": .finished]
 
@@ -71,14 +67,15 @@ public final class HostWebPage: LinuxWebPage {
     private var items: (back: [HostWebHistoryItem], forward: [HostWebHistoryItem]) = ([], [])
     private var answers: [Int: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
     private var lastCall = 0
-    private var place: Place?
+    private let scrolls: Bool
+    private var place: (width: Int, height: Int, scale: Double, isDark: Bool)?
     private var scale = 1.0
     private var heldButton: UInt32?
     private var fillsScreen = false
     private lazy var keys = HostPageKeys { [weak self] in self?.pane?.pageOffersKey($0, modifiers: $1) ?? false }
 
-    init(_ options: [String: Any], pane: HostWebPane?, client: LinuxWebPageClient) {
-        (self.pane, self.client) = (pane, client)
+    init(_ options: [String: Any], scrolls: Bool = true, pane: HostWebPane?, client: LinuxWebPageClient) {
+        (self.scrolls, self.pane, self.client) = (scrolls, pane, client)
         id = HostWebEngine.shared.open(self, options)
         pane?.page = self
     }
@@ -88,8 +85,8 @@ public final class HostWebPage: LinuxWebPage {
 
     public func show(in _: UInt32, area: CGRect, clip _: CGRect) {
         guard let pane, case let width = pane.bounds.width, width > 0 else { return }
-        let next = Place(width: Int(area.width.rounded()), height: Int(area.height.rounded()), scale: Double(area.width / width), isDark: pane.isDark)
-        guard next != place, next.width > 0, next.height > 0 else { return }
+        let next = (width: Int(area.width.rounded()), height: Int(area.height.rounded()), scale: Double(area.width / width), isDark: pane.isDark)
+        guard place.map({ $0 != next }) ?? true, next.width > 0, next.height > 0 else { return }
         place = next
         scale = next.scale
         send("size", ["width": next.width, "height": next.height, "scale": next.scale, "dark": next.isDark])
@@ -172,8 +169,9 @@ public final class HostWebPage: LinuxWebPage {
         if kind == 2 { heldButton = nil }
     }
 
-    public func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) {
-        send("wheel", ["x": Double(point.x) * scale, "y": Double(point.y) * scale, "dx": -dx * scale / Self.step, "dy": -dy * scale / Self.step, "modifiers": Int(modifiers & 15)])
+    public func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
+        guard scrolls || dx != 0 else { return false }
+        return send("wheel", ["x": Double(point.x) * scale, "y": Double(point.y) * scale, "dx": -dx * scale / Self.step, "dy": -dy * scale / Self.step, "modifiers": Int(modifiers & 15)])
     }
 
     public func focus(step: Int32 = 0) {

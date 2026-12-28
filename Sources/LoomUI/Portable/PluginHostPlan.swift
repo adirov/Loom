@@ -14,18 +14,7 @@ public struct LoomPluginNeeds: OptionSet {
 
 enum LoomPluginHostPlan {
     static func keyName(keyCode: UInt16, charactersIgnoringModifiers: String?) -> String {
-        switch keyCode {
-        case 123: return "left"
-        case 124: return "right"
-        case 125: return "down"
-        case 126: return "up"
-        case 49: return "space"
-        case 36, 76: return "return"
-        case 53: return "escape"
-        case 48: return "tab"
-        case 51: return "delete"
-        default: return (charactersIgnoringModifiers ?? "").lowercased()
-        }
+        keyCode == 48 ? "tab" : LoomKeyNames.navigation(keyCode) ?? (charactersIgnoringModifiers ?? "").lowercased()
     }
 
     static func orderedByRenderOrder<T>(_ items: [T], order: (T) -> Int) -> [T] {

@@ -396,9 +396,8 @@ public enum ChartMath {
     }
 
     public static func pieZoomWindow(around index: Int, count: Int) -> Range<Int> {
-        let width = min(7, max(0, count))
-        let start = max(0, min(count - width, index - width / 2))
-        return start..<(start + width)
+        let run = loom_charts_slice_window(Int64(index), max(0, count))
+        return run.first..<run.end
     }
 
     public static func pagedRange(index: Int, count: Int) -> ClosedRange<Double> {
@@ -409,6 +408,8 @@ public enum ChartMath {
         ChartPreviewInteraction.pagedIndex(center: center, count: count)
     }
 
+    private static let percentages = (0...100).map { "\($0)%" }
+
     public static func pieSlices(
         data: ChartData,
         visible: [Bool],
@@ -416,84 +417,20 @@ public enum ChartMath {
         range: ClosedRange<Double>,
         selectedIndex: Int? = nil
     ) -> [ChartPieSlice] {
-        guard !data.isEmpty else { return [] }
-        let window: Range<Int>
-        if let selectedIndex, data.x.indices.contains(selectedIndex) {
-            window = selectedIndex..<(selectedIndex + 1)
-        } else {
-            window = visibleIndexWindow(x: data.x, range: range, bleed: 0)
+        let weights = weights ?? Self.weights(visible, count: data.series.count)
+        var slices = [LoomChartSlice](repeating: LoomChartSlice(), count: data.series.count)
+        let count = withExtendedLifetime(data.kept) {
+            loom_charts_slices($0.id, range.lowerBound, range.upperBound, selectedIndex ?? -1, weights, weights.count, &slices, slices.count)
         }
-        guard window.lowerBound < window.upperBound else { return [] }
-        let w = weights ?? Self.weights(visible, count: data.series.count)
-        var peakValue = 0.0
-        var peakWeight = 0.0
-        func accumulate(valueDivisor: Double, weightDivisor: Double) -> (sums: [Double], total: Double) {
-            var sums = [Double](repeating: 0, count: data.series.count)
-            var grandTotal = 0.0
-            for si in data.series.indices {
-                let weight = si < w.count ? w[si] : 1
-                guard weight.isFinite, weight > 0.001 else { continue }
-                let series = data.series[si]
-                let upper = Swift.min(window.upperBound, series.values.count)
-                var total = 0.0
-                var factor = weight / weightDivisor
-                var multiplier = 1.0
-                for v in series.values[min(window.lowerBound, upper)..<upper] {
-                    guard v.isFinite, v > 0 else { continue }
-                    peakValue = Swift.max(peakValue, v)
-                    let term = v / valueDivisor
-                    let next = total + term * multiplier
-                    if !next.isFinite && factor < 1 {
-                        multiplier = factor
-                        factor = 1
-                        total = total * multiplier + term * multiplier
-                    } else {
-                        total = next
-                    }
-                }
-                if total > 0 { peakWeight = Swift.max(peakWeight, weight) }
-                sums[si] = total * factor
-                grandTotal += sums[si]
-            }
-            return (sums, grandTotal)
+        return slices[..<count].map {
+            ChartPieSlice(seriesIndex: $0.series, sum: $0.sum, fraction: $0.fraction, startAngle: $0.start, endAngle: $0.end, percentText: percentages[Int($0.percent)])
         }
-        let raw = accumulate(valueDivisor: 1, weightDivisor: 1)
-        let sums = raw.sums
-        let (shareSums, grandTotal) = raw.total.isFinite ? raw : accumulate(valueDivisor: peakValue, weightDivisor: peakWeight)
-        guard grandTotal > 0 else { return [] }
-        var slices: [ChartPieSlice] = []
-        slices.reserveCapacity(data.series.count)
-        var angle = Double.pi / 3
-        for si in data.series.indices where shareSums[si] > 0 {
-            let frac = shareSums[si] / grandTotal
-            let sweep = frac * Double.pi * 2.0
-            let pct = Int((frac * 100.0).rounded())
-            slices.append(ChartPieSlice(
-                seriesIndex: si,
-                sum: sums[si],
-                fraction: frac,
-                startAngle: angle,
-                endAngle: angle + sweep,
-                percentText: "\(pct)%"
-            ))
-            angle += sweep
-        }
-        return slices
     }
 
     public static func hitTestPie(point: CGPoint, center: CGPoint, radius: CGFloat, slices: [ChartPieSlice]) -> Int? {
-        let dx = Double(point.x - center.x)
-        let dy = Double(point.y - center.y)
-        let dist = hypot(dx, dy)
-        guard dist <= Double(radius), let firstSlice = slices.first else { return nil }
-        var angle = atan2(dy, dx)
-        if angle < firstSlice.startAngle { angle += Double.pi * 2.0 }
-        for (idx, s) in slices.enumerated() {
-            if angle >= s.startAngle && angle <= s.endAngle {
-                return idx
-            }
-        }
-        return nil
+        let spot = LoomChartPoint(x: point.x, y: point.y), middle = LoomChartPoint(x: center.x, y: center.y)
+        let index = loom_charts_slice_hit(spot, middle, radius, slices.map { LoomChartPoint(x: $0.startAngle, y: $0.endAngle) }, slices.count)
+        return index < 0 ? nil : index
     }
 }
 

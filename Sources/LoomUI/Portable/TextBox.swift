@@ -165,13 +165,10 @@ package final class TextBox {
         box.sharesLines = true
         box.truncationSource = truncationSource
         box.truncationInk = key.font.style.flatMap(theme.nativeRichTruncationInk)
-        let top = origins.first?.y ?? 0, below = size.height - (origins.last?.y ?? 0), room = LoomTextOutset.standard.height
         let inherited = Self.inkLock.withLock {
             (outset: cachedOutset, glyphInk: cachedGlyphInk ?? (backgrounds.isEmpty && images.isEmpty && spoilers.isEmpty && quotes.isEmpty ? cachedInk : nil), lineInk: lineInk)
         }
-        if !box.backgrounds.contains(where: { $0.shape != .plain || $0.ascent + 1 > top + room || $0.descent + 1 > below + room }) {
-            box.cachedOutset = inherited.outset
-        }
+        if !box.needsBackgroundOutset { box.cachedOutset = inherited.outset }
         box.cachedGlyphInk = inherited.glyphInk
         box.lineInk = inherited.lineInk
         box.recolor(theme)
@@ -207,7 +204,7 @@ package final class TextBox {
     static let inkLock = NSLock()
     var cachedInk: CGRect?
     var cachedGlyphInk: CGRect?
-    var cachedOutset: CGSize?
+    private(set) var cachedOutset: CGSize?
     private var cachedBackgroundFigures: (inkVersion: Int, figures: [(figure: LoomBackgroundFigure, color: LoomColor)])?
     private var lineInk: [(top: CGFloat, bottom: CGFloat)]?
     private var servingLimit = CGFloat.nan
@@ -316,6 +313,20 @@ package final class TextBox {
     private var drawsLineByLine: Bool {
         key.host == nil && piece == nil && inkColors == nil && spoilers.isEmpty && images.isEmpty && quotes.isEmpty && legacyStrikes.isEmpty
             && !underlined && !backgrounds.contains { $0.shape == .badge }
+    }
+
+    private var needsBackgroundOutset: Bool {
+        let top = origins.first?.y ?? 0, below = size.height - (origins.last?.y ?? 0), room = LoomTextOutset.standard.height
+        return backgrounds.contains { $0.shape != .plain || $0.ascent + 1 > top + room || $0.descent + 1 > below + room }
+    }
+
+    var outset: CGSize {
+        guard key.host == nil else { return LoomTextOutset.standard }
+        if let cached = Self.inkLock.withLock({ cachedOutset }) { return cached }
+        let figures = needsBackgroundOutset ? backgroundFigures() : []
+        let outset = LoomTextOutset.fitting(height: size.height, lines: zip(lines, origins).lazy.map { ($0.metrics, $1.y) }, figures: figures.map(\.figure))
+        Self.inkLock.withLock { cachedOutset = outset }
+        return outset
     }
 
     var drawsInBands: Bool {

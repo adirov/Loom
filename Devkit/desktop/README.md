@@ -823,7 +823,7 @@ The handlers of the window hear a press anywhere in the page, also in a frame. O
 
 They hear keys of the page too, on Windows and Linux in the order of the Mac. Escape goes to the window first, and to the page when no handler takes it. While an element of the page fills the screen, Escape only ends that. Ctrl with a letter or a digit goes to the page first, and then to the window unless the page called `preventDefault`. Typing, Tab, the arrows and Ctrl with A, B, C, I, U, V, X, Y or Z stay with the page. Ctrl and the wheel don't change its size. `HostPageKeys.swift` holds this rule for both systems.
 
-The page is a child window, so it lies above everything Loom draws in its place, menus too. It has square corners. On Windows a page in a frame inside another frame can't send messages, and keeps the shortcuts with Ctrl.
+The page is a child window, so it lies above what Loom draws in its place. A modal, a notice or a menu of its window stays visible: `DesktopStage` finds the places that they cover, and `web.rs` cuts them out of the page. While a modal or a menu is open, the page takes no clicks, and Tab doesn't go into it. Tooltips, a `LoomPopoverSurface` and what a document raises with `aboveNatives` still lie under the page. The page and the cuts have square corners. On Windows a page in a frame inside another frame can't send messages, and keeps the shortcuts with Ctrl.
 
 `WebViewTests` run the control with local pages from an own scheme and need no network.
 

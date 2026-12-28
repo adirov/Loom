@@ -37,19 +37,18 @@ final class LoomMetalGlass {
         return false
     }
 
-    private static let renderers = NSHashTable<Renderer>.weakObjects()
+    private static let hosts = NSHashTable<AnyObject>.weakObjects()
     private static var mediaObserver: NSObjectProtocol?
 
-    static func track(_ r: Renderer) {
-        renderers.add(r)
+    static func track(_ host: LoomMetalGlassHost) {
+        hosts.add(host)
         if mediaObserver == nil {
             mediaObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: .main) { _ in contentsChanged() }
         }
     }
 
     static func contentsChanged() {
-        guard renderers.count > 0 else { return }
-        for r in renderers.allObjects { r.markMetalGlassDirty() }
+        for case let host as LoomMetalGlassHost in hosts.allObjects { host.markMetalGlassDirty() }
     }
 
     weak var layer: LoomLayer?
@@ -1744,9 +1743,13 @@ final class LoomMetalGlassPipelines {
     }
 }
 
-extension Renderer {
+protocol LoomMetalGlassHost: LoomEffectHost {
+    var metalGlass: LoomMetalGlassBoard { get }
+}
+
+extension LoomMetalGlassHost {
     static func metalGlassLook(_ v: Value, radius: CGFloat, theme: LoomTheme, keyWindow: Bool, pressed: Bool) -> MetalGlassLook {
-        let spec = glassPolicy(v, radius: radius, theme: theme)
+        let spec = LoomGlassSpecPolicy(v, radius: radius, theme: theme)
         let tint = spec.tint(glassTint(spec, theme: theme).flatMap(LoomTheme.srgbComponents)) { LoomGlassSetup.baseTint?(theme, $0).flatMap(LoomTheme.srgbComponents) }
         return MetalGlassLook(spec, keyWindow: keyWindow, interacting: pressed, tint: tint)
     }
@@ -1769,10 +1772,9 @@ extension Renderer {
         surface.metalGlass = glass
         glass.layer = l
         let key = LoomMetalGlass.stills ? LoomMetalGlass.stillKey : metalGlassKeyWindow
-        glass.look = Renderer.metalGlassLook(v, radius: s.cornerRadius, theme: theme, keyWindow: key, pressed: l.pressTransform != nil && LoomGlassTouchPlan.isInteractive(s.backdrop))
+        glass.look = Self.metalGlassLook(v, radius: s.cornerRadius, theme: theme, keyWindow: key, pressed: l.pressTransform != nil && LoomGlassTouchPlan.isInteractive(s.backdrop))
         glass.path = glassOutline(l, s.pathData)
-        let target: LoomMetalGlassGroup
-        let owner: CALayer
+        let (target, owner): (LoomMetalGlassGroup, CALayer)
         if let e, let (container, cl) = metalGlassContainer(e) {
             let cs = cl.surfaceIfNeeded()
             let spacing = max(0, container.style.glassGroup)
@@ -1780,15 +1782,13 @@ extension Renderer {
                 cs.metalGlassGroup?.unmount()
                 cs.metalGlassGroup = LoomMetalGlassGroup(spacing: spacing)
             }
-            target = cs.metalGlassGroup ?? glass.own
-            owner = cl
+            (target, owner) = (cs.metalGlassGroup ?? glass.own, cl)
             if glass.own.owner != nil {
                 glass.own.unmount()
                 metalGlass.drop(owner: l)
             }
         } else {
-            target = glass.own
-            owner = l
+            (target, owner) = (glass.own, l)
         }
         if let old = glass.group, old !== target { old.remove(glass) }
         target.add(glass)
@@ -1912,7 +1912,7 @@ extension Renderer {
 
     func metalGlassSkipped() -> Set<ObjectIdentifier> {
         var skipped = Set<ObjectIdentifier>()
-        if let view = hostView as? LoomView {
+        if let view = hostView as? LoomView, view.rustPage?.isLive != true {
             func visit(_ e: Element) {
                 if e.style.preventsCapture, let l = e.renderObject as? CALayer {
                     skipped.insert(ObjectIdentifier(l))

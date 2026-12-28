@@ -6,16 +6,20 @@ const FIXED: usize = 24;
 
 pub(super) struct Plan {
     scroll: u32,
-    parent: u64,
-    parent_at: usize,
-    fixed: Vec<(u64, usize)>,
+    planes: Vec<Plane>,
     range: [f64; 2],
     is_used: bool,
 }
 
+struct Plane {
+    parent: u64,
+    parent_at: usize,
+    fixed: Vec<(u64, usize)>,
+}
+
 impl Plan {
     pub(super) fn moved(&self, id: u64) -> bool {
-        self.is_used && (self.parent == id || self.fixed.iter().any(|&(fixed, _)| fixed == id))
+        self.is_used && self.planes.iter().any(|p| p.parent == id || p.fixed.iter().any(|&(fixed, _)| fixed == id))
     }
 }
 
@@ -34,31 +38,41 @@ fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32, distance: f64, inside: &
                 s.layout.is_inside(e, element) && !pinned.iter().any(|&view| e == view || s.layout.is_inside(e, view))
             }))
         }));
-    let mut holders = tree
+    let holders = tree
         .nodes
         .iter()
         .enumerate()
         .filter(|(_, (id, node))| !inside[id] && node.children.iter().any(|child| inside.get(child) == Some(&true)));
-    let (parent_at, (parent, node)) = holders.next()?;
-    if holders.next().is_some() || !node.style.slides_inside() {
-        return None;
-    }
-    let fixed_ids: Vec<u64> = node.children.iter().copied().filter(|child| inside.get(child) != Some(&true)).collect();
-    if fixed_ids.len() > FIXED {
-        return None;
-    }
-    let mut fixed = Vec::with_capacity(fixed_ids.len());
-    if !fixed_ids.is_empty() {
-        for (at, (id, node)) in tree.nodes.iter().enumerate() {
-            if fixed_ids.contains(id) {
-                if matches!(node.style.kind, 24 | 25) {
-                    return None;
-                }
-                fixed.push((*id, at));
+    let mut planes: Vec<Plane> = Vec::new();
+    for (parent_at, (parent, node)) in holders {
+        if !node.style.slides_inside() {
+            return None;
+        }
+        if let Some(first) = planes.first() {
+            let original = &tree.nodes[first.parent_at].1;
+            let same_clip = node.style.kind == 4 && original.style.kind == 4 && node.instance == scroll && original.instance == scroll;
+            if !same_clip && !(super::ROOTS.contains(parent) && super::ROOTS.contains(&first.parent)) {
+                return None;
             }
         }
+        let fixed_ids: Vec<u64> = node.children.iter().copied().filter(|child| inside.get(child) != Some(&true)).collect();
+        if fixed_ids.len() > FIXED {
+            return None;
+        }
+        let mut fixed = Vec::with_capacity(fixed_ids.len());
+        if !fixed_ids.is_empty() {
+            for (at, (id, node)) in tree.nodes.iter().enumerate() {
+                if fixed_ids.contains(id) {
+                    if matches!(node.style.kind, 24 | 25) {
+                        return None;
+                    }
+                    fixed.push((*id, at));
+                }
+            }
+        }
+        planes.push(Plane { parent: *parent, parent_at, fixed });
     }
-    Some(Plan { scroll, parent: *parent, parent_at, fixed, range, is_used: false })
+    (!planes.is_empty()).then_some(Plan { scroll, planes, range, is_used: false })
 }
 
 pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f64, ctx: usize, sink: Sink) -> Option<bool> {
@@ -86,22 +100,24 @@ pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f
     plan.is_used = true;
     let empty = Style::default();
     send_style(sink, ctx, 1, 0, &empty);
-    let inner = if let Some((id, node)) = state.previous.nodes.get_mut(plan.parent_at) {
-        let old = node.style.inner;
-        node.style.inner[1] += distance;
-        let inner = node.style.inner;
-        send_style(sink, ctx, if is_root(*id) { 9 } else { 8 }, *id, &node.style);
-        node.style.inner = old;
-        inner
-    } else {
-        [0.; 2]
-    };
-    for &(_, at) in &plan.fixed {
-        if let Some((id, node)) = state.previous.nodes.get_mut(at) {
-            let old = node.style.shift;
-            node.style.shift = inner;
-            send_style(sink, ctx, 8, *id, &node.style);
-            node.style.shift = old;
+    for plane in &plan.planes {
+        let inner = if let Some((id, node)) = state.previous.nodes.get_mut(plane.parent_at) {
+            let old = node.style.inner;
+            node.style.inner[1] += distance;
+            let inner = node.style.inner;
+            send_style(sink, ctx, if is_root(*id) { 9 } else { 8 }, *id, &node.style);
+            node.style.inner = old;
+            inner
+        } else {
+            [0.; 2]
+        };
+        for &(_, at) in &plane.fixed {
+            if let Some((id, node)) = state.previous.nodes.get_mut(at) {
+                let old = node.style.shift;
+                node.style.shift = inner;
+                send_style(sink, ctx, 8, *id, &node.style);
+                node.style.shift = old;
+            }
         }
     }
     send_style(sink, ctx, 5, 0, &empty);

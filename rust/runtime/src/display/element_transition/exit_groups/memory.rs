@@ -106,7 +106,7 @@ impl Memory {
         {
             self.reused += usize::from(old.is_some());
         }
-        old.map(|old| old.departure.clone()).or_else(|| page.departure(instance, instance, 0.).map(Arc::new))
+        old.map(|old| old.departure.clone()).or_else(|| page.departure(instance, instance, 0.).map(Arc::new)).or_else(|| page.move_departure(e).map(Arc::new))
     }
 }
 

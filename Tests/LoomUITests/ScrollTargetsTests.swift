@@ -136,6 +136,26 @@ final class ScrollTargetsTests: LoomUITestCase {
         XCTAssertEqual(b.contentInsetTop, 0)
     }
 
+    func testAJumpRemainsCenteredWhenEarlierRowsAreMeasured() throws {
+        let view = try makeView(Self.fixture("held-overestimated"), height: 500)
+        let scroll = try XCTUnwrap(view.firstScroll()), landed = expectation(description: "landing")
+        view.scroll(scroll, toOffset: 0, position: .init(key: .int(20), offset: 110), animated: true, duration: 0.25) { completed in
+            XCTAssertTrue(completed)
+            landed.fulfill()
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        view.forceUpdate()
+        wait(for: [landed], timeout: 1)
+        XCTAssertEqual(try XCTUnwrap(view.renderedRows().first { $0.key == .int(20) }).rect.minY, 110, accuracy: 0.5)
+    }
+
+    func testAnUnderestimatedRowCanOpenPartwayThroughItsHeight() throws {
+        let view = try makeView(Self.fixture("held-underestimated"), height: 150)
+        let position = LoomView.LoomScrollPosition(key: .int(50), offset: -456)
+        view.setScrollPosition(position)
+        XCTAssertEqual(view.scrollPosition(), position)
+    }
+
     func testHeldPositionsAreKeptPerScrollView() throws {
         let view = try twoScrollView()
         let a = try XCTUnwrap(view.scrollElement(id: "a"))

@@ -60,8 +60,12 @@ impl<'a> Constants<'a> {
     }
 
     pub(crate) fn has_string(&self, text: &str) -> bool {
+        self.any_string(|string| string == text)
+    }
+
+    pub(crate) fn any_string(&self, is_wanted: impl Fn(&str) -> bool) -> bool {
         let count = self.owned_strings.as_ref().map_or(self.strings.len(), |(_, ends)| ends.len().saturating_sub(1));
-        (0..count as u32).any(|index| self.string(StringId(index)) == Some(text))
+        (0..count as u32).any(|index| self.string(StringId(index)).is_some_and(&is_wanted))
     }
 
     pub(crate) fn into_owned(self) -> Constants<'static> {

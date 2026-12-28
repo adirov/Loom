@@ -27,6 +27,10 @@ impl EffectTable {
         self.elements.get(element as usize)?.as_ref()
     }
 
+    pub(crate) fn cuts(&self, element: u32) -> bool {
+        self.cuts > 0 && self.get(&element).is_some_and(|effects| cuts(effects))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.active == 0
     }

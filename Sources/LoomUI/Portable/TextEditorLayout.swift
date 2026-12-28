@@ -41,6 +41,7 @@ protocol TextEditorLayout: AnyObject {
 
     func line(at character: Int) -> TextEditorLine
     func segments(of range: NSRange) -> [TextEditorSegment]
+    func boxes(of range: NSRange) -> [CGRect]?
     func glyphOrigin(at character: Int) -> CGPoint
     func trailingX(at character: Int) -> CGFloat
     func frame(of range: NSRange) -> CGRect?
@@ -105,4 +106,8 @@ extension TextEditorLayout {
             }
         }
     }
+}
+
+extension TextEditorLayout {
+    func boxes(of range: NSRange) -> [CGRect]? { nil }
 }

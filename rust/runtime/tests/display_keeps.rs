@@ -651,6 +651,56 @@ fn changes_inside_a_clipped_container_invalidate_kept_display_layers() {
     }
 }
 
+fn check_prefetched_pictures(viewport: Size, start: f64, distance: impl Fn(usize) -> f64) {
+    let bytes = page(PINS);
+    let mut shown = Shown::open(&bytes);
+    shown.act(Act::Fit(viewport));
+    shown.show();
+    let scroll = (0..shown.session.instances().len())
+        .filter_map(|i| shown.page.element(i))
+        .find(|&e| shown.page.layout.n(e).kind == Kind::Scroll)
+        .unwrap();
+    let move_by = |shown: &mut Shown<'_>, by| {
+        shown.page.scroll_by(scroll, by);
+        shown.page.look_ahead(scroll, by, 0.);
+        shown.show();
+    };
+    let pictures = |shown: &Shown<'_>| {
+        shown.display.layers.iter().map(|layer| layer.instance).collect::<Vec<_>>()
+    };
+    move_by(&mut shown, start);
+    let initial = pictures(&shown);
+    assert!(!initial.is_empty());
+    let mut previous = initial.clone();
+    let mut added = 0;
+    for step in 0..60 {
+        let before = shown.offset();
+        move_by(&mut shown, distance(step));
+        assert_ne!(shown.offset(), before);
+        let next = pictures(&shown);
+        added += next.iter().filter(|id| !previous.contains(id)).count();
+        previous = next;
+    }
+    assert_eq!(added, 0);
+    assert_eq!(previous, initial);
+    move_by(&mut shown, 700.);
+    assert_ne!(pictures(&shown), initial);
+}
+
+#[test]
+fn a_small_scroll_reversal_keeps_the_pictures_outside_the_viewport() {
+    check_prefetched_pictures(TALL, 420., |step| if step % 6 < 3 { 0.5 } else { -0.5 });
+}
+
+#[test]
+fn fractional_scrolling_keeps_the_same_prefetched_pictures() {
+    let start = 100.;
+    check_prefetched_pictures(Size { width: 380., height: 320. }, start, |step| {
+        let at = |i: usize| start + i as f64 * 0.4;
+        at(step + 1) - at(step)
+    });
+}
+
 #[test]
 fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
     let bytes = page(PINS);
@@ -665,7 +715,7 @@ fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
         let steps = [turn as f64 * 11.0 + 40.0, 9.0 * way];
         for by in steps {
             shown.page.scroll_by(scroll, by);
-            shown.page.look_ahead(scroll, by);
+            shown.page.look_ahead(scroll, by, 0.);
             shown.present(turn as f64);
         }
         let Some((pinned, range)) = shown.page.slides_freely(&shown.session, scroll, TALL) else { continue };

@@ -49,7 +49,7 @@ final class FlatLayer: LoomLayer {
         contentsRect = appliedContentsRect
     }
     private(set) var displayedGeneration: Int?
-    weak var renderer: Renderer?
+    weak var renderer: LoomEffectHost?
 
     override var contents: Any? {
         get { super.contents }
@@ -200,7 +200,7 @@ extension Flattener {
     private static func drawsItself(_ e: Element) -> Bool {
         guard e.kind == .text else {
             let s = e.style
-            return LoomImageNames.isWatched(LoomSymbolStyle.fallback(e, name: s.image) ?? s.image) || Renderer.viewportRect(s.contentMode) != nil
+            return LoomImageNames.isWatched(LoomSymbolStyle.fallback(e, name: s.image) ?? s.image) || LoomImagePlacement.viewportRect(s.contentMode) != nil
         }
         if e.hasExtendedStyle {
             let s = e.style

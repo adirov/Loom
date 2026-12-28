@@ -60,3 +60,41 @@ fn away_from_its_edges_a_page_slides_only_as_far_as_it_looked_ahead() {
         });
     }
 }
+
+#[test]
+fn a_grid_and_its_raised_heading_slide_without_repainting() {
+    use std::cell::Cell;
+    thread_local! { static COUNTS: Cell<[usize; 3]> = const { Cell::new([0; 3]) }; }
+    extern "C" fn count(_: usize, event: u32, _: u64, _: u64, _: u32, s: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        let mut counts = COUNTS.get();
+        match event {
+            2 => counts[0] += 1,
+            8 | 9 if s.inner[1] != 0. => counts[1] += 1,
+            8 | 9 => counts[2] += 1,
+            _ => {}
+        }
+        COUNTS.set(counts);
+        true
+    }
+    let page = motion_tests::hosted(motion_tests::test_page(r##"
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().fill("#ff0000").frame(width: 100, height: 100).aboveNatives()
+                LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
+                    for i in range(60) key i {
+                        Rect().fill("#3388cc").frame(width: 116, height: 154)
+                    }
+                }.frame(width: 368)
+            }
+        }.fillHeight()
+    "##));
+    let scroll = crate::with_page_snapshot(page, |s| s.session.instances().iter().position(|one| one.kind == Kind::Scroll as u8)).flatten().unwrap() as u32;
+    let id = open().id;
+    scroll_on(page, scroll, true);
+    assert_eq!(present(id, page, 2., 0, accept), Some(1));
+    for step in 1..=60 {
+        assert_eq!(slide::slide(id, page, scroll, f64::from(step * 2), 2., 0, count), Some(true), "step {step}");
+    }
+    assert_eq!(COUNTS.get(), [0, 120, 0]);
+    assert!(crate::free(id) && crate::free(page));
+}

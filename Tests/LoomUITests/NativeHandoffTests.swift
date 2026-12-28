@@ -63,6 +63,7 @@ final class NativeHandoffTests: LoomUITestCase {
         Media("diamond").frame(width: 40, height: 40).id("flying")
         """), media: { _, _ in flying }))
         XCTAssertTrue(flying.view.superview === overlay.view)
+        XCTAssertEqual(overlay.rect(ofElement: "slot", in: presenter), overlay.view.convert(try XCTUnwrap(presenter.frame(ofElement: "slot")), from: presenter))
         XCTAssertTrue(overlay.handOff(elementId: "flying", to: presenter, elementId: "slot"))
         XCTAssertTrue(presenter.nativeView(for: try XCTUnwrap(presenter.element(id: "slot"))) === flying.view)
         overlay.close()

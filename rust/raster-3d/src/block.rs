@@ -77,7 +77,7 @@ impl Default for Block {
 }
 
 #[inline(always)]
-pub(crate) fn at<const N: usize>(rows: &Rows<N>, i: usize) -> [f32; N] {
+pub(crate) fn at<const N: usize, const M: usize>(rows: &[[f32; M]; N], i: usize) -> [f32; N] {
     let mut found = [0.; N];
     for k in 0..N {
         found[k] = rows[k][i];
@@ -86,7 +86,7 @@ pub(crate) fn at<const N: usize>(rows: &Rows<N>, i: usize) -> [f32; N] {
 }
 
 #[inline(always)]
-pub(crate) fn put<const N: usize>(values: [f32; N], i: usize, rows: &mut Rows<N>) {
+pub(crate) fn put<const N: usize, const M: usize>(values: [f32; N], i: usize, rows: &mut [[f32; M]; N]) {
     for k in 0..N {
         rows[k][i] = values[k];
     }

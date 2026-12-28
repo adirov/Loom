@@ -36,8 +36,6 @@ extension LoomView: LoomRaisedOwner {
 }
 
 extension Renderer {
-    static func reaches(_ l: CALayer, _ top: CALayer) -> Bool { l === top || l.isDescendant(of: top) }
-
     func routeRaised(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool, shallow: Bool = false) -> Bool {
         let id = ObjectIdentifier(e)
         let previous = raised[id] ?? lowered[id] ?? scrollRaised[id]
@@ -145,14 +143,14 @@ extension Renderer {
     }
 
     private static func frame(of element: Element, in space: CALayer) -> CGRect? {
-        guard let layer = element.renderObject as? CALayer, reaches(layer, space) else { return nil }
+        guard let layer = element.renderObject as? CALayer, LoomLayerOrder.reaches(layer, space) else { return nil }
         return layer.convert(layer.bounds, to: space)
     }
 
     @discardableResult
     func placeScrollRaised(_ a: LoomRaisedAnchor, animation: Double) -> Bool {
         guard let e = a.element, let scroll = a.scroll, let space = (scroll.renderObject as? ScrollLayer)?.content,
-              let source = a.source, Renderer.reaches(source, space), a.layer.superlayer != nil else { return false }
+              let source = a.source, LoomLayerOrder.reaches(source, space), a.layer.superlayer != nil else { return false }
         let placement = LoomRaisedPlacement(of: e, at: space.convert(a.offset, from: source), area: Renderer.raisedScrollBounds(space),
                                             limit: nil, inScroll: true, until: scroll) { Renderer.frame(of: $0, in: space) }
         a.origin = placement.origin
@@ -216,7 +214,7 @@ extension Renderer {
         } else {
             space = root
         }
-        guard Renderer.reaches(source, space) else { return false }
+        guard LoomLayerOrder.reaches(source, space) else { return false }
         let area = a.inScroll ? Renderer.raisedScrollBounds(space) : space.bounds
         let placement = LoomRaisedPlacement(of: e, at: space.convert(a.offset, from: source), area: area,
                                             limit: space.bounds, inScroll: a.inScroll) { Renderer.frame(of: $0, in: space) }

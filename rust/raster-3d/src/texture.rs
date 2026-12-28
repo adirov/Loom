@@ -83,9 +83,9 @@ impl ScalarTexture {
 }
 
 #[derive(Debug)]
-struct Page {
-    width: usize,
-    height: usize,
+pub(crate) struct Page {
+    pub width: usize,
+    pub height: usize,
     rgba: Vec<u8>,
 }
 
@@ -202,8 +202,12 @@ impl Texture {
         if a > 0. { [r / a, g / a, b / a, a] } else { [0.; 4] }
     }
 
+    pub(crate) fn page(&self, level: usize) -> &Page {
+        &self.pages[level.min(self.pages.len() - 1)]
+    }
+
     pub fn clamped(&self, uv: [f32; 2], level: usize) -> [f32; 4] {
-        let page = &self.pages[level.min(self.pages.len() - 1)];
+        let page = self.page(level);
         page.clamped(uv, [page.width as f32, page.height as f32])
     }
 
@@ -363,7 +367,7 @@ impl Page {
     }
 
     #[inline]
-    fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+    pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
         if x >= self.width || y >= self.height {
             return [0; 4];
         }

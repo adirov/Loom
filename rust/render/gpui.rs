@@ -47,6 +47,8 @@ pub use capture::{Capture, CaptureHistory};
 
 thread_local! {
     static AWAITS_PICTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(test)]
+    pub(crate) static DAMAGE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[path = "desktop_dust.rs"]
@@ -126,10 +128,13 @@ impl Default for Pose {
 #[derive(Default)]
 pub struct Presenter {
     pose: Pose,
+    clips: Vec<RoundedRect>,
     reads_below: bool,
     awaits: bool,
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
+    samples: resources::Samples,
+    rows: [scene_batch::Rows; 2],
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
     #[cfg(feature = "capture")]
@@ -182,13 +187,23 @@ impl Presenter {
         self.last = None;
     }
 
-    fn pose(&mut self, pose: Pose) -> bool {
-        let changes = self.pose != pose;
+    fn pose(&mut self, pose: Pose, clips: impl Iterator<Item = RoundedRect> + Clone) -> bool {
+        let changes = self.pose != pose || !clips.clone().eq(self.clips.iter().copied());
         if changes {
             self.pose = pose;
+            self.clips.clear();
+            self.clips.extend(clips);
             self.last = None;
         }
         changes
+    }
+
+    fn back(&self, bounds: gpui::Bounds<gpui::Pixels>, shift: [f64; 2], color: u32, opacity: f64) -> Result<(), Error> {
+        let mut batch = Batch::new(DisplayList::default(), glass::loom_glass_supported());
+        batch.round(self.clips.iter().map(|clip| clip.moved_back(shift.map(|v| -v))));
+        let [x, y, width, height] = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|v| f64::from(f32::from(v)));
+        let shape = BoxShape { frame: Frame { x, y, width, height }, ..Default::default() };
+        stage(|stage| batch.quad(stage, Quad { shape, color, ..Default::default() }, opacity))
     }
 
     pub fn update<'a>(
@@ -196,6 +211,16 @@ impl Presenter {
         surface: Surface,
         revision: Revision,
         list: impl Into<Input<'a>>,
+    ) -> Result<Damage, Error> {
+        self.update_scene(surface, revision, list, Some(damage::changed))
+    }
+
+    fn update_scene<'a>(
+        &mut self,
+        surface: Surface,
+        revision: Revision,
+        list: impl Into<Input<'a>>,
+        compare: Option<fn(&Scene, &Scene, Surface) -> Damage>,
     ) -> Result<Damage, Error> {
         if self.last == Some((surface, revision)) {
             return Ok(Damage::None);
@@ -213,7 +238,11 @@ impl Presenter {
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
         (batch.pose, batch.exit_space) = (self.pose, self.pose.t);
+        batch.round(self.clips.iter().copied());
         AWAITS_PICTURE.set(false);
+        self.samples.begin_drawing();
+        media::runtime_samples::swap(&mut self.samples);
+        let [last_rows, rows] = &mut self.rows;
         let compiled = match list {
             Input::Commands(commands) | Input::Composed(_, commands) => {
                 batch.list = commands;
@@ -224,19 +253,29 @@ impl Presenter {
             }
             Input::Runtime(frame) => {
                 batch.runtime = Some(frame);
-                self.exits.submit(frame, &mut batch, solid_clip.filter(|_| self.pose == Pose::default()))
+                let is_plain = self.pose == Pose::default() && self.clips.is_empty();
+                batch.kept = frame.display.drawing().filter(|_| is_plain).map(|scene| {
+                    scene_batch::KeptWalk::new(scene, frame.resources, last_rows, std::mem::take(rows), surface, revision.session)
+                });
+                batch.next_row = batch.kept.as_ref().map_or(usize::MAX, scene_batch::KeptWalk::first);
+                self.exits.submit(frame, &mut batch, solid_clip.filter(|_| is_plain))
             }
         };
-        let compiled = compiled.and_then(|()| match list {
-            Input::Runtime(frame) if let Some(tip) = frame.resources.tooltip() => {
+        let compiled = compiled.and_then(|()| {
+            let Input::Runtime(frame) = list else { return Ok(()) };
+            for menu in frame.resources.edit_menus() {
+                batch.list = menu.list();
+                batch.exact(menu.transform.then(self.pose.t), batch.list.commands, menu.opacity * self.pose.alpha)?;
+            }
+            if let Some(tip) = frame.resources.tooltip() {
                 batch.list = tip;
                 if self.pose == Pose::default() {
-                    batch.submit()
+                    batch.submit()?;
                 } else {
-                    batch.exact(self.pose.t, tip.commands, self.pose.alpha)
+                    batch.exact(self.pose.t, tip.commands, self.pose.alpha)?;
                 }
             }
-            _ => Ok(()),
+            Ok(())
         });
         #[cfg(feature = "capture")]
         {
@@ -245,11 +284,14 @@ impl Presenter {
         }
         let (sources, swapped) = (batch.sources, batch.swapped);
         self.reads_below = stage(|s| s.layers.reads_below());
+        media::runtime_samples::swap(&mut self.samples);
+        *rows = batch.kept.map(scene_batch::KeptWalk::finish).unwrap_or_default();
+        self.rows.swap(0, 1);
         let committed = compiled.map(|()| {
             let next = super::end();
             self.exits.commit(list, &next, sources);
             self.swaps.commit(next.frame.clone(), swapped);
-            let same_environment = self.last.is_some_and(|(previous, stamp)| {
+            let same_environment = compare.is_some() && self.last.is_some_and(|(previous, stamp)| {
                 previous == surface
                     && stamp.session == revision.session
                     && stamp.resources == revision.resources
@@ -257,8 +299,9 @@ impl Presenter {
             let changed = self
                 .scene
                 .as_ref()
+                .zip(compare)
                 .filter(|_| same_environment)
-                .map_or(Damage::Full, |old| damage::changed(old, &next, surface));
+                .map_or(Damage::Full, |(old, compare)| compare(old, &next, surface));
             if std::rc::Rc::strong_count(&self.blocks) != 1 {
                 self.blocks = Default::default();
             }
@@ -274,6 +317,7 @@ impl Presenter {
         glass::set_window_effects(effects);
         if committed.is_err() {
             self.stage = Stage::default();
+            self.rows[0].clear();
         }
         committed
     }
@@ -373,6 +417,8 @@ fn flush_specks(batch: &mut Vec<LoomSpeck>) {
 
 struct Batch<'a> {
     vector_revision: Option<(u64, u64)>,
+    kept: Option<scene_batch::KeptWalk<'a>>,
+    next_row: usize,
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
@@ -384,6 +430,7 @@ struct Batch<'a> {
     waves: Vec<(usize, exit_groups::Wave)>,
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
+    old_text_is_drawn: bool,
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
     stops: Vec<(usize, Frame, f64)>,
@@ -420,6 +467,8 @@ impl<'a> Batch<'a> {
             #[cfg(feature = "capture")]
             retrying: false,
             vector_revision: None,
+            kept: None,
+            next_row: usize::MAX,
             previous: None,
             sources: Vec::new(),
             arrivals: Vec::new(),
@@ -431,6 +480,7 @@ impl<'a> Batch<'a> {
             waves: Vec::new(),
             former: None,
             swapped: Vec::new(),
+            old_text_is_drawn: false,
             bending: None,
             has_edge: false,
             stops: Vec::new(),
@@ -572,7 +622,7 @@ impl<'a> Batch<'a> {
                     self.text(t, opacity)?;
                 }
                 Command::Picture(i) => {
-                    self.picture(self.list.pictures[i as usize], opacity)?;
+                    self.picture(self.sampled(i, 1.), opacity)?;
                 }
                 Command::GradientPicture(i) => {
                     self.gradient_picture(i, loom_render::geometry::Affine::IDENTITY, opacity)?;
@@ -708,8 +758,24 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 
+    fn round(&mut self, clips: impl Iterator<Item = RoundedRect>) {
+        for (slot, clip) in self.clips.iter_mut().zip(clips) {
+            *slot = clip;
+            self.depth += 1;
+        }
+    }
+
     fn departing(&self, picture: Picture) -> Result<(), Error> {
         self.picture(if self.pose.t == loom_render::geometry::Affine::IDENTITY { picture } else { picture.transformed(self.pose.t) }, self.pose.alpha)
+    }
+
+    fn sampled(&self, index: u32, magnitude: f64) -> Picture {
+        let mut p = self.list.pictures[index as usize];
+        if self.list.sampling != Default::default() {
+            let pixels = magnitude * stage(|s| f64::from(s.scale));
+            p.handle = media::runtime_samples::drawn(p.handle, self.list.sampling, [p.image.width * pixels, p.image.height * pixels]);
+        }
+        p
     }
 
     fn picture(&self, mut p: Picture, opacity: f64) -> Result<(), Error> {
@@ -749,6 +815,7 @@ impl<'a> Batch<'a> {
             p.grows,
         );
         super::loom_smooth_corners(false);
+        scene_batch::note(&p, drawn || unseen);
         if !drawn && !unseen {
             if media::awaits_pixels(p.handle) {
                 AWAITS_PICTURE.set(true);

@@ -39,7 +39,7 @@ open class LoomSearchFieldBase: LoomSearchEditor {
         }
         bidi = { storage, range in
             TextKitLayout.bidiLine(storage, range: range, full: range).map { line in
-                (line.rightToLeftBase, { line.neighbor(of: $0, right: $1, text: storage.string as NSString) })
+                (line.rightToLeftBase, { line.step(from: line.caret($0).primary, right: $1, text: storage.string as NSString)?.index })
             }
         }
         if !editorOnly { field?.applyStyle() }
@@ -305,7 +305,7 @@ open class LoomSearchFieldBase: LoomSearchEditor {
 
 extension LoomView {
     func searchField(at p: CGPoint) -> LoomSearchField? {
-        guard searchFieldControls > 0, let e = rustDeferredLayout ? rustPage?.searchField(at: p) : uncoveredControl(.searchField, at: p) else { return nil }
+        guard searchFieldControls > 0, let e = rustDeferredLayout ? rustPage?.field(.searchField, at: p) : uncoveredControl(.searchField, at: p) else { return nil }
         return (natives[ObjectIdentifier(e)] as? LoomSearchFieldControl)?.search
     }
 

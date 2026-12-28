@@ -43,6 +43,15 @@ final class SpanShaperTests: XCTestCase {
 
     private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
 
+    func testSpansMatchExactlyWhereFoundationFindsTheirFieldsEqual() {
+        let values: [Any] = [font, LoomFont(face: font.face, size: 13, metrics: font.metrics), LoomColor.black, LoomColor(red: 0, green: 0, blue: 0), LoomColor.white,
+                             1, 1.0, CGFloat(1), true, false, "1", NSArray(object: 1), NSArray(object: true), (1, 2)]
+        for (a, b) in values.flatMap({ a in values.map { (a, $0) } }) {
+            let first: LoomSpanStorage.Fields = [.font: font, .link: a], second: LoomSpanStorage.Fields = [.font: font, .link: b]
+            XCTAssertEqual(LoomSpanStorage(string: "a", attributes: first) == LoomSpanStorage(string: "a", attributes: second), (first as NSDictionary).isEqual(second as NSDictionary), "\(a) \(b)")
+        }
+    }
+
     func testPlainTextKeepsItsStringAndBaseFont() throws {
         let rich = LoomRichText(string: "hello world", runs: [])
         let shaped = try XCTUnwrap(LoomSpanShaper.attributed(rich, font: FontSpec(size: 13), color: nil, theme: .light, resolvesInk: true, nativeFont: font, nativeInk: .black))

@@ -690,8 +690,11 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         let second = present(animated: false)
         for _ in 1...2 { XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53))) }
         XCTAssertTrue(second.isClosing && first.isClosing)
+        XCTAssertTrue(window.focusTarget === field, "what is typed while they close goes to the field")
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 36)), "but not a Return")
         pass(1)
         XCTAssertTrue(window.focusTarget === field)
+        XCTAssertFalse(window.send(HostEvent(.keyDown, in: window, key: 36)))
     }
 
     func testClearingFocusForAModalRestoresTheDocumentFieldOnlyWhileEnabled() throws {
@@ -737,6 +740,7 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         window.makeFirstResponder(field)
         let modal = present(animated: false)
         modal.dismiss()
+        XCTAssertFalse(window.focusTarget === field)
         window.makeFirstResponder(next)
         pass(1)
         XCTAssertTrue(window.focusTarget === next)

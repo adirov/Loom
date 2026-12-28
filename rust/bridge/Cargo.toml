@@ -12,6 +12,8 @@ crate-type = ["staticlib", "rlib"]
 language-server = ["dep:loom-tools"]
 
 [dependencies]
+loom-code-editor = { path = "../code-editor" }
+loom-compiler = { path = "../compiler" }
 loom-tools = { path = "../tools", optional = true }
 loom-asset-values = { path = "../asset-values" }
 loom-charts = { path = "../charts" }
@@ -42,6 +44,3 @@ loom-glass = { path = "../glass" }
 loom-tiled-import = { path = "../tiled-import" }
 loom-gltf = { path = "../gltf" }
 loom-model-payload = { path = "../model-payload" }
-
-[dev-dependencies]
-loom-compiler = { path = "../compiler" }

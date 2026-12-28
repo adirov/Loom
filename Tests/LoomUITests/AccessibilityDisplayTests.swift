@@ -5,21 +5,6 @@ import XCTest
 @testable import LoomUI
 
 final class AccessibilityDisplayTests: XCTestCase {
-    private var motion = LoomAccessibilityDisplay.reduceMotion
-    private var transparency = LoomAccessibilityDisplay.reduceTransparency
-
-    override func setUp() {
-        super.setUp()
-        motion = LoomAccessibilityDisplay.reduceMotion
-        transparency = LoomAccessibilityDisplay.reduceTransparency
-    }
-
-    override func tearDown() {
-        LoomAccessibilityDisplay.reduceMotion = motion
-        LoomAccessibilityDisplay.reduceTransparency = transparency
-        super.tearDown()
-    }
-
     private let source = """
     VStack {
         Text(env.reduceMotion ? "still" : "moving").id("motion")
@@ -37,8 +22,8 @@ final class AccessibilityDisplayTests: XCTestCase {
     }
 
     func testALayerHostReadsAndFollowsTheSystemSettings() throws {
-        LoomAccessibilityDisplay.reduceMotion = { true }
-        LoomAccessibilityDisplay.reduceTransparency = { false }
+        hold(LoomAccessibilityDisplay.reduceMotion, { true }) { LoomAccessibilityDisplay.reduceMotion = $0 }
+        hold(LoomAccessibilityDisplay.reduceTransparency, { false }) { LoomAccessibilityDisplay.reduceTransparency = $0 }
         let host = LoomLayerHost(document: try LoomCompiler.compile(source), size: CGSize(width: 100, height: 60))
         XCTAssertEqual(host.element(id: "motion")?.style.text, "still")
         XCTAssertEqual(host.element(id: "transparency")?.style.text, "clear")
@@ -51,7 +36,7 @@ final class AccessibilityDisplayTests: XCTestCase {
     }
 
     func testAViewReadsTheSystemSettingsAndAChangeRunsOnChange() throws {
-        LoomAccessibilityDisplay.reduceMotion = { true }
+        hold(LoomAccessibilityDisplay.reduceMotion, { true }) { LoomAccessibilityDisplay.reduceMotion = $0 }
         let doc = """
         state changes = 0
         VStack {

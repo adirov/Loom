@@ -2,12 +2,8 @@ import Foundation
 import LoomCore
 
 public struct LoomElementSource {
-    let source: NSString
-    let tokens: [Token]
-    let comments: [(Int, Int)]
-    let file: FileAST
-    let spans: [Int: Int]
-    let nameOffsets: Set<Int>
+    let source: NSString, tokens: [Token], comments: [(Int, Int)]
+    let file: FileAST, spans: [Int: Int], nameOffsets: Set<Int>
     let valueOffsets: Set<Int>
 
     public init(_ source: String) throws {
@@ -23,9 +19,7 @@ public struct LoomElementSource {
     }
 
     struct Node {
-        let name: String
-        let range: Range<Int>
-        let modifiers: [Modifier]
+        let name: String, range: Range<Int>, modifiers: [Modifier]
         let children: [ViewAST]
     }
 

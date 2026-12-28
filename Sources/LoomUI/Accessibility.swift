@@ -9,11 +9,12 @@ extension LoomView: LoomAccessibilityHost {
     func hasNativeView(_ e: Element) -> Bool { nativeView(for: e) != nil }
 
     func hasOwnParts(_ e: Element) -> Bool {
+        let live = rustPage?.isLive == true
         switch e.kind {
-        case .segments: return e.style.overlapping && e.renderObject is SegmentsLayer
-        case .timePicker: return e.renderObject is TimePickerLayer
-        case .keyEntry: return e.renderObject is KeyEntryLayer
-        case .codeField: return e.renderObject is CodeFieldLayer
+        case .segments: return e.style.overlapping && (live || e.renderObject is SegmentsLayer)
+        case .timePicker: return live || e.renderObject is TimePickerLayer
+        case .keyEntry: return live || e.renderObject is KeyEntryLayer
+        case .codeField: return live || e.renderObject is CodeFieldLayer
         case .tokenField: return natives[ObjectIdentifier(e)] is LoomTokenFieldControl
         case .searchField: return natives[ObjectIdentifier(e)] is LoomSearchFieldControl
         default: return false
@@ -32,11 +33,14 @@ extension LoomView: LoomAccessibilityHost {
     func secretText(_ e: Element) -> String? { textSystem.secretText(for: e.style.secretText, format: e.style.secretFormat) }
 
     func shownControl(_ e: Element) -> LoomShownControl? {
+        guard rustPage?.isLive != true else { return nil }
         switch e.renderObject {
         case let layer as StepSliderLayer: return .step(layer.current)
+        #if !LOOM_NO_SWIFT_ENGINE
         case let layer as ChartLayer: return .chart(layer.effectiveType, seriesCount: layer.data.series.count)
         case let layer as ChartPreviewLayer: return .chartPreview(layer.range, zoomed: layer.isPieZoomed)
         case let layer as ChartLegendLayer: return .chartLegend(layer.series, visible: layer.visibleMask)
+        #endif
         default: return nil
         }
     }
@@ -57,13 +61,12 @@ extension LoomView {
     }
 
     func customActions(for e: Element) -> [LoomAccessibilityAction] {
-        let moves = reorderActions(for: e), list = LoomAccessibilityActions(for: e, moves: moves?.actions ?? [], charts: chartSteps(for: e))
+        let moves = reorderActions(for: e)
+        let list = LoomAccessibilityActions(for: e, moves: moves?.actions ?? [], charts: e.kind == .chartPreview && shownControl(e) == nil ? [] : chartSteps(for: e))
         let actions = list.actions(controls: sliderActions(for: e) + segmentActions(for: e)) { [weak self, weak e, weak row = list.row, weak group = moves?.group] command, name in
             guard let self, let e else { return false }
             switch command {
-            case let .move(offset):
-                guard let group else { return false }
-                return self.accessibilityMove(group, by: offset)
+            case let .move(offset): return group.map { self.accessibilityMove($0, by: offset) } ?? false
             case let .swipe(id, action):
                 guard let row, self.isAttached(row), row.style.onReveal == action,
                       let swipe = LoomSwipeAction.labels(for: e, excluding: LoomNamedAction.offered(by: e)),
@@ -71,8 +74,7 @@ extension LoomView {
                 self.runtime.perform(action: action, on: row, arguments: [.string(id)])
             case let .chart(step): return self.performChartStep(step, on: e)
             case let .named(named):
-                guard named.isOffered(by: e) else { return false }
-                if self.wantsAccessibilityRowProxy(e), !self.isMountedAccessibilityRowProxy(e) { return false }
+                guard named.isOffered(by: e), !self.wantsAccessibilityRowProxy(e) || self.isMountedAccessibilityRowProxy(e) else { return false }
                 self.runtime.perform(action: named.action, on: e, arguments: [.int(named.index)])
             }
             return true
@@ -98,8 +100,7 @@ extension LoomView {
         let options = LoomSegmentOption.read(e.style.steps)
         return (e.style.steps.asList ?? []).enumerated().map { index, title in
             LoomAccessibilityAction(name: options[index].title) { [weak self, weak e] in
-                guard let self, let e, !e.style.disabled, !e.style.hidden,
-                      let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
+                guard let self, let e, !e.style.disabled, !e.style.hidden, let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
                 self.pickSegment(e, index, changed: index != LoomSegmentSelection.index(of: e.style.value, count: options.count, overlapping: e.style.overlapping))
                 return true
             }
@@ -107,14 +108,10 @@ extension LoomView {
     }
 
     func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
-        switch step {
-        case .page, .period:
-            guard let next = (e.renderObject as? ChartPreviewLayer)?.take(step) else { return false }
-            applyChartRange(e, next)
-        case let .series(index):
-            guard let ids = (e.renderObject as? ChartLegendLayer)?.toggle(index: index) else { return false }
-            applyChartVisible(e, ids)
-        }
-        return true
+        #if !LOOM_NO_SWIFT_ENGINE
+        if case let .series(index) = step, let ids = (e.renderObject as? ChartLegendLayer)?.toggle(index: index) { applyChartVisible(e, ids); return true }
+        if let next = (e.renderObject as? ChartPreviewLayer)?.take(step) { applyChartRange(e, next); return true }
+        #endif
+        return false
     }
 }

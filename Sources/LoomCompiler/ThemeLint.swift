@@ -1,15 +1,5 @@
 import LoomCore
 
-public struct LoomThemeVocabulary {
-    public var colors: Set<String>
-    public var fonts: Set<String>
-
-    public init<Colors: Sequence, Fonts: Sequence>(colors: Colors, fonts: Fonts) where Colors.Element == String, Fonts.Element == String {
-        self.colors = Set(colors)
-        self.fonts = Set(fonts)
-    }
-}
-
 extension Codegen {
     struct ThemeLintSite: Hashable {
         let module: Int

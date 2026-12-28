@@ -463,6 +463,41 @@ fn whole(number: i64, key: &str) -> Result<i64> {
         .ok_or_else(|| format!("{key} must be a whole number"))
 }
 
+/// `loom_task` for a screen of the host: the same run as `loomc task`, answered as a record.
+pub fn tool(id: &str, file: &Path, env: &Environment, args: &Value) -> Result<Record> {
+    use crate::protocol::Fields;
+    let count = |key: &str, default: i64| -> Result<i64> {
+        if !args.contains(key) {
+            return Ok(default);
+        }
+        args.integer(key)
+            .ok_or_else(|| format!("{key} must be a whole number"))
+    };
+    let goal = required(args, "goal")?;
+    let attempts = whole(count("budget", 0)?, "budget")?;
+    let tokens = whole(count("tokens", 4000)?, "tokens")?;
+    let variants = match args.field("variants") {
+        Value::Null => vec![],
+        list => variants::parse(&encode(list))?,
+    };
+    let beside = standardized(file);
+    Task {
+        id,
+        file,
+        beside: &beside,
+        env,
+        source: read(file).unwrap_or_default(),
+        scenarios: None,
+    }
+    .run(Request {
+        goal,
+        element: args.string("element"),
+        attempts,
+        tokens,
+        variants,
+    })
+}
+
 pub fn command(args: &[String]) -> Result<(String, bool)> {
     let options = ["--repo", "--tokens", "--element", "--variants"];
     let parsed = Arguments::parse("task", args, &options, &[])?;

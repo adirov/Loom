@@ -542,11 +542,14 @@ final class ListOpsTests: XCTestCase {
         awaitMain()
     }
 
-    func testGenericOffMainPropertyDirectAndAnchoredLists() throws {
+    private func forceOffMain() {
         let saved = (LoomListOps.enabled, LoomListOps.offMain)
-        defer { (LoomListOps.enabled, LoomListOps.offMain) = saved }
-        LoomListOps.enabled = true
-        LoomListOps.offMain = true
+        addTeardownBlock { (LoomListOps.enabled, LoomListOps.offMain) = saved }
+        (LoomListOps.enabled, LoomListOps.offMain) = (true, true)
+    }
+
+    func testGenericOffMainPropertyDirectAndAnchoredLists() throws {
+        forceOffMain()
 
         let bgQueue = DispatchQueue(label: "loom.test.offmain.direct")
         for (anchor, spacing) in [("", 0), ("", 4), ("bottom", 0)] {
@@ -694,10 +697,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testGenericOffMainRecordFieldsNestedKeyAndLazyGridProperty() throws {
-        let saved = (LoomListOps.enabled, LoomListOps.offMain)
-        defer { (LoomListOps.enabled, LoomListOps.offMain) = saved }
-        LoomListOps.enabled = true
-        LoomListOps.offMain = true
+        forceOffMain()
 
         let bgQueue = DispatchQueue(label: "loom.test.offmain.grid")
         let src = try Self.fixture("list-ops-off-main-grid")
@@ -799,10 +799,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testGenericOffMainCompoundKeyInterleavedMainAndDisabledToggle() throws {
-        let saved = (LoomListOps.enabled, LoomListOps.offMain)
-        defer { (LoomListOps.enabled, LoomListOps.offMain) = saved }
-        LoomListOps.enabled = true
-        LoomListOps.offMain = true
+        forceOffMain()
 
         let bgQueue = DispatchQueue(label: "loom.test.offmain.interleaved")
         let src = """
@@ -909,10 +906,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testGenericOffMain5000RowSinglePatchMainWork() throws {
-        let saved = (LoomListOps.enabled, LoomListOps.offMain)
-        defer { (LoomListOps.enabled, LoomListOps.offMain) = saved }
-        LoomListOps.enabled = true
-        LoomListOps.offMain = true
+        forceOffMain()
 
         let bgQueue = DispatchQueue(label: "loom.test.offmain.5000")
         let src = """
@@ -956,10 +950,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testOffMainPublishQueuedAcrossRuntimeReplacementReachesNewRuntime() throws {
-        let saved = (LoomListOps.enabled, LoomListOps.offMain)
-        defer { (LoomListOps.enabled, LoomListOps.offMain) = saved }
-        LoomListOps.enabled = true
-        LoomListOps.offMain = true
+        forceOffMain()
         let src = """
         state rows = []
         ScrollView {
@@ -995,10 +986,7 @@ final class ListOpsTests: XCTestCase {
     }
 
     func testOffMainSourceValueQueuedBeforeCancelIsDropped() throws {
-        let saved = (LoomListOps.enabled, LoomListOps.offMain)
-        defer { (LoomListOps.enabled, LoomListOps.offMain) = saved }
-        LoomListOps.enabled = true
-        LoomListOps.offMain = true
+        forceOffMain()
         let src = """
         import testCancel
         state items = [] from testCancel.items()

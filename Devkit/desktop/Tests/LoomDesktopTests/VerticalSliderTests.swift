@@ -89,6 +89,7 @@ final class VerticalSliderTests: ScreenTestCase {
             Rect().frame(width: 60, height: 300)
         } }
         """, value: 5)
+        XCTAssertFalse(screen.scrolls(at: point(80)))
         XCTAssertTrue(screen.scroll(point(80), dx: 0, dy: 6, precise: true))
         XCTAssertTrue(screen.scroll(point(80), dx: 0, dy: -120, precise: false))
         check([6, 5.5])

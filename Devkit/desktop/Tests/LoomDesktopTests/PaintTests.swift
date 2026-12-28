@@ -90,8 +90,7 @@ final class PaintTests: ScreenTestCase {
             Rect().frame(width: 100, height: 100).hidden(change == "hidden").offset(x: change == "moved" ? 90 : 0).scale(change == "shrunk" ? 0.1 : 1).onTap { emit("front") }
         }
         """
-        let screen = try make(source)
-        screen.frame(size, scale: 1, time: 0)
+        let screen = try open(source)
         XCTAssertEqual(click(screen, 55, 60), ["front"])
         for (index, change) in ["raised", "hidden", "moved", "shrunk"].enumerated() {
             screen.show(["change": .string(change)])
@@ -101,15 +100,14 @@ final class PaintTests: ScreenTestCase {
             screen.frame(size, scale: 1, time: Double(index) * 2 + 2)
             XCTAssertEqual(click(screen, 55, 60), ["front"], change)
         }
-        let mirrored = try make(source, ["change": .string("moved")], rightToLeft: true)
-        mirrored.frame(size, scale: 1, time: 0)
+        let mirrored = try open(source, ["change": .string("moved")], rightToLeft: true)
         XCTAssertEqual(click(mirrored, 55, 60), ["front"])
         XCTAssertEqual(click(mirrored, 100, 60), ["back"])
         XCTAssertEqual(click(mirrored, 160, 60), [])
     }
 
     func testOnlyTheFrameOfAChildlessElementTakesTheClick() throws {
-        let screen = try make("""
+        let screen = try open("""
         state shown = false
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading) {
@@ -119,7 +117,6 @@ final class PaintTests: ScreenTestCase {
             if shown { Rect().frame(width: 200, height: 200).onTap { emit("cover") } }
         }.frame(width: 200, height: 200)
         """)
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(click(screen, 70, 10), ["outside"])
         XCTAssertEqual(click(screen, 50, 10), [])
         XCTAssertEqual(click(screen, 30, 30), ["around"])

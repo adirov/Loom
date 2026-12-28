@@ -1,0 +1,3 @@
+ScrollView { VStack(spacing: 0) {
+    for i in range(12) key i { HStack { Rect().frame(width: 21, height: 21).color("#3390ec"); Text("Row \(i)").font(size: 13).color("#ffffff") }.frame(height: 40) }
+} }.scale(0.75)

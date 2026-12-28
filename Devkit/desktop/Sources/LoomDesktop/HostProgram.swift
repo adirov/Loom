@@ -7,6 +7,8 @@ import LoomRenderer
 import LoomUI
 #if LOOM_PLATFORM_SERVICES && os(Linux)
 import LinuxPortal
+#endif
+#if LOOM_PLATFORM_SERVICES
 import PlatformServices
 #endif
 
@@ -46,6 +48,9 @@ extension Desktop {
 
 extension DesktopStage {
     func show() {
+        #if LOOM_PLATFORM_SERVICES
+        hasPasteContent = { Platform.current.pasteboard.availableType(from: [.string, .rtf, .rtfd, .html, .png, .tiff, .pdf, .init("public.jpeg"), .fileURL, .fileNames]) != nil }
+        #endif
         Desktop.stage = self
         Desktop.screen = screen
     }

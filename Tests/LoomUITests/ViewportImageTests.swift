@@ -47,13 +47,13 @@ final class ViewportImageTests: XCTestCase {
     }
 
     func testViewportModeParsesFourFiniteNumbersAndRejectsEverythingElse() {
-        XCTAssertEqual(Renderer.viewportRect("viewport 0 -30 600 860"), CGRect(x: 0, y: -30, width: 600, height: 860))
-        XCTAssertEqual(Renderer.viewportRect("viewport 0.5,-30.25, 600.0, 860"), CGRect(x: 0.5, y: -30.25, width: 600, height: 860))
-        XCTAssertNil(Renderer.viewportRect("viewport 0 -30 600"))
-        XCTAssertNil(Renderer.viewportRect("viewport 0 -30 0 860"))
-        XCTAssertNil(Renderer.viewportRect("viewport 0 -30 600 -1"))
-        XCTAssertNil(Renderer.viewportRect("viewport a b c d"))
-        XCTAssertNil(Renderer.viewportRect("stretch"))
+        XCTAssertEqual(LoomImagePlacement.viewportRect("viewport 0 -30 600 860"), CGRect(x: 0, y: -30, width: 600, height: 860))
+        XCTAssertEqual(LoomImagePlacement.viewportRect("viewport 0.5,-30.25, 600.0, 860"), CGRect(x: 0.5, y: -30.25, width: 600, height: 860))
+        XCTAssertNil(LoomImagePlacement.viewportRect("viewport 0 -30 600"))
+        XCTAssertNil(LoomImagePlacement.viewportRect("viewport 0 -30 0 860"))
+        XCTAssertNil(LoomImagePlacement.viewportRect("viewport 0 -30 600 -1"))
+        XCTAssertNil(LoomImagePlacement.viewportRect("viewport a b c d"))
+        XCTAssertNil(LoomImagePlacement.viewportRect("stretch"))
         XCTAssertEqual(ImageLayer.gravity("viewport 0 -30 600 860"), .resize)
     }
 

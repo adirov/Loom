@@ -1,0 +1,12 @@
+state clipped = true
+state radius = 22
+ScrollView {
+    List {
+        for i in [1] key i {
+            ZStack(alignment: .topLeading) {
+                Image("peer:1").frame(width: 72, height: 48).id("avatar")
+                Rect().fill(.accent).frame(width: 12, height: 12)
+            }.frame(width: 36, height: 36).cornerRadius(radius).clip(clipped).id("row")
+        }
+    }
+}

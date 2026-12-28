@@ -1,5 +1,5 @@
 use loom_strings::{canonical, characters};
-use loom_text_tools::WordPart;
+use loom_text_tools::{Kind, WordPart, kind};
 use std::ops::Range;
 
 pub fn holds(start: isize, length: isize, limit: isize) -> bool {
@@ -56,40 +56,57 @@ pub fn paragraph(text: &str, offset: usize, utf16: bool) -> Range<usize> {
 }
 
 pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
-    let mut parts = characters(text)
-        .map(|s| {
-            let first = s.chars().next().unwrap_or_default();
-            WordPart::classified(s, first.is_alphabetic(), first.is_numeric())
-        })
-        .peekable();
+    fn classify(s: &str, first: char) -> WordPart<'_> {
+        WordPart::classified(s, first.is_alphabetic(), first.is_numeric())
+    }
+
+    let mut parts = characters(text).peekable();
     let mut previous = None;
     let mut start = 0;
     let mut end = 0;
     let mut inside = false;
-    while let Some(part) = parts.next() {
-        let n = if utf16 {
-            part.text.encode_utf16().count()
-        } else {
-            part.text.len()
-        };
-        let special = part
-            .text
-            .chars()
-            .next()
-            .is_some_and(|c| c == '\u{fffd}' || c.len_utf16() == 2 || c.is_alphanumeric());
-        if !special && !part.is_word(previous, parts.peek().copied()) {
-            if inside {
-                return Some(start..end);
+    while let Some(text) = parts.next() {
+        let mut scalars = text.chars();
+        let mut c = scalars.next()?;
+        let part = classify(text, c);
+        let cluster = end;
+        loop {
+            let next = if utf16 {
+                end + c.len_utf16()
+            } else {
+                cluster + part.text.len()
+            };
+            let special = c == '\u{fffd}'
+                || c.len_utf16() == 2
+                || c.is_alphanumeric()
+                || !c.is_ascii() && kind(c) == Kind::Word;
+            if special
+                || end == cluster
+                    && part.is_word(
+                        previous,
+                        parts
+                            .peek()
+                            .and_then(|s| Some(classify(s, s.chars().next()?))),
+                    )
+            {
+                if !utf16 && start == end {
+                    start = cluster;
+                }
+                inside |= at < next;
+            } else {
+                if inside {
+                    return Some(start..end);
+                }
+                if at < next {
+                    return Some(end..next);
+                }
+                start = next;
             }
-            if at < end + n {
-                return Some(if utf16 { at..at + 1 } else { end..end + n });
-            }
-            start = end + n;
-        } else if at < end + n {
-            inside = true;
+            end = next;
+            let Some(next) = scalars.next() else { break };
+            c = next;
         }
         previous = Some(part);
-        end += n;
     }
     if inside {
         Some(start..end)
@@ -160,6 +177,24 @@ pub fn matches(text: &str, query: &str, mut emit: impl FnMut(Range<usize>)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn double_click_stops_at_joiners_and_copies_whole_characters_on_desktop() {
+        for (text, left, right, units_left, units_right) in [
+            ("work👨‍💻home", "work👨‍💻", "👨‍💻home", 0..6, 7..13),
+            ("می\u{200c}روم", "می\u{200c}", "روم", 0..2, 3..6),
+            ("abc❤️def", "abc", "❤️def", 0..3, 4..8),
+        ] {
+            let selected = |at| copy(text, word(text, at, false).unwrap(), false).unwrap();
+            assert_eq!(selected(0), left);
+            assert_eq!(selected(text.len() - 1), right);
+            assert_eq!(word(text, 0, true), Some(units_left));
+            assert_eq!(
+                word(text, text.encode_utf16().count() - 1, true),
+                Some(units_right)
+            );
+        }
+    }
 
     #[test]
     fn selections_keep_the_encoding_of_the_caller() {

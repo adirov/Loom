@@ -62,6 +62,7 @@ pub(super) struct Library {
     answers: std::sync::RwLock<HashMap<Vec<u8>, Vec<u8>>>,
     pending: Option<Mutex<Pending>>,
     asker: Option<Asker>,
+    lookup: bool,
 }
 
 pub(super) fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
@@ -112,8 +113,17 @@ impl Library {
         let environment = loom_runtime::environment::Environment::default()
             .with_table()
             .with_library_host(self.clone());
-        if self.asker.is_some() {
-            environment.with_owned_fact_host(HOSTED_OPS, self.clone())
+        if let Some(asker) = self.asker {
+            let environment = environment.with_owned_fact_host(HOSTED_OPS, self.clone());
+            if self.lookup {
+                environment.with_translation_lookup(move |key| {
+                    asker.ask_with(super::host::TRANSLATION, &mut key.as_bytes().to_vec(), |reply| {
+                        String::from_utf8(reply.to_vec()).ok()
+                    })
+                })
+            } else {
+                environment
+            }
         } else if self.formatter {
             environment.with_owned_fact_host(FORMAT_OPS, self.clone())
         } else {
@@ -121,9 +131,10 @@ impl Library {
         }
     }
 
-    pub(super) fn hosted(asker: Asker) -> Self {
+    pub(super) fn hosted(asker: Asker, lookup: bool) -> Self {
         Self {
             asker: Some(asker),
+            lookup,
             ..Default::default()
         }
     }
@@ -205,12 +216,12 @@ impl Library {
         Some(host)
     }
 
-    pub(super) fn replace(&self, rows: Replies<'_>) -> Option<()> {
+    pub(super) fn replace(&self, rows: Replies<'_>) -> Option<bool> {
         if rows.formats.is_some() && !self.formatter {
             return None;
         }
         if rows.named.is_empty() && rows.formats.unwrap_or_default().is_empty() {
-            return Some(());
+            return Some(false);
         }
         let updates = Self::new(rows, false)?.answers.into_inner().ok()?;
         let mut answers = self.answers.write().ok()?;
@@ -224,8 +235,11 @@ impl Library {
         if bytes > 16 << 20 {
             return None;
         }
+        let corrects = updates
+            .iter()
+            .any(|(k, v)| k.first() == Some(&0) && answers.get(k).is_some_and(|old| old != v));
         answers.extend(updates);
-        Some(())
+        Some(corrects)
     }
 
     fn record(pending: &Mutex<Pending>, key: Vec<u8>) -> Result<()> {
@@ -313,12 +327,69 @@ impl LibraryHost for Library {
     }
 
     fn builtin(&self, opcode: u8, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
+        if self.lookup && uses_locale_fields(opcode) {
+            return Ok(());
+        }
+        if self.lookup && opcode == super::host::SYMBOL_AVAILABLE {
+            let available = match (self.asker, args) {
+                (Some(asker), [Value::String(name)]) => asker.draws_symbol(call.values().string(*name)?),
+                _ => false,
+            };
+            return call.answer(Input::Bool(available));
+        }
+        if self.lookup && opcode == super::host::IMAGE_SIZE {
+            if let (Some(asker), [Value::String(name)]) = (self.asker, args)
+                && let Some(size) = asker.image_dimensions(call.values().string(*name)?)
+            {
+                let sides = size.map(|n| {
+                    if n.fract() == 0.0 { Input::Int(n as i64) } else { Input::Double(n) }
+                });
+                return call.answer(Input::List(&sides));
+            }
+            return call.answer(Input::Null);
+        }
         self.ask(BUILTIN, |w| w.byte(opcode), args, call)
     }
 }
 
+fn uses_locale_fields(opcode: u8) -> bool {
+    matches!(opcode, 55 | 57 | 87 | 102)
+}
+
+fn locale_fields(
+    asker: Asker,
+    values: Values<'_>,
+    queries: &[Query<'_>],
+) -> Result<FormatBatch> {
+    let mut batch = FormatBatch::default();
+    let limit = || Error::Limit("formatter query");
+    for query in queries {
+        if !uses_locale_fields(query.opcode) {
+            return Err(Error::Unsupported("missing native formatter"));
+        }
+        let mut request = Writer(vec![query.opcode]);
+        let language = [Value::Null, query.arguments.get(1).copied().unwrap_or(Value::Null)];
+        let args = match query.opcode {
+            87 => &[][..],
+            102 => &language[..],
+            _ => query.arguments,
+        };
+        request.count(args.len()).ok_or_else(limit)?;
+        for &arg in args {
+            request.value(values, arg, 0).ok_or_else(limit)?;
+        }
+        asker.ask_with(super::host::LOCALE_FIELDS, &mut request.0, |reply| {
+            packet(reply, |value| Some(batch.push(list(value)?)))
+        }).ok_or(Error::InvalidReference)??;
+    }
+    Ok(batch)
+}
+
 impl FactHost for Library {
     fn formats(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Option<FormatBatch>> {
+        if self.lookup && let Some(asker) = self.asker {
+            return locale_fields(asker, values, queries).map(Some);
+        }
         let answers = self.answers.read().map_err(|_| Error::PageFault)?;
         let limit = || Error::Limit("formatter query");
         let mut batch = FormatBatch::default();

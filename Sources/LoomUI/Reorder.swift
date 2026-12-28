@@ -55,9 +55,7 @@ extension LoomView {
     public var isReordering: Bool { reorder != nil }
 
     func reorderItem(at p: CGPoint) -> (loop: Element, row: Element)? {
-        guard let (e, _) = hit(runtime.root, p, { _ in true }) else { return nil }
-        if let (control, _) = hit(runtime.root, p, isInteractive), RowDrag.leavesPress(to: control.kind) { return nil }
-        return e.reorderableRow
+        RowDrag.row(isInteractive: isInteractive) { hit(runtime.root, p, $0)?.0 }
     }
 
     func moveRange(_ fe: Element, around index: Int) -> ClosedRange<Int>? { fe.movableRange(around: index) }

@@ -24,13 +24,24 @@ final class RowPins {
     private var seen: LoomRowPinScrollView?
     private(set) var moved = false
     private var cancelRest: () -> Void = {}
+    private var held: [Element] = []
 
     var isFollowing: Bool { source != nil }
     var lags: Bool { source != nil && seen != list.map { LoomRowPinScrollView(scroll: $0.scroll, rows: $0.rows) } }
 
-    func shift(of e: Element) -> CGFloat? { state.shift(for: e, following: source != nil) }
+    private func placed(_ e: Element) -> Element {
+        guard !held.isEmpty, e.style.rowPin != .null, !held.contains(where: { $0 === e }) else { return e }
+        let isTwin = { (other: Element) in other.node == e.node && other.style.rowPin == e.style.rowPin }
+        var pins: [LoomRowPinEntry] = []
+        LoomRowPinPlan.collect(in: Array(sequence(first: e, next: \.parent)).last ?? e, into: &pins)
+        let twins = held.filter(isTwin), place = pins.map(\.element).filter(isTwin).firstIndex { $0 === e }
+        return place.flatMap { twins.indices.contains($0) ? twins[$0] : nil } ?? e
+    }
+
+    func shift(of e: Element) -> CGFloat? { state.shift(for: placed(e), following: source != nil) }
 
     func pose(of e: Element, at time: Double) -> (shift: CGFloat, moves: Bool)? {
+        let e = placed(e)
         guard let shift = shift(of: e) else { return nil }
         let active = moves[ObjectIdentifier(e)]?.filter { time < $0.start + $0.duration } ?? []
         return (active.reduce(shift) { $0 + $1.value(at: time) }, !active.isEmpty)
@@ -54,15 +65,37 @@ final class RowPins {
     }
 
     func update(_ screen: Screen) {
-        moved = false
+        (moved, held) = (false, [])
         for pass in 0...4 {
+            state.collect(in: screen.runtime.root)
             guard place(screen), pass < 4 else { return }
             screen.layOut()
         }
     }
 
+    #if os(Linux) || os(Windows)
+    func update(_ screen: Screen, on page: RustHostedPage, again: () -> Bool) -> Bool {
+        moved = false
+        for pass in 0...4 {
+            guard let entries = page.pinEntries() else { return false }
+            state.collect(entries)
+            held = entries.map(\.element)
+            guard place(screen), pass < 4 else { break }
+            guard again() else { return false }
+        }
+        let time = screen.clock.advanced
+        var moves = false
+        let placed = page.placePins { element in
+            let now = pose(of: element, at: time)
+            moves = moves || now?.moves == true
+            return now?.shift
+        }
+        if moves { screen.redraw() }
+        return placed
+    }
+    #endif
+
     private func place(_ screen: Screen) -> Bool {
-        state.collect(in: screen.runtime.root)
         moves = moves.filter { state.placed[$0.key] != nil }
         let list = list
         seen = list.map { LoomRowPinScrollView(scroll: $0.scroll, rows: $0.rows) }
@@ -71,7 +104,7 @@ final class RowPins {
         let runtime = screen.runtime, time = screen.clock.advanced, offset = scroll.scrollOffset.y, viewport = scroll.frame.height
         let way = source.scrollActions.way(of: scroll, from: time), end = way.last ?? offset
         if let changed = state.updateWindow(rows: rows, at: end, viewport: viewport, in: runtime) { return changed }
-        let result = state.place(scroll: scroll, rows: rows, scale: CGFloat(screen.scale), heldAlong: way.isEmpty ? [offset] : way, awayAt: end, allowHop: !screen.reducesMotion) { _, step in
+        let result = state.place(scroll: scroll, rows: rows, scale: screen.painter.scale, heldAlong: way.isEmpty ? [offset] : way, awayAt: end, allowHop: !screen.reducesMotion) { _, step in
             let id = ObjectIdentifier(step.element)
             moves[id] = moves[id]?.filter { time < $0.start + $0.duration }
             if let hop = step.hop {

@@ -6,8 +6,13 @@ public enum LoomCaches {
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int {
-        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + BareFlatTextKey.cache.bytes + LoomImagePipeline.cachedBytes
-            + RadialRaster.cache.bytes + BarLayer.knobs.bytes + ChartTextCache.labels.bytes
+        let bytes = ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + BareFlatTextKey.cache.bytes + LoomImagePipeline.cachedBytes
+            + RadialRaster.cache.bytes + BarLayer.knobs.bytes
+        #if LOOM_NO_SWIFT_ENGINE
+        return bytes
+        #else
+        return bytes + ChartTextCache.labels.bytes
+        #endif
     }
     public static var vectorBytes: Int { LoomVectorRender.cache.bytes + LoomIconRaster.shared.statistics.bytes }
 
@@ -30,7 +35,9 @@ public enum LoomCaches {
         LoomIconRaster.shared.removeAll()
         RadialRaster.cache.removeAll()
         BarLayer.knobs.removeAll()
+        #if !LOOM_NO_SWIFT_ENGINE
         ChartTextCache.clear()
+        #endif
         SpinnerLayer.purgeFrames()
         LoomWallpaperGradient.purgeImages()
         FireTimerPainter.masks.removeAll()

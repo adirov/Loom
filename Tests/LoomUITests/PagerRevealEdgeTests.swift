@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class PagerRevealEdgeTests: VisibleWindowTestCase {
+final class PagerRevealEdgeTests: PagerSwipeTestCase {
     static let behaviour = [
         "a swipe over a reveal row inside a Pager reveals it as before when the row has no edge: option",
         "with edge: n the row claims a horizontal swipe only within n points of its leading or trailing side, and the pager takes a swipe that starts farther in",
@@ -31,30 +31,6 @@ final class PagerRevealEdgeTests: VisibleWindowTestCase {
             ScrollView { VStack(spacing: 0) { for i in range(12) { Text("b\\(i)").frame(height: 60) } } }.fillWidth().fillHeight()
         }.fillWidth().fillHeight().id("pager")
         """
-    }
-
-    private func make(_ source: String) throws -> LoomView {
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        let view = try loomView(source, width: 400, height: 330)
-        view.hostedViewsFollowScroll = true
-        window.contentView = view
-        self.window = window
-        view.updateNow()
-        return view
-    }
-
-    private static let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
-    private static var clock: UInt64 = 3_000_000_000_000
-
-    private func wheel(dx: CGFloat, phase: Int64, ms: UInt64) -> NSEvent {
-        fingerWheel(dx, phase: phase, at: PagerRevealEdgeTests.clock + ms * 1_000_000)
-    }
-
-    private func swipe(_ view: LoomView, at p: CGPoint, dx: CGFloat = -60, finish: Bool = true) {
-        var steps: [(CGFloat, Int64, UInt64)] = [(0, Self.began, 0), (dx, Self.changed, 16), (dx, Self.changed, 32), (dx, Self.changed, 48)]
-        if finish { steps.append((0, Self.ended, 600)) }
-        for (delta, phase, ms) in steps { view.scrollWheel(with: wheel(dx: delta, phase: phase, ms: ms), at: p) }
-        PagerRevealEdgeTests.clock += 10_000_000_000
     }
 
     private let middle = CGPoint(x: 200, y: 100)

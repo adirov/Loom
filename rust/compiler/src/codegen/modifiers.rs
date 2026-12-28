@@ -1208,36 +1208,10 @@ impl Codegen<'_> {
     }
 
     pub(super) fn action_scope(&self, key: PropKey, scope: &Scope) -> Scope {
-        use PropKey::*;
-        let names: &[&str] = match key {
-            OnChange => &["newValue"],
-            OnChangeOf => &["newValue", "oldValue"],
-            OnAccessibilityAdjust => &["#increment"],
-            OnLink => &["url"],
-            OnDrag => &["dx", "dy", "ended", "x", "y", "vx", "vy", "began", "modifiers"],
-            OnReveal | OnAccessibilityAction => &["action"],
-            OnSwipe => &["direction"],
-            OnHover => &["hovering"],
-            OnFlight => &["landing"],
-            OnTextAction => &["phase", "id", "payload", "x", "y", "width", "height"],
-            OnRemove => &["id"],
-            OnFocus => &["focused", "responder", "animated"],
-            OnDrop => &["kinds", "files", "text", "pasteboard"],
-            OnDropHover => &["hovering", "kinds", "files", "text"],
-            OnDoubleTap => &["x", "y"],
-            OnPress => &["pressed", "x", "y"],
-            OnMagnify => &["magnification", "ended", "x", "y", "cancelled"],
-            OnRotate => &["degrees", "ended", "x", "y", "cancelled"],
-            OnScroll => {
-                &["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers", "inverted", "momentumPhase"]
-            }
-            OnLook => &["dx", "dy", "locked"],
-            OnMove => &["from", "to"],
-            OnScrub => &["phase", "value"],
-            OnPage => &["position", "animated"],
-            OnZoom => &["x", "index"],
-            _ => return scope.clone(),
-        };
+        let names = action_names(key);
+        if names.is_empty() {
+            return scope.clone();
+        }
         let inner = scope.child();
         for (i, name) in names.iter().enumerate() {
             inner.set_local(name, scope.local_count() + i as i32);
@@ -1271,4 +1245,44 @@ fn event_value(key: PropKey, name: &str) -> Option<LoomType> {
         _ => return None,
     };
     Some(LoomType::Named(ty.into()))
+}
+
+pub(crate) fn event_names(event: &str, of: bool) -> &'static [&'static str] {
+    if event == "onSwipeDrag" {
+        return &SWIPE_DRAG_FIELDS;
+    }
+    action_names(if of { PropKey::OnChangeOf } else { action_key(event) })
+}
+
+fn action_names(key: PropKey) -> &'static [&'static str] {
+    use PropKey::*;
+    match key {
+        OnChange => &["newValue"],
+        OnChangeOf => &["newValue", "oldValue"],
+        OnAccessibilityAdjust => &["#increment"],
+        OnLink => &["url"],
+        OnDrag => &["dx", "dy", "ended", "x", "y", "vx", "vy", "began", "modifiers"],
+        OnReveal | OnAccessibilityAction => &["action"],
+        OnSwipe => &["direction"],
+        OnHover => &["hovering"],
+        OnFlight => &["landing"],
+        OnTextAction => &["phase", "id", "payload", "x", "y", "width", "height"],
+        OnRemove => &["id"],
+        OnFocus => &["focused", "responder", "animated"],
+        OnDrop => &["kinds", "files", "text", "pasteboard"],
+        OnDropHover => &["hovering", "kinds", "files", "text"],
+        OnDoubleTap => &["x", "y"],
+        OnPress => &["pressed", "x", "y"],
+        OnMagnify => &["magnification", "ended", "x", "y", "cancelled"],
+        OnRotate => &["degrees", "ended", "x", "y", "cancelled"],
+        OnScroll => {
+            &["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers", "inverted", "momentumPhase"]
+        }
+        OnLook => &["dx", "dy", "locked"],
+        OnMove => &["from", "to"],
+        OnScrub => &["phase", "value"],
+        OnPage => &["position", "animated"],
+        OnZoom => &["x", "index"],
+        _ => &[],
+    }
 }

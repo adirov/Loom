@@ -3,28 +3,20 @@ import LoomCore
 
 public enum LoomSkinIcons {
     public struct Limits: Equatable {
-        public var count: Int
-        public var sourceBytes: Int
-        public var side: ClosedRange<Float>
+        public var count: Int, sourceBytes: Int, side: ClosedRange<Float>
         public var vector: VectorLimits
 
         public init(count: Int, sourceBytes: Int, side: ClosedRange<Float> = 1...128, vector: VectorLimits = .skinIcon) {
-            self.count = count
-            self.sourceBytes = sourceBytes
-            self.side = side
+            (self.count, self.sourceBytes, self.side) = (count, sourceBytes, side)
             self.vector = vector
         }
     }
 
     public struct Layer {
-        public var id: String
-        public var official: Bool
-        public var icons: [String: String]
+        public var id: String, official: Bool, icons: [String: String]
 
         public init(id: String, official: Bool, icons: [String: String]) {
-            self.id = id
-            self.official = official
-            self.icons = icons
+            (self.id, self.official, self.icons) = (id, official, icons)
         }
     }
 

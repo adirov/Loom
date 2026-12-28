@@ -1,4 +1,4 @@
-use super::{Node, Presenter, Style, UPPER_ROOT, Viewport, open, present, viewport};
+use super::{Node, Presenter, Style, UPPER_ROOT, last_layer, open, present};
 use crate::page::{Output, motion_tests, step};
 use std::{cell::RefCell, sync::Mutex};
 
@@ -174,7 +174,7 @@ fn a_view_that_leaves_stays_under_the_mask_of_its_parent() {
 
 #[test]
 fn a_view_that_leaves_keeps_the_look_of_its_parent() {
-    for look in [r##"shadow(color: "#0000ff", radius: 3, x: 0, y: 0, opacity: 1, path: false)"##, "alphaMorphology(radius: 3)", r#"rotation3D(60, axis: "Y", perspective: 400)"#] {
+    for look in [r##"shadow(color: "#0000ff", radius: 3, x: 0, y: 0, opacity: 1, path: false)"##, "alphaMorphology(radius: 3)", r#"rotation3D(60, axis: "Y", perspective: 400)"#, r#"blend("plusL")"#] {
         for other in ["", &red("33")] {
             let shown = page(&format!(r#"ZStack {{ {other} if shown {{ {}.transition("|fade/1/linear") }} }}.frame(width: 60, height: 60).{look}"#, red("ff")));
             let path = shown.path(shown.colored(1.)[0]);
@@ -296,28 +296,55 @@ fn a_row_that_leaves_stays_below_the_scroll_bar_and_a_view_over_the_list_above_i
         let scroll = crate::with_page_snapshot(shown.page, |s| {
             s.session.instances().iter().position(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).unwrap() as u32
         });
-        viewport(shown.handle, shown.page, scroll.unwrap()).unwrap()
+        let frame = crate::page::scroll_frame(shown.page, scroll.unwrap(), Default::default()).unwrap();
+        (last_layer(shown.handle, shown.page, scroll.unwrap()).unwrap(), [frame.x, frame.y, frame.width, frame.height])
     };
     for (row, over) in [(leaving.as_str(), ""), ("", leaving.as_str())] {
         let shown = list(row, over);
-        let first: Viewport = seen(&shown);
-        assert_eq!(first.frame[2..], [80., 100.]);
+        let (first, frame) = seen(&shown);
+        assert_eq!(frame[2..], [80., 100.]);
         shown.set(1., false);
         for seconds in [1.25, 1.75] {
             shown.at(seconds);
             let [(holder, _)] = shown.holders().try_into().ok().unwrap();
-            let now = seen(&shown);
-            assert_eq!(now.frame, first.frame);
+            let (now, place) = seen(&shown);
+            assert_eq!(place, frame);
             let is_row = !row.is_empty();
-            assert_eq!((now.last == holder, now.last == first.last), (is_row, !is_row), "{seconds}");
-            let list = shown.path(now.last)[1];
-            assert_eq!(shown.tree(|node, _| node(list).children.last().copied()), Some(now.last));
+            assert_eq!((now == holder, now == first), (is_row, !is_row), "{seconds}");
+            let list = shown.path(now)[1];
+            assert_eq!(shown.tree(|node, _| node(list).children.last().copied()), Some(now));
             assert_eq!(shown.path(holder).contains(&list), is_row);
         }
         shown.at(2.1);
         shown.at(2.2);
-        let after = seen(&shown);
-        assert_eq!((shown.holders().len(), after.frame), (0, first.frame));
-        assert!(!shown.path(after.last).is_empty());
+        let (after, place) = seen(&shown);
+        assert_eq!((shown.holders().len(), place), (0, frame));
+        assert!(!shown.path(after).is_empty());
+    }
+}
+
+#[test]
+fn a_view_that_leaves_stays_on_its_side_of_a_cut_out() {
+    let cut = format!(r#"{}.blend("destinationOut")"#, red("33"));
+    for (before, after) in [("", &*cut), (&*cut, "")] {
+        for clip in ["", ".radius(9).clip()"] {
+            let shown = page(&format!(r#"ZStack {{ {before} if shown {{ {}.transition("|fade/1/linear") }} {after} }}.frame(width: 60, height: 60){clip}"#, red("ff")));
+            let path = shown.path(shown.colored(1.)[0]);
+            let hole = shown.path(shown.colored(0.2)[0]);
+            let is_below = |view: &[u64]| {
+                let at = view.iter().position(|layer| hole.contains(layer)).unwrap();
+                let over = hole.iter().position(|&layer| layer == view[at]).unwrap();
+                shown.tree(|node, _| {
+                    let children = node(view[at]).children;
+                    let place = |layer| children.iter().position(|&child| child == layer).unwrap();
+                    place(view[at - 1]) < place(hole[over - 1])
+                })
+            };
+            assert_eq!(is_below(&path), before.is_empty());
+            shown.set(1., false);
+            shown.at(1.5);
+            let [(holder, _)] = shown.holders().try_into().ok().unwrap();
+            assert_eq!(is_below(&shown.path(holder)), before.is_empty(), "{before} {after} {clip}");
+        }
     }
 }

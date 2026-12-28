@@ -18,6 +18,11 @@ extension RowDrag {
         }
     }
 
+    public static func row(isInteractive: @escaping (Element) -> Bool, hit: ((Element) -> Bool) -> Element?) -> (loop: Element, row: Element)? {
+        if let control = hit(isInteractive), leavesPress(to: control.kind) { return nil }
+        return hit { $0.reorderableRow != nil || isInteractive($0) || $0.stopsClick(interactive: isInteractive) }?.reorderableRow
+    }
+
     public var slideCurve: LoomCurve { drag.hold ? Self.heldSlideCurve : Self.plainSlideCurve }
 
     public var scroll: Element? { ancestor { $0.kind == (drag.horizontal ? .hscroll : .scroll) } }

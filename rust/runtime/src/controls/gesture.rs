@@ -38,6 +38,7 @@ pub struct Targets {
     pub yields: bool,
     pub scrolling: bool,
     pub menu: bool,
+    pub long_press: bool,
 }
 impl Targets {
     pub fn reach(&self) -> Reach {
@@ -60,8 +61,10 @@ impl Targets {
         if !self.draggable || self.yields && self.below_control {
             return Reach::Scroll;
         }
-        if self.scrolling || self.menu {
+        if self.scrolling || !self.long_press && self.menu {
             Reach::AfterHold
+        } else if self.long_press {
+            Reach::PressImmediate
         } else {
             Reach::Immediate
         }
@@ -71,6 +74,7 @@ impl Targets {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reach {
     Scroll,
+    PressImmediate,
     Immediate,
     AfterHold,
 }
@@ -94,16 +98,13 @@ pub enum FingerStep {
 }
 
 #[derive(Clone, Copy, Default, Debug)]
-pub enum FingerDrag {
-    #[default]
-    Free,
-    Holding(Point),
-    Dragging(Point),
+pub struct FingerDrag {
+    claim: Option<(Point, f64, bool)>,
 }
 
 impl FingerDrag {
     pub fn claimed(&self) -> bool {
-        !matches!(self, Self::Free)
+        self.claim.is_some()
     }
 
     pub fn follow(
@@ -113,58 +114,54 @@ impl FingerDrag {
         reach: impl FnOnce(Point) -> Reach,
         mut emit: impl FnMut(FingerStep),
     ) {
-        match (event, *self) {
-            (FingerEvent::Down, _) => {
-                *self = if reach(point) == Reach::Immediate {
-                    Self::Dragging(point)
-                } else {
-                    Self::Free
-                };
-                if self.claimed() {
-                    emit(FingerStep::Press {
-                        point,
-                        lifts: false,
-                    });
+        if matches!(event, FingerEvent::Down | FingerEvent::Held) {
+            if event == FingerEvent::Held && self.claim.is_some() {
+                return;
+            }
+            let reach = reach(point);
+            let pressed = event == FingerEvent::Down;
+            let claims = if pressed {
+                matches!(reach, Reach::PressImmediate | Reach::Immediate)
+            } else {
+                reach == Reach::AfterHold
+            };
+            self.claim = claims.then_some((point, if reach == Reach::Immediate { 0. } else { 8. }, pressed));
+            if claims && pressed {
+                emit(FingerStep::Press { point, lifts: false });
+            }
+            return;
+        }
+        let Some((last, slop, pressed)) = self.claim else {
+            return;
+        };
+        let leaves = (point.x - last.x).hypot(point.y - last.y) > slop;
+        if event != FingerEvent::Move {
+            self.claim = None;
+        }
+        match event {
+            FingerEvent::Cancel => {
+                if pressed {
+                    emit(FingerStep::Cancel);
                 }
             }
-            (FingerEvent::Held, Self::Dragging(_)) => (),
-            (FingerEvent::Held, _) => {
-                *self = if reach(point) == Reach::AfterHold {
-                    Self::Holding(point)
+            FingerEvent::Up if !pressed => emit(FingerStep::Menu(last)),
+            FingerEvent::Up => {
+                if leaves {
+                    emit(FingerStep::Move(point));
+                    emit(FingerStep::Release(point));
                 } else {
-                    Self::Free
-                };
+                    emit(FingerStep::Release(last));
+                }
             }
-            (FingerEvent::Move, Self::Holding(start)) => {
-                if (point.x - start.x).hypot(point.y - start.y) > 8.0 {
-                    *self = Self::Dragging(point);
-                    emit(FingerStep::Press {
-                        point: start,
-                        lifts: true,
-                    });
+            _ => {
+                if leaves {
+                    self.claim = Some((point, 0., true));
+                    if !pressed {
+                        emit(FingerStep::Press { point: last, lifts: true });
+                    }
                     emit(FingerStep::Move(point));
                 }
             }
-            (FingerEvent::Move, Self::Dragging(_)) => {
-                *self = Self::Dragging(point);
-                emit(FingerStep::Move(point));
-            }
-            (FingerEvent::Up, Self::Holding(start)) => {
-                *self = Self::Free;
-                emit(FingerStep::Menu(start));
-            }
-            (FingerEvent::Up, Self::Dragging(last)) => {
-                *self = Self::Free;
-                if last != point {
-                    emit(FingerStep::Move(point));
-                }
-                emit(FingerStep::Release(point));
-            }
-            (FingerEvent::Cancel, Self::Dragging(_)) => {
-                *self = Self::Free;
-                emit(FingerStep::Cancel);
-            }
-            _ => *self = Self::Free,
         }
     }
 }
@@ -337,6 +334,27 @@ mod tests {
         assert!(f.send(Held, 0., Reach::Scroll).is_empty());
         assert!(f.drag.claimed());
         assert_eq!(f.send(Up, 0., Reach::Scroll), [FingerStep::Release(p(0.))]);
+    }
+    #[test]
+    fn press_immediate_keeps_slop_and_hold() {
+        let mut f = Finger::default();
+        assert_eq!(
+            f.send(Down, 0., Reach::PressImmediate),
+            [FingerStep::Press { point: p(0.), lifts: false }]
+        );
+        assert!(f.send(Move, 6., Reach::Scroll).is_empty());
+        assert!(f.send(Held, 6., Reach::Scroll).is_empty());
+        assert!(f.drag.claimed());
+        assert_eq!(f.send(Up, 6., Reach::Scroll), [FingerStep::Release(p(0.))]);
+        assert!(!f.drag.claimed());
+        assert_eq!(f.asked, 1);
+        assert_eq!(
+            f.send(Down, 0., Reach::PressImmediate),
+            [FingerStep::Press { point: p(0.), lifts: false }]
+        );
+        assert!(f.send(Move, 6., Reach::Scroll).is_empty());
+        assert_eq!(f.send(Move, 40., Reach::Scroll), [FingerStep::Move(p(40.))]);
+        assert_eq!(f.send(Up, 40., Reach::Scroll), [FingerStep::Release(p(40.))]);
     }
     #[test]
     fn held_drag_waits_past_slop() {

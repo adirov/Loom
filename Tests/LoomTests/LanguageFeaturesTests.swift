@@ -11,17 +11,17 @@ final class LanguageFeaturesTests: XCTestCase {
         return decoded
     }
 
+    private func launch(_ source: String) throws -> LoomRuntime { LoomRuntime(document: try compile(source)) }
     private func text(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
 
     func testSubstringUsesGraphemeOffsetsAndClampsBounds() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state result = []
         on slice(input, from, to) {
             result = [substring(input, from, to), substring(input, from)]
         }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         let input: Value = .string("Ae\u{301}👩🏽‍💻🇺🇸Z")
         let cases: [(Int, Int, String, String)] = [
             (1, 4, "e\u{301}👩🏽‍💻🇺🇸", "e\u{301}👩🏽‍💻🇺🇸Z"),
@@ -100,13 +100,13 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testAnOwnMergeRecordFunctionIsNotCheckedAsASpread() throws {
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try launch("""
         type User { name: string }
         state user: User = ["name": "Ann"]
         func mergeRecord(users, options) = users[options.index]
         on pick() { user = mergeRecord([["name": "Bo"], ["name": "Cy"]], ["index": 1]) }
         Text("")
-        """))
+        """)
         XCTAssertTrue(runtime.handle("pick"))
         XCTAssertEqual(runtime.value(of: "user"), .record(["name": .string("Cy")]))
     }
@@ -137,12 +137,11 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testSortKeepsStringOrderAndMixedNumberCoercion() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state result = []
         on sortInput(input) { result = sort(input) }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
 
         XCTAssertTrue(runtime.handle("sortInput", [["2", "10", "20", "3"]]))
         XCTAssertEqual(runtime.value(of: "result"), ["10", "2", "20", "3"])
@@ -173,12 +172,11 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testSortByFieldKeepsTiesStableAndUsesTheRequestedField() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state result = []
         on sortRows(rows, key) { result = sort(rows, key) }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         let rows: [Value] = [
             .record(["rank": 2, "name": "B"]),
             .record(["rank": 1, "name": "C"]),
@@ -200,13 +198,13 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testSortPlacesNilKeysLastInSourceOrder() throws {
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try launch("""
         state result = []
         on sortValues(values) { result = sort(values) }
         on sortField(rows) { result = sort(rows, "rank") }
         on sortLambda(rows) { result = sortBy(rows, r => r.rank) }
         Text("")
-        """))
+        """)
         XCTAssertTrue(runtime.handle("sortValues", [.list([3, .null, 1])]))
         XCTAssertEqual(runtime.value(of: "result"), .list([1, 3, .null]))
 
@@ -225,11 +223,11 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testCaseSortOfAnyAlphabetFollowsTheConvertedStrings() throws {
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try launch("""
         state result = []
         on sortRows(rows, key) { result = sort(rows, key) }
         Text("")
-        """))
+        """)
         let parts = ["анна", "Анна", "АННА", "ё", "Ё", "е\u{308}", "й", "и\u{306}", "Straße", "STRASSE", "İ", "ı", "Σ", "ς", "ﬁ", "é", "E\u{301}", "中", "👍", " ", "b", "B", "\u{0}"]
         var lists: [[Value]] = (0..<300).map { size in
             (0..<size % 40).map { _ in
@@ -260,11 +258,11 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testCaseSortKeepsOriginalStringsAndStableTies() throws {
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try launch("""
         state result = []
         on sortRows(rows, key) { result = sort(rows, key) }
         Text("")
-        """))
+        """)
         let ascii = ["beta", "BETA", "a", "A", "A!", "a!", "a_b", "[", "Z", "z", "", "a\r\n", "a\n", "@"]
         let prefix = String(repeating: "Ab", count: 16)
         let long = [prefix + "x", prefix, prefix + "X", prefix + "[", prefix + "a"]
@@ -281,7 +279,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testComponentDefaultsKeepEarlierArgumentsAndValidateLiteralTypes() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         enum Tone { plain, accent }
         state name = "First"
         on change() { name = "Next" }
@@ -295,7 +293,6 @@ final class LanguageFeaturesTests: XCTestCase {
             Label(suffix: "?", tags: ["x"], caption: "Custom")
         }
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertEqual(text(runtime), ["Default!3P", "First!5A", "Custom4P"])
         XCTAssertTrue(runtime.handle("change", []))
         _ = runtime.flush()
@@ -309,7 +306,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testComponentDefaultLambdasKeepTheLocalsOfTheLoopAroundTheCall() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         enum Badge { number(int), none }
         state rows = [["id": "a", "max": 3], ["id": "b", "max": 1]]
         component Row(row, badge: Badge = Badge.none,
@@ -322,7 +319,6 @@ final class LanguageFeaturesTests: XCTestCase {
             for row, index in rows key row.id { Row(row: row, badge: Badge.number(index)) }
         }
         """)
-        let runtime = LoomRuntime(document: document)
         _ = runtime.flush()
         XCTAssertEqual(text(runtime), ["0,1,2", "a0", "0", "b1"])
         runtime.set("rows", .list([.record(["id": .string("c"), "max": .int(2)])]))
@@ -469,7 +465,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testFunctionsThatTakeAClosureKeepTheirLetBindings() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state name = "Hi"
         state shown = "state"
         func decorate(label: string, format: fn) {
@@ -481,7 +477,6 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(decorate("Bye", x => x + x))
         }
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertEqual(text(runtime), ["[Hi!]", "Bye!Bye!"])
         runtime.set("name", .string("Hello"))
         _ = runtime.flush()
@@ -489,7 +484,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testStandardLibraryValuesAndRegexBounds() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state grouped = groupBy([1, 2, 3], x => x % 2)
         state distinct = unique([3, 1, 3, 2])
         state pairs = zip([1, 2], ["a"])
@@ -499,7 +494,6 @@ final class LanguageFeaturesTests: XCTestCase {
         state rejected = regexMatches("aaaa!", "(?=a)")
         Text(hash)
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertEqual(VM.field(runtime.value(of: "grouped") ?? .null, "1"), .list([.int(1), .int(3)]))
         XCTAssertEqual(runtime.value(of: "distinct"), .list([.int(3), .int(1), .int(2)]))
         XCTAssertEqual(runtime.value(of: "pairs"), .list([.list([.int(1), .string("a")])]))
@@ -510,7 +504,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testGroupByFailureStaysAValueForFallbacks() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state rows = [["section": "a"], ["title": "y"]]
         state groups = nil
         state text = ""
@@ -520,14 +514,13 @@ final class LanguageFeaturesTests: XCTestCase {
         }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         _ = runtime.handle("run")
         XCTAssertEqual(VM.field(runtime.value(of: "groups") ?? .null, "other"), .list(runtime.value(of: "rows")?.asList ?? []))
         XCTAssertEqual(runtime.value(of: "text"), .string("Sections: 0"))
     }
 
     func testSumWithAFieldNameReadsTheEntriesOfARecord() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state votes = ["yes": 3, "no": 5, "blank": 0.5]
         state empty = [:]
         VStack {
@@ -536,7 +529,6 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(str(sum(empty, "value")) + str(sum(nil, "value")) + str(sum([["value": 2], ["value": 3]], "value")))
         }
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertEqual(text(runtime), ["8.5", "0", "005"])
         runtime.set("votes", ["yes": 4])
         _ = runtime.flush()
@@ -544,7 +536,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testRecordLambdasKeepKeyOrderAndEntryValues() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state firstMatch = nil
         state firstIndex = -1
         state names = []
@@ -557,7 +549,6 @@ final class LanguageFeaturesTests: XCTestCase {
         }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         let rows: Value = ["delta": 1, "beta": 2, "alpha": 2]
         let alpha: Value = ["key": "alpha", "value": 2]
         let beta: Value = ["key": "beta", "value": 2]
@@ -600,7 +591,7 @@ final class LanguageFeaturesTests: XCTestCase {
         let timers = ManualTimers()
         LoomActionTimers.scheduleFactory = timers.schedule
         defer { LoomActionTimers.scheduleFactory = nil }
-        let document = try compile("""
+        let runtime = try launch("""
         state count = 0
         on start {
             let clock = every(0.02) { count += 100 }
@@ -611,19 +602,17 @@ final class LanguageFeaturesTests: XCTestCase {
         }
         Text(count)
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertTrue(runtime.handle("start"))
         timers.fireAll()
         XCTAssertEqual(runtime.value(of: "count"), .int(11))
     }
 
     func testSplitPreservesEmptyFieldsAndLiteralUnicode() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state result = []
         on separate(input, separator) { result = split(input, separator) }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         let cases: [(String, String, [String])] = [
             (",項目,,👩🏽‍💻,", ",", ["", "項目", "", "👩🏽‍💻", ""]),
             ("", ",", [""]),
@@ -842,13 +831,12 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testSumPreservesIntegerOverflowAndMixedValues() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state total = 0
         on addValues(values) { total = sum(values) }
         on addFields(values) { total = sum(values, "count") }
         Text(total)
         """)
-        let runtime = LoomRuntime(document: document)
         let cases: [([Value], Value)] = [
             ([], .int(0)),
             ([.int(3), .int(-1), .int(4)], .int(6)),
@@ -934,12 +922,11 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testRecordSpreadReplacesExistingFieldsAndPreservesShapeRules() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state output = ["done": false]
         on update(base, patch) { output = { ...base, ...patch } }
         Text(output)
         """)
-        let runtime = LoomRuntime(document: document)
         let base: Value = ["done": false, "label": "sample"]
         let replacement: Value = ["done": true, "label": "replacement"]
         let cases: [(Value, Value)] = [
@@ -996,8 +983,7 @@ final class LanguageFeaturesTests: XCTestCase {
         state tab: Tab = Tab.all
         state messages: [Message] = [["text": "Hello", "date": nil]]
         """
-        let document = try compile(header + "\nText(join(map(messages, item => item.text), \",\"))")
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["Hello"])
+        XCTAssertEqual(text(try launch(header + "\nText(join(map(messages, item => item.text), \",\"))")), ["Hello"])
         for (source, diagnostic) in [
             ("Text(map(messages, item => item.typo))", "unknown field typo"),
             ("Button(\"Bad\") { messages[0].date = \"today\" }", "expected int"),
@@ -1012,7 +998,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testRecordsInUnannotatedLocalsFitDeclaredTypes() throws {
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try launch("""
         type Message { id: string, text: string, date: int? }
         state messages: [Message] = [["id": "1", "text": "Hello"]]
         state drafts: [string: Message] = [:]
@@ -1051,7 +1037,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(sample("Sample").text)
             for message in messages key message.id { Row(message: message) }
         }
-        """))
+        """)
         let fixed = ["Forwarded", "Listed", "Sample"]
         XCTAssertEqual(text(runtime), ["1 in total"] + fixed + ["Hello"])
         for (event, argument, expected) in [
@@ -1135,8 +1121,7 @@ final class LanguageFeaturesTests: XCTestCase {
         type Envelope { message: Message }
         state envelope: Envelope = ["message": ["text": "Hello"]]
         """
-        let document = try compile(header + "\nText(envelope[\"message\"].text)")
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["Hello"])
+        XCTAssertEqual(text(try launch(header + "\nText(envelope[\"message\"].text)")), ["Hello"])
         XCTAssertThrowsError(try compile(header + "\nText(envelope[\"message\"].typo)")) { error in
             XCTAssertTrue(String(describing: error).contains("unknown field typo on Message"), String(describing: error))
         }
@@ -1193,7 +1178,7 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testFormattingEncodingAndExtremeInputsAreBounded() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state words = split("a,,b", ",")
         state chunks = chunk([1, 2, 3], 2)
         state padding = padStart("1", 4, "ab")
@@ -1206,7 +1191,6 @@ final class LanguageFeaturesTests: XCTestCase {
         state patternLimit = regexMatches("a", padEnd("a", 129, "a"))
         Text(format("{0}:{1}:%%", count(words), replaced))
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertEqual(runtime.value(of: "chunks"), [[1, 2], [3]])
         XCTAssertEqual(runtime.value(of: "padding"), "aba1")
         XCTAssertEqual(runtime.value(of: "number"), 5)
@@ -1219,11 +1203,11 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testBase64DecodeAcrossOutputChunks() throws {
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try launch("""
         state result = nil
         on decode(input) { result = base64Decode(input) }
         Text("")
-        """))
+        """)
         for size in [0, 1, 2, 3071, 3072, 3073, 6145] {
             let bytes = Data((0..<size).map { UInt8(65 + $0 % 26) })
             XCTAssertTrue(runtime.handle("decode", [.string(bytes.base64EncodedString())]))
@@ -1237,14 +1221,13 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testFormatPreservesUnicodeAndPlaceholderOrdering() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state output = []
         on render(template, first, second) {
             output = [format(template, first, second), l10n(template, first, second)]
         }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         let cases: [(template: String, result: String)] = [
             ("👩🏽‍💻 %2$@ / %d · e\u{301} {1} %%", "👩🏽‍💻 9 / 7 · e\u{301} 9 %"),
             ("%.0f %8$d {7} {0000} {}", "%.0f %8$d {7} {0000} {}"),
@@ -1259,13 +1242,12 @@ final class LanguageFeaturesTests: XCTestCase {
     }
 
     func testRegexProgramsKeepScalarPatternIdentityAndCaptureMode() throws {
-        let document = try compile("""
+        let runtime = try launch("""
         state result = nil
         on matches(text, pattern) { result = regexMatches(text, pattern) }
         on capture(text, pattern) { result = regexFindAll(text, pattern, 4, 1) }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertTrue(runtime.handle("matches", ["K", "^(K)$"]))
         XCTAssertEqual(runtime.value(of: "result"), .bool(true))
         XCTAssertTrue(runtime.handle("matches", ["K", "^(K)$"]))
@@ -1471,8 +1453,7 @@ final class LanguageFeaturesTests: XCTestCase {
         import helpers from "./helpers.loom"
         Text(helpers.pick("active", "Empty", ["active": ["Shown"]], ["active": true]))
         """#
-        let document = try LoomCompiler.compile(source, modules: resolver)
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "Shown")
+        XCTAssertEqual(LoomRuntime(document: try LoomCompiler.compile(source, modules: resolver)).root.style.text, "Shown")
         let invalid = source.replacingOccurrences(of: #"["active": true]"#, with: #"["label": "Wrong"]"#)
         XCTAssertThrowsError(try LoomCompiler.compile(invalid, modules: resolver)) { error in
             XCTAssertTrue(String(describing: error).contains("unknown field label"))
@@ -1494,7 +1475,7 @@ final class LanguageFeaturesTests: XCTestCase {
         }
         func half(n: int) -> double = n / 2
         """
-        let document = try compile("""
+        let runtime = try launch("""
         \(declarations)
         VStack {
             Text(str(bounded(progress, 0, limit)))
@@ -1505,7 +1486,6 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(shown(0, progress, x => "\\(x) pt"))
         }
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertEqual(text(runtime), ["1", "1", "2.5", "0.5", "0", "1.5 pt"])
         runtime.set("progress", .double(0.25))
         _ = runtime.flush()

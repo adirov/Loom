@@ -1,6 +1,6 @@
 use super::box_model::Size;
 use super::page::{PageLayout, TextHost};
-use super::request::{Aim, ScrollRequest};
+use super::request::{Aim, Anchor, ScrollRequest};
 use super::style::flag;
 use super::tree::{EMPTY_REVEAL, Kind, NIL};
 use super::window::{built_row, furthest, position, split};
@@ -70,6 +70,27 @@ struct Mover<'a, 's, H> {
 }
 
 impl PageLayout {
+    pub fn held_row_in_view(&self, scroll: u32, slide: f64) -> Option<(InstanceId, usize, f64)> {
+        let (list, origin, rows) = self.pin_rows(scroll)?;
+        let top = position(&self.layout.tree, scroll) + slide - origin;
+        let end = top + self.layout.tree.n(scroll).frame.height;
+        let first = rows.offsets.partition_point(|&y| y < top).saturating_sub(1);
+        let visible = (first..rows.count()).take_while(|&i| rows.offsets[i] < end);
+        let mut shown = visible.filter(|&i| {
+            let height = super::rows::known(rows.heights[i], rows.resolved_estimate());
+            Self::can_pin_row(rows.offsets[i], height, top, false, false)
+        });
+        let mut index = shown.next()?;
+        if slide == 0. && rows.offsets[index] < top
+            && let Some(held) = self.flights.anchors.iter().find(|a| a.scroll == self.identity(scroll))
+            && let Some(next) = shown.next()
+            && held.index == u32::try_from(next).ok()
+        {
+            index = next;
+        }
+        Some((list, index, rows.offsets[index] - top))
+    }
+
     pub(crate) fn hold_row(&mut self, session: &Session<'_>, instance: Option<u32>, key: Option<crate::session::Input<'_>>, offset: f64, once: bool) -> Result<bool> {
         let Some(instance) = instance else {
             self.flights.anchors.clear();
@@ -94,17 +115,22 @@ impl PageLayout {
     pub(crate) fn place_held_rows<H: TextHost>(&mut self, session: &mut Session<'_>, host: &mut H, viewport: Size) -> Result<()> {
         if self.flights.anchors.is_empty() { return Ok(()); }
         let mut anchors = std::mem::take(&mut self.flights.anchors);
-        for _ in 0..SETTLING_ROUNDS {
+        for round in 0..SETTLING_ROUNDS {
             let mut moved = false;
             for hold in &mut anchors {
                 let Some(scroll) = self.live(hold.scroll) else { continue };
                 let Some((list, origin, rows)) = self.pin_rows(scroll) else { continue };
                 if session.lazy_rows(list).is_none() { continue; }
                 hold.index = session.held_row_index(list, hold.key, &hold.storage, hold.index).unwrap_or(None);
-                let Some(top) = hold.index.and_then(|i| rows.offsets.get(i as usize)) else { continue };
+                let Some(row) = hold.index else { continue };
+                let index = row as usize;
+                let Some(&top) = rows.offsets.get(index) else { continue };
+                let clipped = round == 0 && hold.offset < 0. && rows.elements.get(index) == Some(&NIL)
+                    && -hold.offset >= super::rows::known(rows.heights[index], rows.resolved_estimate());
                 let target = clamped(origin + top - hold.offset, furthest(&self.layout.tree, scroll));
                 let by = target - position(&self.layout.tree, scroll);
                 if by.abs() > 0.01 { moved |= self.scroll_by(scroll, by); }
+                if clipped { moved |= self.build_row_at(session, list, row)?.is_some(); }
             }
             if !moved { break; }
             session.show(self, host, viewport)?;
@@ -130,6 +156,36 @@ impl PageLayout {
         let id = self.identity(scroll);
         self.cancel_scroll(scroll);
         self.flights.pending.push((request, Some(id)));
+    }
+
+    pub(crate) fn first_shown_scroll(&mut self) -> Option<u32> {
+        let found = (0..self.elements.len()).find_map(|at| {
+            let e = self.element(at)?;
+            let tree = &self.layout.tree;
+            let scrolls = tree.n(e).kind == Kind::Scroll && furthest(tree, e) > 0.;
+            (scrolls && !self.is_out_of_sight(e)).then_some(e)
+        })?;
+        self.instance(found)
+    }
+
+    pub(crate) fn scroll_by_key(&mut self, session: &Session<'_>, scroll: u32, step: f64, glides: bool) {
+        let tree = &self.layout.tree;
+        let (from, end) = (position(tree, scroll), furthest(tree, scroll));
+        let to = clamped(self.scroll_goal(scroll).unwrap_or(from) + step, end);
+        if !glides {
+            self.cancel_scroll(scroll);
+            self.scroll_by(scroll, to - from);
+            return;
+        }
+        let aim = if step == -f64::MAX {
+            Aim::Anchor(Anchor::Start, 0.)
+        } else if step == f64::MAX {
+            Aim::Anchor(Anchor::End, 0.)
+        } else {
+            Aim::Offset(to)
+        };
+        let id = self.id(session, scroll);
+        self.glide(scroll, ScrollRequest { id, aim, animated: true });
     }
 
     pub fn cancel_scroll(&mut self, scroll: u32) {
@@ -166,7 +222,8 @@ impl PageLayout {
 
     pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>) {
         kept.clear();
-        for &id in &self.flights.kept {
+        let dragged = self.row_drag.as_deref().map(|drag| drag.id());
+        for &id in self.flights.kept.iter().chain(&dragged) {
             let mut e = self.live(id).unwrap_or(NIL);
             while e != NIL && !kept.contains(&e) {
                 kept.push(e);

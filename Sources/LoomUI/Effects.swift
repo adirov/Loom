@@ -1,76 +1,7 @@
 import Foundation
 import LoomCore
 
-final class LoomGradientLayer: LoomActionlessGradient {
-    var applied: Value = .null
-    var appliedTheme = -1
-}
-
-class LoomShapeLayer: LoomActionlessShape {
-    final var animatesPath = false
-}
-
-final class LoomPathLayer: LoomShapeLayer {}
-
-final class LoomSlicedImageMask: LoomActionlessCALayer {
-    private(set) var previousOwnerFlip: Bool?
-
-    func setOwnerFlip(_ enabled: Bool, on owner: LoomLayer) {
-        if enabled {
-            guard previousOwnerFlip == nil else { return }
-            previousOwnerFlip = owner.isGeometryFlipped
-            if !owner.isGeometryFlipped { owner.isGeometryFlipped = true }
-            for key in owner.animationKeys() ?? [] {
-                if let animation = owner.animation(forKey: key) { follow(animation, forKey: key) }
-            }
-        } else if let previousOwnerFlip {
-            self.previousOwnerFlip = nil
-            if owner.isGeometryFlipped != previousOwnerFlip { owner.isGeometryFlipped = previousOwnerFlip }
-            removeAllAnimations()
-        }
-    }
-
-    func follow(_ animation: CAAnimation, forKey key: String) {
-        if let bounds = Self.boundsAnimation(animation) {
-            add(bounds, forKey: key)
-        } else if self.animation(forKey: key) != nil {
-            removeAnimation(forKey: key)
-        }
-    }
-
-    private static func boundsAnimation(_ animation: CAAnimation) -> CAAnimation? {
-        if let group = animation as? CAAnimationGroup {
-            let bounds = group.animations?.compactMap(boundsAnimation) ?? []
-            guard !bounds.isEmpty else { return nil }
-            let copy = group.copy() as! CAAnimationGroup
-            copy.animations = bounds
-            copy.delegate = nil
-            return copy
-        }
-        guard LoomEffectGeometry.isBoundsKeyPath((animation as? CAPropertyAnimation)?.keyPath) else { return nil }
-        let copy = animation.copy() as! CAAnimation
-        copy.delegate = nil
-        return copy
-    }
-}
-
-final class LoomBoxFillLayer: LoomShapeLayer {}
-
-final class LoomBorderLayer: LoomShapeLayer {}
-
-struct LoomDrawnBox: Hashable {
-    static let cache = LoomImageCache<LoomDrawnBox>(byteLimit: 2 << 20, countLimit: 256)
-
-    var color: CGColor
-    var radii: LoomCornerRadii
-    var size: CGSize
-    var scale: CGFloat
-    var space: CGColorSpace
-
-    var contentsRect: CGRect {
-        LoomEffectGeometry.drawnBoxContentsRect(size: size, scale: scale)
-    }
-
+extension LoomDrawnBox {
     func image() -> CGImage? {
         if let hit = LoomDrawnBox.cache.get(self) { return hit }
         let drawn = draw()
@@ -92,63 +23,6 @@ struct LoomDrawnBox: Hashable {
     }
 }
 
-public enum LoomEffects {
-    public static func shapeLayer(scale: CGFloat) -> CAShapeLayer {
-        let layer = LoomPathLayer()
-        layer.contentsScale = scale
-        return layer
-    }
-
-    public static func gradientLayer(scale: CGFloat) -> CAGradientLayer {
-        let layer = LoomGradientLayer()
-        layer.contentsScale = scale
-        return layer
-    }
-
-    public static func videoLayer() -> LoomVideoLayer {
-        let layer = LoomVideoLayer()
-        layer.delegate = LoomActionlessDelegate.shared
-        return layer
-    }
-
-    public static func vectorPath(_ data: StaticString) -> CGPath? { LoomPathData.path(data.description) }
-
-    public static func polygonPath(_ points: [CGPoint]) -> CGPath {
-        let path = CGMutablePath()
-        path.addLines(between: points)
-        path.closeSubpath()
-        return path
-    }
-
-    public static func ellipsesPath(_ rects: [CGRect]) -> CGPath {
-        let path = CGMutablePath()
-        for rect in rects { path.addEllipse(in: rect) }
-        return path
-    }
-
-    static func field(_ v: Value, _ name: String) -> Value? { LoomSurfaceValues.field(v, name) }
-
-    static func rotation3D(_ v: Value) -> CATransform3D? {
-        LoomRotation3D(v).map { CATransform3D($0.transform) }
-    }
-
-    static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
-        LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)
-    }
-
-    static func outline(_ spec: LoomPathOutlineSpec) -> LoomPathOutline {
-        LoomPathOutline(
-            widths: spec.widths,
-            cap: spec.cap == .round ? .round : spec.cap == .square ? .square : .butt,
-            join: spec.join == .round ? .round : spec.join == .bevel ? .bevel : .miter
-        )
-    }
-
-    static func outline(_ r: LoomRecord) -> LoomPathOutline? {
-        LoomPathOutlineSpec(r).map { outline($0) }
-    }
-}
-
 struct LoomEffectSublayers {
     var gradient: LoomGradientLayer?
     var wallpaper: LoomWallpaperLayer?
@@ -159,26 +33,25 @@ struct LoomEffectSublayers {
     var fill: LoomBoxFillLayer?
     var border: LoomBorderLayer?
 
+    mutating func retireGradient() {
+        gradient?.retireFromSuperlayer()
+        if boxGradient === gradient { boxGradient = nil }
+        gradient = nil
+    }
+
     init(_ l: LoomLayer) {
         guard l.hasEffectSublayers else { return }
         let host = l.paintHost
-        if let subs = host.sublayers {
-            for x in subs {
-                if let g = x as? LoomGradientLayer {
-                    if gradient == nil { gradient = g }
-                } else if let w = x as? LoomWallpaperLayer {
-                    if wallpaper == nil { wallpaper = w }
-                } else if let m = x as? LoomShimmerLayer {
-                    if shimmer == nil { shimmer = m }
-                } else if let b = x as? LoomShimmerBandLayer {
-                    if band == nil { band = b }
-                } else if let p = x as? LoomPathLayer {
-                    if path == nil { path = p }
-                } else if host === l, let f = x as? LoomBoxFillLayer {
-                    if fill == nil { fill = f }
-                } else if host === l, let b = x as? LoomBorderLayer {
-                    if border == nil { border = b }
-                }
+        for x in host.sublayers ?? [] {
+            switch x {
+            case let g as LoomGradientLayer where gradient == nil: gradient = g
+            case let w as LoomWallpaperLayer where wallpaper == nil: wallpaper = w
+            case let m as LoomShimmerLayer where shimmer == nil: shimmer = m
+            case let b as LoomShimmerBandLayer where band == nil: band = b
+            case let p as LoomPathLayer where path == nil: path = p
+            case let f as LoomBoxFillLayer where host === l && fill == nil: fill = f
+            case let b as LoomBorderLayer where host === l && border == nil: border = b
+            default: break
             }
         }
         if host === l {
@@ -193,7 +66,28 @@ struct LoomEffectSublayers {
     }
 }
 
-extension Renderer {
+extension Renderer: LoomShaderHost, LoomMaterialHost, LoomGlassHost {
+    func blendingGlassRole(_ e: Element) -> LoomBlendingGlassRole {
+        let id = ObjectIdentifier(e)
+        return LoomBlendingGlassRole(e, in: (hostView as? LoomView)?.runtime.document,
+                                     isRaised: raised[id] != nil || lowered[id] != nil || scrollRaised[id] != nil || lifted === e)
+    }
+
+    func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)? {
+        switch LoomExit(e, root: root, ownFade: root.style.ownFade, animation: animation) {
+        case let .transition(side, owner):
+            let motion = Self.motion(side, owner: owner)
+            return { Self.play(.side(side, seconds: motion.duration), "opacity", from: $0, to: Float(0), timing: motion.timing) }
+        case let .own(own): return { own.animation(keyPath: "opacity", from: $0, to: Float(0)) }
+        case let .timed(duration): return { CABasicAnimation("opacity", from: $0, to: 0, seconds: duration) }
+        case nil: return nil
+        }
+    }
+
+    static func pressGlassMembers(of layer: CALayer, in tier: LoomGlassTier, transform: CATransform3D, spring: LoomSpring?) {
+        LoomGlassMemberPress.apply(to: layer, in: tier, transform: transform, spring: spring)
+    }
+
     func applyEffects(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) {
         if !s.hasEffects && !s.hasBoxShape && !s.hardEdges && s.mask == .null && l.carriesNoEffects { return }
         var fx = LoomEffectSublayers(l)
@@ -496,11 +390,7 @@ extension Renderer {
             fx.wallpaper = nil
             return false
         }
-        if let old = fx.gradient {
-            old.retireFromSuperlayer()
-            if fx.boxGradient === old { fx.boxGradient = nil }
-            fx.gradient = nil
-        }
+        fx.retireGradient()
         let layer = existing ?? LoomWallpaperLayer()
         fx.wallpaper = layer
         if existing == nil {
@@ -591,11 +481,7 @@ extension Renderer {
             }
             return false
         }
-        if let old = fx.gradient {
-            old.retireFromSuperlayer()
-            if fx.boxGradient === old { fx.boxGradient = nil }
-            fx.gradient = nil
-        }
+        fx.retireGradient()
         let leaf = e.kind == .rect && e.children.isEmpty && l.paintHost === l
         let host: CALayer
         let band: LoomShimmerBandLayer
@@ -690,39 +576,46 @@ extension Renderer {
         if gradient.isNull, !l.hasEffectSublayers { return }
         if applyWallpaper(l, e, s, &fx) { return }
         if applyShimmer(l, e, s, &fx) { return }
-        if case let .record(g) = gradient, let name = g["space"]?.asString, !name.isEmpty {
-            applySpaceGradient(l, gradient, &fx, name: name, samples: LoomGradientSampling.samples(g), sampleAt: LoomGradientSampling.sampleAt(g))
-            return
-        }
         let existing = fx.gradient
-        if let old = existing, gradientSpaces.unbind(old) {
+        let g: LoomRecord
+        if case let .record(fields) = gradient { g = fields } else { g = [:] }
+        let name = g["space"]?.asString ?? ""
+        let items = g["colors"]?.asList ?? []
+        if name.isEmpty, let old = existing, gradientSpaces.unbind(old) {
             old.applied = .null
             old.colors = nil
         }
-        guard case let .record(g) = gradient, case let .list(items)? = g["colors"], items.count >= 1 else {
-            if let old = existing {
-                old.retireFromSuperlayer()
-                if fx.boxGradient === old { fx.boxGradient = nil }
-                fx.gradient = nil
-            }
-            return
-        }
+        guard !name.isEmpty || !items.isEmpty else { fx.retireGradient(); return }
+        let curve = name.isEmpty ? shapeCurve : nil
         let layer = existing ?? LoomGradientLayer()
         if existing == nil {
             l.paintHost.insertSublayer(layer, at: 0)
             l.hasEffectSublayers = true
             fx.gradient = layer
             if l.paintHost === l { fx.boxGradient = layer }
-            if shapeCurve != nil { (layer.frame, layer.cornerRadius) = (l.displayed.bounds, l.displayed.cornerRadius) }
-            if let k = l.keyframes, k.lists["gradientColors"] != nil || k.lists["gradientStops"] != nil || k.values["startAngle"] != nil { l.keyframes = nil }
+            if curve != nil { (layer.frame, layer.cornerRadius) = (l.displayed.bounds, l.displayed.cornerRadius) }
+            if name.isEmpty, let k = l.keyframes, k.lists["gradientColors"] != nil || k.lists["gradientStops"] != nil || k.values["startAngle"] != nil { l.keyframes = nil }
         }
-        LoomWallpaperFrame.set(layer, l.bounds, curve: shapeCurve)
+        LoomWallpaperFrame.set(layer, l.bounds, curve: curve)
         if layer.cornerRadius != l.cornerRadius {
-            if layer.mask == nil, !l.geometryOnly, let shapeCurve { layer.add(shapeCurve.animation(keyPath: "cornerRadius", from: (layer.presentation() ?? layer).cornerRadius), forKey: "cornerRadius") }
+            if layer.mask == nil, !l.geometryOnly, let curve { layer.add(curve.animation(keyPath: "cornerRadius", from: (layer.presentation() ?? layer).cornerRadius), forKey: "cornerRadius") }
             layer.cornerRadius = l.cornerRadius
         }
         if layer.masksToBounds != (l.cornerRadius > 0) { layer.masksToBounds = l.cornerRadius > 0 }
         l.backgroundColor = nil
+        if !name.isEmpty {
+            if layer.applied != gradient {
+                layer.applied = gradient
+                layer.appliedTheme = -1
+                layer.type = .axial
+                layer.locations = nil
+                layer.startPoint = CGPoint(x: 0.5, y: 0)
+                layer.endPoint = CGPoint(x: 0.5, y: 1)
+            }
+            gradientSpaces.bind(layer, space: name, samples: LoomGradientSampling.samples(g), sampleAt: LoomGradientSampling.sampleAt(g))
+            gradientSpaces.resample(layer, in: root)
+            return
+        }
         guard layer.applied != gradient || layer.appliedTheme != themeGeneration else { return }
         layer.applied = gradient
         layer.appliedTheme = themeGeneration
@@ -791,11 +684,6 @@ extension Renderer {
         l.backgroundColor = nil
         l.borderWidth = 0
         l.cornerRadius = 0
-    }
-
-    static func maskImage(_ mask: Value, _ theme: LoomTheme) -> CGImage? {
-        guard case let .record(r) = mask, let name = r["image"]?.text else { return nil }
-        return theme.images?(name)
     }
 
     private func applyMask(_ l: LoomLayer, _ s: ElementStyle) {
@@ -974,65 +862,5 @@ extension Renderer {
             l.hasFilters = false
         }
         resetSurface(l)
-    }
-}
-
-extension CALayer {
-    func retireFromSuperlayer() {
-        LoomFrameCommit.retire(self)
-        removeFromSuperlayer()
-    }
-
-    func retireMask() {
-        if let mask { LoomFrameCommit.retire(mask) }
-        mask = nil
-    }
-}
-
-extension LoomGradientLayer: LoomGradientSpaceLayer {
-    func gradientExtent(in root: CALayer) -> (top: CGFloat, height: CGFloat)? {
-        guard superlayer != nil else { return nil }
-        return (convert(bounds, to: root).minY, bounds.height)
-    }
-
-    func showGradientColors(_ colors: [CGColor]?) {
-        if colors != nil || self.colors != nil { self.colors = colors }
-    }
-}
-
-extension Renderer {
-    func applySpaceGradient(_ l: LoomLayer, _ gradient: Value, _ fx: inout LoomEffectSublayers, name: String, samples: Int, sampleAt: CGFloat?) {
-        let layer = fx.gradient ?? LoomGradientLayer()
-        if fx.gradient == nil {
-            l.paintHost.insertSublayer(layer, at: 0)
-            l.hasEffectSublayers = true
-            fx.gradient = layer
-            if l.paintHost === l { fx.boxGradient = layer }
-        }
-        if layer.frame != l.bounds { layer.frame = l.bounds }
-        if layer.cornerRadius != l.cornerRadius { layer.cornerRadius = l.cornerRadius }
-        if layer.masksToBounds != (l.cornerRadius > 0) { layer.masksToBounds = l.cornerRadius > 0 }
-        l.backgroundColor = nil
-        if layer.applied != gradient {
-            layer.applied = gradient
-            layer.appliedTheme = -1
-            layer.type = .axial
-            layer.locations = nil
-            layer.startPoint = CGPoint(x: 0.5, y: 0)
-            layer.endPoint = CGPoint(x: 0.5, y: 1)
-        }
-        gradientSpaces.bind(layer, space: name, samples: samples, sampleAt: sampleAt)
-        gradientSpaces.resample(layer, in: root)
-    }
-}
-
-extension LoomView {
-    var gradientSpaceStore: LoomGradientSpaceStore { renderer.gradientSpaces }
-
-    func gradientSpaceDidChange(_ name: String) {
-        guard renderer.gradientSpaces.hasBindings else { return }
-        LoomLayerTransaction.begin(animated: false)
-        renderer.gradientSpaces.resample(in: renderer.root, only: name)
-        LoomLayerTransaction.commit()
     }
 }

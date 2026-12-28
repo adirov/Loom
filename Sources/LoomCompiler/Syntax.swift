@@ -1,42 +1,8 @@
 import LoomCore
 
-public struct CompileError: Error, CustomStringConvertible {
-    public let message: String
-    public let line: Int
-    public let column: Int
-    public var file: String? = nil
-    public var strict = false
-    public var fix: LoomSourceFix? = nil
-    var isLocated = false
-    package internal(set) var isViewlessModule = false
-    public var description: String { "\(line):\(column): \(message)" }
-    public var failure: LoomCompilationFailure { LoomCompilationFailure(message: message, line: line, column: column, file: file, fix: fix) }
-}
-
-package struct Location { package var line: Int; var column: Int; package var offset: Int = 0 }
-
-package enum TokenKind: Equatable {
-    case ident(String)
-    case number(Double, isInt: Bool)
-    case string(String)
-    case symbol(String)
-    case eof
-}
-
-package struct Token {
-    package var kind: TokenKind
-    package var loc: Location
-    package var end: Int = 0
-    var contentLine: Int = 0
-    package var interpolations: [Location] = []
-    var integerMagnitude: UInt? = nil
-}
-
 package struct Lexer {
     struct RestartPoint {
-        let offset: Int
-        let line: Int
-        let tokenIndex: Int
+        let offset, line, tokenIndex: Int
     }
 
     private struct Characters: RandomAccessCollection {
@@ -89,7 +55,7 @@ package struct Lexer {
                     input += character.utf8.count
                     if input == boundaryOffset + 1 {
                         result.append(bytes[boundaryOffset])
-                    } else if let pieces = Self.delimiterPieces(character) {
+                    } else if let pieces = LoomSyntax.delimiterPieces(character) {
                         for piece in pieces { result.append(piece.asciiValue ?? code(for: piece, at: result.count, &known)) }
                     } else {
                         result.append(code(for: character, at: result.count, &known))
@@ -168,12 +134,6 @@ package struct Lexer {
             return Self.rareCode
         }
 
-        static func delimiterPieces(_ character: Character) -> [Character]? {
-            let scalars = character.unicodeScalars
-            guard scalars.count > 1, let first = scalars.first, first == "\"" || first == ")" else { return nil }
-            return [Character(first)] + Array(String(String.UnicodeScalarView(scalars.dropFirst())))
-        }
-
         func byte(at index: Int) -> UInt8? {
             let code = codes[index]
             return code < 128 ? code : nil
@@ -221,10 +181,6 @@ package struct Lexer {
         }
     }
 
-    static func columnCharacters(_ character: Character) -> [Character] {
-        Characters.delimiterPieces(character) ?? [character]
-    }
-
     private let chars: Characters
     var i = 0
     var line = 1
@@ -242,8 +198,7 @@ package struct Lexer {
     package init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false, skipsInvalidCharacters: Bool = false) {
         chars = Characters(source)
         u16 = offsetBase
-        self.line = line
-        self.skipsInvalidCharacters = skipsInvalidCharacters
+        (self.line, self.skipsInvalidCharacters) = (line, skipsInvalidCharacters)
         restartPoints = recordRestartPoints ? [] : nil
         lastRestartOffset = offsetBase > 0 ? offsetBase : nil
     }
@@ -289,8 +244,7 @@ package struct Lexer {
         var j = from
         while j < chars.count {
             switch chars[j] {
-            case ")", ",", "]", "}", ":", ";", "\n", "\r\n":
-                return true
+            case ")", ",", "]", "}", ":", ";", "\n", "\r\n": return true
             case let c where c.isWhitespace:
                 j += 1
             case "/" where j + 1 < chars.count:
@@ -300,8 +254,7 @@ package struct Lexer {
                 while j + 1 < chars.count, chars[j] != "*" || chars[j + 1] != "/" { j += 1 }
                 guard j + 1 < chars.count else { return false }
                 j += 2
-            default:
-                return false
+            default: return false
             }
         }
         return true
@@ -340,18 +293,6 @@ package struct Lexer {
     private static func isIdentifierStart(_ byte: UInt8) -> Bool {
         switch byte {
         case UInt8(ascii: "@")...UInt8(ascii: "Z"), UInt8(ascii: "_"), UInt8(ascii: "a")...UInt8(ascii: "z"): return true
-        default: return false
-        }
-    }
-
-    static func isIdentifierPart(_ character: Character) -> Bool {
-        guard let byte = character.asciiValue else { return character.isLetter || character.isNumber }
-        return isIdentifierPart(byte)
-    }
-
-    private static func isIdentifierPart(_ byte: UInt8) -> Bool {
-        switch byte {
-        case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "@")...UInt8(ascii: "Z"), UInt8(ascii: "_"), UInt8(ascii: "a")...UInt8(ascii: "z"): return true
         default: return false
         }
     }
@@ -444,12 +385,12 @@ package struct Lexer {
     private mutating func identifier() -> String {
         let start = i
         var s = ""
-        while i < chars.codes.count && Lexer.isIdentifierPart(chars.codes[i]) { i += 1 }
+        while i < chars.codes.count && LoomSyntax.isIdentifierPart(chars.codes[i]) { i += 1 }
         if i > start {
             s = String(decoding: chars.codes[start..<i], as: UTF8.self)
         }
         if i == start || (i < chars.codes.count && chars.codes[i] >= 128) {
-            while i < chars.count && Lexer.isIdentifierPart(chars[i]) {
+            while i < chars.count && LoomSyntax.isIdentifierPart(chars[i]) {
                 s.append(chars[i])
                 i += 1
             }
@@ -727,9 +668,7 @@ struct Arg {
 }
 
 struct Modifier {
-    var name: String
-    var args: [Arg]
-    var loc: Location
+    var name: String, args: [Arg], loc: Location
     var views: [ViewAST]? = nil
 }
 
@@ -744,19 +683,14 @@ indirect enum ViewAST {
 }
 
 struct ComponentAST {
-    var name: String
-    var params: [(String, ExprAST?)]
-    var body: [ViewAST]
+    var name: String, params: [(String, ExprAST?)], body: [ViewAST]
     var paramTypes: [String: LoomType] = [:]
     var loc: Location
 }
 
 struct ActionFuncAST {
-    var name: String
-    var params: [String]
-    var body: [StmtAST]
-    var isAsync: Bool
-    var loc: Location
+    var name: String, params: [String], body: [StmtAST]
+    var isAsync: Bool, loc: Location
 }
 
 struct PureBinding {
@@ -791,41 +725,4 @@ struct FileAST {
     var voxels: [(name: String, args: [Arg], loc: Location)] = []
     var gameAssets: [(keyword: String, name: String, args: [Arg], loc: Location)] = []
     var roots: [ViewAST] = []
-}
-
-extension CompileError {
-    public func excerpt(in source: String, width: Int = 96) -> String? {
-        CompileError.excerpt(source, line: line, column: column, width: width)
-    }
-
-    public static func excerpt(_ source: String, line: Int, column: Int, width: Int = 96) -> String? {
-        guard line > 0, column > 0, width >= 16 else { return nil }
-        var current = 1
-        var text: [Character] = []
-        for character in source {
-            if character == "\n" || character == "\r\n" {
-                if current == line { break }
-                current += 1
-                continue
-            }
-            if current == line { text += character == "\t" || character == "\r" ? [" "] : Lexer.columnCharacters(character) }
-            if current > line { break }
-        }
-        guard current == line else { return nil }
-        let caret = min(column - 1, text.count)
-        var start = 0
-        var end = text.count
-        if text.count > width {
-            start = max(0, caret - width / 2)
-            end = min(text.count, start + width)
-            start = max(0, end - width)
-        }
-        let lead = start > 0 ? "…" : ""
-        let tail = end < text.count ? "…" : ""
-        let number = String(line)
-        let gutter = String(repeating: " ", count: number.count)
-        let shown = lead + String(text[start..<end]) + tail
-        let pad = String(repeating: " ", count: caret - start + lead.count)
-        return "\(number) | \(shown)\n\(gutter) | \(pad)^"
-    }
 }

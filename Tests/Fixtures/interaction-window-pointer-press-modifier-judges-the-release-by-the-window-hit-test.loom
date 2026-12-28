@@ -1,0 +1,6 @@
+state taps = 0
+state plainTaps = 0
+VStack(alignment: .leading, spacing: 0) {
+    Rect().frame(width: 80, height: 30).fill(.red).onTap { taps = taps + 1 }.windowPointerPress().id("judged")
+    Rect().frame(width: 80, height: 30).fill(.blue).onTap { plainTaps = plainTaps + 1 }.id("plain")
+}.fillWidth().fillHeight()

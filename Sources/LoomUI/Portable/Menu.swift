@@ -16,10 +16,7 @@ public enum LoomMenuLayout {
 
     public static func naturalSize(_ view: LoomView, maxWidth: CGFloat = .infinity) -> CGSize {
         view.updateNow()
-        #if os(macOS) && !LOOM_PORTABLE
-        if let size = view.rustPage?.naturalSize(maxWidth: maxWidth) { return size }
-        #endif
-        return view.layoutEngine.size(view.runtime.root, CGSize(width: maxWidth, height: CGFloat.infinity))
+        return view.measurePage(in: CGSize(width: maxWidth, height: CGFloat.infinity))
     }
 
     public static func measure(_ view: LoomView, maxHeight: CGFloat, screenHeight: CGFloat, screenWidth: CGFloat = .infinity, entries: [LoomMenuEntry] = []) -> CGSize {

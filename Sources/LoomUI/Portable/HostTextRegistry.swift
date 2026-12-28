@@ -15,13 +15,7 @@ public final class LoomHostText {
         weak var cache: HostTextCache?
     }
 
-    private struct Retired {
-        let id: String
-        let generation: UInt64
-        let layout: LoomHostTextLayout
-        weak var firstCache: HostTextCache?
-        let otherCaches: [Cached]
-    }
+    private typealias Retired = (id: String, entry: Entry)
 
     private static func nextGenerations(_ count: Int) -> UInt64? {
         generationLock.lock()
@@ -61,26 +55,19 @@ public final class LoomHostText {
     }
 
     func isNewestRegistration(_ generation: UInt64) -> Bool {
-        guard keepsTextForRegistration else { return false }
-        lock.lock()
-        defer { lock.unlock() }
-        return newestRegistration == generation
+        keepsTextForRegistration && lock.withLock { newestRegistration == generation }
     }
 
     @discardableResult
     public func register(_ id: String, _ layout: LoomHostTextLayout) -> UInt64 {
-        var retired: [Retired] = []
-        lock.lock()
-        let generation = Self.nextGenerations(1) ?? UInt64.max
-        remove(id, into: &retired)
-        linkNewest(id, Entry(layout: layout, generation: generation))
-        totalCost += layout.estimatedCost
-        while let oldest, entries.count > limit || totalCost > costLimit {
-            remove(oldest, into: &retired)
+        retiring { retired in
+            let generation = Self.nextGenerations(1) ?? UInt64.max
+            remove(id, into: &retired)
+            linkNewest(id, Entry(layout: layout, generation: generation))
+            totalCost += layout.estimatedCost
+            while let oldest, entries.count > limit || totalCost > costLimit { remove(oldest, into: &retired) }
+            return generation
         }
-        lock.unlock()
-        Self.release(retired)
-        return generation
     }
 
     public func admit(_ batch: [(id: String, layout: LoomHostTextLayout)]) -> [UInt64]? {
@@ -97,55 +84,46 @@ public final class LoomHostText {
               !batch.contains(where: { entries[$0.id] != nil }),
               let first = Self.nextGenerations(batch.count) else { return nil }
 
-        var generations: [UInt64] = []
-        generations.reserveCapacity(batch.count)
-        var generation = first
-        for (id, layout) in batch {
-            linkNewest(id, Entry(layout: layout, generation: generation))
-            totalCost += layout.estimatedCost
-            generations.append(generation)
-            generation &+= 1
+        return batch.enumerated().map { offset, item in
+            let generation = first + UInt64(offset)
+            linkNewest(item.id, Entry(layout: item.layout, generation: generation))
+            totalCost += item.layout.estimatedCost
+            return generation
         }
-        return generations
     }
 
     public func unregister(_ id: String) {
-        var retired: [Retired] = []
-        lock.lock()
-        _ = Self.nextGenerations(1)
-        remove(id, into: &retired)
-        lock.unlock()
-        Self.release(retired)
+        retiring { retired in
+            _ = Self.nextGenerations(1)
+            remove(id, into: &retired)
+        }
     }
 
     public func removeScope(_ scope: String) {
-        var retired: [Retired] = []
-        lock.lock()
-        _ = Self.nextGenerations(1)
-        let ids = entries.keys.filter { id in
-            guard let separator = id.unicodeScalars.firstIndex(of: "/") else { return false }
-            return id[..<separator] == scope
+        retiring { retired in
+            _ = Self.nextGenerations(1)
+            let ids = entries.keys.filter { id in
+                guard let separator = id.unicodeScalars.firstIndex(of: "/") else { return false }
+                return id[..<separator] == scope
+            }
+            for id in ids { remove(id, into: &retired) }
         }
-        for id in ids { remove(id, into: &retired) }
-        lock.unlock()
-        Self.release(retired)
     }
 
     public func purge(keepingNewest count: Int) {
-        var retired: [Retired] = []
-        lock.lock()
-        while let oldest, entries.count > max(0, count) {
-            remove(oldest, into: &retired)
+        retiring { retired in
+            while let oldest, entries.count > max(0, count) { remove(oldest, into: &retired) }
         }
-        lock.unlock()
-        Self.release(retired)
     }
 
-    private static func release(_ retired: [Retired]) {
-        for entry in retired {
-            entry.firstCache?.remove(entry.id, through: entry.generation)
-            for cached in entry.otherCaches { cached.cache?.remove(entry.id, through: entry.generation) }
+    private func retiring<R>(_ update: (inout [Retired]) -> R) -> R {
+        var retired: [Retired] = []
+        let result = lock.withLock { update(&retired) }
+        for (id, entry) in retired {
+            entry.firstCache?.remove(id, through: entry.generation)
+            for cached in entry.otherCaches { cached.cache?.remove(id, through: entry.generation) }
         }
+        return result
     }
 
     private func linkNewest(_ id: String, _ entry: Entry) {
@@ -153,11 +131,7 @@ public final class LoomHostText {
         entry.previous = newest
         entry.next = nil
         entries[id] = entry
-        if let newest {
-            entries[newest]?.next = id
-        } else {
-            oldest = id
-        }
+        if let newest { entries[newest]?.next = id } else { oldest = id }
         newest = id
         if keepsTextForRegistration { newestRegistration = entry.generation }
     }
@@ -166,15 +140,11 @@ public final class LoomHostText {
         guard let entry = entries.removeValue(forKey: id) else { return }
         unlink(entry)
         totalCost -= entry.layout.estimatedCost
-        retired.append(Retired(id: id, generation: entry.generation, layout: entry.layout, firstCache: entry.firstCache, otherCaches: entry.otherCaches))
+        retired.append((id, entry))
     }
 
     private func unlink(_ entry: Entry) {
-        if let previous = entry.previous {
-            entries[previous]?.next = entry.next
-        } else {
-            oldest = entry.next
-        }
+        if let previous = entry.previous { entries[previous]?.next = entry.next } else { oldest = entry.next }
         if let next = entry.next {
             entries[next]?.previous = entry.previous
         } else {
@@ -186,10 +156,7 @@ public final class LoomHostText {
     }
 
     public func entry(_ id: String) -> (layout: LoomHostTextLayout, generation: UInt64)? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let entry = entryLocked(id) else { return nil }
-        return (entry.layout, entry.generation)
+        lock.withLock { entryLocked(id).map { ($0.layout, $0.generation) } }
     }
 
     private func entryLocked(_ id: String) -> Entry? {
@@ -214,31 +181,14 @@ public final class LoomHostText {
         return (entry.layout, entry.generation)
     }
 
-    func isCurrent(_ id: String, _ generation: UInt64) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries[id]?.generation == generation
-    }
+    func isCurrent(_ id: String, _ generation: UInt64) -> Bool { lock.withLock { entries[id]?.generation == generation } }
 
-    public func layout(_ id: String) -> LoomHostTextLayout? {
-        entry(id)?.layout
-    }
+    public func layout(_ id: String) -> LoomHostTextLayout? { entry(id)?.layout }
 
-    public var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count
-    }
+    public var count: Int { lock.withLock { entries.count } }
+    public var cost: Int { lock.withLock { totalCost } }
 
-    public var cost: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return totalCost
-    }
-
-    public func removeAll() {
-        purge(keepingNewest: 0)
-    }
+    public func removeAll() { purge(keepingNewest: 0) }
 
     public static let spanShape = LoomShape.of(sorted: ["gen", "host", "text"])
 

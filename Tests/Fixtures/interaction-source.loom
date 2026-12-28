@@ -1,0 +1,9 @@
+state shift = 0
+VStack(spacing: 0) {
+    Rect().frame(width: 100, height: 20 + shift)
+    VStack(spacing: 0) {
+        Rect().frame(width: 60, height: 10).fill(.red)
+        Rect().frame(width: 60, height: 10).fill(.green)
+    }.id("thumb")
+    Rect().frame(width: 100, height: 600)
+}

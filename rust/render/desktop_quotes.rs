@@ -357,12 +357,12 @@ impl<'a> Layout<'a> {
     ) {
         let [x, y] = request.block_origin(self.size);
         let Size { width, height } = self.size;
-        let lines = self.bands.iter().enumerate().map(|(index, band)| {
+        let lines = || self.bands.iter().enumerate().map(|(index, band)| {
             let baseline = band.origin[1] + y;
             let (ascent, descent) = metrics(index).unwrap_or((band.ascent, band.descent));
             (baseline - ascent, baseline + descent)
         });
-        output.fit(Frame { x, y, width, height }, lines);
+        output.fit(Frame { x, y, width, height }, lines, false);
     }
 
     pub(super) fn icons(

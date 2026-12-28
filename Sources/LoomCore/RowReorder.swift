@@ -75,12 +75,12 @@ public extension Element {
             var slot = CGRect.null
             for view in row.layoutChildren {
                 if loomRustControls {
-                    let r = loom_row_slot(.init(slot), .init(view.frame), view.mirroredInParent ? Double(LayoutEngine.mirrorWidth(container)) : .nan)
+                    let r = loom_row_slot(.init(slot), .init(view.frame), view.mirroredInParent ? Double(LoomRowGeometry.mirrorWidth(container)) : .nan)
                     slot = CGRect(x: r.x, y: r.y, width: r.width, height: r.height)
                     continue
                 }
                 var frame = view.frame
-                if view.mirroredInParent { frame.origin.x = LayoutEngine.mirrorWidth(container) - frame.maxX }
+                if view.mirroredInParent { frame.origin.x = LoomRowGeometry.mirrorWidth(container) - frame.maxX }
                 slot = slot.union(frame)
             }
             if loomRustControls {
@@ -95,12 +95,12 @@ public extension Element {
     func reorderTarget(at point: CGPoint, moving row: Element, from hole: Int, slots: [CGRect], in container: Element, grid: Bool) -> Int? {
         let horizontal = container.rowLineIsHorizontal, mirrored = row.layoutChildren.first?.mirroredInParent == true
         if loomRustControls {
-            let hit = loom_row_target(point.x, point.y, mirrored ? LayoutEngine.mirrorWidth(container) : .nan,
+            let hit = loom_row_target(point.x, point.y, mirrored ? LoomRowGeometry.mirrorWidth(container) : .nan,
                 container.style.logicalPadding.leading, container.style.padding.top, horizontal, grid, isLazy, hole, slots.map(LoomControlRect.init), slots.count)
             if !isLazy { return hit.index < 0 ? nil : hit.index }
             return grid ? gridIndex(at: CGPoint(x: hit.x, y: hit.y)) : lazyIndex(atMain: horizontal ? hit.x : hit.y)
         }
-        let p = CGPoint(x: mirrored ? LayoutEngine.mirrorWidth(container) - point.x : point.x, y: point.y)
+        let p = CGPoint(x: mirrored ? LoomRowGeometry.mirrorWidth(container) - point.x : point.x, y: point.y)
         if isLazy {
             let inner = CGPoint(x: p.x - container.style.logicalPadding.leading, y: p.y - container.style.padding.top)
             return grid ? gridIndex(at: inner) : lazyIndex(atMain: horizontal ? inner.x : inner.y)

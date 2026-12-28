@@ -93,17 +93,39 @@ extension LoomView {
     }
 
     public func hasLocalTransform(_ e: Element) -> Bool {
-        Renderer.localTransform(e, e.style, pose: false) != nil
+        LoomPluginLayerPose.local(e, e.style, pose: false) != nil
     }
 
     public func localTransform(_ e: Element) -> LoomPluginTransform {
-        Renderer.localTransform(e, e.style, pose: true) ?? LoomPluginLayerPose.identity
+        LoomPluginLayerPose.local(e, e.style, pose: true) ?? LoomPluginLayerPose.identity
     }
 
     public func refreshTransform(_ e: Element) {
         let t = composer?.transform(e, e.style, curve: nil).map { LoomPluginTransform($0) } ?? localTransform(e)
         LoomView.notePose(e, !LoomPluginLayerPose.isIdentity(t))
         LoomPluginLayerPose.apply(t, to: e.renderObject)
+    }
+}
+
+extension LoomPluginLayerPose {
+    static func local(_ e: Element, _ s: ElementStyle, pose: Bool) -> CATransform3D? {
+        guard e.hasExtendedStyle || s.flipsForRightToLeft else { return nil }
+        let r3 = s.rotation3D, tm = s.transform
+        var rotation3D: CATransform3D?
+        if case .null = r3 {} else { rotation3D = LoomRotation3D(r3).map { CATransform3D($0.transform) } }
+        var matrix: CATransform3D?
+        if case .null = tm {} else if e.kind != .scene3D { matrix = CATransform3D(loom: tm) }
+        let offsetX = pose ? s.offsetX : 0, offsetY = pose ? s.offsetY : 0, rotation = pose ? s.rotation : 0
+        let sx = s.flipsForRightToLeft ? -(s.scale * s.scaleX) : s.scale * s.scaleX, sy = s.scale * s.scaleY
+        let pointer = s.pointerTransform == .null ? nil : (e.renderObject as? LoomLayer)?.surface?.pointer?.transform
+        guard pointer != nil || offsetX != 0 || offsetY != 0 || sx != 1 || sy != 1 || rotation != 0 || rotation3D != nil || matrix != nil else { return nil }
+        var t = identity
+        if offsetX != 0 || offsetY != 0 { t = CATransform3DTranslate(t, offsetX, offsetY, 0) }
+        if sx != 1 || sy != 1 { t = CATransform3DScale(t, sx, sy, 1) }
+        if rotation != 0 { t = CATransform3DRotate(t, rotation * .pi / 180, 0, 0, 1) }
+        if let r = rotation3D { t = CATransform3DConcat(r, t) }
+        if let m = matrix { t = CATransform3DConcat(m, t) }
+        return pointer.map { CATransform3DConcat(CATransform3D($0), t) } ?? t
     }
 }
 
@@ -118,7 +140,7 @@ extension LoomTransformSource {
 
 extension LoomView: LoomTransformHost {
     static func localTransform(_ e: Element, _ s: ElementStyle, pose: Bool) -> LoomTransform3D? {
-        Renderer.localTransform(e, s, pose: pose).map { LoomTransform3D($0) }
+        LoomPluginLayerPose.local(e, s, pose: pose).map { LoomTransform3D($0) }
     }
 
     func setTransform(_ transform: LoomTransform3D, of e: Element) {
@@ -128,7 +150,7 @@ extension LoomView: LoomTransformHost {
 
 extension LoomView: LoomHitPoseHost {
     static func localPose(_ e: Element) -> LoomTransform3D? {
-        Renderer.localTransform(e, e.style, pose: true).map(LoomTransform3D.init)
+        LoomPluginLayerPose.local(e, e.style, pose: true).map(LoomTransform3D.init)
     }
 
     func pluginPose(_ e: Element) -> LoomTransform3D? { hitTransforms ? composer?.hitTransform(e) : nil }

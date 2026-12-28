@@ -45,11 +45,11 @@ impl MaterialProgram {
             executor.clone()
         } else {
             let program = programs.lookup(r.values, name, Kind::Material)?;
-            let machine = Machine::<1>::new(&program).ok()?;
+            let machine = Machine::<LANES>::new(&program).ok()?;
             let executor = Arc::new(Executor {
                 cost: machine.cost() + 30.,
-                single: Machines::new(machine),
-                wide: Machines::new(Machine::new(&program).ok()?),
+                single: Machines::new(machine.with_lanes()),
+                wide: Machines::new(machine),
             });
             programs.materials.insert(name.to_owned(), executor.clone());
             executor

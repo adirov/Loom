@@ -326,17 +326,35 @@ extension Canvas {
 }
 
 extension LoomVector {
-    func pixels(width: Int, height: Int, current: Ink) -> [UInt8]? {
+    func pixels(width: Int, height: Int, current: Ink, icon: Images.Icon? = nil, plate: Ink? = nil, tint: UInt32? = nil) -> [UInt8]? {
         let sides = 1...Int(PictureFrame.side)
         guard sides ~= width, sides ~= height, size.width > 0, size.height > 0 else { return nil }
-        let inside = Affine(content.fit(size)).then(.scale(Double(width) / Double(size.width), Double(height) / Double(size.height)))
+        let whole = CGRect(x: 0, y: 0, width: width, height: height), parts = icon?.parts(size, in: whole), rect = parts?.picture ?? whole
+        let inside = Affine(content.fit(size)).then(.scale(Double(rect.width / size.width), Double(rect.height / size.height)))
+            .then(.translation(Double(rect.minX), Double(rect.minY))).then(parts?.turn ?? Affine())
         let margin = effectMargin(width: width, height: height, at: inside)
         let place = inside.then(.translation(Double(margin), Double(margin)))
         let columns = width + 2 * margin, rows = height + 2 * margin
         guard loom_drawing_begin(UInt32(columns), UInt32(rows)) else { return nil }
         var picture = VectorPicture(c: content, current: current, stroke: nil, unit: place.magnitude, size: (columns, rows))
-        picture.nodes(0, content.nodes.count, at: place)
         var bgra = [UInt8](repeating: 0, count: columns * rows * 4)
+        if let (area, radii, _) = parts?.plate {
+            let edges = [area.minX, area.minY, area.maxX, area.maxY].map { ($0 - 0.5).rounded(.up) }
+            loom_drawing_place(Affine.translation(Double(margin), Double(margin)).matrix)
+            Canvas().outline(CGRect(x: edges[0], y: edges[1], width: edges[2] - edges[0], height: edges[3] - edges[1]), radii)
+            if let plate { loom_drawing_fill(plate.packed, false) }
+            loom_drawing_open_group(1, false)
+        }
+        picture.nodes(0, content.nodes.count, at: place)
+        if parts?.plate != nil, let tint, tint & 0xff > 0 {
+            let area = LoomDrawingArea(x: 0, y: 0, width: UInt32(columns), height: UInt32(rows)), ink = [tint >> 8, tint >> 16, tint >> 24, 255].map { $0 & 0xff }
+            guard loom_drawing_group_copy(area, &bgra, bgra.count) else { return nil }
+            for at in stride(from: 0, to: bgra.count, by: 4) {
+                let alpha = (tint & 0xff) * UInt32(bgra[at + 3])
+                for i in 0..<4 { bgra[at + i] = UInt8((ink[i] * alpha + 32512) / 65025) }
+            }
+            guard loom_drawing_group_put(area, &bgra, bgra.count) else { return nil }
+        }
         guard loom_drawing_copy(&bgra, bgra.count) else { return nil }
         guard margin > 0 else { return bgra }
         var out: [UInt8] = []

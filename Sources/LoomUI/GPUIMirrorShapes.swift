@@ -94,7 +94,7 @@ private func look(_ layer: CALayer, base: CGColor) -> (GPUIGlassLook, isLinear: 
         guard let look = GPUIMaterialLook(material, dark: layer.isHostDark) else { return nil }
         return (GPUIGlassLook(look), false)
     }
-    var dark = Renderer.lightness(base) < 0.5, blursOnly = false, hasSystemGlass = false
+    var dark = LoomGlassSpecPolicy.lightness(base) < 0.5, blursOnly = false, hasSystemGlass = false
     let surface = (layer.superlayer as? LoomLayer)?.surface
     if let glass = surface?.glass, glass.root === layer {
         dark = glass.key?.dark ?? dark

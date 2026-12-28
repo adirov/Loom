@@ -1,0 +1,4 @@
+state rows = []
+ScrollView { List(spacing: 0) { for i in rows key i {
+    Rect().fillWidth().frame(height: 40).id("m\(i)").onTap {}
+}.rowHeight(40) } }

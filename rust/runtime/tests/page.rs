@@ -1413,3 +1413,114 @@ fn only_a_readable_field_with_several_lines_keeps_marks_and_only_for_its_own_tex
         assert_eq!(shown(&[], Some(&[])), (None, false));
     }
 }
+
+#[test]
+fn keys_and_text_reach_the_focused_field() {
+    use loom_runtime::controls::{
+        batch::{Input, TimedInput},
+        input_keys::System,
+        typing::{Rows, Segmented, Typed},
+    };
+    let hex = include_str!("fixtures/field-suffix.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut surface = surface();
+    surface.now = 1.;
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let view = page.snapshot().unwrap();
+    let instance = view.session.instances().iter().position(|i| i.kind == 9).unwrap() as u32;
+    let started = view.layout.content(view.session, instance).unwrap().0;
+    page.step_inputs(
+        &[],
+        &[TimedInput { time: surface.now, event: Input::Focus(Some(instance)) }],
+        surface,
+        &mut host,
+        |_, _, _| unreachable!(),
+    )
+    .unwrap();
+    let rules = Segmented(|text| {
+        let mut ends: Vec<usize> = text.char_indices().skip(1).map(|c| c.0).collect();
+        ends.push(text.len());
+        ends
+    });
+    let rows = Rows::default();
+    let key = |code| Typed::Key { code, letter: None, flags: 0 };
+    for (input, text, caret) in [
+        (Typed::Text("é"), format!("{started}é"), 1),
+        (Typed::Text("Я"), format!("{started}éЯ"), 2),
+        (key(123), format!("{started}éЯ"), 1),
+        (key(51), format!("{started}Я"), 0),
+        (Typed::Marked { text: "ni", start: 2, end: 2 }, format!("{started}Я"), 2),
+        (Typed::Text("你"), format!("{started}你Я"), 1),
+    ] {
+        let outcome = page.type_into(input, &rules, &rows, System::Linux, surface, &mut host).unwrap();
+        assert!(outcome.handled, "{input:?}");
+        let view = page.snapshot().unwrap();
+        assert_eq!(view.layout.content(view.session, instance).unwrap().0, text, "{input:?}");
+        let edit = &view.layout.active_field(instance).unwrap().edit;
+        assert_eq!(edit.caret(), started.encode_utf16().count() + caret, "{input:?}");
+    }
+    let enter = page.type_into(key(36), &rules, &rows, System::Linux, surface, &mut host).unwrap();
+    assert!(!enter.handled);
+}
+
+#[test]
+fn tab_and_backtab_select_the_text_to_replace_even_in_a_single_field() {
+    use loom_runtime::controls::{
+        batch::{Input, TimedInput},
+        characters::AsciiCharacters,
+        input_keys::System,
+        keyboard::COMMAND,
+        typing::{Rows, Typed},
+    };
+    let pair = concat!(
+        "4c4f4f4d0400070005666972737403416461046c617374084c6f76656c616365054669727374044c617374",
+        "000201050203050400000003090004210005052502000a000390030b00034800090004210005062502010a",
+        "000390030b000348000000000200010200000700",
+    );
+    let single = include_str!("fixtures/field-lines.txt").trim_end();
+    for system in [System::Linux, System::Windows] {
+        for (hex, [next, previous]) in [(pair, ["Lovelace", "Ada"]), (single, ["Ada", "By"])] {
+            let data: Vec<u8> = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            let mut host = Host::default();
+            let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+            let type_into = |page: &mut Page<'_>, host: &mut Host, input| {
+                let out = page.type_into(input, &AsciiCharacters, &Rows::default(), system, surface(), host).unwrap();
+                assert!(out.handled, "{input:?}");
+                out
+            };
+            type_into(&mut page, &mut host, Typed::Focus(Some(0), None));
+            if hex == single {
+                type_into(&mut page, &mut host, Typed::Text("Ada"));
+            }
+            type_into(&mut page, &mut host, Typed::Caret { offset: 1, word: false });
+            let steps = [(true, next, ["B", "y"], "By"), (false, previous, ["E", "l"], "El")];
+            for (forward, expected, letters, result) in steps {
+                let tab = TimedInput { time: 0., event: Input::Traverse { forward } };
+                let (view, _) = page.step_inputs(&[], &[tab], surface(), &mut host, |_, _, _| unreachable!()).unwrap();
+                let (instance, edit) = (0..view.session.instances().len() as u32)
+                    .find_map(|id| view.layout.active_field(id).map(|field| (id, &field.edit)))
+                    .unwrap();
+                assert_eq!(edit.text(), expected);
+                assert_eq!(edit.selection(), 0..expected.len(), "{system:?}, {forward}, {expected}");
+                let copy = Typed::Key { code: 8, letter: Some("c"), flags: COMMAND };
+                assert_eq!(type_into(&mut page, &mut host, copy).copied.as_deref(), Some(expected));
+                for letter in letters {
+                    type_into(&mut page, &mut host, Typed::Text(letter));
+                }
+                let view = page.snapshot().unwrap();
+                assert_eq!(view.layout.content(view.session, instance).unwrap().0, result);
+                assert_eq!(view.layout.active_field(instance).unwrap().edit.selection(), 2..2);
+            }
+            let undo = Typed::Key { code: 6, letter: Some("z"), flags: COMMAND };
+            let restored = type_into(&mut page, &mut host, undo).stored.unwrap();
+            assert_eq!(restored.1, previous);
+        }
+    }
+}

@@ -34,7 +34,7 @@ public struct LoomElementInspector {
         self.inspectionText = inspectionText
     }
 
-    public func inspect(_ e: Element, frame: CGRect, path: String, question: String?, item: inout [String: Any]) {
+    public func inspect(_ e: Element, frame: CGRect, path: String, question: String?, redactor: LoomRedactor? = nil, item: inout [String: Any]) {
         let s = e.style.snapshot
         let q = question?.lowercased() ?? ""
         let color = q.contains("color") || q.contains("colour")
@@ -83,7 +83,7 @@ public struct LoomElementInspector {
         item["visible"] = !hidden && !visible.isEmpty
         if !clipped.isEmpty { item["clippedBy"] = clipped }
         if !s.accessibilityRole.isEmpty { item["role"] = s.accessibilityRole }
-        if !s.accessibilityLabel.isEmpty, item["secure"] == nil { item["label"] = runtime.redactor().text(s.accessibilityLabel) }
+        if !s.accessibilityLabel.isEmpty, item["secure"] == nil { item["label"] = (redactor ?? runtime.redactor()).text(s.accessibilityLabel) }
         if let selected = s.accessibilitySelected { item["selected"] = selected }
         if all {
             if s.disabled { item["disabled"] = true }

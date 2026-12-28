@@ -5,6 +5,7 @@ mod aseprite;
 mod asset_values;
 mod border;
 mod charts;
+mod compiler;
 mod grid_path;
 #[cfg(feature = "language-server")]
 mod language_server;
@@ -13,7 +14,14 @@ mod nav_grid;
 mod markdown;
 mod mixer;
 mod page;
-pub use page::{page_wait, with_page_snapshot};
+pub use loom_runtime::{
+    controls::{
+        caret_places::{CaretPlaces, GlyphEdges, Letter},
+        typing::{Row, Rows},
+    },
+    identity::InstanceId,
+};
+pub use page::{TypingHost, page_wait, set_typing_host, with_page_snapshot};
 mod morph;
 mod physics_2d;
 mod pixels;

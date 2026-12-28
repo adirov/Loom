@@ -1,4 +1,5 @@
 use crate::brush::{Brush, Tray};
+use crate::emitter::Spots;
 use crate::geometry::Face;
 use crate::{BAND, Coverage, Pass, Triangle, blend, gloss, material::opacity, shader::Shades};
 use std::ops::Range;
@@ -13,6 +14,7 @@ pub(crate) struct Lane {
     centers: Vec<u32>,
     pub(crate) samples: Vec<[u32; 4]>,
     seen: Vec<Seen>,
+    spots: Spots,
     pub(crate) tray: Tray,
     pub(crate) shades: Shades,
     events: crate::layers::Events,
@@ -400,6 +402,13 @@ impl Lane {
                     if !covered.contains(&true) {
                         continue;
                     }
+                    if let Some(brush) = &brush {
+                        if self.spots.is_full() {
+                            brush.paint(&mut self.spots, &mut self.samples);
+                        }
+                        self.spots.push(i, covered, [(x - t.min_x) as f32, (y - t.min_y) as u32 as f32]);
+                        continue;
+                    }
                     let w = t.overlay(x, y);
                     let samples = &mut self.samples[i];
                     if panel {
@@ -417,11 +426,6 @@ impl Lane {
                                 self.depth[i][s] = z[s];
                                 samples[s] = sample.blend(samples[s]);
                             }
-                        }
-                    } else if let Some(brush) = &brush {
-                        let source = brush.color(w);
-                        if source[3] > 0. {
-                            cover_samples(samples, covered, |under| brush.blend(source, under));
                         }
                     } else if (id as usize) < frame.first_panel {
                         let surface = &frame.surfaces[slot];
@@ -446,6 +450,9 @@ impl Lane {
                     cover_samples(samples, seen.covered, |under| blend::over(color, under, seen.alpha));
                 }
             }
+            if let Some(brush) = brush.filter(|_| !self.spots.is_empty()) {
+                brush.paint(&mut self.spots, &mut self.samples);
+            }
         }
         for (pixel, &samples) in rows.iter_mut().zip(&self.samples) {
             *pixel = if frame.linear { gloss::resolve(samples) } else { average(samples) }.to_le_bytes();
@@ -469,7 +476,7 @@ fn cover_span(span: &Span, slope: f32, min_x: usize, id: u32, depth: &mut [[f32;
 }
 
 #[inline]
-fn cover_samples(samples: &mut [u32; 4], covered: [bool; 4], mix: impl Fn(u32) -> u32) {
+pub(crate) fn cover_samples(samples: &mut [u32; 4], covered: [bool; 4], mix: impl Fn(u32) -> u32) {
     let first = samples[0];
     if *samples == [first; 4] {
         let mixed = mix(first);

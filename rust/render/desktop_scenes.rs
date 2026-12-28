@@ -61,6 +61,7 @@ pub(super) struct DesktopScenes {
     frames: ScenePictures,
     textures: Vec<(DecodedPicture, Arc<[u8]>)>,
     uploaded: bool,
+    refined: bool,
     generation: u64,
 }
 
@@ -144,8 +145,10 @@ impl DesktopScenes {
         assets.retain(|held| held.turn == elements.turn);
         self.uploaded = false;
         effects.clear();
+        let mut programs_changed = false;
         for (index, effect) in self.frames.effects().iter().enumerate() {
-            if self.programs.get(index).is_none_or(|program| program.words != effect.words) {
+            let changed = self.programs.get(index).is_none_or(|program| program.words != effect.words);
+            if changed {
                 self.programs.truncate(index);
                 self.programs.push(Program {
                     id: shader_fill::loom_program_open(effect.words.as_slice().into()),
@@ -154,28 +157,38 @@ impl DesktopScenes {
             }
             let program = self.programs[index].id;
             if program > 0 && shader_fill::loom_program_cost(program) <= MOST_EFFECT_WORK {
+                programs_changed |= changed;
                 effects.push(SceneEffect { name: effect.name.clone(), program, reaches: effect.reaches });
             }
         }
         self.programs.truncate(self.frames.effects().len());
         handles.clear();
+        let refines = self.frames.refining();
+        let in_strips = std::mem::replace(&mut self.refined, refines) || refines;
         let images = self.frames.images();
         for (index, image) in images.iter().enumerate() {
             let [w, h] = [image.width as u32, image.height as u32];
+            let show = |texture: &DecodedPicture| match in_strips {
+                true => texture.replace_in_strips(w, h, &image.pixels),
+                false => texture.replace(w, h, &image.pixels),
+            };
             if let Some((texture, shown)) = self.textures.get_mut(index) {
                 if !Arc::ptr_eq(shown, &image.pixels) {
-                    texture.replace(w, h, &image.pixels)?;
+                    show(texture)?;
                     *shown = image.pixels.clone();
                 }
             } else {
-                self.textures
-                    .push((DecodedPicture::rgba(w, h, &image.pixels)?, image.pixels.clone()));
+                let texture = DecodedPicture::create();
+                show(&texture)?;
+                self.textures.push((texture, image.pixels.clone()));
             }
             handles.push((image.instance, self.textures[index].0.handle()?));
         }
         self.textures.truncate(images.len());
         self.uploaded = true;
-        self.generation = self.generation.wrapping_add(1);
+        if !handles.is_empty() || programs_changed {
+            self.generation = self.generation.wrapping_add(1);
+        }
         Ok(())
     }
 }
@@ -217,7 +230,7 @@ impl HeldTexture {
         let prepared = self.page.resources.scene(&inner, Prepared::default());
         let mut stage = PanelStage(Stage { scale: scale as f32, ..Stage::default() });
         swap(&mut stage.0);
-        panel::loom_panel_begin((width / scale) as f32, (height / scale) as f32);
+        self.panel.begin((width / scale) as f32, (height / scale) as f32);
         let mut batch = Batch::new(DisplayList::default(), false);
         runtime_batch::submit(prepared.frame(), &mut batch, None).map_err(failed)?;
         Ok(self.panel.finish(scale as f32))

@@ -12,18 +12,11 @@ final class PieChartLayer: LoomLayer {
         var state = PieChartSectionState<CGColor, CGImage>()
         var particleBox: CALayer?
 
-        override init() {
-            super.init()
-            setup()
-        }
-
-        override init(layer: Any) {
-            super.init(layer: layer)
-        }
-
+        override init(layer: Any) { super.init(layer: layer) }
         required init?(coder: NSCoder) { nil }
 
-        private func setup() {
+        override init() {
+            super.init()
             delegate = LoomActionlessDelegate.shared
             for l in [shape, gradient, stroke, label] as [CALayer] { l.delegate = LoomActionlessDelegate.shared }
             shape.fillColor = CGColor(gray: 1, alpha: 1)
@@ -137,12 +130,10 @@ final class PieChartLayer: LoomLayer {
         pointer = nil
         tooltip?.removeFromSuperlayer()
         leaving?.removeFromSuperlayer()
-        tooltip = nil
-        leaving = nil
+        (tooltip, leaving) = (nil, nil)
         for s in sections.values { s.removeFromSuperlayer() }
         sections = [:]
-        drawn = nil
-        totalKey = nil
+        (drawn, totalKey) = (nil, nil)
         total.reset()
     }
 
@@ -265,10 +256,7 @@ final class PieChartLayer: LoomLayer {
             addSublayer(text)
         }
 
-        override init(layer: Any) {
-            super.init(layer: layer)
-        }
-
+        override init(layer: Any) { super.init(layer: layer) }
         required init?(coder: NSCoder) { nil }
     }
 
@@ -450,8 +438,7 @@ enum PieChartText {
     static func badgeLine(_ string: LoomCoreTextBackend.Label) -> Line {
         let font = string.firstFont ?? LoomFont.systemFont(ofSize: 13)
         let (lh, spacing) = LoomTypesetter.lineHeight(font)
-        let line = string.line
-        let w = LoomTypesetter.lineWidth(line)
+        let line = string.line, w = LoomTypesetter.lineWidth(line)
         var spec = baseFont
         spec.size = font.pointSize
         let key = TextKey(text: string.string, font: spec, lineLimit: 0, align: .start, strike: false, underline: false)
@@ -490,8 +477,7 @@ enum PieChartText {
 
     static func counterBox(_ text: String, limit: CGFloat) -> CounterBox {
         let total = counter(text, limit: limit)
-        let font = font(total.fontSize)
-        let baseline = total.cells.first?.glyph.origins.first?.y ?? 0
+        let font = font(total.fontSize), baseline = total.cells.first?.glyph.origins.first?.y ?? 0
         var spec = baseFont
         spec.size = total.fontSize
         let key = CounterBox.Key(text: text, font: spec, count: text)

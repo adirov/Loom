@@ -66,6 +66,7 @@ package struct ScrollRubberBandModel {
     package static let defaultPointsPerPixel = 0.5
     static let unboundedStretchGrowth = 998.9999999999991
     static let linearStretchFactor = 20.0
+    static let unresistedTickLimit = 40.0
 
     var geometry: Geometry
     var hyperbolicCoefficient: Double
@@ -143,7 +144,11 @@ package struct ScrollRubberBandModel {
                 overflow = transformedDelta - inBoundsPart
                 transformedDelta = inBoundsPart
             } else {
+#if os(Linux) || os(Windows)
+                entersStretchBody = transformedDelta > 0 || abs(transformedDelta) > Self.unresistedTickLimit
+#else
                 entersStretchBody = transformedDelta > 0
+#endif
             }
         }
 

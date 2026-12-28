@@ -109,7 +109,7 @@ extension LoomView {
         guard let measurer = surface.textMeasurer(projectionTheme(images: image)) else { return nil }
         let layout = LayoutEngine(measurer: measurer)
         layout.scale = layoutEngine.scale
-        guard LoomLazyTextFindSupport.place(root, width: width, with: layout) != nil else { return nil }
+        guard LoomLazyTextFindSupport.place(projected.runtime, width: width, with: layout) != nil else { return nil }
         var revealed: Set<ObjectIdentifier> = []
         live.map {
             Self.walkMatchingElements(live: $0, projected: projected.row) { live, projected in

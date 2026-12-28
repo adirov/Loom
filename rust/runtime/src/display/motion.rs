@@ -1,6 +1,6 @@
 use super::depth::Depth;
 use super::effects::Effects;
-use super::keyframes::{Channel, Keyframes, Playing, Settling};
+use super::keyframes::{Channel, Keyframes, Playing, Settling, TextReveal};
 use super::letters::{Moment, ShownLetters, Timeline};
 use super::shader::Shader;
 use super::shader_glide::ShaderGlide;
@@ -9,6 +9,7 @@ use super::scene::is_plain;
 use super::update::{Updates, is_near};
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
+use crate::layout::style::flag;
 use crate::layout::tree::{Kind, NIL, Tree, bit};
 use crate::model::Frame;
 use loom_motion::Curve;
@@ -162,6 +163,7 @@ pub struct Shown {
     pub phase: Option<f64>,
     pub shadow_opacity: Option<f64>,
     pub window: Option<super::rect_mask::Window>,
+    pub reveal: Option<TextReveal>,
 }
 
 impl Shown {
@@ -630,6 +632,11 @@ impl Motion {
         self.runs() || self.settling.is_some()
     }
 
+    fn rests(&self, now: f64) -> bool {
+        !self.lent && !self.unseen && !self.has_running_tracks() && self.letters.is_none() && self.matrix.is_none() && self.shader.is_none()
+            && (self.looped.is_some() || self.playing.as_ref().is_none_or(|playing| playing.is_past(now)))
+    }
+
     pub(super) fn playing(&self) -> Option<&Playing> {
         self.playing.as_ref()
     }
@@ -883,6 +890,7 @@ pub(crate) struct Movers {
     pub tail: f64,
     pub is_calm: bool,
     pub hands_loops: bool,
+    pub(super) restless: usize,
     pub begins_loops: bool,
     pub shows_exits: bool,
     pub updates: Updates,
@@ -931,6 +939,7 @@ impl Movers {
         }
         self.is_followed = self.lending || self.is_timed;
         self.painted = 0;
+        self.restless = 0;
         self.runs = 0;
         self.glides = false;
         self.is_turned = false;
@@ -1129,6 +1138,15 @@ impl Movers {
         }
     }
 
+    pub(super) fn may_rest(&self) -> bool {
+        self.time.is_some() && !self.lending && self.clocks.is_empty() && self.updates.is_quiet()
+    }
+
+    pub(super) fn visit(&mut self, e: u32, is_free: bool) {
+        let now = self.time.unwrap_or(f64::NEG_INFINITY);
+        self.restless += usize::from(!is_free || self.motions.get(&e).is_none_or(|motion| !motion.rests(now)));
+    }
+
     pub fn covers(&self, e: u32) -> bool {
         self.lending && (self.motions.contains_key(&e) || self.updates.left.contains_key(&e))
     }
@@ -1194,6 +1212,7 @@ pub(crate) struct Traits<'a> {
     pub is_line: bool,
     pub has_dash: bool,
     pub has_conic: bool,
+    pub is_text_revealable: bool,
     pub is_mirrored: bool,
     pub flips: bool,
     pub anchor: [f64; 2],
@@ -1447,6 +1466,9 @@ impl PageLayout {
             has_conic: effects
                 .and_then(|effects| effects.gradient.as_ref())
                 .is_some_and(|gradient| matches!(gradient.shape, super::effects::Shape::Conic { .. })),
+            is_text_revealable: kind == Kind::Text
+                && !self.layout.tree.style(e).has(flag::COUNTER)
+                && effects.and_then(Effects::mask).is_none(),
             is_mirrored: node.has(bit::MIRRORED),
             flips: is_right_to_left && self.poses.get(&e).is_some_and(|pose| pose.flips),
             anchor: anchor.map_or([0.5; 2], |anchor| anchor.unit(is_right_to_left)),
@@ -1498,6 +1520,8 @@ impl PageLayout {
         let is_hollow = !is_new && lag == 0.0 && self.movers.lending
             && self.is_hollow(e, kind, &self.paints[e as usize], effects);
         let is_in_list = !is_new && lag == 0.0 && self.movers.updates.scrolled.moved && self.is_in_list(e);
+        let is_reordered = !is_new && lag == 0.0
+            && self.row_drag.as_deref().and_then(|drag| drag.shown()).is_some_and(|drag| self.layout.tree.host(e) == Some(drag.container));
         let is_carried = !is_new && lag == 0.0 && self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
         let timeline = effects.motions.as_ref()
             .and_then(|m| m.keyframes.as_ref())
@@ -1510,6 +1534,7 @@ impl PageLayout {
         let restarts = known && self.movers.motions.get(&e).is_some_and(|motion| {
             motion.paint != self.movers.paint && motion.paint != self.movers.paint.wrapping_sub(1)
         }) && self.in_mask(e);
+        let lifts = self.is_lifted(e);
         let (theme, movers) = (&self.theme, &mut self.movers);
         if let Some(motion) = left_motion {
             movers.add(e, motion);
@@ -1557,7 +1582,7 @@ impl PageLayout {
                 let scrolled = movers.updates.scrolled;
                 let Frame { x, y, width, height } = model.frame;
                 let center = [x + width / 2.0, y + height / 2.0];
-                if scrolled.moved && is_in_list {
+                if is_reordered || scrolled.moved && is_in_list {
                     motion.center.carry(center);
                 }
                 let origin = motion.origin();
@@ -1670,7 +1695,7 @@ impl PageLayout {
         if let Some(playing) = &mut motion.playing {
             if movers.hands_loops && motions.scrub.is_none() && motion.settling.is_none() {
                 let has_line = traits.is_path && is_plain(kind) && !matches!(effects.mask(), Some(super::MaskOperand::Path { .. }));
-                motion.looped = super::Loop::of(playing, shown.turn, has_line, traits.is_mirrored, lag, looped, movers.begins_loops).filter(|_| !traits.flips);
+                motion.looped = super::Loop::of(playing, shown.turn, has_line, traits.is_mirrored, lag, looped, played, movers.begins_loops).filter(|_| !traits.flips);
                 keeps_shown = motion.looped.is_some();
             }
             let progress = motions.scrub.or_else(|| playing.progress(played)).filter(|_| motion.looped.is_none());
@@ -1693,6 +1718,9 @@ impl PageLayout {
                 motion.letters = letters.map(Box::new);
             }
             shown.window = playing.window(progress, [shown.frame.width, shown.frame.height]);
+            if traits.is_text_revealable && shown.window.is_none() {
+                shown.reveal = playing.reveal(progress);
+            }
             if traits.is_path || matches!(effects.mask(), Some(super::MaskOperand::Path { .. })) {
                 motion.keyed_path = progress.and_then(|u| playing.source.path.as_ref()?.sample(u));
             }
@@ -1711,7 +1739,8 @@ impl PageLayout {
             if let Some(progress) = progress
                 && (play(playing, &traits, &mut shown, theme, blur_limit, progress)
                     || motion.keyed_path.is_some() || motion.mask_progress.is_some()
-                    || motion.shade_progress.is_some() || motion.angle_progress.is_some())
+                    || motion.shade_progress.is_some() || motion.angle_progress.is_some()
+                    || shown.reveal.is_some())
             {
                 is_scrubbed = motions.scrub.is_some();
                 if playing.is_still() {
@@ -1730,7 +1759,10 @@ impl PageLayout {
         if lag == 0.0 && tail == 0.0 {
             movers.naps.visit(e);
         }
-        (wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some()).then_some((shown, wake))
+        if motion.center.runs() && lifts {
+            shown.fill = self.row_moves.backs_lifted(shown.fill);
+        }
+        (wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some() || shown.reveal.is_some()).then_some((shown, wake))
     }
 
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {

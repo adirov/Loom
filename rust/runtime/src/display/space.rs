@@ -43,8 +43,18 @@ impl Spaced {
         Ok(Some(Self { name: name.into(), samples, sample_at: number("sampleAt")? }))
     }
 
+    pub(super) fn binding(&self) -> (&str, usize, Option<f64>) {
+        (&self.name, self.samples, self.sample_at)
+    }
+
     pub(super) fn draw(&self, spaces: &GradientSpaces, shell: Shell, pen: &mut Pen<'_>) {
-        let Some(space) = spaces.get(&*self.name) else { return };
+        let Some(space) = spaces.get(&*self.name) else {
+            if pen.into.native_loops {
+                let gradient = pen.shade(SceneGradient { shape: GradientShape::Linear { angle: 180.0 }, stops: TableRange::default() });
+                pen.put(Step::Shade { shell, gradient });
+            }
+            return;
+        };
         let (top, height) = (space.offset + shell.frame.y, shell.frame.height);
         let color = |y: f64| space.color(y).unwrap_or_default();
         if let Some(at) = self.sample_at {

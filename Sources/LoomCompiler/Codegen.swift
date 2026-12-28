@@ -1,158 +1,8 @@
 import Foundation
 import LoomCore
 
-public enum LoomCompiler {
-    static let preludeBase = 1 << 40
-
-    public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: false).document
-    }
-
-    public struct PreparedPrelude {
-        fileprivate var core: PreludeParts
-        fileprivate let families: PreludeFamilyIndex?
-        fileprivate var appended: PreludeParts?
-        fileprivate var appendedFamilies = Set<Int>()
-
-        public init(_ source: String) throws {
-            if let bundle = LoomPreludeBundle(source) {
-                try self.init(bundle)
-            } else {
-                self.init(core: try PreludeParts.parse(source, ordinal: 0), families: nil)
-            }
-        }
-
-        private init(core: PreludeParts, families: PreludeFamilyIndex?) {
-            self.core = core
-            self.families = families
-        }
-
-        init(_ bundle: LoomPreludeBundle) throws {
-            let cache = PreludeSectionCache.shared
-            let coreSection = cache.section(name: "", ordinal: 0, text: bundle.core)
-            self.init(core: try coreSection.parts(), families: PreludeFamilyIndex(core: coreSection, families: bundle.families.enumerated().map {
-                cache.section(name: $0.element.name, ordinal: $0.offset + 1, text: $0.element.text)
-            }))
-        }
-
-        public func appending(_ source: String) throws -> PreparedPrelude {
-            let parts = try PreludeParts.parse(source, ordinal: 0)
-            if let duplicate = parts.types.keys.first(where: declaresType) {
-                throw CompileError(message: "duplicate type \(duplicate)", line: 1, column: 1)
-            }
-            var result = self
-            guard let families else {
-                result.core.add(parts)
-                return result
-            }
-            if var overlay = result.appended {
-                overlay.add(parts)
-                overlay.joinReferences()
-                result.appended = overlay
-            } else {
-                result.appended = parts
-            }
-            families.collect(source, into: &result.appendedFamilies)
-            return result
-        }
-
-        private func declaresType(_ name: String) -> Bool {
-            if core.types[name] != nil || appended?.types[name] != nil { return true }
-            guard let families, let index = families.owner[name] else { return false }
-            return (try? families.families[index].parts().types[name]) != nil
-        }
-
-        public var familyNames: [String] { families?.names ?? [] }
-
-        public func families(referencing texts: [String]) -> [(name: String, text: String)] {
-            guard let families else { return [] }
-            return self.families(naming: texts.map(LoomWordScan.init)).map { (families.families[$0].name, families.families[$0].text) }
-        }
-
-        fileprivate func families(naming texts: [LoomWordScan]) -> [Int] {
-            families?.needed(naming: texts, including: appendedFamilies) ?? []
-        }
-
-        fileprivate func resolved(_ used: [Int]) throws -> PreludeParts {
-            guard let families else { return core }
-            var parts = try families.combined(used)
-            if let appended { parts.add(appended) }
-            return parts
-        }
-    }
-
-    static func identicalSource(_ cached: String, _ source: String) -> Bool {
-        #if canImport(ObjectiveC)
-        return (cached as NSString).isEqual(to: source)
-        #else
-        return cached.utf8.elementsEqual(source.utf8)
-        #endif
-    }
-
-    static func identicalLiteral(_ a: Value, _ b: Value) -> Bool {
-        switch (a, b) {
-        case let (.string(x), .string(y)):
-            return identicalSource(x, y)
-        case let (.list(x), .list(y)):
-            return x.elementsEqual(y, by: identicalLiteral)
-        case let (.record(x), .record(y)):
-            return x.keys == y.keys && x.values.elementsEqual(y.values, by: identicalLiteral)
-        default:
-            return a == b
-        }
-    }
-
-    public final class PreludeCache {
-        private let lock = NSLock()
-        private let capacity: Int
-        private var entries: [(source: String, prelude: PreparedPrelude)] = []
-
-        public init(capacity: Int = 1) {
-            self.capacity = max(1, capacity)
-        }
-
-        fileprivate func prepare(_ source: String) throws -> PreparedPrelude {
-            lock.lock()
-            defer { lock.unlock() }
-            if let index = entries.firstIndex(where: { identicalSource($0.source, source) }) {
-                let entry = entries.remove(at: index)
-                entries.insert(entry, at: 0)
-                return entry.prelude
-            }
-            let prelude = try PreparedPrelude(source)
-            entries.insert((source, prelude), at: 0)
-            if entries.count > capacity { entries.removeLast(entries.count - capacity) }
-            return prelude
-        }
-    }
-
-    public static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: false).document
-    }
-
-    static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, moduleParseCache: ModuleParseCache? = nil, usedFamilies: ([String]) -> Void, spent: (Int) -> Void = { _ in }) throws -> Document {
-        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache, usedFamilies: usedFamilies, spent: spent).document
-    }
-
-    package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
-        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings,
-                            includesSourceMap: false, localizationReferences: localizationReferences).document
-    }
-
-    public static func compileWithSourceMap(_ source: String, prelude: String? = nil, preludeCache: PreludeCache? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileDocument(source, preparePrelude: { try prelude.map { try preludeCache?.prepare($0) ?? PreparedPrelude($0) } }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: true)
-    }
-
-    package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileDocument(source, preparePrelude: { try prelude.map(preludeCache.prepare) }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: true,
-                            moduleParseCache: moduleParseCache)
-    }
-
-    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil, usedFamilies: ([String]) -> Void = { _ in }, spent: (Int) -> Void = { _ in }) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+extension LoomCompiler {
+    static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil, usedFamilies: ([String]) -> Void = { _ in }, spent: (Int) -> Void = { _ in }) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
@@ -368,9 +218,7 @@ final class Scope {
     var mutables: Set<String> = []
     var lets: Set<String> = []
     var letValues = ScopeTable<ExprAST>()
-    let depth: Int
-    let module: Int
-    let inComponent: Bool
+    let depth: Int, module: Int, inComponent: Bool
     let reads: ParameterReads?
 
     init(parent: Scope?, module: Int = 0, inComponent: Bool = false, reads: ParameterReads? = nil) {
@@ -491,10 +339,8 @@ final class Scope {
 
     func defaultArgumentScope(for expression: ExprAST) -> Scope {
         switch expression {
-        case .literal, .enumCase:
-            return Self.constantScope
-        case let .list(items) where items.isEmpty:
-            return Self.constantScope
+        case .literal, .enumCase: return Self.constantScope
+        case let .list(items) where items.isEmpty: return Self.constantScope
         default:
             let scope = Scope(parent: nil, module: module)
             scope.localCount = localCount
@@ -513,9 +359,7 @@ final class Scope {
 }
 
 struct EmittedParam {
-    let code: [Instr]
-    let start: Int
-    let unrolled: Bool
+    let code: [Instr], start: Int, unrolled: Bool
     let depth: Int
 }
 
@@ -842,16 +686,14 @@ struct Codegen {
                     } else if file.actionFunctions[linked] != nil {
                         waiting[linked, default: []].append(name)
                     }
-                default:
-                    break
+                default: break
                 }
             }
             while let name = ready.popLast(), let action = resolvedActionFunctions.removeValue(forKey: name) {
                 switch action.body[0] {
                 case let .host(callee, args, loc), let .callAction(callee, args, loc):
                     pureFunctions.append((name, action.params, .call(callee, args, loc), action.loc))
-                default:
-                    break
+                default: break
                 }
                 if let callers = waiting.removeValue(forKey: name) { ready.append(contentsOf: callers) }
             }
@@ -904,8 +746,7 @@ struct Codegen {
             result = file.actionReadings[name] == nil && !function.isSingleCall
             if result { break }
             switch function.body.last {
-            case let .host(callee, _, _):
-                result = libraries.function(callee, kind: .action) != nil
+            case let .host(callee, _, _): result = libraries.function(callee, kind: .action) != nil
             case let .callAction(callee, _, _):
                 if !function.params.contains(callee) { next = callee }
             case .emit, .append, .remove, .toggle, .cancelTimer:
@@ -914,8 +755,7 @@ struct Codegen {
                 } else {
                     result = true
                 }
-            default:
-                break
+            default: break
             }
         }
         result = next.flatMap { known[$0] } ?? result
@@ -974,10 +814,8 @@ struct Codegen {
                 case let .call(fn, _) where fn.requiresEnvironment:
                     foldable[f] = false
                     return false
-                case let .apply(g, _), let .each(_, g, _):
-                    callee = g
-                default:
-                    continue
+                case let .apply(g, _), let .each(_, g, _): callee = g
+                default: continue
                 }
                 if foldable[callee] == false {
                     foldable[f] = false
@@ -1009,8 +847,7 @@ struct Codegen {
         let resolved = Self.closure(fn, in: scope)
         let inner = Scope(parent: resolved?.scope ?? scope)
         inner.localCount = base
-        let params: [String]
-        let body: ExprAST
+        let params: [String], body: ExprAST
         switch resolved?.expression ?? fn {
         case let .lambda(p, b, _):
             guard p.count <= op.frame else { throw error("this lambda takes at most \(op.frame) parameters", l) }
@@ -1019,8 +856,7 @@ struct Codegen {
         case let .literal(.string(field)):
             params = ["@item"]
             body = .field(.ident("@item", l), field)
-        default:
-            throw error("expected a lambda like x => x.value", l)
+        default: throw error("expected a lambda like x => x.value", l)
         }
         for p in params { inner.bindLocal(p) }
         let itemIndex = op == .reduce ? 1 : 0
@@ -1180,40 +1016,29 @@ struct Codegen {
 
     func hasStaticRepeatBound(_ items: ExprAST) -> Bool {
         switch items {
-        case .list, .record:
-            return true
+        case .list, .record: return true
         case let .call(name, args, _):
             switch (name, args.count) {
             case ("slice", 3):
                 if case .literal(.int) = args[1], case .literal(.int) = args[2] { return true }
                 return hasStaticRepeatBound(args[0])
-            case ("filter", 2), ("sortBy", 2), ("map", 2):
-                return hasStaticRepeatBound(args[0])
-            default:
-                return false
+            case ("filter", 2), ("sortBy", 2), ("map", 2): return hasStaticRepeatBound(args[0])
+            default: return false
             }
-        case let .ternary(_, yes, no):
-            return hasStaticRepeatBound(yes) && hasStaticRepeatBound(no)
-        default:
-            return false
+        case let .ternary(_, yes, no): return hasStaticRepeatBound(yes) && hasStaticRepeatBound(no)
+        default: return false
         }
     }
 
     mutating func view(_ v: ViewAST, _ scope: Scope) throws -> [Int32] {
         if let unrolled = try unrolledView(v, scope) { return unrolled }
         switch v {
-        case .local, .inlineFor:
-            return []
-        case .content:
-            return try expandSlot("content", arguments: [], fallback: [], scope: scope, loc: nil)
-        case let .slot(name, arguments, fallback, loc):
-            return try expandSlot(name, arguments: arguments, fallback: fallback, scope: scope, loc: loc)
-        case let .conditional(cond, then, otherwise):
-            return try conditionalView(cond, then, otherwise, scope)
-        case let .forEach(item, index, items, key, body, modifiers, loc):
-            return try loopView(item, index, items, key: key, body, modifiers, scope, loc)
-        case let .call(name, args, children, trailing, modifiers, loc):
-            return try callView(name, args, children, trailing, modifiers, scope, loc)
+        case .local, .inlineFor: return []
+        case .content: return try expandSlot("content", arguments: [], fallback: [], scope: scope, loc: nil)
+        case let .slot(name, arguments, fallback, loc): return try expandSlot(name, arguments: arguments, fallback: fallback, scope: scope, loc: loc)
+        case let .conditional(cond, then, otherwise): return try conditionalView(cond, then, otherwise, scope)
+        case let .forEach(item, index, items, key, body, modifiers, loc): return try loopView(item, index, items, key: key, body, modifiers, scope, loc)
+        case let .call(name, args, children, trailing, modifiers, loc): return try callView(name, args, children, trailing, modifiers, scope, loc)
         }
     }
 
@@ -1433,9 +1258,9 @@ struct Codegen {
                 var aligned = false
                 for a in args {
                     let loc = a.loc ?? loc
-                    guard case let .expr(e) = a.value, let label = a.label else { throw error("Physics takes labelled values (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
+                    guard case let .expr(e) = a.value, let label = a.label else { throw error("Physics takes labelled values (\(LoomSyntax.physicsLabels.sorted().joined(separator: ", ")))", loc) }
                     if label == "alignment" { aligned = true; props.append(Prop(.align, try propValue(e, scope))); continue }
-                    guard Codegen.physicsLabels.contains(label) else { throw error("unknown Physics argument \(label) (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
+                    guard LoomSyntax.physicsLabels.contains(label) else { throw error("unknown Physics argument \(label) (\(LoomSyntax.physicsLabels.sorted().joined(separator: ", ")))", loc) }
                     if label == "fields" { try validateFields(e, loc) }
                     if label == "camera" { try validateCamera2D(e, loc) }
                     fields.append((label, e))
@@ -1449,15 +1274,14 @@ struct Codegen {
             if let level = fields.first(where: { $0.0 == "level" }) { props.append(Prop(.value, try propValue(level.1, scope))) }
             props.append(Prop(.glassWave, try propValue(.record(fields.filter { $0.0 != "level" }), scope)))
             plain = []
-        default:
-            break
+        default: break
         }
         let metal3D = kind == .scene3D && Codegen.isScene3D(args)
         if metal3D {
             props.append(try scene3DProps(args, scope: scope, loc: loc))
             plain = []
         } else if kind == .particles || kind == .scene3D {
-            if collectsWarnings, kind == .scene3D { reportUnknownOptions(args, of: name, known: Codegen.scene3DLabels.union(["perspective"]), docs: name, loc: loc, scope: scope) }
+            if collectsWarnings, kind == .scene3D { reportUnknownOptions(args, of: name, known: LoomSyntax.scene3DLabels.union(["perspective"]), docs: name, loc: loc, scope: scope) }
             var fields: [(String, ExprAST)] = []
             plain = []
             for a in args {
@@ -1481,12 +1305,9 @@ struct Codegen {
                 }
                 guard case let .expr(e) = a.value else { continue }
                 switch a.label {
-                case "type":
-                    props.append(Prop(.chartType, try propValue(e, scope)))
-                case "series":
-                    props.append(Prop(.series, try propValue(e, scope)))
-                case "x":
-                    props.append(Prop(.axisX, try propValue(e, scope)))
+                case "type": props.append(Prop(.chartType, try propValue(e, scope)))
+                case "series": props.append(Prop(.series, try propValue(e, scope)))
+                case "x": props.append(Prop(.axisX, try propValue(e, scope)))
                 case "range":
                     if Codegen.isBinding(e, scope, work) {
                         props.append(Prop(.chartRange, try bindingSlot(e, loc, scope)))
@@ -1499,16 +1320,11 @@ struct Codegen {
                     } else {
                         props.append(Prop(.chartVisible, try propValue(e, scope)))
                     }
-                case "options":
-                    explicitOptions = e
-                case let label? where Codegen.chartOptionLabels.contains(label):
-                    optionFields.append((label, e))
-                case nil where i == 0 && kind == .chartLegend:
-                    props.append(Prop(.series, try propValue(e, scope)))
-                case nil where i == 0:
-                    props.append(Prop(.chartType, try propValue(e, scope)))
-                default:
-                    plain.append(a)
+                case "options": explicitOptions = e
+                case let label? where Codegen.chartOptionLabels.contains(label): optionFields.append((label, e))
+                case nil where i == 0 && kind == .chartLegend: props.append(Prop(.series, try propValue(e, scope)))
+                case nil where i == 0: props.append(Prop(.chartType, try propValue(e, scope)))
+                default: plain.append(a)
                 }
             }
             if let base = explicitOptions {
@@ -1913,8 +1729,7 @@ struct Codegen {
             if kind == .button { labelProps.append(Prop(.lineLimit, .constant(.int(1)))) }
             let label = add(Node(kind: .text, props: labelProps))
             children.append(label)
-        default:
-            throw error("\(kind) takes no positional arguments", loc)
+        default: throw error("\(kind) takes no positional arguments", loc)
         }
     }
 
@@ -1990,8 +1805,7 @@ struct Codegen {
             let (b, s) = literal(base, scope)
             guard case let .list(items) = b, k >= 0, k < items.count else { return nil }
             return (items[k], s)
-        default:
-            return nil
+        default: return nil
         }
     }
 
@@ -2004,9 +1818,7 @@ struct Codegen {
         }
         let rule = advice ?? Codegen.bindingAdvice(nil, "binding")
         guard case let .binding(name, l) = e else { throw error("expected a $binding: " + rule, Codegen.location(of: e) ?? loc) }
-        if let (ast, s) = scope?.lookupParam(name) {
-            return try bindingSlot(ast, l, s, advice: advice)
-        }
+        if let (ast, s) = scope?.lookupParam(name) { return try bindingSlot(ast, l, s, advice: advice) }
         guard scope?.declaresOwn(name) != true, let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
         return .binding(s)
     }
@@ -2038,17 +1850,7 @@ struct Codegen {
         return .constant(.int(Int(slot)))
     }
 
-    static let physicsLabels: Set<String> = ["gravity", "bounds", "scale", "paused", "pauseAnimations", "substeps", "hz", "seed", "maxBodies", "inertia", "fields", "eventPairs", "camera", "world", "timeScale", "tickHz", "layers", "continuous"]
-    static let deformableLabels: Set<String> = ["pressure", "compressibility", "stiffness", "particles", "tear", "pinned", "material", "category", "mask", "breakImpulse", "drag"]
-    static let bodyTypes: Set<String> = ["dynamic", "static", "kinematic", "sensor", "breakable", "soft", "rope", "chain", "cloth", "fluid", "particles", "platformer", "custom"]
-    static let physicsMaterials: Set<String> = ["rubber", "ice", "wood", "metal", "jelly"]
-    static let bodyLabels = Set(["type", "shape", "density", "friction", "restitution", "bullet", "sensor", "fixedRotation", "linearDamping", "angularDamping", "gravityScale", "velocity", "spin", "drag", "radius", "events", "rolling", "collide", "oneWay", "minArea", "layer", "collidesWith"])
-        .union(platformerLabels)
-        .union(deformableLabels)
-    static let platformerLabels: Set<String> = ["speed", "acceleration", "airControl", "jumpHeight", "coyote", "buffer", "slope", "airJumps", "keys", "snap", "fallGravity", "lowJumpGravity", "maxFall"]
     static let letterLabels: Set<String> = ["hertz", "damping", "catchAfter", "gravityScale", "density", "friction", "restitution", "linearDamping", "angularDamping", "collide"]
-    static let jointLabels: Set<String> = ["to", "kind", "at", "anchor", "length", "min", "max", "hertz", "damping", "lower", "upper", "motor", "torque", "axis", "collide", "links", "width", "color", "force", "ratio", "pulleyAnchor", "breakImpulse"]
-    static let jointKinds: Set<String> = ["spring", "distance", "revolute", "weld", "rope", "prismatic", "wheel", "motor", "mouse", "pulley", "gear"]
     static let chartOptionLabels: Set<String> = ["dualAxis", "xFormat", "currency", "rate", "zoomable", "zoomed", "zoomToPie", "header", "title", "style", "animated", "loading", "skeletonSeries", "error", "strings", "minRange", "paged"]
 
     static let paddingLabels: [String: PropKey] = ["h": .paddingH, "horizontal": .paddingH, "v": .paddingV, "vertical": .paddingV, "top": .paddingTop, "bottom": .paddingBottom, "leading": .paddingLeading, "trailing": .paddingTrailing, "left": .paddingLeading, "right": .paddingTrailing, "all": .padding]
@@ -2232,16 +2034,14 @@ struct Codegen {
         if collectsWarnings, let known = Codegen.effectOptions[m.name] { reportUnknownOptions(m.args, of: "." + m.name, known: known, docs: m.name, loc: m.loc, scope: scope) }
         if Codegen.argumentModifiers.contains(m.name) { return try modifierArguments(m, props: &props, scope: scope) }
         switch ComposedModifier.byName[m.name] {
-        case .onMove:
-            throw error(".onMove applies to a for loop", m.loc)
+        case .onMove: throw error(".onMove applies to a for loop", m.loc)
         case .onChange:
             if m.args.contains(where: { $0.label == "of" }) { return try valueChange(m, props: &props, scope: scope) }
             return try modifierArguments(m, props: &props, scope: scope)
         case .geometry:
             guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else { throw error(".geometry takes one state binding: .geometry($size)", m.loc) }
             props.append(Prop(.geometryBinding, try slotTarget(e, ".geometry takes one state binding: .geometry($size)", m.loc, scope)))
-        case .game:
-            throw error("unknown modifier .game; use Tilemap(\"name\") or Sprite(\"sheet\")", m.loc)
+        case .game: throw error("unknown modifier .game; use Tilemap(\"name\") or Sprite(\"sheet\")", m.loc)
         case .bold:
             guard case let .expr(condition)? = m.args.first?.value else { return props.append(Prop(.fontWeight, .constant("bold"))) }
             props.append(Prop(.fontWeight, try propValue(Codegen.boldWeight(condition), scope)))
@@ -2279,8 +2079,7 @@ struct Codegen {
             var revealActions: [[StmtAST]] = []
             for a in m.args {
                 switch a.value {
-                case let .action(stmts):
-                    revealActions.append(stmts)
+                case let .action(stmts): revealActions.append(stmts)
                 case let .expr(e):
                     if a.label == "exclusive" {
                         guard case let .bool(b)? = try constant(e, scope) else { throw error("exclusive: must be a constant Bool", a.loc ?? m.loc) }
@@ -2354,9 +2153,9 @@ struct Codegen {
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("body takes values, not actions", a.loc ?? m.loc) }
                 let label = a.label ?? (i == 0 ? "type" : "")
-                guard Codegen.bodyLabels.contains(label) else { throw error("unknown body argument \(label.isEmpty ? "#\(i + 1)" : label) (\(Codegen.bodyLabels.sorted().joined(separator: ", ")))", a.loc ?? m.loc) }
+                guard LoomSyntax.bodyLabels.contains(label) else { throw error("unknown body argument \(label.isEmpty ? "#\(i + 1)" : label) (\(LoomSyntax.bodyLabels.sorted().joined(separator: ", ")))", a.loc ?? m.loc) }
                 if ["type", "shape", "material"].contains(label), case let .enumCase(c, _) = e {
-                    let allowed: Set<String> = label == "type" ? Codegen.bodyTypes : (label == "material" ? Codegen.physicsMaterials : ["box", "circle", "capsule", "rounded"])
+                    let allowed: Set<String> = label == "type" ? LoomSyntax.bodyTypes : (label == "material" ? LoomSyntax.physicsMaterials : ["box", "circle", "capsule", "rounded"])
                     guard allowed.contains(c) else { throw error("body \(label) is one of \(allowed.sorted().map { "." + $0 }.joined(separator: ", "))", a.loc ?? m.loc) }
                 }
                 fields.append((label, e))
@@ -2376,9 +2175,9 @@ struct Codegen {
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("joint takes values, not actions", a.loc ?? m.loc) }
                 let label = a.label ?? (i == 0 ? "to" : "")
-                guard Codegen.jointLabels.contains(label) else { throw error("unknown joint argument \(label.isEmpty ? "#\(i + 1)" : label) (\(Codegen.jointLabels.sorted().joined(separator: ", ")))", a.loc ?? m.loc) }
-                if label == "kind", case let .enumCase(c, _) = e, !Codegen.jointKinds.contains(c) {
-                    throw error("joint kind is one of \(Codegen.jointKinds.sorted().map { "." + $0 }.joined(separator: ", "))", a.loc ?? m.loc)
+                guard LoomSyntax.jointLabels.contains(label) else { throw error("unknown joint argument \(label.isEmpty ? "#\(i + 1)" : label) (\(LoomSyntax.jointLabels.sorted().joined(separator: ", ")))", a.loc ?? m.loc) }
+                if label == "kind", case let .enumCase(c, _) = e, !LoomSyntax.jointKinds.contains(c) {
+                    throw error("joint kind is one of \(LoomSyntax.jointKinds.sorted().map { "." + $0 }.joined(separator: ", "))", a.loc ?? m.loc)
                 }
                 fields.append((label, e))
             }
@@ -2428,8 +2227,7 @@ struct Codegen {
         case .glyphRange:
             guard m.args.count == 2, m.args.allSatisfy({ $0.label == nil }), case let .expr(from) = m.args[0].value, case let .expr(to) = m.args[1].value else { throw error("glyphRange takes the first and the end UTF-16 index of the glyphs to draw: glyphRange(from, to)", m.loc) }
             props.append(Prop(.glyphRange, try propValue(.list([from, to]), scope)))
-        case .snapshotSource:
-            props.append(Prop(.snapshotSource, try snapshotSourceValue(m.args, scope: scope, loc: m.loc)))
+        case .snapshotSource: props.append(Prop(.snapshotSource, try snapshotSourceValue(m.args, scope: scope, loc: m.loc)))
         case .rowPin:
             var fields: [(String, ExprAST)] = []
             for a in m.args {
@@ -2651,8 +2449,7 @@ struct Codegen {
         if m.args.isEmpty || m.name == "fillWidth" || m.name == "fillHeight" {
             switch m.name {
             case "border": props.append(Prop(.borderWidth, .constant(1))); props.append(Prop(.borderColor, .constant("separator")))
-            case "grow", "fill", "flexible":
-                props.append(Prop(.grow, .constant(1)))
+            case "grow", "fill", "flexible": props.append(Prop(.grow, .constant(1)))
             case "fillWidth": props.append(Prop(.maxWidth, .constant("infinity")))
             case "fillHeight": props.append(Prop(.maxHeight, .constant("infinity")))
             case "shadow": props.append(Prop(.shadow, .constant(6)))
@@ -2686,7 +2483,7 @@ struct Codegen {
         switch name {
         case "reveal", "onSwipeDrag": return .onReveal
         case "accessibilityAction": return .onAccessibilityAction
-        case let name? where name == "onMove" || actionModifierNames.contains(name): return PropKey.named(name) ?? .onTap
+        case let name? where name == "onMove" || LoomSyntax.actionModifierNames.contains(name): return PropKey.named(name) ?? .onTap
         default: return .onTap
         }
     }
@@ -2696,10 +2493,9 @@ struct Codegen {
         "windowInput": ["kind", "dx", "dy", "phase", "precise", "over", "momentum"],
     ]
 
-    static let actionModifierNames = ["onTap", "onChange", "onMenu", "onLongPress", "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onHover", "onDrag", "onSwipe", "onSwipeDrag", "onFocus", "onLink", "onTextAction", "onRemove", "onScrub", "onPage", "onDrop", "onDropHover", "onZoom", "onZoomOut", "reveal", "onReveal", "accessibilityAction", "onAccessibilityAction", "onAccessibilityPress", "onAppear", "onDisappear", "onFlight"]
 
     static func modifierActionKey(_ name: String) -> PropKey? {
-        guard actionModifierNames.contains(name) else { return nil }
+        guard LoomSyntax.actionModifierNames.contains(name) else { return nil }
         return actionKey(name)
     }
 
@@ -2738,7 +2534,7 @@ struct Codegen {
         let lowered = name.lowercased()
         let limit = max(2, name.count / 3)
         var scored: [(name: String, distance: Int)] = []
-        for candidate in actionModifierNames {
+        for candidate in LoomSyntax.actionModifierNames {
             let distance = editDistance(lowered, candidate.lowercased())
             if distance <= limit { scored.append((candidate, distance)) }
         }
@@ -2817,9 +2613,7 @@ struct Codegen {
             swap(&code, &codeBuffer)
         }
         if let value = try constant(e, scope, &code) { return .constant(value) }
-        if !foldExceeded, exprs.count == expressionCount, code.count <= 4096 {
-            return .expr(internExpr(code))
-        }
+        if !foldExceeded, exprs.count == expressionCount, code.count <= 4096 { return .expr(internExpr(code)) }
         return nil
     }
 
@@ -2849,9 +2643,7 @@ struct Codegen {
     mutating func fieldIndexRef(_ index: ExprAST?, _ scope: Scope) throws -> Int32 {
         guard let index else { return internExpr([.push(.null)]) }
         let code = try expressionCode(index, scope)
-        if code.count == 1, case .push(.null) = code[0] {
-            return internExpr([.push(.string(""))])
-        }
+        if code.count == 1, case .push(.null) = code[0] { return internExpr([.push(.string(""))]) }
         return internExpr(code)
     }
 
@@ -2878,8 +2670,7 @@ struct Codegen {
         private let codeHash: Int
 
         init(code: [Instr], index: Int32) {
-            self.code = code
-            self.index = index
+            (self.code, self.index) = (code, index)
             var hasher = Hasher()
             for i in code.indices { code[i].hash(into: &hasher) }
             codeHash = hasher.finalize()
@@ -2924,12 +2715,9 @@ struct Codegen {
         switch name {
         case "Double", "Int", "Float", "CGFloat", "Int64", "Number":
             return ". Numbers need no casts: / is real division (7 / 2 is 3.5) and whole results print without a fraction; use floor, round or fixed(x, 0) for whole numbers and parseInt or parseDouble for strings"
-        case "String":
-            return ". Use str(x) or \"\\(x)\""
-        case "Bool":
-            return ". Compare instead, for example x != 0"
-        default:
-            return ""
+        case "String": return ". Use str(x) or \"\\(x)\""
+        case "Bool": return ". Compare instead, for example x != 0"
+        default: return ""
         }
     }
 
@@ -2998,8 +2786,7 @@ struct Codegen {
         case let .enumCase(name, _):
             foldExceeded = false
             return .string(name)
-        default:
-            try emit(e, scope, &code)
+        default: try emit(e, scope, &code)
         }
         foldExceeded = false
         if code.count == 1, case let .push(value) = code[0] {
@@ -3181,8 +2968,7 @@ struct Codegen {
         switch try fieldRoute(base, name, loc, scope, &code) {
         case .emitted:
             return
-        case let .literalField(value, origin):
-            try emit(value, origin, &code)
+        case let .literalField(value, origin): try emit(value, origin, &code)
         case let .identifier(prefix, site, reference):
             try emitIdentifier(prefix, site, reference, scope, &code)
             code.append(.field(name))
@@ -3282,8 +3068,7 @@ struct Codegen {
             case .slot, .local: return true
             default: return false
             }
-        default:
-            return false
+        default: return false
         }
     }
 
@@ -3426,92 +3211,61 @@ struct Codegen {
 
     static func builtinArityProblem(_ fn: Builtin, name: String, count: Int) -> String? {
         switch fn {
-        case .jsonParse, .jsonEncode, .dateParse, .parseInt, .parseDouble:
-            return count == 1 ? nil : "\(name) takes one argument"
-        case .dateFormat, .dateDayRange:
-            return (1...2).contains(count) ? nil : "\(name) takes a date and an optional time zone"
-        case .regexExtract:
-            return (2...3).contains(count) ? nil : "regexExtract takes string, pattern and optional group"
-        case .regexFindAll:
-            return (2...4).contains(count) ? nil : "regexFindAll takes string, pattern, optional limit and optional group"
-        case .mergeRecord:
-            return (1...16).contains(count) ? nil : "mergeRecord takes 1…16 records"
-        case .indexOf:
-            return (2...3).contains(count) ? nil : "indexOf takes a text or a list, the part to find and an optional start index"
-        case .removeAt:
-            return count == 2 ? nil : "removeAt takes a list and an index"
-        case .oklch:
-            return count == 1 ? nil : "oklch takes an sRGB colour [r, g, b]"
-        case .luma:
-            return count == 1 ? nil : "luma takes one colour: \"#rrggbb\" or [r, g, b]"
+        case .jsonParse, .jsonEncode, .dateParse, .parseInt, .parseDouble: return count == 1 ? nil : "\(name) takes one argument"
+        case .dateFormat, .dateDayRange: return (1...2).contains(count) ? nil : "\(name) takes a date and an optional time zone"
+        case .regexExtract: return (2...3).contains(count) ? nil : "regexExtract takes string, pattern and optional group"
+        case .regexFindAll: return (2...4).contains(count) ? nil : "regexFindAll takes string, pattern, optional limit and optional group"
+        case .mergeRecord: return (1...16).contains(count) ? nil : "mergeRecord takes 1…16 records"
+        case .indexOf: return (2...3).contains(count) ? nil : "indexOf takes a text or a list, the part to find and an optional start index"
+        case .removeAt: return count == 2 ? nil : "removeAt takes a list and an index"
+        case .oklch: return count == 1 ? nil : "oklch takes an sRGB colour [r, g, b]"
+        case .luma: return count == 1 ? nil : "luma takes one colour: \"#rrggbb\" or [r, g, b]"
         case .oklchToRGB:
             return (1...3).contains(count) ? nil : "oklchToRGB takes an OKLCH colour [l, c, h], optional steps and an optional chroma factor"
-        case .log:
-            return (1...2).contains(count) ? nil : "log takes a positive number and an optional base"
-        case .darker, .lighter:
-            return (1...2).contains(count) ? nil : "\(name) takes a colour and an optional amount 0…1"
-        case .mix:
-            return (2...3).contains(count) ? nil : "mix takes two colours and an optional amount 0…1 of the second"
-        case .mixColors:
-            return count == 3 || count == 4 ? nil : "mixColors takes two colours, a fraction from 0 to 1 and an optional space \"hsb\""
+        case .log: return (1...2).contains(count) ? nil : "log takes a positive number and an optional base"
+        case .darker, .lighter: return (1...2).contains(count) ? nil : "\(name) takes a colour and an optional amount 0…1"
+        case .mix: return (2...3).contains(count) ? nil : "mix takes two colours and an optional amount 0…1 of the second"
+        case .mixColors: return count == 3 || count == 4 ? nil : "mixColors takes two colours, a fraction from 0 to 1 and an optional space \"hsb\""
         case .textRuns:
             return (2...3).contains(count) ? nil : "textRuns takes a string, a list of marks with UTF-16 offset and length, and an optional base span record"
-        case .bitAnd, .bitOr, .bitXor, .shiftLeft, .shiftRight, .wrapMul, .hash32:
-            return count == 2 ? nil : "\(fn) takes two integers"
+        case .bitAnd, .bitOr, .bitXor, .shiftLeft, .shiftRight, .wrapMul, .hash32: return count == 2 ? nil : "\(fn) takes two integers"
         case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiNormalize, .keyLabel:
             return count == 1 ? nil : "\(fn) takes one argument"
-        case .emojiWithSkinTone:
-            return count == 2 ? nil : "emojiWithSkinTone takes an emoji and a skin tone modifier"
-        case .dateParts:
-            return (1...2).contains(count) ? nil : "dateParts takes Unix seconds and an optional time zone"
-        case .shortTime:
-            return (2...3).contains(count) ? nil : "shortTime takes an hour, a minute and an optional locale"
-        case .uses12HourClock:
-            return (0...1).contains(count) ? nil : "uses12HourClock takes an optional locale"
-        case .datePattern:
-            return (1...2).contains(count) ? nil : "datePattern takes a date template and an optional locale"
+        case .emojiWithSkinTone: return count == 2 ? nil : "emojiWithSkinTone takes an emoji and a skin tone modifier"
+        case .dateParts: return (1...2).contains(count) ? nil : "dateParts takes Unix seconds and an optional time zone"
+        case .shortTime: return (2...3).contains(count) ? nil : "shortTime takes an hour, a minute and an optional locale"
+        case .uses12HourClock: return (0...1).contains(count) ? nil : "uses12HourClock takes an optional locale"
+        case .datePattern: return (1...2).contains(count) ? nil : "datePattern takes a date template and an optional locale"
         case .formatDatePattern:
             return (2...5).contains(count) ? nil : "formatDatePattern takes Unix seconds, a date pattern, an optional locale, an optional time zone and an optional calendar (\"locale\" or \"current\")"
         case .formatPercent:
             return (1...3).contains(count) ? nil : "formatPercent takes a fraction, an optional maximum of fraction digits and an optional locale"
-        case .formatCompactNumber:
-            return (1...2).contains(count) ? nil : "formatCompactNumber takes an integer and an optional locale"
-        case .currencyName:
-            return (1...2).contains(count) ? nil : "currencyName takes a currency code and an optional locale"
+        case .formatCompactNumber: return (1...2).contains(count) ? nil : "formatCompactNumber takes an integer and an optional locale"
+        case .currencyName: return (1...2).contains(count) ? nil : "currencyName takes a currency code and an optional locale"
         case .formatUnits:
             return (2...6).contains(count) ? nil : "formatUnits takes an integer, its decimals, optional maximum and minimum fraction digits and optional decimal and grouping separators"
         case .formatDate:
             return (1...4).contains(count) ? nil : "formatDate takes Unix seconds, a style or date template, an optional locale and an optional time zone"
         case .percentEncode:
             return (1...2).contains(count) ? nil : "percentEncode takes a text and an optional set: \"path\", \"segment\", \"query\", \"fragment\", \"host\" or \"unreserved\""
-        case .placeDisc:
-            return count == 1 ? nil : "placeDisc takes one record: size, step, margin, rects, discs, mode and the fields of the mode"
-        case .capitalize:
-            return count == 1 ? nil : "capitalize takes one string"
-        case .symbolAvailable:
-            return count == 1 ? nil : "symbolAvailable takes one SF Symbol name"
-        case .imageSize:
-            return count == 1 ? nil : "imageSize takes one image name"
+        case .placeDisc: return count == 1 ? nil : "placeDisc takes one record: size, step, margin, rects, discs, mode and the fields of the mode"
+        case .capitalize: return count == 1 ? nil : "capitalize takes one string"
+        case .symbolAvailable: return count == 1 ? nil : "symbolAvailable takes one SF Symbol name"
+        case .imageSize: return count == 1 ? nil : "imageSize takes one image name"
         case .count, .str, .upper, .lower, .trim, .isEmpty, .utf16, .keys, .first, .last, .reverse, .unique,
              .abs, .round, .floor, .ceil, .hex, .compact, .sin, .cos, .tan, .sqrt,
              .sha256, .uuid, .base64, .base64Decode, .formatFileSize:
             return count == 1 ? nil : "\(name) takes one argument"
         case .contains, .startsWith, .endsWith, .split, .regexMatches, .zip, .chunk, .atan2, .pow:
             return count == 2 ? nil : "\(name) takes two arguments"
-        case .formatCurrency:
-            return (1...2).contains(count) ? nil : "formatCurrency takes an amount and a currency code"
-        case .relativeDate:
-            return (1...2).contains(count) ? nil : "relativeDate takes Unix seconds and reference Unix seconds"
-        case .clamp, .replace, .filterEq:
-            return count == 3 ? nil : "\(name) takes three arguments"
+        case .formatCurrency: return (1...2).contains(count) ? nil : "formatCurrency takes an amount and a currency code"
+        case .relativeDate: return (1...2).contains(count) ? nil : "relativeDate takes Unix seconds and reference Unix seconds"
+        case .clamp, .replace, .filterEq: return count == 3 ? nil : "\(name) takes three arguments"
         case .join, .sum, .sort, .range, .random, .fixed, .formatNumber, .formatDuration:
             return (1...2).contains(count) ? nil : "\(name) takes one or two arguments"
-        case .slice, .substring, .padStart, .padEnd:
-            return (2...3).contains(count) ? nil : "\(name) takes two or three arguments"
-        case .hsl:
-            return (3...4).contains(count) ? nil : "\(name) takes a hue, a saturation, a lightness and an optional alpha"
-        default:
-            return nil
+        case .slice, .substring, .padStart, .padEnd: return (2...3).contains(count) ? nil : "\(name) takes two or three arguments"
+        case .hsl: return (3...4).contains(count) ? nil : "\(name) takes a hue, a saturation, a lightness and an optional alpha"
+        default: return nil
         }
     }
 
@@ -3596,9 +3350,7 @@ struct Codegen {
     }
 
     mutating func action(_ stmts: [StmtAST], _ scope: Scope, exclusive: Bool = false) throws -> Int32 {
-        if exclusive || needsCPS(stmts) {
-            return try compileAsyncAction(stmts, scope, exclusive: exclusive)
-        }
+        if exclusive || needsCPS(stmts) { return try compileAsyncAction(stmts, scope, exclusive: exclusive) }
         let ops = try actionOps(stmts, scope)
         let a = Action(ops: ops, exclusive: exclusive)
         let index = Int32(actions.count)
@@ -3678,8 +3430,7 @@ struct Codegen {
                let expected = try fieldType(holder, field, loc) {
                 try requireType(value, expected, scope: scope, loc: loc)
             }
-        default:
-            break
+        default: break
         }
     }
 
@@ -3761,23 +3512,19 @@ struct Codegen {
             } else {
                 ops.append(.set(slot: try slot(name, l, scope: scope), expr: try exprRef(.binary(op, .ident(name, l), e), scope)))
             }
-        case let .toggle(name, l):
-            ops.append(.toggle(slot: try changedSlot(name, l, scope: scope)))
-        case let .append(name, e, l):
-            ops.append(.append(slot: try changedSlot(name, l, scope: scope), expr: try exprRef(e, scope)))
+        case let .toggle(name, l): ops.append(.toggle(slot: try changedSlot(name, l, scope: scope)))
+        case let .append(name, e, l): ops.append(.append(slot: try changedSlot(name, l, scope: scope), expr: try exprRef(e, scope)))
         case let .remove(name, e, l): ops.append(.remove(slot: try changedSlot(name, l, scope: scope), index: try exprRef(e, scope)))
         case let .setIndex(name, i, e, l):
             ops.append(.setIndex(slot: try changedSlot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
         case let .setField(name, i, f, e, l):
             ops.append(.setField(slot: try changedSlot(name, l, scope: scope), index: try fieldIndexRef(i, scope), field: f, expr: try exprRef(e, scope)))
         case let .emit(name, args): ops.append(.emit(name: name, args: try exprRefs(args, scope)))
-        case let .cancelTimer(name, loc):
-            ops.append(.cancelTimer(expr: try exprRef(.ident(name, loc), scope)))
+        case let .cancelTimer(name, loc): ops.append(.cancelTimer(expr: try exprRef(.ident(name, loc), scope)))
         case let .host(name, args, l):
             let index = try hostFunction(name, args.count, kind: .action, l, module: scope.module)
             ops.append(.host(function: index, args: try exprRefs(args, scope)))
-        case .timer, .animate, .ifElse, .awaitStmt, .forEach, .tryCatch, .callAction, .returnStmt:
-            break
+        case .timer, .animate, .ifElse, .awaitStmt, .forEach, .tryCatch, .callAction, .returnStmt: break
         }
     }
 }

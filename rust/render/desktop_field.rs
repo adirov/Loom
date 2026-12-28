@@ -12,10 +12,99 @@ use loom_render::{
         field_geometry::{FieldBytes, FieldLayout, Line, Placement, ShapedField},
         field_speech::FieldSpeech,
     },
-    runtime::{Align, Bindings, DisplayLayer, Op, PageLayout, Rgba, Size, SpokenField},
+    runtime::{Align, Bindings, DisplayLayer, Op, PageLayout, Point, Rgba, Size, SpokenField},
     search_icon::IconMark,
 };
-use std::ops::{Range, RangeInclusive};
+use icu_segmenter::GraphemeClusterSegmenter;
+use loom_bridge::{GlyphEdges, InstanceId, Letter, Row as TypedRow, Rows, TypingHost};
+use std::{
+    cell::RefCell,
+    ops::{Range, RangeInclusive},
+};
+
+struct Laid {
+    units: Range<usize>,
+    y: f64,
+    height: f64,
+    letters: Vec<Letter>,
+    continued: bool,
+}
+
+thread_local! {
+    static LAID: RefCell<Option<(InstanceId, f64, Vec<Laid>)>> = const { RefCell::new(None) };
+}
+
+fn clusters(text: &str) -> Vec<usize> {
+    GraphemeClusterSegmenter::new().segment_str(text).skip(1).collect()
+}
+
+fn laid_rows(identity: InstanceId) -> Rows {
+    LAID.with_borrow(|laid| {
+        let Some((_, visible, lines)) = laid.as_ref().filter(|laid| laid.0 == identity) else {
+            return Rows::default();
+        };
+        let rows = lines
+            .iter()
+            .map(|line| {
+                let right_to_left = line.letters.first().is_some_and(|letter| letter.rtl);
+                TypedRow {
+                    units: line.units.clone(),
+                    y: line.y,
+                    height: line.height,
+                    right_to_left,
+                    places: CaretPlaces::new(&line.letters, right_to_left, line.continued),
+                }
+            })
+            .collect();
+        Rows { rows, visible_height: *visible }
+    })
+}
+
+fn laid_spot(identity: InstanceId, point: Point, word: bool) -> Option<usize> {
+    if word && let Some(offset) = LAID.with_borrow(|laid| {
+        let (_, _, lines) = laid.as_ref().filter(|laid| laid.0 == identity)?;
+        let line = lines.iter().find(|line| (line.y..line.y + line.height).contains(&point.y))?;
+        let letter = line.letters.iter().find(|l| {
+            (l.leading.min(l.trailing)..l.leading.max(l.trailing)).contains(&point.x)
+        })?;
+        Some(letter.start)
+    }) {
+        return Some(offset);
+    }
+    laid_rows(identity).caret_at(point)
+}
+
+fn lay(shown: &str, prefix: usize, typed: &str, row: TextLine, bytes: Range<usize>) -> (Range<usize>, Vec<Letter>) {
+    let end = prefix + typed.len();
+    let start = bytes.start.clamp(prefix, end);
+    let mut last = bytes.end.clamp(start, end);
+    let line = &shown[start..last];
+    last -= line.len() - line.trim_end_matches(['\n', '\r', '\u{2028}', '\u{2029}']).len();
+    let unit = |byte: usize| shown[prefix..byte].encode_utf16().count();
+    let x = |byte: usize| f64::from(row.x + text::loom_text_x(row.block, row.line, byte as u32));
+    let line = &shown[start..last];
+    let mut at = start;
+    let letters = clusters(line)
+        .into_iter()
+        .map(|next| {
+            let next = start + next;
+            let glyph = text::loom_text_glyph(row.block, row.line, at as u32);
+            let following = (next < last)
+                .then(|| text::loom_text_glyph(row.block, row.line, next as u32).start as usize);
+            let edges = GlyphEdges {
+                byte: glyph.start as usize,
+                left: f64::from(row.x + glyph.left),
+                right: f64::from(row.x + glyph.right),
+                rtl: glyph.backwards,
+                count: glyph.glyphs as usize,
+            };
+            let letter = Letter::from_glyph(unit(at)..unit(next), at, [x(at), x(next)], edges, following);
+            at = next;
+            letter
+        })
+        .collect();
+    (unit(start)..unit(last), letters)
+}
 
 const MISSPELLED: Rgba = [1., 59. / 255., 48. / 255., 1.];
 const MISSPELLED_DARK: Rgba = [1., 69. / 255., 58. / 255., 1.];
@@ -182,6 +271,26 @@ pub(super) fn paint(
     };
     let rows = typed_rows(layout, layer, rows);
     let lines = typed_lines(rows, area);
+    if let (Some(active), Some(first)) = (active, rows.first()) {
+        loom_bridge::set_typing_host(TypingHost { clusters, rows: laid_rows, spot: laid_spot });
+        let typed = active.edit.text();
+        let mut shown = active.prefix.clone();
+        shown.push_str(typed);
+        let ascent = f64::from(text::loom_text_ascent(first.block));
+        let height = ascent + f64::from(text::loom_text_descent(first.block));
+        let laid = rows
+            .iter()
+            .zip(&lines)
+            .enumerate()
+            .map(|(i, (row, line))| {
+                let (units, letters) = lay(&shown, active.prefix.len(), typed, *row, line.start..line.end);
+                let continued = lines.get(i + 1).is_some_and(|next| next.start == line.end)
+                    && !shown.get(..line.end).is_some_and(|before| before.ends_with('\n'));
+                Laid { units, y: f64::from(row.baseline) - ascent, height, letters, continued }
+            })
+            .collect();
+        LAID.set(Some((active.identity, area.height, laid)));
+    }
     let shape = Shape::new(rows, &lines, prefix, edit);
     let field = shape.layout(area, align)?;
     let mut inks = FieldInks::from_theme(&layout.theme, Ink::NONE, Ink::NONE);

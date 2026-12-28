@@ -73,6 +73,17 @@ extension LoomGlideFollower {
 }
 
 extension CALayer {
+    static let listMoveEntrance = "loom.listMove.enter"
+
+    func fadeInListMove(curve: LoomCurve) {
+        if (animation(forKey: "appear") as? CABasicAnimation)?.keyPath == "opacity" {
+            removeAnimation(forKey: "appear")
+        }
+        let fade = curve.animation(keyPath: "opacity", from: 0, to: opacity)
+        fade.beginTime = convertTime(CACurrentMediaTime(), from: nil)
+        add(fade, forKey: CALayer.listMoveEntrance)
+    }
+
     var hasRowContent: Bool {
         guard !isHidden, opacity > 0 else { return false }
         guard self is FlatLayer, contents == nil, (backgroundColor?.alpha ?? 0) == 0 else { return true }
@@ -124,9 +135,6 @@ extension ScrollLayer {
 
     func releaseRate() { if holdsRate { removeAnimation(forKey: LoomLayerScrollMotion.rateHoldKey) } }
 
-    func installFlight(from displacement: CGFloat, at begin: TimeInterval, duration: Double, timing: LoomTiming?, screenRate: Int, bottom: Bool, target: CGFloat) {
-        installNavigation(Self.flight(displacement, begin, duration, timing, screenRate), bottom: bottom, target: target)
-    }
     static func flight(_ displacement: CGFloat, _ begin: Double, _ duration: Double, _ timing: LoomTiming?, _ screenRate: Int) -> CABasicAnimation {
         let a: CABasicAnimation
         if let timing {
@@ -265,7 +273,7 @@ extension ScrollLayer {
         lastOffset = CGPoint(x: -1, y: -1)
     }
 
-    func installReveal(from p0: CGFloat, to target: CGFloat, near: Bool, offset: CGFloat, serial: Int, completion: @escaping () -> Void) {
+    func installReveal(from p0: CGFloat, to target: CGFloat, near: Bool, serial: Int, completion: @escaping () -> Void) {
         let a = LoomRevealMotion.position(near: near)
         let displacement = LoomScrollFlightTiming.revealDisplacement(from: p0, target: target, scale: contentsScale)
         a.fromValue = NSValue(point: CGPoint(x: 0, y: displacement))
@@ -278,7 +286,7 @@ extension ScrollLayer {
             cancelReveal()
             completion()
         }
-        installNavigation(a, bottom: false, target: offset, key: LoomRevealMotion.key + String(serial))
+        installNavigation(a, bottom: false, key: LoomRevealMotion.key + String(serial))
     }
 }
 
@@ -345,17 +353,16 @@ final class LoomRustScrollBars {
 
     private func attach(_ index: Int, _ element: Element) {
         let holder = bars[index].holder
-        var frame = CGRect.zero
-        guard let last = page.lastLayer(of: element, frame: &frame), let parent = last.superlayer else { return holder.removeFromSuperlayer() }
+        guard let frame = page.shownFrame(of: element), let last = page.lastLayer(of: element), let parent = last.superlayer else { return holder.removeFromSuperlayer() }
         if holder.superlayer !== parent || bars[index].last != ObjectIdentifier(last) {
             LoomLayerTransaction.begin(animated: false)
             parent.insertSublayer(holder, above: last)
             LoomLayerTransaction.commit()
             bars[index].last = ObjectIdentifier(last)
         }
-        if holder.bounds.size != frame.size { holder.bounds.size = frame.size }
-        let place = parent.convert(frame.origin, from: root), origin = parent.bounds.origin
-        bars[index].place = CGPoint(x: place.x - origin.x, y: place.y - origin.y)
+        let place = parent.convert(frame, from: root), origin = parent.bounds.origin
+        if holder.bounds.size != place.size { holder.bounds.size = place.size }
+        bars[index].place = CGPoint(x: place.minX - origin.x, y: place.minY - origin.y)
         move(index)
     }
 

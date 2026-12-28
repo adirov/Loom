@@ -1,0 +1,12 @@
+state clipped = false
+ScrollView {
+    List {
+        for i in [1] key i {
+            HStack {
+                ZStack { Image("peer:1").frame(width: 60, height: 60).id("avatar") }
+                    .frame(width: 32, height: 32).cornerRadius(16).clip(clipped).id("mask")
+                Text("Peer").id("name")
+            }.id("row")
+        }
+    }
+}

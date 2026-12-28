@@ -53,10 +53,11 @@ fn departure(d: &Departure, time: f64) -> String {
             "{text} {:?} {:?} {} {:?} {} {} {}",
             c.frame, c.container_width, c.mirrored, c.own, c.animation, c.update_duration, c.blur_limit
         ),
+        ExitStyle::OnlyMoved => "only moved".into(),
         ExitStyle::Fade(curve) => format!("{curve:?}"),
     };
     let poses = [0.0, 0.05, 0.4].map(|later| (d.motion.pose(time + later), d.motion.moves(time + later)));
-    format!("{:?} {:?} {} {} {} {style} {poses:?}", d.element, d.owner, d.sinks, d.lifts, d.settled)
+    format!("{:?} {:?} {} {} {style} {poses:?}", d.element, d.owner, d.lifts, d.settled)
 }
 
 fn source(s: &Source, slides: &ExitSlides, time: f64) -> String {
@@ -103,7 +104,7 @@ impl<'a> Shown<'a> {
 
     fn exits(&self, time: f64) -> (Vec<String>, String) {
         let exits = &self.scene.exits;
-        let samples = exits.samples.iter().map(|s| (s.zoom, s.host, s.time, s.id, s.frame, s.pose, s.sinks));
+        let samples = exits.samples.iter().map(|s| (s.zoom, s.host, s.time, s.id, s.frame, s.pose, s.before));
         let samples: Vec<_> = samples.collect();
         let sources = exits.sources.iter().map(|s| source(s, &exits.slides, time)).collect();
         (sources, format!("{samples:?} {} {:?}", exits.active.len(), self.scene.wake))

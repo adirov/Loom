@@ -44,9 +44,7 @@ indirect enum LoomType: Hashable, CustomStringConvertible {
 }
 
 struct FunctionTypes {
-    let parameters: [String: LoomType]
-    let result: LoomType?
-    let generics: Set<String>
+    let parameters: [String: LoomType], result: LoomType?, generics: Set<String>
 
     var isHigherOrder: Bool { parameters.values.contains(.named("fn")) }
 }
@@ -57,15 +55,11 @@ struct TypeDeclaration {
         case enumeration(Set<String>)
     }
 
-    let shape: Shape
-    let loc: Location
-    let payloads: [String: LoomType]
+    let shape: Shape, loc: Location, payloads: [String: LoomType]
     let orderedCases: [String]
 
     init(shape: Shape, loc: Location, payloads: [String: LoomType], orderedCases: [String] = []) {
-        self.shape = shape
-        self.loc = loc
-        self.payloads = payloads
+        (self.shape, self.loc, self.payloads) = (shape, loc, payloads)
         self.orderedCases = orderedCases
     }
 
@@ -128,12 +122,6 @@ extension Parser {
     }
 }
 
-struct TypeCompletion: Error {
-    static let marker = "@loomCompleteMember"
-    let fields: [(String, String)]
-    let isEnum: Bool
-}
-
 extension Codegen {
     var checksTypes: Bool {
         (!file.types.isEmpty && !preludeTypesOnly) || !file.stateTypes.isEmpty || !file.functionTypes.isEmpty
@@ -155,8 +143,7 @@ extension Codegen {
         switch type {
         case let .named(name):
             guard LoomType.builtins.contains(name) || file.types[name] != nil || generics.contains(name) else { throw error("unknown type \(name)", loc) }
-        case let .optional(type), let .list(type):
-            try validateType(type, loc, generics: generics)
+        case let .optional(type), let .list(type): try validateType(type, loc, generics: generics)
         case let .dictionary(key, value):
             try validateType(key, loc, generics: generics)
             try validateType(value, loc, generics: generics)
@@ -476,8 +463,7 @@ extension Codegen {
             case "log": return .optional(.named("double"))
             case "darker", "lighter", "mix", "mixColors": return .optional(.named("string"))
             case "textRuns": return .optional(.list(.named("record")))
-            case "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight", "wrapMul", "hash32":
-                return .optional(.named("int"))
+            case "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight", "wrapMul", "hash32": return .optional(.named("int"))
             case "percentEncode": return .optional(.named("string"))
             case "placeDisc": return .optional(.list(.named("double")))
             case "capitalize": return .named("string")
@@ -486,14 +472,12 @@ extension Codegen {
             case "splitWhitespace": return .list(.named("string"))
             case "codepoints": return .list(.named("int"))
             case "fromCodepoints": return .optional(.named("string"))
-            case "emojiStripSkinTone", "emojiWithSkinTone", "emojiNormalize", "keyLabel":
-                return .named("string")
+            case "emojiStripSkinTone", "emojiWithSkinTone", "emojiNormalize", "keyLabel": return .named("string")
             case "dateParts": return .optional(.named("record"))
             case "uses12HourClock": return .optional(.named("bool"))
             case "shortTime", "datePattern", "formatPercent", "currencyName", "formatUnits", "formatCompactNumber", "formatDatePattern":
                 return .optional(.named("string"))
-            case "removeAt", "$removeAt":
-                return arguments.first.map(infer) ?? .unknown
+            case "removeAt", "$removeAt": return arguments.first.map(infer) ?? .unknown
             case "filter", "sort", "sortBy", "reverse", "slice", "unique":
                 let type = arguments.first.map(infer) ?? .unknown
                 switch type.unwrapped {
@@ -502,8 +486,7 @@ extension Codegen {
                     if case .record? = declaration(type) { return .unknown }
                     return type
                 }
-            case "first", "last", "find", "minBy", "maxBy":
-                return arguments.first.map { infer($0).iterated ?? .unknown } ?? .unknown
+            case "first", "last", "find", "minBy", "maxBy": return arguments.first.map { infer($0).iterated ?? .unknown } ?? .unknown
             case "str", "string", "trim", "upper", "lower", "join", "format", "l10n", "tr": return .named("string")
             case "count", "len", "round", "floor", "ceil": return .named("int")
             default: return .unknown

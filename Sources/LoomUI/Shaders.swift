@@ -356,23 +356,23 @@ public final class LoomShaders {
         if made.finish() { batchCount += 1 }
     }
 
-    static func refresh(after renderer: Renderer? = nil) {
+    static func refresh(after host: LoomShaderHost? = nil) {
         guard let s = instance else { return }
         autoreleasepool {
             batched {
                 for state in s.states.all {
-                    if let renderer, state.fill || renderer.isPiece, state.hostRenderer !== renderer { continue }
-                    if let inputs = state.inputs, renderer == nil || inputs.renderer === renderer { inputs.refresh() }
+                    if let host, state.fill || host.isPiece, state.shaderHost !== host { continue }
+                    if host == nil || state.shaderHost === host { state.inputs?.refresh() }
                     state.refresh()
                 }
             }
         }
     }
 
-    static func refreshElementInputs(after renderer: Renderer) {
+    static func refreshElementInputs(after host: LoomShaderHost) {
         guard LoomShaderTextures.elementCaptures > 0, let s = instance else { return }
         for state in s.states.all {
-            guard let inputs = state.inputs, inputs.capturesElements, inputs.renderer === renderer else { continue }
+            guard let inputs = state.inputs, inputs.capturesElements, state.shaderHost === host else { continue }
             inputs.refresh()
         }
     }
@@ -450,25 +450,10 @@ public final class LoomShaders {
 }
 
 final class LoomShaderSet: LoomManualTicks {
-    private struct Entry {
-        weak var state: LoomShaderState?
-    }
-    private var entries: [ObjectIdentifier: Entry] = [:]
-
-    func add(_ s: LoomShaderState) { entries[ObjectIdentifier(s)] = Entry(state: s) }
-
-    func remove(_ s: LoomShaderState) { entries[ObjectIdentifier(s)] = nil }
-
-    var all: [LoomShaderState] {
-        var live: [LoomShaderState] = []
-        live.reserveCapacity(entries.count)
-        for entry in entries.values {
-            if let state = entry.state { live.append(state) }
-        }
-        if live.count != entries.count { entries = entries.filter { $0.value.state != nil } }
-        return live
-    }
-
+    private var entries = LoomWeakSet<LoomShaderState>()
+    func add(_ s: LoomShaderState) { entries.insert(s) }
+    func remove(_ s: LoomShaderState) { entries.remove(s) }
+    var all: [LoomShaderState] { entries.live }
     var isEmpty: Bool { all.isEmpty }
 
     func tick() {
@@ -716,7 +701,7 @@ final class LoomShaderState {
     var still = false
     private(set) var stillKey: Int?
     weak var owner: LoomLayer?
-    weak var hostRenderer: Renderer?
+    weak var shaderHost: LoomShaderHost?
     var name = ""
     var library: Int?
     var budget: Double = 0.008
@@ -854,7 +839,7 @@ final class LoomShaderState {
         if passUsers == 0 { LoomPassTexturePool.shared.drain() }
     }
 
-    private func setPasses(_ new: [LoomShaderPass], curve: LoomCurve?) {
+    func setPasses(_ new: [LoomShaderPass], curve: LoomCurve?) {
         guard new != passes else { return }
         if let curve, draws > 0, LoomShaderPass.sameShape(new, passes) {
             passTween.begin(from: shownPasses, curve: curve)
@@ -940,7 +925,7 @@ final class LoomShaderState {
     var trippedKey: String { "\(library ?? 0):\(name)" }
 
     @discardableResult
-    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil) -> Bool {
+    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil, uniforms: [Float]? = nil) -> Bool {
         let spec = LoomShaderSpec(v)
         setClock(LoomShaderClock(spec.clock))
         maxFps = spec.clampedFps
@@ -965,7 +950,7 @@ final class LoomShaderState {
         } else if instances != nil {
             setInstances(nil, curve: nil)
         }
-        var packed = LoomShaderState.pack(spec.args, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
+        var packed = uniforms ?? LoomShaderState.pack(spec.args, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
         if let pointer, let index = pointer.shaderArgument {
             LoomShaderArguments.inject(pointer.argument, at: index, into: &packed)
         }
@@ -1003,10 +988,7 @@ final class LoomShaderState {
         mirror(owner)
         if fill {
             if owner.bounds.size != drawnSize || owner.contentsScale != drawnScale { needsDraw = true }
-            if needsDraw { draw() }
-            return
-        }
-        if currentSignature() != signature || (needsDraw && texture == nil) {
+        } else if currentSignature() != signature || (needsDraw && texture == nil) {
             needsCapture = true
             LoomShaders.scheduleCaptures()
             return
@@ -1030,7 +1012,15 @@ final class LoomShaderState {
 
     private func currentSignature() -> Int {
         var h = Hasher()
-        hashOwn(into: &h)
+        h.combine(contents.map { ObjectIdentifier($0 as AnyObject) })
+        h.combine(background.map { $0.components ?? [] } ?? [])
+        h.combine(borderWidth)
+        if let owner = owner {
+            h.combine(owner.bounds.width); h.combine(owner.bounds.height)
+            h.combine(owner.cornerRadius)
+            h.combine(owner.masksToBounds)
+            h.combine(owner.contentsScale)
+        }
         LoomShaderState.hash(source, into: &h)
         return h.finalize()
     }
@@ -1059,25 +1049,14 @@ final class LoomShaderState {
         if let metalLayer { LoomShaderState.shape(metalLayer, like: frameLayer) }
     }
 
-    private func hashOwn(into h: inout Hasher) {
-        h.combine(contents.map { ObjectIdentifier($0 as AnyObject) })
-        h.combine(background.map { $0.components ?? [] } ?? [])
-        h.combine(borderWidth)
-        if let owner = owner {
-            h.combine(owner.bounds.width)
-            h.combine(owner.bounds.height)
-            h.combine(owner.cornerRadius)
-            h.combine(owner.masksToBounds)
-            h.combine(owner.contentsScale)
-        }
-    }
-
     private static func hash(_ l: CALayer, into h: inout Hasher) {
         guard let subs = l.sublayers else { h.combine(0); return }
         h.combine(subs.count)
         for s in subs {
             h.combine(ObjectIdentifier(s))
-            h.combine(s.frame.origin.x); h.combine(s.frame.origin.y); h.combine(s.frame.width); h.combine(s.frame.height)
+            let frame = s.frame, origin = s.bounds.origin
+            h.combine(frame.origin.x); h.combine(frame.origin.y); h.combine(frame.width); h.combine(frame.height)
+            h.combine(origin.x); h.combine(origin.y)
             h.combine(s.isHidden)
             h.combine(s.opacity)
             h.combine(s.cornerRadius)
@@ -1102,9 +1081,7 @@ final class LoomShaderState {
 
     static var keepsCaptures = false
     private(set) var lastCapture: CGImage?
-    private(set) var captures = 0
-    private(set) var draws = 0
-    private(set) var refreshes = 0
+    private(set) var captures = 0, draws = 0, refreshes = 0
     private var framesInFlight = 0
 
     private static func pixelSize(_ owner: LoomLayer) -> SIMD2<Int> {
@@ -1116,21 +1093,15 @@ final class LoomShaderState {
         guard needsCapture, let owner = owner else { return }
         let size = LoomShaderState.pixelSize(owner)
         preparedSize = size
-        if software {
-            texture = nil
-            renderer = nil
-            return
-        }
         let scale = owner.contentsScale
         let pw = size.x, ph = size.y
-        let shaders = LoomShaders.shared
-        guard pw > 0, ph > 0, pw <= 8192, ph <= 8192, let queue = shaders.queue else {
+        guard !software, pw > 0, ph > 0, pw <= 8192, ph <= 8192, let queue = LoomShaders.shared.queue else {
             texture = nil
             renderer = nil
             return
         }
         if texture == nil || texture!.width != pw || texture!.height != ph {
-            texture = shaders.makeTexture(width: pw, height: ph, renderTarget: true)
+            texture = LoomShaders.shared.makeTexture(width: pw, height: ph, renderTarget: true)
         }
         let space = displaySpace
         if drawSpace !== space {
@@ -1644,15 +1615,11 @@ extension LoomLayer {
     func beginShading() -> LoomShaderState {
         if let s = shader { return s }
         let s = LoomShaderState(owner: self)
-        s.contents = super.contents
-        s.background = super.backgroundColor
-        s.borderWidth = super.borderWidth
+        (s.contents, s.background, s.borderWidth) = (super.contents, super.backgroundColor, super.borderWidth)
         for sub in sublayers ?? [] { s.source.addSublayer(sub) }
         s.source.frame = bounds
         shader = s
-        super.contents = nil
-        super.backgroundColor = nil
-        super.borderWidth = 0
+        (super.contents, super.backgroundColor, super.borderWidth) = (nil, nil, 0)
         LoomLayerRedirects.shade(self)
         return s
     }
@@ -1667,14 +1634,28 @@ extension LoomLayer {
         s.dropStill()
         s.dropFrames()
         for sub in s.source.sublayers ?? [] { addSublayer(sub) }
-        super.contents = s.contents
-        super.backgroundColor = s.background
-        super.borderWidth = s.borderWidth
+        (super.contents, super.backgroundColor, super.borderWidth) = (s.contents, s.background, s.borderWidth)
         LoomShaderTicker.shared.remove(s)
     }
 }
 
-extension Renderer {
+protocol LoomEffectHost: AnyObject {
+    var hostView: LoomHost? { get }
+    var root: CALayer { get }
+    var scale: CGFloat { get }
+    var theme: LoomTheme { get }
+    var themeGeneration: Int { get }
+    var trust: LoomTrust { get }
+}
+
+protocol LoomShaderHost: LoomEffectHost {
+    var isPiece: Bool { get }
+    var nativeKinds: Set<NodeKind> { get }
+    var shaderLibrary: Int? { get set }
+    var portableShaders: Set<String> { get set }
+}
+
+extension LoomShaderHost {
     func loadShaders(of document: Document, ready: @escaping () -> Void) {
         var meta = document.meta
         var shaders = LoomShaderCode.shaders(in: meta)
@@ -1695,51 +1676,34 @@ extension Renderer {
         return (shadedFrameInRoot(owner, frame: owner.bounds).map { CGRect(origin: CGPoint(x: $0.minX + r.minX, y: $0.minY + r.minY), size: r.size) }) ?? owner.convert(r, to: root)
     }
 
-    func applyShader(_ l: LoomLayer, _ e: Element, _ style: ElementStyle) {
-        let v = style.shader
-        guard v != .null else {
-            if l.shader != nil { l.endShading() }
-            return
-        }
+    func bindShader(_ l: LoomLayer, _ kind: NodeKind, _ v: Value, packed: [Float]? = nil) {
+        guard v != .null else { return l.endShading() }
         let spec = LoomShaderSpec(v), name = spec.name, trusted = trust == .app
         let library = trusted || portableShaders.contains(name) ? shaderLibrary : nil
-        let hasTextures = spec.textures != .null
-        let textures = hasTextures ? LoomShaderTextureSpec.list(spec.textures) : nil
-        if hasTextures && (!trusted || textures == nil) {
-            l.endShading()
-            return
-        }
+        let hasTextures = spec.textures != .null, textures = hasTextures ? LoomShaderTextureSpec.list(spec.textures) : nil
+        if hasTextures && (!trusted || textures == nil) { return l.endShading() }
         let software = LoomShaders.softwarePasses && LoomSoftwarePasses.accepts(v, name: name)
-        guard !(l is ScrollLayer), !nativeKinds.contains(e.kind),
+        guard !(l is ScrollLayer), !nativeKinds.contains(kind),
               trusted || LoomShaderCode.curated.contains(name) || portableShaders.contains(name),
               software || LoomShaders.isAvailable && !LoomShaders.shared.tripped.contains("\(library ?? 0):\(name)")
-                && (spec.instances != .null ? LoomShaders.shared.instancePipeline(name, library: library, place: spec.place) : LoomShaders.shared.pipeline(name, library: library)) != nil else {
-            if l.shader != nil { l.endShading() }
-            return
-        }
+                && (spec.instances != .null ? LoomShaders.shared.instancePipeline(name, library: library, place: spec.place) : LoomShaders.shared.pipeline(name, library: library)) != nil
+        else { return l.endShading() }
         let s = l.beginShading()
-        if s.software != software {
-            s.software = software
-            s.dropStill()
-            s.dropFrames()
-        }
+        if s.software != software { s.software = software; s.dropStill(); s.dropFrames() }
         #if DEBUG || LOOM_TEST_CLOCK
         if let clock = (hostView as? LoomView)?.frameClock, clock.manual { s.useManualTime(clock) }
         #endif
         s.library = library
-        if let textures, s.inputs?.specs != textures {
-            s.inputs = LoomShaderTextures(textures, renderer: self, state: s, replacing: s.inputs)
-            s.invalidateInputs()
-        } else if !hasTextures, s.inputs != nil {
-            s.inputs = nil
+        let sameHost = s.shaderHost === self
+        if s.inputs?.specs != textures || (!sameHost && s.inputs != nil) {
+            s.inputs = textures.map { LoomShaderTextures($0, state: s, replacing: sameHost ? s.inputs : nil) }
             s.invalidateInputs()
         }
         s.budget = trusted ? 0.008 : 0.002
         s.trusted = trusted
-        s.host = hostView as? LoomView
-        s.hostRenderer = self
+        s.host = hostView as? LoomView; s.shaderHost = self
         let curve = l.animating && !CATransaction.disableActions() ? l.curve : nil
-        if !s.update(v, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve) { l.endShading() }
+        if !s.update(v, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve, uniforms: trusted ? packed : nil) { l.endShading() }
     }
 }
 

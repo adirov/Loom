@@ -87,6 +87,11 @@ impl super::Scene {
 }
 
 impl Meter {
+    pub(crate) fn draws_static_paths(&self) -> bool {
+        !self.animated && !self.twist && !self.holes.cutout && self.holes.badge.is_none()
+            && self.icon.is_none() && self.cancel.is_none()
+    }
+
     pub fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
         let property = |key| {
             props
@@ -248,14 +253,19 @@ pub(super) fn draw(
         pen.open(Effect::Composite(frame));
     }
     if let Some(bg) = paint.background.shown() {
-        pen.put(Step::Fill {
-            shell: Shell {
-                frame,
-                radii: [d / 2.; 4],
-                smooth: false,
-            },
-            color: theme.rgba(bg),
-        });
+        if pen.scene().native_loops && !model.twist {
+            let path = pen.trace(|tracer| ellipse(Frame { x: 0., y: 0., ..frame }, tracer));
+            pen.put(Step::Path { path, frame, fits: false, fill: Some(theme.rgba(bg)), even_odd: false, stroke: None });
+        } else {
+            pen.put(Step::Fill {
+                shell: Shell {
+                    frame,
+                    radii: [d / 2.; 4],
+                    smooth: false,
+                },
+                color: theme.rgba(bg),
+            });
+        }
     }
     let mut color = theme.color(paint.foreground.or(paint.tint), "white");
     if has_holes && holes.cutout {

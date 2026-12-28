@@ -27,7 +27,8 @@ ZStack(alignment: .topLeading) {{ Rect().fill("#ff0000").frame(width: 36, height
     shown(&source, |nodes| {
         let (id, ink) = nodes.iter().find(|(_, node)| node.style.color == [1., 0., 0., 1.]).unwrap();
         let (_, turn) = nodes.iter().find(|(_, node)| node.style.kind == 6 && node.children.contains(id)).unwrap();
-        (ink.style.frame, turn.style.args)
+        let t = super::leaving::turn_of(&turn.style);
+        (ink.style.frame, [t.a, t.b, t.c, t.d, t.tx, t.ty])
     })
 }
 
@@ -68,4 +69,21 @@ ZStack(alignment: .topLeading) {{ Slider(shown ? {value} : 0, lineWidth: 2).line
         let [x, _, width, _] = shown(&source, |nodes| nodes.iter().find(|(_, node)| node.style.color == [1., 0., 0., 1.]).unwrap().1.style.frame);
         near([x, width], expected);
     }
+}
+
+#[test]
+fn named_gradients_reach_the_host_before_it_supplies_the_colors() {
+    shown(r#"
+        state shown = false
+        VStack(spacing: 0) {
+            if shown {
+                Rect().gradient(space: "card").cornerRadius(0.01, curve: "path").frame(height: 44).fillWidth()
+                Rect().gradient(space: "footer", samples: 2, sampleAt: 0).frame(height: 36).fillWidth()
+            }
+        }.fillWidth().cornerRadius(20, curve: "path").clip()
+    "#, |nodes| {
+        let spaces = nodes.iter().map(|(_, node)| node).filter(|n| n.style.kind == 15)
+            .map(|n| (n.name.as_str(), n.style.frame[3], n.style.args[4], n.style.flags & 4 != 0)).collect::<Vec<_>>();
+        assert_eq!(spaces, [("card", 44., 8., false), ("footer", 36., 2., true)]);
+    });
 }

@@ -54,7 +54,7 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
 
     private func advance(_ seconds: Double) { pass(seconds) }
 
-    private func host() throws -> (LoomView, [String: LoomHostView]) {
+    private func host() throws -> (LoomView, LoomHostView, LoomHostView) {
         let document = try Document(data: LoomCompiler.compile(Self.source).encoded())
         let window = LoomViewWindow(size: Self.pageFrame.size)
         var pages: [String: LoomHostView] = [:]
@@ -66,7 +66,12 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
         window.root.addSubview(view)
         windows.append(window)
         view.updateNow()
-        return (view, pages)
+        return (view, try XCTUnwrap(pages["page:a"]), try XCTUnwrap(pages["page:b"]))
+    }
+
+    private func show(_ progress: Double, in view: LoomView) {
+        view.runtime.set("progress", .double(progress))
+        view.updateNow()
     }
 
     private func expectedFrame(state: LoomCubeState, face index: Int, at progress: CGFloat, of view: LoomHostView) -> (frame: CGRect, scale: CGSize, pose: LoomCubeGeometry.FacePose) {
@@ -86,8 +91,7 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
     }
 
     func testHostedStoryPagesFollowCubeDragInBothDirections() throws {
-        let (view, pages) = try host()
-        let a = try XCTUnwrap(pages["page:a"]), b = try XCTUnwrap(pages["page:b"])
+        let (view, a, b) = try host()
         XCTAssertEqual(a.frame, Self.pageFrame)
         XCTAssertEqual(b.frame, Self.pageFrame)
         XCTAssertFalse(a.isHidden)
@@ -99,8 +103,7 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
             let state = try XCTUnwrap(LoomCubeState(.record(["direction": .string(direction), "box": .list([270, 20, 360, 640].map(Value.double))])))
             for progress in [0.0, 0.1, 0.35, 0.5, 0.8, 1.0] {
                 view.runtime.set("direction", .string(direction))
-                view.runtime.set("progress", .double(progress))
-                view.updateNow()
+                show(progress, in: view)
                 XCTAssertEqual(a.frame, Self.pageFrame)
                 XCTAssertEqual(b.frame, Self.pageFrame)
                 for (index, page) in [a, b].enumerated() {
@@ -122,32 +125,26 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
     }
 
     func testNearEdgeBackfaceIsHiddenEvenWithPositiveOpacity() throws {
-        let (view, pages) = try host()
-        let a = try XCTUnwrap(pages["page:a"]), b = try XCTUnwrap(pages["page:b"])
+        let (view, a, b) = try host()
         view.runtime.set("settle", .bool(false))
-        view.runtime.set("progress", .double(0.01))
-        view.updateNow()
+        show(0.01, in: view)
         XCTAssertFalse(a.isHidden)
         XCTAssertTrue(b.isHidden)
         XCTAssertEqual(b.shownOpacity, 0, accuracy: 1e-6)
 
-        view.runtime.set("progress", .double(0.99))
-        view.updateNow()
+        show(0.99, in: view)
         XCTAssertTrue(a.isHidden)
         XCTAssertEqual(a.shownOpacity, 0, accuracy: 1e-6)
         XCTAssertFalse(b.isHidden)
     }
 
     func testSettleAnimatesOverQuarterSecondAndHidesOutgoingFace() throws {
-        let (view, pages) = try host()
-        let a = try XCTUnwrap(pages["page:a"]), b = try XCTUnwrap(pages["page:b"])
+        let (view, a, b) = try host()
         let state = try XCTUnwrap(LoomCubeState(.record(["direction": .string("left"), "box": .list([270, 20, 360, 640].map(Value.double))])))
-        view.runtime.set("progress", .double(0.3))
-        view.updateNow()
+        show(0.3, in: view)
         XCTAssertFalse(LoomHostMotion.isRunning)
 
-        view.runtime.set("progress", .double(1.0))
-        view.updateNow()
+        show(1.0, in: view)
         XCTAssertTrue(LoomHostMotion.isRunning)
         XCTAssertFalse(a.isHidden)
         XCTAssertFalse(b.isHidden)
@@ -185,18 +182,14 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
     }
 
     func testDragCancelsInFlightSettle() throws {
-        let (view, pages) = try host()
-        let a = try XCTUnwrap(pages["page:a"]), b = try XCTUnwrap(pages["page:b"])
-        view.runtime.set("progress", .double(0.3))
-        view.updateNow()
-        view.runtime.set("progress", .double(1.0))
-        view.updateNow()
+        let (view, a, b) = try host()
+        show(0.3, in: view)
+        show(1.0, in: view)
         XCTAssertTrue(LoomHostMotion.isRunning)
 
         advance(0.05)
         view.runtime.set("settle", .bool(false))
-        view.runtime.set("progress", .double(0.5))
-        view.updateNow()
+        show(0.5, in: view)
         XCTAssertFalse(LoomHostMotion.isRunning)
         XCTAssertNil(a.layer?.animationKeys())
         XCTAssertNil(b.layer?.animationKeys())
@@ -204,12 +197,10 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
         XCTAssertEqual(b.shownOpacity, 0.5, accuracy: 1e-4)
 
         view.runtime.set("settle", .bool(true))
-        view.runtime.set("progress", .double(1.0))
-        view.updateNow()
+        show(1.0, in: view)
         XCTAssertTrue(LoomHostMotion.isRunning)
         advance(0.05)
-        view.runtime.set("progress", .double(0.4))
-        view.updateNow()
+        show(0.4, in: view)
         XCTAssertFalse(LoomHostMotion.isRunning)
         XCTAssertEqual(a.shownOpacity, 0.6, accuracy: 1e-4)
         XCTAssertEqual(b.shownOpacity, 0.4, accuracy: 1e-4)
@@ -217,12 +208,9 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
 
     func testReducedMotionSnapsWithoutAnimating() throws {
         LoomPortableInput.shared.reducesMotion = true
-        let (view, pages) = try host()
-        let a = try XCTUnwrap(pages["page:a"]), b = try XCTUnwrap(pages["page:b"])
-        view.runtime.set("progress", .double(0.3))
-        view.updateNow()
-        view.runtime.set("progress", .double(1.0))
-        view.updateNow()
+        let (view, a, b) = try host()
+        show(0.3, in: view)
+        show(1.0, in: view)
         XCTAssertFalse(LoomHostMotion.isRunning)
         XCTAssertNil(a.layer?.animationKeys())
         XCTAssertNil(b.layer?.animationKeys())
@@ -233,12 +221,9 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
     }
 
     func testCleanupResetsWhenCubeRemovedOrPageUnmountedOrReleased() throws {
-        let (view, pages) = try host()
-        let a = try XCTUnwrap(pages["page:a"]), b = try XCTUnwrap(pages["page:b"])
-        view.runtime.set("progress", .double(0.3))
-        view.updateNow()
-        view.runtime.set("progress", .double(1.0))
-        view.updateNow()
+        let (view, a, b) = try host()
+        show(0.3, in: view)
+        show(1.0, in: view)
         XCTAssertTrue(LoomHostMotion.isRunning)
 
         view.runtime.set("on", .bool(false))
@@ -254,16 +239,14 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
 
         view.runtime.set("on", .bool(true))
         view.runtime.set("settle", .bool(false))
-        view.runtime.set("progress", .double(0.0))
-        view.updateNow()
+        show(0.0, in: view)
         XCTAssertTrue(b.isHidden)
         view.runtime.set("pages", .list([.string("a")]))
         view.updateNow()
         XCTAssertFalse(b.isHidden)
         XCTAssertEqual(b.shownOpacity, 1, accuracy: 1e-6)
 
-        view.runtime.set("progress", .double(0.5))
-        view.updateNow()
+        show(0.5, in: view)
         XCTAssertLessThan(a.shownScale.width, 0.9)
         let elementA = try XCTUnwrap(view.element(id: "a"))
         XCTAssertTrue(view.releaseNative(for: elementA) === a)

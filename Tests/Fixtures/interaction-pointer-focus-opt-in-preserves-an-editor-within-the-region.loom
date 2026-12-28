@@ -1,0 +1,4 @@
+state taps = 0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 80, height: 30).fill(.red).onTap { taps = taps + 1 }
+}.fillWidth().fillHeight()

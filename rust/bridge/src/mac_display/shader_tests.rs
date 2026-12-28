@@ -43,3 +43,51 @@ fn changing_only_the_bevel_pass_scale_updates_the_card() {
 fn an_index_change_alone_does_not_update_the_shader() {
     assert!(!update("aurora"));
 }
+
+#[test]
+fn a_single_identity_blur_binds_its_source_without_a_piece() {
+    let page = motion_tests::test_page(r##"
+        ZStack {
+            ZStack { Rect().fill("#3187ee") }.frame(width: 21, height: 21)
+                .layerEffect("identity", passes: [["blur": [11, 7], "edge": "extend"]])
+            ZStack { Rect().fill("#3187ee") }.frame(width: 21, height: 21)
+                .layerEffect("identity", passes: [["blur": 2, "scale": [1, 0.5], "linear": true, "within": [1, 2, 10, 12]]])
+            ZStack { Rect().fill("#3187ee") }.frame(width: 21, height: 21)
+                .layerEffect("identity", passes: [["blur": 3], ["blur": 4]])
+        }
+    "##);
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let display = open().id;
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(display).unwrap();
+    let state = state.lock().unwrap();
+    let layers: Vec<_> = state.previous.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 41).collect();
+    assert_eq!(layers.len(), 3);
+    assert!(layers.iter().all(|n| !n.children.is_empty()));
+    assert_eq!(layers[0].style.args, [11., 7., 1., 1., 1., 2.]);
+    assert_eq!(layers[1].style.args, [2., 2., 1., 0.5, 7., 2.]);
+    assert_eq!(layers[1].style.color, [1., 2., 10., 12.]);
+    assert_eq!(layers.iter().map(|n| n.style.flags & LAYER_BLUR != 0).collect::<Vec<_>>(), [true, true, false]);
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn fill_resources_carry_the_rust_program_arguments_and_leave_the_node_addressable() {
+    let page = motion_tests::page(include_str!("../../../runtime/tests/fixtures/shader-update.txt").trim());
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let plates: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 29).collect();
+    assert!(!plates.is_empty());
+    for node in plates {
+        assert_ne!(node.instance, node.resource_instance);
+        let mut bytes = [0; 8192];
+        let reply = crate::page::element_into(page, node.resource_instance, &mut bytes);
+        assert_eq!((reply.state, reply.id, bytes[0]), (crate::DONE, 0, 255));
+        let args = &bytes[reply.length - 32 * 8..reply.length];
+        assert!(args.chunks_exact(8).zip(&node.operands[1..]).all(|(a, v)| a == v.to_le_bytes()));
+    }
+    assert!(crate::free(page));
+}

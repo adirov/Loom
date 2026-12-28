@@ -39,6 +39,7 @@ final class PointerReachTests: ScreenTestCase {
                 case 15: out += ".frame(height: \(pick([10, 40, 90])))"
                 case 16: out += ".blend(\"\(pick(["multiply", "destinationOut"]))\")"
                 case 17: out += ".transform(matrix: \(flag()) ? [1, 0.4, -0.7, 1.2, \(number()), 0] : \(pick(["[]", "[0.8, 0, 0, -0.004, 0, 1, 0, 0, 0, 0, 1, 0, 0, 30, 0, 1]", "[0, 0, 0, 1, 0, 0]"])))"
+                case 18: out += ".rowPin(id: \"\(state)\", from: \(next(9)), line: \(pick([0, 40, 120])))"
                 default: out += ".onTap {}"
                 }
             }
@@ -108,6 +109,7 @@ final class PointerReachTests: ScreenTestCase {
             let state = (0..<5).map { "state n\($0) = \([-30, 0, 8, 25, 60][$0])" } + (0..<4).map { "state b\($0) = \($0 % 2 == 0)" } + ["state c0 = 2", "state c1 = 3"]
             let source = state.joined(separator: "\n") + "\nZStack(alignment: .topLeading) {\n\(random.views(4))\n}.frame(width: 260, height: 220)"
             let screen = try open(source, rightToLeft: random.next(3) == 0)
+            let list = try open("ScrollView { List(spacing: 0) { for i in range(20) key i { Rect().frame(width: 200, height: 30) } } }.frame(width: 260, height: 220)")
             for step in 1...14 {
                 for _ in 0...random.next(2) {
                     switch random.next(4) {
@@ -115,10 +117,11 @@ final class PointerReachTests: ScreenTestCase {
                     case 1: screen.runtime.set("b\(random.next(4))", .bool(random.next(2) == 0))
                     case 2: screen.runtime.set("c\(random.next(2))", .int(random.next(5)))
                     default:
-                        let scrolls = everything(screen).filter { $0.kind.isScroll && $0.maxScrollOffset > 0 }
+                        let scrolls = (everything(screen) + [list.runtime.root]).filter { $0.kind.isScroll && $0.maxScrollOffset > 0 }
                         if !scrolls.isEmpty { random.pick(scrolls).scrollOffset.y = CGFloat(random.next(80)) }
                     }
                 }
+                if step % 5 == 1 { screen.pinRows(to: random.next(4) > 0 ? list : nil) }
                 screen.frame(size, scale: 1, time: Double(step) * 0.02)
                 let points = (0..<random.pick([1, 4, 25])).map { _ in CGPoint(x: random.next(300) - 20, y: random.next(260) - 20) }
                 hits += check(screen, points, "seed \(seed), step \(step)\n\(source)")

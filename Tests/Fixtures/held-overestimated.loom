@@ -1,0 +1,5 @@
+ScrollView {
+    List(spacing: 0) {
+        for i in range(80) key i { Rect().frame(height: i == 20 ? 212 : 84) }.rowHeight(525)
+    }
+}.frame(width: 200, height: 500)

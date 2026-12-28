@@ -1,0 +1,13 @@
+state video = true
+ZStack(alignment: .topLeading) {
+    for i in range(6) key i {
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#00ff00").frame(width: 36, height: 36).id("still:\(i)")
+            if video {
+                Media("layer:movie:\(i)").frame(width: 36, height: 36).id("movie:\(i)").hitThrough()
+            }
+        }.frame(width: 36, height: 36).cornerRadius(18).clip()
+            .rowPin(id: str(i), from: i * 5, to: i * 5 + 4, line: 8, edge: .bottom, bottom: 4).id("pin:\(i)")
+    }
+    Media("composer:field").frame(width: 90, height: 20).margin(leading: 60, top: 275)
+}.fillWidth().fillHeight()

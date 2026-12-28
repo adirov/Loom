@@ -302,6 +302,11 @@ final class OpeningPressStageTests: OpenStageTestCase {
         XCTAssertEqual(picked, [])
     }
 
+    private func expectNoPress() throws {
+        XCTAssertNil(view.pressTapEvent)
+        XCTAssertNil(try painter().presses.target)
+    }
+
     func testAPressThatEndsOverAWebPageEndsForTheButton() throws {
         for opens in [false, true] {
             (opensMenu, events) = (opens, [])
@@ -310,11 +315,16 @@ final class OpeningPressStageTests: OpenStageTestCase {
             hold(over)
             XCTAssertNotNil(try painter().presses.target)
             up(over)
-            XCTAssertNil(try painter().presses.target)
-            XCTAssertNil(view.pressTapEvent)
+            try expectNoPress()
             XCTAssertEqual(events.last, "press false 300 170")
             XCTAssertEqual(pane.heard, [])
-            if opens { XCTAssertFalse(menu.isClosed) }
+            if opens {
+                XCTAssertFalse(menu.isClosed)
+                hold(over)
+                click(over)
+                XCTAssertTrue(menu.isClosed)
+                XCTAssertEqual(pane.heard, [])
+            }
             hold(over)
             XCTAssertEqual(pane.heard, [0], "the page under the pointer hears the next moves")
         }
@@ -324,10 +334,12 @@ final class OpeningPressStageTests: OpenStageTestCase {
         let pane = try openBesideAWebPage()
         _ = try pressOpener()
         hold(over)
-        down(over, button: 1)
-        up(over, button: 1)
-        XCTAssertEqual(pane.heard, [1, 2])
-        XCTAssertTrue(menu.isClosed)
+        for expected in [[], [1, 2]] as [[UInt32]] {
+            down(over, button: 1)
+            up(over, button: 1)
+            XCTAssertEqual(pane.heard, expected)
+            XCTAssertTrue(menu.isClosed)
+        }
         XCTAssertNotNil(try painter().presses.target)
         up(over)
         XCTAssertNil(try painter().presses.target)
@@ -379,8 +391,7 @@ final class OpeningPressStageTests: OpenStageTestCase {
         let item = try row(1)
         hold(item)
         mouse(4, 0, 0, 0, 0, 0)
-        XCTAssertNil(view.pressTapEvent)
-        XCTAssertNil(try painter().presses.target)
+        try expectNoPress()
         XCTAssertEqual(events, ["press true 30 20", "open", "press false 30 20"])
         up(item)
         XCTAssertEqual(picked, [])
@@ -393,8 +404,7 @@ final class OpeningPressStageTests: OpenStageTestCase {
         isActive = false
         draw()
         XCTAssertTrue(menu.isClosed, "the window lost the focus")
-        XCTAssertNil(view.pressTapEvent)
-        XCTAssertNil(try painter().presses.target)
+        try expectNoPress()
         isActive = true
         draw()
         up(item)
@@ -476,7 +486,6 @@ final class OpeningPressStageTests: OpenStageTestCase {
         settle()
         up(CGPoint(x: start.x + 5, y: start.y))
         XCTAssertEqual(events, ["press true 30 20", "open", "hold", "press false 35 20"])
-        XCTAssertNil(view.pressTapEvent)
-        XCTAssertNil(try painter().presses.target)
+        try expectNoPress()
     }
 }

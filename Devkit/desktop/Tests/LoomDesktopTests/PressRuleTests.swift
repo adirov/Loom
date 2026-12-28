@@ -57,6 +57,14 @@ final class PressRuleTests: ScreenTestCase {
         XCTAssertNil(screen.pointerPress)
     }
 
+    func testAViewThatLeavesDuringItsPressSilencesNoOther() throws {
+        let screen = try open("state covered = true\nZStack { Rect().onPress { emit(\"below\", pressed) }; if covered { Rect().onPress { covered = false } } }")
+        screen.down(start, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 1)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(press(screen, start), ["below true", "below false"])
+    }
+
     func testADraggedToggleStillTurns() throws {
         let screen = try open("state on = false\nToggle(isOn: $on).frame(width: 200, height: 200).onChange { emit(\"on\", newValue) }")
         XCTAssertEqual(press(screen, CGPoint(x: 40, y: 100), CGPoint(x: 160, y: 100)), ["on true"])

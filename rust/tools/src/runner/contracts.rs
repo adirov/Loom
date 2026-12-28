@@ -28,6 +28,7 @@ struct Outcome {
     fired: Names,
     roles: Names,
     ids: Names,
+    frames: BTreeMap<String, [f64; 4]>,
 }
 
 fn strings<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a str> {
@@ -280,12 +281,15 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
             let mut visited = BTreeSet::new();
             let mut actions = Vec::new();
             let mut finite = true;
+            let mut drawn = BTreeMap::new();
             for (i, inst) in screen.runtime.instances().iter().enumerate() {
                 let Some(node) = screen.doc.nodes.get(inst.node.0 as usize) else {
                     continue;
                 };
                 if let Some(Value::String(id)) = screen.property(i, PropKey::Id) {
                     result.ids.insert(id.to_string());
+                    let f = screen.viewport.bounds(i).0;
+                    drawn.insert(id.to_string(), [f.x, f.y, f.width, f.height]);
                 }
                 let role = screen.property(i, PropKey::AccessibilityRole);
                 let role = role.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -306,6 +310,9 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
                         }
                     }
                 }
+            }
+            for (id, frame) in drawn {
+                result.frames.entry(id).or_insert(frame);
             }
             sizes(c, sample, prelude, screen, &mut result)?;
             result.events.extend(emitted.into_keys());
@@ -571,4 +578,41 @@ mod tests {
         }
         fs::remove_dir_all(folder).unwrap();
     }
+}
+
+/// The report of the `loom_contract_test` tool for one component of the profile: the same
+/// checks as the command, with the frames of the ids the sample drew.
+pub fn test(
+    c: &Value,
+    prelude: Option<&Prelude>,
+    reference: Option<&str>,
+    active: &str,
+) -> Result<Value> {
+    let empty;
+    let prelude = match prelude {
+        Some(p) => p,
+        None => {
+            empty = Prelude::parse("").map_err(|e| e.to_string())?;
+            &empty
+        }
+    };
+    let distinct = reference
+        .filter(|&source| source != active)
+        .map(Prelude::parse)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let reference = reference.map(|_| distinct.as_ref().unwrap_or(prelude));
+    let (outcome, conditional) = compare(c, prelude, reference)?;
+    let list = |v: Vec<String>| Value::list(v.iter().map(|s| Value::string(s)).collect());
+    let frames = outcome.frames.iter().map(|(id, f)| {
+        let numbers = f.iter().map(|n| Value::Double(*n)).collect();
+        (id.as_str().into(), Value::list(numbers))
+    });
+    let mut report = Record::empty();
+    report.set("passed", Value::Bool(outcome.failures.is_empty()));
+    report.set("failures", list(outcome.failures));
+    report.set("frames", Value::Record(Record::from_pairs(frames)));
+    report.set("conditional", list(conditional));
+    report.set("fired", list(outcome.fired.into_iter().collect()));
+    Ok(Value::Record(report))
 }

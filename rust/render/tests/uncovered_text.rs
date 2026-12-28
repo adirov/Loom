@@ -317,6 +317,7 @@ fn an_uncovered_text_asks_for_no_more_frames_of_its_dust() {
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut Letters).unwrap();
         let mut after = |time, event| {
             page.step_inputs(&[], &[TimedInput { time, event }], surface(time), &mut Letters, tap).unwrap();
+            page.step(&[], &[], surface(time), &mut Letters).unwrap();
             let (moves, due) = page.motion_schedule();
             (moves, due - time)
         };

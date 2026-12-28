@@ -142,35 +142,31 @@ extension LoomParagraphShape {
 
     public func textRects(for range: NSRange) -> [(line: Int, rect: CGRect)] {
         rects(for: range) { line, part in
-            let start = line.line.caret(at: part.location)
-            let end = line.line.caret(at: NSMaxRange(part))
-            guard start.primary == end.primary else { return (min(start.primary, end.primary), abs(end.primary - start.primary)) }
-            let left = min(start.primary, start.secondary, end.secondary)
-            return (left, max(start.primary, start.secondary, end.secondary) - left)
-        }
+            let start = line.line.caret(at: part.location), end = line.line.caret(at: NSMaxRange(part))
+            guard start.primary == end.primary else { return [min(start.primary, end.primary)...max(start.primary, end.primary)] }
+            return [min(start.primary, start.secondary, end.secondary)...max(start.primary, start.secondary, end.secondary)]
+        } origin: { lines[$0].frame.minX }
     }
 
     public func coverRects(for range: NSRange) -> [(line: Int, rect: CGRect)] {
-        rects(for: range) { line, part in
-            let start = line.line.caret(at: part.location).primary
-            let end = line.line.caret(at: NSMaxRange(part)).primary
-            return (min(start, end), abs(end - start))
-        } shift: { line in
-            line.isRightToLeft ? size.width - line.frame.width : 0
-        }
+        let origins = glyphOrigins()
+        return rects(for: range) { line, part in
+            let spans = line.line.visualSpans(part, skipsTokens: true), left = spans[0].lowerBound, right = spans[spans.count - 1].upperBound
+            guard let ink = line.line.glyphExtent(of: part), ink.minX < left - 0.5 || ink.maxX > right + 0.5 else { return spans }
+            return [min(left, ink.minX)...max(right, ink.maxX)]
+        } origin: { origins[$0].x }
     }
 
-    private func rects(for range: NSRange, extent: (Line, NSRange) -> (x: CGFloat, width: CGFloat),
-                       shift: (Line) -> CGFloat = { _ in 0 }) -> [(line: Int, rect: CGRect)] {
+    private func rects(for range: NSRange, spans: (Line, NSRange) -> [ClosedRange<CGFloat>], origin: (Int) -> CGFloat) -> [(line: Int, rect: CGRect)] {
         var result: [(line: Int, rect: CGRect)] = []
         for (index, line) in lines.enumerated() {
             let part = NSIntersectionRange(range, line.range)
             guard part.length > 0 else { continue }
             let metrics = line.line.metrics
-            let (x, width) = extent(line, part)
-            let rect = CGRect(x: x + line.frame.minX + shift(line), y: line.frame.minY - line.frame.height + 2,
-                              width: width, height: line.frame.height + ceil(metrics.descent - metrics.leading))
-            result.append((index, rect))
+            for span in spans(line, part) {
+                result.append((index, CGRect(x: span.lowerBound + origin(index), y: line.frame.minY - line.frame.height + 2,
+                                             width: span.upperBound - span.lowerBound, height: line.frame.height + ceil(metrics.descent - metrics.leading))))
+            }
         }
         return result
     }

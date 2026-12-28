@@ -20,6 +20,9 @@ edition = "2024"
 [[bin]]
 name = "loom-proof-pixels"
 path = "{Path(__file__).with_name('main.rs').resolve().as_posix()}"
+[[bin]]
+name = "loom-proof-software"
+path = "{Path(__file__).with_name('software.rs').resolve().as_posix()}"
 [dependencies]
 loom-gpui = {{ path = "{gpui.as_posix()}", features = ["capture","runtime-render"] }}
 loom-render = {{ path = "{(root/'rust/render').as_posix()}" }}

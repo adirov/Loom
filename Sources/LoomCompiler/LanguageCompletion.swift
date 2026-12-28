@@ -105,61 +105,41 @@ struct DocumentSymbols {
     }
 
     struct StateInfo {
-        let name: String
-        let typeName: String?
-        let sourceCall: String?
+        let name: String, typeName: String?, sourceCall: String?
         let range: NSRange
     }
 
     struct FunctionInfo {
-        let name: String
-        let params: [LoomParameterDoc]
-        let returnType: String?
-        let isAsync: Bool
-        let range: NSRange
+        let name: String, params: [LoomParameterDoc], returnType: String?
+        let isAsync: Bool, range: NSRange
     }
 
     struct ComponentInfo {
-        let name: String
-        let params: [LoomParameterDoc]
-        let range: NSRange
+        let name: String, params: [LoomParameterDoc], range: NSRange
     }
 
     struct HandlerInfo {
-        let name: String
-        let params: [String]
-        let range: NSRange
+        let name: String, params: [String], range: NSRange
     }
 
     struct LocalInfo {
-        let name: String
-        let typeName: String?
-        let range: NSRange
+        let name: String, typeName: String?, range: NSRange
         let scopeStart: Int
         var scopeEnd: Int
         var declaration: (tokenIndex: Int, isAction: Bool)? = nil
     }
 
     struct BraceFrame {
-        let scope: CursorScope
-        let startOffset: Int
+        let scope: CursorScope, startOffset: Int
         var endOffset: Int
     }
 
-    let source: String
-    let tokens: [Token]
-    let importedLibraries: Set<String>
-    let moduleAliases: [String: String]
-    let unaliasedModules: [String]
-    let states: [StateInfo]
-    let functions: [FunctionInfo]
-    let components: [ComponentInfo]
-    let handlers: [HandlerInfo]
+    let source: String, tokens: [Token], importedLibraries: Set<String>
+    let moduleAliases: [String: String], unaliasedModules: [String], states: [StateInfo]
+    let functions: [FunctionInfo], components: [ComponentInfo], handlers: [HandlerInfo]
     let types: [String: (fields: [(String, String)], range: NSRange)]
-    let enums: [String: (cases: [String], range: NSRange)]
-    let locals: [LocalInfo]
-    let expressionBodies: [(tokenIndex: Int, parameters: [LocalInfo])]
-    let frames: [BraceFrame]
+    let enums: [String: (cases: [String], range: NSRange)], locals: [LocalInfo]
+    let expressionBodies: [(tokenIndex: Int, parameters: [LocalInfo])], frames: [BraceFrame]
 
     private static let declaringWords: Set<String> = ["import", "type", "enum", "state", "let", "var", "func", "component", "on", "for", "ForEach", "catch"]
 
@@ -171,7 +151,7 @@ struct DocumentSymbols {
         }
     }
 
-    private static let actionModifiers = Set(Codegen.actionModifierNames).union(["onMove", "action"])
+    private static let actionModifiers = Set(LoomSyntax.actionModifierNames).union(["onMove", "action"])
 
     static func scan(_ source: String, tokens cachedTokens: [Token]? = nil) -> DocumentSymbols {
         let tokens: [Token]
@@ -258,9 +238,7 @@ struct DocumentSymbols {
         func hasUnlabelledArg(tokens: [Token], open: Int, close: Int) -> Bool {
             let k = open + 1
             guard k < close else { return false }
-            if case .ident = tokens[k].kind, k + 1 < close, tokens[k + 1].kind == .symbol(":") {
-                return false
-            }
+            if case .ident = tokens[k].kind, k + 1 < close, tokens[k + 1].kind == .symbol(":") { return false }
             return true
         }
 
@@ -594,9 +572,7 @@ struct DocumentSymbols {
         }
         if let deepest {
             if deepest.scope == .typeBody {
-                if let colon = line.lastIndex(of: ":"), !line[colon...].contains(",") {
-                    return .typeAnnotation
-                }
+                if let colon = line.lastIndex(of: ":"), !line[colon...].contains(",") { return .typeAnnotation }
             }
             return deepest.scope
         }
@@ -654,18 +630,27 @@ struct DocumentSymbols {
 
     private func expressionParameters(at offset: Int) -> [LocalInfo] {
         guard let body = expressionBodies.last(where: { tokens[$0.tokenIndex].loc.offset <= offset }) else { return [] }
+        #if LOOM_NO_SWIFT_ENGINE
+        guard let end = endpoint(body.tokenIndex + 1, "expression")?.end else { return [] }
+        return offset <= end ? body.parameters : []
+        #else
         var probe = localDeclarationParser()
         probe.p = body.tokenIndex + 1
-        if (try? probe.expr()) != nil {
-            return offset <= probe.tokens[probe.p - 1].end ? body.parameters : []
-        }
+        if (try? probe.expr()) != nil { return offset <= probe.tokens[probe.p - 1].end ? body.parameters : [] }
         return probe.tok.kind == .eof || offset <= probe.loc.offset ? body.parameters : []
+        #endif
     }
 
     func localForDocumentation(named name: String, at offset: Int) -> LocalInfo? {
+        #if !LOOM_NO_SWIFT_ENGINE
         var parser: Parser?
+        #endif
         for local in localsInScope(at: offset).reversed() where local.name == name {
             guard let declaration = local.declaration, offset >= NSMaxRange(local.range) else { return local }
+            #if LOOM_NO_SWIFT_ENGINE
+            if let reply = endpoint(declaration.tokenIndex, declaration.isAction ? "action" : "view"),
+               (reply.timer == true && isInBlock(openedAfter: local, at: offset)) || offset >= (reply.end ?? .max) { return local }
+            #else
             var probe = parser ?? localDeclarationParser()
             parser = probe
             probe.p = declaration.tokenIndex
@@ -675,6 +660,7 @@ struct DocumentSymbols {
                 _ = try? probe.view()
             }
             if offset >= probe.loc.offset { return local }
+            #endif
         }
         return nil
     }
@@ -683,6 +669,13 @@ struct DocumentSymbols {
         frames.contains { local.range.location < $0.startOffset && $0.startOffset < offset && offset < $0.endOffset }
     }
 
+    #if LOOM_NO_SWIFT_ENGINE
+    private func endpoint(_ index: Int, _ mode: String) -> CompilerReply? {
+        guard tokens.indices.contains(index) else { return nil }
+        return try? CompilerReply.request(["operation": "endpoint", "source": source, "mode": mode, "start": tokens[index].loc.offset,
+                                           "libraries": Array(importedLibraries), "aliases": Array(moduleAliases.keys), "enums": Array(enums.keys)])
+    }
+    #else
     private func localDeclarationParser() -> Parser {
         var parser = Parser(tokens)
         if let last = tokens.last, last.kind != .eof {
@@ -695,6 +688,7 @@ struct DocumentSymbols {
         parser.enumNames = Set(enums.keys)
         return parser
     }
+    #endif
 
     func hasLocalOrState(named name: String, at offset: Int) -> Bool {
         states.contains { $0.name == name } || localsInScope(at: offset).contains { $0.name == name }
@@ -729,14 +723,10 @@ struct DocumentSymbols {
         }
         if trimmed.hasSuffix("=") {
             let target = trimmed.dropLast()
-            if let last = target.last, !"=!<>+-*/".contains(last), let found = lhsEnum(in: target) {
-                return found
-            }
+            if let last = target.last, !"=!<>+-*/".contains(last), let found = lhsEnum(in: target) { return found }
         }
         for op in ["==", "!="] where trimmed.hasSuffix(op) {
-            if let found = lhsEnum(in: trimmed.dropLast(op.count)) {
-                return found
-            }
+            if let found = lhsEnum(in: trimmed.dropLast(op.count)) { return found }
         }
         return nil
     }
@@ -957,6 +947,11 @@ extension LoomCompletion {
     }
 
     private static func loadModuleItems(path: String, alias: String?, resolve: LoomModuleResolver?, sourceID: String?) -> [LoomCompletionItem] {
+        #if LOOM_NO_SWIFT_ENGINE
+        guard let module = try? LoomBuiltinModules.source(path) ?? resolve?(path, sourceID),
+              module.text.utf8.count <= LoomRuntimeLimits.sourceBytes,
+              let exports = try? CompilerReply.request(["operation": "exports", "source": module.text]).exports else { return [] }
+        #else
         let file: FileAST
         if LoomBuiltinModules.isBuiltin(path) {
             guard let module = LoomBuiltinModules.source(path), let parsed = try? LoomBuiltinModules.parsed(module) else { return [] }
@@ -966,30 +961,33 @@ extension LoomCompletion {
                   let parsed = try? FileAST.parseModule(module.text) else { return [] }
             file = parsed
         }
-        let prefix = alias.map { "\($0)." } ?? ""
-        let components = file.components.values.map { c -> LoomCompletionItem in
-            let params = c.params.map { LoomParameterDoc(name: $0.0, type: c.paramTypes[$0.0]?.description, optional: $0.1 != nil) }
-            let sig = "\(prefix)\(c.name)(\(params.map(\.displayLabel).joined(separator: ", ")))"
-            let args = c.params.map { "\($0.0): " }.joined(separator: ", ")
-            let insert = c.params.isEmpty ? "\(c.name)()" : "\(c.name)(\(args))"
-            let doc = LoomDocEntry(name: c.name, qualifiedName: "\(prefix)\(c.name)", category: "Module · \(path)", kind: .component, signature: sig, parameters: params, summary: "Component exported from \(path).", insertTemplate: prefix + insert, sourceLocation: .module(path: path, symbol: c.name))
-            return LoomCompletionItem(label: c.name, insert: insert, detail: "component", kind: .component, signature: sig, summary: doc.summary, doc: doc)
+        let components = file.components.values.map { c in
+            ModuleExport(name: c.name, kind: "component", parameters: c.params.map {
+                .init(name: $0.0, type: c.paramTypes[$0.0]?.description, optional: $0.1 != nil)
+            }, result: nil)
         }
-        let functions = file.functions.map { f -> LoomCompletionItem in
+        let functions = file.functions.map { f in
             let types = file.functionTypes[f.name]
-            let params = f.params.map { LoomParameterDoc(name: $0, type: types?.parameters[$0]?.description) }
-            var sig = "\(prefix)\(f.name)(\(params.map(\.displayLabel).joined(separator: ", ")))"
-            if let ret = types?.result { sig += " -> \(ret.description)" }
-            let insert = "\(f.name)(\(params.map { "\($0.name): " }.joined(separator: ", ")))"
-            let doc = LoomDocEntry(name: f.name, qualifiedName: "\(prefix)\(f.name)", category: "Module · \(path)", kind: .pure, signature: sig, parameters: params, returnType: types?.result?.description, summary: "Function exported from \(path).", insertTemplate: prefix + insert, sourceLocation: .module(path: path, symbol: f.name))
-            return LoomCompletionItem(label: f.name, insert: insert, detail: sig, kind: .pure, signature: sig, summary: doc.summary, doc: doc)
+            return ModuleExport(name: f.name, kind: "function", parameters: f.params.map {
+                .init(name: $0, type: types?.parameters[$0]?.description, optional: false)
+            }, result: types?.result?.description)
         }
-        let constants = file.constantNames.map { name -> LoomCompletionItem in
-            let sig = "let \(prefix)\(name)"
-            let doc = LoomDocEntry(name: name, qualifiedName: "\(prefix)\(name)", category: "Module · \(path)", kind: .value, signature: sig, summary: "Constant exported from \(path).", insertTemplate: prefix + name, sourceLocation: .module(path: path, symbol: name))
-            return LoomCompletionItem(label: name, insert: name, detail: "constant", kind: .value, signature: sig, summary: doc.summary, doc: doc)
-        }
-        return (components + functions + constants).sorted { $0.label < $1.label }
+        let exports = components + functions + file.constantNames.map { ModuleExport(name: $0, kind: "constant", parameters: [], result: nil) }
+        #endif
+        let prefix = alias.map { "\($0)." } ?? ""
+        return exports.map { symbol -> LoomCompletionItem in
+            let name = symbol.name, constant = symbol.kind == "constant", function = symbol.kind == "function"
+            let kind: LoomCompletionItem.Kind = constant ? .value : function ? .pure : .component
+            let params = symbol.parameters.map { LoomParameterDoc(name: $0.name, type: $0.type, optional: $0.optional) }
+            let args = params.map { "\($0.name): " }.joined(separator: ", ")
+            let insert = constant ? name : "\(name)(\(args))"
+            var sig = constant ? "let \(prefix)\(name)" : "\(prefix)\(name)(\(params.map(\.displayLabel).joined(separator: ", ")))"
+            if let result = symbol.result { sig += " -> " + result }
+            let doc = LoomDocEntry(name: name, qualifiedName: prefix + name, category: "Module · \(path)", kind: constant ? .value : function ? .pure : .component,
+                                   signature: sig, parameters: params, returnType: symbol.result, summary: "\(symbol.kind.capitalized) exported from \(path).",
+                                   insertTemplate: prefix + insert, sourceLocation: .module(path: path, symbol: name))
+            return LoomCompletionItem(label: name, insert: insert, detail: function ? sig : symbol.kind, kind: kind, signature: sig, summary: doc.summary, doc: doc)
+        }.sorted { $0.label < $1.label }
     }
 
     static func slotNames(_ source: String) -> [LoomCompletionItem] {
@@ -1004,4 +1002,9 @@ extension LoomCompletion {
             return LoomCompletionItem(label: name, insert: name, detail: "content slot", kind: .keyword, signature: doc.signature, summary: doc.summary, doc: doc)
         }
     }
+}
+
+struct ModuleExport: Decodable {
+    struct Parameter: Decodable { let name: String, type: String?, optional: Bool }
+    let name: String, kind: String, parameters: [Parameter], result: String?
 }

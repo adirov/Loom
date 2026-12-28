@@ -66,15 +66,6 @@ final class PageSectionsTests: DocumentsCase {
         draw()
     }
 
-    private func pan(_ dx: Float, _ dy: Float = 0, at p: CGPoint = CGPoint(x: 240, y: 400)) {
-        if let clock = Desktop.screen?.clock, clock.uptime() != 0 {
-            clock.uptime = { 0 }
-            draw()
-        }
-        scroll(Float(p.x), Float(p.y), dx, dy, true)
-        draw(after: 0.01)
-    }
-
     private func lift() {
         _ = Desktop.stage?.endScroll(.ended) == true || Desktop.screen?.lift() == true
         settle()

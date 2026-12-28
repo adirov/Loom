@@ -109,7 +109,7 @@ public final class Environment: LoomEnvironment {
         } else {
             template = strings[key] ?? count.flatMap { strings[key + ($0 == 1 ? "_one" : "_other")] ?? strings[key + "_countable"] }
         }
-        return template.flatMap { VM.fill($0, args.map(\.text)) }
+        return template.flatMap { LoomText.fill($0, args.map(\.text)) }
     }
 
     public func imageSize(_ name: String) -> CGSize? { sizes(name) }

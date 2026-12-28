@@ -1,0 +1,9 @@
+state side = 100
+state base = 100
+state taps = 0
+state ends = 0
+HStack(spacing: 0) {
+    Rect().fill("#3060c0").frame(width: side).fillHeight().animation(0.3)
+    Rect().fill("#d04040").frame(width: 10).fillHeight().cursor("resizeLeftRight").onTap { taps = taps + 1 }.pressOpacity(1).onDrag { if began { base = side }; side = clamp(base + dx, 40, 200); if ended { ends = ends + 1 } }.id("divider")
+    Rect().fill("#50a050").fillWidth().fillHeight()
+}.fillWidth().fillHeight()

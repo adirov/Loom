@@ -29,13 +29,12 @@ final class OutsideGlassPressTests: XCTestCase {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let origin = LoomHostClock.now
         LoomHostMotion.now = { [unowned self] in origin + time }
-        GlassClock.override = { [unowned self] in time }
+        hold(GlassClock.override, { [unowned self] in time }) { GlassClock.override = $0 }
     }
 
     override func tearDown() {
         stage = nil
         Desktop.leaveStage()
-        GlassClock.override = nil
         super.tearDown()
     }
 

@@ -190,6 +190,21 @@ fn a_press_and_a_release_between_two_frames_leave_no_dim() {
 }
 
 #[test]
+fn a_dim_starts_with_a_frame_and_not_with_a_later_touch() {
+    let mut screen = Screen::open();
+    screen.press(1.001, 20.);
+    screen.release(1.04, 20.);
+    for time in [1.05, 1.06, 1.08] {
+        check(screen.opacity(time, 0), 1.);
+    }
+    screen.press(2.001, 20.);
+    screen.drag(2.04, 20.);
+    for (time, wanted) in [(2.05, 1.), (2.075, 0.67903864), (2.1, 0.6)] {
+        check(screen.opacity(time, 0), wanted);
+    }
+}
+
+#[test]
 fn leaving_a_view_lets_it_go_and_returning_holds_it_again() {
     let mut screen = Screen::open();
     screen.press(1., 20.);

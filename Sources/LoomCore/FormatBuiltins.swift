@@ -548,3 +548,27 @@ extension LoomLocaleFormatters {
         }
     }
 }
+
+extension VM {
+    static func colorComponents(_ value: Value) -> [Double]? {
+        guard let items = value.asList, items.count == 3 else { return nil }
+        let numbers = items.compactMap(\.asFiniteDouble)
+        return numbers.count == 3 ? numbers : nil
+    }
+
+    static func oklch(_ value: Value, nativeFields: Bool = false) -> [Value]? {
+        guard let rgb = colorComponents(value) else { return nil }
+        let linear = rgb.map { value -> Double in
+            let c = Swift.min(Swift.max(value, 0), 1)
+            return c <= 0.04045 ? c / 12.92 : Foundation.pow((c + 0.055) / 1.055, 2.4)
+        }
+        let x = 0.4122214708 * linear[0] + 0.5363325363 * linear[1] + 0.0514459929 * linear[2]
+        let y = 0.2119034982 * linear[0] + 0.6806995451 * linear[1] + 0.1073969566 * linear[2]
+        let z = 0.0883024619 * linear[0] + 0.2817188376 * linear[1] + 0.6299787005 * linear[2]
+        let l = cbrt(x), m = cbrt(y), s = cbrt(z)
+        if nativeFields { return [.double(x), .double(y), .double(z), .double(l), .double(m), .double(s)] }
+        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        return [.double(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s), .double((a * a + b * b).squareRoot()), .double(atan2(b, a))]
+    }
+}

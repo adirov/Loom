@@ -11,7 +11,7 @@ pub use loom_runtime::{
         batch::{Input as PageInput, TimedInput},
         wheel::Phase as WheelPhase,
     },
-    display::{Display, DisplayLayer, FlightGroup, Grid, KeptRange, Op, Pose, Rgba, Speck, Theme},
+    display::{Display, DisplayLayer, FlightGroup, Grid, KeptRange, Op, Pose, Rgba, Speck, TextReveal, Theme},
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
@@ -29,12 +29,15 @@ pub trait Bindings {
     fn token_field(&self, _instance: u32) -> Option<&crate::token_field::Layer> {
         None
     }
+    fn keeps(&self, _commands: std::ops::Range<u32>) -> bool { false }
     fn particle_art(&self, _art: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn pattern_image(&self, _pattern: u32) -> Option<&crate::page_images::ImageAsset> { None }
+    fn row_icon(&self, _label: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn mask_image(&self, _operand: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn segment_icon(&self, _element: u32, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
     fn tooltip(&self) -> Option<DisplayList<'_>> { None }
+    fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] { &[] }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
     fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }
@@ -59,7 +62,7 @@ pub trait Bindings {
         &[]
     }
 
-    fn departing_pictures(&self) -> &[(bool, Picture)] {
+    fn departing_pictures(&self) -> &[Picture] {
         &[]
     }
 
@@ -134,6 +137,9 @@ pub trait Bindings {
     }
     fn text_icons(&self, _layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         Ok(&[])
+    }
+    fn reveal_bands(&self, _instance: u32) -> Result<Option<&[Frame]>, Error> {
+        Ok(None)
     }
     fn placed_picture(&self, _layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
         Ok(None)
@@ -318,7 +324,7 @@ impl Input<'_> {
             return Err(Error::Index);
         }
         let departing = frame.resources.departing_pictures();
-        if departing.len() > MAX_COMMANDS || departing.iter().any(|(_, p)| !p.valid()) {
+        if departing.len() > MAX_COMMANDS || departing.iter().any(|p| !p.valid()) {
             return Err(Error::Resource);
         }
         let departing_before = frame.resources.departing_before();

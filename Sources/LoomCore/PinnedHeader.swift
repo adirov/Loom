@@ -2,9 +2,7 @@ import Foundation
 import LoomGeometry
 
 public final class LoomHeaderPins {
-    private let loops: Set<Int32>
-    private let lists: Set<Int32>
-    private let headers: Set<Int32>
+    private let loops, lists, headers: Set<Int32>
 
     public init(_ document: Document) {
         (loops, lists, headers) = document.uses(.sticky) ? document.memoized("headerPins") { Self.pins(in: document.nodes) } : ([], [], [])
@@ -60,49 +58,54 @@ extension Element {
         return (index, max(0, min(y, end - headerSpan(at: index).end) - rowOffsets[index]))
     }
 
-    public func stickyViews(in row: Element) -> [Element] {
-        guard !stickyNodes.isEmpty else { return [row] }
-        var views: [Element] = [], isMixed = false
-        func visit(_ e: Element) {
-            for child in e.children where !child.style.hidden {
-                if child.kind.isTransparent, child.kind != .forEach {
-                    visit(child)
-                } else if stickyNodes.contains(child.node) {
-                    views.append(child)
-                } else {
-                    isMixed = true
-                }
-            }
-        }
-        visit(row)
-        return isMixed && !views.isEmpty ? views : [row]
-    }
-
-    public var pinnedViews: [Element] { pinnedRow.map { stickyViews(in: $0.row) } ?? [] }
-
-    func headerSpan(at index: Int) -> (lead: CGFloat, end: CGFloat) {
-        let whole: (lead: CGFloat, end: CGFloat) = (0, headerHeight(at: index))
-        guard LayoutEngine.measured(rowHeights[index]), let rows = lazyRows, index < rows.count, let row = rows[index] else { return whole }
-        let views = stickyViews(in: row)
-        guard let header = views.first, header !== row, let first = row.layoutChildren.first else { return whole }
-        let top = first.frame.minY - (first.style.margin?.top ?? 0)
-        let end = views.reduce(top) { max($0, $1.frame.maxY + ($1.style.margin?.bottom ?? 0)) } - top
-        guard end > 0, end <= whole.end else { return whole }
-        return (max(0, header.frame.minY - (header.style.margin?.top ?? 0) - top), end)
-    }
-
-    private func shift(of child: Element, by pin: (Element) -> (row: Element, dy: CGFloat)?) -> CGFloat? {
-        var loop = self, row = child
-        while loop.kind != .forEach {
-            guard loop.kind.isTransparent, let parent = loop.parent else { return nil }
-            row = loop
-            loop = parent
-        }
-        guard let pin = pin(loop), pin.row === row, loop.stickyViews(in: row).contains(where: { $0 === child }) else { return nil }
-        return pin.dy
-    }
-
-    public func pinnedShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedRow } }
-
     public func headerShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedHeader } }
+}
+
+struct RowWindow {
+    let rows: Element
+    let scroll: Element?
+    let horizontal: Bool
+    let translation, top, length: CGFloat
+
+    init?(_ rows: Element, in viewport: CGSize) {
+        guard let list = rows.layoutParent, rows.rowCount > 0, rows.rowOffsets.count == rows.rowCount else { return nil }
+        let horizontal = list.kind == .hlist
+        let leading = list.style.logicalPadding.leading
+        var origin = horizontal ? leading : list.style.padding.top
+        var node = list
+        var scroll: Element?
+        var translation: CGFloat = 0
+        var distorted = false
+        while true {
+            let style = node.style
+            origin += horizontal ? node.frame.minX : node.frame.minY
+            translation += horizontal ? style.offsetX : style.offsetY
+            distorted = distorted || style.rotation != 0 || style.scale != 1 || style.scaleX != 1 || style.scaleY != 1 || style.flipsForRightToLeft
+            guard let parent = node.layoutParent else { break }
+            if parent.kind == (horizontal ? .hscroll : .scroll) {
+                scroll = parent
+                break
+            }
+            node = parent
+        }
+        let frame = scroll?.frame.size ?? viewport
+        let offset = scroll?.scrollPosition ?? 0
+        (self.rows, self.scroll) = (rows, scroll)
+        (self.horizontal, self.translation) = (horizontal, translation)
+        let mirroredExtent = horizontal && list.rightToLeft ? list.frame.width - 2 * leading : nil
+        length = distorted ? .infinity : horizontal ? frame.width : frame.height
+        if distorted { top = 0 } else if let mirroredExtent { top = mirroredExtent - offset + origin + translation - length } else { top = offset - origin - translation }
+    }
+
+    var shownRows: Range<Int> {
+        let first = firstBuiltRow(from: top)
+        return first..<max(first, rows.rowOffsets.prefixEnd { $0 < top + length })
+    }
+
+    func firstRow(from position: CGFloat) -> Int {
+        let row = max(0, rows.rowOffsets.prefixEnd { $0 <= position } - 1)
+        return rows.isLazyGrid ? rows.gridRowStart(row) : row
+    }
+
+    func firstBuiltRow(from position: CGFloat) -> Int { position >= rows.totalHeight && rows.totalHeight > 0 ? rows.rowCount : firstRow(from: position) }
 }

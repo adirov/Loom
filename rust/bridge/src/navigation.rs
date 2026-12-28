@@ -1124,7 +1124,8 @@ fn pending_reveals_do_not_retry_missing_rows_or_confuse_replacements() {
     assert_eq!(pending(true, true, true, true, 4), 4);
 }
 
-pub fn row_content(page: u64, instance: u32, slide: f64) -> Option<ControlRect> {
+pub fn row_content(page: u64, instance: u32, slide: crate::page::Slide) -> Option<ControlRect> {
+    let viewport = crate::page::scroll_frame(page, instance, slide)?;
     crate::page::with_page_snapshot(page, |snapshot| {
         let index = snapshot.layout.element(instance as usize)?;
         let tree = &snapshot.layout.layout.tree;
@@ -1133,11 +1134,11 @@ pub fn row_content(page: u64, instance: u32, slide: f64) -> Option<ControlRect> 
         if !matches!(kind, Kind::Scroll | Kind::HScroll) {
             return None;
         }
-        let (viewport, _) = snapshot.layout.reveal_location(instance, u32::MAX)?;
         let offset = tree.offset(index);
+        let slid = slide.scroll().filter(|slide| slide.instance == instance).map_or(0., |slide| slide.distance);
         Some(ControlRect {
             x: viewport.x - offset.x,
-            y: viewport.y - offset.y - slide,
+            y: viewport.y - offset.y - slid,
             width: viewport.width,
             height: viewport.height,
         })

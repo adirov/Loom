@@ -5,7 +5,9 @@ public enum LoomBuiltinModules {
     public static let names = ["loom:vec3", "loom:vec2", "loom:flight", "loom:wind", "loom:chase", "loom:steer", "loom:weather"]
     private struct Entry {
         let text: String
+        #if !LOOM_NO_SWIFT_ENGINE
         var parsed: FileAST? = nil
+        #endif
     }
 
     private static let lock = NSLock()
@@ -41,6 +43,7 @@ public enum LoomBuiltinModules {
         text(path).map { LoomModuleSource(id: path, text: $0) }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     static func parsed(_ builtin: LoomModuleSource) throws -> FileAST {
         lock.lock()
         defer { lock.unlock() }
@@ -49,6 +52,8 @@ public enum LoomBuiltinModules {
         cache[builtin.id]?.parsed = file
         return file
     }
+
+    #endif
 
     static let noFiles: LoomModuleResolver = { path, _ in
         throw CompileError(message: "module imports other than loom: modules require a resolver", line: 1, column: 1)

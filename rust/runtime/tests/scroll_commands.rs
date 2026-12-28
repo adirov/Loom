@@ -60,6 +60,14 @@ fn play(page: &mut Page<'_>, surface: &mut Surface, step: &str) {
     }
 }
 
+fn answer(recorded: &str) -> &str {
+    match recorded.split_once(" or on Linux and Windows ") {
+        Some((_, desktop)) if cfg!(any(target_os = "linux", target_os = "windows")) => desktop,
+        Some((mac, _)) => mac,
+        None => recorded,
+    }
+}
+
 #[test]
 fn a_scroll_command_moves_what_it_moves_in_swift() {
     let mut lines = include_str!("fixtures/scroll-commands.txt").lines();
@@ -69,6 +77,7 @@ fn a_scroll_command_moves_what_it_moves_in_swift() {
     let mut different = Vec::new();
     for line in lines {
         let [id, still, steps, swift] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        let swift = answer(swift);
         let viewport = Size { width: 200., height: 240. };
         let mut surface = Surface { viewport, reduces_motion: still == "true", ..Surface::default() };
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();

@@ -10,6 +10,7 @@ use super::{
     widgets::Kind,
 };
 use crate::{
+    display::Affine,
     layout::{
         page::{PageLayout, TextPress, TextSpot},
         tree::{Kind as Element, NIL, Tree, bit},
@@ -18,6 +19,86 @@ use crate::{
     session::{EvaluatedProperty, Session},
     values::{Error, Result, Values},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PointerRoute {
+    Platform,
+    Page,
+    Drag,
+}
+
+impl Scene<'_> {
+    fn touches_glass(&self, session: &Session<'_>, at: u32) -> bool {
+        let values = session.values();
+        let instances = session.instances();
+        let above = |at| std::iter::successors(Some(at), |&at: &u32| instances[at as usize].parent);
+        let glass = |at: u32, field| {
+            instances[at as usize].properties.slice(session.properties()).unwrap_or_default().iter().any(|p| {
+                p.key == 87 && values.lookup(p.value, field).ok().is_some_and(|v| values.truth(v).unwrap_or(true))
+            })
+        };
+        above(at).any(|at| glass(at, "interactive"))
+            || (at + 1..instances.len() as u32).any(|inside| glass(inside, "ancestorPress") && above(inside).any(|outer| outer == at))
+    }
+
+    pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool, platform_reorder: bool) -> PointerRoute {
+        let mut walk = super::hit::HitWalk::default();
+        if press && self.bar_at(&mut walk, point).is_some() {
+            return PointerRoute::Platform;
+        }
+        let mut route = PointerRoute::Page;
+        let values = session.values();
+        let instances = session.instances();
+        let props = |id: u32| instances[id as usize].properties.slice(session.properties()).unwrap_or_default();
+        let platform = walk.first(&self.tree, self.root, point, |hit| {
+            let t = &self.targets[hit.instance as usize];
+            if !press && t.is_cursor_field && t.on_text_action.is_none() && !t.scrub_hover
+                && instances[hit.instance as usize].kind != Element::KeyEntry as u8
+            {
+                return false;
+            }
+            if t.is_picker || t.on_text_action.is_some() || t.is_cursor_field || t.scrub_hover
+                || !matches!(t.control.kind, Kind::Other | Kind::Button | Kind::Toggle | Kind::Slider | Kind::StepSlider | Kind::Segments)
+            {
+                return true;
+            }
+            if press {
+                if t.on_drag.is_some() && !t.control.disabled {
+                    route = PointerRoute::Drag;
+                }
+                if t.checks_window || t.on_magnify.is_some() || t.on_rotate.is_some() {
+                    return true;
+                }
+                if t.control.interactive() && (instances[hit.instance as usize].kind == Element::Media as u8 || self.touches_glass(session, hit.instance)) {
+                    return true;
+                }
+                if platform_reorder && std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent)
+                    .any(|at| props(at).iter().any(|p| p.key == 114 && p.action.is_some()))
+                {
+                    return true;
+                }
+                if props(hit.instance).iter().any(|p| match p.key {
+                    288 => p.value == Value::Null || values.truth(p.value).unwrap_or(false),
+                    _ => false,
+                }) {
+                    return true;
+                }
+            }
+            if !t.is_text {
+                return false;
+            }
+            let rich = |attribute| ["link", "action", "spoiler"].iter().any(|key| {
+                values.lookup(attribute, key).ok().is_some_and(|v| values.truth(v).unwrap_or(false))
+            });
+            t.selectable || props(hit.instance).iter().any(|p| match p.value {
+                Value::Spans(id) if matches!(p.key, 125 | 1) => values.spans(id).map_or(true, |s| s.runs.iter().any(|r| rich(r.attributes))),
+                Value::List(id) if matches!(p.key, 125 | 1) => values.list(id).map_or(true, |s| s.iter().any(|&run| rich(run))),
+                _ => false,
+            })
+        });
+        if platform.is_some() { PointerRoute::Platform } else { route }
+    }
+}
 
 fn kind(element: Element) -> Kind {
     match element {
@@ -549,6 +630,20 @@ fn is_descendant_of(nodes: &[HitNode], candidate: u32, ancestor: u32) -> bool {
     false
 }
 
+pub(crate) fn moves_content(page: &PageLayout, e: u32) -> bool {
+    let tree = &page.layout.tree;
+    let kind = tree.n(e).kind;
+    tree.is_pager(e)
+        || kind == Element::Fits
+        || tree.is_lazy(e) && page.pinned_views(e).is_some()
+        || page.pose(e) != crate::display::Pose::default()
+        || page.resting_cube_side(e).is_some()
+        || !kind.transparent()
+            && page.effects.get(&e).is_some_and(|fx| {
+                fx.matrix().is_some() || fx.tilt().is_some() || fx.scroll_path().is_some()
+            })
+}
+
 impl ControlPage {
     pub(crate) fn has_host_pins(&self) -> bool {
         !self.host_pins.is_empty()
@@ -560,6 +655,7 @@ impl ControlPage {
         point: Option<Point>,
         horizontal: bool,
         bounce: bool,
+        slide: Option<crate::page::Scroll>,
     ) -> Result<Option<Option<u32>>> {
         if !page.tilts.is_empty() {
             return Ok(None);
@@ -665,16 +761,7 @@ impl ControlPage {
                 {
                     return Ok(None);
                 }
-                if tree.is_pager(cur)
-                    || n.kind == Element::Fits
-                    || tree.is_lazy(cur) && (page.pinned_views(cur).is_some() || tree.children(cur).len() > 8)
-                    || page.pose(cur) != crate::display::Pose::default()
-                    || page.resting_cube_side(cur).is_some()
-                    || !n.kind.transparent()
-                        && page.effects.get(&cur).is_some_and(|fx| {
-                            fx.matrix().is_some() || fx.tilt().is_some() || fx.scroll_path().is_some()
-                        })
-                {
+                if tree.is_lazy(cur) && tree.children(cur).len() > 8 || moves_content(page, cur) {
                     return Ok(None);
                 }
                 let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
@@ -737,6 +824,7 @@ impl ControlPage {
             point: Point,
             careful: bool,
             elastic: bool,
+            slide: Option<crate::page::Scroll>,
         ) -> Option<u32> {
             let info = ancestors.iter().find(|a| a.element == element)?;
             if info.hidden {
@@ -757,7 +845,8 @@ impl ControlPage {
                 }
                 let next = if matches!(n.kind, Element::Scroll | Element::HScroll) {
                     let off = tree.offset(element);
-                    Point { x: local.x + off.x, y: local.y + off.y }
+                    let slid = slide.filter(|slide| slide.instance == info.instance).map_or(0., |slide| slide.distance);
+                    Point { x: local.x + off.x, y: local.y + off.y + slid }
                 } else {
                     local
                 };
@@ -765,7 +854,7 @@ impl ControlPage {
             };
             for &child in tree.children(element).iter().rev() {
                 if ancestors.iter().any(|a| a.element == child)
-                    && let Some(hit) = walk(tree, ancestors, child, child_point, next_careful, elastic)
+                    && let Some(hit) = walk(tree, ancestors, child, child_point, next_careful, elastic, slide)
                 {
                     return Some(hit);
                 }
@@ -779,7 +868,7 @@ impl ControlPage {
             if elastic && !bounce {
                 break;
             }
-            if let Some(hit) = walk(tree, &ancestors, root, point, true, elastic) {
+            if let Some(hit) = walk(tree, &ancestors, root, point, true, elastic, slide) {
                 return Ok(Some(Some(hit)));
             }
         }
@@ -993,7 +1082,7 @@ impl ControlPage {
                 let slot = self.poses.len() as u32;
                 node.pose = Some(slot);
                 self.paths.push(Ridden { slot, element: e, own });
-                self.poses.push(super::pose::on_path(page.path_shift(e), n.frame, own));
+                self.poses.push(super::pose::on_path(page.scroll_shift(e), n.frame, own));
             }
             if let Some(face) = page.resting_cube_side(e) {
                 node.pose = Some(self.poses.len() as u32);
@@ -1224,7 +1313,7 @@ impl ControlPage {
     fn follow_paths(&mut self, page: &PageLayout) {
         for path in &self.paths {
             let frame = page.layout.tree.n(path.element).frame;
-            self.poses[path.slot as usize] = super::pose::on_path(page.path_shift(path.element), frame, path.own);
+            self.poses[path.slot as usize] = super::pose::on_path(page.scroll_shift(path.element), frame, path.own);
         }
     }
 
@@ -1640,12 +1729,16 @@ impl ControlPage {
     }
 
     pub fn drawn_frame(&self, instance: u32) -> Option<crate::model::Frame> {
-        self.drawn_part(instance, self.nodes.get(instance as usize)?.frame)
+        self.slid_frame(instance, None)
+    }
+
+    pub fn slid_frame(&self, instance: u32, slide: Option<crate::page::Scroll>) -> Option<crate::model::Frame> {
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, slide, |node, frame| self.posed(node, frame))
     }
 
     pub fn inspected_frame(&self, instance: u32) -> Option<crate::model::Frame> {
         let own = |slot| self.own_poses.binary_search_by_key(&slot, |pose| pose.0);
-        self.placed(instance, self.nodes.get(instance as usize)?.frame, |node, frame| {
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, None, |node, frame| {
             match node.pose.map(own) {
                 Some(Ok(at)) => self.own_poses[at].1.map_or(frame, |pose| pose.bounds(frame)),
                 _ => self.posed(node, frame),
@@ -1654,10 +1747,16 @@ impl ControlPage {
     }
 
     fn drawn_part(&self, instance: u32, part: Frame) -> Option<Frame> {
-        self.placed(instance, part, |node, frame| self.posed(node, frame))
+        self.placed(instance, part, None, |node, frame| self.posed(node, frame))
     }
 
-    fn placed(&self, instance: u32, part: Frame, posed: impl Fn(&HitNode, Frame) -> Frame) -> Option<Frame> {
+    fn placed(
+        &self,
+        instance: u32,
+        part: Frame,
+        slide: Option<crate::page::Scroll>,
+        posed: impl Fn(&HitNode, Frame) -> Frame,
+    ) -> Option<Frame> {
         let mut frame = posed(self.nodes.get(instance as usize)?, part);
         let mut child = instance;
         while let Some(parent) = self.nodes[child as usize].parent {
@@ -1665,8 +1764,9 @@ impl ControlPage {
             frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
             if !node.transparent {
                 let scroll = node.scroll_offset.unwrap_or_default();
+                let slid = slide.filter(|slide| slide.instance == parent).map_or(0., |slide| slide.distance);
                 frame.x += node.frame.x - scroll.x;
-                frame.y += node.frame.y - scroll.y;
+                frame.y += node.frame.y - scroll.y - slid;
                 frame = posed(node, frame);
             }
             child = parent;
@@ -1741,6 +1841,38 @@ impl ControlPage {
         }
         visible = super::popover::clipped_anchor(visible, viewport)?;
         Some(if clipped { visible } else { frame })
+    }
+
+    pub(crate) fn told_frame(&self, instance: u32, part: Option<Frame>, area: Frame) -> Option<(Frame, Option<Frame>)> {
+        let own = self.nodes.get(instance as usize)?.frame;
+        let frame = self.told_place(instance)?.bounds(part.map_or(own, |part| Frame { x: own.x + part.x, y: own.y + part.y, ..part }));
+        let mut visible = super::popover::clipped_anchor(frame, area);
+        let mut parent = self.nodes[instance as usize].parent;
+        while let Some(id) = parent {
+            let node = self.nodes.get(id as usize)?;
+            if node.scroll_offset.is_some() || node.clips && !node.transparent {
+                let around = self.told_place(id)?.bounds(node.frame);
+                visible = visible.and_then(|visible| super::popover::clipped_anchor(visible, around));
+            }
+            parent = node.parent;
+        }
+        Some((frame, visible))
+    }
+
+    fn told_place(&self, instance: u32) -> Option<Affine> {
+        let pose = |node: &HitNode| node.pose.and_then(|pose| self.poses.get(pose as usize)).map_or(Affine::moved(0., 0.), |pose| pose.flat());
+        let mut place = pose(self.nodes.get(instance as usize)?);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let node = self.nodes.get(parent as usize)?;
+            place = place.then(Affine::moved(0., pinned_shift_for(&self.nodes, &self.edges, parent, child)));
+            if !node.transparent {
+                let scroll = node.scroll_offset.unwrap_or_default();
+                place = place.then(Affine::moved(node.frame.x - scroll.x, node.frame.y - scroll.y)).then(pose(node));
+            }
+            child = parent;
+        }
+        Some(place)
     }
 
     pub fn answers(&self, instance: u32) -> bool {

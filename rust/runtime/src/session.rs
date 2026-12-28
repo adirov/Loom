@@ -2,6 +2,7 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+pub mod expression;
 mod kept_elements;
 mod kept_rows;
 pub(crate) use kept_rows::Kept;
@@ -43,6 +44,7 @@ use crate::environment::Environment;
 use crate::host::{Effect, Hosts, Kind, Subscription};
 use crate::journal::Moment;
 use crate::model::*;
+use loom_motion::Curve;
 use crate::values::{Arena, Error, Result, Values};
 use crate::vm::{Budget, Machine};
 use std::sync::Arc;
@@ -230,6 +232,7 @@ impl Input<'_> {
 #[derive(Clone)]
 pub enum Event<'a> {
     Refresh,
+    Animate(Curve),
     Clock(f64),
     Reply {
         request: u64,
@@ -237,6 +240,16 @@ pub enum Event<'a> {
         answer: std::result::Result<Input<'a>, Input<'a>>,
     },
     Move {
+        instance: u32,
+        from: u32,
+        to: u32,
+    },
+    Reorder {
+        instance: u32,
+        from: u32,
+        to: u32,
+    },
+    Moved {
         instance: u32,
         from: u32,
         to: u32,
@@ -314,6 +327,7 @@ struct FrameState {
     kept: Vec<kept_rows::Kept>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
+    asked_curve: Option<Curve>,
     pending: pending::Pending,
     timers: timers::Timers,
     effects: Vec<Effect>,
@@ -1374,12 +1388,18 @@ impl<'a> Session<'a> {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn calls(&mut self) -> &mut crate::vm::Calls {
+        &mut self.calls
+    }
+
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
-        self.calls.clear();
+        self.calls = Default::default();
         let keep_rows = self.has_lazy_rows() && environment.forms.is_none();
         let previous = self.hosts.environment.replace(Box::new(environment));
         if let Err(e) = self.run(&[Event::Refresh], &[], keep_rows) {
             self.hosts.environment = previous;
+            self.calls = Default::default();
             return Err(e);
         }
         self.settle();
@@ -1874,8 +1894,15 @@ impl<'a> Session<'a> {
     pub fn animation_ms(&self) -> u32 {
         self.frame.animation_ms
     }
+    pub fn animation(&self) -> Option<Curve> {
+        let duration = f64::from(self.frame.animation_ms) / 1000.0;
+        (duration > 0.0).then(|| self.frame.asked_curve.unwrap_or_else(|| Curve::named("easeOut", duration, 0.0)))
+    }
     pub fn effects(&self) -> &[Effect] {
         &self.frame.effects
+    }
+    pub(crate) fn keep_animation(&mut self, ms: u32) {
+        self.frame.animation_ms = self.frame.animation_ms.max(ms);
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
         self.dispatch(events, &[])
@@ -2074,6 +2101,7 @@ impl<'a> Session<'a> {
                 next.slots.extend_from_slice(&self.frame.slots);
                 if self.projecting {
                     next.animation_ms = self.frame.animation_ms;
+                    next.asked_curve = self.frame.asked_curve;
                     next.effects.clone_from(&self.frame.effects);
                 }
                 next.arena = std::mem::take(&mut self.frame.arena);
@@ -2083,12 +2111,10 @@ impl<'a> Session<'a> {
             };
             let mark = next.arena.mark();
             let imported = next.arena.used_bytes();
-            let mut calls = if reuse {
-                std::mem::take(&mut self.calls)
-            } else {
+            if !reuse {
                 self.calls.clear();
-                Default::default()
-            };
+            }
+            let mut calls = std::mem::take(&mut self.calls);
             let rebuilt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let prior = (!reuse).then(|| self.values());
                 match self.rebuild(events, leaving, &mut next, prior, &mut calls, true)? {
@@ -2130,7 +2156,7 @@ impl<'a> Session<'a> {
                     self.places.clear();
                 }
             }
-            if events.iter().any(|e| matches!(e, Event::Move { .. })) {
+            if events.iter().any(|e| matches!(e, Event::Move { .. } | Event::Reorder { .. })) {
                 self.environment_revision = revision;
             }
             for slot in next.written.drain(..) {
@@ -2189,6 +2215,7 @@ impl<'a> Session<'a> {
         self.settled.prepare(&self.frame.arena, &mut next.arena);
         if self.projecting {
             next.animation_ms = self.frame.animation_ms;
+            next.asked_curve = self.frame.asked_curve;
             for effect in self.effects() {
                 next.effects
                     .push(effect.transfer(self.values(), &mut next.arena)?);
@@ -2288,7 +2315,7 @@ impl<'a> Session<'a> {
                     let window = rows::Window::checked(list.count, range.clone(), retained)?;
                     turn.windows.insert(id, window);
                 }
-                Event::Move { instance, from, to } => {
+                Event::Move { instance, from, to } | Event::Moved { instance, from, to } => {
                     let list = self
                         .instances()
                         .get(instance as usize)
@@ -2323,7 +2350,12 @@ impl<'a> Session<'a> {
                         turn.action(action, &mut locals, 0)?;
                     }
                 }
-                Event::Refresh => (),
+                Event::Refresh => turn.state.animation_ms = turn.state.animation_ms.max(turn.animation_ms),
+                Event::Animate(curve) => {
+                    turn.animation_ms = turn.animation_ms.max((curve.duration * 1000.0).ceil() as u32);
+                    turn.state.asked_curve = Some(curve);
+                }
+                Event::Reorder { .. } => (),
                 Event::LeaveHovered => {
                     if let Some(mut view) = turn.state.hovered.left.take() && let Some(action) = view.leave {
                         turn.target = Some(view.id);

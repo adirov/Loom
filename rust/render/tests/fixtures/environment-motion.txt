@@ -1,0 +1,76 @@
+bar 16 4
+state moved = false
+on start() { moved = true; emit("move", moved) }
+ZStack(alignment: .topLeading) {
+    Rect().fill("#ffffff|#000000").frame(width: 16, height: 4)
+    Rect().fill("#ff0000|#0000ff").frame(width: 4, height: 4).margin(leading: moved ? 8 : 0)
+        .animation(duration: 1, curve: "linear").id("mark")
+}.frame(width: 16, height: 4)
+    .onChange(of: env.reduceMotion) { emit("reduce", env.reduceMotion) }
+    .onChange(of: env.rtl) { emit("rtl", env.rtl) }
+@ rest 0:open 10:dark 20:light 30:double 40:single 1000:frame 2000:frame
+@ theme 0:open 100:start 350:frame 600:frame 600:dark 850:frame 850:light 1200:frame 2200:frame
+@ scale 0:open 100:start 350:frame 600:frame 600:double 850:frame 850:single 1200:frame 2200:frame
+@ direction 0:open 100:start 600:frame 600:rtl 850:frame 850:ltr 1200:frame 2200:frame 3200:frame
+@ reduce 0:open 100:start 600:frame 600:reduce 850:frame 1200:frame 2200:frame
+
+list 80 64
+ScrollView {
+    List(spacing: 0) {
+        for i in range(24) key i { Rect().fill(.text).frame(height: 24).fillWidth() }
+    }
+}.frame(width: 80, height: 64).id("list")
+@ glide 0:open 100:glide 150:tick 150:dark 200:tick 200:double 250:tick 250:rtl 300:tick 300:reduce 350:tick 2400:tick 3400:frame 4400:frame 5400:frame
+@ bottom 0:open 50:bottom 100:over 120:dark 140:rtl 160:double 180:release 230:tick 230:light 280:tick 1400:tick 2400:frame 3400:frame 4400:frame
+@ pull 0:open 100:pull 120:dark 140:rtl 160:double 180:release 230:tick 230:light 280:tick 1400:tick 2400:frame 3400:frame 4400:frame
+
+button 80 40
+state count = 0
+state held = false
+state locked = false
+on disable() { locked = true }
+Rect().fill(held ? .accent : .text).frame(width: 80, height: 40).id("button")
+    .onPress { held = pressed; emit("hold", pressed) }
+    .onTap { count += 1; emit("tap", count) }.disabled(locked)
+@ held 0:open 10:down 40:dark 60:double 80:rtl 100:reduce 120:up 1000:frame 2000:frame 3000:frame
+@ disabled 0:open 5:disable 10:down 40:dark 60:double 80:rtl 100:reduce 120:up 1000:frame 2000:frame 3000:frame
+
+dust 80 40
+state held = false
+Rect().frame(width: 80, height: 40).particles(style: "spoiler", stationary: true, revealed: false).id("dust")
+    .onPress { held = pressed; emit("hold", pressed) }
+@ activity 0:open 10:down 110:frame 110:inactive 210:frame 210:dark 310:active 410:frame 420:up 430:inactive 1430:frame 2430:frame
+
+menu 80 40
+state opened = false
+state pick = 0
+ZStack(alignment: .topLeading) {
+    Rect().fill(.background).frame(width: 80, height: 40).id("anchor")
+        .onMenu { opened = true; emit("open", opened) }
+    if opened {
+        Rect().fill(.accent).frame(width: 32, height: 36).id("menu.0")
+            .onTap { pick += 1; opened = false; emit("pick", pick) }
+    }
+}.frame(width: 80, height: 40)
+@ open-menu 0:open 10:menu 40:dark 60:double 80:rtl 100:down 120:up 1000:frame 2000:frame
+
+field 160 32
+state name = "Loom"
+TextField("Name", text: $name).frame(width: 160, height: 32).id("field")
+    .onFocus { emit("focus", focused) }
+@ selection 0:open 10:select 30:dark 50:double 70:rtl 90:inactive 110:light 130:active 150:blur 1000:frame 2000:frame
+@ window 0:open 10:select 30:inactive 50:dark 70:active 90:blur 1000:frame 2000:frame
+
+label 200 48
+state held = false
+HStack(spacing: 0) {
+    Text("Loom").font(.body).id("label")
+    Rect().fill(.accent).frame(width: 16, height: 16).id("tail")
+}.frame(width: 200, height: 48).onPress { held = pressed; emit("hold", pressed) }
+@ font 0:open 10:down 30:large 40:frame 50:rtl 70:normal 80:frame 90:up 100:ltr 1000:frame 2000:frame
+
+sheet 200 120
+ZStack(alignment: .topLeading) {
+    Rect().fill(.surface).frame(width: 120, height: 96).id("sheet")
+}.frame(width: 200, height: 120)
+@ opening 0:open 10:show 110:frame 110:rtl 210:frame 210:dark 310:frame 1010:frame 2010:frame

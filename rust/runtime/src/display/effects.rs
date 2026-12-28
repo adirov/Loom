@@ -64,6 +64,7 @@ pub(crate) mod key {
     pub const GAME: u16 = 219;
     pub const BENDS_BOTTOM: u16 = 248;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
+    pub const ROW_PIN: u16 = 292;
     pub const SCROLL_PATH: u16 = 293;
 }
 
@@ -287,6 +288,7 @@ pub struct Effects {
     pub(super) one_sided: bool,
     pub time_offset: f64,
     pub missing: u16,
+    pub(super) loses_particles: bool,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
     pub(crate) extra: Option<Box<ExtraEffects>>,
@@ -320,6 +322,7 @@ static EMPTY_EFFECTS: Effects = Effects {
     one_sided: false,
     time_offset: 0.0,
     missing: 0,
+    loses_particles: false,
     plain_shadow: 0.0,
     motions: None,
     extra: None,
@@ -1160,6 +1163,7 @@ impl Effects {
                 | key::CUBE
                 | key::BENDS_BOTTOM
                 | key::ALPHA_MORPHOLOGY
+                | key::ROW_PIN
                 | key::SCROLL_PATH
         )
     }
@@ -1272,6 +1276,7 @@ impl Effects {
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;
         let mut spin = None;
+        let mut is_pinned = false;
         let mut bends = None;
         let mut scrub = None;
         let mut tinted_material = None;
@@ -1533,6 +1538,7 @@ impl Effects {
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
                     found.extra_mut().cube = Some(Box::new(super::cube::Cube::read(&fields)?));
                 }
+                key::ROW_PIN => is_pinned = limits.draws_pins && prop.value != Value::Null,
                 key::SCROLL_PATH => {
                     if let Some(scroll_path) = super::scroll_path::ScrollPath::read(&fields)?.map(Arc::new) {
                         found.extra_mut().scroll_path = Some(scroll_path);
@@ -1564,6 +1570,7 @@ impl Effects {
                             extra.dust = None;
                         }
                     }
+                    found.loses_particles = found.emitter().is_none() && found.dust().is_none();
                 }
                 key::TIME_OFFSET => found.time_offset = or(value.finite(), 0.0),
                 key::SPEED => found.extra_mut().timing.get_or_insert_default().speed = or(value.finite(), 1.0),
@@ -1597,6 +1604,9 @@ impl Effects {
             let depth = Depth { matrix, spin: spin.unwrap_or_default() };
             let extra = found.extra_mut();
             (extra.matrix, extra.depth) = (depth.whole().map(Arc::new), Some(Arc::new(depth)));
+        }
+        if is_pinned && found.scroll_path().is_none() {
+            found.extra_mut().scroll_path = Some(Arc::new(super::scroll_path::ScrollPath::still()));
         }
         found.plain_shadow = plain;
         let has_path = found.path().is_some();
@@ -1662,7 +1672,11 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.extra.as_deref().is_some_and(ExtraEffects::roams)
+        self.motions.is_some() || self.strays()
+    }
+
+    pub(super) fn strays(&self) -> bool {
+        self.extra.as_deref().is_some_and(ExtraEffects::roams)
     }
 }
 

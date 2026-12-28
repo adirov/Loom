@@ -100,6 +100,123 @@ pub(crate) fn pairs(
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub(crate) struct LoomPieceGlyph {
+    index: i64,
+    x: f64,
+    advance: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LoomPieceSpan {
+    start: usize,
+    end: usize,
+    left: f64,
+    right: f64,
+}
+
+pub(crate) fn piece(
+    glyphs: &[LoomPieceGlyph],
+    range: std::ops::Range<i64>,
+    slabs: bool,
+    token: bool,
+    edge: f64,
+    spans: &mut [LoomPieceSpan],
+) -> usize {
+    if range.is_empty() || glyphs.is_empty() || spans.len() < glyphs.len() {
+        return 0;
+    }
+    let mut count = 0;
+    if slabs {
+        let mut owners: Vec<_> = glyphs.iter().filter(|g| g.advance > 0.).collect();
+        owners.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for (i, g) in owners
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| range.contains(&g.index))
+        {
+            let left = if i == 0 { -edge } else { g.x };
+            let right = owners.get(i + 1).map_or(edge, |g| g.x);
+            if count != 0 && spans[count - 1].right == left {
+                spans[count - 1].right = right;
+            } else {
+                spans[count] = LoomPieceSpan {
+                    left,
+                    right,
+                    ..Default::default()
+                };
+                count += 1;
+            }
+        }
+    } else if token {
+        if range.contains(&-1) {
+            spans[0] = LoomPieceSpan {
+                end: glyphs.len(),
+                ..Default::default()
+            };
+            count = 1;
+        }
+    } else {
+        for (i, g) in glyphs.iter().enumerate() {
+            if !range.contains(&g.index) {
+                continue;
+            }
+            if count != 0 && spans[count - 1].end == i {
+                spans[count - 1].end += 1;
+            } else {
+                spans[count] = LoomPieceSpan {
+                    start: i,
+                    end: i + 1,
+                    ..Default::default()
+                };
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct LoomPieceClip {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+pub(crate) fn piece_clip(
+    left: f64,
+    right: f64,
+    edge: f64,
+    origin: f64,
+    scale: f64,
+    offset: f64,
+    inverse: f64,
+    underline: bool,
+    y: f64,
+    height: f64,
+) -> LoomPieceClip {
+    let snap = |x: f64| {
+        let position = origin + x;
+        let target = if underline { x } else { position };
+        if target.abs() >= edge {
+            return position;
+        }
+        let device = scale * position + offset;
+        position + (device.round() - device) * inverse
+    };
+    let x = snap(left);
+    LoomPieceClip {
+        x,
+        width: snap(right) - x,
+        y: if underline { y } else { -edge },
+        height: if underline { height } else { edge * 2. },
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct LoomTextEditMark {
     offset: i64,
     length: i64,
@@ -201,6 +318,38 @@ pub(crate) fn field_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piece_keeps_disjoint_glyphs_tokens_and_joined_edges() {
+        let mut glyphs = [3, 0, 1, 4, 2].map(|index| LoomPieceGlyph {
+            index,
+            x: (4 - index) as f64 * 10.,
+            advance: 10.,
+        });
+        let mut spans = [LoomPieceSpan::default(); 5];
+        assert_eq!(piece(&glyphs, 0..3, false, false, 100., &mut spans), 2);
+        assert_eq!((spans[0].start, spans[0].end), (1, 3));
+        assert_eq!((spans[1].start, spans[1].end), (4, 5));
+        assert_eq!(piece(&glyphs, 0..3, false, true, 100., &mut spans), 0);
+        assert_eq!(piece(&glyphs, -1..0, false, true, 100., &mut spans), 1);
+        assert_eq!((spans[0].start, spans[0].end), (0, 5));
+        glyphs[4].advance = 0.;
+        assert_eq!(piece(&glyphs, 0..2, true, false, 100., &mut spans), 1);
+        assert_eq!((spans[0].left, spans[0].right), (30., 100.));
+        assert_eq!(piece(&glyphs, 2..5, true, false, 100., &mut spans), 1);
+        assert_eq!((spans[0].left, spans[0].right), (-100., 30.));
+        assert_eq!(piece(&glyphs, 0..3, true, false, 100., &mut spans[..2]), 0);
+    }
+
+    #[test]
+    fn piece_snaps_in_device_space_without_closing_the_outer_slab() {
+        let clip = piece_clip(-100., 2.25, 100., 1., 2., 0., 0.5, true, 15., 1.);
+        assert_eq!((clip.x, clip.width), (-99., 102.5));
+        assert_eq!((clip.y, clip.height), (15., 1.));
+        let clip = piece_clip(-2.25, 100., 100., 0., 2., 0., 0.5, false, 0., 0.);
+        assert_eq!((clip.x, clip.width), (-2.5, 102.5));
+        assert_eq!((clip.y, clip.height), (-100., 200.));
+    }
 
     #[test]
     fn matching_a_range_keeps_zero_distinct_from_an_unpaired_letter() {

@@ -17,13 +17,12 @@ extension Element {
     }
 
     public var hiddenPage: Element? {
-        var page: Element?
         var node = self
         while let parent = node.layoutParent {
-            if page == nil, parent.isPager, !parent.measuresPages, !parent.showsPage(node) { page = node }
+            if parent.isPager, !parent.measuresPages, !parent.showsPage(node) { return node }
             node = parent
         }
-        return page
+        return nil
     }
 
     var topmostParent: Element {
@@ -54,71 +53,13 @@ extension Element {
             ancestor = e.parent
         }
     }
-}
 
-extension LayoutEngine {
-    public func holdHiddenPages(_ root: Element) {
-        if !root.heldLayouts.isEmpty {
-            var held: [Element] = []
-            swap(&held, &root.heldLayouts)
-            held.removeAll { e in
-                if holdsHiddenPages, e.hiddenPage != nil, e.topmostParent === root { return false }
-                e.releaseHeldLayout()
-                return true
-            }
-            swap(&held, &root.heldLayouts)
+    var isConcealed: Bool {
+        var node: Element? = self
+        while let current = node {
+            if current.style.hidden { return true }
+            node = current.parent
         }
-        hiddenPagesWithScrollWork.removeAll(keepingCapacity: true)
-        guard holdsHiddenPages, root.boundaryCount > 0 else { return }
-        var added: [Element] = []
-        var boundaries: [LayoutBoundary] = []
-        root.takeBoundaries(&boundaries)
-        boundaries.removeAll { boundary in
-            let e = boundary.element
-            guard e.measuredFor == nil, e.hiddenPage != nil, e.topmostParent === root else { return false }
-            if !e.layoutHeld {
-                e.layoutHeld = true
-                added.append(e)
-            }
-            return true
-        }
-        if !boundaries.isEmpty { root.adoptBoundaries(&boundaries) }
-        if !added.isEmpty { root.heldLayouts += added }
-    }
-
-    public func releaseHeldLayouts(in container: Element) {
-        let root = container.topmostParent
-        root.heldLayouts.removeAll { e in
-            guard e === container || e.isDescendant(of: container) else { return false }
-            e.releaseHeldLayout()
-            return true
-        }
-    }
-
-    public func layOutHiddenPages(around element: Element, _ layout: () -> Void) {
-        var pagers: [Element] = []
-        var node = element
-        while let parent = node.layoutParent {
-            if parent.isPager, !parent.measuresPages, !parent.showsPage(node) {
-                releaseHeldLayouts(in: node)
-                pagers.append(parent)
-            }
-            node = parent
-        }
-        for pager in pagers {
-            pager.measuresPages = true
-            pager.invalidateLayout()
-        }
-        layout()
-        for pager in pagers { pager.measuresPages = false }
-    }
-
-    public func holdsLayout(in container: Element) -> Bool {
-        container.topmostParent.heldLayouts.contains { $0 === container || $0.isDescendant(of: container) }
-    }
-
-    public func pagesToShape(in pager: Element) -> [Element] {
-        guard holdsHiddenPages else { return pager.layoutChildren }
-        return pager.layoutChildren.filter { pager.showsPage($0) }
+        return isInactiveAlternative
     }
 }

@@ -37,7 +37,7 @@ struct LoomRestingRows {
     static func needsNoLayer(_ element: Element, opening: LoomRustPage? = nil) -> Bool {
         switch element.kind {
         case .vstack, .hstack, .zstack, .grid, .wrap, .group, .conditional, .forEach, .bind, .fits, .text, .image, .svg, .spacer, .divider, .button, .rect, .circle, .spinner: break
-        case .scroll, .hscroll, .list, .hlist, .media, .scene3D, .textField, .searchField, .progress, .radialProgress, .infiniteProgress, .fireTimer, .voiceBlob, .glassWave, .particles: if opening == nil { return false }
+        case .scroll, .hscroll, .list, .hlist, .media, .scene3D, .textField, .searchField, .tokenField, .timePicker, .codeField, .progress, .radialProgress, .infiniteProgress, .fireTimer, .voiceBlob, .glassWave, .particles: if opening == nil { return false }
         default: guard opening != nil, element.kind.hasPressLayer else { return false }
         }
         guard opening != nil || !element.isLazy && !element.isPager else { return false }
@@ -54,14 +54,23 @@ struct LoomRestingRows {
     static func isFresh(_ element: Element) -> Bool { element.touched || !element.rendered || !element.dirty.isEmpty }
 }
 
-extension Renderer {
+protocol LoomRowLayerHost: LoomEffectHost {
+    var restingRows: LoomRestingRows { get set }
+    var lifted: Element? { get }
+    var walkingPin: Bool { get }
+    func isHostedElsewhere(_ element: Element) -> Bool
+    func detachRestingRow(_ row: Element)
+}
+
+extension LoomRowLayerHost {
     func leavesUndrawn(_ row: Element) -> Bool {
-        guard !walkingPin, lifted == nil, row.parent?.pinnedRow?.row !== row, !restingRows.isAwake(row), needsNoLayers(row, onlyFresh: restingRows.rests(row)) else {
-            if restingRows.rests(row) { detach(row) }
+        let resting = restingRows.rests(row)
+        guard !walkingPin, lifted == nil, row.parent?.pinnedRow?.row !== row, !restingRows.isAwake(row), needsNoLayers(row, onlyFresh: resting) else {
+            if resting { detachRestingRow(row) }
             return false
         }
-        if !restingRows.rests(row) {
-            if row.renderObject != nil || row.kind == .forEach || row.children.contains(where: { $0.rendered || $0.renderObject != nil }) { detach(row) }
+        if !resting {
+            if row.renderObject != nil || row.kind == .forEach || row.children.contains(where: { $0.rendered || $0.renderObject != nil }) { detachRestingRow(row) }
             restingRows.rest(row)
         }
         LoomRestingRows.settle(row)
@@ -75,10 +84,11 @@ extension Renderer {
     func hasNoLayers(_ element: Element) -> Bool { element.renderObject == nil && element.children.allSatisfy(hasNoLayers) }
 
     func collectHosts(_ element: Element, all: Bool, opening: LoomRustPage?, into hosts: inout [Element]) -> Bool {
-        if element.kind == .keyEntry || element.kind.isInkedField, all || element.kind != .textField && element.kind != .searchField {
-            let view = hostView as? LoomView, frame = view?.drawnFrameInRoot(element) ?? .zero
-            guard all, !isHostedElsewhere(element), max(abs(frame.width - element.frame.width), abs(frame.height - element.frame.height)) < 0.01, sequence(first: element, next: { $0.parent }).dropFirst().allSatisfy({
-                (!$0.kind.isScroll || view?.drawnFrameInRoot($0).contains(frame) == true) && (!$0.hasExtendedStyle || $0.style.opacity == 1 && !$0.style.hidden && (!$0.style.aboveNatives || opening?.isStatic($0) == true) && !$0.style.belowNatives && LoomView.localPose($0).map { $0.m11 == 1 && $0.m22 == 1 } != false)
+        if element.kind == .keyEntry || element.kind.isInkedField || all && element.kind == .media && (hostView as? LoomView)?.nativeKinds.contains(.media) == true, all || !NodeKind.pageEditors.contains(element.kind) {
+            guard all, !isHostedElsewhere(element), let view = hostView as? LoomView else { return false }
+            let frame = opening?.inputFrame(element) ?? view.drawnFrameInRoot(element)
+            guard max(abs(frame.width - element.frame.width), abs(frame.height - element.frame.height)) < 0.01, sequence(first: element, next: { $0.parent }).dropFirst().allSatisfy({
+                (!$0.kind.isScroll || (opening?.shownFrame(of: $0) ?? view.drawnFrameInRoot($0)).contains(frame)) && (!$0.hasExtendedStyle || $0.style.opacity == 1 && !$0.style.hidden && (!$0.style.aboveNatives || opening?.isStatic($0) == true) && !$0.style.belowNatives && LoomView.localPose($0).map { $0.m11 == 1 && $0.m22 == 1 } != false)
             }) else { return false }
             hosts.append(element)
             return true
@@ -94,7 +104,7 @@ extension Renderer {
 
     private func visitRows(_ element: Element, resting: Bool) {
         if resting, LoomRestingRows.isRow(element), leavesUndrawn(element) { return }
-        if !resting, restingRows.rests(element) { detach(element); element.touchToRoot(); return }
+        if !resting, restingRows.rests(element) { detachRestingRow(element); element.touchToRoot(); return }
         for child in element.children { visitRows(child, resting: resting) }
     }
 

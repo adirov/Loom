@@ -13,20 +13,12 @@ final class RestingPaintTests: XCTestCase {
         Text("Resting view").id("text")
     }
     """
-    private var glass = GlassSetting.requested
 
     override func setUp() {
         super.setUp()
         prepareDesktopText()
-        glass = GlassSetting.requested
-        GlassSetting.requested = .gpui
-        GlassClock.override = { 1 }
-    }
-
-    override func tearDown() {
-        GlassSetting.requested = glass
-        GlassClock.override = nil
-        super.tearDown()
+        hold(GlassSetting.requested, .gpui) { GlassSetting.requested = $0 }
+        hold(GlassClock.override, { 1 }) { GlassClock.override = $0 }
     }
 
     private func element(_ id: String, in stage: PaintStage) throws -> Element { try XCTUnwrap(stage.session.runtime.root.descendant(id: id)) }

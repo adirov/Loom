@@ -10,7 +10,7 @@ extension LoomTabGroup {
         guard !installed else { return }
         installed = true
         LoomPlugins.register { view, document in
-            document.meta["tabGroup"] == nil ? nil : LoomTabGroupPlugin(view: view, document: document)
+            document.meta["tabGroup"] == nil || view.rustOnly ? nil : LoomTabGroupPlugin(view: view, document: document)
         }
     }
 }
@@ -66,7 +66,7 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
 
     override var runtime: LoomRuntime? { view?.runtime }
     override var pixelScale: CGFloat { view?.window?.loomRasterScale ?? 2 }
-    override var rightToLeft: Bool { view?.layoutEngine.rightToLeft == true }
+    override var rightToLeft: Bool { view?.pageRightToLeft == true }
     override var reducesMotion: Bool { LoomTabGroup.reduceMotion() }
     override var wantsLens: Bool { LoomLensLayers.available && LoomTabGroup.lensEnabled() }
     override var stretchesBar: Bool { ownLayer(group) != nil }

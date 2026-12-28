@@ -1,0 +1,4 @@
+state name = "peer:1"
+ScrollView {
+    List { for i in [1] key i { Image(name).frame(width: 36, height: 36).id("avatar") } }
+}

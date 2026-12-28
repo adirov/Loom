@@ -93,7 +93,6 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
     let part = page.departure(instance, instance, 0.).unwrap();
     let id = part.element.0;
     assert_eq!(part.element, part.owner);
-    assert!(part.sinks);
     let mut hosted = loom_runtime::page::hosted::HostedExit::start(
         page.departure(instance, instance, 0.).unwrap(), "resource", 3.,
     ).unwrap();
@@ -104,7 +103,7 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
     assert!(session.instances().iter().all(|i| i.identity.0 != id));
     page.scene_at(Stage::at(3.5), viewport, Grid::default(), &mut scene);
     let [exit] = scene.exits.samples.as_slice() else { panic!("expected a single departing group") };
-    assert!(exit.sinks);
+    assert_eq!(exit.before, Some(0));
     assert_eq!(exit.id, id);
     assert_eq!((exit.pose.opacity, exit.pose.scale, exit.pose.blur_radius), (1., 1., 0.));
     assert!(scene.wake.is_some());

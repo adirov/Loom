@@ -110,6 +110,7 @@ pub(crate) struct DocumentFacts {
     pub(crate) has_wheel_handler: bool,
     pub(crate) has_swallows_scroll: bool,
     pub(crate) has_segments: bool,
+    pub(crate) has_sinking_exits: bool,
     pub(crate) blend_paths: std::sync::Arc<[bool]>,
 }
 
@@ -229,6 +230,7 @@ impl Document<'_> {
                 has_wheel_handler,
                 has_swallows_scroll,
                 has_segments,
+                has_sinking_exits: self.constants.any_string(|string| string.contains("+below")),
                 blend_paths,
             }
         })

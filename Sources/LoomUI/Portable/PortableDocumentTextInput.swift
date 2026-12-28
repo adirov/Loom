@@ -47,6 +47,11 @@ public extension LoomHostWindow {
     }
 
     var hasTextResponder: Bool { focusedField != nil || hasEditableTextResponder }
+
+    var fieldTakesArrows: Bool {
+        let editor = (focusTarget as? LoomView)?.documentTextInput as? LoomTextEditor
+        return focusTarget is LoomViewInput || editor.map { $0.isEditable && !$0.string.isEmpty } == true
+    }
 }
 
 extension LoomViewWindow {

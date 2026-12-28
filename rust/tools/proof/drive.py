@@ -63,10 +63,10 @@ def compare(desktop, rust, output):
     cli = Path(__file__).resolve().parents[3] / "tools/drive/drive.py"
     env = dict(os.environ, SWIFT_DETERMINISTIC_HASHING="1", LOOM_DESKTOP=str(desktop.resolve()))
     total = equal = 0
-    with tempfile.TemporaryDirectory() as temp, output.open("w") as log:
+    with tempfile.TemporaryDirectory() as temp, output.open("w", encoding="utf-8") as log:
         path = Path(temp).resolve() / "page.loom"
         for i, (source, steps) in enumerate(cases()):
-            path.write_text(source)
+            path.write_text(source, encoding="utf-8")
             for flags in [[], ["--json"], ["--frames"], ["--frames", "--json"]]:
                 args = [path, "--steps", json.dumps(steps), *flags]
                 programs = [[sys.executable, "-B", cli], [rust,"drive"]]

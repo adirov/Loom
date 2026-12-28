@@ -1,6 +1,10 @@
 use super::{PageHandle, find, frame::Writer, host, number};
 use loom_runtime::{controls::Point, layout::tree::Kind, session::Input};
 
+fn hosted_editor(kind: u8) -> bool {
+    matches!(Kind::from_code(kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField))
+}
+
 pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
@@ -27,7 +31,8 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             });
             let mut state = 0;
             for (at, _) in instances.iter().enumerate().filter(|(_, i)| wanted[usize::from(i.kind)]) {
-                if !super::media_slots::is_slot(snapshot.session, at) { state = 1; break }
+                if super::media_slots::is_layer(snapshot.session, at) { continue }
+                if !super::media_slots::is_slot(&snapshot, at) { state = 1; break }
                 state = 3;
             }
             w.byte(if field { 2 } else { state })?;
@@ -73,9 +78,40 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 }
             }
         }
+        [Input::Text("tabStop"), Input::Bool(forward), from] => {
+            let current = match from {
+                Input::Null => None,
+                Input::Int(identity) => instance(page, identity),
+                Input::List([Input::Int(node), Input::Int(name)]) => Some(resolve(page, *node, *name)?),
+                _ => return None,
+            };
+            if let Some(next) = page.tab_stop(current, forward).ok()? {
+                let items = page.snapshot().ok()?.session.instances();
+                let item = items.get(next as usize)?;
+                w.u64(u64::from(item.node.0) << 32 | u64::from(crate::mac_display::name(items, next as usize)))?;
+                w.u32(next)?;
+                w.u64(item.identity.0)?;
+                for (scroll, delta) in page.tab_reveal(next).ok()? {
+                    w.u32(scroll)?;
+                    w.floats(&[delta])?;
+                }
+            } else {
+                w.u64(u64::MAX)?;
+            }
+        }
+        [Input::Text("tabRing"), Input::Int(identity)] => {
+            if let Some(at) = instance(page, identity) {
+                w.u32(at)?;
+                if let Some(ring) = page.tab_ring(at) {
+                    w.floats(&[ring.frame.x, ring.frame.y, ring.frame.width, ring.frame.height, ring.radius])?;
+                }
+            } else {
+                w.u32(u32::MAX)?;
+            }
+        }
         [Input::Text("fieldOrder")] => {
             for item in page.snapshot().ok()?.session.instances() {
-                if item.kind == Kind::TextField as u8 || item.kind == Kind::SearchField as u8 {
+                if hosted_editor(item.kind) {
                     w.put(&item.identity.0.to_le_bytes())?;
                 }
             }
@@ -84,7 +120,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let at = u32::try_from(instance).ok()?;
             let session = page.snapshot().ok()?.session;
             let item = session.instances().get(at as usize)?;
-            if item.kind != Kind::TextField as u8 && item.kind != Kind::SearchField as u8 {
+            if !hosted_editor(item.kind) {
                 return None;
             }
             let locals = session.instance_locals(at)?;
@@ -104,9 +140,20 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[shield.area.x, shield.area.y, shield.area.width, shield.area.height])?;
             }
         }
-        [Input::Text("namedPin"), Input::Text(name)] => {
-            let at = page.named_instance(name)?;
-            w.put(&page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0.to_le_bytes())?;
+        [Input::Text("textureSource"), Input::Text(name), Input::Text(consumer)] => {
+            let layout = page.snapshot().ok()?.layout;
+            let element = |id| layout.element(page.named_instance(id)? as usize);
+            let reader = if consumer.is_empty() { u32::MAX } else { element(consumer)? };
+            let source = layout.texture_source(reader, name)?;
+            w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
+        }
+        [Input::Text("namedLayer"), Input::Text(name)] => {
+            let at = page.named_instance(name)? as usize;
+            let items = page.snapshot().ok()?.session.instances();
+            let item = items.get(at)?;
+            w.put(&item.identity.0.to_le_bytes())?;
+            w.u32(item.node.0)?;
+            w.u32(crate::mac_display::name(items, at))?;
         }
         [Input::Text("pinEntries")] => {
             let session = page.snapshot().ok()?.session;
@@ -142,13 +189,43 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("presentMoves"), Input::Bool(throughout)] => {
             live.moves.present(page, throughout, &mut w)?;
         }
-        [Input::Text("searchField"), x, y] => {
+        [Input::Text("fieldAt"), Input::Int(kind), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
-            w.put(&page.search_field_at(point).ok()??.to_le_bytes())?;
+            w.put(&page.field_at(u8::try_from(kind).ok()?, point).ok()??.to_le_bytes())?;
+        }
+        [Input::Text("hitIDs"), x, y] => {
+            let mut hits = Vec::new();
+            page.hit_target(Point { x: number(x)?, y: number(y)? }, |at, _| {
+                hits.push(at as usize);
+                false
+            }).ok()?;
+            let snapshot = page.snapshot().ok()?;
+            for at in hits {
+                let name = snapshot.layout.id(snapshot.session, snapshot.layout.element(at)?);
+                if !name.is_empty() { w.string(&name)?; }
+            }
+        }
+        [Input::Text(kind @ ("hitDrag" | "hitStrip" | "hitPress" | "hitPressOrTap")), x, y] => {
+            let hit = page.hit_target(Point { x: number(x)?, y: number(y)? }, |_, target| match kind {
+                "hitDrag" => target.on_drag.is_some(),
+                "hitStrip" => !target.scroll_policy.pager && target.scroll.is_some_and(|s| s.horizontal && s.furthest > 1.),
+                _ => !target.control.disabled && (target.on_press.is_some() || kind == "hitPressOrTap" && target.control.tap),
+            }).ok()?;
+            if matches!(kind, "hitDrag" | "hitStrip") {
+                w.byte(hit.is_some().into())?;
+            } else {
+                let at = hit?.instance;
+                let session = page.snapshot().ok()?.session;
+                w.u32(crate::mac_display::name(session.instances(), at as usize))?;
+                host::append_element(session, at, &mut w.0)?;
+            }
         }
         [Input::Text("control"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
             w.byte(page.control_hit(point).ok()?.is_some().into())?;
+        }
+        [Input::Text("takesClick"), x, y] => {
+            w.byte(page.takes_click(Point { x: number(x)?, y: number(y)? }, false).ok()?.into())?;
         }
         [Input::Text(kind @ ("tap" | "menu" | "menuText")), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -173,22 +250,31 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             write_segments(page, page.named_instance(id)?, &mut w)?;
         }
         [Input::Text("segmentSlots"), Input::Int(node), Input::Int(name)] => {
-            let at = {
-                let items = page.snapshot().ok()?.session.instances();
-                items.iter().enumerate().position(|(i, item)| {
-                    i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
-                })? as u32
-            };
+            let at = resolve(page, node, name)?;
             write_segments(page, at, &mut w)?;
         }
-        [Input::Text("measure"), width] => {
-            let raw = number(width)?;
-            let max_width = if raw < 0. || !raw.is_finite() { f64::INFINITY } else { raw };
-            let was = live.metrics.missing;
-            live.metrics.missing = false;
-            let size = live.page.measure_root(&mut live.metrics, loom_runtime::layout::box_model::Size { width: max_width, height: f64::INFINITY }).ok()?;
-            let missing = live.metrics.missing;
-            live.metrics.missing = was;
+        [Input::Text("offscreen"), width] => {
+            let width = number(width)?;
+            let snapshot = page.snapshot().ok()?;
+            let was = std::mem::take(&mut live.metrics.missing);
+            let result = super::offscreen::inspect(snapshot.session, &mut live.metrics, width, &mut w);
+            let missing = std::mem::replace(&mut live.metrics.missing, was);
+            if missing { return None; }
+            result?;
+        }
+        [Input::Text("measure"), width, ref rest @ ..] if rest.len() <= 1 => {
+            let limit = |n: f64| if n < 0. || !n.is_finite() { f64::INFINITY } else { n };
+            let proposal = super::Size {
+                width: limit(number(width)?),
+                height: match rest.first() {
+                    Some(value) => limit(number(*value)?),
+                    None => f64::INFINITY,
+                },
+            };
+            let was = std::mem::take(&mut live.metrics.missing);
+            let result = page.measure_root(&mut live.metrics, proposal);
+            let missing = std::mem::replace(&mut live.metrics.missing, was);
+            let size = result.ok()?;
             if missing || !size.width.is_finite() || !size.height.is_finite() { return None; }
             w.floats(&[size.width, size.height])?;
         }
@@ -214,26 +300,34 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             w.u32(item.node.0)?;
             w.floats(&[hit.point.x, hit.point.y])?;
         }
-        [Input::Text("read")] => {
-            use loom_runtime::access::Role;
-            for node in page.read_accessibility().ok()? {
-                if node.parent.is_some() || node.number.is_some() || node.value.is_some() || node.on.is_some() {
-                    return None;
-                }
-                let role = match node.role {
-                    Role::Button => 1,
-                    Role::StaticText => 2,
-                    _ => return None,
-                };
-                let item = page.snapshot().ok()?.session.instances().get(node.instance as usize)?;
-                w.put(&item.identity.0.to_le_bytes())?;
-                w.byte(role)?;
-                w.byte(node.enabled.into())?;
-                w.string(&node.label)?;
-                w.string(&node.help)?;
-                let f = page.control_frame(node.instance).ok()?;
-                w.floats(&[f.x, f.y, f.width, f.height])?;
+        [Input::Text("textLeaf"), Input::Int(node), Input::Text(id), Input::Int(row)] => {
+            let at = if id.is_empty() {
+                resolve(page, node, row.wrapping_add(1).wrapping_shl(12))?
+            } else {
+                page.named_instance(id)?
+            };
+            let snapshot = page.snapshot().ok()?;
+            let item = snapshot.session.instances().get(at as usize)?;
+            if i64::from(item.node.0) != node || Kind::from_code(item.kind) != Some(Kind::Text) {
+                return None;
             }
+            let element = snapshot.layout.element(at as usize)?;
+            let mut bytes = Vec::new();
+            host::element_into(&snapshot, at, &mut bytes)?;
+            w.floats(&[snapshot.layout.text_frame_in_page(element).width])?;
+            w.put(&bytes)?;
+        }
+        [Input::Text("inputTarget"), Input::Int(index), Input::Int(identity)] => {
+            let at = u32::try_from(index).ok()?;
+            let session = page.snapshot().ok()?.session;
+            if session.instances().get(at as usize)?.identity.0 != identity as u64 {
+                return None;
+            }
+            write_target(session, at, &mut w)?;
+        }
+        [Input::Text("hoverMoves"), x, y, scroll, distance] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.byte(page.hover_moves(point, super::interaction::slide(scroll, distance)?).ok()?.into())?;
         }
         [Input::Text("tooltips"), x, y, width, height, scroll, distance] => {
             let clip = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
@@ -253,11 +347,9 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("heldRow"), Input::Int(instance), slide] => {
             let snapshot = page.snapshot().ok()?;
             let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
-            let (node, index, y) = snapshot.layout.row_in_view(scroll)?;
-            let (id, _, _) = snapshot.layout.pin_rows(scroll)?;
-            if snapshot.session.list_node(id)? != node { return None; }
+            let (id, index, y) = snapshot.layout.held_row_in_view(scroll, number(slide)?)?;
             let index = u32::try_from(index).ok()?;
-            w.floats(&[y - number(slide)?])?;
+            w.floats(&[y])?;
             let end = index.checked_add(1)?;
             page.with_session(|session| session.with_row_keys(id, index..end, |values, keys| {
                 w.value(values, *keys.first()?, 0)
@@ -271,6 +363,37 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let scroll = if instance == -1 { None } else { Some(u32::try_from(instance).ok()?) };
             page.hold_row(scroll, None, 0., false).ok()?;
             w.byte(1)?;
+        }
+        [Input::Text("renderedRows")] => {
+            let snapshot = page.snapshot().ok()?;
+            let session = snapshot.session;
+            let items = session.instances();
+            let tree = &snapshot.layout.layout.tree;
+            let mut rows = Vec::new();
+            let mut pending = Vec::new();
+            for (at, item) in items.iter().enumerate() {
+                let (Some(key), Some(index), Some(parent)) = (item.row_key, item.row_index, item.parent) else { continue };
+                let list = snapshot.layout.element(parent as usize)?;
+                if !tree.is_lazy(list) || !tree.is_live(list) { continue; }
+                pending.clear();
+                pending.push(snapshot.layout.element(at)?);
+                while let Some(content) = pending.pop() {
+                    if !tree.is_live(content) { continue; }
+                    if tree.n(content).kind.transparent() {
+                        pending.extend(tree.children(content).iter().rev().copied());
+                    } else {
+                        rows.push((snapshot.layout.instance(content)?, items.get(parent as usize)?.node.0, index, key));
+                        break;
+                    }
+                }
+            }
+            for (at, node, index, key) in rows {
+                let Ok(f) = page.inspected_frame(at) else { continue };
+                w.u32(node)?;
+                w.u32(index)?;
+                w.value(page.snapshot().ok()?.session.values(), key, 0)?;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
         }
         [Input::Text("pinRows"), Input::Int(instance)] => {
             let snapshot = page.snapshot().ok()?;
@@ -469,9 +592,52 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[f.x, f.y, f.width, f.height])?;
             }
         }
+        [Input::Text("rowFrames"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let snapshot = page.snapshot().ok()?;
+            let tree = &snapshot.layout.layout.tree;
+            let mut open: Vec<(u32, usize)> = Vec::new();
+            for (index, item) in snapshot.session.instances().iter().enumerate().skip(at as usize) {
+                if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
+                    break;
+                }
+                while open.last().is_some_and(|(above, _)| item.parent != Some(*above)) {
+                    close_record(&mut w.0, open.pop()?.1)?;
+                }
+                open.push((index as u32, w.0.len()));
+                w.u32(0)?;
+                let node = snapshot.layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
+                w.u32(item.node.0)?;
+                w.byte(item.kind)?;
+                w.byte(node.map_or(0, direction))?;
+                w.u32(node.map_or(0, |n| u32::from(n.choice)))?;
+                let f = node.map(|n| n.frame).unwrap_or_default();
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
+            while let Some((_, start)) = open.pop() {
+                close_record(&mut w.0, start)?;
+            }
+        }
         [Input::Text("frame"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let f = page.control_frame(at).ok()?;
+            w.floats(&[f.x, f.y, f.width, f.height])?;
+        }
+        [Input::Text("rect"), Input::Int(node), Input::Int(ordinal)] => {
+            let at = resolve(page, node, ordinal)?;
+            let f = page.inspected_frame(at).ok()?;
+            w.floats(&[f.x, f.y, f.width, f.height])?;
+        }
+        [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden)] => {
+            let at = page.named_instance(name)?;
+            if skip_hidden {
+                let snapshot = page.snapshot().ok()?;
+                let element = snapshot.layout.element(at as usize)?;
+                if snapshot.layout.layout.tree.style(element).has(loom_runtime::layout::style::flag::HIDDEN) {
+                    return None;
+                }
+            }
+            let f = page.inspected_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("style"), Input::Text(name)] => {
@@ -487,6 +653,19 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
         }
+        [Input::Text("lentRow"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let frame = page.inspected_frame(at).ok()?;
+            write_lent_target(page, at, frame, &mut w)?;
+        }
+        [Input::Text("lentRow"), Input::Int(node), Input::Int(name)] => {
+            let at = resolve(page, node, name)?;
+            write_lent_row(page, at, &mut w)?;
+        }
+        [Input::Text("lentRow"), Input::Int(identity)] => {
+            let at = instance(page, identity)?;
+            write_lent_row(page, at, &mut w)?;
+        }
         [Input::Text("horizontalSwipe"), x, y] => {
             let (kind, local_x, width) = page.horizontal_swipe(loom_runtime::controls::Point { x: number(x)?, y: number(y)? }).ok()?;
             w.byte(kind)?;
@@ -500,12 +679,17 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
+fn close_record(out: &mut [u8], start: usize) -> Option<()> {
+    let size = u32::try_from(out.len().checked_sub(start + 4)?).ok()?;
+    out.get_mut(start..start + 4)?.copy_from_slice(&size.to_le_bytes());
+    Some(())
+}
+
 fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::controls::hit::Hit, w: &mut Writer, with_segment: bool) -> Option<()> {
     let at = hit.instance;
     let frame = page.control_frame(at).ok()?;
     let session = page.snapshot().ok()?.session;
     let item = session.instances().get(at as usize)?;
-    let locals = session.instance_locals(at)?;
     w.put(&item.identity.0.to_le_bytes())?;
     w.u32(item.node.0)?;
     w.floats(&[hit.point.x, hit.point.y, frame.x, frame.y, frame.width, frame.height])?;
@@ -515,9 +699,49 @@ fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::control
         } else { -1 };
         w.put(&segment.to_le_bytes())?;
     }
+    write_target(session, at, w)
+}
+
+fn write_target(session: &loom_runtime::session::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
+    let locals = session.instance_locals(at)?;
     w.count(locals.len())?;
     for &value in locals { w.value(session.values(), value, 0)?; }
     host::append_element(session, at, &mut w.0)
+}
+
+fn direction(node: &loom_runtime::layout::tree::Node) -> u8 {
+    use loom_runtime::layout::tree::bit;
+    u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1
+}
+
+fn write_lent_row(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
+    let frame = page.control_frame(at).ok()?;
+    write_lent_target(page, at, frame, w)
+}
+
+fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_runtime::model::Frame, w: &mut Writer) -> Option<()> {
+    let snapshot = page.snapshot().ok()?;
+    let session = snapshot.session;
+    let items = session.instances();
+    let item = items.get(at as usize)?;
+    let own = snapshot.layout.layout.tree.n(snapshot.layout.element(at as usize)?);
+    w.put(&item.identity.0.to_le_bytes())?;
+    w.u32(item.node.0)?;
+    w.u32(crate::mac_display::name(items, at as usize))?;
+    w.byte(direction(own))?;
+    w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+    write_target(session, at, w)
+}
+
+fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
+    page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
+}
+
+fn resolve(page: &loom_runtime::page::Page<'_>, node: i64, name: i64) -> Option<u32> {
+    let items = page.snapshot().ok()?.session.instances();
+    items.iter().enumerate().position(|(i, item)| {
+        i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
+    }).map(|at| at as u32)
 }
 
 fn write_segments(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
@@ -549,6 +773,162 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn native_editor_hover_keeps_the_page_cursor_and_platform_press() {
+        use loom_runtime::controls::page::PointerRoute;
+        let id = test_page(r#"state q = ""
+SearchField("Search", text: $q).fillWidth().fillHeight()"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        {
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let inside = Point { x: 10., y: 10. };
+            assert!(page.pointer_route(inside, false).unwrap() == PointerRoute::Page);
+            assert_eq!(page.cursor_at(inside, true).unwrap(), Some("iBeam"));
+            assert!(page.pointer_route(inside, true).unwrap() == PointerRoute::Platform);
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn page_hover_follows_depth_order_and_source_order_on_ties() {
+        use loom_runtime::controls::page::PointerRoute;
+        for (z, expected) in [(1, "pointingHand"), (0, "resizeLeftRight")] {
+            let id = test_page(&format!(r#"meta hitTestDepthContainer = "root"
+ZStack {{
+    Rect().fillWidth().fillHeight().cursor("pointingHand").zIndex({z})
+    Rect().fillWidth().fillHeight().cursor("resizeLeftRight")
+}}.fillWidth().fillHeight().id("root")"#));
+            let handle = find::<PageHandle>(id).unwrap();
+            {
+                let mut guard = handle.lock().unwrap();
+                let page = &mut guard.as_mut().unwrap().page;
+                let inside = Point { x: 10., y: 10. };
+                assert!(page.pointer_route(inside, false).unwrap() == PointerRoute::Page);
+                assert_eq!(page.cursor_at(inside, true).unwrap(), Some(expected));
+            }
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn token_time_and_code_fields_share_the_hosted_editor_order_and_locals() {
+        let id = test_page(r#"state q = ""
+VStack {
+    SearchField("Search", text: $q)
+    for label in ["A", "B"] key label { TokenField(label, text: $q, tokens: []).frame(width: 180) }
+    TextField("Plain", text: $q)
+    TimePicker(time: ["hours": 12, "minutes": 5, "seconds": nil])
+    CodeField(count: 5).secretField("auth")
+}"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut order = Vec::new();
+        let mut tokens = Vec::new();
+        {
+            let guard = handle.lock().unwrap();
+            let session = guard.as_ref().unwrap().page.snapshot().unwrap().session;
+            for (index, item) in session.instances().iter().enumerate() {
+                if matches!(Kind::from_code(item.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField)) {
+                    order.extend_from_slice(&item.identity.0.to_le_bytes());
+                }
+                if item.kind == Kind::TokenField as u8 {
+                    tokens.push((index, item.node.0));
+                }
+            }
+        }
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(query(id, &[Input::Text("fieldOrder")]).unwrap(), order);
+        for (index, node) in tokens {
+            let field = query(id, &[Input::Text("field"), Input::Int(index as i64)]).unwrap();
+            assert_eq!(field[..4], node.to_le_bytes());
+            assert_ne!(field[4..8], [0; 4]);
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn rendered_rows_skip_empty_branches_before_the_first_view() {
+        let id = test_page(r#"state showPrefix = false
+state items = ["row-1", "row-2"]
+ScrollView {
+    List(spacing: 0) {
+        for item in items key item {
+            if showPrefix { Rect().frame(height: 10).fillWidth() }
+            HStack { Rect() }.frame(height: 50).fillWidth().id(item)
+        }
+    }
+}.fillWidth().fillHeight()"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [false, true] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, viewport: super::super::Size { width: 300., height: 120. }, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            let rows = query(id, &[Input::Text("renderedRows")]).unwrap();
+            for key in ["row-1", "row-2"] {
+                let frame = query(id, &[Input::Text("rect"), Input::Text(key), Input::Bool(true)]).unwrap();
+                assert!(rows.windows(frame.len()).any(|part| part == frame));
+                let layer = query(id, &[Input::Text("namedLayer"), Input::Text(key)]).unwrap();
+                let node = u32::from_le_bytes(layer[8..12].try_into().unwrap());
+                let ordinal = u32::from_le_bytes(layer[12..16].try_into().unwrap());
+                assert_eq!(query(id, &[Input::Text("rect"), Input::Int(node.into()), Input::Int(ordinal.into())]).unwrap(), frame);
+            }
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn shader_texture_checks_the_named_layer_and_its_branch() {
+        let id = test_page(r#"VStack {
+            Rect().frame(width: 8, height: 8).id("art")
+            ZStack { Rect().id("hidden") }.hidden(true)
+            ZStack { Rect().preventsCapture() }.id("protected")
+            ZStack { Rect().id("reader") }.id("around")
+        }"#);
+        let allowed = |source, consumer| {
+            query(id, &[Input::Text("textureSource"), Input::Text(source), Input::Text(consumer)]) == Some(vec![0])
+        };
+        assert!(allowed("art", "reader"));
+        assert!(allowed("art", ""));
+        for source in ["missing", "hidden", "protected", "reader", "around"] {
+            assert!(!allowed(source, "reader"), "{source}");
+        }
+        assert!(!allowed("reader", "around"));
+        assert!(!allowed("art", "unknown"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn named_queries_follow_display_geometry_and_visibility() {
+        let id = test_page(r#"ZStack {
+            Rect().frame(width: 60, height: 20).id("child")
+            Rect().frame(width: 10, height: 10).hidden(true).id("hidden")
+        }.scale(0.5)"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [false, true] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            let rect = |name| query(id, &[Input::Text("rect"), Input::Text(name), Input::Bool(true)]);
+            let frame = rect("child").unwrap();
+            let lend = |name| query(id, &[Input::Text("lentRow"), Input::Text(name)]);
+            let target = lend("child").unwrap();
+            assert_eq!(&target[17..49], frame.as_slice());
+            assert!(lend("unknown").is_none());
+            assert_eq!(f64::from_le_bytes(frame[16..24].try_into().unwrap()), 30.);
+            assert_eq!(f64::from_le_bytes(frame[24..32].try_into().unwrap()), 10.);
+            assert!(rect("hidden").is_none());
+            assert!(rect("absent").is_none());
+            assert_eq!(query(id, &[Input::Text("namedLayer"), Input::Text("child")]).unwrap().len(), 16);
+        }
+        assert!(crate::free(id));
+    }
 
     #[test]
     fn opening_frames_require_the_editor_to_be_outside_the_virtual_rows() {
@@ -587,6 +967,26 @@ Rect().frame(width: 80, height: 40).onTap { hits += 1 }"#);
     assert_eq!(hit(true, false, Input::Null, false, true).unwrap(), b"iBeam");
     assert_eq!(hit(true, false, Input::Text("iBeam"), true, true).unwrap(), b"iBeam");
     assert_eq!(hit(true, true, Input::Text("iBeam"), false, true).unwrap(), b"pointingHand");
+    assert!(crate::free(id));
+}
+
+#[test]
+fn text_leaf_respects_the_requested_node_and_current_display_name() {
+    let document = super::motion_tests::test_document(r#"VStack { Text("alpha").id("first"); Text("beta") }"#);
+    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = host::tests::hosted(&hex, 1);
+    let (first, next) = {
+        let handle = find::<PageHandle>(id).unwrap();
+        let guard = handle.try_lock().unwrap();
+        let snapshot = guard.as_ref().unwrap().page.snapshot().unwrap();
+        let mut text = snapshot.session.instances().iter().filter(|i| i.kind == Kind::Text as u8);
+        (i64::from(text.next().unwrap().node.0), i64::from(text.next().unwrap().node.0))
+    };
+    let read = |node, name| query(id, &[Input::Text("textLeaf"), Input::Int(node), Input::Text(name), Input::Int(-1)]);
+    assert!(read(first, "first").unwrap().windows(5).any(|s| s == b"alpha"));
+    assert!(read(next, "").unwrap().windows(4).any(|s| s == b"beta"));
+    assert!(read(next, "first").is_none());
+    assert!(read(first, "missing").is_none());
     assert!(crate::free(id));
 }
 
@@ -725,6 +1125,27 @@ fn find_reads_one_unmounted_row_without_changing_the_live_window() {
 }
 
 #[test]
+fn holding_a_key_inside_an_underestimated_row_measures_it_first() {
+    let id = super::motion_tests::test_page(include_str!("../../../../Tests/Fixtures/held-underestimated.loom"));
+    let handle = find::<PageHandle>(id).unwrap();
+    let scroll = {
+        let mut guard = handle.lock().unwrap();
+        let snapshot = guard.as_mut().unwrap().page.snapshot().unwrap();
+        Input::Int(snapshot.session.instances().iter().position(|i| i.kind == 12).unwrap() as i64)
+    };
+    query(id, &[Input::Text("holdRow"), scroll, Input::Int(50), Input::Double(-456.), Input::Bool(false)]).unwrap();
+    {
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        super::perform(live, live.surface, &[], &[], super::Output::Advance).unwrap();
+    }
+    let shown = query(id, &[Input::Text("heldRow"), scroll, Input::Double(0.)]).unwrap();
+    assert_eq!(i64::from_le_bytes(shown[9..].try_into().unwrap()), 50);
+    assert_eq!(f64::from_le_bytes(shown[..8].try_into().unwrap()), -456.);
+    assert!(crate::free(id));
+}
+
+#[test]
 fn holding_a_key_keeps_the_same_row_in_the_window_across_insertions() {
     use super::{Event, SlotId, Output};
     let id = super::motion_tests::test_page("state rows = []\nScrollView { List(spacing: 0) { for i in rows key i { Rect().frame(height: 40) } } }.frame(width: 200, height: 150)");
@@ -745,6 +1166,11 @@ fn holding_a_key_keeps_the_same_row_in_the_window_across_insertions() {
     };
     let held = || query(id,&[Input::Text("heldRow"),scroll,Input::Double(0.)]).unwrap();
     let first = held();
+    for (slide, key, y) in [(18., 0, -18.), (39.5, 1, 0.5), (48., 1, -8.), (80., 2, 0.)] {
+        let shown = query(id, &[Input::Text("heldRow"), scroll, Input::Double(slide)]).unwrap();
+        assert_eq!(i64::from_le_bytes(shown[9..].try_into().unwrap()), key);
+        assert_eq!(f64::from_le_bytes(shown[..8].try_into().unwrap()), y);
+    }
     query(id,&[Input::Text("holdRow"),scroll,Input::Int(67),Input::Double(8.),Input::Bool(false)]).unwrap();
     show(-5..100, 150.);
     let row = held();
@@ -757,7 +1183,28 @@ fn holding_a_key_keeps_the_same_row_in_the_window_across_insertions() {
     let bottom = held();
     assert_eq!(f64::from_le_bytes(bottom[..8].try_into().unwrap()), 0.);
     assert_eq!(i64::from_le_bytes(bottom[9..].try_into().unwrap()), 66);
+    query(id, &[Input::Text("holdRow"), scroll, Input::Int(67), Input::Double(-130.), Input::Bool(false)]).unwrap();
+    show(-12..100, 150.);
     query(id,&[Input::Text("releaseRow"),scroll]).unwrap();
+    let clipped = held();
+    assert_eq!(i64::from_le_bytes(clipped[9..].try_into().unwrap()), 70);
+    assert_eq!(f64::from_le_bytes(clipped[..8].try_into().unwrap()), -10.);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn measure_honors_both_limits_without_replacing_placed_frames() {
+    let document = super::motion_tests::test_document(r#"Rect().fillWidth().fillHeight().id("box")"#);
+    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = host::tests::hosted(&hex, 1);
+    let frame = || query(id, &[Input::Text("frame"), Input::Text("box")]).unwrap();
+    let before = frame();
+    let measure = |height| query(id, &[Input::Text("measure"), Input::Double(91.5), height]);
+    let answer = measure(Input::Int(43)).unwrap();
+    assert_eq!(answer, [91.5_f64.to_le_bytes(), 43_f64.to_le_bytes()].concat());
+    assert!(measure(Input::Null).is_none());
+    assert_eq!(measure(Input::Int(-1)), query(id, &[Input::Text("measure"), Input::Double(91.5)]));
+    assert_eq!(frame(), before);
     assert!(crate::free(id));
 }
 

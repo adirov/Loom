@@ -78,6 +78,7 @@ fn install(id: u32, pixels: Pixmap) -> bool {
         media.texture = None;
         media.used.clear();
         s.retired.extend(media.prepared.drain().map(|(_, image)| image));
+        s.retired.append(&mut media.strips);
         true
     })
 }

@@ -5,9 +5,7 @@ import LoomGeometry
 final class LoomInteractionLayer: CALayer {
     var onOpacity: (() -> Void)?
 
-    override var opacity: Float {
-        didSet { if opacity != oldValue { onOpacity?() } }
-    }
+    override var opacity: Float { didSet { if opacity != oldValue { onOpacity?() } } }
 }
 
 private extension CALayer {
@@ -69,8 +67,9 @@ extension LoomView {
         }
     }
 
-    func pressRustLayers(of e: Element, _ press: CATransform3D, by motion: CAAnimation?, forKey key: String, spring: LoomSpring? = .pressScale) {
-        guard let shown = rustPage?.layers(of: [e])[ObjectIdentifier(e)] else { return }
+    @discardableResult
+    func pressRustLayers(of e: Element, _ press: CATransform3D, by motion: CAAnimation?, forKey key: String, spring: LoomSpring? = .pressScale) -> Bool {
+        guard let shown = rustPage?.layers(of: [e])[ObjectIdentifier(e)] else { return false }
         let frame = rect(of: e)
         for layer in shown {
             guard let space = layer.superlayer, let a = (motion ?? Self.still).copy() as? CABasicAnimation else { continue }
@@ -80,7 +79,7 @@ extension LoomView {
             var target = CATransform3DMakeScale(press.m11, press.m22, 1)
             (target.m41, target.m42) = (shift.x, shift.y)
             if let glass, let tier = glass.surface?.hostedGlass?.group {
-                Renderer.pressGlassMembers(of: glass, in: tier, transform: target, spring: spring)
+                LoomGlassMemberPress.apply(to: glass, in: tier, transform: target, spring: spring)
                 continue
             }
             a.fromValue = NSValue(caTransform3D: CATransform3DConcat(layer.presentation()?.transform ?? layer.transform, CATransform3DInvert(layer.transform)))
@@ -88,12 +87,13 @@ extension LoomView {
             (a.isAdditive, a.fillMode, a.isRemovedOnCompletion) = (true, .both, CATransform3DIsIdentity(press))
             layer.add(a, forKey: key)
         }
+        return !shown.isEmpty
     }
 
     func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
         pressRustLayers(of: glass, press, spring: spring)
         guard let change = LoomPressedGlass.update(&pressedGlass, element: glass, layer: glass.renderObject as? CALayer, press: press, collect: { entry in
-            for e in renderer.controls.values where e.isDescendant(of: glass) {
+            for e in controlElements.values where e.isDescendant(of: glass) {
                 if let view = nativeView(for: e) { entry.views.insert(view) }
             }
         }) else { return }

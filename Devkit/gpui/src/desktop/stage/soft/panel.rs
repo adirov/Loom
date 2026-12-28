@@ -1,5 +1,5 @@
 use super::super::{Stage, rect, stage};
-use super::{Capture, Group, boundless, finite};
+use super::{Capture, Group, Layers, boundless, finite};
 use gpui::{Bounds, Pixels};
 use safer_ffi::prelude::*;
 use std::collections::HashMap;
@@ -109,7 +109,7 @@ pub(in crate::desktop::stage) fn finish_texture(resolution: f32) -> Option<(usiz
 }
 
 #[derive(Default)]
-pub(in crate::desktop::stage) struct KeptPanel(Option<Panel>);
+pub(in crate::desktop::stage) struct KeptPanel(Layers);
 
 pub(in crate::desktop::stage) enum PanelPicture {
     Unchanged,
@@ -117,12 +117,21 @@ pub(in crate::desktop::stage) enum PanelPicture {
 }
 
 impl KeptPanel {
+    pub(in crate::desktop::stage) fn begin(&mut self, width: f32, height: f32) {
+        stage(|s| {
+            std::mem::swap(&mut s.layers, &mut self.0);
+            s.layers.begin();
+        });
+        loom_panel_begin(width, height);
+    }
+
     pub(in crate::desktop::stage) fn finish(&mut self, resolution: f32) -> Option<PanelPicture> {
-        if let Some(known) = self.0.take() {
-            stage(|s| s.layers.panels.0.insert(0, known));
-        }
         let result = loom_panel_end(0, resolution);
-        let panel = self.0.insert(stage(|s| s.layers.panels.0.remove(&0))?);
+        stage(|s| {
+            s.layers.sweep(drop);
+            std::mem::swap(&mut s.layers, &mut self.0);
+        });
+        let panel = self.0.panels.0.get_mut(&0)?;
         let pixels = std::mem::take(&mut panel.pixels);
         Some(if result.state == DRAWN {
             PanelPicture::Drawn(panel.size[0] as usize, panel.size[1] as usize, pixels)
@@ -152,7 +161,7 @@ pub fn loom_panel_close(id: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{STAGE, begin, end, expect_single_frame, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset, soft::{loom_turn_begin, loom_turn_end}};
+    use super::super::super::{STAGE, begin, end, expect_single_frame, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset, soft::{loom_blur_begin, loom_blur_end, loom_turn_begin, loom_turn_end}};
     use super::*;
     use crate::desktop::{glass::set_window_effects, media::tests::exclusive};
 
@@ -189,6 +198,32 @@ mod tests {
         STAGE.with_borrow(|s| assert_eq!((s.frame.items.len(), s.clips.len(), s.layers.open.len(), s.layers.drawn.len()), (1, 1, 0, 0)));
         loom_panel_close(1);
         assert_eq!(panel(1, 1., || square(1., 0., 0x0000ffff)).state, DRAWN);
+        reset();
+    }
+
+    #[test]
+    fn a_kept_panel_with_a_soft_part_is_drawn_once_until_it_changes() {
+        let _guard = exclusive();
+        reset();
+        begin(rect(0., 0., 400., 400.), 1.);
+        let mut kept = KeptPanel::default();
+        let mut drawn = |x: f32| {
+            kept.begin(20., 10.);
+            loom_blur_begin();
+            square(x, 0., 0x0000ffff);
+            assert!(loom_blur_end(2.));
+            match kept.finish(2.).unwrap() {
+                PanelPicture::Drawn(width, height, pixels) => Some((width, height, pixels)),
+                PanelPicture::Unchanged => None,
+            }
+        };
+        let first = drawn(0.).unwrap();
+        assert_eq!((first.0, first.1), (40, 20));
+        assert!([drawn(0.), drawn(0.)].iter().all(Option::is_none));
+        assert!(drawn(5.).is_some_and(|moved| moved != first));
+        assert!(drawn(5.).is_none());
+        assert!(drawn(0.) == Some(first));
+        STAGE.with_borrow(|s| assert!(s.layers.held.is_empty() && s.layers.panels.0.is_empty()));
         reset();
     }
 

@@ -1,0 +1,21 @@
+mark 日本 2 2 | - | 日本 | 2..2 | 0..2 | 0 | false
+up | - | 日本 | 0..0 | - | 1 | false
+type X | - | X日本 | 1..1 | - | 2 | false
+undo | - | 日本 | 0..0 | - | 1 | true
+
+mark 日本 2 2 | - | 日本 | 2..2 | 0..2 | 0 | false
+unmark | - | 日本 | 2..2 | - | 1 | false
+up | - | 日本 | 0..0 | - | 1 | false
+type X | - | X日本 | 1..1 | - | 2 | false
+undo | - | 日本 | 0..0 | - | 1 | true
+
+mark 日本 2 2 | - | 日本 | 2..2 | 0..2 | 0 | false
+down | - | 日本 | 2..2 | - | 1 | false
+type X | - | 日本X | 3..3 | - | 2 | false
+undo | - | 日本 | 2..2 | - | 1 | true
+
+mark 日本 2 2 | - | 日本 | 2..2 | 0..2 | 0 | false
+unmark | - | 日本 | 2..2 | - | 1 | false
+down | - | 日本 | 2..2 | - | 1 | false
+type X | - | 日本X | 3..3 | - | 2 | false
+undo | - | 日本 | 2..2 | - | 1 | true

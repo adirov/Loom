@@ -4,7 +4,7 @@
 //! with the host; the core here is synchronous and takes the clock as an argument.
 
 mod events;
-mod paths;
+pub(crate) mod paths;
 mod registry;
 mod revisions;
 mod rules;

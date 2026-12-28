@@ -18,7 +18,6 @@ pub struct MediaFrame {
     pub width: f64,
     pub height: f64,
     pub picture: Option<Picture>,
-    pub sinks: bool,
     pub followers: Vec<u64>,
     pub owner_parent: Option<u64>,
 }
@@ -44,6 +43,17 @@ pub fn painted(snapshot: &Snapshot<'_, '_>) -> impl Iterator<Item = (u32, u64)> 
         let is_first = is_new.get_mut(at).is_some_and(std::mem::take);
         is_first.then(|| (command.instance, instances[at].identity.0))
     })
+}
+
+fn drawn_in(snapshot: &Snapshot<'_, '_>, views: &[(u32, u64)]) -> Vec<u64> {
+    let tree = &snapshot.layout.layout.tree;
+    let mut found = Vec::new();
+    let mut open: Vec<u32> = views.iter().rev().map(|view| view.0).collect();
+    while let Some(e) = open.pop().filter(|_| found.len() < MAX_FOLLOWERS) {
+        found.extend(snapshot.layout.instance(e).map(|at| snapshot.session.instances()[at as usize].identity.0));
+        open.extend(tree.children(e).iter().rev());
+    }
+    found
 }
 
 impl Exits {
@@ -87,6 +97,7 @@ impl Exits {
             !current.contains_key(&exit.id())
                 && owner_parent.is_none_or(|parent| current.contains_key(&parent))
         });
+        let out_of_sight = snapshot.display.drawing().map_or(&[][..], |scene| &scene.exits.out_of_sight);
         let mut painted = std::mem::take(&mut self.painted);
         let mut place = 0;
         for (departure, mut frame) in self.previous.drain(..) {
@@ -94,6 +105,7 @@ impl Exits {
             if current.contains_key(&departure.element.0)
                 || current.contains_key(&departure.owner.0)
                 || owner_parent.is_some_and(|parent| !is_shown(parent))
+                || out_of_sight.contains(&departure.owner.0)
             {
                 continue;
             }
@@ -101,7 +113,11 @@ impl Exits {
             let found = places.find(|&at| painted[at] == departure.element.0);
             place = found.unwrap_or(painted.len());
             let after = painted.get(place + 1..).unwrap_or_default();
-            frame.followers = after[..after.len().min(MAX_FOLLOWERS)].to_vec();
+            let sunk = snapshot.display.drawing().and_then(|scene| scene.exits.sunk.iter().find(|sunk| sunk.0 == departure.element.0));
+            frame.followers = match sunk {
+                Some((_, views, _)) => drawn_in(snapshot, views),
+                None => after[..after.len().min(MAX_FOLLOWERS)].to_vec(),
+            };
             if let Some(exit) = HostedExit::start(departure.during(snapshot.layout), frame, now) {
                 if self.active.len() >= MAX_EXITS {
                     return Err(Error::Limit);

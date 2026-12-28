@@ -1,0 +1,9 @@
+state ready = false
+if ready {
+    ZStack {
+        ScrollView { List(spacing: 0) { for i in range(40) key i { Rect().frame(height: 40).fillWidth() }.rowHeight(40) } }.fillWidth().fillHeight()
+        Media("panel").fillWidth().fillHeight().cornerRadius(22).clip()
+    }.padding(24).fillWidth().fillHeight()
+} else {
+    ZStack { Media("panel").fillWidth().fillHeight() }.padding(24).fillWidth().fillHeight()
+}

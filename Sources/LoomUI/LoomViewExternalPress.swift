@@ -42,14 +42,19 @@ extension LoomView {
     public func pressScale(_ e: Element, on: Bool) -> Bool {
         let scaling = LoomPressFeedback.scaling(of: e, pressed: on, allowed: Self.allowsPressScaling)
         let scale = on ? e.style.pressScale : 1
-        if scaling == .animated { pressRustLayers(of: e, CATransform3DMakeScale(scale, scale, 1), by: LoomView.pressSpring(keyPath: "transform", on: on), forKey: LoomView.pressScaleKey) }
-        guard scaling != .none, let l = e.appKitLayer else { return false }
+        let scaled = scaling == .animated && pressRustLayers(of: e, CATransform3DMakeScale(scale, scale, 1), by: LoomView.pressSpring(keyPath: "transform", on: on), forKey: LoomView.pressScaleKey)
+        guard scaling != .none, let l = e.appKitLayer else { return scaled }
         if scaling == .animated, LoomView.pressScale(l, e.style.pressScale, on) { followPress(of: e, layer: l) }
         return true
     }
 
+    func glassLayer(id: String) -> LoomLayer? {
+        if let page = rustPage, page.isLive { return page.layers(id: id).lazy.compactMap(\.rustGlassLayer).first { $0.surface?.hostedGlass != nil } }
+        return pageElement(id: id)?.renderObject as? LoomLayer
+    }
+
     public func hostedGlassFrame(id: String) -> CGRect? {
-        guard let root = layer, let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
+        guard let root = layer, let l = glassLayer(id: id) else { return nil }
         let slot = l.surface?.hostedGlass
         let target = LoomExternalGlassPress.target(grouped: slot?.group != nil, placed: slot?.placedLayers.first, own: l)
         guard let parent = target.superlayer else { return nil }
@@ -58,17 +63,7 @@ extension LoomView {
         return parent.convert(frame, to: root)
     }
 
-    public func isGlassGrouped(id: String) -> Bool {
-        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return false }
-        return l.surface?.hostedGlass?.group != nil
-    }
-
-    public func hostedGlassGroup(id: String) -> LoomHostedGlassGroup? {
-        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
-        return l.surface?.hostedGlass?.group?.group
-    }
-
-    public func removeLayerAnimations(id: String) {
-        element(id: id)?.appKitLayer?.removeAllAnimations()
-    }
+    public func isGlassGrouped(id: String) -> Bool { glassLayer(id: id)?.surface?.hostedGlass?.group != nil }
+    public func hostedGlassGroup(id: String) -> LoomHostedGlassGroup? { glassLayer(id: id)?.surface?.hostedGlass?.group?.group }
+    public func removeLayerAnimations(id: String) { attachmentLayer(id: id)?.removeAllAnimations() }
 }

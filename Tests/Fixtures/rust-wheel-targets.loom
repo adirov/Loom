@@ -1,0 +1,10 @@
+state n = 0
+ScrollView { VStack(spacing: 0) {
+    Rect().frame(height: 190)
+    ScrollView { VStack(spacing: 0) { for i in range(20) key i { Text("Inner \(i)").frame(height: 30) } } }.frame(height: 120).fillWidth()
+    Rect().fillWidth().frame(height: 40).onSwipe { n += direction }
+    Segments(titles: ["One", "Two"], selected: 0).onChange { n += 1 }.fillWidth().frame(height: 40)
+    Rect().fillWidth().frame(height: 40).onScroll { n += 1 }
+    ZStack { Rect().fillWidth().fillHeight() }.fillWidth().frame(height: 40).swallowsScroll()
+    for i in range(40) key i { Text("Row \(i)").frame(height: 40) }
+} }.fillWidth().fillHeight()

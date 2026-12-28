@@ -209,13 +209,17 @@ fn software_letters_use_the_prepared_page_without_a_window() {
     .unwrap();
 }
 
-#[test]
-fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
+fn greeting() -> Vec<u8> {
     let hex = concat!(
         "4c4f4f4d040003000b48656c6c6f207468657265057469746c6500000000000403000200",
         "0005011b0003020000000118000502010003000100000501000000000201020300000700",
     );
-    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
+    let bytes = greeting();
     with_glyphs(|_| {
         let mut host = DesktopMeasurer::new(1.);
         let surface = PageSurface { viewport: Size { width: 400., height: 100. }, ..Default::default() };
@@ -232,6 +236,48 @@ fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
         };
         assert_eq!(measured(1e6), (plain, 1));
         assert_eq!(measured(plain - 1.).1, 2);
+    });
+}
+
+#[test]
+fn a_page_measures_text_itself_with_the_letters_of_its_layout() {
+    use loom_render::text::{TextFacts, TextQuery, Value};
+    let bytes = greeting();
+    with_glyphs(|_| {
+        let mut host = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 400., height: 100. }, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let (layout, values) = (snapshot.layout, snapshot.session.values());
+        let nodes = (0..snapshot.session.instances().len()).filter_map(|i| Some(layout.layout.tree.n(layout.element(i)?)));
+        let plain = nodes.filter(|node| node.kind == loom_render::Kind::Text).map(|node| node.frame).last().unwrap();
+        let mut texts = snapshot.session.properties().iter().map(|p| p.value);
+        let text = texts.find(|&value| matches!(value, Value::String(id) if values.string(id) == Ok("Hello there"))).unwrap();
+        let ask = |name, font, max_width, line_limit| {
+            let query = TextQuery { name, text, font, max_width, line_limit, values };
+            host.text_queries().unwrap()(&query).unwrap()
+        };
+        let size = |font, width, limit| match ask("text.size", font, width, limit) {
+            TextFacts::Size(size, lines) => (size, lines),
+            _ => panic!(),
+        };
+        let ([width, height], 1) = size(Value::Null, f64::INFINITY, 0) else { panic!() };
+        assert_eq!((width.ceil(), height), (plain.width, plain.height));
+        assert!(size(Value::Int(20), f64::INFINITY, 0).0[0] > width);
+        let ([narrower, both], 2) = size(Value::Null, width - 1., 0) else { panic!() };
+        assert!(narrower < width - 1. && both == 2. * height);
+        assert_eq!(size(Value::Null, width - 1., 1).1, 1);
+        let TextFacts::Rows(rows) = ask("text.lines", Value::Null, width - 1., 0) else { panic!() };
+        assert_eq!(rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), ["Hello ", "there"]);
+        assert!(rows.iter().all(|row| row.ink.is_some_and(|[_, y, ink, _]| y < 0. && ink < row.width)));
+        let TextFacts::Clusters(clusters) = ask("text.clusters", Value::Null, f64::INFINITY, 0) else { panic!() };
+        assert_eq!(clusters.iter().map(|c| c.text.as_str()).collect::<String>(), "Hello there");
+        assert!(clusters.windows(2).all(|pair| pair[0].edges[1] == pair[1].edges[0]));
+        assert_eq!(clusters.last().unwrap().edges[1], width);
+        let TextFacts::Clusters(clusters) = ask("text.clusters", Value::Null, width - 1., 1) else { panic!() };
+        let last = clusters.last().unwrap();
+        assert_eq!((last.text.as_str(), last.index), ("…", None));
+        assert!(last.edges[1] < width);
     });
 }
 
@@ -1639,7 +1685,7 @@ impl<'a> KeptRows<'a> {
         let snapshot = self.page.step(&[], &[Scroll { instance, distance }], self.surface, &mut self.host).unwrap();
         let scene = self.native.proof_scene(&snapshot).unwrap();
         let asked = HOST_IMAGES.with_borrow(|host| host.asked) - before;
-        let screen = Surface { width: 100., height: 200., scale: 1., effects: false };
+        let screen = Surface { width: 100., height: 200., scale: self.surface.grid.backing as f32, effects: false };
         self.presenter.update(screen, scene.revision(), scene.frame()).unwrap();
         let shown = self.presenter.scene.as_ref().unwrap().items().iter().filter_map(|item| match &item.shape {
             Shape::Image(draw) => Some(draw.data.id),
@@ -1654,7 +1700,11 @@ fn live_host_images() -> usize {
 }
 
 fn kept_rows_page() -> Vec<u8> {
-    let hex = include_str!("../runtime/tests/fixtures/kept-symbols.txt").trim();
+    kept_page(include_str!("../runtime/tests/fixtures/kept-symbols.txt"))
+}
+
+fn kept_page(hex: &str) -> Vec<u8> {
+    let hex = hex.trim();
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
 }
 
@@ -1675,6 +1725,30 @@ fn rows_that_only_move_keep_their_symbol() {
         assert!(asked <= 3, "{asked} pictures looked up again");
         assert_eq!(shown, first);
     }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn rows_that_only_move_are_drawn_from_the_frame_before() {
+    let _guard = media::tests::exclusive();
+    let bytes = kept_rows_page();
+    let mut rows = KeptRows::open(&bytes, 0);
+    let first = [0., 5., 5.].map(|distance| {
+        rows.scroll(distance);
+        rows.presenter.rows[0].replayed()
+    });
+    assert_eq!(first, [0; 3]);
+    for distance in [5., -5., 0.4, 5.] {
+        rows.scroll(distance);
+        let replayed = rows.presenter.rows[0].replayed();
+        assert!(replayed >= 3, "{replayed} rows are drawn from the frame before");
+    }
+    rows.surface.grid.backing = 2.;
+    let sharp = [5., 5., 5.].map(|distance| {
+        rows.scroll(distance);
+        rows.presenter.rows[0].replayed() >= 3
+    });
+    assert_eq!(sharp, [false, false, true]);
     media::named_pictures::loom_host_page_image_source(None);
 }
 
@@ -1700,12 +1774,14 @@ fn a_kept_page_looks_like_a_page_that_is_prepared_again() {
     let _guard = media::tests::exclusive();
     HOST_IMAGES.set(HostImages::default());
     let picture = shared_image(90);
-    let [cuts, exits, symbols] = [
+    let [cuts, exits, scaled, bubbles, symbols] = [
         include_str!("../runtime/tests/fixtures/scene-cuts.txt"),
         include_str!("../runtime/tests/fixtures/scene-exits.txt"),
+        include_str!("../runtime/tests/fixtures/kept-scaled.txt"),
+        include_str!("../runtime/tests/fixtures/kept-bubbles.txt"),
         include_str!("../runtime/tests/fixtures/kept-symbols.txt"),
     ];
-    for (hex, width, height, shared) in [(cuts, 420., 480., 0), (exits, 420., 480., 0), (symbols, 100., 200., 0), (symbols, 100., 200., picture)] {
+    for (hex, width, height, shared) in [(cuts, 420., 480., 0), (exits, 420., 480., 0), (scaled, 100., 200., 0), (bubbles, 100., 200., 0), (symbols, 100., 200., 0), (symbols, 100., 200., picture)] {
         HOST_IMAGES.with_borrow_mut(|host| host.shared = shared);
         media::named_pictures::loom_host_page_image_source(Some(host_image));
         let hex = hex.trim();
@@ -1737,7 +1813,7 @@ fn a_kept_page_looks_like_a_page_that_is_prepared_again() {
             assert!(one == two, "a kept page differs after {distance}");
             assert!(one.pixels().any(|pixel| *pixel != one[(0, 0)]), "an empty page after {distance}");
         }
-        assert!(drawn > 0 && kept > 0, "{drawn} drawn, {kept} kept");
+        assert!(drawn > 0 && kept > 0, "{drawn} drawn, {kept} kept of {}", hex.len());
     }
     media::named_pictures::loom_host_page_image_source(None);
 }
@@ -1801,6 +1877,115 @@ fn a_picture_without_pixels_is_prepared_again_in_every_frame() {
     assert!(media::loom_image_push_rows(late, 16, 16, 64, Some([9, 9, 9, 255].repeat(16 * 16).as_slice().into())));
     let full = rows.scroll(5.);
     assert_eq!((full.0.len(), full.1), (1, empty[2].1));
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn a_page_with_rows_from_the_frame_before_looks_like_a_drawn_one() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    struct Shown<'a> {
+        page: Page<'a>,
+        host: DesktopMeasurer,
+        surface: PageSurface,
+        native: NativePage,
+        asked: NativePage,
+        captures: [Capture; 2],
+    }
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let hex = include_str!("../runtime/tests/fixtures/kept-walk.txt").trim();
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut pages = [1., -1.].map(|way| {
+        let surface = PageSurface { viewport: Size { width: 160., height: 210. }, dark: true, ..Default::default() };
+        let mut host = DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        page.set_scene_only(true);
+        let captures = [(); 2].map(|()| Capture::open(160., 210., 1.).unwrap());
+        (way, Shown { page, host, surface, native: NativePage::default(), asked: NativePage::default(), captures })
+    });
+    let none = || None;
+    let changes = [
+        ("a scroll", none()),
+        ("a chosen row", Some((0, StateInput::Double(2.)))),
+        ("another chosen row", Some((0, StateInput::Double(4.)))),
+        ("another text", Some((1, StateInput::Text("Other")))),
+        ("a light page", none()),
+        ("a dark page", none()),
+        ("a row that leaves", Some((2, StateInput::Bool(true)))),
+        ("a row that comes back", Some((2, StateInput::Bool(false)))),
+        ("a part of a row that leaves", Some((3, StateInput::Bool(false)))),
+    ];
+    for (turn, (name, change)) in changes.into_iter().enumerate() {
+        for step in 0..7 {
+            for (way, shown) in &mut pages {
+                let Shown { page, host, surface, native, asked, captures } = shown;
+                surface.now += if step < 4 { 0.05 } else { 0.4 };
+                surface.dark = name != "a light page";
+                let instance = {
+                    let s = page.snapshot().unwrap();
+                    let scrolls = |&i: &usize| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll);
+                    (0..s.session.instances().len()).find(scrolls).unwrap() as u32
+                };
+                let first = if turn == 0 && step == 0 && *way < 0. { 240. } else { 0. };
+                let distance = first + *way * if turn % 2 == 0 { 7. } else { -6. };
+                let events: Vec<_> = change.filter(|_| step == 0).map(|(slot, value)| PageEvent::Set(SlotId(slot), value)).into_iter().collect();
+                let snapshot = page.step(&events, &[Scroll { instance, distance }], *surface, host).unwrap();
+                asked.forget_rows();
+                let [first, second] = captures;
+                let [one, two] = [(native, first), (asked, second)].map(|(native, capture)| {
+                    let scene = native.proof_scene(&snapshot).unwrap();
+                    capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+                    (capture.expose().unwrap(), capture.replayed())
+                });
+                assert!(one.0 == two.0, "{name} differs in frame {step}");
+                assert!(one.0.pixels().any(|pixel| *pixel != one.0[(0, 0)]), "an empty page after {name}");
+                assert_eq!(two.1, 0);
+                assert!(step < 6 || one.1 >= 2, "{} rows from the frame before after {name}", one.1);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_row_with_a_path_is_recorded_once() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let bytes = kept_page(include_str!("../runtime/tests/fixtures/kept-bubbles.txt"));
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.scroll(0.);
+    rows.scroll(5.);
+    for dark in [true, false] {
+        rows.surface.dark = dark;
+        let recorded = [1., -1., 1., -1., 1., -1.].map(|distance| {
+            rows.scroll(distance);
+            rows.presenter.rows[0].recorded(true)
+        });
+        assert_eq!(recorded, [0, 1, 0, 0, 0, 0]);
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn a_picture_in_a_row_from_the_frame_before_counts_as_painted() {
+    let _guard = media::tests::exclusive();
+    let bytes = kept_rows_page();
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.surface.viewport.height = 180.;
+    let picture = shared_image(90);
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = picture);
+    let shown = [0., 29., 0.5, 0.5, 0.5].map(|distance| {
+        rows.scroll(distance);
+        (rows.presenter.rows[0].replayed(), media::tests::take_painted(picture))
+    });
+    assert_eq!(shown[3..], [(4, true); 2]);
+    let (pictures, _) = rows.scroll(1.);
+    let mut drawn_again = 0;
+    for frame in 0..130 {
+        let (shown, _) = rows.scroll(if frame % 2 == 0 { -1. } else { 1. });
+        assert!(shown == pictures && media::tests::take_painted(picture), "frame {frame}");
+        drawn_again += rows.presenter.rows[0].recorded(false);
+    }
+    assert_eq!(drawn_again, 4);
     media::named_pictures::loom_host_page_image_source(None);
 }
 
@@ -2250,6 +2435,33 @@ fn a_view_leaves_inside_a_small_or_turned_container() {
     near(leave([0.5, 90.], [0.5, 90.], [0.5, 90.]), small_turned);
     near(leave([0.5, 0.], [0.5, 0.], [1., 90.]), large_turned);
     near(leave([1., 90.], [1., 90.], [0.5, 0.]), small);
+}
+
+#[test]
+fn the_layer_of_a_tilted_card_is_as_large_as_in_swift() {
+    let hex = concat!(
+        "4c4f4f4d06000800072330303030666607236666303030300a746f704c656164696e6704617869730b7065727370656374697665",
+        "0576616c756501590103040506000000000009110003110005010a0003ec040b0003a80500110005110005020a0003640b000364",
+        "2c0003142d00031400020006020005030a0003a0010b0003a0014e000800050703a00603e80269000398026700039c0401011100",
+        "05110005020a0003640b0003642c0003142d00031400020006020005030a0003a0010b0003a0014e000800050703a00603e80269",
+        "00031e6700039c040103110003110005020a000390030b0003f20100020006020005030a000390030b0003f2014e000800050703",
+        "a0060350690003c7016700031401050200060a0003c8010b0003b401020005032a00026900039003670003000106020003020005",
+        "030a0003ec040b0003a8050400020407080000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(310., 340., 1.).unwrap();
+    let surface = PageSurface { viewport: Size { width: 310., height: 340. }, now: 1., ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let snapshot = page.step(&[], &[], surface, &mut host).unwrap();
+    let scene = native.proof_scene(&snapshot).unwrap();
+    capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+    let picture = capture.expose().unwrap();
+    let red = |x, y| picture.get_pixel(x, y).0[0];
+    assert_eq!([red(170, 279), red(45, 279)], [102, 32], "a card on its back");
+    assert_eq!([red(200, 9), red(201, 9)], [26, 11], "a card of which a clip leaves the far half");
 }
 
 #[test]
@@ -2873,6 +3085,73 @@ fn a_hidden_word_stays_as_it_was_until_the_next_one_fades_in() {
     assert!(farthest.is_some_and(|farthest| farthest <= 1), "{farthest:?}");
 }
 
+fn unlike_swift(films: &str) -> (usize, Vec<String>) {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let (mut frames, mut wrong) = (0, Vec::new());
+    for part in films.split("page ").skip(1) {
+        let mut lines = part.lines();
+        let [name, height, direction, motion, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let viewport = Size { width: 240., height: height.parse().unwrap() };
+        let mut surface = PageSurface { viewport, right_to_left: direction == "rtl", reduces_motion: motion == "calm", ..Default::default() };
+        let mut capture = Capture::open(240., viewport.height as f32, 1.).unwrap();
+        let mut measure = DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let mut last = 0;
+        for line in lines {
+            let (moment, swift) = line.split_once(' ').unwrap();
+            let (time, step) = moment.split_once(':').unwrap();
+            let step = step.parse().unwrap();
+            surface.now = time.parse().unwrap();
+            let change = [PageEvent::Set(SlotId(0), StateInput::Int(step))];
+            let events = if step == last { &[][..] } else { &change };
+            last = step;
+            let snapshot = page.step(events, &[], surface, &mut measure).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let mut ink = [0; 30];
+            for (x, _, pixel) in capture.expose().unwrap().enumerate_pixels() {
+                let [red, green, blue, _] = pixel.0.map(u32::from);
+                ink[x as usize / 8] += red + green + blue;
+            }
+            let mut swift = swift.split(' ').map(|part| part.parse::<u32>().unwrap());
+            frames += 1;
+            if ink.iter().any(|ink| ink.div_ceil(765).abs_diff(swift.next().unwrap_or(0)) > 1) {
+                wrong.push(format!("{name} {moment}"));
+            }
+        }
+    }
+    (frames, wrong)
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_streamed_text_comes_and_goes_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/streamed_texts.txt")), (293, Vec::new()));
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_counter_rolls_and_letters_slide_from_their_old_place_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/rolled_texts.txt")), (232, Vec::new()));
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_text_that_fades_as_a_whole_stays_in_its_old_place_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/faded_texts.txt")), (255, Vec::new()));
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_transition_switched_on_or_off_with_its_text_starts_from_the_old_text_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/switched_texts.txt")), (258, Vec::new()));
+}
+
 #[test]
 fn a_legacy_strike_is_one_bar_over_the_text() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
@@ -3308,6 +3587,93 @@ fn a_search_field_tells_its_letters_at_rest_while_it_still_slides() {
     assert_eq!(sliding.characters.len(), 4);
     assert_eq!(sliding.characters, rest.characters);
     assert!((sliding.frame.x - rest.frame.x).abs() < 0.001, "{:?} {:?}", sliding.frame, rest.frame);
+}
+
+#[test]
+fn the_menu_of_a_field_is_drawn_where_its_rows_are() {
+    use loom_render::{Frame, edit_menu::EditCommand, page_text::field::TextEdit, runtime::Point};
+    let hex = concat!(
+        "4c4f4f4d0400060001740568656c6c6f044e616d650a746f704c656164696e670723653865386538000101050200000002090004210005032502000a0003b8030b000340000200040a0003e0030b0003",
+        "8804020005041100050501000100000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(240., 260., 2.).unwrap();
+    let mut measure = DesktopMeasurer::new(2.);
+    let mut surface = PageSurface { viewport: Size { width: 240., height: 260. }, ..Default::default() };
+    surface.grid.backing = 2.;
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let pose = std::cell::Cell::new(Pose::default());
+    let mut draw = |page: &mut Page<'_>, native: &mut NativePage, now: f64| {
+        surface.now = now;
+        let snapshot = page.step(&[], &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.pose(pose.get());
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    };
+    let plain = draw(&mut page, &mut native, 0.);
+    let field = page.snapshot().unwrap().session.instances()[1].identity;
+    let offer = page.edit_offer(field, &TextEdit::new("hello", 0, false), None).unwrap();
+    native.open_edit_menu(&mut page, Point { x: 60., y: 20. }, offer).unwrap();
+    let menu = page.edit_menus().open().unwrap().clone();
+
+    let is_white = |image: &image::RgbaImage, x: f64, y: f64| image[((x * 2.) as u32, (y * 2.) as u32)].0 == [255; 4];
+    let is_panel = |image: &image::RgbaImage, Frame { x, y, width, height }: Frame| {
+        let [middle, beside] = [x + width / 2., y + height / 2.];
+        let inside = [[x + 1., beside], [x + width - 1.5, beside], [middle, y + 1.], [middle, y + height - 1.5]];
+        let outside = [[x - 1., beside], [x + width + 1., beside], [middle, y - 1.], [middle, y + height + 1.]];
+        inside.iter().all(|&[x, y]| is_white(image, x, y)) && !outside.iter().any(|&[x, y]| is_white(image, x, y))
+    };
+    let mut now = 1.;
+    let (image, scale) = loop {
+        let image = draw(&mut page, &mut native, now);
+        let [_, Some(shown)] = page.edit_menus().shown() else { panic!("{now}") };
+        if shown.pose.scale > 0.85 {
+            assert_eq!(shown.pose.opacity, 1.);
+            break (image, shown.pose.scale);
+        }
+        now += 1. / 120.;
+    };
+    assert!(scale < 0.97, "{scale}");
+    let about = |anchor: f64, edge: f64| anchor + (edge - anchor) * scale;
+    let Frame { x, y, width, height } = menu.frame;
+    let smaller = Frame { x: about(menu.anchor.x, x), y: about(menu.anchor.y, y), width: width * scale, height: height * scale };
+    assert!(is_panel(&image, smaller) && !is_panel(&image, menu.frame));
+
+    let open = draw(&mut page, &mut native, 9.);
+    assert!(is_panel(&open, menu.frame));
+    pose.set(Pose { t: Affine { a: 0.5, d: 0.5, tx: 10., ty: 8., ..Affine::IDENTITY }, ..Default::default() });
+    let half = Frame { x: 10. + x / 2., y: 8. + y / 2., width: width / 2., height: height / 2. };
+    assert!(is_panel(&draw(&mut page, &mut native, 9.), half));
+    pose.set(Pose::default());
+    assert!(draw(&mut page, &mut native, 9.) == open);
+    let darkest = |image: &image::RgbaImage, row: Frame| {
+        let columns = (row.x * 2.) as u32..((row.x + row.width) * 2.) as u32;
+        let rows = (row.y * 2.) as u32 + 2..((row.y + row.height) * 2.) as u32 - 2;
+        rows.flat_map(|y| columns.clone().map(move |x| (x, y))).map(|at| image[at].0[1]).min().unwrap()
+    };
+    for row in &menu.rows {
+        let ink = darkest(&open, row.frame);
+        assert_eq!(row.enabled, [EditCommand::Paste, EditCommand::SelectAll].contains(&row.command));
+        assert!(if row.enabled { ink < 60 } else { (120..200).contains(&ink) }, "{} {ink}", row.title);
+    }
+    let line = menu.separators().next().unwrap();
+    assert!(!is_white(&open, line.x + 2., line.y + 0.25) && is_white(&open, line.x - 2., line.y + 0.25));
+
+    let paste = menu.rows[4].frame;
+    page.edit_menus().point_at(Point { x: paste.x + 80., y: paste.y + 13. });
+    let chosen = draw(&mut page, &mut native, 9.);
+    let [red, _, blue, _] = chosen[((paste.x * 2.) as u32 + 4, (paste.y * 2.) as u32 + 26)].0;
+    assert!(blue > 180 && red < 90, "{red} {blue}");
+    let is_same = |row: Frame| darkest(&chosen, row) == darkest(&open, row);
+    assert!(menu.rows.iter().filter(|row| row.command != EditCommand::Paste).all(|row| is_same(row.frame)));
+
+    page.edit_menus().close();
+    draw(&mut page, &mut native, 10.);
+    assert!(draw(&mut page, &mut native, 10.1) != plain);
+    assert!(draw(&mut page, &mut native, 10.3) == plain);
 }
 
 #[test]
@@ -3767,4 +4133,127 @@ fn a_border_follows_a_box_offset_between_pixels() {
 #[test]
 fn an_invisible_fractional_border_stays_flat() {
     assert_eq!(fractional_box([1., 1.], [82.5, 48.], 1.5, 0., 0., 0.), None);
+}
+
+#[test]
+fn a_view_leaves_inside_a_container_that_blends() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d040008000573686f776e072330303030666607233030666630300e7c666164652f312f6c696e65617207236666303030",
+        "300a746f704c656164696e6705706c75734c0001010200010101000015110003110005020a0003c8010b00032800110004110005",
+        "030a0003280b000328330005040013000001010f00012601000102110003110005050a0003080b00030800020004020005060a00",
+        "03280b00032856000507020304110004110005030a0003280b000328330005040013000001060f00012601000107020005020005",
+        "060a0003280b00032856000507690003280108110004110005030a0003280b0003283300050400130000010a0f0001260100010b",
+        "110003110005050a0003080b00030800020006020005060a0003280b0003282e00049a9999999999e93f5600050769000350020c",
+        "0d110004110005030a0003280b0003283300050400130000010f0f00012601000110110003110005050a0003080b000308000200",
+        "07020005060a0003280b0003289200049a9999999999e93f930004333333333333e33f5600050769000378021112020003020005",
+        "060a0003c8010b000328050005090e131400000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 20., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 20. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let picture = capture.expose().unwrap();
+        [10, 30, 50, 70, 90].map(|x| picture.get_pixel(x, 10).0).map(|[r, g, b, _]| [r, g, b])
+    };
+    let near = |shown: [[u8; 3]; 5], expected: [[u8; 3]; 5]| {
+        let mut colors = shown.as_flattened().iter().zip(expected.as_flattened());
+        assert!(colors.all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (cyan, blue) = ([0, 255, 255], [0, 0, 255]);
+    let half = [0, 128, 255];
+    shown(true, 1.);
+    near(shown(true, 2.), [cyan, cyan, cyan, cyan, blue]);
+    shown(false, 3.);
+    near(shown(false, 3.5), [half, half, half, half, blue]);
+}
+
+#[test]
+fn a_view_leaves_above_a_cut_out() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d04000a000573686f776e0723303030306666072366666666303007233030666630300e7c666164652f312f6c696e6561",
+        "7207233030303030300e64657374696e6174696f6e4f757407236666303030300a746f704c656164696e67000101020002010100",
+        "02010005000017110003110005020a0003780b00032800110003110005030a0003280b00032800110004110005040a0003280b00",
+        "0328330005050013000001020f00012601000103110004110005060a0003100b0003285600050700110004110005080a0003080b",
+        "0003282c00032000020003020005090a0003280b0003280401040506110003110005030a0003280b00032800110004110005040a",
+        "0003280b000328330005050013000001090f0001260100010a110004110005060a0003100b000328560005070002000402000509",
+        "0a0003280b0003286900032803080b0c110003110005030a0003280b00032800110004110005040a0003280b0003283300050500",
+        "130000010f0f00012601000110110004110005060a0003100b000328560005070013000001120f00012601010113020006020005",
+        "090a0003280b000328130003022a000269000350030e1114020003020005090a0003780b0003280400070d151600000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(60., 20., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 60., height: 20. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let picture = capture.expose().unwrap();
+        [4, 12, 18, 24, 32, 44, 52].map(|x| picture.get_pixel(x, 10).0).map(|[r, g, b, _]| [r, g, b])
+    };
+    let near = |shown: [[u8; 3]; 7], expected: [[u8; 3]; 7]| {
+        let mut colors = shown.as_flattened().iter().zip(expected.as_flattened());
+        assert!(colors.all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (blue, green, red) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
+    let (hole, half) = ([0, 128, 127], [128, 255, 0]);
+    shown(true, 1.);
+    near(shown(true, 2.), [blue, green, red, blue, green, green, green]);
+    shown(false, 3.);
+    near(shown(false, 3.5), [hole, half, red, hole, half, hole, half]);
+}
+
+#[test]
+fn a_view_leaves_a_turned_card_with_a_cut_out_as_one_without() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d040008000573686f776e072330303030666607236666303030300e7c666164652f312f6c696e65617207233030303030",
+        "300e64657374696e6174696f6e4f75740a746f704c656164696e67000101020001010100000b110003110005020a0003f0010b00",
+        "037800110006110005030a0003320b0003322c00030a2d00030a330005040013000001010f00012601000102110007110005050a",
+        "00031e0b00031e1300040000000000001e402c00031e2d00031e5600050600020006020005070a0003500b0003502f0003286900",
+        "031467000314020304110006110005030a0003320b0003322c00030a2d00030a330005040013000001060f000126010001070200",
+        "06020005070a0003500b0003502f0003286900038c01670003140108020003020005070a0003f0010b000378030005090a000007",
+        "00",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(120., 60., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 120., height: 60. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    };
+    shown(true, 1.);
+    shown(true, 2.);
+    shown(false, 3.);
+    for step in 1..4 {
+        let picture = shown(false, 3. + f64::from(step) * 0.25);
+        let differs = |&(x, y): &(u32, u32)| picture.get_pixel(x, y) != picture.get_pixel(x + 60, y);
+        let differing: Vec<_> = (0..60).flat_map(|y| (0..60).map(move |x| (x, y))).filter(differs).collect();
+        assert!(differing.is_empty(), "{step}: {} {differing:?}", differing.len());
+        assert!(picture.get_pixel(28, 28).0[0] > 40, "{:?}", picture.get_pixel(28, 28));
+    }
 }

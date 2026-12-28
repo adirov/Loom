@@ -18,6 +18,7 @@ final class HostWindow: LoomRenderWindow {
     }
     var documents: Documents?
     var menu: DocumentMenu?
+    var tookWheelPress = false
     var movesByBackground = false
     var isBorderless = false
     var floats = false
@@ -71,19 +72,17 @@ final class HostWindow: LoomRenderWindow {
         return try work()
     }
 
-    static var glidesAfterLift: Bool = {
-        #if os(Linux)
-        return true
-        #else
-        return false
-        #endif
-    }()
+    #if os(Linux)
+    static var glidesAfterLift = true
+    #else
+    static var glidesAfterLift = false
+    #endif
 
     private var time: Double { screen?.clock.now ?? 0 }
 
     func scrolled(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
-        stopGlide()
         guard precise else { return fling.stop() }
+        stopGlide()
         flung = p
         fling.track(dx: dx, dy: dy, at: time)
     }
@@ -101,12 +100,14 @@ final class HostWindow: LoomRenderWindow {
     }
 
     func glide(at time: Double) {
+        if screen?.rollWheel() == true { loom_host_redraw() }
         guard let (dx, dy) = fling.step(at: time), let screen else { return }
         if dx != 0 || dy != 0, !screen.glide(flung, dx: dx, dy: dy) { return fling.stop() }
         if fling.isMoving { loom_host_redraw() } else { screen.endGlide() }
     }
 
     func stopGlide() {
+        screen?.stopWheel()
         guard fling.isMoving else { return }
         fling.stop()
         screen?.endGlide()
@@ -152,10 +153,6 @@ extension Desktop {
     static var stage: DesktopStage? {
         get { window.stage }
         set { window.stage = newValue }
-    }
-    static var size: CGSize {
-        get { window.size }
-        set { window.size = newValue }
     }
 
     static var layersChanged: (() -> Void)?

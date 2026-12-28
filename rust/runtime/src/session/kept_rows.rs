@@ -8,6 +8,7 @@ pub(super) const ORDINAL: u8 = 2;
 pub(super) const SLOTS: u8 = 4;
 pub(super) const HOST: u8 = 8;
 const KNOWN: u8 = 16;
+pub(super) const SIZES: u8 = 32;
 const UNSET: u32 = u32::MAX;
 const EAGER_LIMIT: usize = 512;
 
@@ -91,7 +92,7 @@ impl Uses {
             Instruction::Slot(_) => (SLOTS, None),
             Instruction::Local(at) if at as usize == self.ordinal => (ORDINAL, None),
             Instruction::Host(..) => (HOST, None),
-            Instruction::Call(call, _) if call == crate::vm::IMAGE_SIZE => (HOST, None),
+            Instruction::Call(call, _) if call == crate::vm::IMAGE_SIZE => (SIZES, None),
             Instruction::Apply(next, _) | Instruction::Each(_, next, _) => (0, Some(next)),
             _ => (0, None),
         }
@@ -108,7 +109,8 @@ impl Uses {
             let (bits, next) = self.step(op);
             uses |= bits;
             if let Some(next) = next {
-                uses |= self.function(doc, next)?;
+                let inner = self.function(doc, next)?;
+                uses |= if matches!(op, Instruction::Apply(..)) { inner & !ORDINAL } else { inner };
             }
         }
         Ok(uses)
@@ -176,7 +178,7 @@ fn collect_checks(
         }
         let bits = uses.of(doc, property.value)?;
         let strict = is_strict(node.kind, property.key);
-        let always = bits & HOST != 0 || strict && bits & SLOTS != 0;
+        let always = bits & SIZES != 0 || strict && bits & SLOTS != 0;
         let mask = if always { ALWAYS } else { 0 } | bits & ORDINAL;
         if mask != 0 {
             items.push((at as u32, mask));
@@ -221,7 +223,7 @@ impl RowPlan {
                 for property in properties {
                     if property.key == 40 {
                         let uses = reads.of(doc, property.value)?;
-                        keeps &= uses & (SLOTS | HOST) == 0;
+                        keeps &= uses & (SLOTS | HOST | SIZES) == 0;
                         shifts &= uses & ORDINAL == 0;
                     }
                 }

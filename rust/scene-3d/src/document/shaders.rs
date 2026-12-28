@@ -43,12 +43,14 @@ pub(super) struct Programs {
     table: Option<Value>,
     pub(super) materials: HashMap<String, Arc<material::Executor>>,
     compiled: HashMap<String, Arc<Program>>,
+    sprites: HashMap<String, Option<Arc<Machine<8>>>>,
 }
 impl Programs {
     pub(super) fn begin(&mut self, values: Values<'_>, meta: Option<Value>) {
         self.table = Record::new(values, meta.unwrap_or(Value::Null)).get("shaders");
         self.compiled.clear();
         self.materials.clear();
+        self.sprites.clear();
     }
     pub(super) fn lookup(
         &mut self,
@@ -71,6 +73,20 @@ impl Programs {
         let program = Arc::new(program);
         self.compiled.insert(name.to_owned(), program.clone());
         Some(program)
+    }
+    fn sprite(
+        &mut self,
+        values: Values<'_>,
+        name: &str,
+        kind: Kind,
+    ) -> Option<Option<Arc<Machine<8>>>> {
+        let program = self.lookup(values, name, kind)?;
+        if let Some(machine) = self.sprites.get(name) {
+            return Some(machine.clone());
+        }
+        let machine = Machine::new(&program).ok().map(Arc::new);
+        self.sprites.insert(name.to_owned(), machine.clone());
+        Some(machine)
     }
 }
 
@@ -97,8 +113,8 @@ pub(crate) struct Sprites {
     count: usize,
     front: bool,
     args: [V4; 8],
-    fragment: Option<Machine<8>>,
-    placer: Option<Machine<8>>,
+    fragment: Option<Arc<Machine<8>>>,
+    placer: Option<Arc<Machine<8>>>,
 }
 impl Sprites {
     pub(super) fn read(
@@ -110,15 +126,15 @@ impl Sprites {
         let count =
             r.float("instances", 0.)
                 .clamp(0., if trust == Trust::App { 16384. } else { 512. }) as usize;
-        let fragment = programs.lookup(r.values, r.text("name")?, Kind::Instance)?;
-        let placer = programs.lookup(r.values, r.text("place")?, Kind::Place)?;
+        let fragment = programs.sprite(r.values, r.text("name")?, Kind::Instance)?;
+        let placer = programs.sprite(r.values, r.text("place")?, Kind::Place)?;
         Some(Self {
             order,
             count,
             front: r.text("depth") != Some("back"),
             args: arguments(r),
-            fragment: Machine::<8>::new(&fragment).ok(),
-            placer: Machine::<8>::new(&placer).ok(),
+            fragment,
+            placer,
         })
     }
 }
@@ -152,10 +168,10 @@ pub(crate) fn draw(
         {
             continue;
         }
-        let Some(mut fragment) = s.fragment.clone() else {
+        let Some(mut fragment) = s.fragment.as_deref().cloned() else {
             continue;
         };
-        let Some(mut placer) = s.placer.clone() else {
+        let Some(mut placer) = s.placer.as_deref().cloned() else {
             continue;
         };
         let layer = &mut layers[usize::from(s.front)];
@@ -188,4 +204,58 @@ pub(crate) fn draw(
     });
     detail.sprites_behind = back;
     detail.sprites_in_front = front;
+}
+
+#[test]
+fn a_changed_layer_of_sprites_keeps_its_compiled_shaders() {
+    let source = r#"
+shader spark """
+LOOM_INSTANCE(spark) { return half4(instance.args); }
+"""
+shader seat """
+LOOM_PLACE(seat) { return float4x4(float4(1), u.args[0], float4(0), float4(0)); }
+"""
+Scene3D() { Sprites3D("spark", instances: 1, place: "seat") }
+"#;
+    let libraries = loom_compiler::libraries::Libraries::standard();
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let compiled = loom_compiler::compile(source, &options).unwrap_or_else(|e| panic!("{e:?}"));
+    let bytes = compiled.document.encoded().unwrap();
+    let document =
+        loom_runtime::document::decode(&bytes, loom_runtime::binary::DecodeProfile::Bundled)
+            .unwrap();
+    let session = Session::open(document, loom_runtime::model::Trust::App).unwrap();
+    let (values, meta) = (session.values(), session.document().meta);
+    let mut programs = Programs::default();
+    programs.begin(values, meta);
+    let mut machine = |name, kind| {
+        programs
+            .sprite(values, name, kind)
+            .map(|machine| machine.unwrap())
+    };
+    let (spark, seat) = (
+        machine("spark", Kind::Instance).unwrap(),
+        machine("seat", Kind::Place).unwrap(),
+    );
+    assert!(Arc::ptr_eq(
+        &spark,
+        &machine("spark", Kind::Instance).unwrap()
+    ));
+    assert!(Arc::ptr_eq(&seat, &machine("seat", Kind::Place).unwrap()));
+    assert!(machine("spark", Kind::Place).is_none());
+    assert!(machine("other", Kind::Instance).is_none());
+    programs.begin(values, meta);
+    let again = programs
+        .sprite(values, "spark", Kind::Instance)
+        .unwrap()
+        .unwrap();
+    assert!(!Arc::ptr_eq(&spark, &again));
 }

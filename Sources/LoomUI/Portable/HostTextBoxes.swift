@@ -19,17 +19,10 @@ final class HostTextBoxCache: HostTextCache {
     private var recent: [TextBox] = []
     private var insertsSincePrune = 0
 
-    var keyCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return boxes.count + registeredBoxes.count
-    }
+    var keyCount: Int { lock.withLock { boxes.count + registeredBoxes.count } }
 
     func box(for identity: HostTextIdentity, make: () -> TextBox) -> TextBox {
-        lock.lock()
-        let existing = boxLocked(for: identity)
-        lock.unlock()
-        if let existing { return existing }
+        if let existing = lock.withLock({ boxLocked(for: identity) }) { return existing }
         let made = make()
         var replaced: TextBox?
         var pruned: [HostTextIdentity: WeakBox] = [:]

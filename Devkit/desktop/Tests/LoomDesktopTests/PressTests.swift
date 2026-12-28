@@ -97,12 +97,8 @@ final class PressTests: DesktopTextTestCase {
             Rect().frame(width: 100, height: 50).onPress { emit("press", pressed) }
         }.onTap { emit("open") }
         """, size: size)
-        func click(_ y: CGFloat) {
-            let point = CGPoint(x: 50, y: y)
-            screen.click(point)
-        }
-        click(25)
-        click(75)
+        screen.click(CGPoint(x: 50, y: 25))
+        screen.click(CGPoint(x: 50, y: 75))
         XCTAssertEqual(events, ["open", "press true", "press false", "open"])
     }
 
@@ -118,27 +114,20 @@ final class PressTests: DesktopTextTestCase {
     }
 
     func testADisabledRowRunsOnlyItsTap() throws {
-        let document = try LoomCompiler.compile("""
+        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
+        let screen = try open("""
         VStack {
             HStack { Text("Details") }.frame(width: 100, height: 100).disabled(true)
                 .onTap { emit("explain") }.onPress { emit("press") }.onMenu { emit("menu") }
                 .onDoubleTap { emit("double") }.onLongPress { emit("hold") }
         }.onMenu { emit("outer") }
-        """)
-        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        var events: [String] = []
-        screen.hear { name, _ in events.append(name) }
-        screen.frame(size, scale: 1, time: 0)
+        """, size: size, held: true)
         screen.click(point, clicks: 2)
-        XCTAssertEqual(events, ["explain"])
-        events = []
+        XCTAssertEqual(take(), ["explain"])
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.frame(size, scale: 1, time: 1)
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(events, ["explain"])
-        events = []
+        XCTAssertEqual(take(), ["explain"])
         XCTAssertEqual(screen.holdDelay(point), 0.5)
         screen.hold(point)
         screen.click(point, button: 1)
@@ -147,7 +136,7 @@ final class PressTests: DesktopTextTestCase {
     }
 
     func testFilterPreservesTypingButAControlAboveItTakesFocus() throws {
-        let doc = try LoomCompiler.compile("""
+        let screen = try open("""
         state query = ""
         VStack(spacing: 0) {
             TextField("Search", text: $query).fillWidth().frame(height: 40)
@@ -157,22 +146,14 @@ final class PressTests: DesktopTextTestCase {
             }
             Rect().fillWidth().frame(height: 40).onTap { emit("query", query) }
         }
-        """)
-        let size = CGSize(width: 200, height: 120)
-        let screen = try Screen(document: doc, title: "", size: size, state: [:])
-        var events: [String] = []
-        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        func click(_ x: Int, _ y: Int) {
-            screen.click(CGPoint(x: x, y: y))
-        }
-        screen.frame(size, scale: 1, time: 0)
-        click(100, 20)
+        """, size: CGSize(width: 200, height: 120))
+        screen.click(CGPoint(x: 100, y: 20))
         screen.type("ab")
-        click(100, 60)
+        screen.click(CGPoint(x: 100, y: 60))
         screen.type("cd")
-        click(20, 60)
+        screen.click(CGPoint(x: 20, y: 60))
         screen.type("ef")
-        click(100, 100)
+        screen.click(CGPoint(x: 100, y: 100))
         XCTAssertEqual(events, ["filter", "above", "query abcd"])
     }
 
@@ -206,11 +187,9 @@ final class PressTests: DesktopTextTestCase {
         screen.down(inside, button: 0, clicks: 1, modifiers: 0)
         screen.move(outside, held: true)
         screen.up(outside, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(events, ["press true 10 20", "press false 60 -5"])
-        events = []
+        XCTAssertEqual(take(), ["press true 10 20", "press false 60 -5"])
         screen.click(inside, clicks: 2)
-        XCTAssertEqual(events, ["press true 10 20", "press false 10 20", "double 10 20"])
-        events = []
+        XCTAssertEqual(take(), ["press true 10 20", "press false 10 20", "double 10 20"])
         screen.down(inside, button: 0, clicks: 1, modifiers: 0)
         screen.move(outside, held: true)
         screen.move(inside, held: false)

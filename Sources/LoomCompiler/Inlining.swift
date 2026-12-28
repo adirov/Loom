@@ -1,15 +1,11 @@
 import LoomCore
 
 final class InlineBody {
-    let params: [String]
-    let body: ExprAST
-    let module: Int
+    let params: [String], body: ExprAST, module: Int
     var expansionCounts: [Int: Int] = [:]
 
     init(params: [String], body: ExprAST, module: Int) {
-        self.params = params
-        self.body = body
-        self.module = module
+        (self.params, self.body, self.module) = (params, body, module)
     }
 }
 
@@ -51,8 +47,7 @@ extension Codegen {
         switch e {
         case let .ident(n, _):
             if n == name { uses.whole += 1 }
-        case .literal, .enumCase, .binding, .lambda, .awaitCall:
-            break
+        case .literal, .enumCase, .binding, .lambda, .awaitCall: break
         case let .index(.ident(n, _), .literal(.int(k))) where n == name:
             uses.indexes[k, default: 0] += 1
         case let .field(.ident(n, _), field, _) where n == name:
@@ -95,8 +90,7 @@ extension Codegen {
             let (b, s) = resolved(base, scope, depth: depth + 1, members: true)
             guard case let .list(items) = b, k >= 0, k < items.count else { return (e, scope) }
             return resolved(items[k], s, depth: depth + 1, members: true)
-        default:
-            return (e, scope)
+        default: return (e, scope)
         }
     }
 
@@ -158,13 +152,11 @@ extension Codegen {
 
     mutating func unrolledView(_ view: ViewAST, _ scope: Scope) throws -> [Int32]? {
         switch view {
-        case let .inlineFor(item, index, items, body, loc):
-            return try unrolledViews(item, index, items, body, scope, loc)
+        case let .inlineFor(item, index, items, body, loc): return try unrolledViews(item, index, items, body, scope, loc)
         case let .conditional(condition, then, otherwise) where unrolling > 0:
             guard let value = try constant(condition, scope) else { return nil }
             return try views(value.isTruthy ? then : otherwise ?? [], scope)
-        default:
-            return nil
+        default: return nil
         }
     }
 
@@ -203,8 +195,7 @@ extension Codegen {
             guard name == "count" || name == "isEmpty", let (items, _) = listLiteral(base, scope) else { return false }
             code.append(.push(name == "count" ? .int(items.count) : .bool(items.isEmpty)))
             return true
-        default:
-            return false
+        default: return false
         }
     }
 
@@ -216,17 +207,13 @@ extension Codegen {
     func trivial(_ e: ExprAST, _ scope: Scope, depth: Int = 0) -> Bool {
         guard depth < 16 else { return false }
         switch e {
-        case .literal, .enumCase, .binding:
-            return true
+        case .literal, .enumCase, .binding: return true
         case let .ident(name, _):
             guard let (ast, s) = scope.lookupParam(name) else { return true }
             return trivial(ast, s, depth: depth + 1)
-        case let .field(b, _, _):
-            return trivial(b, scope, depth: depth + 1)
-        case let .index(b, .literal):
-            return trivial(b, scope, depth: depth + 1)
-        default:
-            return false
+        case let .field(b, _, _): return trivial(b, scope, depth: depth + 1)
+        case let .index(b, .literal): return trivial(b, scope, depth: depth + 1)
+        default: return false
         }
     }
 
@@ -296,8 +283,7 @@ extension Codegen {
                     guard let v = fields.last(where: { $0.0 == name }), n <= 1 || trivial(v.1, s) else { return nil }
                 }
                 guard uses.indexes.isEmpty else { return nil }
-            default:
-                return nil
+            default: return nil
             }
             scope.params[p] = (bound, s)
             folded = true

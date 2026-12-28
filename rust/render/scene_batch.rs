@@ -14,6 +14,8 @@ mod document_fill;
 mod baked_glass;
 #[path = "segment_titles.rs"]
 mod segment_titles;
+#[path = "row_labels.rs"]
+mod row_labels;
 use super::super as host;
 use super::{
     Batch, BoxShape, Command as Draw, DisplayList, Error, Frame, Gradient, GradientPicture, Path,
@@ -37,7 +39,7 @@ use loom_render::{
     scene_content::FieldLabels,
     scroll_bend::ScrollBend,
     stroke::{Stroke as Outline, StrokeOutlines, Trim},
-    turns::{Projection, even, turned_scale, uniform},
+    turns::{Place, Projection, Tilt, even, turned_scale, uniform},
 };
 
 const BLACK: Rgba = [0., 0., 0., 1.];
@@ -98,11 +100,14 @@ struct Look {
     mix: Option<Mixing>,
     blur: f64,
     fades: bool,
-    deep: Option<Projection>,
+    deep: Option<Tilt>,
 }
 
 #[path = "desktop_lens.rs"]
 mod desktop_lens;
+#[path = "kept_walk.rs"]
+mod kept_walk;
+pub(super) use kept_walk::{KeptWalk, Rows, note};
 #[path = "scroll_edge.rs"]
 mod scroll_edge;
 pub(super) use scroll_edge::Bending;
@@ -122,6 +127,14 @@ struct Painter<'a> {
     blurs: usize,
     slides: bool,
     is_settling: bool,
+    text: Option<u32>,
+    masked_by_keyframes: Option<u32>,
+}
+
+struct MovingMask {
+    region: Shell,
+    origin: [f64; 2],
+    inverted: bool,
 }
 
 pub(super) struct Trace {
@@ -354,6 +367,15 @@ fn fill(batch: &mut Batch<'_>, canvas: Canvas, shape: BoxShape, color: Rgba) -> 
     }
 }
 
+fn visible(batch: &Batch<'_>) -> Edges {
+    let (window, scale) = stage(|s| (s.clips.last().copied(), f64::from(s.scale)));
+    let window = window.map_or(Edges { left: 0., top: 0., right: 0., bottom: 0. }, |clip| {
+        let [x, y, width, height] = [clip.origin.x, clip.origin.y, clip.size.width, clip.size.height].map(|v| f64::from(f32::from(v)));
+        Edges::frame(Frame { x, y, width, height })
+    });
+    batch.clips[..batch.depth].iter().fold(window, |seen, clip| seen.intersect(Edges::frame(clip.points(scale).frame)))
+}
+
 fn unclipped<T>(batch: &mut Batch<'_>, body: impl FnOnce(&mut Batch<'_>) -> T) -> T {
     let depth = std::mem::take(&mut batch.depth);
     if depth == 0 {
@@ -503,7 +525,7 @@ fn can_wait(step: Step) -> bool {
         step,
         Step::Shadow { .. } | Step::Fill { .. } | Step::Shade { .. } | Step::Border { .. } | Step::Path { .. }
             | Step::Pixels { .. } | Step::Content(_) | Step::Letters { .. }
-            | Step::Group { effect: Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Clip(_) | Effect::Mask { .. }, .. }
+            | Step::Group { effect: Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Clip(_) | Effect::Mask { .. } | Effect::TextReveal { .. }, .. }
     )
 }
 
@@ -595,6 +617,20 @@ pub(super) fn letter(
     batch.text(placed(outer)?, alpha)
 }
 
+pub(super) fn posed(
+    batch: &mut Batch<'_>,
+    origin: [f64; 2],
+    t: Affine,
+    alpha: f64,
+    mut draw: impl FnMut(&mut Batch<'_>, Affine, f64) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let canvas = Canvas { t, alpha, flat: false, mixing: false, shifted: false, transformed: None, refused: None };
+    if !even(t) && turned(origin, None, batch, canvas, &mut |batch, inner| draw(batch, inner.t, inner.alpha))? {
+        return Ok(());
+    }
+    draw(batch, t, alpha)
+}
+
 impl<'a> Painter<'a> {
     fn new(frame: RuntimeFrame<'a>, scene: &'a Scene, t: Affine, alpha: f64) -> Result<(Self, Canvas), Error> {
         let painter = Self {
@@ -609,6 +645,8 @@ impl<'a> Painter<'a> {
             swap: 0,
             image_blur: None,
             is_settling: false,
+            text: None,
+            masked_by_keyframes: None,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
             slides: !scene.exits.slides.is_empty(),
@@ -658,6 +696,10 @@ impl Painter<'_> {
             if batch.marks.depth > 0 {
                 batch.marks.note(at);
             }
+            if at >= batch.next_row && let Some(end) = self.kept_row(batch, canvas, at, range_end)? {
+                at = end;
+                continue;
+            }
             let command = scene.commands.get(at).ok_or(Error::Index)?;
             if batch.hosted_depth == 0 && !self.departing.is_empty() {
                 for (drawn, &(before, picture)) in self
@@ -679,6 +721,10 @@ impl Painter<'_> {
                 continue;
             }
             if let Some(end) = self.swapped(batch, canvas, at, range_end)? {
+                at = end;
+                continue;
+            }
+            if let Some(end) = self.changing_text(batch, canvas, at, range_end)? {
                 at = end;
                 continue;
             }
@@ -761,6 +807,55 @@ impl Painter<'_> {
         Ok(Some(end))
     }
 
+    fn changing_text(&mut self, batch: &mut Batch<'_>, canvas: Canvas, at: usize, limit: usize) -> Result<Option<usize>, Error> {
+        let commands = &self.scene.commands;
+        let element = commands[at].element;
+        let Some(layout) = self.layout.filter(|layout| {
+            batch.hosted_depth == 0 && self.text != Some(element) && layout.morphs_text(element)
+        }) else {
+            return Ok(None);
+        };
+        let mut end = at;
+        while end < limit && commands[end].element == element {
+            end = match commands[end].step {
+                Step::Group { end: last, .. } if last as usize > end => last as usize,
+                Step::Group { .. } => return Err(Error::Group),
+                _ => end + 1,
+            };
+        }
+        if end > limit {
+            return Err(Error::Group);
+        }
+        let (mut own, mut progress) = (1., None);
+        for command in &commands[at..end] {
+            match command.step {
+                Step::Group { effect: Effect::Opacity(by), end: last } if last as usize == end => own *= by,
+                Step::Content(Op::Text { frame, .. }) if layout.text_morph(element).is_some() => {
+                    let layer = self.layer(element, command.instance, frame);
+                    progress = self.frame.resources.text_parts(&layer).ok().and_then(|parts| parts.dissolved);
+                }
+                _ => {}
+            }
+        }
+        let text = super::swap_groups::ShownText { layout, element, t: canvas.t, alpha: canvas.alpha, own };
+        let former = progress.zip(text.former(batch));
+        let start = super::stage(|s| s.frame.items.len());
+        let outer = self.text.replace(element);
+        let result = match former {
+            Some((progress, former)) => text.dissolve(batch, former, progress, |batch, strength| {
+                let leaves = std::mem::replace(&mut batch.old_text_is_drawn, true);
+                let result = self.walk(batch, at..end, Canvas { alpha: canvas.alpha * strength, ..canvas });
+                batch.old_text_is_drawn = leaves;
+                result
+            }),
+            None => self.walk(batch, at..end, canvas).and_then(|()| {
+                text.keep(batch, start, |batch, strength| self.walk(batch, at..end, Canvas { alpha: canvas.alpha * strength, ..canvas }))
+            }),
+        };
+        self.text = outer;
+        result.map(|()| Some(end))
+    }
+
     fn swapped(
         &mut self,
         batch: &mut Batch<'_>,
@@ -822,6 +917,7 @@ impl Painter<'_> {
             card,
             |batch, offset, alpha, size| {
                 self.swap = index + 1;
+                let joined = self.joined.clone();
                 let canvas = Canvas {
                     t: if size == 1. {
                         moved(offset[0], offset[1]).then(canvas.t)
@@ -834,7 +930,9 @@ impl Painter<'_> {
                     alpha: canvas.alpha * alpha,
                     ..canvas
                 };
-                self.walk(batch, at..end, canvas)
+                let drawn = self.walk(batch, at..end, canvas);
+                self.joined = joined;
+                drawn
             },
         );
         self.swap = outer;
@@ -900,8 +998,14 @@ impl Painter<'_> {
                             canvas = self.placed(own, look.origin, outer, turns);
                         }
                         None => {
-                            let outer = look.deep.unwrap_or(Projection::flat(canvas.t));
-                            look.deep = Some(own_turn.then(outer));
+                            look.deep = Some(match look.deep {
+                                Some(tilt) => tilt.leaned(matrix.0, anchor),
+                                None => {
+                                    let place = self.layout.and_then(|layout| Place::of(layout, own, look.origin))
+                                        .unwrap_or_else(|| Place { frame: self.bounds(at..end), parent: [0.; 2] });
+                                    Tilt::new(matrix.0, anchor, place, turns, self.under(own, look.origin, outer, turns).t)
+                                }
+                            });
                         }
                     }
                 }
@@ -1034,11 +1138,17 @@ impl Painter<'_> {
     }
 
     fn turns_exactly(&self, range: std::ops::Range<usize>) -> bool {
-        self.scene.commands[range].iter().all(|command| match command.step {
-            Step::Path { .. } => self.layout.is_none_or(|layout| layout.has_path(command.element)),
-            Step::Group { effect, .. } => matches!(effect, Effect::Transform(_)),
-            _ => false,
-        })
+        let mut at = range.start;
+        while at < range.end {
+            let command = &self.scene.commands[at];
+            at = match command.step {
+                Step::Path { .. } if self.layout.is_none_or(|layout| layout.has_path(command.element)) => at + 1,
+                Step::Group { effect: Effect::Transform(_) | Effect::Composite(_), .. } => at + 1,
+                Step::Group { effect: Effect::Mix(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut), end } => end as usize,
+                _ => return false,
+            };
+        }
+        true
     }
 
     fn mixed(
@@ -1051,6 +1161,7 @@ impl Painter<'_> {
         match look.mix {
             None => self.softened(batch, range, canvas, &look),
             Some(Mixing::Mode { index, linear }) => {
+                let holds = self.scene.exits.leaves_from(look.own);
                 let mixes_fill = |step| match step {
                     Step::Fill { .. } => true,
                     Step::Shade { gradient, .. } => {
@@ -1062,6 +1173,7 @@ impl Painter<'_> {
                 };
                 if let [command] = self.scene.commands[range.clone()]
                     && mixes_fill(command.step)
+                    && !holds
                     && !look.fades
                     && look.blur == 0.
                     && look.deep.is_none()
@@ -1086,7 +1198,9 @@ impl Painter<'_> {
                     fades: false,
                     ..look
                 };
+                let before = batch.sources.len();
                 self.softened(batch, range, inner, &plain)?;
+                super::exit_groups::preserve(&mut batch.sources[before..]);
                 layer::loom_mix_end(index, linear, canvas.alpha as f32);
                 Ok(())
             }
@@ -1102,7 +1216,9 @@ impl Painter<'_> {
                     } else {
                         solid
                     };
+                    let before = batch.sources.len();
                     self.softened(batch, range.clone(), ink, &look)?;
+                    super::exit_groups::preserve(&mut batch.sources[before..]);
                     let kind = if mix == Mixing::SourceOut { 3 } else { 2 };
                     if !host::loom_group_end(kind, 1.) {
                         return Err(Error::Effect);
@@ -1137,7 +1253,7 @@ impl Painter<'_> {
                     | Op::Picture { frame, .. }
                     | Op::Vector { frame, .. },
                 ) => frame,
-                Step::Dust { frame, .. } | Step::Letters { frame, .. } => frame,
+                Step::Dust { frame, .. } | Step::Letters { frame, .. } | Step::RowLabel { frame, .. } => frame,
                 Step::Spark { spot: [x, y], scale, side, .. } => {
                     let size = scale * side;
                     Frame { x: x - size / 2., y: y - size / 2., width: size, height: size }
@@ -1191,15 +1307,15 @@ impl Painter<'_> {
         mut canvas: Canvas,
         look: &Look,
     ) -> Result<(), Error> {
-        if let Some(deep) = look.deep {
-            let Some(flat) = self.projected(batch, range.clone(), canvas, look, deep)? else {
+        if let Some(tilt) = look.deep {
+            let Some(flat) = self.projected(batch, range.clone(), canvas, look, tilt)? else {
                 return Ok(());
             };
             canvas.t = flat;
         }
         canvas.refused = None;
         let t = canvas.t;
-        if !even(t) && !(uniform(t) && self.turns_exactly(range.clone()) && !self.scene.exits.is_open(look.own)) {
+        if !even(t) && !(uniform(t) && self.turns_exactly(range.clone())) {
             let before = batch.sources.len();
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.dressed(batch, look.own, range.clone(), inner)?;
@@ -1218,11 +1334,16 @@ impl Painter<'_> {
                 ..canvas
             };
             let before = batch.sources.len();
+            let joined = self.joined.clone();
+            let (batch_joined, lenses) = (batch.joined.len(), batch.lenses.len());
             self.dressed(batch, look.own, range.clone(), inner)?;
             super::exit_groups::preserve(&mut batch.sources[before..]);
             if layer::loom_fade_end(canvas.alpha as f32) {
                 return Ok(());
             }
+            self.joined = joined;
+            batch.joined.truncate(batch_joined);
+            batch.lenses.truncate(lenses);
             batch.sources.truncate(before);
             #[cfg(feature = "capture")]
             {
@@ -1257,6 +1378,43 @@ impl Painter<'_> {
         result
     }
 
+    fn moving_mask(&self, element: u32, effect: Effect) -> Option<MovingMask> {
+        let bounds = match effect {
+            Effect::Clip(shell) if shell.radii != [0.; 4] => shell.frame,
+            Effect::Mask { kind: MaskKind::Path, bounds, .. } => bounds,
+            _ => return None,
+        };
+        let mask = self.layout.filter(|_| self.masked_by_keyframes != Some(element))?.moving_mask(element)?;
+        if mask.is_inverted == matches!(effect, Effect::Clip(_)) || !mask.is_inverted && mask.radius <= 0. {
+            return None;
+        }
+        let origin = if mask.is_inverted { [bounds.x, bounds.y] } else { [bounds.x - mask.frame.x, bounds.y - mask.frame.y] };
+        let frame = Frame { x: origin[0] + mask.frame.x, y: origin[1] + mask.frame.y, ..mask.frame };
+        let region = Shell { frame, radii: [mask.radius; 4], smooth: mask.smooth == Some(true) };
+        Some(MovingMask { region, origin, inverted: mask.is_inverted })
+    }
+
+    fn revealed(&mut self, batch: &mut Batch<'_>, owner: u32, body: std::ops::Range<usize>, canvas: Canvas, mask: MovingMask) -> Result<(), Error> {
+        let canvas = if canvas.shifted { canvas } else { self.anchored(owner, mask.origin, canvas) };
+        let canvas = Canvas { shifted: false, ..canvas };
+        let Shell { frame, radii: [radius, ..], smooth } = mask.region;
+        if frame.width <= 0. || frame.height <= 0. {
+            return if mask.inverted { self.opened(batch, owner, body, canvas) } else { Ok(()) };
+        }
+        let t = canvas.t;
+        let (x, y) = t.apply(frame.x, frame.y);
+        let (sources, wholes) = (batch.sources.len(), batch.wholes.len());
+        host::soft::loom_reveal_begin();
+        let drawn = self.opened(batch, owner, body, canvas);
+        super::exit_groups::preserve(&mut batch.sources[sources..]);
+        batch.wholes.truncate(wholes);
+        host::loom_smooth_corners(smooth);
+        let [w, h, radius, a, b, c, d, x, y] = [frame.width, frame.height, radius, t.a, t.b, t.c, t.d, x, y].map(|v| v as f32);
+        host::soft::loom_reveal_end(w, h, radius, mask.inverted, a, b, c, d, x, y);
+        host::loom_smooth_corners(false);
+        drawn
+    }
+
     fn opened(&mut self, batch: &mut Batch<'_>, own: u32, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {
         super::exit_groups::clipped(batch, self.scene, own, range, canvas.alpha, |batch, range| self.walk(batch, range, canvas))
     }
@@ -1267,20 +1425,13 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         canvas: Canvas,
         look: &Look,
-        deep: Projection,
+        tilt: Tilt,
     ) -> Result<Option<Affine>, Error> {
-        let [x, y] = look.origin;
-        let node = self.layout.and_then(|l| l.layout.tree.nodes.get(look.own as usize));
-        let part = node.map_or_else(|| self.bounds(range.clone()), |node| Frame {
-            x,
-            y,
-            width: node.frame.width,
-            height: node.frame.height,
-        });
-        let flat = deep.flattened(part);
+        let Frame { x, y, .. } = tilt.place.frame;
+        let flat = moved(-x, -y).then(tilt.flat);
         let scale = super::stage(|s| f64::from(s.scale));
-        let size = deep.raster(part, scale);
-        let turn = Projection::flat(scaled(1. / size).then(moved(x, y))).then(deep);
+        let (size, _) = tilt.raster(visible(batch), scale);
+        let turn = Projection::flat(scaled(1. / size)).then(tilt.whole());
         if !turn.is_finite() || !(size > 0. && size.is_finite()) || !host::soft::loom_turn_begin() {
             return Ok(Some(flat));
         }
@@ -1309,13 +1460,14 @@ impl Painter<'_> {
     }
 
     fn placed(&self, own: u32, origin: [f64; 2], outer: Canvas, turns: Affine) -> Canvas {
-        let mut canvas = outer;
-        if !even(turns) || (!canvas.shifted && self.has_fractional(own)) {
-            canvas = self.anchored(own, origin, canvas);
-        }
+        let mut canvas = self.under(own, origin, outer, turns);
         canvas.t = turns.then(canvas.t);
         canvas.transformed = Some(own);
         canvas
+    }
+
+    fn under(&self, own: u32, origin: [f64; 2], outer: Canvas, turns: Affine) -> Canvas {
+        if !even(turns) || (!outer.shifted && self.has_fractional(own)) { self.anchored(own, origin, outer) } else { outer }
     }
 
     fn leaving_wave(
@@ -1384,13 +1536,22 @@ impl Painter<'_> {
         };
         let last = last as usize;
         let body = first + 1..last;
+        if let Some(mask) = self.moving_mask(command.element, effect) {
+            let outer = self.masked_by_keyframes.replace(command.element);
+            let drawn = self.revealed(batch, command.element, body, canvas, mask);
+            self.masked_by_keyframes = outer;
+            drawn?;
+            return self.walk(batch, last..end, canvas);
+        }
         match effect {
             Effect::Composite(frame) => {
                 let area = canvas.t.bounds(frame);
                 let is_radial = self.layout.is_some_and(|layout| layout.layout.tree.n(command.element).kind == Kind::RadialProgress);
                 let (inner, opacity) = if is_radial { (Canvas { alpha: 1., ..canvas }, canvas.alpha) } else { (canvas, 1.) };
                 if area.width > 0. && area.height > 0. && grouped(batch, area, true).is_some() {
-                    self.walk(batch, body, inner)?;
+                    let before = batch.sources.len();
+                    super::exit_groups::walk(batch, self.scene, body, inner.alpha, |batch, range| self.walk(batch, range, inner))?;
+                    super::exit_groups::preserve(&mut batch.sources[before..]);
                     if !host::loom_group_end(1, opacity as f32) {
                         return Err(Error::Effect);
                     }
@@ -1459,6 +1620,20 @@ impl Painter<'_> {
             }
             Effect::Replicate { copies, frame } => {
                 self.repeated(batch, body, canvas, copies, frame)?;
+            }
+            Effect::TextReveal { frame, .. } => {
+                let Some(bands) = self.frame.resources.reveal_bands(command.instance)? else {
+                    self.walk(batch, body, canvas)?;
+                    return Ok(());
+                };
+                for &band in bands {
+                    if band.width <= 0. || band.height <= 0. {
+                        continue;
+                    }
+                    let region = Frame { x: frame.x + band.x, y: frame.y + band.y, ..band };
+                    let shell = Shell { frame: region, radii: [0.; 4], smooth: false };
+                    clipped(batch, canvas, shape(shell), |batch| self.walk(batch, body.clone(), canvas))?;
+                }
             }
             Effect::Replica { transform, opacity } => {
                 let inner = Canvas {
@@ -2258,6 +2433,7 @@ impl Painter<'_> {
                 }
                 self.letters(batch, command.instance, copy, canvas)
             }
+            Step::RowLabel { label, frame } => self.row_label(batch, canvas, label, frame),
             Step::Dust { specks, opacity, .. } => {
                 let specks = specks.slice(&self.scene.specks).ok_or(Error::Index)?;
                 super::desktop_dust::media(batch, specks, canvas.t, canvas.alpha * opacity)

@@ -1,21 +1,6 @@
 import LoomCore
 
-public struct LoomFixtureStep {
-    public let name: String
-    public let line: Int
-    public let arguments: [Argument]
-
-    public struct Argument {
-        public let label: String?
-        public let expression: LoomFixtureExpression
-    }
-}
-
-public struct LoomFixtureBlock {
-    public let name: String
-    public let line: Int
-    public let steps: [LoomFixtureStep]
-
+extension LoomFixtureBlock {
     public static func parse(_ source: String, keyword: String) throws -> [Self] {
         var lexer = Lexer(source)
         var parser = Parser(try lexer.tokens())
@@ -63,19 +48,7 @@ public struct LoomFixtureBlock {
     }
 }
 
-public struct LoomFixtureError: Error, CustomStringConvertible {
-    public let message: String
-
-    public init(_ message: String) {
-        self.message = message
-    }
-
-    public var description: String { message }
-}
-
-public struct LoomFixtureExpression {
-    fileprivate let expression: ExprAST
-
+extension LoomFixtureExpression {
     package static func parse(_ source: String) throws -> Self {
         var lexer = Lexer(source)
         var parser = Parser(try lexer.tokens())
@@ -135,22 +108,17 @@ public struct LoomFixtureExpression {
                 throw LoomFixtureError("element(\"\(id)\") has no \(key); it has \(fields.keys.sorted().joined(separator: ", "))")
             }
             return compute([.push(value), .field(.make(key))])
-        case let .index(base, index):
-            return compute([.push(try evaluate(base)), .push(try evaluate(index)), .index])
-        case let .unary(op, value):
-            return compute([.push(try evaluate(value)), .unary(op)])
+        case let .index(base, index): return compute([.push(try evaluate(base)), .push(try evaluate(index)), .index])
+        case let .unary(op, value): return compute([.push(try evaluate(value)), .unary(op)])
         case let .binary(op, lhs, rhs):
             let left = try evaluate(lhs)
             if op == .and && !left.isTruthy { return left }
             if op == .or && left.isTruthy { return left }
             if op == .coalesce && left != .null { return left }
             return compute([.push(left), .push(try evaluate(rhs)), .binary(op)])
-        case let .ternary(condition, yes, no):
-            return try evaluate(condition).isTruthy ? evaluate(yes) : evaluate(no)
+        case let .ternary(condition, yes, no): return try evaluate(condition).isTruthy ? evaluate(yes) : evaluate(no)
         case let .ident(name, l), let .binding(name, l):
-            if constant {
-                throw CompileError(message: "expected a constant, got \(name)", line: l.line, column: l.column)
-            }
+            if constant { throw CompileError(message: "expected a constant, got \(name)", line: l.line, column: l.column) }
             do {
                 return try resolve("state", [.string(name)])
             } catch let error as CompileError where error.line == 0 {
@@ -176,15 +144,8 @@ public struct LoomFixtureExpression {
             }
         case let .lambda(_, _, l):
             throw CompileError(message: "a test expression cannot hold a lambda (x => …); count matching records with count(where(list, \"field\", value)). \(allowed)", line: l.line, column: l.column)
-        case let .awaitCall(_, _, _, l):
-            throw CompileError(message: "a test expression cannot await. \(allowed)", line: l.line, column: l.column)
+        case let .awaitCall(_, _, _, l): throw CompileError(message: "a test expression cannot await. \(allowed)", line: l.line, column: l.column)
         }
-    }
-
-    static let allowed = "A test expression holds literals, operators, .field, [index], a ? b : c, slot names or state(\"slot\"), element(\"id\"), the document's pure functions (statusText([\"count\": 3]), or call(\"statusText\", [[\"count\": 3]])) and built-in functions without lambdas (count, where, contains, indexOf, first, last, slice, keys, join, …); lambdas, handlers and action functions are not available"
-
-    public static func unknownFunction(_ name: String) -> String {
-        "unknown function \(name) in a test: the document has no func \(name). \(allowed)"
     }
 
     private static func failure(_ expression: ExprAST, functions: Set<String>, resolve: (String, [Value]) throws -> Value) throws -> String {
@@ -204,10 +165,8 @@ public struct LoomFixtureExpression {
                 return "\(source(expression)): \(leftPart), expected \(op == .eq ? "" : symbol(op) + " ")\(describe(right))"
             }
             return "\(source(expression)): \(leftPart) and \(source(rhs)) is \(describe(right))"
-        case let .unary(.not, inner):
-            return "\(source(expression)): \(source(inner)) is \(describe(try evaluate(inner, resolve: resolve)))"
-        default:
-            return "\(source(expression)) is \(describe(try evaluate(expression, resolve: resolve)))"
+        case let .unary(.not, inner): return "\(source(expression)): \(source(inner)) is \(describe(try evaluate(inner, resolve: resolve)))"
+        default: return "\(source(expression)) is \(describe(try evaluate(expression, resolve: resolve)))"
         }
     }
 
@@ -216,17 +175,6 @@ public struct LoomFixtureExpression {
         case .literal, .enumCase: return true
         case let .unary(.neg, inner): return isLiteral(inner)
         default: return false
-        }
-    }
-
-    static func describe(_ value: Value) -> String {
-        switch value {
-        case .null: return "nil"
-        case let .string(text): return "\"\(text)\""
-        case let .list(items): return "[" + items.prefix(8).map(describe).joined(separator: ", ") + (items.count > 8 ? ", … \(items.count) items" : "") + "]"
-        case let .record(fields) where fields.isEmpty: return "[:]"
-        case let .record(fields): return "[" + fields.sorted(by: { $0.key < $1.key }).prefix(8).map { "\($0.key): \(describe($0.value))" }.joined(separator: ", ") + (fields.count > 8 ? ", … \(fields.count) fields" : "") + "]"
-        default: return value.text
         }
     }
 
@@ -307,8 +255,7 @@ public enum LoomSourceIndex {
                     let catalogKey = name == "l10nPlural" && !key.hasSuffix("_other") ? key + "_other" : key
                     strings.append((catalogKey, tokens[i].loc.line))
                 }
-            default:
-                break
+            default: break
             }
         }
         return (strings, imports)

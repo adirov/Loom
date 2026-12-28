@@ -2,11 +2,6 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-struct WantedShake {
-    let whole: Bool
-    let silent: Bool
-}
-
 struct Shakes {
     private struct Shake {
         let link: ElementLink
@@ -44,17 +39,13 @@ extension Painter {
 }
 
 extension Screen {
-    public func wantShake(_ id: String, silent: Bool) {
-        wantedShakes[id] = WantedShake(whole: false, silent: silent)
+    public func wantShake(_ id: String, whole: Bool, silent: Bool) {
+        wantedShakes.removeAll { $0.id == id }
+        wantedShakes.append((id, whole, silent))
         loom_host_redraw()
     }
 
-    public func wantShakeWhole(_ id: String, silent: Bool) {
-        wantedShakes[id] = WantedShake(whole: true, silent: silent)
-        loom_host_redraw()
-    }
-
-    func shake(_ id: String, whole: Bool = false, silent: Bool) {
+    func shake(_ id: String, whole: Bool, silent: Bool) {
         guard let root = runtime.root else {
             if !silent { Self.beep() }
             return
@@ -70,7 +61,9 @@ extension Screen {
             if beep { Self.beep() }
         case let .input(found, isSilent):
             painter.shakes.begin(found, at: clock.now)
-            if !isSilent { Self.beep() }
+            guard !isSilent else { return }
+            if !found.style.disabled, Field.secret(found) || painter.field?.element === found { _ = focus(found, selectAll: true) }
+            Self.beep()
         }
     }
 }

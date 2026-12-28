@@ -1,12 +1,5 @@
 public enum LoomCodeFieldKey: Equatable {
-    case digit(Int)
-    case delete
-    case move(right: Bool)
-    case submit
-    case leave(forward: Bool)
-    case refuse
-    case ignore
-    case pass
+    case digit(Int), delete, move(right: Bool), submit, leave(forward: Bool), refuse, ignore, pass
 
     public init(_ event: LoomInputEvent, locked: Bool, busy: Bool) {
         self.init(event.keyCode == 48 ? "tab" : LoomKeyNames.navigation(event.keyCode), digit: LoomKeyNames.digit(event.keyCode), isTyped: event.characters?.isEmpty == false,
@@ -42,7 +35,7 @@ public struct LoomCodeFieldNames {
 
     public init(localized: (String) -> String?) { digit = LoomAppText("VoiceOver.Common.DigitOf", "Digit %d of %d").text(localized) }
 
-    public func cell(_ index: Int, of count: Int) -> String { VM.fill(digit, [String(index + 1), String(count)]) ?? digit }
+    public func cell(_ index: Int, of count: Int) -> String { LoomText.fill(digit, [String(index + 1), String(count)]) ?? digit }
 }
 
 extension LoomCodeEntry {
@@ -53,7 +46,5 @@ extension LoomCodeEntry {
 
     public func outlined(isFocused: Bool, locked: Bool) -> Int? { isFocused && !locked ? focused : nil }
 
-    public static func pasted(_ texts: [String]) -> [Int]? {
-        texts.lazy.map(digits(in:)).first { !$0.isEmpty }
-    }
+    public static func pasted(_ texts: [String]) -> [Int]? { texts.lazy.map(digits(in:)).first { !$0.isEmpty } }
 }

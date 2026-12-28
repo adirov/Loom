@@ -184,12 +184,10 @@ final class TestModalContent: LoomDocumentModalContent {
 
     func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) { self.modal = modal; isDetached = modal == nil; events.append(modal == nil ? "detach" : "attach") }
     func modalLoad() { events.append("load") }
-    func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
     func modalWillAppear() { events.append("willAppear") }
     func modalDidAppear(_ animated: Bool) { events.append("didAppear") }
     func modalWillDisappear() { events.append("willDisappear") }
     func modalDidDisappear() { events.append("didDisappear") }
-    func modalMeasure(_ size: CGSize) {}
     func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { view.frame = frame }
     func modalDidResize(_ size: CGSize, animated: Bool) { modalSize = size }
 

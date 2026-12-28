@@ -405,6 +405,44 @@ public enum Align: UInt8 {
         default: return nil
         }
     }
+
+    static func isBaseline(_ v: Value) -> Bool {
+        guard case let .string(t) = v else { return false }
+        return t == "firstBaseline" || t == "baseline" || t == "lastBaseline"
+    }
+
+    init(_ v: Value, axis: Int) {
+        if case let .string(raw) = v, let known = Align.common(raw, axis: axis) {
+            self = known
+            return
+        }
+        let t = v.text.lowercased()
+        if t.isEmpty { self = .start; return }
+        if t == "center" || t == "middle" { self = .center; return }
+        if t == "stretch" || t == "fill" { self = .stretch; return }
+        if axis == 0 {
+            self = t.contains("leading") || t.contains("start") || t.contains("left") ? .start : (t.contains("trailing") || t.contains("end") || t.contains("right") ? .end : .center)
+        } else {
+            self = t.contains("top") ? .start : (t.contains("bottom") ? .end : .center)
+        }
+    }
+
+    private static func common(_ raw: String, axis: Int) -> Align? {
+        switch raw {
+        case "": return .start
+        case "center", "middle": return .center
+        case "stretch", "fill": return .stretch
+        case "leading": return axis == 0 ? .start : .center
+        case "trailing": return axis == 0 ? .end : .center
+        case "top": return axis == 0 ? .center : .start
+        case "bottom": return axis == 0 ? .center : .end
+        case "topLeading": return .start
+        case "topTrailing": return axis == 0 ? .end : .start
+        case "bottomLeading": return axis == 0 ? .start : .end
+        case "bottomTrailing": return .end
+        default: return nil
+        }
+    }
 }
 
 public enum LoomFontFeatures {
@@ -923,7 +961,7 @@ struct RareLayout: StylePart {
         guard let b = rare else { return true }
         if let f = b.v.fx, f.v.mask != .null || hasNonShapeEffects { return false }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.reveal != .null { return false }
-        if let m = b.v.motion, m.v.keyframes != nil { return false }
+        if let k = b.v.motion?.v.keyframes, !k.onlyMovesLayer { return false }
         if let i = b.v.interact, i.v.hoverColor != nil || i.v.pressColor != nil || i.v.ripple != nil || !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil { return false }
         return true
     }
@@ -1100,7 +1138,7 @@ struct RareLayout: StylePart {
 
     static func alignCode(_ v: Value) -> UInt8 {
         if case .null = v { return 0 }
-        return 0x80 | Align(v, axis: 0).rawValue | Align(v, axis: 1).rawValue << 2 | (LayoutEngine.isBaseline(v) ? 0x10 : 0)
+        return 0x80 | Align(v, axis: 0).rawValue | Align(v, axis: 1).rawValue << 2 | (Align.isBaseline(v) ? 0x10 : 0)
     }
 
     mutating func cacheAlignCode(_ code: UInt8) {

@@ -1,0 +1,70 @@
+meta background = "clear"
+meta structuralAnimation = 0
+state size = [340, 60]
+state dark = false
+state behindWindow = false
+state glass = true
+state bubble = true
+state appearing = false
+state opening = nil
+state appearKey = 0
+state collapsing = false
+state collapseMs = 0
+let glassTint = ""
+let duration = 1.1
+func barX() = 10
+func barY() = 5
+func barWidth() = size[0] - 20
+func barHeight() = size[1] - 20
+func barMidY() = barY() + barHeight() / 2
+func tailRect() = [barWidth() - 40, barY() + barHeight() - 10, 20, 20]
+func collapseFactor() = min(1, collapseMs / 40) * min(1, collapseMs / 40)
+func collapseSize() = 20 - 12 * collapseFactor()
+func tail() = collapsing ? [tailRect()[0] + 10 - collapseSize() / 2, tailRect()[1] + 10 + (barMidY() - tailRect()[1] - 10) * collapseFactor() - collapseSize() / 2, collapseSize(), collapseSize()] : tailRect()
+
+on appearFrom(x, y) {
+    opening = ["x": [x - size[0] / 2, 0, 0], "y": [y - barMidY(), 0, 0],
+        "widths": [10, barWidth(), barWidth()], "heights": [10, barHeight(), barHeight()],
+        "tailY": [-20, 0, 0], "tailScale": [0, 1, 1]]
+    appearKey = appearKey + 1
+    appearing = true
+}
+on finishOpening() { appearing = false; opening = nil; emit("appeared") }
+on expand() { if glass && bubble { collapsing = true } else { bubble = false } }
+on change(name) {
+    if name == "collapseMs" && collapsing && collapseMs >= 40 { collapsing = false; bubble = false }
+}
+
+component ReactionsBarGlass(b, t, motion, glassTint, dark, bubble, collapsing, size, duration, appearKey) {
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: b[2], height: b[3]).margin(leading: b[0], top: b[1])
+            .glass(radius: min(20, b[3] / 2), tint: glassTint == "" ? nil : glassTint, appearance: dark ? "dark" : "light", shadow: false, border: false).id("glassPill")
+        if bubble || collapsing {
+            Rect().frame(width: t[2], height: t[3]).margin(leading: t[0], top: t[1])
+                .glass(radius: t[3] / 2, tint: glassTint == "" ? nil : glassTint, appearance: dark ? "dark" : "light", shadow: false, border: false).id("glassTail")
+        }
+    }.frame(width: size[0], height: size[1]).glassGroup(spacing: 8)
+        .mask {
+            ZStack(alignment: .topLeading) {
+                Circle().fill("white").frame(width: b[2], height: b[3]).anchor(x: 0.5, y: 0.5)
+                    .keyframes(x: motion?.x, width: motion?.widths, height: motion?.heights, duration: duration, curve: "linear", restart: appearKey)
+                    .margin(leading: b[0], top: b[1])
+                if bubble || collapsing {
+                    Circle().fill("white").frame(width: t[2], height: t[3]).margin(leading: t[0], top: t[1])
+                        .keyframes(scale: motion?.tailScale, y: motion?.tailY, duration: duration, curve: "linear", restart: appearKey)
+                }
+            }.frame(width: size[0], height: size[1])
+        }
+        .keyframes(y: motion?.y, duration: duration, curve: "linear", restart: appearKey)
+        .accessibility(role: "none")
+}
+
+component GlassBar(b, t, motion) {
+    ReactionsBarGlass(b: b, t: t, motion: motion, glassTint: glassTint, dark: dark, bubble: bubble, collapsing: collapsing, size: size, duration: duration, appearKey: appearKey)
+}
+
+ZStack(alignment: .topLeading) {
+    if glass {
+        GlassBar(b: [barX(), barY(), barWidth(), barHeight()], t: tail(), motion: appearing ? opening : nil)
+    }
+}.frame(width: size[0], height: size[1]).layoutDirection(.leftToRight)

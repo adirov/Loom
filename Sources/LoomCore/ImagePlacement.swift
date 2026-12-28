@@ -17,7 +17,7 @@ public enum LoomImagePlacement: Equatable {
                 self = .slice(Self.insets(mode.dropFirst(5)))
             } else if mode.hasPrefix("nine") {
                 self = .nine(Self.insets(mode.dropFirst(4)))
-            } else if mode.hasPrefix("viewport"), let rect = Self.viewport(mode.dropFirst(8)) {
+            } else if let rect = Self.viewportRect(mode) {
                 self = .viewport(rect)
             } else {
                 return nil
@@ -35,8 +35,9 @@ public enum LoomImagePlacement: Equatable {
         }
     }
 
-    private static func viewport(_ args: Substring) -> CGRect? {
-        let fields = args.split(whereSeparator: { $0.isWhitespace || $0 == "," })
+    package static func viewportRect(_ mode: String) -> CGRect? {
+        guard mode.hasPrefix("viewport") else { return nil }
+        let fields = mode.dropFirst(8).split(whereSeparator: { $0.isWhitespace || $0 == "," })
         let v = fields.compactMap { Double($0) }.map { CGFloat($0) }
         guard fields.count == 4, v.count == 4, v.allSatisfy({ $0.isFinite }), v[2] > 0, v[3] > 0 else { return nil }
         return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])

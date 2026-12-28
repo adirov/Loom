@@ -526,36 +526,38 @@ impl Renderer {
             self.lanes.resize_with(count, Lane::default);
             let pass = Pass { frame, scene };
             let frame = &pass;
-            let mut pixels = &mut pixels[..];
-            let mut depth = &mut depth[..];
-            let mut info = &mut info[..];
             if count == 1 {
                 self.lanes[0].draw(frame, bands.start * BAND, pixels, depth, info);
             } else {
-                thread::scope(|scope| -> Result<(), Error> {
-                    let last = bands.clone().rfind(|&band| frame.active(band));
-                    let mut top = bands.start * BAND;
-                    for (i, lane) in self.lanes.iter_mut().enumerate() {
-                        let bottom = ((bands.start + (i + 1) * bands.len() / count) * BAND).min(height);
-                        let length = (bottom - top) * width;
-                        let (rgba, rest) = pixels.split_at_mut(length * 4);
-                        pixels = rest;
-                        let n = if ascii { length } else { 0 };
-                        let (z, rest) = depth.split_at_mut(n);
-                        depth = rest;
-                        let (meta, rest) = info.split_at_mut(n);
-                        info = rest;
-                        let end = bottom.div_ceil(BAND);
-                        if !(top / BAND..end).any(|band| frame.active(band)) {
-                            rgba.as_chunks_mut::<4>().0.fill(frame.clear.to_le_bytes());
-                        } else if last.is_some_and(|band| band < end) {
-                            lane.draw(frame, top, rgba, z, meta);
-                        } else {
-                            let draw = move || lane.draw(frame, top, rgba, z, meta);
-                            thread::Builder::new().spawn_scoped(scope, draw).map_err(|_| Error::Worker)?;
-                        }
-                        top = bottom;
+                let block = width * BAND;
+                let mut shares: [Vec<_>; MAX_LANES] = Default::default();
+                let mut depth = depth.chunks_mut(block);
+                let mut info = info.chunks_mut(block);
+                let mut turns = (0..count).cycle();
+                for (band, rgba) in bands.zip(pixels.chunks_mut(block * 4)) {
+                    let (z, meta) = (depth.next().unwrap_or_default(), info.next().unwrap_or_default());
+                    if frame.active(band)
+                        && let Some(turn) = turns.next()
+                    {
+                        shares[turn].push((band * BAND, rgba, z, meta));
+                    } else {
+                        rgba.as_chunks_mut::<4>().0.fill(frame.clear.to_le_bytes());
                     }
+                }
+                thread::scope(|scope| -> Result<(), Error> {
+                    let (own, others) = self.lanes.split_at_mut(1);
+                    let [first, rest @ ..] = shares;
+                    let draw = |lane: &mut Lane, share: Vec<_>| {
+                        for (top, rgba, z, meta) in share {
+                            lane.draw(frame, top, rgba, z, meta);
+                        }
+                    };
+                    for (lane, share) in others.iter_mut().zip(rest).filter(|(_, share)| !share.is_empty()) {
+                        thread::Builder::new()
+                            .spawn_scoped(scope, move || draw(lane, share))
+                            .map_err(|_| Error::Worker)?;
+                    }
+                    draw(&mut own[0], first);
                     Ok(())
                 })?;
             }

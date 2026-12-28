@@ -37,13 +37,13 @@ final class BelowNativesTests: LoomUITestCase {
         XCTAssertLessThan(LoomView.belowPlaneZ, -2)
 
         let backdrop = try layer(view, "backdrop")
-        XCTAssertTrue(Renderer.reaches(backdrop, below.content))
+        XCTAssertTrue(LoomLayerOrder.reaches(backdrop, below.content))
         XCTAssertEqual(backdrop.convert(backdrop.bounds, to: below.content), CGRect(x: 0, y: 0, width: 300, height: 200))
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "backdrop"))), CGRect(x: 0, y: 0, width: 300, height: 200))
 
         let over = try layer(view, "over")
-        XCTAssertTrue(Renderer.reaches(over, view.content))
-        XCTAssertFalse(Renderer.reaches(over, below.content))
+        XCTAssertTrue(LoomLayerOrder.reaches(over, view.content))
+        XCTAssertFalse(LoomLayerOrder.reaches(over, below.content))
 
         let native = try XCTUnwrap(view.subviews.first { $0 !== below && $0.frame.size == CGSize(width: 100, height: 80) })
         XCTAssertEqual(native.frame.origin, CGPoint(x: 20, y: 30))
@@ -75,8 +75,8 @@ final class BelowNativesTests: LoomUITestCase {
         view.updateNow()
         CATransaction.flush()
         let below = try XCTUnwrap(view.belowView)
-        XCTAssertTrue(Renderer.reaches(try layer(view, "underlay"), below.content))
-        XCTAssertTrue(Renderer.reaches(try layer(view, "over"), view.content))
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "underlay"), below.content))
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "over"), view.content))
         let belowZ = try XCTUnwrap(below.layer?.zPosition)
         XCTAssertLessThan(belowZ, try XCTUnwrap(hosted.layer?.zPosition))
         XCTAssertLessThan(belowZ, view.content.zPosition)
@@ -100,7 +100,7 @@ final class BelowNativesTests: LoomUITestCase {
         view.updateNow()
         CATransaction.flush()
         let drawn = try layer(view, "backdrop")
-        XCTAssertTrue(Renderer.reaches(drawn, view.content))
+        XCTAssertTrue(LoomLayerOrder.reaches(drawn, view.content))
         XCTAssertNil(view.belowView)
         XCTAssertTrue(view.renderer.lowered.isEmpty)
         XCTAssertFalse(view.renderer.hostsLeaveTheirTree)
@@ -109,7 +109,7 @@ final class BelowNativesTests: LoomUITestCase {
         view.updateNow()
         CATransaction.flush()
         let below = try XCTUnwrap(view.belowView)
-        XCTAssertTrue(Renderer.reaches(try layer(view, "backdrop"), below.content))
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "backdrop"), below.content))
         XCTAssertEqual(view.renderer.lowered.count, 1)
         XCTAssertTrue(view.renderer.hostsLeaveTheirTree)
     }
@@ -124,7 +124,7 @@ final class BelowNativesTests: LoomUITestCase {
         XCTAssertNil(view.belowView)
         XCTAssertTrue(view.renderer.lowered.isEmpty)
         XCTAssertFalse(view.subviews.contains { ($0 as? LoomRaisedView)?.plane == .below })
-        XCTAssertTrue(Renderer.reaches(try layer(view, "backdrop"), view.content))
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "backdrop"), view.content))
     }
 
     func testTheModifierIsIgnoredInsideAScrollView() throws {
@@ -162,7 +162,7 @@ final class BelowNativesTests: LoomUITestCase {
             XCTAssertEqual(view.renderer.lowered.count, above ? 0 : 1)
             XCTAssertTrue(view.renderer.hostsLeaveTheirTree)
             let plane = try XCTUnwrap(above ? view.raisedView?.content : view.belowView?.content)
-            XCTAssertTrue(Renderer.reaches(try layer(view, "moving"), plane))
+            XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "moving"), plane))
         }
     }
 

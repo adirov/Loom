@@ -454,6 +454,26 @@ impl Rows {
         }
         Some(self.offsets.partition_point(|&offset| offset <= y).saturating_sub(1))
     }
+
+    pub fn has_cells(&self) -> bool {
+        self.cells.is_some()
+    }
+
+    pub fn cell_at(&self, point: Point) -> Option<usize> {
+        let cells = self.cells?;
+        let last = self.index_at(max(point.y, *self.offsets.first()?))?;
+        let (start, is_header) = self.section_start(last);
+        if is_header {
+            return Some(last);
+        }
+        let start = last - (last - start) % cells.columns;
+        let pitch = cells.width + cells.spacing;
+        if pitch == 0.0 || point.x.is_nan() {
+            return Some(start);
+        }
+        let column = ((point.x + cells.spacing / 2.0) / pitch).clamp(0.0, (cells.columns - 1) as f64) as usize;
+        Some((start + column).min(last))
+    }
 }
 
 #[cfg(test)]

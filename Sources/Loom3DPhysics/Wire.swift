@@ -66,23 +66,9 @@ enum P3WireOp {
     static let listedContacts: UInt8 = 0x74
     static let contactEndsContacts: UInt8 = 0x75
     static let mutateTestState: UInt8 = 0x76
-    static let collidePolys: UInt8 = 0x77
-    static let segmentPoly: UInt8 = 0x78
-    static let triangleEdges: UInt8 = 0x79
-    static let transformTriangleAndCollide: UInt8 = 0x7A
 
     static let statelessHeightSamplesPatchRanges: UInt8 = 0x07
-    static let statelessHullBuild: UInt8 = 0x08
-    static let statelessDistanceQuery: UInt8 = 0x09
-    static let statelessHullBox: UInt8 = 0x0B
-    static let statelessHullMass: UInt8 = 0x0C
-    static let statelessHullWrapCheck: UInt8 = 0x0D
-    static let statelessHullLanesOp: UInt8 = 0x0E
-    static let statelessTerrainManifoldBatch: UInt8 = 0x0F
-    static let statelessHeightfieldPatchOp: UInt8 = 0x10
     static let statelessMassOp: UInt8 = 0x11
-    static let statelessTreePathBatch: UInt8 = 0x12
-    static let statelessProxyDistance: UInt8 = 0x13
 }
 
 struct P3WireWriter {

@@ -1,0 +1,2 @@
+state name = ""
+VStack { Image(name).frame(width: 40, height: 40).crossfade() }

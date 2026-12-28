@@ -80,6 +80,11 @@ pub fn current() -> u32 {
     CURRENT.get()
 }
 
+pub fn id_of(window: &Window) -> Option<u32> {
+    let handle = window.window_handle();
+    OPEN.with_borrow(|open| open.iter().find(|pane| pane.window == handle).map(|pane| pane.id))
+}
+
 pub fn is_open(id: u32) -> bool {
     OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id))
 }
@@ -134,6 +139,7 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
+    window::picture_unasked(id);
     super::stay::closed(id);
     carry::closed(id);
     wm::closed(id);
@@ -607,6 +613,32 @@ mod tests {
             assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
             cx.update_window(first, |_, window, _| report(window)).unwrap();
             assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
+        });
+    }
+
+    #[test]
+    fn every_window_waits_for_its_own_frames() {
+        two(|cx, first, second| {
+            let ask = |cx: &mut TestAppContext, id, window| {
+                loom_host_select_window(id);
+                window::loom_host_redraw();
+                cx.update_window(window, |_, window, cx| window::settle(window, cx)).unwrap();
+            };
+            ask(cx, 0, first);
+            ask(cx, 1, second);
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            let third = cx.open_window(size(px(300.), px(200.)), window::screen_view).into();
+            draw(cx, third);
+            ask(cx, 1, third);
+            cx.advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+            assert_eq!([0, 1].map(|id| loom_window_hidden(id)), [true; 2]);
+            for window in [first, third] {
+                cx.platform().window(window).unwrap().simulate_scheduled_frame();
+            }
+            cx.run_until_parked();
+            assert_eq!([0, 1].map(|id| loom_window_hidden(id)), [false; 2]);
         });
     }
 

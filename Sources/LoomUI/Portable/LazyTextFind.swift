@@ -168,9 +168,9 @@ extension LoomView {
         loomRustControls ? loom_find_access(trusted, hasPendingUpdate, isHiddenOrHasHiddenAncestor, !interactionHidden.isEmpty)
             : trusted && !hasPendingUpdate && !isHiddenOrHasHiddenAncestor && interactionHidden.isEmpty
     }
-    public func makeTextSearch(in list: Element, query: String, projection: LoomTextFindProjection = LoomTextFindProjection()) -> LoomLazyTextSearch? {
+    public func makeTextSearch(in target: Element? = nil, query: String, projection: LoomTextFindProjection = LoomTextFindProjection()) -> LoomLazyTextSearch? {
         precondition(Thread.isMainThread)
-        guard permitsTextSearch(trust == .app), !runtime.hasLazyRowResources else { return nil }
+        guard permitsTextSearch(trust == .app), !runtime.hasLazyRowResources, let list = target ?? pageLists.first(where: { $0.layoutParent?.kind == .list }) else { return nil }
         let scope: LoomTextFindScope
         if let page = rowPage { guard let live = page.searchScope(list) else { return nil }; scope = live }
         else { guard LoomTextFindScope.canSearch(list, in: runtime) else { return nil }; scope = LoomTextFindScope(of: list, in: runtime) }

@@ -86,6 +86,9 @@ impl Areas {
         own: VectorStroke<'_>,
     ) -> Result<bool, Error> {
         let n = source.nodes[index];
+        if n.effect >= 0 {
+            return Ok(true);
+        }
         if n.is_group {
             let mut child = index + 1;
             while child < n.end as usize {

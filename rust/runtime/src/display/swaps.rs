@@ -277,14 +277,24 @@ impl Swaps {
         if matches!(watched, Watched::Children { .. }) {
             page.swapped_children(element, &mut children);
         }
+        let morph = page.text_morph(element);
+        if morph.is_some_and(|morph| !morph.streams) {
+            return None;
+        }
         let track = self.tracks.entry(id).or_insert_with(|| Track {
             drawn: true,
-            shown: watched.clone(),
+            shown: match (watched, page.text_morphs.leaving(element)) {
+                (Watched::Text { style, .. }, Some(text)) => Watched::Text { style: style.clone(), text: text.into() },
+                _ => watched.clone(),
+            },
             children: children.clone(),
             turn: 0,
             active: None,
         });
         track.drawn = true;
+        if morph.is_some() {
+            (track.shown, track.active) = (watched.clone(), None);
+        }
         let mirrored = page.layout.tree.n(element).has(bit::RTL);
         track.update(watched, children, mirrored, stage);
         let motion = track.active.map(|(transition, start)| Motion {
@@ -310,6 +320,13 @@ impl Swaps {
             live: false,
         });
         Some((self.table.len() - 1, motion.is_some()))
+    }
+
+    pub(super) fn keep(&mut self, swap: Swap) {
+        if let Some(track) = self.tracks.get_mut(&InstanceId(swap.id)) {
+            track.drawn = true;
+        }
+        self.table.push(swap);
     }
 
     pub(super) fn close(&mut self, index: usize, end: usize, shell: Shell, snapshot: Option<(Frame, bool)>) {
@@ -378,7 +395,8 @@ impl PageLayout {
     pub(crate) fn watch(&mut self, element: u32, next: Option<Watched>) {
         match next {
             Some(next) => {
-                if self.watched.insert(element, next).is_none() {
+                if self.watched.get(&element) != Some(&next) {
+                    self.watched.insert(element, next);
                     self.layout.tree.forget_reach(element);
                 }
             }

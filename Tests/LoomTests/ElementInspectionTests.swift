@@ -100,13 +100,7 @@ final class ElementInspectionTests: XCTestCase {
     }
 
     @MainActor func testSecureRowsDoNotExposeLabelsAndKnownSecretsAreRedactedElsewhere() async throws {
-        let host = try Host("""
-        state pin = "sample-code"
-        VStack {
-            TextField("Code", text: $pin).secure().accessibility(label: "private label").id("field")
-            Text("Sample").accessibility(label: pin).id("caption")
-        }
-        """)
+        let host = try Host(secureFields)
         let field = try host.element("field")
         XCTAssertTrue(field.style.secure)
         XCTAssertNil(host.row(field, fields: ["secure": true])["label"])
@@ -131,6 +125,15 @@ final class ElementInspectionTests: XCTestCase {
         host.inspectionTree(query).map { "\($0["depth"]!) \($0["id"] as? String ?? "\($0["kind"]!)")" }
     }
 
+    private let secureFields = """
+    state pin = "sample-code"
+    state name = "\(String(repeating: "x", count: 300))"
+    VStack {
+        TextField("Code", text: $pin).secure().accessibility(label: "private label").id("field")
+        Text("Sample").accessibility(label: pin).id("caption")
+        TextField("Name", text: $name).id("name")
+    }
+    """
     private let nested = """
     VStack {
         if true { Text("a").id("a") }
@@ -172,16 +175,13 @@ final class ElementInspectionTests: XCTestCase {
     }
 
     @MainActor func testSecretsStayOutOfTheTreeAndTextIsCut() async throws {
-        let host = try Host("""
-        state pin = "sample-code"
-        state name = "\(String(repeating: "x", count: 300))"
-        VStack { TextField("Code", text: $pin).secure().id("pin") TextField("Name", text: $name).id("name") }
-        """)
+        let host = try Host(secureFields)
         let rows = host.inspectionTree(.init(limit: 50, details: true))
-        let pin = try XCTUnwrap(rows.first { $0["id"] as? String == "pin" }), name = try XCTUnwrap(rows.first { $0["id"] as? String == "name" })
+        let pin = try XCTUnwrap(rows.first { $0["id"] as? String == "field" }), name = try XCTUnwrap(rows.first { $0["id"] as? String == "name" })
         XCTAssertEqual(pin["secure"] as? Bool, true)
         XCTAssertEqual(pin["text"] as? String, LoomRuntime.redacted)
         XCTAssertNil(pin["value"])
+        XCTAssertEqual(rows.first { $0["id"] as? String == "caption" }?["label"] as? String, LoomRuntime.redacted)
         XCTAssertEqual((name["text"] as? String)?.count, 256)
         XCTAssertNotNil(name["value"])
         XCTAssertEqual((host.inspectionTree(.init(limit: 50)).last?["text"] as? String)?.count, 300)

@@ -7,13 +7,6 @@ import LoomUI
 import XCTest
 
 final class PointerHoverTests: ScreenTestCase {
-    private func open(_ source: String) throws -> Screen {
-        let screen = try make(source)
-        screen.hear { name, args in self.events.append(([name] + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
     private func shape(_ screen: Screen, _ p: CGPoint) -> UInt32? {
         time += 1
         screen.move(p, held: false)
@@ -21,15 +14,11 @@ final class PointerHoverTests: ScreenTestCase {
         return (screen.shownCursor ?? nil) ?? CursorName.kind("")
     }
 
-    private func element(_ id: String, _ screen: Screen) throws -> Element {
-        try XCTUnwrap(screen.element(withId: id))
-    }
-
     func testTheStepsOfASliderShowAHand() throws {
         func open(_ modifier: String) throws -> Screen {
             try self.open("state size = 0\nVStack { StepSlider(value: size, steps: [\"S\", \"M\", \"L\"]).frame(width: 200, height: 60).id(\"steps\")\(modifier).onChange { size = newValue } }")
         }
-        let screen = try open(""), steps = try element("steps", screen), track = screen.painter.track(steps)
+        let screen = try open(""), steps = try element(screen, "steps"), track = screen.painter.track(steps)
         let origin = screen.window(steps).apply(.zero)
         func over(_ screen: Screen, _ x: CGFloat) -> UInt32? { shape(screen, CGPoint(x: origin.x + x, y: origin.y + track.stepRects[1].midY)) }
         XCTAssertEqual(over(screen, track.center(1)), UInt32(LOOM_CURSOR_POINTING_HAND))
@@ -58,7 +47,7 @@ final class PointerHoverTests: ScreenTestCase {
             Text("Label").frame(width: 200, height: 100)
         }
         """)
-        let chart = try element("chart", screen)
+        let chart = try element(screen, "chart")
         for y in [150.0, 50] {
             screen.move(CGPoint(x: 60, y: y), held: false)
             XCTAssertEqual(PointerLook(screen.painter, at: nil, tooltip: nil).chart, ObjectIdentifier(chart), "\(y)")
@@ -75,6 +64,7 @@ final class PointerHoverTests: ScreenTestCase {
             Rect().frame(width: 200, height: 160)
         }
         """)
+        screen.hear { [unowned self] name, args in events.append(([name] + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " ")) }
         screen.move(CGPoint(x: 50, y: 20), held: false)
         screen.show(["off": .bool(true)])
         screen.frame(size, scale: 1, time: 1)
@@ -114,7 +104,7 @@ final class PointerHoverTests: ScreenTestCase {
         state text = ""
         VStack(spacing: 0) { TextField("Name", text: $text).id("field").frame(width: 200, height: 40).busy(wait) }
         """)
-        let fieldPoint = field.window(try element("field", field)).apply(CGPoint(x: 50, y: 20))
+        let fieldPoint = field.window(try element(field, "field")).apply(CGPoint(x: 50, y: 20))
         XCTAssertEqual(shape(field, fieldPoint), UInt32(LOOM_CURSOR_I_BEAM))
         field.show(["wait": .bool(true)])
         XCTAssertEqual(shape(field, fieldPoint), UInt32(LOOM_CURSOR_ARROW))
@@ -126,7 +116,7 @@ final class PointerHoverTests: ScreenTestCase {
         state visible = ["y0"]
         VStack(spacing: 0) { ChartPreview(type: .line, series: series, x: days, range: $range, visible: $visible).id("chart").frame(width: 200, height: 48).busy(wait) }
         """)
-        let preview = try element("chart", chart), area = ChartPreview.area(preview.frame.size)
+        let preview = try element(chart, "chart"), area = ChartPreview.area(preview.frame.size)
         let edge = chart.window(preview).apply(CGPoint(x: area.minX + area.width * 0.2, y: area.midY))
         XCTAssertEqual(shape(chart, edge), UInt32(LOOM_CURSOR_RESIZE_LEFT_RIGHT))
         chart.show(["wait": .bool(true)])

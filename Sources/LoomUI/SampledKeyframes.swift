@@ -3,9 +3,7 @@ import LoomCore
 
 typealias LoomSampledTrack = LoomSampledKeyframeTrack<LoomLayer>
 
-extension LoomLayer: LoomSampledTrackLayer {
-    typealias Sampled = LoomLayer
-}
+extension LoomLayer: LoomSampledTrackLayer { typealias Sampled = LoomLayer }
 
 final class LoomSampledKeyframes: LoomSampledTrackHost {
     typealias Layer = LoomLayer
@@ -15,9 +13,7 @@ final class LoomSampledKeyframes: LoomSampledTrackHost {
     private weak var renderer: Renderer?
     private var view: LoomView? { renderer?.hostView as? LoomView }
 
-    init(renderer: Renderer) {
-        self.renderer = renderer
-    }
+    init(renderer: Renderer) { self.renderer = renderer }
 
     var frameTarget: Double { view?.frameClock?.frameTarget ?? 0 }
 
@@ -26,22 +22,15 @@ final class LoomSampledKeyframes: LoomSampledTrackHost {
         return layer.speed == 0 ? layer.timeOffset : layer.convertTime(hostTime, from: nil)
     }
 
-    func frames(_ tick: @escaping () -> Void) -> (() -> Void)? {
-        view?.loomFrames(maxFps: 0) { _ in tick() }
-    }
+    func frames(_ tick: @escaping () -> Void) -> (() -> Void)? { view?.loomFrames(maxFps: 0) { _ in tick() } }
 
     func restoreStyle(on layer: LoomLayer, opacity: Bool, transform: Bool) {
         guard let e = layer.owner else { return }
-        if opacity {
-            let opacity = Float(e.style.opacity)
-            if layer.modelOpacity != opacity { layer.opacity = opacity }
-        }
+        if opacity, layer.modelOpacity != Float(e.style.opacity) { layer.opacity = Float(e.style.opacity) }
         if transform { renderer?.applyTransform(e, layer, e.style) }
     }
 
-    func restoreText(on layer: LoomLayer) {
-        (layer as? TextLayer)?.endSampledText()
-    }
+    func restoreText(on layer: LoomLayer) { (layer as? TextLayer)?.endSampledText() }
 }
 
 extension Renderer {
@@ -58,20 +47,18 @@ extension Renderer {
         guard !parts.isEmpty else { return nil }
         var group: LoomSampledTrack.Group?
         if let texts, let text, let copies = parts.copies(draw: { textFrames(e, text, texts, color: ColorRef($0).map { theme.color($0, default: "secondary") } ?? theme.color(nil, default: "secondary")) }) {
-            let makeLayer = {
-                let c = LoomPlaneLayer.make()
-                c.anchorPoint = .zero
-                c.frame = text.bounds
-                c.contentsGravity = .center
-                c.contentsScale = text.contentsScale
-                c.opacity = 0
-                return c
-            }
-            let head = makeLayer()
-            let others = copies.offsets.map { _ in makeLayer() }
+            let head = LoomPlaneLayer.make(), others = copies.offsets.map { _ in LoomPlaneLayer.make() }
             LoomLayerTransaction.still {
-                text.addSublayer(head)
-                others.forEach { text.addSublayer($0) }
+                func attach(_ layer: CALayer) {
+                    layer.anchorPoint = .zero
+                    layer.frame = text.bounds
+                    layer.contentsGravity = .center
+                    layer.contentsScale = text.contentsScale
+                    layer.opacity = 0
+                    text.addSublayer(layer)
+                }
+                attach(head)
+                others.forEach(attach)
                 text.opacity = 1
             }
             group = LoomSampledTrack.Group(head: head, copies: others, frames: copies.frames, offsets: copies.offsets, fades: copies.fades)

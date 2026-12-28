@@ -7,10 +7,9 @@ typealias LoomPointerTransforms = LoomPointerTransformDriver<LoomViewPointerHost
 
 final class LoomViewPointerHost: LoomPointerTransformHost {
     private weak var view: LoomView?
+    private weak var layerHost: LoomPointerLayerHost?
 
-    init(view: LoomView) {
-        self.view = view
-    }
+    init(view: LoomView) { self.view = view; layerHost = view.renderer }
 
     var isAttached: Bool { view != nil }
     var reducesMotion: Bool { LoomView.input.reducesMotion }
@@ -32,32 +31,20 @@ final class LoomViewPointerHost: LoomPointerTransformHost {
         }
     }
 
-    func contentPoint(_ point: CGPoint, in element: Element) -> CGPoint? {
-        view?.drawnContentPoint(point, in: element)
-    }
+    func contentPoint(_ point: CGPoint, in element: Element) -> CGPoint? { view?.drawnContentPoint(point, in: element) }
 
     func metrics(of layer: LoomLayer) -> (size: CGSize, scale: CGFloat) {
         (size: layer.bounds.size, scale: layer.contentsScale)
     }
 
-    func posesChanged() {
-        view?.pointerPosesChanged()
-    }
+    func posesChanged() { view?.pointerPosesChanged() }
 
     func apply(_ binding: LoomPointerBinding, throttled: Bool) {
         guard let layer = binding.layer, let element = layer.owner else { return }
-        view?.renderer.applyTransform(element, layer, element.style)
-        if let opacity = LoomPointerTransformsPlan.targetOpacity(
-            hidesWithoutShift: binding.spec.hidesWithoutShift,
-            shiftVisible: binding.shiftVisible,
-            styleOpacity: Float(element.style.opacity),
-            currentOpacity: layer.opacity
-        ) {
-            layer.opacity = opacity
-        }
-        if let shader = layer.shader, let written = binding.writeShader(throttled: throttled) {
-            shader.setPointerArgument(written.index, written.value)
-        }
+        layerHost?.applyTransform(element, layer, element.style)
+        if let opacity = LoomPointerTransformsPlan.targetOpacity(hidesWithoutShift: binding.spec.hidesWithoutShift, shiftVisible: binding.shiftVisible,
+                                                                  styleOpacity: Float(element.style.opacity), currentOpacity: layer.opacity) { layer.opacity = opacity }
+        if let shader = layer.shader, let written = binding.writeShader(throttled: throttled) { shader.setPointerArgument(written.index, written.value) }
         if let color = binding.color, LoomPointerTransformsPlan.shouldReplaceBackgroundColor(hasColor: true, hasShader: layer.shader != nil, colorsEqual: layer.backgroundColor == color) {
             layer.backgroundColor = color
             binding.lastAppliedBackgroundColor = color
@@ -70,12 +57,15 @@ extension LoomPointerTransformDriver where Host == LoomViewPointerHost {
         self.init(host: LoomViewPointerHost(view: view), frozen: view.freezesPointerTransforms, suspended: view.suspendsPointerTransforms)
     }
 
-    func state(of layer: LoomLayer) -> LoomPointerState? {
-        binding(of: layer).map { LoomPointerState($0.state, spec: $0.spec) }
-    }
+    func state(of layer: LoomLayer) -> LoomPointerState? { binding(of: layer).map { LoomPointerState($0.state, spec: $0.spec) } }
 }
 
-extension Renderer {
+protocol LoomPointerLayerHost: LoomEffectHost {
+    var pointerTransforms: LoomPointerTransforms? { get set }
+    func applyTransform(_ element: Element, _ layer: LoomLayer, _ style: ElementStyle)
+}
+
+extension LoomPointerLayerHost {
     func bindPointer(_ layer: LoomLayer, _ element: Element) {
         guard let view = hostView as? LoomView else { return }
         let previous = layer.surface?.pointer
@@ -98,10 +88,8 @@ extension Renderer {
     }
 
     private func restorePointerBackground(_ layer: LoomLayer, _ element: Element, binding: LoomPointerBinding?) {
-        let shader = layer.shader
-        guard let restore = LoomPointerBindingPlan<LoomLayer>.backgroundRestore(
-            for: element, hasShader: shader != nil, shaderBackground: shader?.background, binding: binding
-        ) else { return }
+        guard let restore = LoomPointerBindingPlan<LoomLayer>.backgroundRestore(for: element, hasShader: layer.shader != nil,
+                                                                                shaderBackground: layer.shader?.background, binding: binding) else { return }
         layer.backgroundColor = restore.defaultToken.map { theme.color(restore.reference, default: $0) } ?? theme.colorOrNil(restore.reference)
     }
 

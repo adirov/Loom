@@ -1,0 +1,6 @@
+state shown = true
+VStack(spacing: 0) {
+    Rect().frame(width: 100, height: 20).id("anchor")
+    Rect().frame(width: 100, height: 20).id("extra")
+    if shown { Rect().frame(width: 40, height: 40).fill(.red).id("tile") }
+}
