@@ -28,23 +28,9 @@ public enum LoomUniformScale {
         return LoomPoint(x: oldAnchor.x + (point.x - newAnchor.x) * sx, y: oldAnchor.y + (point.y - newAnchor.y) * sy)
     }
 
-    public static func visualRadius(model: CGFloat, scale: CGFloat) -> CGFloat {
-        model * max(scale, 0)
-    }
-
     public static func modelRadius(visual: CGFloat, scale: CGFloat) -> CGFloat {
         guard scale > 0.0001, scale.isFinite else { return visual }
         return visual / scale
-    }
-
-    public static func radiusSamples(fromVisual: CGFloat, toVisual: CGFloat, fromScale: CGFloat, toScale: CGFloat, count: Int = 9) -> [CGFloat] {
-        let n = max(2, count)
-        return (0..<n).map { i in
-            let t = CGFloat(i) / CGFloat(n - 1)
-            let visual = fromVisual + (toVisual - fromVisual) * t
-            let scale = fromScale + (toScale - fromScale) * t
-            return modelRadius(visual: visual, scale: scale)
-        }
     }
 
     public static func framesMatch(_ a: LoomRect, _ b: LoomRect, tolerance: CGFloat = 0.51) -> Bool {

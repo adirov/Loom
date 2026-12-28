@@ -1377,12 +1377,6 @@ public enum ModelLibrary {
         return cache.count
     }
 
-    public static func hasRegistered(name: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return registeredPayloads[name] != nil
-    }
-
     private static func evict(named name: String) {
         let drop = cache.keys.filter { $0.name == name }
         for k in drop {

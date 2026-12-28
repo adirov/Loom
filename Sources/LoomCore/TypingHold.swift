@@ -13,6 +13,11 @@ public final class LoomTypingHold {
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [id] in Self.end(id, opened: false) }
     }
 
+    public convenience init?(replacing hold: LoomTypingHold?) {
+        guard Self.newest == 0 || Self.newest == hold?.id else { return nil }
+        self.init()
+    }
+
     deinit { DispatchQueue.main.async { [id] in Self.end(id, opened: false) } }
 
     public func end(opened: Bool) { Self.end(id, opened: opened) }
