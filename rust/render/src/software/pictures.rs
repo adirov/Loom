@@ -76,8 +76,12 @@ impl Painter<'_> {
         if !frame_ok(bounds.points(1.)) || !frame_ok(rect.points(1.)) {
             return Err(Error::Geometry.into());
         }
-        let visible = clip.intersect(bounds).intersect(rect);
-        if visible.positive() && !integral(visible) {
+        let clipped = clip.intersect(bounds);
+        let visible = clipped.intersect(rect);
+        let partial = visible.positive() && !integral(visible);
+        if partial
+            && (opacity < 1. || tint.is_some() || shape.radii != [0.; 4] || !integral(clipped))
+        {
             return Err(Unsupported("picture between pixels"));
         }
         if tint.is_some() && pixels.size().into_iter().any(|side| side > 512) {
@@ -121,10 +125,12 @@ impl Painter<'_> {
                     } else {
                         place
                     };
-                    layer
-                        .ink()
-                        .canvas_mut()
-                        .draw_bilinear(pixels, &area, place, opacity);
+                    let canvas = layer.ink().canvas_mut();
+                    if partial {
+                        draw_fitted(canvas, pixels, visible, place);
+                    } else {
+                        canvas.draw_bilinear(pixels, &area, place, opacity);
+                    }
                 });
                 Ok(())
             }
@@ -210,5 +216,43 @@ impl Painter<'_> {
         let n = side as usize;
         let bitmap = Bitmap::new(&pixels, n, n, n * 4).ok_or(Error::Geometry)?;
         self.paint_bitmap(image, fill.shape, fill.shape.frame, 1., None, clip, bitmap)
+    }
+}
+
+fn draw_fitted(
+    canvas: &mut loom_pixels::Canvas,
+    pixels: Bitmap<'_>,
+    visible: Edges,
+    place: [f32; 4],
+) {
+    fn spans(from: f64, to: f64) -> [(std::ops::Range<i64>, i64, bool); 3] {
+        let [start, end] = [from, to].map(|edge| (edge * 4. + 0.5).floor() as i64);
+        let first = start.div_euclid(4);
+        let last = end.div_euclid(4);
+        let offset = start.rem_euclid(4);
+        let whole = first + i64::from(offset != 0);
+        [
+            (first..whole.min(last), 4 - offset, true),
+            (whole..last, 4, true),
+            (last..last + 1, end - start.max(last * 4), false),
+        ]
+    }
+    let across = spans(visible.left, visible.right);
+    for (rows, height, includes_fourth) in spans(visible.top, visible.bottom) {
+        if rows.is_empty() || height == 0 {
+            continue;
+        }
+        for (columns, width, _) in &across {
+            if columns.is_empty() || *width == 0 {
+                continue;
+            }
+            let area = Area {
+                columns: columns.clone(),
+                rows: rows.clone(),
+            };
+            let alpha = width * height * 16 - i64::from(*width == 4 && includes_fourth);
+            let coverage = alpha as f32 * (1. / 255.);
+            canvas.draw_bilinear(pixels, &area, place, coverage);
+        }
     }
 }
