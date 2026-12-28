@@ -36,12 +36,17 @@ impl Slide {
 
 #[derive(Default)]
 pub struct SearchSlides {
+    session: u64,
     slides: HashMap<InstanceId, Slide>,
     time: Option<f64>,
 }
 
 impl SearchSlides {
-    pub fn begin(&mut self, layout: &PageLayout) {
+    pub fn begin(&mut self, session: u64, layout: &PageLayout) {
+        if self.session != session {
+            self.session = session;
+            self.slides.clear();
+        }
         self.time = layout.field_time().filter(|_| !layout.is_still());
         self.slides.retain(|_, slide| std::mem::take(&mut slide.drawn));
     }

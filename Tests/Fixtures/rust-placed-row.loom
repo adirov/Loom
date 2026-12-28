@@ -1,0 +1,9 @@
+ScrollView { List { for i in range(60) key i {
+    ZStack(alignment: .topLeading) {
+        if i % 2 == 0 { Rect().frame(width: 36, height: 36).margin(leading: 13, top: 20).id("avatar-\(i)") }
+        VStack(spacing: 3, alignment: .leading) {
+            Rect().frame(width: 120, height: 18).id("reply-\(i)").onTap {}
+            Text("row \(i)")
+        }.margin(leading: 56, top: 7)
+    }.frame(width: 300, height: 70).id("m\(i)")
+} } }

@@ -38,7 +38,7 @@ final class HitRoutingTests: XCTestCase {
         var painted = CGRect.zero
         let button = Element(node: 0, kind: .button, scope: .empty)
 
-        func interactiveElement(at p: CGPoint) -> Element? { painted.contains(p) ? button : nil }
+        func hitsControl(at p: CGPoint) -> Bool { painted.contains(p) }
         func takesClick(at p: CGPoint) -> Bool { painted.contains(p) }
     }
 

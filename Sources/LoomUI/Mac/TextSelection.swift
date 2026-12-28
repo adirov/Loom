@@ -204,7 +204,23 @@ extension LoomView {
         return LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible)
     }
 
+    func refreshParticlePlayback() {
+        guard let emitters = renderer.particleEmitters, emitters.count > 0, let root = layer else { return }
+        let visible = playbackActive && !freezesWindowParticles && !isHiddenOrHasHiddenAncestor && window?.isVisible == true ? visibleRect : .null
+        for emitter in emitters.allObjects {
+            var area = visible
+            var layer: CALayer? = emitter
+            while let current = layer, current !== root, !area.isEmpty {
+                if current.isHidden || current.opacity == 0 { break }
+                if current === emitter || current.masksToBounds { area = area.intersection(current.convert(current.bounds, to: root)) }
+                layer = current.superlayer
+            }
+            SpoilerDust.freeze(emitter, layer !== root || area.isEmpty)
+        }
+    }
+
     func refreshInlinePlayback() {
+        refreshParticlePlayback()
         inlinePlaybackRuns &+= 1
         if renderer.tracksHostedGlass { refreshHostedGlass() }
         renderer.updateHostedVisibility()

@@ -106,7 +106,7 @@ struct LoomDrawnRows {
         var missingPadding = false
         for index in Self.range(of: rows, in: viewport, margin: extra) {
             let height = heights[index]
-            if !LayoutEngine.measured(height)
+            if !LoomRowGeometry.measured(height)
                 || (offsets[index] <= bottom + extra && offsets[index] + height >= top - extra && slots[index] == nil) {
                 guard !create.contains(index) else { return nil }
                 missingPadding = true
@@ -146,7 +146,7 @@ struct LoomDrawnRows {
             hasRows = true
             for index in Self.range(of: rows, in: viewport, margin: extra) where offsets[index] <= bottom + extra {
                 let height = heights[index]
-                guard LayoutEngine.measured(height) else { return nil }
+                guard LoomRowGeometry.measured(height) else { return nil }
                 if offsets[index] + height >= top - extra, slots[index] == nil { return nil }
             }
             guard createdRowsAreDrawn(rows, Self.range(of: rows, in: viewport, margin: createMargin), slots, offsets, heights, top: top, bottom: bottom) else { return nil }

@@ -43,7 +43,7 @@ public final class LoomOverlayWindow: LoomOverlayPanel {
     public override func stopFollowing(_ hosted: LoomKeyframeTarget) { view.stopMirroringKeyframes(onto: hosted) }
 
     public func rect(ofElement id: String) -> CGRect? {
-        view.element(id: id).map { view.rect(of: $0) }
+        view.pageRect(id: id)
     }
 
     public func borrow(_ hosted: LoomHost & LoomKeyframeTarget, into id: String, completion: (() -> Void)? = nil) {

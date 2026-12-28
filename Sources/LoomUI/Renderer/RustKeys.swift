@@ -16,30 +16,25 @@ extension Screen {
         if Self.rustTypist === self { RenderWindows.current.publish(RenderedField(session: .max - 1)) }
     }
 
-    func pressRustField(_ p: CGPoint) -> Bool {
+    func pressRustField(_ p: CGPoint, clicks: Int) -> Bool {
         guard Self.rustKeys else { return false }
         let field = drawsRustPage && hostedPage != nil ? hit(p) { $0.kind == .textField && !$0.style.disabled }?.element : nil
         if let typist = Self.rustTypist, typist !== self || field == nil {
-            typist.focusRustField(nil)
+            typist.sendRust([[.int(16), .int(-1)]])
             Self.rustTypingScreen = nil
             RenderWindows.current.publish(RenderedField(session: 0))
         }
         guard let field else { return false }
-        var fields: [Element] = []
-        func gather(_ e: Element) {
-            if e.kind == .textField { fields.append(e) }
-            e.children.forEach(gather)
+        var index = 0
+        func find(_ e: Element) -> Bool {
+            if e === field { return true }
+            if e.kind == .textField { index += 1 }
+            return e.children.contains(where: find)
         }
-        gather(runtime.root)
+        guard find(runtime.root) else { return false }
         Self.rustTypingScreen = self
-        focusRustField(fields.firstIndex { $0 === field }, at: p)
+        sendRust([[.int(16), .int(index), .double(Double(p.x)), .double(Double(p.y)), .int(clicks)]])
         return true
-    }
-
-    private func focusRustField(_ place: Int?, at point: CGPoint? = nil) {
-        var event: [Value] = [.int(16), .int(place ?? -1)]
-        if let point { event += [.double(Double(point.x)), .double(Double(point.y))] }
-        sendRust([event])
     }
 
     func rustKey(_ name: String, modifiers: UInt32) {

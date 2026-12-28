@@ -60,7 +60,17 @@ fn laid_rows(identity: InstanceId) -> Rows {
     })
 }
 
-fn laid_spot(identity: InstanceId, point: Point) -> Option<usize> {
+fn laid_spot(identity: InstanceId, point: Point, word: bool) -> Option<usize> {
+    if word && let Some(offset) = LAID.with_borrow(|laid| {
+        let (_, _, lines) = laid.as_ref().filter(|laid| laid.0 == identity)?;
+        let line = lines.iter().find(|line| (line.y..line.y + line.height).contains(&point.y))?;
+        let letter = line.letters.iter().find(|l| {
+            (l.leading.min(l.trailing)..l.leading.max(l.trailing)).contains(&point.x)
+        })?;
+        Some(letter.start)
+    }) {
+        return Some(offset);
+    }
     laid_rows(identity).caret_at(point)
 }
 
@@ -83,8 +93,8 @@ fn lay(shown: &str, prefix: usize, typed: &str, row: TextLine, bytes: Range<usiz
                 .then(|| text::loom_text_glyph(row.block, row.line, next as u32).start as usize);
             let edges = GlyphEdges {
                 byte: glyph.start as usize,
-                left: glyph.left.into(),
-                right: glyph.right.into(),
+                left: f64::from(row.x + glyph.left),
+                right: f64::from(row.x + glyph.right),
                 rtl: glyph.backwards,
                 count: glyph.glyphs as usize,
             };

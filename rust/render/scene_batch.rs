@@ -14,6 +14,8 @@ mod document_fill;
 mod baked_glass;
 #[path = "segment_titles.rs"]
 mod segment_titles;
+#[path = "row_labels.rs"]
+mod row_labels;
 use super::super as host;
 use super::{
     Batch, BoxShape, Command as Draw, DisplayList, Error, Frame, Gradient, GradientPicture, Path,
@@ -122,6 +124,7 @@ struct Painter<'a> {
     blurs: usize,
     slides: bool,
     is_settling: bool,
+    text: Option<u32>,
 }
 
 pub(super) struct Trace {
@@ -503,7 +506,7 @@ fn can_wait(step: Step) -> bool {
         step,
         Step::Shadow { .. } | Step::Fill { .. } | Step::Shade { .. } | Step::Border { .. } | Step::Path { .. }
             | Step::Pixels { .. } | Step::Content(_) | Step::Letters { .. }
-            | Step::Group { effect: Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Clip(_) | Effect::Mask { .. }, .. }
+            | Step::Group { effect: Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Clip(_) | Effect::Mask { .. } | Effect::TextReveal { .. }, .. }
     )
 }
 
@@ -623,6 +626,7 @@ impl<'a> Painter<'a> {
             swap: 0,
             image_blur: None,
             is_settling: false,
+            text: None,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
             slides: !scene.exits.slides.is_empty(),
@@ -693,6 +697,10 @@ impl Painter<'_> {
                 continue;
             }
             if let Some(end) = self.swapped(batch, canvas, at, range_end)? {
+                at = end;
+                continue;
+            }
+            if let Some(end) = self.changing_text(batch, canvas, at, range_end)? {
                 at = end;
                 continue;
             }
@@ -773,6 +781,55 @@ impl Painter<'_> {
         let look = Look { own: child, origin: layout.element_origin(child), ..Look::default() };
         self.posed(batch, range.start..end, canvas, &look)?;
         Ok(Some(end))
+    }
+
+    fn changing_text(&mut self, batch: &mut Batch<'_>, canvas: Canvas, at: usize, limit: usize) -> Result<Option<usize>, Error> {
+        let commands = &self.scene.commands;
+        let element = commands[at].element;
+        let Some(layout) = self.layout.filter(|layout| {
+            batch.hosted_depth == 0 && self.text != Some(element) && layout.morphs_text(element)
+        }) else {
+            return Ok(None);
+        };
+        let mut end = at;
+        while end < limit && commands[end].element == element {
+            end = match commands[end].step {
+                Step::Group { end: last, .. } if last as usize > end => last as usize,
+                Step::Group { .. } => return Err(Error::Group),
+                _ => end + 1,
+            };
+        }
+        if end > limit {
+            return Err(Error::Group);
+        }
+        let (mut own, mut progress) = (1., None);
+        for command in &commands[at..end] {
+            match command.step {
+                Step::Group { effect: Effect::Opacity(by), end: last } if last as usize == end => own *= by,
+                Step::Content(Op::Text { frame, .. }) if layout.text_morph(element).is_some() => {
+                    let layer = self.layer(element, command.instance, frame);
+                    progress = self.frame.resources.text_parts(&layer).ok().and_then(|parts| parts.dissolved);
+                }
+                _ => {}
+            }
+        }
+        let text = super::swap_groups::ShownText { layout, element, t: canvas.t, alpha: canvas.alpha, own };
+        let former = progress.zip(text.former(batch));
+        let start = super::stage(|s| s.frame.items.len());
+        let outer = self.text.replace(element);
+        let result = match former {
+            Some((progress, former)) => text.dissolve(batch, former, progress, |batch, strength| {
+                let leaves = std::mem::replace(&mut batch.old_text_is_drawn, true);
+                let result = self.walk(batch, at..end, Canvas { alpha: canvas.alpha * strength, ..canvas });
+                batch.old_text_is_drawn = leaves;
+                result
+            }),
+            None => self.walk(batch, at..end, canvas).and_then(|()| {
+                text.keep(batch, start, |batch, strength| self.walk(batch, at..end, Canvas { alpha: canvas.alpha * strength, ..canvas }))
+            }),
+        };
+        self.text = outer;
+        result.map(|()| Some(end))
     }
 
     fn swapped(
@@ -1157,7 +1214,7 @@ impl Painter<'_> {
                     | Op::Picture { frame, .. }
                     | Op::Vector { frame, .. },
                 ) => frame,
-                Step::Dust { frame, .. } | Step::Letters { frame, .. } => frame,
+                Step::Dust { frame, .. } | Step::Letters { frame, .. } | Step::RowLabel { frame, .. } => frame,
                 Step::Spark { spot: [x, y], scale, side, .. } => {
                     let size = scale * side;
                     Frame { x: x - size / 2., y: y - size / 2., width: size, height: size }
@@ -1410,7 +1467,9 @@ impl Painter<'_> {
                 let is_radial = self.layout.is_some_and(|layout| layout.layout.tree.n(command.element).kind == Kind::RadialProgress);
                 let (inner, opacity) = if is_radial { (Canvas { alpha: 1., ..canvas }, canvas.alpha) } else { (canvas, 1.) };
                 if area.width > 0. && area.height > 0. && grouped(batch, area, true).is_some() {
-                    self.walk(batch, body, inner)?;
+                    let before = batch.sources.len();
+                    super::exit_groups::walk(batch, self.scene, body, inner.alpha, |batch, range| self.walk(batch, range, inner))?;
+                    super::exit_groups::preserve(&mut batch.sources[before..]);
                     if !host::loom_group_end(1, opacity as f32) {
                         return Err(Error::Effect);
                     }
@@ -1479,6 +1538,20 @@ impl Painter<'_> {
             }
             Effect::Replicate { copies, frame } => {
                 self.repeated(batch, body, canvas, copies, frame)?;
+            }
+            Effect::TextReveal { frame, .. } => {
+                let Some(bands) = self.frame.resources.reveal_bands(command.instance)? else {
+                    self.walk(batch, body, canvas)?;
+                    return Ok(());
+                };
+                for &band in bands {
+                    if band.width <= 0. || band.height <= 0. {
+                        continue;
+                    }
+                    let region = Frame { x: frame.x + band.x, y: frame.y + band.y, ..band };
+                    let shell = Shell { frame: region, radii: [0.; 4], smooth: false };
+                    clipped(batch, canvas, shape(shell), |batch| self.walk(batch, body.clone(), canvas))?;
+                }
             }
             Effect::Replica { transform, opacity } => {
                 let inner = Canvas {
@@ -2278,6 +2351,7 @@ impl Painter<'_> {
                 }
                 self.letters(batch, command.instance, copy, canvas)
             }
+            Step::RowLabel { label, frame } => self.row_label(batch, canvas, label, frame),
             Step::Dust { specks, opacity, .. } => {
                 let specks = specks.slice(&self.scene.specks).ok_or(Error::Index)?;
                 super::desktop_dust::media(batch, specks, canvas.t, canvas.alpha * opacity)

@@ -7,16 +7,26 @@
 //! * `decoders`: records and histories read back from their files.
 //! * `storage`: the folder of override files and the history store over it (folder and clock are arguments).
 //! * `rules`: which screen a file name belongs to.
+//! * `policy`: what to do with an override when its screen has moved on.
+//! * `watcher_policy`: the revision and snapshot bookkeeping of the folder watcher.
 
+pub mod compile_cache;
 pub mod decoders;
 pub mod history;
+pub mod loom_compiler_host;
 pub mod merge;
+pub mod module_catalog;
+pub mod module_overrides;
+pub mod policy;
+pub mod reconciler;
 pub mod record;
 pub mod rules;
 pub mod signing;
 pub mod storage;
+pub mod watcher_policy;
 
 pub use history::{History, Move, Version};
 pub use record::{Base, OverrideRecord, State, Versioning};
+pub use policy::{Candidate, Outcome, ReconciliationPolicy};
 pub use signing::{OverrideError, Signature, Signer};
 pub use storage::{Folder, HistoryStore};

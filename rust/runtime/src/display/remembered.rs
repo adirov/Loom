@@ -1,6 +1,6 @@
 use crate::{hashing::Map, identity::InstanceId};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct View {
     pub element: u32,
     pub id: InstanceId,

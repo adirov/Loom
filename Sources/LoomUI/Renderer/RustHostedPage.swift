@@ -10,9 +10,11 @@ final class RustHostedPage {
     private struct Unowned { weak var page: RustHostedPage? }
     private struct Opening: Equatable { let runtime: ObjectIdentifier, theme: Int, isDark: Bool, locale: String }
     private struct Surface: Equatable { let size: CGSize, scale: Double, flags: Int }
-    private var now = 0.0
+    struct RowRules: Equatable { var fades = false, backdrop: String? }
+    private(set) var now = 0.0
+    var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }
 
-    private let host: UInt64
+    private let host: UInt64, clock: Clock
     private var page: LoomBridgeObject?, opening: Opening?, surface: Surface?
     private weak var runtime: LoomRuntime?
     private var type: Typesetter?
@@ -20,7 +22,8 @@ final class RustHostedPage {
 
     var handle: UInt64? { page?.id }
 
-    init() {
+    init(_ clock: Clock) {
+        self.clock = clock
         Self.lastHost += 1
         host = Self.lastHost
         Self.pages[host] = Unowned(page: self)
@@ -81,6 +84,7 @@ final class RustHostedPage {
 
     func send(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> [UInt8]? {
         guard let page, let surface else { return nil }
+        now = clock.now
         let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(modifiers))]
         let packet = Self.packet(.list([.list(values(surface)), .list([]), .list(at), .list(events.map { .list($0) })]))
         guard let data = try? page.use({ loom_page_input($0, packet, packet.count) }).bytes() else { return nil }
@@ -119,7 +123,13 @@ final class RustHostedPage {
             reason = reason ?? "open refused"
             return false
         }
+        if rowRules != RowRules() { sendRowRules() }
         return readMotion()
+    }
+
+    private func sendRowRules() {
+        let packet = Array("LPS1".utf8) + Self.packet(.list([.string("rowMoves"), .int(rowRules.fades ? 1 : 0), rowRules.backdrop.map { .string($0) } ?? .null]))
+        _ = try? page?.use { loom_page_advance($0, packet, packet.count) }.bytes()
     }
 
     private func readMotion() -> Bool {
@@ -297,8 +307,9 @@ extension Screen {
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
         if needsSwiftLayout { runHandlers(in: size, at: time) }
-        let held = hostedPage ?? RustHostedPage()
+        let held = hostedPage ?? RustHostedPage(clock)
         hostedPage = held
+        held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, backdrop: session.hostRules.moveBackdrop)
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0)
         guard held.update(runtime, palette: theme, type: type, trust: trust, size: size, scale: scale, time: time, flags: flags) else { return refuse(held.reason ?? "page refused") }
         return nil

@@ -180,15 +180,10 @@ final class TextKitEditorHostingTests: XCTestCase {
     }
 
     func testCaretRevealScrollsAnEnclosingScrollViewByDefault() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.borderless], backing: .buffered, defer: true)
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        let (editor, view, window) = makeEditor(width: 200, height: 40)
+        let scroll = NSScrollView(frame: view.frame)
         window.contentView?.addSubview(scroll)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: 200, height: 40)
         scroll.documentView = view
-        let editor = LoomTextKitEditor(attributes: [.font: font, .foregroundColor: NSColor.black])
-        editor.caretBlinkInterval = 0
-        editor.attach(to: view)
         editor.onContentSizeChange = { size in view.frame.size.height = max(40, size.height) }
         window.makeFirstResponder(view)
         for _ in 0..<6 { view.insertText("line\n", replacementRange: notFound) }

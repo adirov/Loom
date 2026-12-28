@@ -113,9 +113,12 @@ final class HostFormattedL10nTests: XCTestCase {
     }
 
     func testTheEngineFillsLongIntegersAndKeepsPlainPercentSigns() {
-        XCTAssertEqual(VM.fill("%ld of %lld", ["1", "2"]), "1 of 2")
-        XCTAssertEqual(VM.fill("%2$lld after %1$ld", ["1", "2"]), "2 after 1")
-        XCTAssertEqual(VM.fill("%llld %l@ %l", ["1"]), "%llld %l@ %l")
-        XCTAssertEqual(VM.fill("100% of %@, {0}%", ["a"]), "100% of a, a%")
+        for fill in [VM.fill, LoomText.fill] {
+            XCTAssertEqual(fill("%ld of %lld", ["1", "2"]), "1 of 2")
+            XCTAssertEqual(fill("%2$lld after %1$ld", ["1", "2"]), "2 after 1")
+            XCTAssertEqual(fill("%llld %l@ %l", ["1"]), "%llld %l@ %l")
+            XCTAssertEqual(fill("100% of %@, {0}%", ["a"]), "100% of a, a%")
+            XCTAssertEqual(fill("%2$@/{0}", ["", "🌐\0x"]), "🌐\0x/")
+        }
     }
 }

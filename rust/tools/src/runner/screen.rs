@@ -12,7 +12,7 @@ use crate::{
     protocol::{Fields, object},
     scenario::Scenario,
 };
-use loom_compiler::{Document, PropKey, Trust as Access, libraries::FunctionKind};
+use loom_compiler::{Builtin, Document, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
     binary::DecodeProfile,
     controls::{
@@ -107,6 +107,16 @@ fn records(value: &Value) -> impl Iterator<Item = &Value> {
         .filter(|v| v.as_record().is_some())
 }
 
+fn finished_handler<'v>(name: &str, args: &'v [Value]) -> Option<&'v str> {
+    let (target, options) = match name {
+        "effects.fly" => (args.get(2), args.get(3)),
+        "effects.play" if args.first()?.as_str().is_some() => (args.get(1), args.get(2)),
+        _ => return None,
+    };
+    target?.as_str()?;
+    options?.string("then").filter(|then| !then.is_empty())
+}
+
 enum Target {
     Handler(String),
     Source(SlotId, u64),
@@ -153,6 +163,8 @@ pub(super) struct Screen<'a> {
     lookup: std::cell::RefCell<super::lookup::Lookup>,
     cursors: BTreeMap<String, usize>,
     pending: Vec<Pending>,
+    landings: Vec<String>,
+    pub(super) settled: bool,
     keyboard: Option<Box<Keyboard>>,
     journal: Option<Rc<Log>>,
     simulate_mocks: bool,
@@ -265,6 +277,7 @@ impl Screen<'_> {
                     .iter()
                     .filter_map(|(f, i)| Some((f.name.as_ref(), inputs[(*i)?]))),
                 letters,
+                host.text_queries(),
             );
             let bindings = functions
                 .iter()
@@ -328,6 +341,8 @@ impl Screen<'_> {
                 lookup: Default::default(),
                 cursors: BTreeMap::new(),
                 pending: vec![],
+                landings: vec![],
+                settled: false,
                 keyboard: None,
                 journal: p.journal.clone(),
                 simulate_mocks,
@@ -343,7 +358,8 @@ impl Screen<'_> {
                 mocks.start();
                 screen.runtime.start_sources().map_err(|e| error(doc, e))?
             }
-            screen.record()?;
+            screen.collect()?;
+            screen.layout()?;
             screen.advance(0.)?;
             play(&mut screen)
         })
@@ -430,7 +446,26 @@ impl Screen<'_> {
     }
     fn record(&mut self) -> Result<(), String> {
         self.collect()?;
+        self.land()
+    }
+    fn land(&mut self) -> Result<(), String> {
+        self.settled = true;
+        for name in std::mem::take(&mut self.landings) {
+            if self.doc.handlers.iter().any(|h| *h.name == name) {
+                self.runtime
+                    .step(&[Event::Handler(&name, &[])])
+                    .map_err(|e| error(self.doc, e))?;
+                self.collect()?;
+            }
+        }
         self.layout()
+    }
+    pub(super) fn settle(&mut self) -> Result<(), String> {
+        if self.landings.is_empty() {
+            return Ok(());
+        }
+        self.land()?;
+        self.advance(0.)
     }
     fn fault(&self, message: String) -> Result<(), String> {
         let Some(journal) = &self.journal else {
@@ -648,6 +683,10 @@ impl Screen<'_> {
                                 call: call.clone(),
                             });
                         }
+                    } else if !self.scenario.libraries.contains_key(name)
+                        && let Some(then) = finished_handler(name, &args)
+                    {
+                        self.landings.push(then.to_owned())
                     }
                 }
                 Some(Target::Handler(_)) => unreachable!(),
@@ -987,7 +1026,14 @@ impl Screen<'_> {
                 .zip(values)
                 .map(|(s, v)| Event::Set(s, *v))
                 .collect::<Vec<_>>();
-            self.step(&updates)
+            self.runtime
+                .step(&updates)
+                .map_err(|e| error(self.doc, e))?;
+            self.collect()?;
+            self.layout()?;
+            self.settled = true;
+            self.settle()?;
+            self.advance(0.)
         })
     }
 
@@ -1200,7 +1246,9 @@ impl Screen<'_> {
                 };
                 self.invoke(function, values)
             }
-            "imageSize" if args.len() != 1 => Err("imageSize takes one image name".into()),
+            "imageSize" if !self.functions.contains_key(name) => {
+                Builtin::ImageSize.check_count(name, args.len()).map(|()| Value::Null)
+            }
             _ => self.invoke(name, args),
         }
     }

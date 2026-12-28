@@ -10,6 +10,10 @@ public protocol PlacedPane: LoomHostView {
     func takeFocus(step: Int32)
 }
 
+public protocol NativePane: PlacedPane {
+    var coverage: (areas: [CGRect], isReachable: Bool) { get set }
+}
+
 public struct PaneText {
     let caret: CGRect
     let fontSize: Double

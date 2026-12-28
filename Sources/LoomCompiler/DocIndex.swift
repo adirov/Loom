@@ -1,26 +1,6 @@
 import Foundation
 import LoomGeometry
 
-public struct LoomDocSection: Equatable {
-    public var id: String
-    public var title: String
-    public var kind: String
-    public var names: String
-    public var keywords: String
-    public var text: String
-    public var prior: Double
-
-    public init(id: String, title: String, kind: String, names: String = "", keywords: String = "", text: String, prior: Double = 1) {
-        self.id = id
-        self.title = title
-        self.kind = kind
-        self.names = names
-        self.keywords = keywords
-        self.text = text
-        self.prior = prior
-    }
-}
-
 public enum LoomDocText {
     public static let stopWords: Set<String> = [
         "a", "an", "the", "of", "to", "in", "on", "for", "with", "my", "me", "it", "its", "this", "that", "these", "those",

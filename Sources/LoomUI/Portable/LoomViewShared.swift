@@ -128,9 +128,9 @@ public extension LoomView {
     }
 
     @discardableResult
-    func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
+    func bindLazyRowResources(to target: Element? = nil, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
                               retire: @escaping (LoomLazyRowLifetime) -> Void) -> Bool {
-        guard !isRetiringRuntime, trust == .app,
+        guard !isRetiringRuntime, trust == .app, let list = target ?? (pageLists.count == 1 ? pageLists.first : nil),
               runtime.bindLazyRowResources(to: list, prepare: prepare, retire: retire) else { return false }
         didBindLazyRowResources()
         return true
@@ -173,21 +173,15 @@ public extension LoomView {
     }
 
     @discardableResult
-    func releaseNative(id: String) -> LoomPlatformView? {
-        element(id: id).flatMap { releaseNative(for: $0) }
-    }
+    func releaseNative(id: String) -> LoomPlatformView? { pageElement(id: id).flatMap(releaseNative(for:)) }
 
     @discardableResult
-    func releaseNativeControl(id: String) -> LoomNativeControl? {
-        element(id: id).flatMap { releaseNativeControl(for: $0) }
-    }
+    func releaseNativeControl(id: String) -> LoomNativeControl? { pageElement(id: id).flatMap(releaseNativeControl(for:)) }
 
     func renderedImage(ofElement id: String, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
         prepareRenderedImage()
-        guard let element = element(id: id) else { return nil }
-        let frame = rect(of: element)
-        guard let image = renderedImage(of: frame, scale: scale) else { return nil }
-        return (image, frame)
+        guard let frame = pageRect(id: id) else { return nil }
+        return renderedImage(of: frame, scale: scale).map { ($0, frame) }
     }
 
     func overscroll(of element: Element) -> CGFloat {

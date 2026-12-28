@@ -3,6 +3,8 @@ mod desktop_highlights;
 #[path = "desktop_measure.rs"]
 mod desktop_measure;
 pub use desktop_measure::DesktopMeasurer;
+#[path = "desktop_queries.rs"]
+mod desktop_queries;
 #[path = "desktop_quotes.rs"]
 mod desktop_quotes;
 #[path = "desktop_counter.rs"]
@@ -29,7 +31,7 @@ mod desktop_tooltip;
 mod protection;
 use crate::desktop::window::loom_host_active;
 use super::{Error, Presenter, Revision, Scene, Surface, TableRange, desktop_field, faded, resources};
-use loom_render::{
+use loom_render::{Frame, clip::RoundedRect, geometry::Edges,
     bindings::{HostedRevisions, PageResources, PageScene, Prepared},
     edit_menu::EditOffer,
     page_paint::PagePaint,
@@ -72,7 +74,7 @@ pub struct NativePage {
     prepared: Option<(u64, u64, desktop_text_cache::Environment)>,
 }
 
-fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
+fn face(request: &TextRequest<'_>) -> Result<resources::Face<'static>, Error> {
     let font = request.font;
     let (size, weight) = font
         .style
@@ -658,19 +660,19 @@ pub(crate) struct Placing {
     pub x: f32,
     pub y: f32,
     pub zoom: f32,
-    pub opacity: f32,
+    pub opacity: f64,
     pub is_flat: bool,
     pub background: u32,
 }
 
 impl Placing {
     fn is_valid(&self) -> bool {
-        [self.x, self.y, self.zoom, self.opacity].iter().all(|v| v.is_finite()) && self.zoom > 0. && (0. ..=1.).contains(&self.opacity)
+        [self.x, self.y, self.zoom].iter().all(|v| v.is_finite()) && self.zoom > 0. && (0. ..=1.).contains(&self.opacity)
     }
 
-    fn split(&self, surface: Surface) -> (super::Pose, Surface, Self) {
-        let pose = super::Pose { alpha: self.opacity.into(), flat: self.is_flat, ..Default::default() };
-        if self.zoom == 1. {
+    fn split(&self, surface: Surface, is_whole: bool) -> (super::Pose, Surface, Self) {
+        let pose = super::Pose { alpha: self.opacity, flat: self.is_flat, ..Default::default() };
+        if is_whole {
             return (pose, surface, *self);
         }
         let [x, y] = [self.x, self.y].map(|v| (v * surface.scale).floor() / surface.scale);
@@ -698,6 +700,7 @@ pub(crate) struct DesktopPage {
 #[derive(Default)]
 pub(crate) struct DesktopPages {
     asked: DesktopPage,
+    clips: Vec<RoundedRect>,
     pages: Vec<(u64, bool, DesktopPage)>,
     last: Option<usize>,
 }
@@ -714,6 +717,15 @@ impl DesktopPages {
 
     pub(crate) fn begin(&mut self) {
         self.asked.begin();
+        self.clips.clear();
+    }
+
+    pub(crate) fn clip(&mut self, clip: RoundedRect) -> bool {
+        let fits = self.clips.len() < super::MAX_GROUP_DEPTH && clip.rect.positive();
+        if fits {
+            self.clips.push(clip);
+        }
+        fits
     }
 
     pub(crate) fn child(&mut self, name: &str, handle: u64) -> bool {
@@ -750,7 +762,10 @@ impl DesktopPages {
     }
 
     pub(crate) fn place(&mut self, handle: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
-        self.page(handle)?.place(handle, surface, placing)
+        let clips = std::mem::take(&mut self.clips);
+        let shown = self.page(handle)?.place(handle, surface, placing, &clips);
+        self.clips = clips;
+        shown
     }
 
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
@@ -923,6 +938,7 @@ impl DesktopPage {
         handle: u64,
         surface: Surface,
         placing: Placing,
+        clips: &[RoundedRect],
     ) -> Result<bool, Error> {
         if !placing.is_valid() {
             return Err(Error::Geometry);
@@ -935,8 +951,12 @@ impl DesktopPage {
         {
             return Err(Error::Effect);
         }
-        let (pose, shown, by) = placing.split(surface);
-        if self.presenter.pose(pose) {
+        let (pose, shown, by) = placing.split(surface, placing.zoom == 1. && clips.is_empty());
+        let scale = f64::from(surface.scale);
+        let shift = [by.x, by.y].map(|v| (v * surface.scale).round().into());
+        let page = Edges::frame(Frame { x: 0., y: 0., width: shown.width.into(), height: shown.height.into() }).device(scale, false);
+        let clips = clips.iter().map(|clip| clip.moved_back(shift)).filter(|clip| clip.reaches(page));
+        if self.presenter.pose(pose, clips) {
             self.last = None;
         }
         self.draw(handle, shown)?;
@@ -951,11 +971,24 @@ impl DesktopPage {
         {
             crate::desktop::window::loom_host_wake(1. / 60.);
         }
-        self.put(&scene, super::rect(placing.x, placing.y, surface.width * placing.zoom, surface.height * placing.zoom), by)
+        let bounds = super::rect(placing.x, placing.y, surface.width * placing.zoom, surface.height * placing.zoom);
+        if self.presenter.clips.is_empty() || by.background & 255 == 0 {
+            return self.put(&scene, bounds, by);
+        }
+        let before = super::stage(|stage| (stage.is_painting && stage.blend.is_none()).then_some(stage.frame.items.len())).ok_or(Error::Effect)?;
+        self.presenter.back(bounds, shift, by.background, by.opacity)?;
+        let shown = self.put(&scene, bounds, Placing { background: 0, ..by });
+        if shown.is_err() {
+            super::stage(|stage| {
+                stage.frame.items.truncate(before);
+                stage.layers.forget(before);
+            });
+        }
+        shown
     }
 
     pub(super) fn put(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, Placing { x, y, opacity, background, .. }: Placing) -> Result<bool, Error> {
-        let background = super::faded(background, opacity.into());
+        let background = super::faded(background, opacity);
         let by = gpui::point(gpui::px(x), gpui::px(y));
         let (zooms, is_seen) = super::stage(|stage| {
             if !stage.is_painting || stage.blend.is_some() {
@@ -1183,6 +1216,7 @@ mod tests {
         host: DesktopMeasurer,
         native: NativePage,
         presenter: Presenter,
+        now: f64,
     }
 
     struct Frame {
@@ -1201,7 +1235,7 @@ mod tests {
             let mut host = DesktopMeasurer::new(1.);
             let mut page = Page::open_bytes(bytes, Trust::App, &[], &[], window(), &mut host).unwrap();
             page.set_scene_only(true);
-            Self { page, host, native: NativePage::default(), presenter: Presenter::default() }
+            Self { page, host, native: NativePage::default(), presenter: Presenter::default(), now: 0. }
         }
 
         fn scroll(&mut self, distance: f64) -> Frame {
@@ -1210,7 +1244,7 @@ mod tests {
                 let scrolls = |&i: &usize| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll);
                 (0..s.session.instances().len()).find(scrolls).unwrap() as u32
             };
-            let snapshot = self.page.step(&[], &[Scroll { instance, distance }], window(), &mut self.host).unwrap();
+            let snapshot = self.page.step(&[], &[Scroll { instance, distance }], PageSurface { now: self.now, ..window() }, &mut self.host).unwrap();
             ASKED.set(0);
             let asks_again = self.native.asks_again();
             let asked = ASKED.get();
@@ -1248,6 +1282,39 @@ mod tests {
         assert_eq!(symbols.each_ref().map(|frame| (frame.asks_again, frame.asked, frame.pictures.len())), [(false, 0, 2), (false, 2, 2), (false, 2, 2), (false, 2, 2)]);
         assert_eq!(pictures.each_ref().map(|frame| (frame.asks_again, frame.pictures.len())), [(true, 1), (false, 1)]);
         assert!(pictures[0].pictures == pictures[1].pictures && pictures[0].pictures.is_disjoint(&symbols[3].pictures));
+    }
+
+    #[test]
+    fn the_icon_of_an_open_row_stays_while_the_list_scrolls() {
+        use loom_render::runtime::{PageInput, Point, TimedInput, WheelPhase as Phase};
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let bytes = bytes(include_str!("../runtime/tests/fixtures/open-row.txt"));
+        let decoded = resources::DecodedPicture::rgba(2, 2, &[128; 16]).unwrap();
+        READY.set(HostPicture { id: decoded.handle().unwrap(), width: 16., height: 16., ..Default::default() });
+        loom_host_page_image_source(Some(answer));
+        let mut rows = Rows::open(&bytes);
+        let closed = [0., 2., 2.].map(|distance| rows.scroll(distance));
+        let wheel = |rows: &mut Rows, phase, dx, dy| {
+            rows.now += 0.016;
+            let point = Point { x: 50., y: 100. };
+            let event = PageInput::Wheel { point, dx, dy, phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: true };
+            rows.page.step_inputs(&[], &[TimedInput { time: rows.now, event }], PageSurface { now: rows.now, ..window() }, &mut rows.host, |_, _, _| Default::default()).unwrap();
+        };
+        for dx in [-20.; 3] {
+            wheel(&mut rows, Phase::Changed, dx, 0.);
+        }
+        wheel(&mut rows, Phase::Ended, 0., 0.);
+        rows.now += 1.;
+        let open = [2., 2., 2.].map(|distance| rows.scroll(distance));
+        wheel(&mut rows, Phase::Changed, 0., -20.);
+        rows.now += 1.;
+        let after = rows.scroll(2.);
+        loom_host_page_image_source(None);
+        READY.take();
+        assert!(closed[2].kept > 0 && closed.iter().all(|frame| frame.pictures.is_empty()));
+        assert_eq!(open.each_ref().map(|frame| frame.pictures.len()), [1; 3]);
+        assert!(open.iter().all(|frame| frame.pictures == open[0].pictures) && after.pictures.is_empty());
     }
 
     #[test]

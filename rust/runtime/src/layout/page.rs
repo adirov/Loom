@@ -71,7 +71,7 @@ pub(crate) fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
     })
 }
 
-pub(super) struct Learned {
+pub(crate) struct Learned {
     pub facts: RowFacts,
     edit: Option<Edit>,
     in_place: bool,
@@ -248,6 +248,9 @@ pub trait TextHost {
     }
     fn image(&mut self, name: &str) -> Size;
     fn text_lines(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>) -> Option<(f64, usize)> { None }
+    fn icon_size(&mut self, name: &str) -> Option<Size> {
+        Some(self.image(name)).filter(|s| s.width > 0. && s.height > 0.)
+    }
     fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _spans: Value) -> TextAnswer {
         self.styled_text(item, width, session.values(), props)
     }
@@ -285,6 +288,9 @@ pub trait TextHost {
         self.text_link(spot, session).map(TextPress::Link)
     }
     fn shown_text(&mut self, _: TextSpot, _: &Session<'_>) -> Option<ShownText> {
+        None
+    }
+    fn text_queries(&self) -> Option<crate::host::TextQueries> {
         None
     }
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
@@ -373,6 +379,7 @@ pub struct PageLayout {
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
+    pub(crate) row_moves: crate::display::RowMoves,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
@@ -400,13 +407,13 @@ pub struct PageLayout {
     pub(super) children: Vec<u32>,
     pub(super) removed: Vec<u32>,
     pub(super) flights: Flights,
-    pub(super) lists: Vec<u32>,
+    pub(crate) lists: Vec<u32>,
     pub(crate) scrolls: Vec<u32>,
     pub(super) margins: Margins,
-    keys: Map<u32, (u64, Vec<u64>)>,
+    pub(crate) keys: Map<u32, (u64, Vec<u64>)>,
     row_buffers: Option<RowLayoutBuffers>,
     pub(super) targets: Vec<Target>,
-    pub(super) facts: Map<InstanceId, Learned>,
+    pub(crate) facts: Map<InstanceId, Learned>,
     inputs: Map<u32, RowInputs>,
     const_inks: Vec<[Ink; 2]>,
     const_inks_gen: u64,
@@ -544,6 +551,7 @@ impl Default for PageLayout {
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
+            row_moves: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
             animates: false,
@@ -872,10 +880,33 @@ pub(crate) fn fingerprint_str(value: &str) -> u64 {
     hasher.finish()
 }
 
-pub(crate) fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
+pub fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
     let mut out = String::new();
     plain_text_into(values, value, &mut out)?;
     Ok(out)
+}
+
+pub fn span_text<'a>(values: Values<'a>, item: Value) -> Result<std::borrow::Cow<'a, str>> {
+    let text = match item {
+        Value::Record(id) => {
+            let (keys, fields) = values.record(id)?;
+            let mut found = Value::Null;
+            for (&key, &field) in keys.iter().zip(fields) {
+                if values.string(key)? == "text" {
+                    found = field;
+                }
+            }
+            found
+        }
+        other => other,
+    };
+    if let Value::String(id) = text
+        && let part = values.string(id)?
+        && part.len() <= crate::values::STRING_BYTES
+    {
+        return Ok(part.into());
+    }
+    values.text(text).map(Into::into)
 }
 
 fn plain_text_into(values: Values<'_>, value: Value, out: &mut String) -> Result<()> {
@@ -888,27 +919,7 @@ fn plain_text_into(values: Values<'_>, value: Value, out: &mut String) -> Result
         _ => return Ok(()),
     };
     for &item in items.iter().take(MAX_SPANS) {
-        let text = match item {
-            Value::Record(id) => {
-                let (keys, fields) = values.record(id)?;
-                let mut found = Value::Null;
-                for (&key, &field) in keys.iter().zip(fields) {
-                    if values.string(key)? == "text" {
-                        found = field;
-                    }
-                }
-                found
-            }
-            other => other,
-        };
-        if let Value::String(id) = text
-            && let part = values.string(id)?
-            && part.len() <= crate::values::STRING_BYTES
-        {
-            out.push_str(part);
-        } else {
-            out.push_str(&values.text(text)?);
-        }
+        out.push_str(&span_text(values, item)?);
         if out.len() > crate::values::STRING_BYTES {
             return Err(Error::Limit("span text"));
         }
@@ -1344,6 +1355,11 @@ impl PageLayout {
 
     pub(crate) fn holds_row_key(&self, list: u32, key: u64) -> bool {
         self.keys.get(&list).is_some_and(|(_, keys)| keys.contains(&key))
+    }
+
+    pub fn morphs_text(&self, element: u32) -> bool {
+        let bound = self.bound.get(element as usize);
+        bound.is_some_and(|bound| bound.side & (side::TEXT_MORPH | side::WATCHED) == side::TEXT_MORPH)
     }
 
     pub fn identity(&self, element: u32) -> InstanceId {

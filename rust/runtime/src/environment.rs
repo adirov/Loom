@@ -461,9 +461,12 @@ fn measured(
     };
     let text = text_rows::source(v, args)?;
     let bounded = name != "text.drawingSize";
-    let width = text_rows::width(v, args.get(2).filter(|_| bounded));
-    let limit = text_rows::limit(v, args.get(3).filter(|_| bounded));
-    let Some((size, lines)) = host.text_size(&text, width, limit) else {
+    let query = text_rows::query(v, name, if bounded { args } else { &args[..args.len().min(2)] });
+    let measured = match host.text_facts(&query) {
+        Some(crate::host::TextFacts::Size(size, lines)) => Some((size, lines)),
+        _ => host.text_size(&text, query.max_width, query.line_limit),
+    };
+    let Some((size, lines)) = measured else {
         return Ok(None);
     };
     let (size, lines) = if text.is_empty() {

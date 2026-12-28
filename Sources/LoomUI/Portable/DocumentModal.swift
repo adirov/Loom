@@ -184,7 +184,7 @@ extension LoomDocumentModal {
         let subviews = view.subviews
         for modal in presented.reversed() where modal.parentView == nil && modal.presentingWindow.contentView === view {
             let root = modal.rootView
-            if let visible = accessibilityChildren(in: subviews, root: root.view, passive: root.isPassivePreview,
+            if let visible = accessibilityChildren(in: subviews, root: root.view, passive: !modal.blocksContentInteraction,
                                                    hidden: root.view.isHidden, content: modal.content?.view) {
                 return visible
             }

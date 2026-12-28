@@ -560,7 +560,8 @@ fn name_and_value<'a>(role: u32, label: &'a str, value: &'a str, values_are_lost
 }
 
 fn node(snapshot: &Snapshot, entry: &Entry, scale: f64) -> Node {
-    platform_node(snapshot, entry, scale, VALUES_ARE_LOST, SELECTION_IS_LOST)
+    let values_are_lost = VALUES_ARE_LOST || cfg!(windows) && ROLES.get(entry.info.role as usize) == Some(&Role::Group);
+    platform_node(snapshot, entry, scale, values_are_lost, SELECTION_IS_LOST)
 }
 
 fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost: bool, selection_is_lost: bool) -> Node {
@@ -1057,6 +1058,18 @@ mod tests {
             let owned = |text: &str| (!text.is_empty()).then(|| text.to_owned());
             assert_eq!(heard(true), (joined.0.map(str::to_owned), joined.1.map(str::to_owned)));
             assert_eq!(heard(false), (owned(label), owned(value)));
+        }
+    }
+
+    #[test]
+    fn a_group_is_heard_with_its_value_where_readers_skip_it() {
+        let snapshot = single_snapshot((7, 0), sample_info(0, 0), "Boris", "See you tomorrow", "", &[]);
+        let group = node(&snapshot, &snapshot.nodes[0], 1.);
+        let heard = (group.role(), group.label(), group.value());
+        if cfg!(target_os = "macos") {
+            assert_eq!(heard, (Role::Group, Some("Boris"), Some("See you tomorrow")));
+        } else {
+            assert_eq!(heard, (Role::Group, Some("Boris, See you tomorrow"), None));
         }
     }
 

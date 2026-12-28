@@ -458,7 +458,7 @@ public final class Images {
             return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
         case let .vector(vector, icon)?:
             guard let natural = self.size(name), natural.width > 0, natural.height > 0 else { return LoomPageImage() }
-            let factor = min(max(size.width / natural.width, size.height / natural.height) * scale,
+            let factor = min((size == .zero ? 1 : max(size.width / natural.width, size.height / natural.height)) * scale,
                              PictureFrame.side / max(natural.width, natural.height),
                              sqrt(PictureFrame.pixels / (natural.width * natural.height)))
             guard factor.isFinite, factor > 0 else { return LoomPageImage() }

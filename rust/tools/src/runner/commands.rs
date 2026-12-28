@@ -76,10 +76,10 @@ impl<'a> Args<'a> {
 
 impl Screen<'_> {
     fn expect(&mut self, e: &Expr) -> Result<(), String> {
-        let resolver = std::cell::RefCell::new(self);
+        let resolver = std::cell::RefCell::new(&mut *self);
         let value = evaluate(e, &resolver)?;
         if value.is_truthy() {
-            return Ok(());
+            return self.settle();
         }
         let message = expression::failure(e, &resolver)
             .unwrap_or_else(|_| format!("{} is {}", expression::source(e), value.text()));
@@ -184,6 +184,15 @@ impl Screen<'_> {
         self.dispatch(args, None)
     }
     fn dispatch(&mut self, args: Args<'_>, target: Option<usize>) -> Result<(), String> {
+        self.settled = false;
+        let waits = args.name == "advance";
+        self.perform(args, target)?;
+        if waits || !self.settled {
+            self.settle()?
+        }
+        Ok(())
+    }
+    fn perform(&mut self, args: Args<'_>, target: Option<usize>) -> Result<(), String> {
         match args.name {
             "set" => {
                 args.validate(

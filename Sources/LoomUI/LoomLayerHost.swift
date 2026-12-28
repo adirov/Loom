@@ -57,7 +57,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         root.anchorPoint = .zero
         root.bounds = CGRect(origin: .zero, size: size)
         root.contentsScale = pipeline.scale
-        Renderer.prepareContentLayer(content)
+        content.prepareLoomContent()
         content.contentsScale = pipeline.scale
         root.addSublayer(content)
         renderer.onInlineMedia = { [weak self] in self?.syncPlayback() }

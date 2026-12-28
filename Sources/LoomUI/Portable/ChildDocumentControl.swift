@@ -49,7 +49,7 @@ final class LoomChildDocumentControl: LoomHostProvider {
         for sub in child.subviews.reversed() where !sub.isHidden {
             if let hit = sub.hitTest(local) { return hit }
         }
-        return hitPolicy == .view && child.interactiveElement(at: local) != nil ? child : nil
+        return hitPolicy == .view && child.hitsControl(at: local) ? child : nil
     }
 }
 

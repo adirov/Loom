@@ -130,6 +130,46 @@ Text(amount)"#,
 }
 
 #[test]
+fn built_in_functions_of_an_expression_check_the_number_of_their_arguments() {
+    let dir = std::env::temp_dir().join(format!("loom-counts-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        "func size() = imageSize(\"symbol:bolt:15\")\nText(\"page\")",
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "right" {
+    expect(imageSize("symbol:bolt:15") == size())
+    expect((imageSize("symbol:bolt:15") ?? [16])[0] == 16)
+    expect(upper("a") == "A" && join([1, 2]) == "1, 2" && join([1, 2], "-") == "1-2")
+    expect(slice([1, 2, 3], 1) == [2, 3] && clamp(5, 0, 3) == 3)
+}
+test "none" { expect(upper() == nil) }
+test "too many" { expect(imageSize("a", "b") == nil) }
+test "too few" { expect(clamp(5, 0) == nil) }
+test "words" { expect(oklch(0.7, 0.1, 200) == nil) }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(report.starts_with("1 passed, 4 failed"), "{report}");
+    for message in [
+        "7:22: upper takes one argument",
+        "imageSize takes one image name",
+        "9:25: clamp takes three arguments",
+        "10:23: oklch takes an sRGB colour [r, g, b]",
+    ] {
+        assert!(report.contains(message), "{message}: {report}");
+    }
+}
+
+#[test]
 fn geometry_and_visibility_follow_the_clamped_scroll_position() {
     let dir = std::env::temp_dir().join(format!("loom-test-scroll-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -1084,6 +1124,103 @@ test "during layout" {
     let report = runner::run(&path, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "2 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn the_handler_after_a_flight_or_an_effect_runs_after_the_one_that_started_it() {
+    let dir = std::env::temp_dir().join(format!("loom-landed-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("flight.loom");
+    fs::write(
+        &path,
+        r#"import effects
+state n = 0
+state log = []
+func say(what) { log = log + [what] }
+on fly() { effects.fly("x", [0, 0, 9, 9], "target", ["then": "landed"]) n += 1 say("fly") }
+on far() { effects.fly(7, nil, "nowhere", ["then": "landed"]) say("far") }
+on both() {
+    effects.play("x", "target", ["then": "landed"])
+    effects.play("y", "target", ["then": "waits"])
+    say("both")
+}
+on silent() {
+    effects.fly("x", nil, "target")
+    effects.fly("x", nil, "target", ["then": ""])
+    effects.fly("x", nil, "target", ["then": "missing"])
+    effects.fly("x", nil, 5, ["then": "landed"])
+    effects.play(7, "target", ["then": "landed"])
+    effects.play("x", 5, ["then": "landed"])
+    say("silent")
+}
+on chain() { effects.play("x", "target", ["then": "fly"]) say("chain") }
+on late() { after(1) { effects.play("x", "target", ["then": "landed"]) say("late") } }
+on mixed() {
+    effects.fly("x", nil, "target", ["then": "landed"])
+    effects.play("x", "target", ["then": "fly"])
+    say("mixed")
+}
+on landed(value) { say("landed " + n + (value == nil ? "" : "!")) }
+on waits() { say("waits") }
+Text("page").id("target").onTap { effects.fly("x", nil, "target", ["then": "landed"]) n = 5 }
+    .onAppear { effects.play("x", "target", ["then": "waits"]) }
+    .onChange(of: n) { if n == 50 { effects.play("x", "target", ["then": "fly"]) } }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "opening" {
+    expect(log == [])
+    expect(log == ["waits"])
+}
+test "after the handler" {
+    handle("fly")
+    expect(log == ["fly", "waits", "landed 1"])
+    expectCall("effects.fly", count: 1)
+    advance(5000)
+    expect(count(log) == 3)
+}
+test "a place that is not there" { handle("far") expect(log == ["far", "waits", "landed 0"]) }
+test "in order" { handle("both") expect(log == ["both", "waits", "landed 0", "waits"]) }
+test "no handler" { handle("silent") expect(log == ["silent", "waits"]) }
+test "one step for each command" {
+    handle("chain")
+    expect(log == ["chain", "waits", "fly"])
+    expect(log == ["chain", "waits", "fly", "landed 1"])
+}
+test "after a timer" {
+    handle("late")
+    advance(1000)
+    expect(log == ["waits", "late", "landed 0"])
+}
+test "a tap" { tap("target") expect(log == ["waits", "landed 5"]) }
+test "a new state" {
+    set(n: 50)
+    expect(log == ["waits", "fly"])
+    expect(log == ["waits", "fly", "landed 51"])
+}
+test "an answer of the scenario" {
+    scenario("scripted")
+    handle("mixed")
+    expect(log == ["mixed", "waits", "fly", "waits"])
+}
+test "a table without this name" {
+    scenario("table")
+    handle("both")
+    expect(log == ["both"])
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"scripted":{"libraries":{"effects.fly":{"sequence":[{"reply":{"handler":"waits"}},{"value":null}]}}},"table":{"libraries":{"effects.play":{"byArgument":{"z":{"value":null}}}}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "11 passed, 0 failed", "{}", report.json());
 }
 
 #[test]

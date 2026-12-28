@@ -29,6 +29,47 @@ pub struct NamedBinding<'name, 'a> {
 
 pub type Binding<'a> = NamedBinding<'a, 'a>;
 
+#[derive(Clone, Copy)]
+pub struct TextQuery<'a> {
+    pub name: &'a str,
+    pub text: Value,
+    pub font: Value,
+    pub max_width: f64,
+    pub line_limit: i64,
+    pub values: Values<'a>,
+}
+
+pub enum TextFacts {
+    Size([f64; 2], i64),
+    Rows(Vec<TextRow>),
+    Clusters(Vec<TextCluster>),
+}
+
+pub struct TextRow {
+    pub text: String,
+    pub width: f64,
+    pub baseline: f64,
+    pub ink: Option<[f64; 4]>,
+}
+
+pub struct TextCluster {
+    pub text: String,
+    pub index: Option<usize>,
+    pub line: usize,
+    pub edges: [f64; 2],
+    pub is_backwards: bool,
+    pub top: f64,
+    pub baseline: f64,
+    pub ascent: f64,
+    pub descent: f64,
+    pub font: String,
+    pub size: f64,
+    pub glyphs: usize,
+    pub glyph_index: usize,
+}
+
+pub type TextQueries = fn(&TextQuery<'_>) -> Option<TextFacts>;
+
 pub trait PureHost: Sync {
     fn image_size(&self, _name: &str) -> Option<[f64; 2]> {
         None
@@ -39,6 +80,10 @@ pub trait PureHost: Sync {
     }
 
     fn text_rows(&self, _text: &str, _max_width: f64) -> Option<Vec<usize>> {
+        None
+    }
+
+    fn text_facts(&self, _: &TextQuery<'_>) -> Option<TextFacts> {
         None
     }
 

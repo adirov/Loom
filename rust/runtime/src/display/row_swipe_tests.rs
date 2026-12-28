@@ -23,7 +23,7 @@ impl AccessHost for Host {}
 
 impl TextHost for Host {
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
-        TextAnswer { size: self.0[item.text], reusable: true }
+        TextAnswer { size: self.0[item.text.trim()], reusable: true }
     }
 
     fn image(&mut self, _: &str) -> Size {

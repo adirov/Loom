@@ -443,6 +443,10 @@ impl Moving {
         done(source, morph, Drawn::Lines { old, new, kept })
     }
 
+    fn lasts_through(&self, last: &Run, target: &Run) -> bool {
+        matches!(self.drawn, Drawn::Whole) || last.is_laid_like(target)
+    }
+
     fn has_parts(&self, target: &Run) -> bool {
         match self.drawn {
             Drawn::Whole => true,
@@ -646,7 +650,7 @@ impl Labels {
             (Some(last), Some(sample)) if last.target.value != target.value => {
                 Some(Moving::begin(last, &target, sample, moves)?)
             }
-            (Some(mut last), Some(_)) if last.moving.is_some() && last.target.is_laid_like(&target) => {
+            (Some(mut last), Some(_)) if last.moving.as_ref().is_some_and(|moving| moving.lasts_through(&last.target, &target)) => {
                 if let Some(moving) = &mut last.moving {
                     moving.follow(&target)?;
                 }

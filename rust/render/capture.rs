@@ -124,7 +124,7 @@ impl Capture {
 
     #[cfg(test)]
     pub(super) fn pose(&mut self, pose: super::Pose) {
-        self.presenter.borrow_mut().pose(pose);
+        self.presenter.borrow_mut().pose(pose, std::iter::empty());
     }
 
     pub fn render_checkpoint<'a>(

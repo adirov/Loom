@@ -15,14 +15,19 @@ import WindowsClipboard
 import LoomSignalBridge
 #endif
 
-final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
+final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
     weak var page: HostWebPage?
     private var windowID: UInt32 = 0
     private weak var list: DocumentMenu?
 
+    var coverage = (areas: [CGRect](), isReachable: true)
     func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {
         windowID = window
+        #if os(Windows)
+        page?.show(in: window, area: frame, clip: clip, under: coverage.areas, isReachable: coverage.isReachable)
+        #else
         page?.show(in: window, area: frame, clip: clip)
+        #endif
     }
     func unplace() { page?.hide() }
     #if os(Windows)
@@ -62,16 +67,11 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     #if !LOOM_SIGNAL_BRIDGE
     private func view(_ host: PlatformHost?) -> LoomHostView? { host as? LoomHostView }
 
-    var exposedBounds: CGRect {
-        sequence(first: self as LoomHostView) { $0.superview }.reduce(bounds) { shown, view in
-            view.masksToBounds ? shown.intersection(convert(view.bounds, from: view)) : shown
-        }
-    }
+    var exposedBounds: CGRect { visibleRect }
     var isConcealed: Bool { isHiddenOrHasHiddenAncestor }
     var hostWindow: PlatformWindow? { window as? PlatformWindow }
     var parentHost: PlatformHost? { superview as? PlatformHost }
     var subhosts: [PlatformHost] { subviews.compactMap { $0 as? PlatformHost } }
-    var compositingSurface: PlatformSurface? { nil }
     func isWithin(_ ancestor: PlatformHost) -> Bool { view(ancestor).map { isDescendant(of: $0) } ?? false }
     func point(_ point: CGPoint, toHost target: PlatformHost?) -> CGPoint { convert(point, to: view(target)) }
     func point(_ point: CGPoint, fromHost source: PlatformHost?) -> CGPoint { convert(point, from: view(source)) }

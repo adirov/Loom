@@ -3,6 +3,12 @@ import LoomBridge
 import Foundation
 
 public enum LoomText {
+    public static func fill(_ format: String, _ values: [String]) -> String? {
+        var input = Array(format.utf8)
+        for value in values { input.append(0xff); input.append(contentsOf: value.utf8) }
+        return try? String(decoding: loom_page_fill(UInt64(values.count), input, input.count).bytes(), as: UTF8.self)
+    }
+
     public static func isValidEmail(_ email: String) -> Bool {
         if let url = URL(string: email), url.host != nil || url.scheme != nil { return false }
         return email.range(of: #"\A[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}\z"#, options: .regularExpression) != nil
@@ -1383,5 +1389,69 @@ extension VM {
             spans.append(.record(span))
         }
         return .list(spans)
+    }
+}
+
+extension VM {
+    static func characterIndex(of part: String, in text: String, from start: Int) -> Int {
+        guard start >= 0 else { return -1 }
+        if #available(macOS 26, *) {
+            #if compiler(>=6.3)
+            let query = part.utf8Span
+            let input = text.utf8Span
+            let needle = query.span
+            let bytes = input.span
+            #else
+            let needle = part.utf8.span
+            let bytes = text.utf8.span
+            #endif
+            if LoomText.isPlain(needle), LoomText.isPlain(bytes) {
+                return LoomText.find(bytes, needle, from: start) ?? -1
+            }
+            let offset = start == 0 ? LoomText.find(bytes, needle) : nil
+            if start == 0, LoomText.hasOneSpelling(needle) || LoomText.areComposed(part, text, before: offset) {
+                guard let offset else { return -1 }
+                let at = text.utf8.index(text.utf8.startIndex, offsetBy: offset)
+                if LoomText.wholeMatch(in: text, at: at, length: needle.count) {
+                    return text.distance(from: text.startIndex, to: at)
+                }
+            }
+        } else {
+            let isIndependentASCII: (UInt8) -> Bool = { $0 < 128 && $0 != UInt8(ascii: "\r") }
+            let bytes = text.utf8
+            let pattern = part.utf8
+            if start == 0, LoomText.hasOneSpelling(pattern) {
+                guard let at = LoomText.find(bytes, pattern) else { return -1 }
+                if LoomText.wholeMatch(in: text, at: at, length: pattern.count) {
+                    return text.distance(from: text.startIndex, to: at)
+                }
+            }
+            if pattern.allSatisfy(isIndependentASCII), bytes.allSatisfy(isIndependentASCII) {
+                guard start <= bytes.count else { return -1 }
+                return patternIndex(of: Array(pattern), in: bytes.dropFirst(start), from: start)
+            }
+        }
+        guard let startIndex = text.index(text.startIndex, offsetBy: start, limitedBy: text.endIndex) else { return -1 }
+        return patternIndex(of: Array(part), in: text[startIndex...], from: start)
+    }
+
+    static func patternIndex<Text: Sequence>(of needle: [Text.Element], in text: Text, from start: Int) -> Int where Text.Element: Equatable {
+        guard !needle.isEmpty else { return start }
+        var failure = [Int](repeating: 0, count: needle.count)
+        var k = 0
+        for i in 1..<needle.count {
+            while k > 0 && needle[i] != needle[k] { k = failure[k - 1] }
+            if needle[i] == needle[k] { k += 1 }
+            failure[i] = k
+        }
+        var matched = 0
+        var index = start
+        for element in text {
+            while matched > 0 && element != needle[matched] { matched = failure[matched - 1] }
+            if element == needle[matched] { matched += 1 }
+            if matched == needle.count { return index - needle.count + 1 }
+            index += 1
+        }
+        return -1
     }
 }

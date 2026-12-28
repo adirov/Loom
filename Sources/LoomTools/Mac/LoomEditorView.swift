@@ -2854,8 +2854,7 @@ extension DevInspectorTree {
     }
 
     public static func element(_ id: String, in view: LoomView) -> CGRect? {
-        guard let element = view.elements(where: { $0.style.id == id }, limit: 1).first else { return nil }
-        return view.absoluteFrame(element)
+        view.pageRect(id: id, skipHidden: true)
     }
 
     public static func loomViews(in root: NSView) -> [LoomView] {

@@ -99,14 +99,19 @@ impl Screen {
     }
 
     pub fn input(&mut self, event: PageInput<'_>) -> Option<Option<u32>> {
-        let input = TimedInput {
-            time: self.surface.now,
-            event,
-        };
+        self.inputs(&[event])
+    }
+
+    pub fn inputs(&mut self, events: &[PageInput<'_>]) -> Option<Option<u32>> {
+        let time = self.surface.now;
+        let inputs: Vec<_> = events
+            .iter()
+            .map(|&event| TimedInput { time, event })
+            .collect();
         let tap = |_, _, _| Default::default();
         let (_, changes) = self
             .page
-            .step_inputs(&[], &[input], self.surface, &mut Host, tap)
+            .step_inputs(&[], &inputs, self.surface, &mut Host, tap)
             .unwrap();
         let focus = changes.iter().rev().find_map(|change| match change {
             Change::Focus(next) => Some(*next),

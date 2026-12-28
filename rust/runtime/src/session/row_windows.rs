@@ -736,6 +736,7 @@ impl Session<'_> {
         let leaving = edits.iter().flat_map(|e| &e.dropped).map(|r| r.len()).sum();
         let marks = self.frame.marks();
         self.frame.leaving = leaving;
+        budget.swap_calls_with(&mut self.calls);
         let mut turn = Turn {
             ids: Identities::new(self.next_identity),
             windows: HashMap::new(),
@@ -762,10 +763,12 @@ impl Session<'_> {
             Ok((placed, turn.ids.next()))
         }))
         .unwrap_or(Err(Error::PageFault));
+        turn.budget.swap_calls_with(&mut self.calls);
         self.frame.leaving = 0;
         let (placed, next_identity) = match built {
             Ok(built) => built,
             Err(error) => {
+                self.calls.clear();
                 self.frame.return_to(marks);
                 return Err(error);
             }

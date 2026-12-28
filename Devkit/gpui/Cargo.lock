@@ -3280,6 +3280,8 @@ dependencies = [
  "loom-asset-values",
  "loom-audio-mixer",
  "loom-charts",
+ "loom-code-editor",
+ "loom-compiler",
  "loom-game",
  "loom-glass",
  "loom-gltf",

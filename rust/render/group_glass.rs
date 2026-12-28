@@ -34,8 +34,15 @@ impl Painter<'_> {
         let Some((size, _)) = self.frame.display.surface() else {
             return;
         };
-        let mut panels = Vec::new();
-        let mut members = Vec::new();
+        let mut count = 0usize;
+        let mut panels = std::array::from_fn::<_, 16, _>(|_| Panel {
+            frame: Frame::default(),
+            radius: 0.,
+            path: None,
+        });
+        let mut boxes = [glass::LensBox { frame: [0; 4], radius: 0 }; 16];
+        let mut paths = [None; 16];
+        let mut members = [(0usize, 0usize, Affine::IDENTITY); 16];
         let mut transforms: Vec<(usize, Affine)> = Vec::new();
         let mut common: Option<GlassStyle> = None;
         let mut cursor = at;
@@ -112,12 +119,22 @@ impl Painter<'_> {
             else {
                 return;
             };
-            panels.push(panel);
-            members.push((cursor..last, t));
+            if count >= panels.len() {
+                return;
+            }
+            boxes[count] = glass::LensBox {
+                frame: [panel.frame.x, panel.frame.y, panel.frame.width, panel.frame.height]
+                    .map(f64::to_bits),
+                radius: panel.radius.to_bits(),
+            };
+            paths[count] = panel.path;
+            panels[count] = panel;
+            members[count] = (cursor, last, t);
+            count += 1;
             common.get_or_insert(style);
             cursor = last;
         }
-        let Some(style) = common else { return };
+        let Some(style) = common.filter(|_| count >= 2) else { return };
         let tint = if style.clear {
             style.tint
         } else {
@@ -128,27 +145,40 @@ impl Painter<'_> {
             height: size.height,
             ..Default::default()
         };
-        let Some(bytes) = group_program(
-            style,
-            tint,
-            &panels,
-            spacing,
-            viewport,
-            stage(|s| f64::from(s.scale)),
-            window::loom_host_active(),
-            canvas.alpha,
-        ) else {
+        let scale = stage(|s| f64::from(s.scale));
+        let active = window::loom_host_active();
+        let head = glass::LensHead {
+            flags: glass::lens_flags(style.dark, style.clear, false, active),
+            tint: tint.map(|c| c.map(f64::to_bits)),
+            viewport: [viewport.width.to_bits(), viewport.height.to_bits()],
+            scale: scale.to_bits(),
+            zoom: 1_f64.to_bits(),
+            alpha: canvas.alpha.to_bits(),
+            spacing: Some(spacing.to_bits()),
+        };
+        let Some(resolved) = glass::resolve_lens(head, &boxes[..count], &paths[..count], || {
+            group_program(
+                style,
+                tint,
+                &panels[..count],
+                spacing,
+                viewport,
+                scale,
+                active,
+                canvas.alpha,
+            )
+        }) else {
             return;
         };
-        if glass::loom_glass(bytes.as_slice().into()) {
-            if batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty() {
-                for (range, t) in &members {
-                    if let Some((lens, _)) = self.single_lens(*t, canvas.alpha, t.a, range.clone(), style) {
-                        batch.joined.push((range.start, std::rc::Rc::new(lens)));
-                    }
+        super::host::glass(resolved);
+        if batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty() {
+            for &(start, end, t) in &members[..count] {
+                if let Some((lens, _)) = self.single_lens(t, canvas.alpha, t.a, start..end, style) {
+                    batch.joined.push((start, std::rc::Rc::new(lens)));
                 }
             }
-            self.joined = members.into_iter().map(|(range, _)| range.start).collect();
         }
+        self.joined.clear();
+        self.joined.extend(members[..count].iter().map(|&(start, _, _)| start));
     }
 }

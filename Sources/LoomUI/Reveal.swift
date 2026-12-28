@@ -9,7 +9,7 @@ extension LoomView {
 
     public func pulseFocus(id: String, since: TimeInterval) {
         if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.pulse(id, since) }
-        wakeSwiftLayout()
+        wakeSwiftLayout(id: id)
         if hasPendingUpdate { updateNow() }
         guard let row = element(id: id) else { return }
         drawForItself(row)
@@ -19,7 +19,7 @@ extension LoomView {
 
     public func contentOffset(of id: String, in scroll: Element) -> CGFloat? {
         if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.revealLocation(id, in: scroll).flatMap { $0.offset.isFinite ? CGFloat($0.offset) : nil } }
-        wakeSwiftLayout()
+        wakeSwiftLayout(id: id)
         guard let row = LoomRevealRow.find({ scroll.descendant(id: id) }, make: { runtime.realizeRow(withId: id) != nil }, update: { updateNow() }) else { return nil }
         return LoomRevealRuntimePlan.revealContentOffset(rowMinY: absoluteFrame(row).minY, scrollMinY: absoluteFrame(scroll).minY, scrollOffsetY: scroll.scrollOffset.y)
     }

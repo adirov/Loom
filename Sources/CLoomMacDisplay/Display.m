@@ -183,6 +183,7 @@ enum {
     LoomDirtyShadow     = 1u << 8,
     LoomDirtyTransform  = 1u << 9,
     LoomDirtySublayers  = 1u << 10,
+    LoomDirtyInline     = 1u << 12,
     LoomDirtyUnpoolable = 1u << 11
 };
 
@@ -721,7 +722,153 @@ static const uint32_t displacementGroup = 44;
 static const uint32_t wallpaperPattern = 42;
 static const uint32_t rowPinned = 43;
 static const uint32_t particleImage = 45;
+static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t length, NSMutableArray **outDash) {
+    const double (*rows)[7] = (const double (*)[7])bytes;
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGMutablePathRef outline = NULL;
+    NSMutableArray *dash = nil;
+    for (size_t i = 0; i < length / sizeof(*rows); ++i) {
+        const double *p = rows[i];
+        switch ((unsigned)p[0]) {
+            case 0: CGPathMoveToPoint(path,NULL,p[1],p[2]); break;
+            case 1: CGPathAddLineToPoint(path,NULL,p[1],p[2]); break;
+            case 2: CGPathAddQuadCurveToPoint(path,NULL,p[1],p[2],p[3],p[4]); break;
+            case 3: CGPathAddCurveToPoint(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6]); break;
+            case 4: CGPathCloseSubpath(path); break;
+            case 5: if (!dash) dash = [NSMutableArray new]; [dash addObject:@(p[1])]; break;
+            case 6: {
+                if (!outline) outline = CGPathCreateMutable();
+                CGPathRef edge = CGPathCreateCopyByStrokingPath(path,NULL,p[1],(CGLineCap)((s->flags >> 4) & 3),(CGLineJoin)((s->flags >> 6) & 3),10);
+                if (edge) {
+                    CGPathAddPath(outline,NULL,edge);
+                    CGPathRelease(edge);
+                }
+                break;
+            }
+        }
+    }
+    if (outline) {
+        CGPathRelease(path);
+        path = outline;
+    }
+    if (outDash) *outDash = dash;
+    return path;
+}
+
+static const uint32_t vectorBitmap = 49;
+
+static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t length) {
+    double width = s->frame[2], height = s->frame[3], scale = s->args[5];
+    double pw = ceil(width * scale), ph = ceil(height * scale);
+    if (!(pw >= 1 && pw <= 2048 && ph >= 1 && ph <= 2048)) return NULL;
+    static NSCache<NSData *,id> *cache;
+    NSMutableData *key = nil;
+    if (length <= 16384 && pw * ph <= 65536) {
+        if (!cache) {
+            cache = [NSCache new];
+            cache.countLimit = 64;
+            cache.totalCostLimit = 2 * 1024 * 1024;
+        }
+        LayerStyle k = *s;
+        k.frame[0] = k.frame[1] = k.shift[0] = k.shift[1] = 0;
+        key = [NSMutableData dataWithBytes:&k length:sizeof(k)];
+        [key appendBytes:bytes length:length];
+        id hit = [cache objectForKey:key];
+        if (hit) return CGImageRetain((__bridge CGImageRef)hit);
+    }
+    CGContextRef ctx = CGBitmapContextCreate(NULL, pw, ph, 8, (size_t)pw * 4, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    if (!ctx) return NULL;
+    CGContextTranslateCTM(ctx, 0, ph);
+    CGContextScaleCTM(ctx, pw / width, -ph / height);
+    CGPathRef path = displayPath(s, bytes, length, NULL);
+    CGContextAddPath(ctx, path);
+    CGPathRelease(path);
+    if (s->flags & 4) {
+        CGContextSetFillColorWithColor(ctx, srgb(s->color));
+        if (s->flags & 2) CGContextEOFillPath(ctx);
+        else CGContextFillPath(ctx);
+    } else {
+        CGContextSetStrokeColorWithColor(ctx, srgb(s->radii));
+        CGContextSetLineWidth(ctx, s->args[0]);
+        CGContextSetLineCap(ctx, (CGLineCap)((s->flags >> 4) & 3));
+        CGContextSetLineJoin(ctx, (CGLineJoin)((s->flags >> 6) & 3));
+        CGContextSetMiterLimit(ctx, s->args[4]);
+        CGContextStrokePath(ctx);
+    }
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (key && image) [cache setObject:(__bridge id)image forKey:key cost:(NSUInteger)(pw * ph * 4) + key.length];
+    return image;
+}
+
 static const uint32_t finAnimation = 47;
+static const uint32_t rotatingArc = 48;
+
+static CABasicAnimation *arcTrack(NSString *path, double from, double to, double duration) {
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:path];
+    a.fromValue = @(from);
+    a.toValue = @(to);
+    a.duration = duration;
+    return a;
+}
+
+static void updateArc(CALayer *layer, const LayerStyle *s) {
+    CAShapeLayer *shape = (CAShapeLayer *)layer.sublayers.firstObject;
+    BOOL fresh = !shape;
+    if (fresh) {
+        shape = CAShapeLayer.layer;
+        shape.fillColor = nil;
+        shape.lineCap = kCALineCapRound;
+        shape.strokeEnd = 0;
+        [layer addSublayer:shape];
+    }
+    CGRect bounds = layer.bounds;
+    shape.strokeColor = srgb(s->color);
+    if (fresh || !CGRectEqualToRect(shape.bounds, bounds) || shape.lineWidth != s->args[1] ||
+        fabs(CGPathGetBoundingBox(shape.path).size.width - 2 * s->args[0]) > 1e-6) {
+        shape.bounds = bounds;
+        shape.position = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+        shape.lineWidth = s->args[1];
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPathAddArc(path, NULL, shape.position.x, shape.position.y, s->args[0], -M_PI_2, 3 * M_PI_2, false);
+        shape.path = path;
+        CGPathRelease(path);
+    }
+    shape.contentsScale = s->args[5];
+    double now = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    if (![shape animationForKey:@"progressRotation"]) {
+        CABasicAnimation *a = arcTrack(@"transform.rotation.z", s->radii[0], s->radii[1], s->radii[2]);
+        a.repeatCount = HUGE_VALF;
+        a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        a.beginTime = now;
+        [shape addAnimation:a forKey:@"progressRotation"];
+    }
+    if (s->args[2] < 0) {
+        if ([shape animationForKey:@"progressIndefinite"]) return;
+        [shape removeAnimationForKey:@"progressDeterminate"];
+        shape.strokeEnd = 0;
+        CABasicAnimation *grow = arcTrack(@"strokeEnd", 0, 1, s->radii[3]);
+        grow.fillMode = kCAFillModeForwards;
+        CABasicAnimation *shrink = arcTrack(@"strokeStart", 0, 1, s->radii[3]);
+        shrink.beginTime = grow.duration;
+        shrink.fillMode = kCAFillModeBackwards;
+        CAAnimationGroup *group = CAAnimationGroup.animation;
+        group.animations = @[grow, shrink];
+        group.duration = grow.duration + shrink.duration;
+        group.repeatCount = HUGE_VALF;
+        group.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        group.beginTime = now;
+        [shape addAnimation:group forKey:@"progressIndefinite"];
+    } else {
+        if (!fresh && shape.strokeEnd == s->args[2] && ![shape animationForKey:@"progressIndefinite"]) return;
+        [shape removeAnimationForKey:@"progressIndefinite"];
+        shape.strokeEnd = s->args[2];
+        CABasicAnimation *a = arcTrack(@"strokeEnd", s->args[3], s->args[2], s->args[4]);
+        a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [shape addAnimation:a forKey:@"progressDeterminate"];
+    }
+}
+
 
 static CAKeyframeAnimation *finCycle(const LayerStyle *s, const uint8_t *bytes, size_t length) {
     NSUInteger count = s->flags;
@@ -793,6 +940,7 @@ static BOOL beganFrame;
     CGFloat _overlayScale;
     NSInteger _job;
     LoomMacLayerPaint _paint;
+    id (^_mount)(CALayer *, id, uint32_t);
     CGFloat _scale;
     CALayerContentsGravity _gravity;
     BOOL _clips, _antialiased;
@@ -824,6 +972,7 @@ static void recyclePaint(const void *key, const void *value, void *context) {
         p->_overlayScale = 0;
         p->_gravity = nil;
         p->_paint = nil;
+        p->_mount = nil;
         p->_job = -1;
         if (!paintPool) paintPool = [NSMutableArray arrayWithCapacity:64];
         if (paintPool.count < 256) [paintPool addObject:p];
@@ -903,6 +1052,18 @@ id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gra
     p->_clips = NO;
     p->_center = CGRectMake(0, 0, 1, 1);
     p->_antialiased = YES;
+    return p;
+}
+
+id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding mount) {
+    LoomMacImagePaint *p = ink;
+    p->_mount = ^id(CALayer *layer, id kept, uint32_t align) {
+        CGSize size = layer.bounds.size;
+        double spare = size.width - measured.width;
+        double x = align == 2 ? spare : align == 1 ? (smooth ? spare / 2 : round(spare / 2)) : 0;
+        double y = round((size.height - measured.height) / 2);
+        return mount(layer, kept, CGPointMake(MAX(0, x), MAX(0, y)));
+    };
     return p;
 }
 
@@ -1051,10 +1212,18 @@ static void playLoops(LoomMacDisplay *display, CALayer *layer, NSData *__strong 
     }
 }
 
+static inline void detachInline(LoomMacDisplay *display, LoomDisplayLayer *dl) {
+    if (!(dl->_dirty & LoomDirtyInline)) return;
+    dl->_dirty &= ~LoomDirtyInline;
+    if (display.detachInline) display.detachInline(dl->_kept);
+    dl->_kept = nil;
+}
+
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
     if ([layer isKindOfClass:LoomDisplayLayer.class]) playLoops(display,layer,&((LoomDisplayLayer *)layer)->_loops,NULL,0);
     else if ([layer isKindOfClass:LoomDisplayShapeLayer.class]) playLoops(display,layer,&((LoomDisplayShapeLayer *)layer)->_loops,NULL,0);
+    if ([layer isKindOfClass:LoomDisplayLayer.class]) detachInline(display, (LoomDisplayLayer *)layer);
     if (layer.animationKeys.count || layer.mask.name) { [layer removeFromSuperlayer]; retireObject(layer); return; }
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
@@ -1183,9 +1352,12 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 }
 
 - (instancetype)initWithRoot:(CALayer *)root {
+    return [self initWithRoot:root enabled:[NSProcessInfo.processInfo.environment[@"TG_RUST_UI"] isEqual:@"1"]];
+}
+
+- (instancetype)initWithRoot:(CALayer *)root enabled:(BOOL)enabled {
     if ((self = [super init])) {
-        NSDictionary *env = NSProcessInfo.processInfo.environment;
-        _enabled = [env[@"TG_RUST_UI"] isEqual:@"1"];
+        _enabled = enabled;
         _root = root;
         _lowerRoot = CALayer.layer;
         _lowerRoot.anchorPoint = CGPointZero;
@@ -1307,7 +1479,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         if (display->_panel || !loom_ca_scene_asset || s->args[0] < 1 || s->args[1] < 1 || s->args[0] > 2048 || s->args[1] > 2048 || !(s->args[2] > 0)) return false;
         CALayer *root = CALayer.layer;
         root.frame = CGRectMake(0,0,s->args[0]/s->args[2],s->args[1]/s->args[2]);
-        LoomMacDisplay *panel = [[LoomMacDisplay alloc] initWithRoot:root];
+        LoomMacDisplay *panel = [[LoomMacDisplay alloc] initWithRoot:root enabled:display->_enabled];
         panel->_presentingPage = display->_presentingPage;
         panel.maskImage = display.maskImage;
         panel.resourceContent = display.resourceContent;
@@ -1376,6 +1548,13 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return started;
         }
         case 0: {
+            if (s->kind == vectorBitmap) {
+                CGImageRef image = rasterShape(s, bytes, length);
+                if (!image) return false;
+                setObj(display->_prepared, identifier, (__bridge id)image);
+                CGImageRelease(image);
+                return true;
+            }
             if (s->kind == finAnimation) {
                 CAKeyframeAnimation *cycle = finCycle(s, bytes, length);
                 if (cycle) setObj(display->_prepared, identifier, cycle);
@@ -1583,6 +1762,16 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.position = frame.origin;
     }
     switch (s->kind) {
+        case rotatingArc:
+            if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+            updateArc(layer, s);
+            break;
+        case vectorBitmap:
+            if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+            layer.contentsScale = s->args[5];
+            layer.edgeAntialiasingMask = (s->flags & 256) ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
+            layer.contents = getObj(display->_prepared, identifier);
+            break;
         case finAnimation: {
             dl->_dirty |= LoomDirtyUnpoolable;
             CAKeyframeAnimation *cycle = getObj(display->_prepared, identifier);
@@ -1990,34 +2179,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 20: case 21: {
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             else if ([layer isKindOfClass:LoomDisplayShapeLayer.class]) ((LoomDisplayShapeLayer *)layer)->_usedPath = YES;
-            const double (*rows)[7] = (const double (*)[7])bytes;
-            CGMutablePathRef path = CGPathCreateMutable();
-            CGMutablePathRef outline = NULL;
             NSMutableArray *dash = nil;
-            for (size_t i = 0; i < length / sizeof(*rows); ++i) {
-                const double *p = rows[i];
-                switch ((unsigned)p[0]) {
-                    case 0: CGPathMoveToPoint(path,NULL,p[1],p[2]); break;
-                    case 1: CGPathAddLineToPoint(path,NULL,p[1],p[2]); break;
-                    case 2: CGPathAddQuadCurveToPoint(path,NULL,p[1],p[2],p[3],p[4]); break;
-                    case 3: CGPathAddCurveToPoint(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6]); break;
-                    case 4: CGPathCloseSubpath(path); break;
-                    case 5: if (!dash) dash = [NSMutableArray new]; [dash addObject:@(p[1])]; break;
-                    case 6: {
-                        if (!outline) outline = CGPathCreateMutable();
-                        CGPathRef edge = CGPathCreateCopyByStrokingPath(path,NULL,p[1],(CGLineCap)((s->flags >> 4) & 3),(CGLineJoin)((s->flags >> 6) & 3),10);
-                        if (edge) {
-                            CGPathAddPath(outline,NULL,edge);
-                            CGPathRelease(edge);
-                        }
-                        break;
-                    }
-                }
-            }
-            if (outline) {
-                CGPathRelease(path);
-                path = outline;
-            }
+            CGPathRef path = displayPath(s, bytes, length, &dash);
             CAShapeLayer *shape = (CAShapeLayer *)layer;
             if (s->kind == 21) {
                 shape = (CAShapeLayer *)layer.mask ?: CAShapeLayer.layer;
@@ -2238,7 +2401,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
                 if (dl) {
                     BOOL pair = p->_overlayScale > 0 && (s->flags & 128) && length == 6 * sizeof(double);
-                    if ((dl->_dirty & LoomDirtySublayers) && (!pair || !dl->_kept)) {
+                    if (!p->_mount) detachInline(display, dl);
+                    BOOL keepMedia = (dl->_dirty & LoomDirtyInline) != 0;
+                    if ((dl->_dirty & LoomDirtySublayers) && !keepMedia && (!pair || !dl->_kept)) {
                         dl.sublayers = nil;
                         dl->_dirty &= ~LoomDirtySublayers;
                     }
@@ -2259,15 +2424,19 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         updateCheckmark(dl, p, (s->flags & 256) != 0, (const double *)bytes);
                         dl.contents = (__bridge id)p->_image;
                         dl->_kept = dl.sublayers.firstObject;
+                    } else if (p->_mount) {
+                        dl->_kept = p->_mount(dl, keepMedia ? dl->_kept : nil, s->flags);
+                        dl->_dirty |= LoomDirtyInline;
                     } else {
                         dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
                     }
-                    if (dl->_kept) {
-                        dl->_dirty |= LoomDirtySublayers;
-                    } else if (p->_job >= 0) {
-                        if (display.bindDeferredPaint) display.bindDeferredPaint(p->_job, dl);
-                    } else {
-                        dl.contents = (__bridge id)p->_image;
+                    if (dl->_kept) dl->_dirty |= LoomDirtySublayers;
+                    if (!dl->_kept || p->_mount) {
+                        if (p->_job >= 0) {
+                            if (display.bindDeferredPaint) display.bindDeferredPaint(p->_job, dl);
+                        } else {
+                            dl.contents = (__bridge id)p->_image;
+                        }
                     }
                     dl->_dirty |= LoomDirtyContents;
                     dlSetCorners(dl, s->radii[0], kAllCorners, NO);
@@ -2291,6 +2460,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 break;
             }
             if (dl) {
+                detachInline(display, dl);
                 dl->_kept = nil;
                 dlClearContents(dl);
                 dlSetEdges(dl, kAllEdges);

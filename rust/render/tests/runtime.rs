@@ -1281,6 +1281,95 @@ ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).c
 }
 
 #[test]
+fn a_row_that_scrolls_away_under_a_resting_pointer_hears_it() {
+    use loom_runtime::controls::{Point, batch::{Input, TimedInput}, actions::Tap};
+    use loom_runtime::page::{Page, Surface};
+    let rows = |action: &str| compiled(&format!(r##"
+state heard = ""
+ScrollView {{ List(spacing: 0) {{ for i in range(40) key i {{
+    Rect().fill("#204060").frame(height: 40).fillWidth(){action}
+}} }} }}.fillWidth().fillHeight().id("list")
+"##));
+    let surface = Surface { viewport: Size { width: 200., height: 300. }, ..Surface::default() };
+    let (rest, nowhere) = (Point { x: 100., y: 100. }, Point { x: 100., y: -50. });
+
+    let bytes = rows("");
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let list = page.scroll_instance(Some("list")).unwrap();
+    assert!(!page.hover_moves(rest, Some((list, 40.))).unwrap());
+
+    let bytes = rows(r#".onHover { heard = heard + (hovering ? "+" : "-") + str(i) }"#);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    page.set_keeps_hovered(true);
+    let send = |page: &mut Page<'_>, point, slide| {
+        let input = TimedInput { time: 0., event: Input::HoverAction { point, slide } };
+        page.step_inputs(&[], &[input], surface, &mut Room, |_, _, _| Tap::default()).unwrap();
+    };
+    let heard = |page: &Page<'_>| {
+        let session = page.snapshot().unwrap().session;
+        session.values().text(session.state()[0]).unwrap()
+    };
+    assert!(!page.hover_moves(nowhere, None).unwrap());
+    send(&mut page, Some(rest), None);
+    let list = page.scroll_instance(Some("list")).unwrap();
+    assert!(!page.hover_moves(rest, None).unwrap());
+    assert!(!page.hover_moves(rest, Some((list, 10.))).unwrap());
+    assert!(page.hover_moves(rest, Some((list, 40.))).unwrap());
+    assert!(!page.hover_moves(rest, None).unwrap());
+    send(&mut page, Some(rest), Some((list, 40.)));
+    assert_eq!(heard(&page), "+2-2+3");
+    assert!(!page.hover_moves(rest, Some((list, 40.))).unwrap());
+    send(&mut page, None, None);
+    assert_eq!(heard(&page), "+2-2+3-3");
+}
+
+#[test]
+fn the_color_of_a_row_leaves_before_its_action() {
+    use loom_runtime::controls::{Point, batch::{Change, Input, TimedInput}, actions::Tap};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r##"
+Rect().background("#204060").frame(width: 200, height: 300).hoverColor("#ff0000").onHover { emit("hover", hovering) }
+"##);
+    let surface = Surface { viewport: Size { width: 200., height: 300. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let changes = |page: &mut Page<'_>, event| {
+        page.step_inputs(&[], &[TimedInput { time: 0., event }], surface, &mut Room, |_, _, _| Tap::default()).unwrap().1.to_vec()
+    };
+    let point = Point { x: 100., y: 100. };
+    let entered = changes(&mut page, Input::Hover { point, leave_local: None, content_changed: false });
+    assert!(entered.iter().any(|change| matches!(change, Change::HoverColor(Some(_)))));
+    let left = changes(&mut page, Input::LeaveLook);
+    assert!(matches!(left[..], [Change::HoverColor(None)]), "{left:?}");
+    assert!(changes(&mut page, Input::HoverAction { point: Some(point), slide: None }).is_empty());
+    assert!(!changes(&mut page, Input::HoverAction { point: None, slide: None }).is_empty());
+}
+
+#[test]
+fn a_hovered_row_that_the_host_removes_hears_it() {
+    use loom_runtime::controls::{Point, batch::{Input, TimedInput}, actions::Tap};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input as Value}, host::Effect};
+    let bytes = compiled(r##"
+state count = 40
+ScrollView { List(spacing: 0) { for i in range(count) key i {
+    Rect().fill("#204060").frame(height: 40).fillWidth().onHover { emit("hover", i, hovering) }
+} } }.fillWidth().fillHeight()
+"##);
+    let surface = Surface { viewport: Size { width: 200., height: 300. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    page.set_keeps_hovered(true);
+    let hover = |page: &mut Page<'_>, y| {
+        let input = TimedInput { time: 0., event: Input::HoverAction { point: Some(Point { x: 100., y }), slide: None } };
+        page.step_inputs(&[], &[input], surface, &mut Room, |_, _, _| Tap::default()).unwrap();
+        let session = page.snapshot().unwrap().session;
+        session.effects().iter().filter(|effect| matches!(effect, Effect::Emit { .. })).count()
+    };
+    assert_eq!(hover(&mut page, 220.), 1);
+    page.with_session(|session| session.step(&[Event::Set(SlotId(0), Value::Int(2))]).map(drop)).unwrap();
+    page.step(&[], &[], surface, &mut Room).unwrap();
+    assert_eq!(hover(&mut page, 20.), 2);
+}
+
+#[test]
 fn pie_chart_hover_click_badge_and_particles_match_swift() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::step_fills::{Label, StepFills};
@@ -5777,6 +5866,35 @@ SearchField(text: $query, placeholder: "Search").frame(width: 200, height: 30)
 }
 
 #[test]
+fn a_search_field_of_a_new_page_does_not_go_on_with_the_slide_of_the_last_one() {
+    use loom_render::{page_text::PageText, search_field::SearchField};
+    use loom_runtime::{controls::batch::{Input as Press, TimedInput}, page::{Page, Snapshot, Surface}};
+    fn icon(text: &mut PageText, view: &Snapshot<'_, '_>) -> f64 {
+        text.prepare_layers(view, |layer, _, request, output| {
+            SearchField::read(view, layer, &request)?.unwrap().paint([40., 16.], 1., &[], output)?;
+            Ok(())
+        })
+        .unwrap();
+        text.icons(&view.display.layers[0]).unwrap().last().unwrap().frame.x
+    }
+    let bytes = compiled("state query = \"\"\nSearchField(text: $query, placeholder: \"Search\").frame(width: 200, height: 30)\n");
+    let surface = Surface { viewport: Size { width: 200., height: 30. }, now: 1., ..Surface::default() };
+    let open = |now| Page::open_bytes(&bytes, Trust::App, &[], &[], Surface { now, ..surface }, &mut Room).unwrap();
+    let mut text = PageText::default();
+    let mut first = open(1.);
+    let rest = icon(&mut text, &first.snapshot().unwrap());
+    let field = first.snapshot().unwrap().session.instances().iter()
+        .position(|i| i.kind == loom_render::Kind::SearchField as u8).map(|at| at as u32);
+    for now in [2., 3.] {
+        let press = [TimedInput { time: now, event: Press::Focus(field) }];
+        let (view, _) = first.step_inputs(&[], &press, Surface { now, ..surface }, &mut Room, |_, _, _| unreachable!()).unwrap();
+        icon(&mut text, &view);
+    }
+    assert_ne!(icon(&mut text, &first.snapshot().unwrap()), rest);
+    assert_eq!(icon(&mut text, &open(4.).snapshot().unwrap()), rest);
+}
+
+#[test]
 fn an_open_search_field_that_loads_turns_a_spinner_in_place_of_the_cross() {
     use loom_render::{drawing::Step, page_text::{PageText, field_clip}, search_field::SearchField};
     use loom_runtime::{
@@ -6428,6 +6546,48 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn page_pointer_owns_row_feedback() {
+    use loom_runtime::{controls::Point, page::{Page, Surface}};
+    let source = r##"
+    state n = 0
+    ScrollView {
+        List(spacing: 0) {
+            for i in range(50) key i {
+                Rect().fill("#4080ff").frame(height: 40).hoverColor("#ff0000").pressColor("#00ff00")
+                    .pressScale(0.95).tooltip("Row").onTap { n += i }
+            }.rowHeight(40)
+        }
+    }"##;
+    let surface = Surface { viewport: Size { width: 120., height: 120. }, ..Surface::default() };
+    let bytes = compiled(source);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let point = Point { x: 60., y: 60. };
+    assert!(page.control_hit(point).unwrap().is_some());
+    assert!(!page.needs_platform_pointer(point, false).unwrap());
+    assert!(!page.needs_platform_pointer(point, true).unwrap());
+}
+
+#[test]
+fn page_pointer_owns_value_controls() {
+    use loom_runtime::{controls::Point, page::{Page, Surface}};
+    let surface = Surface { viewport: Size { width: 200., height: 40. }, ..Surface::default() };
+    for control in [
+        "Toggle(isOn: $on)",
+        "Slider(value: $n)",
+        r#"StepSlider(value: n, steps: ["a", "b"]).onChange { n = newValue }"#,
+        r#"Segments(titles: ["a", "b"], selected: n).onChange { n = newValue }"#,
+    ] {
+        let bytes = compiled(&format!("state on = false\nstate n = 0\n{control}.frame(width: 200, height: 40)"));
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let point = Point { x: 100., y: 20. };
+        assert!(page.control_hit(point).unwrap().is_some(), "{control}");
+        for press in [false, true] {
+            assert!(!page.needs_platform_pointer(point, press).unwrap(), "{control} press={press}");
+        }
+    }
+}
+
+#[test]
 fn a_press_on_a_movable_row_belongs_to_the_row_drag() {
     use loom_runtime::{
         controls::Point,
@@ -6453,6 +6613,39 @@ fn a_press_on_a_movable_row_belongs_to_the_row_drag() {
                 assert!(!page.needs_platform_pointer(point, false).unwrap(), "{stack} {moved}");
             }
         }
+    }
+}
+
+#[test]
+fn a_press_that_scales_dims_or_colours_stays_with_the_page() {
+    use loom_runtime::{
+        controls::Point,
+        page::{Page, Surface},
+    };
+    let surface = Surface {
+        viewport: Size { width: 100., height: 100. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let glass = r#"["material": "glass", "interactive": true]"#;
+    let touched = r#"["material": "glass", "interactive": true, "ancestorPress": true]"#;
+    for (inside, style, belongs) in [
+        (String::new(), String::new(), false),
+        (String::new(), ".pressOpacity(0.3)".into(), false),
+        (String::new(), ".pressScale(0.9)".into(), false),
+        (String::new(), r##".pressColor("#ff0000").hoverColor("#00ff00")"##.into(), false),
+        (r##".pressTint("#ff0000")"##.into(), String::new(), false),
+        (".onTap { }".into(), String::new(), true),
+        (String::new(), format!(".backdrop({glass})"), true),
+        (format!(".backdrop({touched})"), String::new(), true),
+    ] {
+        let bytes = compiled(&format!(
+            "ZStack {{ Rect().frame(width: 20, height: 20){inside} }}.frame(width: 100, height: 100).onTap {{ }}{style}"
+        ).replace("Rect()", if inside == ".onTap { }" { "Media(\"shape\")" } else { "Rect()" }));
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let _ = page.snapshot().unwrap();
+        let point = Point { x: 50., y: 50. };
+        assert_eq!(page.needs_platform_pointer(point, true).unwrap(), belongs, "{inside} {style}");
     }
 }
 
@@ -9796,4 +9989,62 @@ Rect()
         .filter(|(a, b)| a != b)
         .count();
     assert!(diff > 0);
+}
+
+#[test]
+fn keyframe_text_reveal_plays_holds_and_respects_precedence() {
+    use loom_runtime::{
+        display::{Effect, Step},
+        page::{Page, Surface},
+    };
+    let source = r##"
+Text("Hello world")
+    .keyframes(duration: 1.0, curve: "linear", reveal: [0, 5])
+    .frame(width: 120, height: 30)
+"##;
+    let bytes = compiled(source);
+    let viewport = Size { width: 120., height: 30. };
+    let surface = |now| Surface { viewport, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.0), &mut Room).unwrap();
+    let sample = |page: &mut Page, now: f64| {
+        let shot = page.step(&[], &[], surface(now), &mut Room).unwrap();
+        let scene = shot.display.drawing().unwrap();
+        assert!(scene.missing.is_empty());
+        let reveal = scene.commands.iter().find_map(|c| match c.step {
+            Step::Group { effect: Effect::TextReveal { reveal, .. }, .. } => Some(reveal),
+            _ => None,
+        });
+        (reveal, scene.reveals.len(), shot.moves_on)
+    };
+    let (r0, n0, m0) = sample(&mut page, 0.0);
+    assert_eq!(n0, 1);
+    assert!(m0);
+    assert_eq!(r0.unwrap().count(11), 0);
+
+    let (r50, n50, m50) = sample(&mut page, 0.5);
+    assert_eq!(n50, 1);
+    assert!(m50);
+    let mid = r50.unwrap();
+    assert!((mid.progress - 0.5).abs() < 1e-3);
+    assert_eq!(mid.count(11), 3);
+
+    let (r_hold, n_hold, m_hold) = sample(&mut page, 2.0);
+    assert_eq!(n_hold, 1);
+    assert!(!m_hold);
+    let held = r_hold.unwrap();
+    assert_eq!(held.progress, 1.0);
+    assert_eq!(held.count(11), 5);
+
+    let masked_source = r##"
+Text("Hello world")
+    .keyframes(duration: 1.0, curve: "linear", reveal: [0, 5], maskWidth: [20, 80], maskHeight: [30, 30])
+    .frame(width: 120, height: 30)
+"##;
+    let masked_bytes = compiled(masked_source);
+    let mut masked_page = Page::open_bytes(&masked_bytes, Trust::App, &[], &[], surface(0.0), &mut Room).unwrap();
+    let masked_shot = masked_page.step(&[], &[], surface(0.5), &mut Room).unwrap();
+    let masked_scene = masked_shot.display.drawing().unwrap();
+    assert!(masked_scene.missing.is_empty());
+    assert!(masked_scene.reveals.is_empty());
+    assert!(masked_scene.commands.iter().all(|c| !matches!(c.step, Step::Group { effect: Effect::TextReveal { .. }, .. })));
 }

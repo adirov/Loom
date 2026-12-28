@@ -67,6 +67,18 @@ pub(super) enum Cut {
     Balance,
 }
 
+impl Cut {
+    pub(super) fn named(name: &str) -> Self {
+        match name {
+            "middle" => Self::Middle,
+            "head" | "start" => Self::Start,
+            "clip" => Self::Clip,
+            "balance" => Self::Balance,
+            _ => Self::End,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Cluster {
     advance: f64,
@@ -96,7 +108,7 @@ impl Cluster {
     }
 
     #[inline(always)]
-    fn allowed(self) -> bool {
+    fn allowed(&self) -> bool {
         self.flags & ALLOWED != 0
     }
 }
@@ -393,6 +405,73 @@ fn next(cs: &[Cluster], start: usize, width: f64) -> usize {
     cs.len()
 }
 
+fn fit_joined(
+    text: &str,
+    spans: &[Span<'_>],
+    face: Face<'_>,
+    cs: &[Cluster],
+    start: usize,
+    mut end: usize,
+    width: f64,
+) -> Result<usize, Error> {
+    if end <= start
+        || !width.is_finite()
+        || !(splits_run(cs, start, spans) || splits_run(cs, end, spans))
+    {
+        return Ok(end);
+    }
+    let byte = |index: usize| if index == 0 { 0 } else { cs[index - 1].end };
+    while end > start {
+        let block = resources::ShapedText::prepare(
+            text,
+            face,
+            spans,
+            &[Row { bytes: range(byte(start), byte(end)), cut: None }],
+        )?;
+        if block.measured_line(0, false)?.width <= width || end == start + 1 {
+            return Ok(end);
+        }
+        end = cs[start..end - 1]
+            .iter()
+            .rposition(Cluster::allowed)
+            .map_or(end - 1, |index| start + index + 1);
+    }
+    Ok(end)
+}
+
+// Match Swift's ink correction only when a candidate boundary splits one shaped run.
+fn splits_run(cs: &[Cluster], index: usize, spans: &[Span<'_>]) -> bool {
+    if index == 0 || index >= cs.len() {
+        return false;
+    }
+    let before = &cs[index - 1];
+    let after = &cs[index];
+    if before.allowed() || before.whitespace() || after.whitespace() {
+        return false;
+    }
+    let boundary = before.end;
+    let Some(previous) = boundary.checked_sub(1) else {
+        return false;
+    };
+    let Some(left) = spans.iter().find(|span| {
+        span.bytes.start <= previous && previous < span.bytes.start.saturating_add(span.bytes.count)
+    }) else {
+        return false;
+    };
+    let Some(right) = spans.iter().find(|span| {
+        span.bytes.start <= boundary && boundary < span.bytes.start.saturating_add(span.bytes.count)
+    }) else {
+        return false;
+    };
+    left.attachment.is_none()
+        && right.attachment.is_none()
+        && left.kern == right.kern
+        && left.face.family == right.face.family
+        && left.face.size == right.face.size
+        && left.face.weight == right.face.weight
+        && (left.face.flags & !6) == (right.face.flags & !6)
+}
+
 fn settled(frame: loom_render::Frame, base: [f64; 2], scale: Option<f64>) -> loom_render::Frame {
     let on_pixel = |at: f64| scale.map_or(at, |scale| (at * scale).floor() / scale);
     loom_render::Frame { x: on_pixel(frame.x) + base[0], y: on_pixel(frame.y) + base[1], ..frame }
@@ -475,7 +554,7 @@ pub(super) fn rows(
             },
         };
         let width = width - inset;
-        let end = next(&cs, start, width);
+        let end = fit_joined(text, spans, face, &cs, start, next(&cs, start, width), width)?;
         let is_cut = rows.len() + 1 == limit && end < cs.len() && cut != Cut::Clip;
         let shows_rest = is_cut && matches!(cut, Cut::Middle | Cut::Start) && held(&resolved(&cs, start)[start..]) < width;
         let shown = if shows_rest { cs.len() } else { end };
@@ -574,17 +653,17 @@ pub(super) struct Laid<'a> {
     pub rows: Vec<Row>,
     pub grid: loom_render::text::LineGrid,
     indent: loom_render::text::FirstLineIndent,
-    font: Face<'a>,
+    pub font: Face<'a>,
     end: u32,
     fixed: Option<f64>,
-    spans: Vec<Span<'a>>,
+    pub spans: Vec<Span<'a>>,
     marks: Vec<loom_render::inline::Mark>,
     emoji: Vec<(loom_render::inline::Mark, loom_render::page_paint::ImageRequest<'static>)>,
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
     pictured: Vec<TableRange>,
     links: Vec<super::desktop_highlights::Link<'a>>,
-    quotes: Option<super::desktop_quotes::Layout<'a>>,
+    pub quotes: Option<super::desktop_quotes::Layout<'a>>,
     counts: bool,
     cut_width: Option<f64>,
     narrowest: f64,
@@ -886,13 +965,7 @@ pub(super) fn lay<'a>(
             216 => indent = n.unwrap_or(0.),
             139 => {
                 if let Value::String(id) = p.value {
-                    cut = match request.values.string(id).map_err(|_| Error::Index)? {
-                        "middle" => Cut::Middle,
-                        "head" | "start" => Cut::Start,
-                        "clip" => Cut::Clip,
-                        "balance" => Cut::Balance,
-                        _ => Cut::End,
-                    }
+                    cut = Cut::named(request.values.string(id).map_err(|_| Error::Index)?);
                 }
             }
             _ => {}
@@ -1004,8 +1077,20 @@ pub(super) fn plain<'a>(
 ) -> Result<Laid<'a>, Error> {
     let bytes = TableRange { start: 0, count: text.len().try_into().map_err(|_| Error::Limit)? };
     let spans = vec![Span { bytes, face, gap: 0., kern: 0., attachment: None }];
+    faces(cache, text, spans, face, width, limit, Cut::End)
+}
+
+pub(super) fn faces<'a>(
+    cache: &mut Paragraphs,
+    text: &str,
+    spans: Vec<Span<'a>>,
+    face: Face<'a>,
+    width: f64,
+    limit: usize,
+    cut: Cut,
+) -> Result<Laid<'a>, Error> {
     let (rows, _, cut_width, narrowest, end) =
-        rows(cache, text, &spans, face, width, Inset::First(0.), limit, Cut::End)?;
+        rows(cache, text, &spans, face, width, Inset::First(0.), limit, cut)?;
     let metrics = face.metrics()?;
     let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
     Ok(Laid {
@@ -1130,6 +1215,20 @@ pub(super) fn shape<'a>(
                 }
             }
         }
+    }
+    if let Some(reveal) = request.reveal {
+        let origin = if quotes.is_some() { request.block_origin(measured.size) } else { measured.origin(request) };
+        let reveal_rows = if quotes.is_some() {
+            bands.clone()
+        } else {
+            laid.bands(origin, request, &measured)?
+        };
+        let metrics = laid.line_metrics()?;
+        let leading = (laid.grid.advance() - *height).max(0.);
+        let reveal_bands = laid
+            .lines(&metrics, &reveal_rows)
+            .reveal_bands(&request.text, reveal, output.view(), leading)?;
+        output.place_reveal_bands(reveal_bands);
     }
     if super::desktop_morph::Labels::tracked(request) {
         let origin = if quotes.is_some() { request.block_origin(measured.size) } else { measured.origin(request) };
@@ -1273,6 +1372,58 @@ mod tests {
     }
 
     #[test]
+    fn joined_non_latin_text_backtracks_to_fit_ink() {
+        crate::desktop::text::tests::install_bundled();
+        let text = "شستصظطضر";
+        let face = Face { family: ".SystemUIFont", size: 16., weight: 400., flags: 0, color: 255 };
+        let spans = [Span { bytes: range(0, text.len() as u32), face, gap: 0., kern: 0., attachment: None }];
+        let cs = clusters(&mut Paragraphs::default(), text, &spans).unwrap();
+        let end = 6;
+        let prefix_end = cs[end - 1].end;
+        let block = resources::ShapedText::prepare(
+            text,
+            face,
+            &spans,
+            &[Row { bytes: range(0, prefix_end), cut: None }],
+        )
+        .unwrap();
+        let ink = block.measured_line(0, false).unwrap().width;
+        let advance = cs[..end].iter().map(|cluster| cluster.advance).sum::<f64>();
+        assert!(ink > advance, "the fixture must expose ink beyond cluster advances");
+        let width = (ink + advance) / 2.;
+        assert_eq!(next(&cs, 0, width), end);
+        assert_eq!(fit_joined(text, &spans, face, &cs, 0, end, width).unwrap(), end - 1);
+        let (lines, ..) = rows(&mut Paragraphs::default(), text, &spans, face, width, Inset::First(0.), usize::MAX, Cut::End).unwrap();
+        assert_eq!(lines[0].bytes.count, cs[end - 2].end);
+    }
+
+    #[test]
+    fn cyrillic_joined_text_backtracks_to_fit_ink() {
+        crate::desktop::text::tests::install_bundled();
+        let text = "ивет";
+        let face = Face { family: ".SystemUIFont", size: 22., weight: 400., flags: 0, color: 255 };
+        let spans = [Span { bytes: range(0, text.len() as u32), face, gap: 0., kern: 0., attachment: None }];
+        let cs = clusters(&mut Paragraphs::default(), text, &spans).unwrap();
+        let end = 3;
+        let prefix_end = cs[end - 1].end;
+        let block = resources::ShapedText::prepare(
+            text,
+            face,
+            &spans,
+            &[Row { bytes: range(0, prefix_end), cut: None }],
+        )
+        .unwrap();
+        let ink = block.measured_line(0, false).unwrap().width;
+        let advance = cs[..end].iter().map(|cluster| cluster.advance).sum::<f64>();
+        assert!(ink > advance, "the fixture must expose ink beyond cluster advances");
+        let width = (ink + advance) / 2.;
+        assert_eq!(next(&cs, 0, width), end);
+        assert_eq!(fit_joined(text, &spans, face, &cs, 0, end, width).unwrap(), end - 1);
+        let (lines, ..) = rows(&mut Paragraphs::default(), text, &spans, face, width, Inset::First(0.), usize::MAX, Cut::End).unwrap();
+        assert_eq!(lines[0].bytes.count, cs[end - 2].end);
+    }
+
+    #[test]
     fn a_text_without_letters_draws_one_empty_line() {
         crate::desktop::text::tests::install_bundled();
         let face = Face { family: ".SystemUIFont", size: 14., weight: 400., flags: 0, color: 255 };
@@ -1286,6 +1437,58 @@ mod tests {
         measured.place([0.; 2], loom_render::runtime::Align::Start, false, &mut lines).unwrap();
         assert_eq!((plan.len(), lines.len()), (1, 1));
         assert_eq!((measured.size.width, measured.size.height), (0., grid.advance()));
+    }
+
+    #[test]
+    fn text_reveal_bands_clip_multiline_text() {
+        crate::desktop::text::tests::install_bundled();
+        let source = "Hello world\nSecond line";
+        let face = Face { family: ".SystemUIFont", size: 14., weight: 400., flags: 0, color: 255 };
+        let laid = plain(&mut Paragraphs::default(), source, face, 200., usize::MAX).unwrap();
+        assert_eq!(laid.rows.len(), 2);
+        let mut widths = Vec::new();
+        let measured = laid.measured(&mut widths, 200.).unwrap();
+        let frame = loom_render::Frame { x: 10., y: 20., width: 200., height: 48. };
+        let mut bands = Vec::new();
+        measured
+            .bands([frame.x, frame.y], loom_render::runtime::Align::Start, false, &mut bands)
+            .unwrap();
+        let metrics = laid.line_metrics().unwrap();
+        let leading = (laid.grid.advance() - laid.height).max(0.);
+        let lines = laid.lines(&metrics, &bands);
+
+        let none = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 0., to: 23., progress: 0.0 }, frame, leading)
+            .unwrap();
+        assert_eq!(none, Some(Vec::new()));
+
+        let line1 = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 5., to: 5., progress: 1.0 }, frame, leading)
+            .unwrap()
+            .unwrap();
+        assert_eq!(line1.len(), 1);
+        assert_eq!(line1[0].x, 0.);
+        assert_eq!(line1[0].y, 0.);
+        assert!(line1[0].width > 0. && line1[0].width < frame.width);
+        assert!(line1[0].height > 0. && line1[0].height < frame.height);
+
+        let line2 = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 18., to: 18., progress: 1.0 }, frame, leading)
+            .unwrap()
+            .unwrap();
+        assert_eq!(line2.len(), 2);
+        assert_eq!(line2[0].x, 0.);
+        assert_eq!(line2[0].y, 0.);
+        assert_eq!(line2[0].width, frame.width);
+        assert_eq!(line2[1].x, 0.);
+        assert!((line2[1].y - line2[0].height).abs() < 1e-6);
+        assert!(line2[1].width > 0. && line2[1].width < frame.width);
+        assert!((line2[1].y + line2[1].height - frame.height).abs() < 1e-6);
+
+        let full = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 0., to: 23., progress: 1.0 }, frame, leading)
+            .unwrap();
+        assert_eq!(full, None);
     }
 
     #[test]

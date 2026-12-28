@@ -10,9 +10,17 @@ ScrollView {
             Text("First line\nSecond line").font(size: 13).textAlign(.center)
         }.fillWidth().pixelCenter("round").aboveNatives().id("heading")
         Spacer().frame(height: 10)
+        ViewThatFits {
+            Text("All").frame(width: 140, height: 32)
+            ScrollView(.horizontal) { Text("All").frame(width: 140, height: 32) }
+        }
         LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
             for i in range(60) key i {
-                Rect().fill(i % 2 == 0 ? "#449966" : "#116699").frame(width: 116, height: 154)
+                ZStack {
+                    Rect().fill("#449966").frame(width: 116, height: 154).cornerRadius(16)
+                    Text("250").frame(width: 72, height: 26).background("#ffcc44").cornerRadius(13)
+                    Text("Resale").rotation(45).offset(x: 38, y: -55)
+                }.frame(width: 116, height: 154)
             }
         }.frame(width: 368).margin(leading: 16)
     }

@@ -79,6 +79,7 @@ struct Native {
     root: Option<FocusHandle>,
     focus: Option<FocusHandle>,
     seen: Field,
+    installed: u32,
     placed: Bounds<Pixels>,
 }
 
@@ -237,6 +238,10 @@ pub fn active() -> bool {
     FIELD.with_borrow(|f| f.session != 0 && !f.offered)
 }
 
+pub fn takes_keys() -> bool {
+    active() && FIELD.with_borrow(|f| NATIVE.with_borrow(|n| f.session == n.installed))
+}
+
 pub fn moved() -> bool {
     FIELD.with_borrow(|f| NATIVE.with_borrow(|n| f.session != n.seen.session || f.session != 0 && f.rect != n.placed))
 }
@@ -245,12 +250,14 @@ pub fn install(window: &mut Window, cx: &mut App) {
     let (session, rect) = FIELD.with_borrow(|f| (f.session, f.rect));
     let Some(focus) = NATIVE.with_borrow(|n| n.focus.clone().filter(|_| session != 0 && n.seen.session == session)) else { return };
     window.handle_input(&focus, Session(session), cx);
-    if NATIVE.with_borrow_mut(|n| std::mem::replace(&mut n.placed, rect)) != rect {
+    if NATIVE.with_borrow_mut(|n| {
+        n.installed = session;
+        std::mem::replace(&mut n.placed, rect)
+    }) != rect {
         window.invalidate_character_coordinates();
     }
 }
 
-#[cfg(feature = "capture")]
 pub fn replay(kind: u32, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
     let mut session = Session(FIELD.with_borrow(|f| f.session));
     match kind {

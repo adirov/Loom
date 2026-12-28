@@ -1,6 +1,6 @@
 use super::depth::Depth;
 use super::effects::Effects;
-use super::keyframes::{Channel, Keyframes, Playing, Settling};
+use super::keyframes::{Channel, Keyframes, Playing, Settling, TextReveal};
 use super::letters::{Moment, ShownLetters, Timeline};
 use super::shader::Shader;
 use super::shader_glide::ShaderGlide;
@@ -9,6 +9,7 @@ use super::scene::is_plain;
 use super::update::{Updates, is_near};
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
+use crate::layout::style::flag;
 use crate::layout::tree::{Kind, NIL, Tree, bit};
 use crate::model::Frame;
 use loom_motion::Curve;
@@ -162,6 +163,7 @@ pub struct Shown {
     pub phase: Option<f64>,
     pub shadow_opacity: Option<f64>,
     pub window: Option<super::rect_mask::Window>,
+    pub reveal: Option<TextReveal>,
 }
 
 impl Shown {
@@ -1194,6 +1196,7 @@ pub(crate) struct Traits<'a> {
     pub is_line: bool,
     pub has_dash: bool,
     pub has_conic: bool,
+    pub is_text_revealable: bool,
     pub is_mirrored: bool,
     pub flips: bool,
     pub anchor: [f64; 2],
@@ -1447,6 +1450,9 @@ impl PageLayout {
             has_conic: effects
                 .and_then(|effects| effects.gradient.as_ref())
                 .is_some_and(|gradient| matches!(gradient.shape, super::effects::Shape::Conic { .. })),
+            is_text_revealable: kind == Kind::Text
+                && !self.layout.tree.style(e).has(flag::COUNTER)
+                && effects.and_then(Effects::mask).is_none(),
             is_mirrored: node.has(bit::MIRRORED),
             flips: is_right_to_left && self.poses.get(&e).is_some_and(|pose| pose.flips),
             anchor: anchor.map_or([0.5; 2], |anchor| anchor.unit(is_right_to_left)),
@@ -1510,6 +1516,7 @@ impl PageLayout {
         let restarts = known && self.movers.motions.get(&e).is_some_and(|motion| {
             motion.paint != self.movers.paint && motion.paint != self.movers.paint.wrapping_sub(1)
         }) && self.in_mask(e);
+        let lifts = self.is_lifted(e);
         let (theme, movers) = (&self.theme, &mut self.movers);
         if let Some(motion) = left_motion {
             movers.add(e, motion);
@@ -1693,6 +1700,9 @@ impl PageLayout {
                 motion.letters = letters.map(Box::new);
             }
             shown.window = playing.window(progress, [shown.frame.width, shown.frame.height]);
+            if traits.is_text_revealable && shown.window.is_none() {
+                shown.reveal = playing.reveal(progress);
+            }
             if traits.is_path || matches!(effects.mask(), Some(super::MaskOperand::Path { .. })) {
                 motion.keyed_path = progress.and_then(|u| playing.source.path.as_ref()?.sample(u));
             }
@@ -1711,7 +1721,8 @@ impl PageLayout {
             if let Some(progress) = progress
                 && (play(playing, &traits, &mut shown, theme, blur_limit, progress)
                     || motion.keyed_path.is_some() || motion.mask_progress.is_some()
-                    || motion.shade_progress.is_some() || motion.angle_progress.is_some())
+                    || motion.shade_progress.is_some() || motion.angle_progress.is_some()
+                    || shown.reveal.is_some())
             {
                 is_scrubbed = motions.scrub.is_some();
                 if playing.is_still() {
@@ -1730,7 +1741,10 @@ impl PageLayout {
         if lag == 0.0 && tail == 0.0 {
             movers.naps.visit(e);
         }
-        (wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some()).then_some((shown, wake))
+        if motion.center.runs() && lifts {
+            shown.fill = self.row_moves.backs_lifted(shown.fill);
+        }
+        (wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some() || shown.reveal.is_some()).then_some((shown, wake))
     }
 
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {

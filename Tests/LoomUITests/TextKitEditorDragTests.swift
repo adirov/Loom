@@ -5,16 +5,8 @@ import XCTest
 
 final class TextKitEditorDragTests: XCTestCase {
     private func makeEditor(height: CGFloat = 120) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: 300, height: 120), styleMask: [.borderless], backing: .buffered, defer: true)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: 300, height: height)
-        let editor = LoomTextKitEditor(attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.black])
-        editor.caretBlinkInterval = 0
-        editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
-        editor.attach(to: view)
+        let (editor, view, window) = textKitEditor(CGSize(width: 300, height: 120))
+        view.frame.size.height = height
         return (editor, view, window)
     }
 
@@ -32,7 +24,6 @@ final class TextKitEditorDragTests: XCTestCase {
 
     func testDropFromAnotherSourceInsertsAndSelectsTheText() {
         let (editor, view, window) = makeEditor()
-        window.contentView?.addSubview(view)
         XCTAssertEqual(Set(editor.draggedTypes), [.rtf, .string])
         editor.setAttributedText(NSAttributedString(string: "hello world", attributes: [.font: NSFont.systemFont(ofSize: 15)]))
         let board = pasteboard("big ")
@@ -67,7 +58,6 @@ final class TextKitEditorDragTests: XCTestCase {
 
     func testDraggingTheSelectionWithinTheEditorMovesItAsOneUndoStep() {
         let (editor, view, window) = makeEditor()
-        window.contentView?.addSubview(view)
         editor.setAttributedText(NSAttributedString(string: "one two three", attributes: [.font: NSFont.systemFont(ofSize: 15)]))
         editor.select(NSRange(location: 0, length: 4))
         editor.draggedRange = editor.selection
@@ -83,7 +73,6 @@ final class TextKitEditorDragTests: XCTestCase {
 
     func testCopyWithinTheEditorKeepsTheOriginalAttributes() {
         let (editor, view, window) = makeEditor()
-        window.contentView?.addSubview(view)
         let tag = NSAttributedString.Key("tag")
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: [.font: NSFont.systemFont(ofSize: 15), tag: "value"]))
         editor.select(NSRange(location: 0, length: 4))
@@ -101,7 +90,6 @@ final class TextKitEditorDragTests: XCTestCase {
 
     func testAMoveTheHostRefusesKeepsTheDraggedText() {
         let (editor, view, window) = makeEditor()
-        window.contentView?.addSubview(view)
         editor.setAttributedText(NSAttributedString(string: "one two three", attributes: [.font: NSFont.systemFont(ofSize: 15)]))
         editor.select(NSRange(location: 0, length: 4))
         editor.draggedRange = editor.selection
@@ -130,7 +118,6 @@ final class TextKitEditorDragTests: XCTestCase {
 
     func testScrolledSelectionIncludesTheTrailingLineUntilItShrinks() throws {
         let (editor, view, window) = makeEditor(height: 60)
-        window.contentView?.addSubview(view)
         editor.textInset = CGSize(width: 8, height: 6)
         editor.scrollsWithinBounds = true
         editor.setAttributedText(NSAttributedString(string: "a\nb\nc\nd\n", attributes: editor.defaultAttributes))
@@ -150,7 +137,6 @@ final class TextKitEditorDragTests: XCTestCase {
 
     func testClickInsideTheSelectionWaitsForADragAndCollapsesOnRelease() throws {
         let (editor, view, window) = makeEditor()
-        window.contentView?.addSubview(view)
         editor.setAttributedText(NSAttributedString(string: "one two three", attributes: [.font: NSFont.systemFont(ofSize: 15)]))
         editor.select(NSRange(location: 4, length: 3))
         func event(_ type: NSEvent.EventType, _ index: Int) throws -> NSEvent {

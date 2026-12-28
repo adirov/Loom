@@ -302,6 +302,28 @@ mod tests {
     }
 
     #[test]
+    fn a_shadowed_stroke_masks_both_the_line_and_its_glow() {
+        use crate::desktop::stage::soft::{loom_shade_begin, loom_shade_end};
+
+        let _guard = exclusive();
+        start(1.5);
+        assert!(loom_group_begin(0., 0., 80., 40., false));
+        quad(0., 0., 80., 40., BLUE);
+        loom_group_next();
+        loom_shade_begin();
+        loom_path_begin();
+        loom_path_move(4., 20.);
+        loom_path_line(76., 20.);
+        loom_path_stroke(0x000000ff, 1.5, 0, 0);
+        assert!(loom_shade_end(0., 0., 5., 0x000000ff));
+        assert!(loom_group_end(0, 1.));
+        let [draw] = &pictures()[..] else { panic!() };
+        assert_eq!(color(draw, 40., 20.), [0, 0, 255, 255]);
+        assert!((1..255).contains(&color(draw, 40., 24.)[3]));
+        assert_eq!(color(draw, 40., 39.), [0; 4]);
+    }
+
+    #[test]
     fn a_cut_leaves_a_hole_in_the_group_around_it() {
         let _guard = exclusive();
         start(1.);

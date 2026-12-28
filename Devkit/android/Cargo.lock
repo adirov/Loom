@@ -1869,6 +1869,8 @@ dependencies = [
  "loom-asset-values",
  "loom-audio-mixer",
  "loom-charts",
+ "loom-code-editor",
+ "loom-compiler",
  "loom-game",
  "loom-glass",
  "loom-gltf",
@@ -1897,6 +1899,32 @@ dependencies = [
 [[package]]
 name = "loom-charts"
 version = "0.1.0"
+
+[[package]]
+name = "loom-code-editor"
+version = "0.1.0"
+dependencies = [
+ "loom-compiler",
+ "loom-strings",
+ "loom-text-tools",
+]
+
+[[package]]
+name = "loom-compiler"
+version = "0.1.0"
+dependencies = [
+ "loom-aseprite-import",
+ "loom-game",
+ "loom-numbers",
+ "loom-regex",
+ "loom-shader-program",
+ "loom-sorting",
+ "loom-strings",
+ "loom-svg",
+ "loom-tiled-import",
+ "loom-vectors",
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-game"

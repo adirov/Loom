@@ -1,30 +1,6 @@
 import Foundation
 import LoomCore
 
-public enum LoomBrowserFilter: String, Equatable, CaseIterable {
-    case all
-    case libraries
-    case prelude
-    case stdlib
-    case views
-    case modifiers
-    case timers
-}
-
-public struct LoomBrowserSection: Equatable {
-    public let title: String
-    public let libraryName: String?
-    public let imported: Bool
-    public let items: [LoomDocEntry]
-
-    public init(title: String, libraryName: String? = nil, imported: Bool = false, items: [LoomDocEntry]) {
-        self.title = title
-        self.libraryName = libraryName
-        self.imported = imported
-        self.items = items
-    }
-}
-
 package struct LoomBrowserSearch {
     fileprivate weak var index: LoomCompletionIndex?
     fileprivate var previous: (query: String, trust: LoomTrust, matches: Set<ObjectIdentifier>)?

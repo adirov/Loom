@@ -138,16 +138,54 @@ struct Matrices {
     segments: Segments,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextReveal {
+    pub from: f64,
+    pub to: f64,
+    pub progress: f64,
+}
+
+impl TextReveal {
+    pub fn count(self, total: usize) -> usize {
+        let clamped = |value: f64| {
+            if value.is_finite() {
+                value.round().clamp(0.0, total as f64) as usize
+            } else {
+                0
+            }
+        };
+        let from = clamped(self.from);
+        let to = clamped(self.to);
+        if from == to {
+            return to;
+        }
+        let distance = from.abs_diff(to);
+        let step = (distance / 256).max(1);
+        let strides = (distance - 1) / step + 1;
+        let len = strides + 1;
+        let progress = if self.progress.is_finite() { self.progress.clamp(0.0, 1.0) } else { 0.0 };
+        let index = ((progress * len as f64) as usize).min(len - 1);
+        if index >= strides {
+            to
+        } else if from <= to {
+            from + index * step
+        } else {
+            from - index * step
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keyframes {
     options: KeyframeOptions,
-    numbers: Vec<Numbers>,
+    numbers: Box<[Numbers]>,
     colors: Box<[Colors]>,
     gradients: Option<Box<Gradients>>,
     matrices: Option<Box<Matrices>>,
     pub(super) path: Option<Box<super::motion::path_motion::PathTrack>>,
     rect_mask: Option<Box<super::rect_mask::RectMask>>,
     round_mask: Option<Box<super::rect_mask::RoundMask>>,
+    reveal: Option<Box<[f64; 2]>>,
     restart: u64,
     settle: f64,
     letters: Option<Box<Letters>>,
@@ -203,6 +241,10 @@ impl Keyframes {
         self.numbers.iter().any(|n| n.channel == Channel::StartAngle)
     }
 
+    pub(super) fn reveals(&self) -> bool {
+        self.reveal.is_some()
+    }
+
     pub(super) fn drop_letters(&mut self) {
         self.letters = None;
     }
@@ -218,6 +260,7 @@ impl Keyframes {
             && self.path.is_none()
             && self.rect_mask.is_none()
             && self.round_mask.is_none()
+            && self.reveal.is_none()
             && self.gradients.as_ref().is_none_or(|gradients| {
                 gradients.colors.as_ref().is_none_or(Row::is_constant) && gradients.places.as_ref().is_none_or(Row::is_constant)
             })
@@ -273,6 +316,7 @@ impl Keyframes {
         let mut count = 0;
         let mut numbers = Vec::new();
         let mut masks = Vec::new();
+        let mut reveal = None;
         let mut is_partial = false;
         let mut fall = field(&found, "fall").and_then(|fall| Fall::read(values, fall));
         let texts = match &mut fall {
@@ -298,6 +342,11 @@ impl Keyframes {
             count = count.max(played.len());
             match Channel::named(name) {
                 Some(channel) => numbers.push((name, channel, played)),
+                None if name == "reveal" => {
+                    if let (Some(&first), Some(&last)) = (played.first(), played.last()) {
+                        reveal = Some(Box::new([first, last]));
+                    }
+                }
                 None if name.starts_with("mask") => masks.push((name, played)),
                 None => is_partial = true,
             }
@@ -484,7 +533,7 @@ impl Keyframes {
         {
             letters.copy(values, copies, fall.as_ref(), y.values.len(), &y.segments, theme);
         }
-        let plain = matrices.is_none() && path.is_none() && rect_mask.is_none() && round_mask.is_none() && colors.is_empty() && !shades && !numbers.iter().any(|n| n.channel == Channel::StartAngle) && !is_partial && !drives_control;
+        let plain = matrices.is_none() && path.is_none() && rect_mask.is_none() && round_mask.is_none() && reveal.is_none() && colors.is_empty() && !shades && !numbers.iter().any(|n| n.channel == Channel::StartAngle) && !is_partial && !drives_control;
         Some(Self {
             only_numbers: plain && letters.is_none() && timeline.is_none() && !is_sampled,
             follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,
@@ -496,12 +545,13 @@ impl Keyframes {
             drives_control,
             settle,
             options,
-            numbers,
+            numbers: numbers.into(),
             colors,
             gradients,
             matrices: matrices.map(Box::new),
             rect_mask: rect_mask.map(Box::new),
             round_mask: round_mask.map(Box::new),
+            reveal,
             path: path.map(Box::new),
             restart,
         })
@@ -566,7 +616,7 @@ impl Playing {
 
     pub fn next_letter(&self, own: Option<f64>, now: f64) -> Option<f64> {
         let source = &self.source;
-        let quiet = !source.follows && source.numbers.is_empty() && source.colors.is_empty() && !source.shades();
+        let quiet = !source.follows && source.numbers.is_empty() && source.colors.is_empty() && !source.shades() && !source.reveals();
         let letters = source.letters.as_ref().filter(|_| quiet)?;
         self.clock.wait(letters.next(own?), now)
     }
@@ -624,6 +674,11 @@ impl Playing {
             Some(mask) => Some(mask.sample(progress, size)),
             None => self.source.rect_mask.as_ref()?.sample(progress),
         }
+    }
+
+    pub fn reveal(&self, progress: Option<f64>) -> Option<TextReveal> {
+        let &[from, to] = self.source.reveal.as_deref()?;
+        Some(TextReveal { from, to, progress: progress.unwrap_or(1.0) })
     }
 
     pub fn has(&self, seen: impl Fn(Channel) -> bool) -> bool {
@@ -833,12 +888,12 @@ fn departing_opacity_continues_from_the_captured_phase() {
 fn departure_track(channel: Channel) -> Playing {
     let options = KeyframeOptions { duration: 2., repeat_count: 3., ..Default::default() };
     let track = Arc::new(Keyframes {
-        numbers: vec![Numbers {
+        numbers: Box::new([Numbers {
             channel,
             values: vec![1., 0.],
             peak: 1.,
             segments: Segments::new(2, &options, None),
-        }],
+        }]),
         options,
         colors: Box::default(),
         gradients: None,
@@ -846,6 +901,7 @@ fn departure_track(channel: Channel) -> Playing {
         path: None,
         rect_mask: None,
         round_mask: None,
+        reveal: None,
         restart: 0,
         settle: 0.,
         letters: None,
@@ -869,4 +925,22 @@ fn departing_scale_keeps_the_original_pivot_and_clock() {
     assert_eq!(zoom.sample(11.), Some((1., center)));
     assert_eq!(zoom.sample(11.5), Some((0.5, center)));
     assert_eq!(zoom.sample(12.5), Some((1.5, center)));
+}
+
+#[test]
+fn text_reveal_counts_match_swift_stride_steps() {
+    let forward = |progress| TextReveal { from: 0., to: 10., progress }.count(10);
+    assert_eq!(forward(0.0), 0);
+    assert_eq!(forward(0.5), 5);
+    assert_eq!(forward(1.0), 10);
+    let reverse = |progress| TextReveal { from: 10., to: 0., progress }.count(10);
+    assert_eq!(reverse(0.0), 10);
+    assert_eq!(reverse(0.5), 5);
+    assert_eq!(reverse(1.0), 0);
+    assert_eq!(TextReveal { from: 5., to: 5., progress: 0.4 }.count(10), 5);
+    assert_eq!(TextReveal { from: -4., to: 99., progress: 1.0 }.count(12), 12);
+    assert_eq!(TextReveal { from: 0., to: 10., progress: 0.5 }.count(0), 0);
+    assert_eq!(TextReveal { from: 0., to: 600., progress: 0.0 }.count(600), 0);
+    assert_eq!(TextReveal { from: 0., to: 600., progress: 0.5 }.count(600), 300);
+    assert_eq!(TextReveal { from: 0., to: 600., progress: 1.0 }.count(600), 600);
 }

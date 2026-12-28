@@ -175,7 +175,7 @@ struct Node {
 
 impl Node {
     fn is_plain(&self) -> bool {
-        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE)
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP)
     }
 
     fn keeps_its_look(&self) -> bool {
@@ -288,7 +288,7 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         (node.operands.as_ptr().cast(), node.operands.len() * size_of::<f64>())
     } else if event == 2 && !node.stops.is_empty() {
         (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
-    } else if event == 2 && matches!(node.style.kind, 20 | 21) {
+    } else if event == 2 && matches!(node.style.kind, 20 | 21) || event == 0 && node.style.kind == VECTOR_BITMAP {
         (
             node.path.as_ptr().cast(),
             node.path.len() * size_of::<[f64; 7]>(),
@@ -566,6 +566,8 @@ const PINNED: u32 = 43;
 const DISPLACEMENT: u32 = 44;
 const GLASS_GROUP: u32 = 46;
 const FIN_CYCLE: u32 = 47;
+const ROTATING_ARC: u32 = 48;
+const VECTOR_BITMAP: u32 = 49;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
 const ROW_PIN: u16 = 292;
@@ -811,6 +813,23 @@ struct OwnBlur {
     opacity: f64,
     turn: Option<Affine>,
     shadow: Option<([f64; 2], f64, [f64; 4])>,
+}
+
+fn artwork_frame(commands: &[loom_runtime::display::Command], instance: u32) -> Option<Frame> {
+    let mut frame = None;
+    for cmd in commands {
+        let next = match cmd.step {
+            Step::Group { effect: Effect::Opacity(_) | Effect::Blur(_), .. } if cmd.instance == instance => continue,
+            Step::Fill { shell, .. } | Step::Shade { shell, .. } | Step::Border { shell, .. } => shell.frame,
+            Step::Path { frame, .. } => frame,
+            Step::Content(op) => op.frame(),
+            _ => return None,
+        };
+        if frame.replace(next).is_some_and(|previous| previous != next) {
+            return None;
+        }
+    }
+    frame
 }
 
 fn plain_blur(cmd: &loom_runtime::display::Command) -> Option<Shell> {
@@ -1318,7 +1337,7 @@ impl Presenter {
             let mut shape_fill = None;
             let mut end = None;
             match cmd.step {
-                Step::Letters { .. } => continue,
+                Step::Letters { .. } | Step::RowLabel { .. } => continue,
                 Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => continue,
                 Step::Dust { specks, frame, opacity } => {
                     if !particles::dust(&mut node, frame, scale, opacity, specks.slice(&scene.specks)?, &mut dust_budget) {
@@ -1343,6 +1362,7 @@ impl Presenter {
                         style.radii = [size / 2.; 4];
                     }
                 }
+                _ if surface.is_some() && item.kind == Kind::Segments as u8 => continue,
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
@@ -1946,6 +1966,11 @@ impl Presenter {
                 }
                 Step::Group { effect, end: stop } => {
                     end = Some(stop as usize);
+                    if matches!(effect, Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_))
+                        && let Some(frame) = artwork_frame(scene.commands.get(i + 1..stop as usize)?, cmd.instance)
+                    {
+                        style.rect(snap_frame(frame));
+                    }
                     match effect {
                         Effect::Clip(shell) => {
                             let mut placed = snap_shell(shell);
@@ -2137,10 +2162,11 @@ impl Presenter {
                             if let Some((turns, [x, y])) = scene.loop_at(i) {
                                 let (x, y) = (x + dx, y + dy);
                                 (style.frame[0], style.frame[1]) = (x, y);
-                                style.args[4] += x * t.a + y * t.c - x;
-                                style.args[5] += x * t.b + y * t.d - y;
                                 node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
                             }
+                            let [x, y, ..] = style.frame;
+                            style.args[4] += x * t.a + y * t.c - x;
+                            style.args[5] += x * t.b + y * t.d - y;
                         }
                         Effect::Shadow {
                             offset,
@@ -2268,7 +2294,7 @@ impl Presenter {
                             copies.open(cmd.element, i, stop as usize);
                             shimmer_done.clear();
                         }
-                        Effect::Shader { .. } => return None,
+                        Effect::Shader { .. } | Effect::TextReveal { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             (style.flags, node.name) = mixed(mode, item.properties.slice(s.session.properties())?, s.session.values())?;
@@ -2409,9 +2435,16 @@ impl Presenter {
                             }
                             let frame = snap_frame(frame);
                             style.rect(frame);
-                            if !s.session.values().truth(last(113)).unwrap_or(false)
-                                && let Some(layers) = self.vectors.layers(&s, cmd.element, op, frame)
-                            {
+                            let raster = s.session.values().truth(last(113)).unwrap_or(false);
+                            let layers = self.vectors.layers(&s, cmd.element, op, frame);
+                            if raster && let Some(path) = layers.as_deref().and_then(|paths| vectors::bitmap(paths, frame, scale)) {
+                                *style = path.style.clone();
+                                style.rect(frame);
+                                style.kind = VECTOR_BITMAP;
+                                style.flags |= u32::from(s.session.values().truth(last(150)).unwrap_or(false)) << 8;
+                                style.args[5] = scale;
+                                node.path = path.path.clone();
+                            } else if !raster && let Some(layers) = layers {
                                 style.kind = 4;
                                 node.children = tree.take_children();
                                 for mut path in layers.iter().cloned() {
@@ -2444,6 +2477,18 @@ impl Presenter {
                     style.rect(frame);
                     style.args[..2].copy_from_slice(&[picture.width as f64,picture.height as f64]);
                     node.rgba = Some(picture.pixels.clone());
+                }
+                Step::Control { kind: Kind::InfiniteProgress, frame }
+                | Step::Path { frame, fill: None, stroke: Some(_), .. }
+                    if item.kind == Kind::InfiniteProgress as u8 =>
+                {
+                    let (arc, ink, timing) = s.layout.progress_ring(scene, cmd.element, frame)?;
+                    style.kind = ROTATING_ARC;
+                    style.rect(frame);
+                    style.color = ink;
+                    style.radii = timing;
+                    style.args[..5].copy_from_slice(&arc);
+                    style.args[5] = scale;
                 }
                 Step::Control { kind, frame } => {
                     let frame = if kind == Kind::StepSlider {
@@ -2500,18 +2545,6 @@ impl Presenter {
                     style.color[3] = 1.;
                     node.operands = tree.take_operands();
                     node.operands.extend((0..FIN_COUNT).map(|i| fin_alpha(i, 0).max(STOPPED_ALPHA)));
-                }
-                Step::Path { frame, fill: None, stroke: Some(_), .. }
-                    if item.kind == Kind::InfiniteProgress as u8 =>
-                {
-                    if i > 0 && scene.commands.get(i - 1).is_some_and(|prior| {
-                        prior.instance == cmd.instance
-                            && matches!(prior.step, Step::Path { fill: None, stroke: Some(_), .. })
-                    }) {
-                        continue;
-                    }
-                    style.control(frame, item.kind);
-                    node.resource = s.resources;
                 }
                 Step::Path {
                     path,

@@ -37,6 +37,7 @@ impl FrameState {
 
     pub(super) fn trade_outcome(&mut self, other: &mut Self) {
         std::mem::swap(&mut self.animation_ms, &mut other.animation_ms);
+        std::mem::swap(&mut self.asked_curve, &mut other.asked_curve);
         std::mem::swap(&mut self.effects, &mut other.effects);
         std::mem::swap(&mut self.hovered, &mut other.hovered);
         std::mem::swap(&mut self.moved, &mut other.moved);

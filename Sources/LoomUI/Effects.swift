@@ -128,10 +128,6 @@ public enum LoomEffects {
 
     static func field(_ v: Value, _ name: String) -> Value? { LoomSurfaceValues.field(v, name) }
 
-    static func rotation3D(_ v: Value) -> CATransform3D? {
-        LoomRotation3D(v).map { CATransform3D($0.transform) }
-    }
-
     static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
         LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)
     }

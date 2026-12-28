@@ -22,6 +22,11 @@ fn text<'a>(session: &'a Session<'_>, at: usize, key: u16) -> Option<&'a str> {
         .find(|p| p.key == key).and_then(|p| match p.value { Value::String(id) => session.values().string(id).ok(), _ => None })
 }
 
+pub(super) fn is_layer(session: &Session<'_>, at: usize) -> bool {
+    session.instances().get(at).is_some_and(|item| item.kind == Kind::Media as u8)
+        && text(session, at, 29).is_some_and(|source| source.starts_with("layer:"))
+}
+
 pub(super) fn is_slot(session: &Session<'_>, at: usize) -> bool { ancestry(session, at).is_some() }
 
 fn ancestry(session: &Session<'_>, at: usize) -> Option<Ancestry> {
@@ -83,11 +88,12 @@ fn pin(session: &Session<'_>, at: usize) -> u64 {
 pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
     let session = page.snapshot().ok()?.session;
     let instances = session.instances();
-    let order = if instances.iter().filter(|i| matches!(Kind::from_code(i.kind), Some(Kind::Media | Kind::TextField))).take(2).count() > 1 {
+    let mut order = if instances.iter().filter(|i| matches!(Kind::from_code(i.kind), Some(Kind::Media | Kind::TextField))).take(2).count() > 1 {
         page.snapshot().ok()?.layout.platform_paint_order()
     } else {
         instances.iter().enumerate().filter(|(_, i)| matches!(Kind::from_code(i.kind), Some(Kind::Media | Kind::TextField))).map(|(i, _)| i as u32).collect()
     };
+    order.retain(|&at| !is_layer(session, at as usize));
     w.count(order.len())?;
     for at in order {
         let at = at as usize;

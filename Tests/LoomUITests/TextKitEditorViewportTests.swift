@@ -13,21 +13,14 @@ final class TextKitEditorViewportTests: XCTestCase {
     }
 
     private func makeEditor(height: CGFloat = 40) -> (editor: LoomTextKitEditor, view: LoomView, sink: WheelSink, window: NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        let sink = WheelSink(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        let (editor, view, window) = textKitEditor(CGSize(width: 200, height: 200), font: font)
+        let sink = WheelSink(frame: view.frame)
         window.contentView?.addSubview(sink)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: 200, height: height)
+        view.frame.size.height = height
         sink.addSubview(view)
-        let editor = LoomTextKitEditor(attributes: [.font: font, .foregroundColor: NSColor.black])
-        editor.caretBlinkInterval = 0
-        editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
         editor.scrollsWithinBounds = true
         editor.scrollBounceDuration = 0
-        editor.attach(to: view)
+        editor.layout()
         window.makeFirstResponder(view)
         return (editor, view, sink, window)
     }

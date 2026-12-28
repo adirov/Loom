@@ -2197,7 +2197,7 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
             item.clip = item.clip.intersect(&clip);
         }
         s.frame.items.append(&mut content);
-        if !s.layers.open.is_empty() {
+        if s.layers.is_open() || s.draws_in_software() {
             drawn.iter_mut().for_each(|drawn| drawn.item += moved);
             s.layers.drawn.append(&mut drawn);
         }

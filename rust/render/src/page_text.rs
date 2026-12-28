@@ -70,6 +70,7 @@ pub struct TextRequest<'a> {
     pub indents_from_right: bool,
     pub is_keyframed: bool,
     pub uncovered: f64,
+    pub reveal: Option<crate::runtime::TextReveal>,
 }
 
 #[derive(Clone, Copy)]
@@ -81,6 +82,7 @@ pub struct TextPlace {
     pub natural: bool,
     pub indents_from_right: bool,
     pub uncovered: f64,
+    pub reveal: Option<crate::runtime::TextReveal>,
 }
 
 #[derive(Clone, Copy)]
@@ -107,6 +109,7 @@ pub struct TextFastKey {
     pub natural: bool,
     pub indents_from_right: bool,
     pub uncovered: f64,
+    pub reveal: Option<crate::runtime::TextReveal>,
 }
 
 pub struct TextLayerKey<'a> {
@@ -129,10 +132,10 @@ pub fn requested<T>(
     requested_with_font(session, instance, properties, font, text, spans, place, visit)
 }
 
-fn smooth_fonts(session: &Session<'_>, properties: &[EvaluatedProperty]) -> Result<bool, Error> {
+fn smooth_fonts(values: Values<'_>, properties: &[EvaluatedProperty]) -> Result<bool, Error> {
     let smooth = properties.iter().rev()
         .find(|p| p.key == 145 && p.action.is_none())
-        .map(|p| session.values().truth(p.value));
+        .map(|p| values.truth(p.value));
     Ok(smooth.transpose().map_err(|_| Error::Index)?.unwrap_or(false))
 }
 
@@ -147,18 +150,44 @@ pub fn requested_with_font<T>(
     visit: impl FnOnce(TextRequest<'_>) -> T,
 ) -> Result<T, Error> {
     let item = session.instances().get(instance as usize).ok_or(Error::Index)?;
+    let owner = (item.kind, item.identity, instance);
+    owned(owner, session.values(), properties, font, text, spans, place, visit)
+}
+
+pub fn requested_alone<T>(
+    values: Values<'_>,
+    properties: &[EvaluatedProperty],
+    font: crate::page_font::PageFont<'_>,
+    text: String,
+    spans: Value,
+    place: TextPlace,
+    visit: impl FnOnce(TextRequest<'_>) -> T,
+) -> Result<T, Error> {
+    let owner = (crate::Kind::Text as u8, InstanceId(0), 0);
+    owned(owner, values, properties, font, text, spans, place, visit)
+}
+
+fn owned<T>(
+    (kind, identity, instance): (u8, InstanceId, u32),
+    values: Values<'_>,
+    properties: &[EvaluatedProperty],
+    font: crate::page_font::PageFont<'_>,
+    text: String,
+    spans: Value,
+    place: TextPlace,
+    visit: impl FnOnce(TextRequest<'_>) -> T,
+) -> Result<T, Error> {
     let style = properties
         .iter()
         .rev()
         .find(|p| p.key == 67 && p.action.is_none())
         .map_or(Value::Null, |p| p.value);
-    let smooth_fonts = smooth_fonts(session, properties)?;
-    session
-        .values()
+    let smooth_fonts = smooth_fonts(values, properties)?;
+    values
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
             visit(TextRequest {
-                kind: item.kind,
-                identity: item.identity,
+                kind,
+                identity,
                 instance,
                 text,
                 spans,
@@ -166,7 +195,7 @@ pub fn requested_with_font<T>(
                 font,
                 smooth_fonts,
                 span_values,
-                values: session.values(),
+                values,
                 inner: place.inner,
                 color: place.color,
                 suffix: place.suffix,
@@ -175,6 +204,7 @@ pub fn requested_with_font<T>(
                 indents_from_right: place.indents_from_right,
                 is_keyframed: false,
                 uncovered: place.uncovered,
+                reveal: place.reveal,
             })
         })
         .map_err(|_| Error::Resource)
@@ -350,6 +380,7 @@ pub struct TextOutput<'a> {
     shift: &'a mut f64,
     dissolved: &'a mut Option<f32>,
     outset: f64,
+    reveal_bands: &'a mut Option<Vec<Frame>>,
 }
 
 pub const OUTSET: [f64; 2] = [2., 3.];
@@ -381,6 +412,18 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
 }
 
 impl<'a> TextOutput<'a> {
+    pub fn view(&self) -> Frame {
+        self.view
+    }
+
+    pub fn place_reveal_bands(&mut self, bands: Option<Vec<Frame>>) {
+        *self.reveal_bands = bands;
+    }
+
+    pub fn current_reveal_bands(&self) -> Option<&[Frame]> {
+        self.reveal_bands.as_deref()
+    }
+
     pub fn active_field(&self) -> Option<&'a field_display::ActiveField> {
         self.active
     }
@@ -622,6 +665,7 @@ struct Entry {
     shift: f64,
     parts: TableRange,
     dissolved: Option<f32>,
+    reveal_bands: Option<TableRange>,
 }
 
 #[derive(Clone, Copy)]
@@ -653,6 +697,7 @@ pub struct PageText {
     parts: Vec<TextPart>,
     pictures: Vec<Picture>,
     icons: Vec<IconMark>,
+    reveal_bands: Vec<Frame>,
     slides: SearchSlides,
     field: FieldView,
     font_slots: Vec<u16>,
@@ -666,6 +711,13 @@ fn appended(start: usize, end: usize) -> Result<TableRange, Error> {
         start: start as u32,
         count: (end - start) as u32,
     })
+}
+
+fn push_reveal_bands(into: &mut Vec<Frame>, bands: Option<Vec<Frame>>) -> Result<Option<TableRange>, Error> {
+    let Some(bands) = bands else { return Ok(None) };
+    let start = into.len();
+    into.extend(bands);
+    appended(start, into.len()).map(Some)
 }
 
 #[derive(Clone, Copy)]
@@ -743,8 +795,9 @@ impl PageText {
         self.parts.clear();
         self.pictures.clear();
         self.icons.clear();
+        self.reveal_bands.clear();
         self.font_slots.clear();
-        self.slides.begin(s.layout);
+        self.slides.begin(s.session_id, s.layout);
         let mut fonts = Vec::with_capacity(8);
         let session_revision = s.session.revision();
         let reused = if s.session.rearranged().is_some() {
@@ -766,10 +819,12 @@ impl PageText {
                 .instances()
                 .get(layer.instance as usize)
                 .ok_or(Error::Index)?;
-            if let Some(before) = before {
+            let reveal = s.display.drawing().and_then(|scene| scene.reveal(layer.instance));
+            if let Some(before) = before.filter(|_| reveal.is_none()) {
                 let (lines, backgrounds, spoilers) = (self.lines.len(), self.backgrounds.len(), self.spoilers.len());
                 let quotes = self.quotes.len();
                 let (mut clip, mut shift) = (None, 0.);
+                let mut reveal_bands = None;
                 let mut output = TextOutput {
                     first_line: lines,
                     view: layer.frame,
@@ -795,6 +850,7 @@ impl PageText {
                     shift: &mut shift,
                     dissolved: &mut None,
                     outset: OUTSET[1],
+                    reveal_bands: &mut reveal_bands,
                     active: None,
                     view_of_field: &mut self.field,
                 };
@@ -814,6 +870,7 @@ impl PageText {
                         shift,
                         parts: empty,
                         dissolved: None,
+                        reveal_bands: None,
                     });
                     return Ok(());
                 }
@@ -847,6 +904,7 @@ impl PageText {
                     shift: 0.,
                     parts: empty,
                     dissolved: None,
+                    reveal_bands: None,
                 });
                 return Ok(());
             }
@@ -868,6 +926,7 @@ impl PageText {
             let mut shift = 0.;
             let parts = self.parts.len();
             let mut dissolved = None;
+            let mut reveal_bands = None;
             let natural = s.layout.paint(layer.element).natural;
             let indents_from_right = s.layout.indents_from_right(layer.element);
             let uncovered = s.layout.uncovered(layer.element);
@@ -913,6 +972,7 @@ impl PageText {
                     natural,
                     indents_from_right,
                     uncovered,
+                    reveal,
                 };
                 let mut output = TextOutput {
                     first_line: lines,
@@ -941,6 +1001,7 @@ impl PageText {
                     shift: &mut shift,
                     dissolved: &mut dissolved,
                     outset: OUTSET[1],
+                    reveal_bands: &mut reveal_bands,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
@@ -956,6 +1017,7 @@ impl PageText {
                         shift,
                         parts: appended(parts, self.parts.len())?,
                         dissolved,
+                        reveal_bands: push_reveal_bands(&mut self.reveal_bands, reveal_bands)?,
                     });
                     return Ok(());
                 }
@@ -989,6 +1051,7 @@ impl PageText {
                         shift,
                         parts: appended(parts, self.parts.len())?,
                         dissolved,
+                        reveal_bands: push_reveal_bands(&mut self.reveal_bands, reveal_bands)?,
                     });
                     return Ok(());
                 }
@@ -1004,6 +1067,7 @@ impl PageText {
                     natural,
                     indents_from_right,
                     uncovered,
+                    reveal,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(cache, layer, None, request, Some(&key), &mut output)
@@ -1056,6 +1120,7 @@ impl PageText {
                     natural,
                     indents_from_right,
                     uncovered,
+                    reveal: None,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(
@@ -1091,6 +1156,7 @@ impl PageText {
                             shift: &mut shift,
                             dissolved: &mut dissolved,
                             outset: OUTSET[1],
+                            reveal_bands: &mut reveal_bands,
                         },
                     )
                 })??;
@@ -1109,6 +1175,7 @@ impl PageText {
                 shift,
                 parts: appended(parts, self.parts.len())?,
                 dissolved,
+                reveal_bands: push_reveal_bands(&mut self.reveal_bands, reveal_bands)?,
             });
             Ok(())
         })?;
@@ -1157,7 +1224,7 @@ impl PageText {
                         spans: Value::Null,
                         properties,
                         font: crate::page_font::PageFont::read(s.session, instance)?,
-                        smooth_fonts: smooth_fonts(s.session, properties)?,
+                        smooth_fonts: smooth_fonts(s.session.values(), properties)?,
                         span_values: s.session.values(),
                         values: s.session.values(),
                         inner: Frame {
@@ -1173,6 +1240,7 @@ impl PageText {
                         indents_from_right: s.layout.indents_from_right(element),
                         is_keyframed: true,
                         uncovered: 0.,
+                        reveal: None,
                     };
                     let first = self.lines.len();
                     shape(&layer, request, &mut TextOutput {
@@ -1202,6 +1270,7 @@ impl PageText {
                         shift: &mut 0.,
                         dissolved: &mut None,
                         outset: OUTSET[1],
+                        reveal_bands: &mut None,
                     })?;
                     let lines = appended(first, self.lines.len())?;
                     last = Some((text, lines, color));
@@ -1241,6 +1310,16 @@ impl PageText {
             .binary_search_by_key(&layer.instance, |item| item.instance)
             .map(|n| self.entries[n])
             .map_err(|_| Error::Resource)
+    }
+    pub fn reveal_bands(&self, instance: u32) -> Result<Option<&[Frame]>, Error> {
+        self.revision.ok_or(Error::Resource)?;
+        let Ok(index) = self.entries.binary_search_by_key(&instance, |item| item.instance) else {
+            return Ok(None);
+        };
+        let Some(range) = self.entries[index].reveal_bands else {
+            return Ok(None);
+        };
+        range.slice(&self.reveal_bands).ok_or(Error::Index).map(Some)
     }
     pub fn layer(&self, layer: &DisplayLayer) -> Result<TextLayer<'_>, Error> {
         let entry = self.entry(layer)?;

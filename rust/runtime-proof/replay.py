@@ -16,15 +16,19 @@ def prepare(swift, row, directory, profile):
     source = Path(row["page"])
     if uses_telegram(source, Path(row["bundle"]), profile):
         env["LOOM_PROOF_PROFILE"] = str(profile)
-    hosts = directory / "hosts"
-    hosts.write_bytes(b"")
-    with tempfile.TemporaryFile(dir=directory) as stream:
-        subprocess.run([swift, "project", row["bundle"], hosts], stdout=stream,
-                       stderr=subprocess.PIPE, check=True, timeout=240, env=env)
-        stream.seek(0)
-        with gzip.open(directory / "steps.tmp", "wb", compresslevel=1) as compressed:
-            shutil.copyfileobj(stream, compressed)
-    (directory / "steps.tmp").replace(directory / "steps.gz")
+    with tempfile.TemporaryDirectory(dir=directory) as temporary:
+        staged = Path(temporary)
+        hosts = staged / "hosts"
+        hosts.write_bytes(b"")
+        steps = staged / "steps.tmp"
+        with tempfile.TemporaryFile(dir=staged) as stream:
+            subprocess.run([swift, "project", row["bundle"], hosts], stdout=stream,
+                           stderr=subprocess.PIPE, check=True, timeout=240, env=env)
+            stream.seek(0)
+            with gzip.open(steps, "wb", compresslevel=1) as compressed:
+                shutil.copyfileobj(stream, compressed)
+        hosts.replace(directory / "hosts")
+        steps.replace(directory / "steps.gz")
 
 
 def host_environment(swift, bundle, directory, strings=None):

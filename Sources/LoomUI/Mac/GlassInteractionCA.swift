@@ -100,7 +100,7 @@ extension CALayer: LoomGlassMemberLayer {
     var unpressedShift: CGPoint? {
         guard let pressed = self as? LoomLayer, pressed.pressTransform != nil else { return nil }
         let geometry = LoomGlassPlacementGeometry(pressed)
-        let style = pressed.owner.flatMap { Renderer.localTransform($0, $0.style, pose: true) } ?? CATransform3DIdentity
+        let style = pressed.owner.flatMap { LoomPluginLayerPose.local($0, $0.style, pose: true) } ?? CATransform3DIdentity
         return CGPoint(x: geometry.origin.x - geometry.bounds.minX + style.m41, y: geometry.origin.y - geometry.bounds.minY + style.m42)
     }
 }
@@ -202,7 +202,7 @@ final class LoomGlassTouch {
 
     static func apply(_ l: LoomLayer, _ press: CATransform3D?, spring: LoomSpring?) {
         l.pressTransform = press
-        let style = l.owner.flatMap { Renderer.localTransform($0, $0.style, pose: true) } ?? CATransform3DIdentity
+        let style = l.owner.flatMap { LoomPluginLayerPose.local($0, $0.style, pose: true) } ?? CATransform3DIdentity
         let target = press.map { CATransform3DConcat(style, $0) } ?? style
         LoomLayerTransaction.begin(animated: false)
         let from = l.presentation()?.transform ?? l.transform

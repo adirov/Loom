@@ -157,12 +157,12 @@ class OpenStageTestCase: DesktopStageTextTestCase {
 
     func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
 
-    func makeMenu(_ entries: [LoomMenuEntry], context: LoomUIContext = LoomUIContext(theme: .light, localize: { $0 })) throws -> LoomMenuPresenter {
+    func makeMenu(_ entries: [LoomMenuEntry], context: LoomUIContext = LoomUIContext(theme: .light, localize: { $0 }), consumeOutsideClick: Bool = false) throws -> LoomMenuPresenter {
         let rows = try LoomCompiler.compile("""
         state items = []
         VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
         """)
-        return LoomMenuPresenter(entries: entries, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+        return LoomMenuPresenter(entries: entries, style: .init(backdrop: .veil, dark: false, fill: .white, consumeOutsideClick: consumeOutsideClick)) { items in
             LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
         }
     }

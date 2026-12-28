@@ -6,7 +6,7 @@ use loom_render::{
     runtime::{Align, Size, Theme},
     text::{
         AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, ShownText, TextAnswer, TextHost,
-        TextItem, TextLink, TextPress, TextSpot, Value, Values,
+        TextItem, TextLink, TextPress, TextQueries, TextSpot, Value, Values,
     },
 };
 use std::collections::HashMap;
@@ -132,7 +132,7 @@ impl DesktopMeasurer {
     }
 }
 
-fn place(width: f64) -> TextPlace {
+pub(super) fn place(width: f64) -> TextPlace {
     TextPlace {
         inner: Frame {
             width,
@@ -144,6 +144,7 @@ fn place(width: f64) -> TextPlace {
         natural: false,
         indents_from_right: false,
         uncovered: 0.,
+        reveal: None,
     }
 }
 
@@ -178,6 +179,7 @@ impl DesktopMeasurer {
             natural: spot.natural,
             indents_from_right: spot.indents_from_right,
             uncovered: spot.uncovered,
+            reveal: None,
         };
         let props = item.properties.slice(session.properties())?;
         requested(session, spot.instance, props, spot.text, spot.spans, place, |request| {
@@ -201,6 +203,10 @@ impl DesktopMeasurer {
 }
 
 impl TextHost for DesktopMeasurer {
+    fn text_queries(&self) -> Option<TextQueries> {
+        Some(super::desktop_queries::answer)
+    }
+
     fn marker_width(&mut self, size: f32) -> Option<f64> {
         self.label_width("A", size, 400.)
     }
@@ -253,6 +259,10 @@ impl TextHost for DesktopMeasurer {
             Some((size.width, laid.rows.len()))
         })
         .ok()?
+    }
+
+    fn icon_size(&mut self, name: &str) -> Option<Size> {
+        self.pictures.natural(name, None).filter(|s| s.width > 0. && s.height > 0.)
     }
 
     fn image(&mut self, name: &str) -> Size {

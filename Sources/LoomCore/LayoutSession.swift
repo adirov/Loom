@@ -1,20 +1,6 @@
 import Foundation
 import LoomGeometry
 
-public struct LoomListStamps {
-    private let lists: [(list: Element, stamp: UInt32)]
-    private let generation: Int
-
-    public init(_ runtime: LoomRuntime) {
-        lists = runtime.lazyForEaches.map { ($0, $0.styleStamp) }
-        generation = runtime.lazyListGeneration
-    }
-
-    public func differ(in runtime: LoomRuntime) -> Bool {
-        runtime.lazyListGeneration != generation || lists.contains { $0.list.styleStamp != $0.stamp }
-    }
-}
-
 public final class LoomLayoutSession {
     public let runtime: LoomRuntime
     public let engine: LayoutEngine
@@ -83,7 +69,7 @@ public final class LoomLayoutSession {
     }
 
     public func runAppearanceHandlers() -> Bool {
-        appearances?.update(runtime, engine: engine) ?? false
+        appearances?.update(runtime, switches: engine.alternativeSwitchCount) ?? false
     }
 
     public func size(maxWidth: CGFloat) -> CGSize {
@@ -428,89 +414,6 @@ public final class LoomLayoutSession {
         func isHidden(_ pin: LoomScrollPin) -> Bool { pin.rows.first.map { isHeld($0.list) } == true }
         hiddenPins = pins.filter(isHidden)
         return pins.filter { !isHidden($0) }.map { $0.at($0.scroll.scrollPosition) }
-    }
-}
-
-public extension Element {
-    var textRuns: LoomParsedSpans {
-        let s = style
-        if s.markdown.isEmpty {
-            switch s.spans {
-            case .null: return LoomParsedSpans(plain: s.rawText)
-            case let .spans(parsed): return parsed
-            default: return LoomParsedSpans(LoomSpans.parse(s.spans))
-            }
-        }
-        if s.spans.isNull && s.markdown == LoomRichMarkdown.mode {
-            return LoomParsedSpans(LoomRichMarkdown.parse(s.rawText))
-        }
-        let spans = s.spans.isNull ? Value.spans(LoomParsedSpans(plain: s.rawText)) : s.spans
-        return LoomParsedSpans(LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk,
-                                               linkWeight: s.markdownLink))
-    }
-}
-
-struct RowWindow {
-    let rows: Element
-    let scroll: Element?
-    let horizontal: Bool
-    let translation: CGFloat
-    let top: CGFloat
-    let length: CGFloat
-
-    init?(_ rows: Element, in viewport: CGSize) {
-        guard let list = rows.layoutParent, rows.rowCount > 0, rows.rowOffsets.count == rows.rowCount else { return nil }
-        let horizontal = list.kind == .hlist
-        let leading = list.style.logicalPadding.leading
-        var origin = horizontal ? leading : list.style.padding.top
-        var node = list
-        var scroll: Element?
-        var translation: CGFloat = 0
-        var distorted = false
-        while true {
-            let style = node.style
-            origin += horizontal ? node.frame.minX : node.frame.minY
-            translation += horizontal ? style.offsetX : style.offsetY
-            distorted = distorted || style.rotation != 0 || style.scale != 1 || style.scaleX != 1 || style.scaleY != 1 || style.flipsForRightToLeft
-            guard let parent = node.layoutParent else { break }
-            if parent.kind == (horizontal ? .hscroll : .scroll) {
-                scroll = parent
-                break
-            }
-            node = parent
-        }
-        let frame = scroll?.frame.size ?? viewport
-        let offset = scroll?.scrollPosition ?? 0
-        self.rows = rows
-        self.scroll = scroll
-        self.horizontal = horizontal
-        self.translation = translation
-        let mirroredExtent = horizontal && list.rightToLeft ? list.frame.width - 2 * leading : nil
-        length = distorted ? .infinity : horizontal ? frame.width : frame.height
-        if distorted { top = 0 } else if let mirroredExtent { top = mirroredExtent - offset + origin + translation - length } else { top = offset - origin - translation }
-    }
-
-    var shownRows: Range<Int> {
-        let first = firstBuiltRow(from: top)
-        return first..<max(first, rows.rowOffsets.prefixEnd { $0 < top + length })
-    }
-
-    func firstRow(from position: CGFloat) -> Int {
-        let row = max(0, rows.rowOffsets.prefixEnd { $0 <= position } - 1)
-        return rows.isLazyGrid ? rows.gridRowStart(row) : row
-    }
-
-    func firstBuiltRow(from position: CGFloat) -> Int { position >= rows.totalHeight && rows.totalHeight > 0 ? rows.rowCount : firstRow(from: position) }
-}
-
-extension Element {
-    var isConcealed: Bool {
-        var node: Element? = self
-        while let current = node {
-            if current.style.hidden { return true }
-            node = current.parent
-        }
-        return isInactiveAlternative
     }
 }
 

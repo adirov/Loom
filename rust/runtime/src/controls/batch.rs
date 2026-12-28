@@ -4,7 +4,7 @@ use super::{
     Point,
     gesture::{DragGesture, DragReport, FingerDrag, FingerEvent, FingerStep, Reach},
     hit::{Hit, HitTree, HitWalk, NativeCover},
-    keyboard::{FocusOrder, KeyResult, focused_key},
+    keyboard::{FocusOrder, KeyResult, focused_key, scroll_step},
     links::LinkPress,
     pointer::PointerPress,
     scroll::{ScrollPosition, Scroller, ScrollerPress},
@@ -224,6 +224,12 @@ pub struct Scene<'a> {
     pub root: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct KeysScroll {
+    pub middle: Point,
+    pub first: Option<u32>,
+}
+
 const WHEEL_LINE: f64 = 40.;
 
 #[derive(Clone, Copy, Debug)]
@@ -263,6 +269,7 @@ pub enum Input<'a> {
     ReportSteps,
     Leave,
     HoldShift,
+    RepeatsKey,
     DragBegin {
         point: Point,
     },
@@ -301,6 +308,8 @@ pub enum Input<'a> {
         leave_local: Option<Point>,
         content_changed: bool,
     },
+    HoverAction { point: Option<Point>, slide: Option<(u32, f64)> },
+    LeaveLook,
     Finger {
         event: FingerEvent,
         point: Point,
@@ -364,6 +373,11 @@ pub struct TimedInput<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    ScrollByKey {
+        instance: u32,
+        step: f64,
+        glides: bool,
+    },
     SwipeDrag {
         instance: u32,
         report: super::swipe::Report,
@@ -577,6 +591,9 @@ pub struct Controls {
     bar_time: f64,
     bars_are_frozen: bool,
     holds_shift: bool,
+    repeats_key: bool,
+    pointer: Option<Point>,
+    pub(crate) keys_scroll: KeysScroll,
     changes: Vec<Change>,
 }
 
@@ -609,6 +626,22 @@ pub(super) fn pressed(walk: &mut HitWalk, scene: &Scene<'_>, p: Point) -> Option
     first.filter(is_free).or(control.filter(is_free))
 }
 
+impl Scene<'_> {
+    fn slide(&mut self, by: Option<(u32, f64)>) -> Option<(u32, Point)> {
+        let (scroll, distance) = by?;
+        let offset = self.tree.nodes.get_mut(scroll as usize)?.scroll_offset.as_mut()?;
+        let place = *offset;
+        offset.y += distance;
+        Some((scroll, place))
+    }
+
+    fn put_back(&mut self, place: Option<(u32, Point)>) {
+        if let Some((scroll, place)) = place {
+            self.tree.nodes[scroll as usize].scroll_offset = Some(place);
+        }
+    }
+}
+
 impl Controls {
     pub fn settling(&self) -> impl Iterator<Item = u32> + '_ {
         self.dynamics.settling()
@@ -616,6 +649,10 @@ impl Controls {
 
     pub fn hovered(&self) -> Option<u32> {
         self.hover
+    }
+
+    pub(crate) fn hold_deadline(&self) -> Option<f64> {
+        self.press.as_ref()?.due
     }
 
     pub fn press_look(&self) -> Option<u32> {
@@ -707,6 +744,8 @@ impl Controls {
         mut intercept: impl FnMut(&mut HitWalk, &Scene<'_>, &TimedInput<'_>, &mut LinkPress, &mut Vec<Change>) -> bool,
     ) -> &[Change] {
         self.changes.clear();
+        self.holds_shift = false;
+        self.repeats_key = false;
         self.links.begin_batch();
         self.pending_field = None;
         self.bar_time = events.first().map_or(self.bar_time, |input| input.time);
@@ -1266,6 +1305,25 @@ impl Controls {
                     let relights = content_changed || !is_held || self.presses_view(scene);
                     self.hover(scene, point, leave_local, content_changed, relights, input.time);
                 }
+                Input::HoverAction { point, slide } => {
+                    self.leave_removed();
+                    let place = scene.slide(slide);
+                    let hit = point.and_then(|p| self.hover_targets(scene, p, 1).targets[0]);
+                    self.hover_action(scene, hit.map(|h| Hit { instance: h.instance, point: h.local }), None, point, false);
+                    scene.put_back(place);
+                }
+                Input::LeaveLook => {
+                    if let Some(tips) = &mut self.tips {
+                        tips.aim(None, None, input.time);
+                    }
+                    if self.hover_color.take().is_some() {
+                        self.changes.push(Change::HoverColor(None));
+                    }
+                    if self.hover_content.take().is_some() {
+                        self.changes.push(Change::HoverContent(None));
+                    }
+                    self.scrub_hover(scene, None);
+                }
                 Input::Finger {
                     event,
                     point,
@@ -1467,7 +1525,7 @@ impl Controls {
                         }
                     }
                 }
-                Input::HoldShift => {}
+                Input::HoldShift | Input::RepeatsKey => {}
                 Input::RollsWheel(rolls) => {
                     self.rolls_wheel = rolls;
                     if !rolls {
@@ -1498,11 +1556,12 @@ impl Controls {
                     forward,
                 )),
                 Input::Key(key) => {
-                    if let Some(instance) = self.focus
-                        && let Some(t) = scene.targets.get(instance as usize)
-                    {
-                        match focused_key(key, t.control) {
-                            KeyResult::Pass => (),
+                    let focused = self.focus.and_then(|at| Some((at, *scene.targets.get(at as usize)?)));
+                    match focused {
+                        None => self.scroll_by_key(scene, key),
+                        Some((instance, t)) => match focused_key(key, t.control) {
+                            KeyResult::Pass if t.control.kind == Kind::Field => (),
+                            KeyResult::Pass => self.scroll_by_key(scene, key),
                             KeyResult::Clear => self.set_focus(None),
                             KeyResult::Consume => self.changes.push(Change::Consumed),
                             KeyResult::Activate => self.changes.push(Change::Activate {
@@ -1806,17 +1865,47 @@ impl Controls {
     }
 
     fn aim_bar(&mut self, scene: &Scene<'_>, event: Input<'_>, is_held: bool) {
-        self.holds_shift &= matches!(event, Input::Press { .. } | Input::ClickPress { .. });
+        let is_key = matches!(event, Input::Key(_));
+        self.holds_shift &= is_key || matches!(event, Input::Press { .. } | Input::ClickPress { .. } | Input::RepeatsKey);
+        self.repeats_key &= is_key || matches!(event, Input::HoldShift);
         match event {
             Input::MovePress { .. } | Input::DragMove { .. } => self.bars_are_frozen = !self.holds_bar(),
             Input::Release { .. } | Input::CancelPress => self.bars_are_frozen = false,
             Input::Hover { point, content_changed, .. } => {
                 self.bars_are_frozen &= content_changed || is_held;
+                self.pointer = Some(point);
                 self.show_bar(scene, Some(point));
             }
-            Input::Leave => self.show_bar(scene, None),
+            Input::Leave => {
+                self.pointer = None;
+                self.show_bar(scene, None);
+            }
             Input::HoldShift => self.holds_shift = true,
+            Input::RepeatsKey => self.repeats_key = true,
             _ => {}
+        }
+    }
+
+    fn scroll_by_key(&mut self, scene: &Scene<'_>, key: &str) {
+        let back = std::mem::take(&mut self.holds_shift);
+        let glides = !std::mem::take(&mut self.repeats_key) && !matches!(key, "up" | "down");
+        let KeysScroll { middle, first } = self.keys_scroll;
+        let scrolled = |id: u32| {
+            let scroll = scene.targets.get(id as usize)?.scroll?;
+            (!scroll.horizontal && scroll.furthest > 0.).then_some(scroll)
+        };
+        let point = self.pointer.unwrap_or(middle);
+        let under = self.walk.first(&scene.tree, scene.root, point, |hit| scrolled(hit.instance).is_some());
+        if let Some(instance) = under.map(|hit| hit.instance).or(first)
+            && let Some(scroll) = scrolled(instance)
+            && let Some(step) = scroll_step(key, back, scroll.page_length, true)
+        {
+            self.dynamics.forget(instance);
+            if glides {
+                self.wheel_roll = None;
+            }
+            self.bars.scrolled = Some((scene.targets[instance as usize].identity, self.bar_time));
+            self.changes.extend([Change::ScrollByKey { instance, step, glides }, Change::Consumed]);
         }
     }
 
@@ -2465,15 +2554,9 @@ impl Controls {
         old != (self.hover_color, self.hover_content)
     }
 
-    fn look(&mut self, scene: &Scene<'_>, p: Point, relights: bool, time: f64) -> [Option<Hit>; 7] {
+    fn hover_targets(&mut self, scene: &Scene<'_>, p: Point, questions: u8) -> super::pointer::HoverTargets {
         use super::pointer::{HoverCandidate, HoverTargets};
-        let questions = scene
-            .targets
-            .get(scene.root as usize)
-            .and_then(|t| t.hover_questions)
-            .unwrap_or(u8::MAX);
-        let asks_tips = self.tips.is_some() && self.is_free();
-        let mut targets = HoverTargets::new(if asks_tips { questions } else { questions & !64 });
+        let mut targets = HoverTargets::new(questions);
         if !targets.complete() && !self.holds_bar() {
             self.walk.first(&scene.tree, scene.root, p, |hit| {
                 if let Some(t) = scene.targets.get(hit.instance as usize) {
@@ -2494,6 +2577,40 @@ impl Controls {
             });
         }
         targets.drop_busy();
+        targets
+    }
+
+    pub(crate) fn hears_hover(&self, scene: &Scene<'_>) -> bool {
+        self.hover.is_some()
+            || self.hover_is_removed
+            || scene.targets.get(scene.root as usize).and_then(|t| t.hover_questions).unwrap_or(u8::MAX) & 1 != 0
+    }
+
+    pub(crate) fn hover_moves(&mut self, scene: &mut Scene<'_>, p: Point, slide: Option<(u32, f64)>) -> bool {
+        if self.hover_is_removed {
+            return true;
+        }
+        let place = scene.slide(slide);
+        let next = self.hover_targets(scene, p, 1).targets[0];
+        scene.put_back(place);
+        next.map(|h| h.instance) != self.hover
+            || next.is_some_and(|h| scene.targets[h.instance as usize].hover_point && h.local != self.hover_point)
+    }
+
+    fn leave_removed(&mut self) {
+        if std::mem::take(&mut self.hover_is_removed) {
+            self.changes.push(Change::LeaveHovered);
+        }
+    }
+
+    fn look(&mut self, scene: &Scene<'_>, p: Point, relights: bool, time: f64) -> [Option<Hit>; 7] {
+        let questions = scene
+            .targets
+            .get(scene.root as usize)
+            .and_then(|t| t.hover_questions)
+            .unwrap_or(u8::MAX);
+        let asks_tips = self.tips.is_some() && self.is_free();
+        let targets = self.hover_targets(scene, p, if asks_tips { questions } else { questions & !64 });
         let hits = targets.targets.map(|target| {
             target.map(|h| Hit {
                 instance: h.instance,
@@ -2518,11 +2635,13 @@ impl Controls {
     }
 
     fn hover(&mut self, scene: &Scene<'_>, p: Point, leave: Option<Point>, content: bool, relights: bool, time: f64) {
-        if std::mem::take(&mut self.hover_is_removed) {
-            self.changes.push(Change::LeaveHovered);
-        }
+        self.leave_removed();
         let [hit, _, _, scrubbed, ..] = self.look(scene, p, relights, time);
         self.scrub_hover(scene, scrubbed);
+        self.hover_action(scene, hit, leave, Some(p), content);
+    }
+
+    fn hover_action(&mut self, scene: &Scene<'_>, hit: Option<Hit>, leave: Option<Point>, p: Option<Point>, content: bool) {
         let next = hit.map(|h| h.instance);
         if self.hover == next {
             if let Some(h) = hit
@@ -2533,7 +2652,7 @@ impl Controls {
             }
             return;
         }
-        let leave = leave.or_else(|| self.point_in_left_view(scene, p));
+        let leave = leave.or_else(|| self.point_in_left_view(scene, p?));
         if let Some(old) = self.hover
             && self.emit_hover(scene, old, false, leave)
             && content
@@ -2566,6 +2685,10 @@ impl Controls {
         let [pressed, colored, content] = [self.press_look, self.hover_color, self.hover_content]
             .map(|index| instances.get(index? as usize).map(|instance| instance.identity));
         crate::layout::Pointed { pressed, colored, content }
+    }
+
+    pub(crate) fn keeps_hover(&self) -> bool {
+        self.keeps_hovered && self.hover.is_some()
     }
 
     pub(crate) fn capture(&self, session: &mut crate::session::Session<'_>) -> CapturedInstances {

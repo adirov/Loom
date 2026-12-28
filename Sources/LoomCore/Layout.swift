@@ -1,58 +1,19 @@
 import LoomGeometry
 
-public protocol TextMeasurer: AnyObject {
-    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize
-    func textBrokeLines(_ element: Element) -> Bool?
-    func imageSize(_ element: Element) -> CGSize
-    func imagePlaced(_ element: Element)
-    func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize?
-    func mediaSize(_ element: Element, offered: CGSize) -> CGSize?
-    func firstBaseline(_ element: Element) -> CGFloat?
-    func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat?
-}
-
-public extension TextMeasurer {
-    func textBrokeLines(_ element: Element) -> Bool? { nil }
-    func imagePlaced(_ element: Element) {}
-    func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { nil }
-    func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureControl(element, maxWidth: offered.width) }
-    func firstBaseline(_ element: Element) -> CGFloat? { nil }
-    func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? { nil }
-}
-
-enum MeasureWidthRange: UInt8 {
-    case exact, narrower, idealRow, idealBox
-
-    var isIdeal: Bool { self == .idealRow || self == .idealBox }
-}
-
 public final class LayoutEngine {
     public let measurer: TextMeasurer
-    private var storedMeasureCount = 0
+    public private(set) var measureCount = 0
     package private(set) var alternativeSwitchCount = 0
-    public private(set) var measureCount: Int {
-        get { storedMeasureCount }
-        set { storedMeasureCount = newValue }
-    }
-    private var storedPlaceCount = 0
-    private var storedArrangeCount = 0
-    public var placeCount: Int { storedPlaceCount }
+    public private(set) var placeCount = 0
+    public private(set) var arrangeCount = 0
     public private(set) var moveCount = 0
-    public var arrangeCount: Int { storedArrangeCount }
     public var scale: CGFloat = 2
     public var interfaceScale: CGFloat = 1
     public var fractionalFrames = false
-    public var visibleResizeOnly = false {
-        didSet { bandsStacks = visibleResizeOnly }
-    }
-    private var bandsStacks = false
+    public var visibleResizeOnly = false
     public var visibleReflowOnly = false
     public var resizeMargin: CGFloat = 250
-    private var storedRightToLeft = false
-    public var rightToLeft: Bool {
-        get { storedRightToLeft }
-        set { storedRightToLeft = newValue }
-    }
+    public var rightToLeft = false
     private var activeScrollV: (scroll: Element, viewport: CGFloat)? = nil
     private var activeScrollH: (scroll: Element, viewport: CGFloat)? = nil
     private var deferredResize: [Element] = []
@@ -158,20 +119,6 @@ public final class LayoutEngine {
     private var passLimit: Int?
     private var isApproximate = false
 
-    static func contentTop(_ e: Element) -> (scroll: Element, y: CGFloat, depth: Int)? {
-        var y: CGFloat = 0
-        var depth = 0
-        var node = e
-        while let p = node.layoutParent {
-            y += node.frame.minY
-            if p.kind == .scroll { return (p, y, depth) }
-            if p.kind == .hscroll { return nil }
-            node = p
-            depth += 1
-        }
-        return nil
-    }
-
     static func resizeAnchor(in deferred: Element) -> ResizeAnchor? {
         var stack = deferred
         var node = deferred
@@ -180,7 +127,7 @@ public final class LayoutEngine {
             if p.kind == .vstack { stack = p }
             node = p
         }
-        guard let (scroll, top, depth) = contentTop(stack), !scroll.anchorsBottom else { return nil }
+        guard let (scroll, top, depth) = GridAnchor.contentTop(stack), !scroll.anchorsBottom else { return nil }
         let offset = scroll.scrollOffset.y
         guard offset > 0.5 else { return nil }
         for c in stack.layoutChildren where !c.needsLayout && c.frame != .zero && top + c.frame.maxY > offset {
@@ -193,7 +140,7 @@ public final class LayoutEngine {
         var anchors: [ResizeAnchor] = []
         swap(&anchors, &resizeAnchors)
         for a in anchors {
-            guard a.child.layoutParent === a.stack, let (scroll, top, _) = LayoutEngine.contentTop(a.stack), scroll === a.scroll else { continue }
+            guard a.child.layoutParent === a.stack, let (scroll, top, _) = GridAnchor.contentTop(a.stack), scroll === a.scroll else { continue }
             let target = min(max(0, a.offset + top + a.child.frame.minY - a.y), scroll.maxScrollOffset)
             guard target != scroll.scrollOffset.y else { continue }
             scroll.scrollOffset.y = target
@@ -232,7 +179,9 @@ public final class LayoutEngine {
 
     public init(measurer: TextMeasurer) { self.measurer = measurer }
 
+    package var pageSize: ((Element, CGSize, StaticString) -> CGSize?)?
     public func layout(_ root: Element, in size: CGSize) {
+        if pageSize?(root, size, #function) != nil { return }
         startPass()
         if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
         holdHiddenPages(root)
@@ -361,6 +310,7 @@ public final class LayoutEngine {
     }
 
     public func size(_ e: Element, _ p: CGSize) -> CGSize {
+        if let answer = pageSize?(e, p, #function) { return answer }
         if rightToLeft || e.storedDirection != 0 { resolveDirection(e) }
         if e.bit(Element.measuredBit) {
             let m = e.storedProposal
@@ -459,7 +409,7 @@ public final class LayoutEngine {
         if unchanged {
             let key = LayoutEngine.textWidthKey(maxWidth)
             if key.isNaN {
-                let m = e.measureMemo ?? { let m = MeasureMemo(); e.measureMemo = m; return m }()
+                let m = e.writableMeasureMemo
                 m.textWidth = maxWidth
                 e.textMeasureWidth = -1
                 memo = m
@@ -476,7 +426,7 @@ public final class LayoutEngine {
         if checkFloor {
             memo?.textFloor = .nan
             if let memo, unchanged, e.storedStyle.maxWidth == .infinity, r.width < maxWidth,
-               LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
+               SavedMeasures.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
                 memo.textFloor = r.width
             }
         }
@@ -618,27 +568,7 @@ public final class LayoutEngine {
         e.storedStyle.height == nil && e.storedStyle.maxHeight == nil && e.storedStyle.layoutBox == nil && e.storedStyle.counter.isEmpty
     }
 
-    static func intrinsic(_ e: Element, depth: Int) -> Bool {
-        let w = e.storedStyle.width, h = e.storedStyle.height
-        let plain = e.storedStyle.rare == nil
-        if let w = w, let h = h, w.isFinite, h.isFinite { return plain || e.storedStyle.layoutBox == nil }
-        guard w == nil, h == nil, e.storedStyle.maxWidth == nil, e.storedStyle.maxHeight == nil, plain || e.storedStyle.layoutBox == nil else { return false }
-        switch e.kind {
-        case .text:
-            return plain || canReuseTextWidth(e)
-        case .image, .toggle, .spinner, .radialProgress, .infiniteProgress, .voiceBlob, .fireTimer, .timePicker, .codeField:
-            return true
-        case .zstack:
-            guard depth < 4 else { return false }
-            var all = true
-            Element.withEach(e.layoutChildren) { c in
-                if all, c.storedStyle.rare == nil || !c.storedStyle.maskContent, !intrinsic(c, depth: depth + 1) { all = false }
-            }
-            return all
-        default:
-            return false
-        }
-    }
+    static func intrinsic(_ e: Element, depth: Int) -> Bool { SavedMeasures.intrinsic(e, depth: depth) }
 
     static func hasFixedSize(_ e: Element, in p: CGSize, width: CGFloat?, height: CGFloat?) -> Bool {
         let fixesWidth = width.map { $0.isFinite || p.width.isFinite } ?? false
@@ -659,11 +589,7 @@ public final class LayoutEngine {
     }
 
     static func naturalText(_ e: Element) -> Bool {
-        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && canReuseTextWidth(e)
-    }
-
-    private static func canReuseTextWidth(_ e: Element) -> Bool {
-        e.storedStyle.counter.isEmpty && e.storedStyle.firstLineIndent == 0
+        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && SavedMeasures.canReuseTextWidth(e)
     }
 
     @inline(__always)
@@ -671,7 +597,7 @@ public final class LayoutEngine {
         guard !e.needsLayout, !e.subtreeNeedsLayout, e.storedStyle.layoutBox == nil else { return false }
         if e.mirroredInParent, let parent = e.layoutParent {
             var mirrored = frame
-            mirrored.origin.x = mirrorWidth(parent) - frame.maxX
+            mirrored.origin.x = LoomRowGeometry.mirrorWidth(parent) - frame.maxX
             return e.frame == mirrored
         }
         return e.frame == frame
@@ -696,9 +622,10 @@ public final class LayoutEngine {
     }
 
     public func place(_ e: Element, _ frame: CGRect) {
+        if pageSize?(e, frame.size, #function) != nil { return }
         var frame = e.storedStyle.margin.map { m in CGRect(x: frame.minX + m.leading, y: frame.minY + m.top, width: max(0, frame.width - m.horizontal), height: max(0, frame.height - m.vertical)) } ?? frame
         if rightToLeft || e.storedDirection != 0 { frame = directed(e, frame) }
-        storedPlaceCount &+= 1
+        placeCount &+= 1
         if e.frame != frame {
             if e.frame != .zero, e.layoutParentKind == .list || e.layoutParentKind == .hlist { rowsResized = true }
             markMoved(e, to: frame.origin)
@@ -734,7 +661,7 @@ public final class LayoutEngine {
                 _ = measureText(e, inner.width)
             }
         } else {
-            storedArrangeCount &+= 1
+            arrangeCount &+= 1
             var range = MeasureWidthRange.exact
             _ = arrange(e, inner, place: true, range: &range, previousWidth: previousWidth, previousHeight: previousHeight)
         }
@@ -767,17 +694,13 @@ public final class LayoutEngine {
     private func directed(_ e: Element, _ frame: CGRect) -> CGRect {
         resolveDirection(e)
         guard e.storedDirection & Element.directionMirrored != 0, let p = e.layoutParent else { return frame }
-        return CGRect(x: LayoutEngine.mirrorWidth(p) - frame.maxX, y: frame.minY, width: frame.width, height: frame.height)
-    }
-
-    package static func mirrorWidth(_ p: Element) -> CGFloat {
-        p.kind == .hscroll ? max(p.contentSize.width, p.frame.width) : p.frame.width
+        return CGRect(x: LoomRowGeometry.mirrorWidth(p) - frame.maxX, y: frame.minY, width: frame.width, height: frame.height)
     }
 
     func logicalFrame(_ e: Element) -> CGRect {
         guard e.storedDirection & Element.directionMirrored != 0, let p = e.layoutParent else { return e.frame }
         let f = e.frame
-        return CGRect(x: LayoutEngine.mirrorWidth(p) - f.maxX, y: f.minY, width: f.width, height: f.height)
+        return CGRect(x: LoomRowGeometry.mirrorWidth(p) - f.maxX, y: f.minY, width: f.width, height: f.height)
     }
 
     private func isFixedSpacer(_ c: Element, vertical: Bool) -> Bool {
@@ -841,11 +764,6 @@ public final class LayoutEngine {
             child = parent
         }
         return false
-    }
-
-    static func isBaseline(_ v: Value) -> Bool {
-        guard case let .string(t) = v else { return false }
-        return t == "firstBaseline" || t == "baseline" || t == "lastBaseline"
     }
 
     private func measureFit(_ e: Element, _ children: [Element], _ inner: CGSize) -> (Int, CGSize) {
@@ -1008,7 +926,7 @@ public final class LayoutEngine {
         case .vstack:
             let spacing = e.storedStyle.spacing ?? 8
             let children = e.layoutChildren
-            if !bandsStacks, let first = children.first {
+            if !visibleResizeOnly, let first = children.first {
                 if !place, inner.height == .infinity {
                     return measureColumn(e, children, inner, spacing: spacing, range: &range)
                 }
@@ -1169,9 +1087,9 @@ public final class LayoutEngine {
             let r = measureText(e, inner.width, checkFloor: false)
             if let memo = e.measureMemo { memo.textFloor = .nan }
             if r.width < inner.width, !e.textMeasureWidth.isNaN,
-               LayoutEngine.acceptsRange(e), LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
+               LayoutEngine.acceptsRange(e), SavedMeasures.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
                 if inner.width.isFinite { range = .narrower }
-                let m = e.measureMemo ?? { let m = MeasureMemo(); e.measureMemo = m; return m }()
+                let m = e.writableMeasureMemo
                 m.textFloor = r.width
                 if e.parent != nil {
                     let rw = LayoutEngine.textWidthKey(r.width)
@@ -1311,13 +1229,8 @@ public final class LayoutEngine {
         selected + max(-1, min(1, page - selected))
     }
 
-    public static func pagerRest(_ e: Element, page: Int, width: CGFloat) -> CGFloat {
-        CGFloat(e.rightToLeft ? max(0, e.pageCount - 1 - page) : page) * width
-    }
-
-    public static func pagerScroll(_ e: Element, page: Int, offset: CGFloat, width: CGFloat) -> CGFloat {
-        e.rightToLeft ? pagerRest(e, page: page, width: width) + offset : CGFloat(page) * width - offset
-    }
+    public static func pagerRest(_ e: Element, page: Int, width: CGFloat) -> CGFloat { e.pagerRest(page: page, width: width) }
+    public static func pagerScroll(_ e: Element, page: Int, offset: CGFloat, width: CGFloat) -> CGFloat { e.pagerScroll(page: page, offset: offset, width: width) }
 
     private func pager(_ e: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {
         let pages = e.layoutChildren
@@ -1505,13 +1418,7 @@ public final class LayoutEngine {
         e.touchToRoot()
     }
 
-    static func descendant(of e: Element, id: String) -> Element? {
-        for c in e.layoutChildren {
-            if c.storedStyle.id == id { return c }
-            if let d = descendant(of: c, id: id) { return d }
-        }
-        return nil
-    }
+    static func descendant(of e: Element, id: String) -> Element? { e.layoutDescendant(id: id) }
 
     private func center(_ free: CGFloat, pixel: Bool = false, round: Bool = false) -> CGFloat {
         let unit = interfaceScale != 1 || (pixel && !round) ? max(1, scale) : 1
@@ -1685,7 +1592,7 @@ public final class LayoutEngine {
 
         let count = children.count
         var idealFitsAt: (fixed: CGFloat, ideal: CGFloat)?
-        let band = vertical && bandsStacks ? columnBand(e, children) : nil
+        let band = vertical && visibleResizeOnly ? columnBand(e, children) : nil
         var anyDeferred = false
         if vertical || !mainAvail.isFinite {
             var i = 0
@@ -2091,10 +1998,10 @@ public final class LayoutEngine {
                         let start = y
                         for rc in row.layoutChildren { put(rc) }
                         let h = y - start
-                        heights[i] = LayoutEngine.stored(h)
+                        heights[i] = LoomRowGeometry.stored(h)
                     } else {
                         let h = heights[i]
-                        y += LayoutEngine.measured(h) ? h : (estimated > 0 ? estimated : 44)
+                        y += LoomRowGeometry.measured(h) ? h : (estimated > 0 ? estimated : 44)
                     }
                 }
                 swap(&offsets, &st.rowOffsets)
@@ -2199,25 +2106,17 @@ public final class LayoutEngine {
         didSet { if !settlesRows { revealedStrips.removeAll() } }
     }
     private var revealedStrips = Set<ObjectIdentifier>()
-    private var storedRowsResized = false
-    public var rowsResized: Bool {
-        get { storedRowsResized }
-        set { storedRowsResized = newValue }
-    }
+    public var rowsResized = false
 
     @inline(__always)
-    static func stored(_ h: CGFloat) -> CGFloat { h == 0 ? -0.0 : h }
-
-    @inline(__always)
-    public static func measured(_ h: CGFloat) -> Bool { h.bitPattern != 0 }
-
+    public static func measured(_ h: CGFloat) -> Bool { LoomRowGeometry.measured(h) }
 
     private func isOutside(_ row: Element, at i: Int, of c: Element, _ band: (lo: CGFloat, hi: CGFloat)) -> Bool {
         let s = c.lazyState
         guard row !== s.pinnedRow else { return false }
         let y = s.rowOffsets[i], h = s.rowHeights[i]
         let estimate = c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44
-        guard y + (LayoutEngine.measured(h) ? h : estimate) < band.lo || y > band.hi else { return false }
+        guard y + (LoomRowGeometry.measured(h) ? h : estimate) < band.lo || y > band.hi else { return false }
         guard visibleReflowOnly else { return true }
         let top = c.layoutParent?.storedStyle.padding.top ?? 0
         return row.layoutChildren.allSatisfy { $0.frame != .zero && ($0.frame.maxY - top < band.lo || $0.frame.minY - top > band.hi) }
@@ -2287,12 +2186,12 @@ public final class LayoutEngine {
                 h += main
             }
             let old = s.rowHeights[i]
-            let expected = LayoutEngine.measured(old) ? old : estimate
+            let expected = LoomRowGeometry.measured(old) ? old : estimate
             if h == expected {
-                s.setRowHeight(i, LayoutEngine.stored(h))
+                s.setRowHeight(i, LoomRowGeometry.stored(h))
             } else {
-                changed.append((i, LayoutEngine.stored(h)))
-                if LayoutEngine.measured(old) { rowsResized = true }
+                changed.append((i, LoomRowGeometry.stored(h)))
+                if LoomRowGeometry.measured(old) { rowsResized = true }
             }
             if c.estimatedRowHeight == 0 && h > 0 && i < firstRow.0 { firstRow = (i, h) }
         }
@@ -2334,7 +2233,7 @@ public final class LayoutEngine {
             var startY = s.listBase
             if from > 0 {
                 let h = s.rowHeights[from - 1]
-                startY = s.rowOffsets[from - 1] + (LayoutEngine.measured(h) ? h : estimate) + spacing
+                startY = s.rowOffsets[from - 1] + (LoomRowGeometry.measured(h) ? h : estimate) + spacing
             }
             let last = Swift.max(through, from)
             if let moved = firstMovedRow(s, from: from, startY: startY, through: last, spacing: spacing, estimate: estimate) {
@@ -2382,7 +2281,7 @@ public final class LayoutEngine {
         }
         let h = s.rowHeights[count - 1]
         let estimate = c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44
-        c.totalHeight = s.rowOffsets[count - 1] + (LayoutEngine.measured(h) ? h : estimate)
+        c.totalHeight = s.rowOffsets[count - 1] + (LoomRowGeometry.measured(h) ? h : estimate)
     }
 
     private func finishPlacement(_ s: ScrollState, _ processed: [Element], origin: CGPoint, width: CGFloat, proposal: CGSize) {
@@ -2416,7 +2315,7 @@ public final class LayoutEngine {
         for index in 0..<n {
             let raw = heights[index]
             let height = Double(raw)
-            if firstShort < 0 && raw < 0.25 && LayoutEngine.measured(raw) { firstShort = index }
+            if firstShort < 0 && raw < 0.25 && LoomRowGeometry.measured(raw) { firstShort = index }
             extent = (height >= 0.25 ? 1.0 : -1.0) * scale + bias + height
             offsets[index] = base == 0 ? CGFloat(running) : CGFloat(running) + base
             running += extent
@@ -2440,7 +2339,7 @@ public final class LayoutEngine {
         while i < end {
             if offsets[i] != y { return i }
             let h = heights[i]
-            y += (LayoutEngine.measured(h) ? h : estimate) + spacing
+            y += (LoomRowGeometry.measured(h) ? h : estimate) + spacing
             i += 1
         }
         return end < count && offsets[end] != y ? end : nil
@@ -2462,7 +2361,7 @@ public final class LayoutEngine {
         for i in from..<end {
             offsets[i] = y
             let h = heights[i]
-            y += (LayoutEngine.measured(h) ? h : estimate) + spacing
+            y += (LoomRowGeometry.measured(h) ? h : estimate) + spacing
         }
         if end == count {
             total = y - spacing
@@ -2554,159 +2453,120 @@ public final class LayoutEngine {
     }
 }
 
-extension Align {
-    init(_ v: Value, axis: Int) {
-        if case let .string(raw) = v, let known = Align.common(raw, axis: axis) {
-            self = known
-            return
-        }
-        let t = v.text.lowercased()
-        if t.isEmpty { self = .start; return }
-        if t == "center" || t == "middle" { self = .center; return }
-        if t == "stretch" || t == "fill" { self = .stretch; return }
-        if axis == 0 {
-            self = t.contains("leading") || t.contains("start") || t.contains("left") ? .start : (t.contains("trailing") || t.contains("end") || t.contains("right") ? .end : .center)
-        } else {
-            self = t.contains("top") ? .start : (t.contains("bottom") ? .end : (t.hasSuffix("leading") || t.hasSuffix("trailing") ? .center : .center))
-        }
-    }
-
-    private static func common(_ raw: String, axis: Int) -> Align? {
-        switch raw {
-        case "": return .start
-        case "center", "middle": return .center
-        case "stretch", "fill": return .stretch
-        case "leading": return axis == 0 ? .start : .center
-        case "trailing": return axis == 0 ? .end : .center
-        case "top": return axis == 0 ? .center : .start
-        case "bottom": return axis == 0 ? .center : .end
-        case "topLeading": return .start
-        case "topTrailing": return axis == 0 ? .end : .start
-        case "bottomLeading": return axis == 0 ? .start : .end
-        case "bottomTrailing": return .end
-        default: return nil
-        }
-    }
-}
-
-final class MeasureMemo {
-    private(set) var count: UInt8 = 0
-    private(set) var recalled = false
-    fileprivate var range1 = MeasureWidthRange.exact
-    fileprivate var range2 = MeasureWidthRange.exact
-    private var roundedTextFloor = Float.nan
-    fileprivate var textWidth = CGFloat.nan
-    fileprivate var proposal1 = CGSize.zero
-    fileprivate var answer1 = CGSize.zero
-    fileprivate var proposal2 = CGSize.zero
-    fileprivate var answer2 = CGSize.zero
-
-    fileprivate var textFloor: CGFloat {
-        get { CGFloat(roundedTextFloor) }
-        set {
-            let rounded = Float(newValue)
-            roundedTextFloor = CGFloat(rounded) < newValue ? rounded.nextUp : rounded
-        }
-    }
-
-    func reset() {
-        count = 0
-        recalled = false
-    }
-
-    static let overflowed: UInt8 = 3
-
+extension MeasureMemo {
     @inline(__always)
     func push(_ p: CGSize, _ a: CGSize, _ range: MeasureWidthRange) {
         if count < 2 || !range2.isIdeal || range1.isIdeal || proposal2.height != p.height {
-            range2 = range1
-            proposal2 = proposal1
-            answer2 = answer1
+            (proposal2, answer2, range2) = (proposal1, answer1, range1)
         }
-        range1 = range
-        proposal1 = p
-        answer1 = a
+        (proposal1, answer1, range1) = (p, a, range)
         recalled = false
         count = count < 2 ? count + 1 : MeasureMemo.overflowed
     }
 
     func recall(_ e: Element, _ p: CGSize, engine: LayoutEngine) -> Bool {
-        let p0 = e.storedProposal, a0 = e.measured
         var widened = false
-        if proposal1 == p || LayoutEngine.answers(e, proposal1, answer1, range1, p, widened: &widened) {
-            guard !engine.isBaselineReachable(e) else { return false }
-            if widened { e.setBit(Element.widenedBit, true) }
-            let oldRange = e.widthRange
-            e.setMeasurement(proposal1, answer1, range1)
-            recalled = true
-            range1 = oldRange
-            proposal1 = p0
-            answer1 = a0
-            return true
+        let first = proposal1 == p || LayoutEngine.answers(e, proposal1, answer1, range1, p, widened: &widened)
+        if !first {
+            guard count > 1 else { return false }
+            widened = false
+            guard proposal2 == p || LayoutEngine.answers(e, proposal2, answer2, range2, p, widened: &widened) else { return false }
         }
-        guard count > 1 else { return false }
-        widened = false
-        guard proposal2 == p || LayoutEngine.answers(e, proposal2, answer2, range2, p, widened: &widened) else { return false }
         guard !engine.isBaselineReachable(e) else { return false }
         if widened { e.setBit(Element.widenedBit, true) }
-        let oldRange = e.widthRange
-        e.setMeasurement(proposal2, answer2, range2)
+        let previous = (e.storedProposal, e.measured, e.widthRange)
+        if first {
+            e.setMeasurement(proposal1, answer1, range1)
+        } else {
+            e.setMeasurement(proposal2, answer2, range2)
+            (proposal2, answer2, range2) = (proposal1, answer1, range1)
+        }
+        (proposal1, answer1, range1) = previous
         recalled = true
-        range2 = range1
-        range1 = oldRange
-        proposal2 = proposal1
-        answer2 = answer1
-        proposal1 = p0
-        answer1 = a0
         return true
     }
 }
 
-struct SavedMeasures {
-    var p0 = CGSize.zero, a0 = CGSize.zero
-    var p1 = CGSize.zero, a1 = CGSize.zero
-    var p2 = CGSize.zero, a2 = CGSize.zero
-    var count: UInt8 = 0
-    var range0 = MeasureWidthRange.exact
-    var range1 = MeasureWidthRange.exact
-    var range2 = MeasureWidthRange.exact
-
-    init?(_ e: Element) {
-        guard e.bit(Element.measuredBit) else { return nil }
-        range0 = e.widthRange
-        p0 = e.storedProposal
-        a0 = e.measured
-        count = 1
-        guard let m = e.measureMemo, m.count > 0 else { return }
-        guard m.count < MeasureMemo.overflowed else { return nil }
-        range1 = m.range1
-        p1 = m.proposal1
-        a1 = m.answer1
-        count = 2
-        guard m.count > 1 else { return }
-        range2 = m.range2
-        p2 = m.proposal2
-        a2 = m.answer2
-        count = 3
+extension Element {
+    fileprivate var writableMeasureMemo: MeasureMemo {
+        if let measureMemo { return measureMemo }
+        let memo = MeasureMemo()
+        measureMemo = memo
+        return memo
     }
 
-    var asksWiderSecond: Bool { count > 1 && p1.height == p0.height && p1.width > p0.width && p1.width.isFinite }
-    var asksInfiniteWidthSecond: Bool { count > 1 && p1.height == p0.height && !p1.width.isFinite && p0.width.isFinite }
-}
-
-extension Element {
     @inline(__always)
     func remember(_ p: CGSize, _ r: CGSize, _ range: MeasureWidthRange) {
         if bit(Element.measuredBit) {
-            let memo: MeasureMemo
-            if let m = measureMemo {
-                memo = m
-            } else {
-                memo = MeasureMemo()
-                measureMemo = memo
-            }
-            memo.push(storedProposal, measured, widthRange)
+            writableMeasureMemo.push(storedProposal, measured, widthRange)
         }
         setMeasurement(p, r, range)
+    }
+}
+
+extension LayoutEngine {
+    public func holdHiddenPages(_ root: Element) {
+        if !root.heldLayouts.isEmpty {
+            var held: [Element] = []
+            swap(&held, &root.heldLayouts)
+            held.removeAll { e in
+                if holdsHiddenPages, e.hiddenPage != nil, e.topmostParent === root { return false }
+                e.releaseHeldLayout()
+                return true
+            }
+            swap(&held, &root.heldLayouts)
+        }
+        hiddenPagesWithScrollWork.removeAll(keepingCapacity: true)
+        guard holdsHiddenPages, root.boundaryCount > 0 else { return }
+        var added: [Element] = []
+        var boundaries: [LayoutBoundary] = []
+        root.takeBoundaries(&boundaries)
+        boundaries.removeAll { boundary in
+            let e = boundary.element
+            guard e.measuredFor == nil, e.hiddenPage != nil, e.topmostParent === root else { return false }
+            if !e.layoutHeld {
+                e.layoutHeld = true
+                added.append(e)
+            }
+            return true
+        }
+        if !boundaries.isEmpty { root.adoptBoundaries(&boundaries) }
+        if !added.isEmpty { root.heldLayouts += added }
+    }
+
+    public func releaseHeldLayouts(in container: Element) {
+        let root = container.topmostParent
+        root.heldLayouts.removeAll { e in
+            guard e === container || e.isDescendant(of: container) else { return false }
+            e.releaseHeldLayout()
+            return true
+        }
+    }
+
+    public func layOutHiddenPages(around element: Element, _ layout: () -> Void) {
+        var pagers: [Element] = []
+        var node = element
+        while let parent = node.layoutParent {
+            if parent.isPager, !parent.measuresPages, !parent.showsPage(node) {
+                releaseHeldLayouts(in: node)
+                pagers.append(parent)
+            }
+            node = parent
+        }
+        for pager in pagers {
+            pager.measuresPages = true
+            pager.invalidateLayout()
+        }
+        layout()
+        for pager in pagers { pager.measuresPages = false }
+    }
+
+    public func holdsLayout(in container: Element) -> Bool {
+        container.topmostParent.heldLayouts.contains { $0 === container || $0.isDescendant(of: container) }
+    }
+
+    public func pagesToShape(in pager: Element) -> [Element] {
+        guard holdsHiddenPages else { return pager.layoutChildren }
+        return pager.layoutChildren.filter { pager.showsPage($0) }
     }
 }

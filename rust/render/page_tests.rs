@@ -209,13 +209,17 @@ fn software_letters_use_the_prepared_page_without_a_window() {
     .unwrap();
 }
 
-#[test]
-fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
+fn greeting() -> Vec<u8> {
     let hex = concat!(
         "4c4f4f4d040003000b48656c6c6f207468657265057469746c6500000000000403000200",
         "0005011b0003020000000118000502010003000100000501000000000201020300000700",
     );
-    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
+    let bytes = greeting();
     with_glyphs(|_| {
         let mut host = DesktopMeasurer::new(1.);
         let surface = PageSurface { viewport: Size { width: 400., height: 100. }, ..Default::default() };
@@ -232,6 +236,48 @@ fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
         };
         assert_eq!(measured(1e6), (plain, 1));
         assert_eq!(measured(plain - 1.).1, 2);
+    });
+}
+
+#[test]
+fn a_page_measures_text_itself_with_the_letters_of_its_layout() {
+    use loom_render::text::{TextFacts, TextQuery, Value};
+    let bytes = greeting();
+    with_glyphs(|_| {
+        let mut host = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 400., height: 100. }, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let (layout, values) = (snapshot.layout, snapshot.session.values());
+        let nodes = (0..snapshot.session.instances().len()).filter_map(|i| Some(layout.layout.tree.n(layout.element(i)?)));
+        let plain = nodes.filter(|node| node.kind == loom_render::Kind::Text).map(|node| node.frame).last().unwrap();
+        let mut texts = snapshot.session.properties().iter().map(|p| p.value);
+        let text = texts.find(|&value| matches!(value, Value::String(id) if values.string(id) == Ok("Hello there"))).unwrap();
+        let ask = |name, font, max_width, line_limit| {
+            let query = TextQuery { name, text, font, max_width, line_limit, values };
+            host.text_queries().unwrap()(&query).unwrap()
+        };
+        let size = |font, width, limit| match ask("text.size", font, width, limit) {
+            TextFacts::Size(size, lines) => (size, lines),
+            _ => panic!(),
+        };
+        let ([width, height], 1) = size(Value::Null, f64::INFINITY, 0) else { panic!() };
+        assert_eq!((width.ceil(), height), (plain.width, plain.height));
+        assert!(size(Value::Int(20), f64::INFINITY, 0).0[0] > width);
+        let ([narrower, both], 2) = size(Value::Null, width - 1., 0) else { panic!() };
+        assert!(narrower < width - 1. && both == 2. * height);
+        assert_eq!(size(Value::Null, width - 1., 1).1, 1);
+        let TextFacts::Rows(rows) = ask("text.lines", Value::Null, width - 1., 0) else { panic!() };
+        assert_eq!(rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), ["Hello ", "there"]);
+        assert!(rows.iter().all(|row| row.ink.is_some_and(|[_, y, ink, _]| y < 0. && ink < row.width)));
+        let TextFacts::Clusters(clusters) = ask("text.clusters", Value::Null, f64::INFINITY, 0) else { panic!() };
+        assert_eq!(clusters.iter().map(|c| c.text.as_str()).collect::<String>(), "Hello there");
+        assert!(clusters.windows(2).all(|pair| pair[0].edges[1] == pair[1].edges[0]));
+        assert_eq!(clusters.last().unwrap().edges[1], width);
+        let TextFacts::Clusters(clusters) = ask("text.clusters", Value::Null, width - 1., 1) else { panic!() };
+        let last = clusters.last().unwrap();
+        assert_eq!((last.text.as_str(), last.index), ("…", None));
+        assert!(last.edges[1] < width);
     });
 }
 
@@ -2929,6 +2975,12 @@ fn a_counter_rolls_and_letters_slide_from_their_old_place_as_in_swift() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_text_that_fades_as_a_whole_stays_in_its_old_place_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/faded_texts.txt")), (255, Vec::new()));
+}
+
+#[test]
 fn a_legacy_strike_is_one_bar_over_the_text() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
@@ -3951,4 +4003,46 @@ fn a_view_leaves_inside_a_container_that_blends() {
     near(shown(true, 2.), [cyan, cyan, cyan, cyan, blue]);
     shown(false, 3.);
     near(shown(false, 3.5), [half, half, half, half, blue]);
+}
+
+#[test]
+fn a_view_leaves_above_a_cut_out() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d04000a000573686f776e0723303030306666072366666666303007233030666630300e7c666164652f312f6c696e6561",
+        "7207233030303030300e64657374696e6174696f6e4f757407236666303030300a746f704c656164696e67000101020002010100",
+        "02010005000017110003110005020a0003780b00032800110003110005030a0003280b00032800110004110005040a0003280b00",
+        "0328330005050013000001020f00012601000103110004110005060a0003100b0003285600050700110004110005080a0003080b",
+        "0003282c00032000020003020005090a0003280b0003280401040506110003110005030a0003280b00032800110004110005040a",
+        "0003280b000328330005050013000001090f0001260100010a110004110005060a0003100b000328560005070002000402000509",
+        "0a0003280b0003286900032803080b0c110003110005030a0003280b00032800110004110005040a0003280b0003283300050500",
+        "130000010f0f00012601000110110004110005060a0003100b000328560005070013000001120f00012601010113020006020005",
+        "090a0003280b000328130003022a000269000350030e1114020003020005090a0003780b0003280400070d151600000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(60., 20., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 60., height: 20. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let picture = capture.expose().unwrap();
+        [4, 12, 18, 24, 32, 44, 52].map(|x| picture.get_pixel(x, 10).0).map(|[r, g, b, _]| [r, g, b])
+    };
+    let near = |shown: [[u8; 3]; 7], expected: [[u8; 3]; 7]| {
+        let mut colors = shown.as_flattened().iter().zip(expected.as_flattened());
+        assert!(colors.all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (blue, green, red) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
+    let (hole, half) = ([0, 128, 127], [128, 255, 0]);
+    shown(true, 1.);
+    near(shown(true, 2.), [blue, green, red, blue, green, green, green]);
+    shown(false, 3.);
+    near(shown(false, 3.5), [hole, half, red, hole, half, hole, half]);
 }

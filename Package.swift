@@ -13,6 +13,7 @@ let portableOnly = ProcessInfo.processInfo.environment["LOOM_PORTABLE"] == "1"
 #else
 let portableOnly = true
 #endif
+let omitSwiftEngine = !portableOnly && !onAndroid && !demoOnAndroid && Context.environment["LOOM_NO_SWIFT_ENGINE"] == "1"
 let programRust = Context.packageDirectory + "/../../rust/app"
 let rustLibrary = Context.environment["LOOM_RUST_LIBRARY"] ?? (FileManager.default.fileExists(atPath: programRust + "/Cargo.toml") ? programRust + "/build" : Context.packageDirectory + "/rust/target/release")
 let serverSettings: [SwiftSetting] = (try? String(contentsOfFile: programRust + "/Cargo.toml", encoding: .utf8))?.contains("\"language-server\"") ?? true ? [.define("LOOM_RUST_LANGUAGE_SERVER")] : []
@@ -39,24 +40,11 @@ let package = Package(
         .library(name: "LoomCoreAnimation", targets: ["LoomCoreAnimation"]),
         .library(name: "LoomCoreAnimationCA", targets: ["LoomCoreAnimationCA"]),
         .library(name: "LoomGeometry", type: .static, targets: ["LoomGeometry"]),
-        .library(name: "LoomTools", targets: ["LoomTools"]),
-        .library(name: "LoomGalleryDemos", targets: ["LoomGalleryDemos"]),
-        .library(name: "LoomCommandLine", targets: ["LoomCommandLine"]),
-        .library(name: "Loom2D", targets: ["Loom2D"]),
-        .library(name: "LoomModelPayload", targets: ["LoomModelPayload"]),
-        .library(name: "LoomWireBytes", targets: ["LoomWireBytes"]),
-        .library(name: "LoomSpelling", targets: ["LoomSpelling"]),
-        .library(name: "LoomAssetWire", targets: ["LoomAssetWire"]),
-        .library(name: "LoomAssetClient", targets: ["LoomAssetClient"]),
-        .library(name: "LoomAssetCore", targets: ["LoomAssetCore"]),
-        .library(name: "LoomAssetServer", targets: ["LoomAssetServer"]),
-        .library(name: "LoomCMSVerifierServer", targets: ["LoomCMSVerifierServer"]),
-        .library(name: "Loom3D", targets: ["Loom3D"]),
-        .library(name: "LoomGLTF", targets: ["LoomGLTF"]),
-        .library(name: "Loom3DPhysics", targets: ["Loom3DPhysics"]),
-        .library(name: "LoomGame", targets: ["LoomGame"]),
-        .library(name: "LoomAudioPayload", targets: ["LoomAudioPayload"]),
-        .library(name: "LoomAudio", targets: ["LoomAudio"]),
+    ] + [
+        "LoomTools", "LoomGalleryDemos", "LoomCommandLine", "Loom2D", "LoomModelPayload", "LoomWireBytes",
+        "LoomSpelling", "LoomAssetWire", "LoomAssetClient", "LoomAssetCore", "LoomAssetServer", "LoomCMSVerifierServer",
+        "Loom3D", "LoomGLTF", "Loom3DPhysics", "LoomGame", "LoomAudioPayload", "LoomAudio"
+    ].map { Product.library(name: $0, targets: [$0]) } + [
         .executable(name: "loomc", targets: ["loomc"]),
     ],
     targets: [
@@ -72,8 +60,11 @@ let package = Package(
         .target(name: "LoomAsepriteImport", dependencies: ["CLoomBridge", "LoomBridge", "LoomGame"]),
         .testTarget(name: "LoomAsepriteImportTests", dependencies: ["LoomAsepriteImport", "LoomGame", "LoomCore", "LoomCompiler"]),
         .target(name: "LoomCore", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"]),
-        .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"], resources: [.copy("Docs")], swiftSettings: onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
-        .executableTarget(name: "loom-plans", dependencies: ["LoomCompiler", "LoomCore"]),
+        .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"],
+                exclude: omitSwiftEngine ? ["Formatter.swift"] : ["Rust"], resources: [.copy("Docs")],
+                swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
+        .executableTarget(name: "loom-plans", dependencies: omitSwiftEngine ? ["CLoomBridge", "LoomBridge"] : ["LoomCompiler", "LoomCore"],
+                          swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : nil),
         .plugin(name: "LoomPlans", capability: .buildTool(), dependencies: ["loom-plans"]),
         .target(name: "LoomLayoutPlans", dependencies: ["LoomCore"], exclude: ["Plans"], plugins: [.plugin(name: "LoomPlans")]),
         .target(name: "LoomGlassHosting", dependencies: ["LoomGeometry"]),

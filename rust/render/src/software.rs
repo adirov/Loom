@@ -10,6 +10,7 @@ use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage}
 
 mod blend;
 mod glass;
+mod gradients;
 mod layers;
 mod path;
 mod pictures;
@@ -239,7 +240,9 @@ impl<'a> Painter<'a> {
                 }
                 Command::Text(i) => self.line(image, self.list.text[i as usize], clip)?,
                 Command::Picture(i) => self.picture(image, self.list.pictures[i as usize], clip)?,
-                Command::GradientPicture(_) => return Err(Unsupported("gradient")),
+                Command::GradientPicture(i) => {
+                    self.gradient_picture(image, self.list.gradients[i as usize], clip)?
+                }
                 Command::Path(i) => self.path(image, self.list.paths[i as usize], clip)?,
                 Command::Glass(i) => self.glass(image, self.list.glass[i as usize], clip)?,
                 Command::Shadow(i) => self.box_shadow(image, self.list.shadows[i as usize], clip)?,
@@ -350,8 +353,8 @@ impl<'a> Painter<'a> {
     }
 
     fn quad(&self, image: &mut PictureLayer, quad: Quad, clip: Edges) -> Result<(), PaintError> {
-        if quad.gradient.is_some() {
-            return Err(PaintError::Unsupported("gradient"));
+        if let Some(gradient) = quad.gradient {
+            return self.gradient_quad(image, quad, gradient, clip);
         }
         if quad.shape.needs_contour() {
             return self.contoured(image, quad, clip);

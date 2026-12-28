@@ -22,6 +22,7 @@ pub(crate) const TEXT: u32 = 0;
 pub(crate) const PICTURE: u32 = 1;
 pub(crate) const FUNCTION: u32 = 2;
 pub(crate) const BUILTIN: u32 = 3;
+pub(crate) const IMAGE_SIZE: u8 = 107;
 pub(crate) const REFUSAL: u32 = 4;
 pub(crate) const MEDIA: u32 = 5;
 pub(crate) const CONTROL: u32 = 6;
@@ -897,16 +898,23 @@ pub(crate) mod tests {
     fn a_field_of_the_app_is_as_tall_as_the_app_says() {
         let hex = "4c4f4f4d04000500046e616d6501610448696e7405776869746500010105020000000209000321000503250200110005040000000001000100000700";
         let document: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
-        for (host, height) in [(1, 16.), (2, 28.)] {
-            let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(host, native));
-            let shown = crate::with_page_snapshot(page.id, |s| {
-                let at = s.session.instances().iter().position(|i| i.kind == 9).unwrap();
-                s.layout.layout.tree.n(s.layout.element(at).unwrap()).frame.height
-            });
-            assert_eq!(shown, Some(height));
-            assert!(crate::free(page.id));
+        let prompt = crate::page::motion_tests::test_document(r#"
+            state name = ""
+            VStack { TextField("A placeholder that wraps", text: $name).placeholderLines(2) }
+        "#);
+        for document in [document, prompt] {
+            for (host, height) in [(1, 16.), (2, 28.)] {
+                let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(host, native));
+                let shown = crate::with_page_snapshot(page.id, |s| {
+                    let at = s.session.instances().iter().position(|i| i.kind == loom_runtime::layout::tree::Kind::TextField as u8).unwrap();
+                    s.layout.layout.tree.n(s.layout.element(at).unwrap()).frame.height
+                });
+                assert_eq!(shown, Some(height));
+                assert!(crate::free(page.id));
+            }
         }
     }
+
     #[test]
     fn keyframes_with_a_start_follow_the_media_clock_of_the_app() {
         let reads_clock = "4c4f4f4d060009000573696e63650a74696d652e6d65646961086475726174696f6e047465787401410142056c6174657206617070656172010303010400010103000102020301000003000609010d0000010100000105030004000005000a0003500b000328480008000302030206020505050600030001000005070013000001010f00012601000102000000020003040108000000070000";

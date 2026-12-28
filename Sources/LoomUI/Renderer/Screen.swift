@@ -58,7 +58,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard Self.rustDrawing || RustHostedPage.isOn else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               !document.uses(.secretField, .secretText) else { return fallback("protected surface") }
-        guard canvas.t.isEven, canvas.clips.isEmpty, canvas.blend == nil, !canvas.isInlineImage else { return fallback("canvas transform or blend") }
+        guard canvas.t.isEven, canvas.blend == nil, !canvas.isInlineImage else { return fallback("canvas transform or blend") }
         let page: DisplayPage
         if let prepare = Self.rustPage {
             do { page = try prepare(self, size, scale, time) }
@@ -101,11 +101,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         Screen.placingRustPage = self
         loom_host_page_begin()
-        for (slot, handle) in page.children {
-            guard loom_host_page_child(slot, handle) else { return fallback("invalid hosted page") }
-        }
+        guard page.children.allSatisfy({ loom_host_page_child($0, $1) }) else { return fallback("invalid hosted page") }
+        guard canvas.clips.allSatisfy({ loom_host_page_clip($0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY, $0.radii.tl, $0.radii.tr, $0.radii.br, $0.radii.bl, $0.radii.isSmooth) }) else { return fallback("too many rounded corners") }
         guard loom_host_page_place(page.handle, Float(size.width), Float(size.height), Float(scale), Float(canvas.t.tx), Float(canvas.t.ty),
-                                    Float(canvas.t.zoom ?? canvas.t.a), Float(min(1, max(0, canvas.alpha))), canvas.isFlat, paintsBackground ? background.packed : 0) else {
+                                    Float(canvas.t.zoom ?? canvas.t.a), min(1, max(0, canvas.alpha)), canvas.isFlat, paintsBackground ? background.packed : 0) else {
             if hostedPage != nil { hostedRefusal = (ObjectIdentifier(runtime), "display or native resource unavailable") }
             return fallback("display or native resource unavailable")
         }
@@ -1725,7 +1724,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if button == 0 { hostedPointer([[.int(0), .double(Double(p.x)), .double(Double(p.y)), .int(clicks)]], at: p, modifiers: modifiers) }
         wakeHostedPage()
         #if os(Linux) || os(Windows)
-        if button == 0, pressRustField(p) { return }
+        if button == 0, pressRustField(p, clicks: clicks) { return }
         #endif
         cancelTextDrag()
         if button == 0 { pressedLink = nil }

@@ -27,3 +27,20 @@ enum LoomPercentEncoding {
         return String(decoding: bytes, as: UTF8.self)
     }
 }
+
+extension VM {
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    private static let pathSegment = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#%"))
+
+    static func percentAllowed(_ name: Value) -> CharacterSet? {
+        switch name {
+        case .null, .string("path"): return .urlPathAllowed
+        case .string("segment"): return pathSegment
+        case .string("query"): return .urlQueryAllowed
+        case .string("fragment"): return .urlFragmentAllowed
+        case .string("host"): return .urlHostAllowed
+        case .string("unreserved"): return unreserved
+        default: return nil
+        }
+    }
+}

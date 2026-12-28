@@ -321,3 +321,29 @@ fn a_row_that_leaves_stays_below_the_scroll_bar_and_a_view_over_the_list_above_i
         assert!(!shown.path(after.last).is_empty());
     }
 }
+
+#[test]
+fn a_view_that_leaves_stays_on_its_side_of_a_cut_out() {
+    let cut = format!(r#"{}.blend("destinationOut")"#, red("33"));
+    for (before, after) in [("", &*cut), (&*cut, "")] {
+        for clip in ["", ".radius(9).clip()"] {
+            let shown = page(&format!(r#"ZStack {{ {before} if shown {{ {}.transition("|fade/1/linear") }} {after} }}.frame(width: 60, height: 60){clip}"#, red("ff")));
+            let path = shown.path(shown.colored(1.)[0]);
+            let hole = shown.path(shown.colored(0.2)[0]);
+            let is_below = |view: &[u64]| {
+                let at = view.iter().position(|layer| hole.contains(layer)).unwrap();
+                let over = hole.iter().position(|&layer| layer == view[at]).unwrap();
+                shown.tree(|node, _| {
+                    let children = node(view[at]).children;
+                    let place = |layer| children.iter().position(|&child| child == layer).unwrap();
+                    place(view[at - 1]) < place(hole[over - 1])
+                })
+            };
+            assert_eq!(is_below(&path), before.is_empty());
+            shown.set(1., false);
+            shown.at(1.5);
+            let [(holder, _)] = shown.holders().try_into().ok().unwrap();
+            assert_eq!(is_below(&shown.path(holder)), before.is_empty(), "{before} {after} {clip}");
+        }
+    }
+}

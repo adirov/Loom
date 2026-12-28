@@ -1,5 +1,5 @@
 use crate::values::STRING_BYTES;
-pub(crate) fn fill(format: &str, values: &[String]) -> Option<String> {
+pub fn fill(format: &str, values: &[String]) -> Option<String> {
     if format.len() > STRING_BYTES {
         return None;
     }

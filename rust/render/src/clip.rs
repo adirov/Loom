@@ -105,6 +105,11 @@ impl RoundedRect {
         }
     }
 
+    pub fn moved_back(self, [x, y]: [f64; 2]) -> Self {
+        let Edges { left, top, right, bottom } = self.rect;
+        Self { rect: Edges { left: left - x, top: top - y, right: right - x, bottom: bottom - y }, ..self }
+    }
+
     pub fn reaches(self, v: Edges) -> bool {
         let r = self.radii.into_iter().fold(0., f64::max);
         let b = self.rect;

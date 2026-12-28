@@ -5,6 +5,7 @@ mod aseprite;
 mod asset_values;
 mod border;
 mod charts;
+mod compiler;
 mod grid_path;
 #[cfg(feature = "language-server")]
 mod language_server;

@@ -169,8 +169,8 @@ pub enum Typed<'a> {
         end: usize,
     },
     Unmark,
-    Focus(Option<usize>, Option<Point>),
-    Caret(usize),
+    Focus(Option<usize>, Option<(Point, bool)>),
+    Caret { offset: usize, word: bool },
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -211,11 +211,6 @@ impl Typing {
         }
     }
 
-    pub fn place_caret(&mut self, offset: usize) {
-        self.editor.edit.select(offset, offset);
-        self.editing.reset_selection();
-    }
-
     pub fn apply(
         &mut self,
         rules: &impl Characters,
@@ -247,7 +242,10 @@ impl Typing {
                 self.editing.reset_selection();
             }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
-            Typed::Focus(_, _) | Typed::Caret(_) => {}
+            Typed::Focus(..) => {}
+            Typed::Caret { offset, word } => {
+                self.editing.click(&mut self.editor.edit, rules, offset, word)?;
+            }
             Typed::Key {
                 code,
                 letter,
@@ -303,9 +301,26 @@ impl Typing {
 
 #[cfg(test)]
 mod tests {
-    use super::{Point, Row, Rows};
+    use super::{InstanceId, Point, Row, Rows, System, Typed, Typing, COMMAND};
+    use crate::controls::characters::AsciiCharacters;
     use crate::controls::caret_places::{CaretPlaces, Letter};
     use std::ops::Range;
+
+    #[test]
+    fn a_double_click_copies_the_word_and_a_single_click_clears_it() {
+        for system in [System::Linux, System::Windows] {
+            let mut field = Typing::new(InstanceId(1), "one two, three", false, 0, system);
+            let rows = Rows::default();
+            let mut apply = |input| field.apply(&AsciiCharacters, &rows, system, input).unwrap();
+            let copy = Typed::Key { code: 8, letter: Some("c"), flags: COMMAND };
+            for (offset, expected) in [(2, "one"), (3, " "), (6, "two"), (7, ","), (9, "three")] {
+                apply(Typed::Caret { offset, word: true });
+                assert_eq!(apply(copy).copied.as_deref(), Some(expected));
+                apply(Typed::Caret { offset, word: false });
+                assert_eq!(apply(copy).copied, None);
+            }
+        }
+    }
 
     #[test]
     fn caret_at_uses_the_nearest_prepared_place() {

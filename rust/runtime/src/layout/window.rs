@@ -913,13 +913,14 @@ impl PageLayout {
         let mut places = std::mem::take(&mut self.scratch.survivor_places);
         let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
         let mut pins = std::mem::take(&mut self.scratch.pins);
-        let moved = session.take_moved_rows();
+        let (moved, moved_places) = session.take_moved_rows();
         let result = (|| -> Result<()> {
             if !calm {
                 self.flights.built = false;
                 self.movers.updates.restructured = false;
                 self.layout.rows_resized = false;
                 self.learn(session)?;
+                self.note_row_moves(&moved_places);
                 self.sync(session)?;
                 self.build_revealed(session)?;
                 self.layout(session, host, viewport)?;

@@ -161,3 +161,40 @@ fn a_fitted_svg_becomes_compositor_paths_without_a_host_resource() {
     assert_eq!(paths[1].style.args[0], 2.);
     assert_eq!(paths[1].style.radii, [1.; 4]);
 }
+
+#[test]
+fn progress_ring_is_present_even_before_the_first_visible_arc() {
+    let page = motion_tests::hosted(motion_tests::test_page(
+        "VStack { InfiniteProgress(lineWidth: 2).frame(width: 24, height: 24) }",
+    ));
+    let id = open();
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    later(page, start + 0.04);
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let handle = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    {
+        let state = handle.lock().unwrap();
+        let layers = &state.previous.nodes;
+        assert!(!layers.iter().any(|(_, n)| n.style.kind == 13));
+        let ring = &layers.iter().find(|(_, n)| n.style.kind == 48).unwrap().1;
+        assert_eq!(ring.style.args[..3], [11., 2., -1.]);
+    }
+    later(page, start + 0.5);
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(0));
+    assert!(!moves_on(page));
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_rasterized_vector_sends_a_prepared_shape_not_a_swift_layer() {
+    let page = motion_tests::test_page(
+        r##"VStack { Svg("<svg viewBox='0 0 6 6' width='6' height='6'><circle cx='3' cy='3' r='3' fill='currentColor'/></svg>").color("#ffffff80").rasterize(true).hardEdges().frame(width: 6, height: 6) }"##,
+    );
+    let tree = crate::with_page_snapshot(page, |s| Presenter::default().collect(s, 2., &mut None)).flatten().unwrap();
+    assert!(crate::free(page));
+    assert!(tree.nodes.iter().all(|(_, n)| n.style.kind != 12));
+    let dot = &tree.nodes.iter().find(|(_, n)| n.style.kind == 49).unwrap().1;
+    assert_eq!(dot.style.flags & 260, 260);
+    assert_eq!(dot.style.args[5], 2.);
+    assert!(!dot.path.as_slice().is_empty());
+}

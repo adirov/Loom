@@ -73,6 +73,17 @@ extension LoomGlideFollower {
 }
 
 extension CALayer {
+    static let listMoveEntrance = "loom.listMove.enter"
+
+    func fadeInListMove(curve: LoomCurve) {
+        if (animation(forKey: "appear") as? CABasicAnimation)?.keyPath == "opacity" {
+            removeAnimation(forKey: "appear")
+        }
+        let fade = curve.animation(keyPath: "opacity", from: 0, to: opacity)
+        fade.beginTime = convertTime(CACurrentMediaTime(), from: nil)
+        add(fade, forKey: CALayer.listMoveEntrance)
+    }
+
     var hasRowContent: Bool {
         guard !isHidden, opacity > 0 else { return false }
         guard self is FlatLayer, contents == nil, (backgroundColor?.alpha ?? 0) == 0 else { return true }

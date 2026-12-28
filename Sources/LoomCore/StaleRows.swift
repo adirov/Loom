@@ -65,3 +65,20 @@ extension LoomRuntime {
         return changed
     }
 }
+
+extension Element {
+    public var unrealisedRevealId: String? {
+        guard kind == .hscroll else { return nil }
+        let id = style.text
+        guard !id.isEmpty, revealed.id != id, layoutDescendant(id: id) == nil else { return nil }
+        return id
+    }
+
+    func layoutDescendant(id: String) -> Element? {
+        for c in layoutChildren {
+            if c.storedStyle.id == id { return c }
+            if let d = c.layoutDescendant(id: id) { return d }
+        }
+        return nil
+    }
+}

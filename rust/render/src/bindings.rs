@@ -80,6 +80,9 @@ impl Bindings for Prepared<'_> {
     fn pattern_image(&self, pattern: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.patterns.get(pattern as usize)?.as_ref()
     }
+    fn row_icon(&self, label: u32) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.row_icons.get(&label)
+    }
     fn mask_image(&self, operand: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.masks.get(&operand)
     }
@@ -244,6 +247,11 @@ impl Bindings for Prepared<'_> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.icons(layer)
+    }
+    fn reveal_bands(&self, instance: u32) -> Result<Option<&[crate::Frame]>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.reveal_bands(instance)
     }
     fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         if let Some((rows, expected)) = self.text_rows {

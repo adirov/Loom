@@ -58,6 +58,17 @@ struct CachedProgram {
     used: u64,
     program: Rc<[u8]>,
     effect: Rc<BackdropEffect>,
+    lens: Option<LensKey>,
+    bytes: usize,
+}
+
+impl CachedProgram {
+    fn glass(&self) -> Glass {
+        Glass {
+            program: self.program.clone(),
+            effect: self.effect.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -65,6 +76,8 @@ struct ProgramCache {
     entries: Vec<CachedProgram>,
     bytes: usize,
     tick: u64,
+    #[cfg(test)]
+    lens_builds: usize,
 }
 
 fn mix(state: u64, word: u64) -> u64 {
@@ -91,39 +104,93 @@ fn hash_program(bytes: &[u8]) -> u64 {
 }
 
 impl ProgramCache {
-    fn resolve(&mut self, program: &[u8]) -> Option<Glass> {
-        let hash = hash_program(program);
-        if let Some(entry) = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.hash == hash && &*entry.program == program)
+    fn evict(
+        &mut self,
+        needed_entries: usize,
+        needed_bytes: usize,
+        mut keep: Option<usize>,
+    ) -> Option<usize> {
+        while (self.entries.len() + needed_entries > MAX_PROGRAMS
+            || self.bytes + needed_bytes > MAX_PROGRAM_BYTES)
+            && !self.entries.is_empty()
         {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|&(index, _)| Some(index) != keep)
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(index, _)| index)
+            else {
+                break;
+            };
+            let last = self.entries.len() - 1;
+            let removed = self.entries.swap_remove(oldest);
+            self.bytes -= removed.bytes;
+            if keep == Some(last) {
+                keep = Some(oldest);
+            }
+        }
+        keep
+    }
+
+    fn resolve(&mut self, program: &[u8]) -> Option<Glass> {
+        self.resolve_entry(program, None)
+    }
+
+    fn lookup_lens(
+        &mut self,
+        hash: u64,
+        head: LensHead,
+        boxes: &[LensBox],
+        paths: &[Option<&str>],
+    ) -> Option<Glass> {
+        let entry = self.entries.iter_mut().find(|entry| {
+            entry
+                .lens
+                .as_ref()
+                .is_some_and(|key| key.matches(hash, head, boxes, paths))
+        })?;
+        self.tick += 1;
+        entry.used = self.tick;
+        Some(entry.glass())
+    }
+
+    fn resolve_entry(&mut self, program: &[u8], lens: Option<LensKey>) -> Option<Glass> {
+        let hash = hash_program(program);
+        if let Some(mut index) = self
+            .entries
+            .iter()
+            .position(|entry| entry.hash == hash && &*entry.program == program)
+        {
+            if let Some(key) = lens {
+                let total = self.entries[index]
+                    .program
+                    .len()
+                    .saturating_add(key.byte_cost());
+                if total <= MAX_PROGRAM_BYTES {
+                    let old_bytes = self.entries[index].bytes;
+                    if total > old_bytes
+                        && let Some(kept) = self.evict(0, total - old_bytes, Some(index))
+                    {
+                        index = kept;
+                    }
+                    self.bytes = self.bytes - self.entries[index].bytes + total;
+                    self.entries[index].bytes = total;
+                    self.entries[index].lens = Some(key);
+                }
+            }
             self.tick += 1;
-            entry.used = self.tick;
-            return Some(Glass {
-                program: entry.program.clone(),
-                effect: entry.effect.clone(),
-            });
+            self.entries[index].used = self.tick;
+            return Some(self.entries[index].glass());
         }
         let effect = Rc::new(crate::glass::decode(program)?);
         let program: Rc<[u8]> = Rc::from(program);
-        let cost = program.len();
+        let cost = program
+            .len()
+            .saturating_add(lens.as_ref().map_or(0, LensKey::byte_cost));
         if cost <= MAX_PROGRAM_BYTES {
-            while (self.entries.len() >= MAX_PROGRAMS || self.bytes + cost > MAX_PROGRAM_BYTES)
-                && !self.entries.is_empty()
-            {
-                let Some(oldest) = self
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, entry)| entry.used)
-                    .map(|(index, _)| index)
-                else {
-                    break;
-                };
-                let removed = self.entries.swap_remove(oldest);
-                self.bytes -= removed.program.len();
-            }
+            self.evict(1, cost, None);
             self.tick += 1;
             self.bytes += cost;
             self.entries.push(CachedProgram {
@@ -131,9 +198,154 @@ impl ProgramCache {
                 used: self.tick,
                 program: program.clone(),
                 effect: effect.clone(),
+                lens,
+                bytes: cost,
             });
         }
         Some(Glass { program, effect })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LensHead {
+    pub flags: u8,
+    pub tint: Option<[u64; 4]>,
+    pub viewport: [u64; 2],
+    pub scale: u64,
+    pub zoom: u64,
+    pub alpha: u64,
+    pub spacing: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LensBox {
+    pub frame: [u64; 4],
+    pub radius: u64,
+}
+
+pub(crate) fn lens_flags(dark: bool, clear: bool, clip: bool, active: bool) -> u8 {
+    u8::from(dark)
+        | (u8::from(clear) << 1)
+        | (u8::from(clip) << 2)
+        | (u8::from(active) << 3)
+}
+
+fn lens_key_bytes(boxes: &[LensBox], paths: &[Option<&str>]) -> usize {
+    let text: usize = paths.iter().filter_map(|path| *path).map(str::len).sum();
+    if boxes.len() == 1 && paths.len() == 1 {
+        text
+    } else {
+        boxes.len() * size_of::<LensBox>()
+            + paths.len() * size_of::<Option<Box<str>>>()
+            + text
+    }
+}
+
+fn hash_lens(head: LensHead, boxes: &[LensBox], paths: &[Option<&str>]) -> u64 {
+    let mut h = mix(0x243f_6a88_85a3_08d3, u64::from(head.flags));
+    if let Some(tint) = head.tint {
+        h = mix(h, 1);
+        for word in tint {
+            h = mix(h, word);
+        }
+    } else {
+        h = mix(h, 0);
+    }
+    for word in [
+        head.viewport[0],
+        head.viewport[1],
+        head.scale,
+        head.zoom,
+        head.alpha,
+    ] {
+        h = mix(h, word);
+    }
+    if let Some(spacing) = head.spacing {
+        h = mix(h, spacing ^ 0x9e37_79b9_7f4a_7c15);
+    }
+    h = mix(h, boxes.len() as u64);
+    for panel in boxes {
+        for word in panel.frame {
+            h = mix(h, word);
+        }
+        h = mix(h, panel.radius);
+    }
+    for path in paths {
+        h = mix(h, path.map_or(0, |text| hash_program(text.as_bytes())));
+    }
+    h
+}
+
+enum LensPanels {
+    Single(LensBox, Option<Box<str>>),
+    Group(Box<[LensBox]>, Box<[Option<Box<str>>]>),
+}
+
+impl LensPanels {
+    fn from_slices(boxes: &[LensBox], paths: &[Option<&str>]) -> Self {
+        if let ([panel], [path]) = (boxes, paths) {
+            Self::Single(*panel, path.map(Box::<str>::from))
+        } else {
+            Self::Group(
+                boxes.into(),
+                paths.iter().map(|path| path.map(Box::<str>::from)).collect(),
+            )
+        }
+    }
+
+    fn matches(&self, boxes: &[LensBox], paths: &[Option<&str>]) -> bool {
+        match self {
+            Self::Single(panel, path) => {
+                matches!((boxes, paths), ([b], [p]) if b == panel && path.as_deref() == *p)
+            }
+            Self::Group(saved_boxes, saved_paths) => {
+                saved_boxes.as_ref() == boxes
+                    && saved_paths.len() == paths.len()
+                    && saved_paths
+                        .iter()
+                        .zip(paths)
+                        .all(|(saved, wanted)| saved.as_deref() == *wanted)
+            }
+        }
+    }
+
+    fn byte_cost(&self) -> usize {
+        match self {
+            Self::Single(_, path) => path.as_deref().map_or(0, str::len),
+            Self::Group(boxes, paths) => {
+                boxes.len() * size_of::<LensBox>()
+                    + paths.len() * size_of::<Option<Box<str>>>()
+                    + paths
+                        .iter()
+                        .filter_map(|path| path.as_deref())
+                        .map(str::len)
+                        .sum::<usize>()
+            }
+        }
+    }
+}
+
+struct LensKey {
+    hash: u64,
+    head: LensHead,
+    panels: LensPanels,
+}
+
+impl LensKey {
+    fn from_parts(hash: u64, head: LensHead, boxes: &[LensBox], paths: &[Option<&str>]) -> Self {
+        Self {
+            hash,
+            head,
+            panels: LensPanels::from_slices(boxes, paths),
+        }
+    }
+
+    fn matches(&self, hash: u64, head: LensHead, boxes: &[LensBox], paths: &[Option<&str>]) -> bool {
+        self.hash == hash && self.head == head && self.panels.matches(boxes, paths)
+    }
+
+    fn byte_cost(&self) -> usize {
+        self.panels.byte_cost()
     }
 }
 
@@ -285,6 +497,38 @@ pub fn reset() {
     SOFTWARE.set(None);
     PROGRAMS.with_borrow_mut(|cache| *cache = ProgramCache::default());
     SCRATCH.with_borrow_mut(|scratch| *scratch = LabelScratch::default());
+}
+
+pub(crate) fn resolve_lens(
+    head: LensHead,
+    boxes: &[LensBox],
+    paths: &[Option<&str>],
+    build: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Glass> {
+    let hash = hash_lens(head, boxes, paths);
+    if let Some(hit) = PROGRAMS.with_borrow_mut(|cache| cache.lookup_lens(hash, head, boxes, paths))
+    {
+        return Some(hit);
+    }
+    #[cfg(test)]
+    PROGRAMS.with_borrow_mut(|cache| cache.lens_builds += 1);
+    let bytes = build()?;
+    let key_cost = lens_key_bytes(boxes, paths);
+    let lens = (bytes.len().saturating_add(key_cost) <= MAX_PROGRAM_BYTES)
+        .then(|| LensKey::from_parts(hash, head, boxes, paths));
+    let resolved = PROGRAMS.with_borrow_mut(|cache| cache.resolve_entry(&bytes, lens));
+    if resolved.is_none() {
+        eprintln!("Loom glass: rejected a program of {} bytes", bytes.len());
+    }
+    resolved
+}
+
+#[cfg(test)]
+pub(crate) fn cached_lens_totals() -> (usize, usize) {
+    PROGRAMS.with_borrow(|cache| {
+        let count = cache.entries.iter().filter(|entry| entry.lens.is_some()).count();
+        (count, cache.lens_builds)
+    })
 }
 
 #[ffi_export]
@@ -799,6 +1043,20 @@ mod tests {
         reset();
         set_window_effects(false);
         assert!(loom_glass(sample_program(42, 9, 64).as_slice().into()));
+        let recycle_head = LensHead {
+            flags: lens_flags(false, false, false, true),
+            tint: None,
+            viewport: [390_f64.to_bits(), 700_f64.to_bits()],
+            scale: 1_f64.to_bits(),
+            zoom: 1_f64.to_bits(),
+            alpha: 1_f64.to_bits(),
+            spacing: None,
+        };
+        let recycle_box = LensBox {
+            frame: [0., 0., 64., 64.].map(f64::to_bits),
+            radius: 16_f64.to_bits(),
+        };
+        assert!(resolve_lens(recycle_head, &[recycle_box], &[None], || Some(sample_program(43, 8, 8))).is_some());
         SCRATCH.with_borrow_mut(|scratch| {
             let _ = scratch.shared_family("IBM Plex Sans");
             scratch.mask = vec![1; 4096];
@@ -807,12 +1065,14 @@ mod tests {
         assert!(crate::glass::cached_totals().0 > 0);
         assert!(crate::glass::cached_totals().1 > 0);
         assert!(cached_program_totals().0 > 0);
+        assert_eq!(cached_lens_totals().0, 1);
         assert!(mask_ptr_and_cap().1 >= 4096);
 
         surface::recycle();
 
         assert_eq!(crate::glass::cached_totals(), (0, 0));
         assert_eq!(cached_program_totals(), (0, 0));
+        assert_eq!(cached_lens_totals(), (0, 0));
         assert!(loom_glass_supported());
         SCRATCH.with_borrow(|scratch| {
             assert!(scratch.family.is_none());
@@ -821,6 +1081,130 @@ mod tests {
             assert_eq!(scratch.mask.capacity(), 0);
             assert_eq!(scratch.glyphs.capacity(), 0);
         });
+    }
+
+    #[test]
+    fn lens_cache_reuses_effects_rebuilds_on_key_changes_and_evicts_lru() {
+        let _guard = crate::desktop::media::tests::exclusive();
+        reset();
+        let base_head = LensHead {
+            flags: lens_flags(false, false, false, true),
+            tint: None,
+            viewport: [390_f64.to_bits(), 700_f64.to_bits()],
+            scale: 1_f64.to_bits(),
+            zoom: 1_f64.to_bits(),
+            alpha: 1_f64.to_bits(),
+            spacing: None,
+        };
+        let base_box = LensBox {
+            frame: [12., 12., 366., 44.].map(f64::to_bits),
+            radius: 22_f64.to_bits(),
+        };
+        let first = resolve_lens(base_head, &[base_box], &[None], || {
+            Some(sample_program(1, 0x11, 4))
+        })
+        .unwrap();
+        let again = resolve_lens(base_head, &[base_box], &[None], || {
+            panic!("cached lens rebuilt")
+        })
+        .unwrap();
+        assert!(Rc::ptr_eq(&first.effect, &again.effect));
+        assert_eq!(cached_lens_totals(), (1, 1));
+
+        let variants: &[(LensHead, LensBox, Option<&str>)] = &[
+            (LensHead { flags: lens_flags(true, false, false, true), ..base_head }, base_box, None),
+            (LensHead { tint: Some([1., 0., 0., 0.3].map(f64::to_bits)), ..base_head }, base_box, None),
+            (LensHead { viewport: [360_f64.to_bits(), 700_f64.to_bits()], ..base_head }, base_box, None),
+            (LensHead { scale: 2_f64.to_bits(), ..base_head }, base_box, None),
+            (LensHead { zoom: 0.5_f64.to_bits(), ..base_head }, base_box, None),
+            (LensHead { alpha: 0.5_f64.to_bits(), ..base_head }, base_box, None),
+            (LensHead { spacing: Some(12_f64.to_bits()), ..base_head }, base_box, None),
+            (base_head, LensBox { frame: [12., 13., 366., 44.].map(f64::to_bits), ..base_box }, None),
+            (base_head, LensBox { radius: 16_f64.to_bits(), ..base_box }, None),
+            (base_head, base_box, Some("M0 0L10 10Z")),
+        ];
+        for (i, &(head, panel, path)) in variants.iter().enumerate() {
+            let built = resolve_lens(head, &[panel], &[path], || {
+                Some(sample_program(10 + i as u32, (0x20 + i) as u8, 4))
+            })
+            .unwrap();
+            assert!(!Rc::ptr_eq(&first.effect, &built.effect));
+            assert_eq!(cached_lens_totals().1, 2 + i);
+        }
+
+        reset();
+        let kept = resolve_lens(base_head, &[base_box], &[None], || Some(sample_program(1, 7, 4))).unwrap();
+        for id in 0..MAX_PROGRAMS as u32 {
+            let panel = LensBox { frame: [500. + f64::from(id), 0., 40., 40.].map(f64::to_bits), ..base_box };
+            assert!(resolve_lens(base_head, &[panel], &[None], || None).is_none());
+        }
+        assert!(resolve_lens(base_head, &[LensBox { frame: [900., 0., 40., 40.].map(f64::to_bits), ..base_box }], &[None], || Some(vec![0, 1, 2])).is_none());
+        let survived = resolve_lens(base_head, &[base_box], &[None], || panic!("failed builds displaced valid lens")).unwrap();
+        assert!(Rc::ptr_eq(&kept.effect, &survived.effect));
+        assert_eq!(cached_program_totals().0, 1);
+
+        reset();
+        let kept = resolve_lens(base_head, &[base_box], &[None], || Some(sample_program(1, 7, 4))).unwrap();
+        for id in 1..MAX_PROGRAMS as u32 {
+            let panel = LensBox { frame: [f64::from(id), 0., 40., 40.].map(f64::to_bits), ..base_box };
+            assert!(resolve_lens(base_head, &[panel], &[None], || Some(sample_program(1 + id, 1, 4))).is_some());
+        }
+        assert_eq!(cached_lens_totals().0, MAX_PROGRAMS);
+        let touched = resolve_lens(base_head, &[base_box], &[None], || panic!("evicted active entry")).unwrap();
+        assert!(Rc::ptr_eq(&kept.effect, &touched.effect));
+        for id in 0..8u32 {
+            let panel = LensBox { frame: [100. + f64::from(id), 0., 40., 40.].map(f64::to_bits), ..base_box };
+            assert!(resolve_lens(base_head, &[panel], &[None], || Some(sample_program(200 + id, 2, 4))).is_some());
+            assert_eq!(cached_lens_totals().0, MAX_PROGRAMS);
+        }
+        let still = resolve_lens(base_head, &[base_box], &[None], || panic!("lru evicted kept")).unwrap();
+        assert!(Rc::ptr_eq(&kept.effect, &still.effect));
+
+        reset();
+        let huge_head = LensHead { scale: 3_f64.to_bits(), ..base_head };
+        let huge_a = resolve_lens(huge_head, &[base_box], &[None], || Some(sample_program(999, 5, 1100))).unwrap();
+        let huge_b = resolve_lens(huge_head, &[base_box], &[None], || Some(sample_program(999, 5, 1100))).unwrap();
+        assert!(!Rc::ptr_eq(&huge_a.effect, &huge_b.effect));
+        assert_eq!(cached_program_totals(), (0, 0));
+        assert_eq!(cached_lens_totals(), (0, 2));
+
+        reset();
+        let first_large_box = LensBox { frame: [0., 0., 640., 640.].map(f64::to_bits), ..base_box };
+        let first_large = resolve_lens(base_head, &[first_large_box], &[None], || Some(sample_program(300, 1, 640))).unwrap();
+        let weak_first = Rc::downgrade(&first_large.effect);
+        drop(first_large);
+        for id in 1..6u32 {
+            let panel = LensBox { frame: [f64::from(id), 0., 640., 640.].map(f64::to_bits), ..base_box };
+            assert!(resolve_lens(base_head, &[panel], &[None], || Some(sample_program(300 + id, id as u8, 640))).is_some());
+            assert!(cached_program_totals().1 <= MAX_PROGRAM_BYTES);
+        }
+        assert!(weak_first.upgrade().is_none());
+        let rebuilt_first = resolve_lens(base_head, &[first_large_box], &[None], || Some(sample_program(300, 1, 640))).unwrap();
+        assert!(cached_program_totals().1 <= MAX_PROGRAM_BYTES);
+        assert_eq!(cached_lens_totals().1, 7);
+        drop(rebuilt_first);
+
+        reset();
+        let first_prog = sample_program(401, 1, 4);
+        let middle_prog = sample_program(402, 2, 1023);
+        let last_prog = sample_program(403, 3, 4);
+        assert!(resolve_direct(&first_prog).is_some());
+        assert!(resolve_direct(&middle_prog).is_some());
+        let last_glass = resolve_direct(&last_prog).unwrap();
+        assert!(resolve_direct(&middle_prog).is_some());
+        let long_path = "M0 0L1 1Z".repeat(800);
+        let updated = resolve_lens(base_head, &[base_box], &[Some(&long_path)], || {
+            Some(last_prog.clone())
+        })
+        .unwrap();
+        assert!(Rc::ptr_eq(&last_glass.effect, &updated.effect));
+        assert!(cached_program_totals().1 <= MAX_PROGRAM_BYTES);
+        let reused = resolve_lens(base_head, &[base_box], &[Some(&long_path)], || {
+            panic!("attached key evicted during swap_remove")
+        })
+        .unwrap();
+        assert!(Rc::ptr_eq(&last_glass.effect, &reused.effect));
+        reset();
     }
 
     #[test]

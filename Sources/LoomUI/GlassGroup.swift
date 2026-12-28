@@ -532,7 +532,7 @@ extension Renderer {
         guard let parent = layer.superlayer else { return nil }
         var position = layer.position
         if let owner = (layer as? LoomLayer)?.owner, !LoomGlassTouchPlan.isInteractive(owner),
-           let style = localTransform(owner, owner.style, pose: true) {
+           let style = LoomPluginLayerPose.local(owner, owner.style, pose: true) {
             position.x += style.m41
             position.y += style.m42
         }

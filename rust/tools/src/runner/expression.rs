@@ -126,6 +126,8 @@ pub fn evaluate(expr: &Expr, context: &impl Resolver) -> Result<Value, String> {
                 && !matches!(op, Builtin::Random | Builtin::ImageSize)
                 && let Ok(n) = u8::try_from(values.len())
             {
+                op.check_count(name, values.len())
+                    .map_err(|e| format!("{}:{}: {e}", loc.line, loc.column))?;
                 let mut code = Vec::with_capacity(values.len() + 1);
                 code.extend(values.into_iter().map(Instr::Push));
                 code.push(Instr::Call(op, n));

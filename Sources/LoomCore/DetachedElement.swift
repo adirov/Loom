@@ -17,18 +17,6 @@ package struct LoomBackdropStyle {
     }
 }
 
-extension Node {
-    package var hostsPlainTextField: Bool {
-        kind == .textField && !props.contains { prop in
-            if prop.key == .secure { return prop.value != .constant(.bool(false)) }
-            if prop.key == .secretField { return prop.value != .constant(.string("")) }
-            guard prop.key == .contentType else { return false }
-            guard case let .constant(value) = prop.value else { return true }
-            return ["password", "newPassword", "oneTimeCode"].contains(value.text)
-        }
-    }
-}
-
 extension Element {
     package static func isBoxKey(_ key: PropKey) -> Bool {
         switch key {
@@ -45,7 +33,7 @@ extension Element {
         return element
     }
 
-    package static func hostedField(_ previous: Element?, node: Int32, props: [Prop], locals: [Value], style: Style, font: FontSpec, foreground: ColorRef?, kind: NodeKind = .textField) -> Element {
+    package static func hostedTarget(_ previous: Element?, node: Int32, props: [Prop], locals: [Value], style: Style, font: FontSpec, foreground: ColorRef?, kind: NodeKind = .textField) -> Element {
         let field = previous ?? Element(node: node, kind: kind, scope: LocalScope.make(locals))
         field.updateStyle { s in
             s = style; s.font = font; s.foreground = foreground
@@ -56,6 +44,12 @@ extension Element {
                 case let (.onRemove, .action(action)): s.onRemove = action
                 case let (.onFocus, .action(action)): s.onFocus = action
                 case let (.onTap, .action(action)): s.onTap = action
+                case let (.onMenu, .action(action)): s.onMenu = action
+                case let (.onLink, .action(action)): s.onLink = action
+                case let (.onReveal, .action(action)): s.onReveal = action
+                case let (.onAccessibilityAction, .action(action)): s.onAccessibilityAction = action
+                case let (.onAccessibilityAdjust, .action(action)): s.onAccessibilityAdjust = action
+                case let (.onAccessibilityPress, .action(action)): s.onAccessibilityPress = action
                 default: break
                 }
             }

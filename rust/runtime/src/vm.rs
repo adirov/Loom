@@ -208,14 +208,21 @@ impl Machine<'_, '_> {
     }
 
     pub(crate) fn eval_slow(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
-        self.budget.expression = if self.trust == Trust::App {
+        let most = if self.trust == Trust::App {
             4_000_000
         } else {
             100_000
         };
+        self.budget.expression = most;
         self.stack.clear();
-        let result = self.run(expr, locals, 0);
+        let result = match self.budget.calls.texts.find(expr) {
+            Some(call) => self.costly_call(call, locals),
+            None => self.run(expr, locals, 0),
+        };
         self.stack.clear();
+        if most - self.budget.expression >= calls::TEXT_WORK {
+            self.learn_costly(expr, &result);
+        }
         result
     }
 
@@ -295,6 +302,8 @@ impl Machine<'_, '_> {
             .collect();
         if requests.iter().any(|r| !env.local_translation(r.opcode)) {
             self.budget.calls.external += 1;
+        } else {
+            self.budget.calls.translated += 1;
         }
         let mut output = Vec::new();
         evaluate(

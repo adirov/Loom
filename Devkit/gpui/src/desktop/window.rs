@@ -317,6 +317,13 @@ pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64) -> bool {
 }
 
 #[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_clip(left: f64, top: f64, right: f64, bottom: f64, a: f64, b: f64, c: f64, d: f64, smooth: bool) -> bool {
+    let rect = loom_render::geometry::Edges { left, top, right, bottom };
+    RUST_PAGE.with_borrow_mut(|page| page.clip(loom_render::clip::RoundedRect { rect, radii: [a, b, c, d], smooth }))
+}
+
+#[cfg(feature = "desktop")]
 fn note_rust_page_shield(guarded: bool) {
     PENDING.with_borrow_mut(|p| {
         if guarded {
@@ -352,7 +359,7 @@ pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f32, is_flat: bool, background: u32) -> bool {
+pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64, is_flat: bool, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
     show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }))
 }
@@ -497,7 +504,7 @@ fn restage(window: &mut Window, cx: &mut App) {
         settle(window, cx);
     } else {
         let is_plain = !window.is_a11y_active();
-        let is_kept = is_plain && !shown.waits && !shown.scene.has_parts() && !scene.has_parts();
+        let is_kept = is_plain && !shown.waits;
         let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten();
         if steps.is_some() {
             cx.notify(shown.view);
@@ -856,7 +863,7 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
 
 fn typed(event: &KeyDownEvent) -> Option<&str> {
     let held = event.keystroke.modifiers;
-    let text = event.keystroke.key_char.as_deref().filter(|_| !held.platform && !held.function && !field::active())?;
+    let text = event.keystroke.key_char.as_deref().filter(|_| !held.platform && !held.function && !field::takes_keys())?;
     let types = if event.prefer_character_input {
         alt_gr(held) && text.chars().all(|c| c.is_lowercase() || c.is_uppercase())
     } else {
@@ -924,6 +931,10 @@ impl Render for Screen {
                     held_keys::press(event, NAMED[code as usize]);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
+                    if field::active() {
+                        field::replay(0, text, None, window, cx);
+                        return cx.stop_propagation();
+                    }
                     held_keys::press(event, text);
                     field::type_without_field(text, event.is_held);
                 } else {
@@ -3382,6 +3393,7 @@ mod tests {
             assert_eq!(press("l", Some("ł"), alt_gr), [(0, 0)]);
             assert!(press("2", Some("ˇ"), alt_gr).is_empty(), "a dead key waits for its letter");
             field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+            assert_eq!(press("a", Some("ą"), alt_gr), [(0, 1)], "the window doesn't know the field before the next frame");
             assert!(press("2", Some("@"), alt_gr).is_empty());
             assert!(press("-", Some("\\"), alt_gr).is_empty());
             assert!(press("a", Some("ą"), alt_gr).is_empty(), "the window types into a field");
@@ -3397,6 +3409,58 @@ mod tests {
         let composed = Keystroke { modifiers: Modifiers::control(), key: "f13".into(), key_char: Some("語".into()) };
         cx.update_window(handle.into(), |_, window, cx| window.dispatch_keystroke(composed, cx)).unwrap();
         assert_eq!(TYPED.take(), [(0, 7)], "an input method writes into the offered field");
+        field::reset();
+    }
+
+    #[test]
+    fn letters_typed_before_the_frame_of_a_field_go_into_it_at_once() {
+        thread_local! {
+            static TYPED: RefCell<Vec<(u32, u32)>> = RefCell::default();
+        }
+        extern "C" fn edited(kind: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+            TYPED.with_borrow_mut(|typed| typed.push((kind, session)));
+        }
+        extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
+            field::LoomHostRect::default()
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 {
+            0
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        field::reset();
+        field::loom_host_text_input(edited, rect, index);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        RECEIVED.take();
+        let mut press = |key: &str, text: Option<&str>, modifiers: Modifiers| {
+            let keystroke = Keystroke { modifiers, key: key.into(), key_char: text.map(Into::into) };
+            cx.update_window(handle.into(), |_, window, cx| window.dispatch_keystroke(keystroke, cx)).unwrap();
+            (TYPED.take(), RECEIVED.take())
+        };
+        let focus = |session, secure| field::loom_host_field(session, c"".into(), secure, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        let plain = Modifiers::default();
+        for (session, first) in [(1, "h"), (2, " ")] {
+            focus(session, false);
+            for text in [first, "i", " ", "i"] {
+                let key = if text == " " { "space" } else { text };
+                assert_eq!(press(key, Some(text), plain), (vec![(0, session)], vec![]), "{text:?} once, before the next key");
+            }
+            assert_eq!(press("enter", None, plain), (vec![], vec![Received::Key("enter", 0)]));
+        }
+        focus(3, true);
+        assert_eq!(press("h", Some("h"), plain).0, [(0, 3)], "a secret field too");
+        focus(4, false);
+        assert_eq!(press("backspace", None, plain), (vec![], vec![Received::Key("backspace", 0)]));
+        #[cfg(not(target_os = "macos"))]
+        for (session, modifiers) in [(5, Modifiers::control()), (6, Modifiers::alt()), (7, Modifiers::command())] {
+            focus(session, false);
+            assert!(press("j", Some("j"), modifiers).0.is_empty(), "a shortcut is no letter");
+        }
+        focus(8, false);
+        focus(9, false);
+        assert_eq!(press("h", Some("h"), plain).0, [(0, 9)], "the field that has the keyboard now");
         field::reset();
     }
 
@@ -3643,6 +3707,7 @@ mod tests {
         thread_local! {
             static PLACED: Cell<(Option<u64>, [f32; 4], u32, bool)> = Cell::default();
             static IS_DRAWN: Cell<bool> = Cell::default();
+            static RADIUS: Cell<f32> = Cell::default();
         }
         extern "C" fn placed(_: f32, _: f32, scale: f32, _: f64) {
             let (page, [x, y, zoom, opacity], background, is_software) = PLACED.get();
@@ -3651,8 +3716,14 @@ mod tests {
                 let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
                 let is_stepped = loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state == 0;
                 loom_host_page_begin();
-                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity, false, background));
+                let [left, top, right, bottom, radius] = [x, y, x + 200., y + 100., RADIUS.get()].map(|v| f64::from(v * scale));
+                assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
+                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, background));
             } else {
+                let radius = RADIUS.get();
+                if radius > 0. {
+                    stage::loom_quad(x, y, 200., 100., radius, radius, radius, radius, background, 0., 0);
+                }
                 stage::loom_path_begin();
                 stage::loom_path_move(x + 8. * zoom, y + 20. * zoom);
                 stage::loom_path_line(x + 16. * zoom, y + 28. * zoom);
@@ -3686,8 +3757,17 @@ mod tests {
                 assert!(page.pixels().any(|pixel| pixel != page.get_pixel(0, 0)));
                 assert_eq!(most(&hand, &page), Some(0), "{scale} {is_software} {place:?}");
             }
+            RADIUS.set(20.);
+            let [hand, page] = [None, Some(CHECK)].map(|page| picture(page, [24., 12., 1., 1.], 0x2040_60ff));
+            RADIUS.set(0.);
+            assert_eq!(most(&hand, &page), Some(0), "{scale} {is_software} rounded");
         }
         glass::reset();
         std::fs::remove_file(file).unwrap();
+        loom_host_page_begin();
+        let fits = [(); 17].map(|()| loom_host_page_clip(0., 0., 9., 9., 3., 3., 3., 3., false));
+        assert_eq!(fits.iter().filter(|fits| **fits).count(), 16);
+        assert!(!fits[16]);
+        loom_host_page_begin();
     }
 }

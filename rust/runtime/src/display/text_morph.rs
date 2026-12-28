@@ -13,6 +13,7 @@ pub struct TextMorph {
     pub blank_color: Option<Rgba>,
     pub only_fades: bool,
     pub streams: bool,
+    pub turn: u32,
 }
 
 struct Active {
@@ -43,6 +44,7 @@ pub(crate) struct TextMorphs {
     colors: Map<u32, Rgba>,
     pending: Map<u32, Change>,
     active: Map<u32, Active>,
+    turn: u32,
 }
 
 impl TextMorphs {
@@ -105,7 +107,8 @@ impl TextMorphs {
                 continue;
             }
             let was_blank = shown.chars().all(char::is_whitespace);
-            let morph = TextMorph { start: stage.time, elapsed: 0., curve, was_blank, blank_color: was_blank.then_some(shown_color), only_fades: stage.reduces_motion, streams };
+            self.turn = self.turn.wrapping_add(1).max(1);
+            let morph = TextMorph { start: stage.time, elapsed: 0., curve, was_blank, blank_color: was_blank.then_some(shown_color), only_fades: stage.reduces_motion, streams, turn: self.turn };
             self.active.insert(element, Active { morph, lasts: Cell::new(None) });
         }
         self.active.retain(|_, active| {

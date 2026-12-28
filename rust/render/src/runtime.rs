@@ -11,7 +11,7 @@ pub use loom_runtime::{
         batch::{Input as PageInput, TimedInput},
         wheel::Phase as WheelPhase,
     },
-    display::{Display, DisplayLayer, FlightGroup, Grid, KeptRange, Op, Pose, Rgba, Speck, Theme},
+    display::{Display, DisplayLayer, FlightGroup, Grid, KeptRange, Op, Pose, Rgba, Speck, TextReveal, Theme},
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
@@ -31,6 +31,7 @@ pub trait Bindings {
     }
     fn particle_art(&self, _art: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn pattern_image(&self, _pattern: u32) -> Option<&crate::page_images::ImageAsset> { None }
+    fn row_icon(&self, _label: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn mask_image(&self, _operand: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn segment_icon(&self, _element: u32, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
@@ -135,6 +136,9 @@ pub trait Bindings {
     }
     fn text_icons(&self, _layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         Ok(&[])
+    }
+    fn reveal_bands(&self, _instance: u32) -> Result<Option<&[Frame]>, Error> {
+        Ok(None)
     }
     fn placed_picture(&self, _layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
         Ok(None)

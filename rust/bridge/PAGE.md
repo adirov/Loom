@@ -22,7 +22,7 @@ For sources that already have a current value when the host opens a page, the op
 
 Measurements come from the host in one batch. A text entry is [0, instance, text, lineLimit, offeredWidth, measuredWidth, measuredHeight, reusable]. An image entry is [1, name, width, height]. Missing required measurements refuse the frame. Advance the resource revision when resource measurements change.
 
-A step packet is [surface, measurements, events, scrolls]. Each scroll is [instance, distance]. Event lists are [0, slot, newValue], [1, handlerName, arguments], [2, time], [3, instance, property, arguments], [4, slot, generation, sourceValue], [5, request, branch, success, replyValue] or [6, instance, fromRow, toRow]. An idle tick accepts the four-byte magic LPI0 followed by binary64 time.
+A step packet is [surface, measurements, events, scrolls]. Each scroll is [instance, distance]. Event lists are [0, slot, newValue], [1, handlerName, arguments], [2, time], [3, instance, property, arguments], [4, slot, generation, sourceValue], [5, request, branch, success, replyValue], [6, instance, fromRow, toRow], [10] for a refresh of the values the host answers, or [11, duration, delay, curveName, shape]. The last one gives the changes after it in the same packet the time and the curve of `withAnimation`: the shape is empty for a named curve, [mass, stiffness, damping, springDuration] for "spring" and [x1, y1, x2, y2] for "bezier". An idle tick accepts the four-byte magic LPI0 followed by binary64 time.
 
 ## Output
 

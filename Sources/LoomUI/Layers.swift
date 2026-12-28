@@ -6,6 +6,12 @@ import LoomGeometry
 final class LoomActionlessDelegate: NSObject, CALayerDelegate {
     static let shared = LoomActionlessDelegate()
 
+    static func layer() -> CALayer {
+        let layer = CALayer()
+        layer.delegate = shared
+        return layer
+    }
+
     func action(for layer: CALayer, forKey event: String) -> CAAction? {
         NSNull()
     }
@@ -17,6 +23,13 @@ func loomFloorPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {
     return (value * s).rounded(.down) / s
 }
 
+func loomSnapPixels(_ r: CGRect, scale s: CGFloat) -> CGRect {
+    guard LoomRuntimeLimits.isSane(r) else { return .zero }
+    let x0 = (r.minX * s).rounded() / s, y0 = (r.minY * s).rounded() / s
+    let x1 = (r.maxX * s).rounded() / s, y1 = (r.maxY * s).rounded() / s
+    return CGRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
+}
+
 typealias LoomGravity = LoomContentsGravity
 
 extension LoomContentsGravity {
@@ -24,6 +37,16 @@ extension LoomContentsGravity {
 }
 
 extension CALayer {
+    func shake(_ offsets: [Double], duration: CFTimeInterval, key: String) {
+        let motion = CAKeyframeAnimation("transform.translation.x", values: offsets, seconds: duration)
+        add(motion, forKey: key)
+    }
+
+    func prepareLoomContent() {
+        anchorPoint = .zero
+        actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
+    }
+
     @objc var shownContents: AnyObject? { contents as AnyObject? }
 }
 
@@ -778,7 +801,7 @@ final class TextRasterizer {
         func plan(_ box: TextBox) -> Plan? {
             guard !TextLayer.storable(box), !TextLayer.drawsLive(box, color: color, space: space), box.key.host == nil, box.spoilers.isEmpty, box.images.isEmpty else { return nil }
             let size = CGSize(width: width ?? box.size.width + inset.horizontal, height: box.size.height + inset.vertical)
-            return TextRasterizer.plan(box, color: color, size: Renderer.snap(CGRect(origin: origin, size: size), scale: scale).size, scale: scale, inset: inset, align: align, space: space)
+            return TextRasterizer.plan(box, color: color, size: loomSnapPixels(CGRect(origin: origin, size: size), scale: scale).size, scale: scale, inset: inset, align: align, space: space)
         }
     }
 
@@ -1167,6 +1190,17 @@ final class TextRasterizer {
     }
 }
 
+extension LoomInlineEmoji {
+    func host(_ box: TextBox, in layer: CALayer, at origin: CGPoint, renderer: Renderer?, tint: CGColor, revealed: Bool) {
+        if parent == nil { renderer?.emojiLayers.add(self) }
+        if update(box.emojiRects(), at: origin, in: layer, revealed: revealed, tint: box.hostInlineMediaTint ?? tint,
+                  images: renderer?.images, themed: renderer?.theme.images, host: renderer?.mediaOwnerView) {
+            renderer?.inlineMediaLayers.add(self)
+            renderer?.inlineMediaAdded()
+        }
+    }
+}
+
 final class TextLayer: LoomLayer {
     override var canHaveNativeDescendants: Bool { false }
     var box: TextBox?
@@ -1216,7 +1250,7 @@ final class TextLayer: LoomLayer {
     }
 
     weak var renderer: Renderer?
-    private var emoji: LoomInlineEmoji?
+    private var emoji: LoomInlineEmoji? { willSet { if newValue == nil { emoji?.removeAll() } } }
 
     override func commonInit() {
         super.commonInit()
@@ -1608,7 +1642,7 @@ final class TextLayer: LoomLayer {
         if revealed { (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1 }
         revealed = false
         clearSpoilerLayers()
-        removeEmoji()
+        emoji = nil
         displayedBox = nil
         (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         box = nil
@@ -2120,14 +2154,19 @@ final class TextLayer: LoomLayer {
             dropLive()
             dropTiles()
             clearSpoilerLayers()
-            removeEmoji()
+            emoji = nil
             image = nil
             renderedKey = nil
             return
         }
         let scale = contentsScale
         if let g = glyphs, g.contentsScale != scale { g.contentsScale = scale }
-        if !box.emojis.isEmpty || emoji != nil { updateEmoji(box) }
+        if box.emojis.isEmpty { emoji = nil }
+        else {
+            let media = emoji ?? LoomInlineEmoji()
+            emoji = media
+            media.host(box, in: self, at: Self.origin(box, bounds: bounds, inset: inset, align: align), renderer: renderer, tint: color, revealed: revealed)
+        }
         let liveSelection = rasterSelection != nil && box.key.host == nil && box.spoilers.isEmpty
             && TextRasterizer.bitmapSize(size, scale: scale, outset: box.outset) == nil && usesLiveBacking(box)
         if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty {
@@ -2261,34 +2300,10 @@ final class TextLayer: LoomLayer {
         LoomLayerTransaction.commit()
     }
 
-    private func updateEmoji(_ box: TextBox) {
-        guard !box.emojis.isEmpty else { return removeEmoji() }
-        if self.emoji == nil, let renderer {
-            if renderer.emojiLayers == nil { renderer.emojiLayers = .weakObjects() }
-            renderer.emojiLayers?.add(self)
-        }
-        let emoji = self.emoji ?? LoomInlineEmoji()
-        self.emoji = emoji
-        if emoji.update(box.emojiRects(), at: TextLayer.origin(box, bounds: bounds, inset: inset, align: align), in: self, revealed: revealed, tint: box.hostInlineMediaTint ?? color,
-                        images: renderer?.images, themed: renderer?.theme.images, host: renderer?.mediaOwnerView) {
-            renderer?.inlineMediaLayers.add(self)
-            renderer?.inlineMediaAdded()
-        }
-    }
-
     private var holdsEmoji: Bool { emoji?.isEmpty == false }
     var hasInlineMedia: Bool { emoji?.hasMedia == true }
 
-    func updateInlinePlayback(visible: CGRect?, in root: CALayer) { emoji?.updatePlayback(visible: visible) { convert($0, to: root) } }
-
-    func dropEmoji() { removeEmoji() }
-
     func rehostEmoji(in view: LoomHost?) { emoji?.rehost(in: view) }
-
-    private func removeEmoji() {
-        emoji?.removeAll()
-        emoji = nil
-    }
 
     private func removeDust() {
         for d in dust { d.retireFromSuperlayer() }

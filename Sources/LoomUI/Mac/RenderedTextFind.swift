@@ -61,6 +61,7 @@ extension LoomView {
     func revealsText(of element: Element) -> Bool { rustPage?.isLive != true && (element.renderObject as? TextLayer)?.revealed == true }
     func readProjectedRow(_ projected: (runtime: LoomRuntime, row: Element), like live: Element?, width: CGFloat, image: ((String) -> LoomPixelImage?)?,
                           budget: inout Int) -> (LoomRenderedTextSnapshot, LoomRenderedTextState)? {
+        if refuseSwift("draw.projectedRow", id: projected.row.style.id) { return nil }
         let root = projected.runtime.root!, projection = projectionTheme(images: image), textSystem = TextSystem(theme: projection)
         (textSystem.sharedBoxes, textSystem.scale) = (nil, self.renderer.scale)
         guard let size = LoomLazyTextFindSupport.place(root, width: width, with: LayoutEngine(measurer: textSystem)) else { return nil }

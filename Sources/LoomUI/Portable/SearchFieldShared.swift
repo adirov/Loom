@@ -166,9 +166,8 @@ public class LoomSearchField: LoomSearchFieldBase {
     }
 
     var loomClearFrame: CGRect? {
-        guard model.showsText, let view = loomPresentation, let element = view.element(id: "search-clear"), !element.style.hidden else { return nil }
-        let frame = view.rect(of: element)
-        return frame.isEmpty ? nil : frame
+        guard model.showsText, let frame = loomPresentation?.pageRect(id: "search-clear", skipHidden: true), !frame.isEmpty else { return nil }
+        return frame
     }
 
     func spokenChildren(_ defaults: () -> [Any]?) -> [Any] { (defaults() ?? []) + (clearAccessibilityLabel == nil || loomClearFrame == nil ? [] : [clearElement]) }

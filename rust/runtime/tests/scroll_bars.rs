@@ -222,6 +222,18 @@ fn the_bar_grows_under_the_pointer_and_fades_when_it_leaves() {
 }
 
 #[test]
+fn a_key_shows_the_bar_also_at_the_end_of_the_list() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.send(&[Touch::Key("left")]);
+    assert_eq!(window.bars(), []);
+    window.send(&[Touch::Key("up")]);
+    assert_eq!((window.offset(), window.bars().len()), (0., 1));
+    window.wait(5.);
+    assert_eq!(window.bars(), []);
+}
+
+#[test]
 fn a_held_bar_stays_large_until_it_is_let_go() {
     let data = bytes(PLAIN);
     let mut window = Window::open(&data, false);

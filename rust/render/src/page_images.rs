@@ -71,6 +71,7 @@ pub struct PageImages {
     pub(crate) masks: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) arts: Vec<Option<ImageAsset>>,
     pub(crate) patterns: Vec<Option<ImageAsset>>,
+    pub(crate) row_icons: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize), ImageAsset>,
 }
 
@@ -160,6 +161,7 @@ impl PageImages {
         self.masks.clear();
         self.arts.clear();
         self.patterns.clear();
+        self.row_icons.clear();
         if self.session != Some(snapshot.session_id) {
             self.session = Some(snapshot.session_id);
             self.has_segments = snapshot
@@ -201,6 +203,30 @@ impl PageImages {
                         ..named(snapshot, pattern.name.as_deref().unwrap_or(THEME_WALLPAPER))
                     };
                     self.patterns[index as usize] = resolve(source, &mut request, None)?.map(|(asset, _)| asset);
+                }
+            }
+            total += scene.row_labels.len();
+            if total > MAX_COMMANDS {
+                return Err(Error::Limit);
+            }
+            if !scene.row_labels.is_empty() {
+                for command in &scene.commands {
+                    let loom_runtime::display::Step::RowLabel { label, frame } = command.step else {
+                        continue;
+                    };
+                    let row = scene.row_labels.get(label as usize).ok_or(Error::Index)?;
+                    if row.size.is_some() || row.text.is_empty() {
+                        continue;
+                    }
+                    let mut request = ImageRequest {
+                        shape: crate::list::BoxShape { frame, ..Default::default() },
+                        current_rgba: crate::runtime::packed(row.color, 1.),
+                        original_colors: true,
+                        ..named(snapshot, &row.text)
+                    };
+                    if let Some((asset, _)) = resolve(source, &mut request, None)? {
+                        self.row_icons.insert(label, asset);
+                    }
                 }
             }
             if !scene.masks.is_empty() || self.has_segments {

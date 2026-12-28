@@ -52,6 +52,7 @@ enum Part {
     ClipOpen([f32; 4]),
     ClipClose,
     Text(usize, [f32; 3], f32, u32),
+    Moving(f32, f32),
 }
 
 const WORDS: [&[(&CStr, f32, u32, u32)]; 9] = [
@@ -194,6 +195,7 @@ fn show(part: &Part, time: f64) {
         Part::ClipOpen([x, y, w, h]) => loom_clip_push(x, y, w, h),
         Part::ClipClose => loom_clip_pop(),
         Part::Text(words, [x, y, scale], opacity, ink) => loom_text_paint(text_of(words), 0, x, y, scale, opacity, ink > 0, ink),
+        Part::Moving(x, y) => moving(x, y, time),
     }
 }
 
@@ -1428,4 +1430,52 @@ fn a_scrolled_list_beside_kept_parts_keeps_its_ready_lines() {
         }
         assert!(ready >= 2, "{ready} at {scale}");
     }
+}
+
+fn beside_a_moving_part() -> [Vec<Part>; 2] {
+    let still = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., 28. + (at / 10) as f32 * 9., 8., 7.], 2., 0x3390ec80));
+    let bare: Vec<Part> = std::iter::once(Part::Moving(10., 8.)).chain(still).collect();
+    let shown = [&bare[..], &[Part::Block([96., 70., 2., 14.], 0., 0xff0000ff)]].concat();
+    [bare, shown]
+}
+
+#[test]
+fn a_blinking_block_beside_a_moving_part_paints_only_both() {
+    let _guard = exclusive();
+    WAIT.set(Some(EVERY));
+    let blinks = beside_a_moving_part();
+    let shots = [0, 1].map(|step| blinks.each_ref().map(|parts| whole_at(parts, 1., 10. + f64::from(step) * EVERY)));
+    PARTS.set(blinks[0].clone());
+    let mut stand = Stand::new(Content::Parts, 1.);
+    let mut counts = Vec::new();
+    for (step, shots) in shots.iter().enumerate() {
+        let staged = stand.painted().0;
+        stand.pass(10. + step as f64 * EVERY);
+        assert!(stand.painted().0 == staged && stand.pixels() == shots[0], "step {step}");
+        for shown in [1, 0, 1, 0] {
+            counts.push(stand.change(&blinks[shown]));
+            assert!(stand.pixels() == shots[shown], "step {step}, block {shown}");
+        }
+    }
+    assert!(counts[1..].iter().all(|count| *count < 10), "{counts:?}");
+    WAIT.set(None);
+}
+
+#[test]
+fn a_part_that_starts_to_move_in_kept_items_is_not_kept_with_them() {
+    let _guard = exclusive();
+    let [bare, shown] = beside_a_moving_part();
+    PARTS.set(bare.clone());
+    let mut stand = Stand::new(Content::Parts, 1.);
+    let counts = [&shown, &bare].map(|parts| stand.change(parts));
+    assert!(counts[1] < 10, "{counts:?}");
+    WAIT.set(Some(EVERY));
+    stand.change(&shown);
+    let staged = stand.painted().0;
+    stand.pass(moment(1));
+    assert_eq!(stand.painted().0, staged);
+    let pixels = stand.pixels();
+    drop(stand);
+    assert!(pixels == whole_at(&shown, 1., moment(1)));
+    WAIT.set(None);
 }

@@ -572,6 +572,78 @@ impl Lines<'_> {
         }
         Ok(())
     }
+
+    pub fn reveal_bands(
+        &self,
+        text: &str,
+        reveal: loom_render::runtime::TextReveal,
+        frame: Frame,
+        leading: f64,
+    ) -> Result<Option<Vec<Frame>>, Error> {
+        let total = text.encode_utf16().count();
+        let count = reveal.count(total);
+        if count == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        if count >= total {
+            return Ok(None);
+        }
+        let end = reveal_byte_end(text, count);
+        let mut top = 0.0_f64;
+        for (index, row) in self.rows.iter().enumerate() {
+            let is_last = index + 1 == self.rows.len();
+            let (_, descent) = *self.metrics.get(index).ok_or(Error::Index)?;
+            let origin = self.bands.get(index).ok_or(Error::Index)?.origin;
+            let bottom = if is_last {
+                frame.height.max(top)
+            } else {
+                (origin[1] - frame.y) + descent + leading.max(2.0)
+            };
+            let next_start = if is_last {
+                row.bytes.start + row.bytes.count
+            } else {
+                self.rows[index + 1].bytes.start
+            };
+            if end >= next_start {
+                top = bottom;
+                continue;
+            }
+            let mut shown = Vec::new();
+            if top > 0.0 && frame.width > 0.0 {
+                shown.push(Frame { x: 0.0, y: 0.0, width: frame.width, height: top });
+            }
+            if end > row.bytes.start {
+                let mirrored = crate::desktop::text::loom_text_right_to_left(self.block, index as u32);
+                let part = TableRange { start: row.bytes.start, count: end - row.bytes.start };
+                self.pieces(part, |_, x, width| {
+                    let right = (x - frame.x) + width;
+                    let left = if mirrored { x - frame.x } else { 0.0 };
+                    let band_w = (right - left).max(0.0);
+                    let band_h = (bottom - top).max(0.0);
+                    if band_w > 0.0 && band_h > 0.0 {
+                        shown.push(Frame { x: left, y: top, width: band_w, height: band_h });
+                    }
+                    Ok(())
+                })?;
+            }
+            return Ok(Some(shown));
+        }
+        Ok(None)
+    }
+}
+
+fn reveal_byte_end(text: &str, count: usize) -> u32 {
+    let mut byte = 0_usize;
+    let mut utf16 = 0_usize;
+    for cluster in characters(text) {
+        let next = utf16 + cluster.encode_utf16().count();
+        if count < next {
+            return byte as u32;
+        }
+        byte += cluster.len();
+        utf16 = next;
+    }
+    text.len() as u32
 }
 
 #[cfg(test)]
@@ -618,6 +690,16 @@ mod tests {
         assert!(outer.iter().any(|c| c.line == 0 && c.left && c.top));
         assert!(outer.iter().any(|c| c.line == 0 && !c.left && !c.top));
         assert!(outer.iter().any(|c| c.line == 1 && !c.left && !c.top));
+    }
+
+    #[test]
+    fn reveal_byte_end_snaps_to_grapheme_boundaries() {
+        assert_eq!(reveal_byte_end("Hello", 2), 2);
+        assert_eq!(reveal_byte_end("A😀B", 1), 1);
+        assert_eq!(reveal_byte_end("A😀B", 2), 1);
+        assert_eq!(reveal_byte_end("A😀B", 3), 5);
+        assert_eq!(reveal_byte_end("e\u{0301}x", 1), 0);
+        assert_eq!(reveal_byte_end("e\u{0301}x", 2), 3);
     }
 }
 

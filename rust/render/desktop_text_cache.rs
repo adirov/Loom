@@ -81,6 +81,7 @@ struct FastSignature {
     natural: bool,
     indents_from_right: bool,
     dims: [u64; 11],
+    reveal: Option<[u64; 3]>,
 }
 
 impl FastSignature {
@@ -105,6 +106,7 @@ impl FastSignature {
                 key.color[3].to_bits(),
                 key.uncovered.to_bits(),
             ],
+            reveal: key.reveal.map(|r| [r.from.to_bits(), r.to.to_bits(), r.progress.to_bits()]),
         }
     }
 
@@ -119,6 +121,7 @@ impl FastSignature {
             && self.natural == next.natural
             && self.indents_from_right == next.indents_from_right
             && self.dims == next.dims
+            && self.reveal == next.reveal
     }
 }
 
@@ -135,10 +138,14 @@ struct CachedEntry {
     spoilers: Box<[Frame]>,
     quotes: Box<[QuoteBox]>,
     clip: Option<Frame>,
+    reveal_bands: Option<Box<[Frame]>>,
 }
 
 impl CachedEntry {
     fn emit(&self, frame: Frame, output: &mut TextOutput<'_>) -> Result<(), Error> {
+        if let Some(bands) = &self.reveal_bands {
+            output.place_reveal_bands(Some(bands.to_vec()));
+        }
         let dx = frame.x - self.origin[0];
         let dy = frame.y - self.origin[1];
         if dx == 0. && dy == 0. {
@@ -313,6 +320,7 @@ impl PreparedTextCache {
                 spoilers: output.written_spoilers().into(),
                 quotes: output.written_quotes().into(),
                 clip: output.current_clip(),
+                reveal_bands: output.current_reveal_bands().map(Into::into),
             },
         );
         None
@@ -439,6 +447,15 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
         for value in dims {
             push(buf, &value.to_bits().to_le_bytes())?;
         }
+        match fast.reveal {
+            None => push(buf, &[0])?,
+            Some(r) => {
+                push(buf, &[1])?;
+                for value in [r.from, r.to, r.progress] {
+                    push(buf, &value.to_bits().to_le_bytes())?;
+                }
+            }
+        }
         let font = key.font;
         push_opt_str(buf, font.style)?;
         match font.size {
@@ -501,6 +518,7 @@ mod tests {
             natural: false,
             indents_from_right: false,
             dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1, 0],
+            reveal: None,
         }
     }
 
@@ -512,11 +530,14 @@ mod tests {
         let skipped = sample(12, 35);
         let mut resized = sample(11, 35);
         resized.dims[0] = 120;
+        let mut revealed = sample(11, 35);
+        revealed.reveal = Some([0_f64.to_bits(), 10_f64.to_bits(), 0.5_f64.to_bits()]);
 
         assert!(prev.matches(&same, false));
         assert!(prev.matches(&shifted, true));
         assert!(!prev.matches(&shifted, false));
         assert!(!prev.matches(&skipped, true));
         assert!(!prev.matches(&resized, true));
+        assert!(!prev.matches(&revealed, true));
     }
 }

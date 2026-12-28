@@ -1,5 +1,6 @@
 use super::*;
 use crate::values::DYNAMIC;
+use std::collections::HashMap;
 
 const PLACES: usize = 256;
 const GATES: usize = 128;
@@ -14,15 +15,19 @@ const TRIES_FOR_HIT: u8 = 4;
 const MOST_TRIES: u8 = 64;
 const SHORTEST_PAUSE: u16 = 16;
 const LONGEST_PAUSE: u16 = 1024;
+pub(super) const TEXT_WORK: usize = 8_192;
+pub(super) const TEXT_BYTES: usize = 256 << 10;
 
 #[derive(Default)]
 pub(crate) struct Calls {
     pub(super) external: u64,
     pub(super) asked: u64,
+    pub(super) translated: u64,
     pub(super) peak_depth: usize,
     pub(super) peak_tail: usize,
     gates: Vec<Gate>,
     entries: Vec<Option<Entry>>,
+    pub(super) texts: Texts,
 }
 
 impl Calls {
@@ -71,6 +76,7 @@ struct Entry {
     pure_scalar: bool,
     held: bool,
     asked: Option<u64>,
+    translated: bool,
     args: Vec<Value>,
     reads: Vec<SlotId>,
     slots: Vec<(SlotId, Value)>,
@@ -78,6 +84,78 @@ struct Entry {
     work: usize,
     bytes: usize,
     rewinds: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Texts {
+    costly: Vec<Costly>,
+    pub(super) searched: Vec<ExprId>,
+    pub(super) kept: HashMap<Key, Text>,
+    pub(super) bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Costly {
+    expr: ExprId,
+    function: ExprId,
+    arguments: usize,
+    stop: usize,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct Key {
+    function: ExprId,
+    args: [(u8, u64); MAX_ARGS],
+}
+
+pub(super) struct Text {
+    pub(super) text: Box<str>,
+    work: usize,
+    bytes: usize,
+}
+
+impl Key {
+    fn new(function: ExprId, values: &[Value]) -> Option<Self> {
+        let mut args = [(0, 0); MAX_ARGS];
+        if values.len() > MAX_ARGS {
+            return None;
+        }
+        for (arg, &value) in args.iter_mut().zip(values) {
+            *arg = match value {
+                Value::Null => (1, 0),
+                Value::Bool(b) => (2, b.into()),
+                Value::Int(n) => (3, n as u64),
+                Value::Double(d) => (4, d.to_bits()),
+                _ => return None,
+            };
+        }
+        Some(Self { function, args })
+    }
+}
+
+impl Texts {
+    #[inline(always)]
+    pub(super) fn find(&self, expr: ExprId) -> Option<Costly> {
+        if self.costly.is_empty() {
+            return None;
+        }
+        let at = self.costly.binary_search_by_key(&expr.0, |call| call.expr.0).ok()?;
+        Some(self.costly[at])
+    }
+
+    fn keep(&mut self, key: Key, text: Text) {
+        let size = text.text.len() + 256;
+        if size > TEXT_BYTES / 8 {
+            return;
+        }
+        if self.bytes + size > TEXT_BYTES {
+            self.kept.clear();
+            self.bytes = 0;
+        }
+        if self.kept.insert(key, text).is_none() {
+            self.bytes += size;
+        }
+    }
 }
 
 #[inline]
@@ -226,6 +304,7 @@ impl Machine<'_, '_> {
                 let (work, result, sub_depth, sub_tail) =
                     (entry.work, entry.result, entry.sub_depth, entry.sub_tail);
                 self.budget.calls.asked += u64::from(entry.asked.is_some());
+                self.budget.calls.translated += u64::from(entry.translated);
                 if let Some(gate) = self.budget.calls.gates.get_mut(gate_slot)
                     && gate.function == f
                 {
@@ -245,6 +324,7 @@ impl Machine<'_, '_> {
         let reads = self.reads.len();
         let external = self.budget.calls.external;
         let asked = self.budget.calls.asked;
+        let translated = self.budget.calls.translated;
         let outer_depth = self.budget.calls.peak_depth;
         let outer_tail = self.budget.calls.peak_tail;
         self.budget.calls.peak_depth = call_d;
@@ -312,6 +392,7 @@ impl Machine<'_, '_> {
                 pure_scalar,
                 held,
                 asked: self.arena.current_build().filter(|_| asked),
+                translated: translated != self.budget.calls.translated,
                 args,
                 reads: reads.to_vec(),
                 slots,
@@ -320,6 +401,96 @@ impl Machine<'_, '_> {
                 bytes,
                 rewinds: self.arena.rewinds,
             });
+        }
+        Ok(result)
+    }
+
+    #[cold]
+    pub(super) fn learn_costly(&mut self, expr: ExprId, result: &Result<Value>) {
+        let program = &self.document.program;
+        let texts = &mut self.budget.calls.texts;
+        if self.budget.enforced
+            || !matches!(result, Ok(text @ Value::String(_)) if !is_plain(*text))
+        {
+            return;
+        }
+        let called = |expr: usize| {
+            let code = program.expressions.get(expr)?.slice(&program.instructions)?;
+            let (&Instruction::Apply(function, arguments), rest) = code.split_last()? else {
+                return None;
+            };
+            Some((function, arguments.into(), rest))
+        };
+        let Some((costly, ..)) = called(expr.0 as usize) else {
+            return;
+        };
+        if texts.searched.contains(&costly) {
+            return;
+        }
+        texts.searched.push(costly);
+        for expr in 0..program.expressions.len() {
+            if let Some((function, arguments, rest)) = called(expr)
+                && function == costly
+                && !rest.iter().any(|instruction| match instruction {
+                    Instruction::Jump(to) | Instruction::JumpIfFalse(to) | Instruction::ShortCircuit(_, to) => {
+                        *to as usize > rest.len()
+                    }
+                    _ => false,
+                })
+            {
+                let (expr, stop) = (ExprId(expr as u32), rest.len());
+                texts.costly.push(Costly { expr, function, arguments, stop });
+            }
+        }
+        texts.costly.sort_unstable_by_key(|call| call.expr.0);
+        texts.costly.dedup_by_key(|call| call.expr.0);
+    }
+
+    #[cold]
+    pub(super) fn costly_call(&mut self, call: Costly, locals: &[Value]) -> Result<Value> {
+        self.run_from(call.expr, 0, locals, 0, 0, call.stop, 0, false)?;
+        let program = &self.document.program;
+        let code = program.expressions.get(call.function.0 as usize).and_then(|f| f.slice(&program.instructions));
+        if !matches!(code, Some([Instruction::Frame(_), ..])) {
+            self.budget.instruction(1)?;
+        }
+        let start = self.stack.len().saturating_sub(call.arguments);
+        let result = self.costly_text(call.function, start)?;
+        self.budget.instruction(1 + self.value_cost(result, true)?)?;
+        Ok(result)
+    }
+
+    fn costly_text(&mut self, function: ExprId, start: usize) -> Result<Value> {
+        let key = Key::new(function, &self.stack[start..]);
+        let used = self.arena.used_bytes();
+        let calls = &self.budget.calls;
+        if let Some(kept) = key.as_ref().and_then(|key| calls.texts.kept.get(key))
+            && self.budget.expression >= kept.work
+            && self.arena.limit() - used >= kept.bytes
+        {
+            let result = self.arena.push_text(&kept.text)?;
+            let added = self.arena.used_bytes() - used;
+            self.arena.charge(kept.bytes.saturating_sub(added))?;
+            let work = kept.work;
+            self.budget.instruction(work)?;
+            return Ok(result);
+        }
+        let before = (calls.external, calls.asked, calls.translated, self.reads.len());
+        let work = self.budget.expression;
+        let result = self.run_from(function, start, &[], DEPTH_UNIT, 0, usize::MAX, 0, false)?;
+        let work = work - self.budget.expression;
+        let calls = &self.budget.calls;
+        if work >= TEXT_WORK
+            && (calls.external, calls.asked, calls.translated, self.reads.len()) == before
+            && let (Some(key), Value::String(id)) = (key, result)
+            && !is_plain(result)
+        {
+            let text = Text {
+                text: self.values().string(id)?.into(),
+                work,
+                bytes: self.arena.used_bytes() - used,
+            };
+            self.budget.calls.texts.keep(key, text);
         }
         Ok(result)
     }

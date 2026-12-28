@@ -141,7 +141,7 @@ pub struct LoomTextGlyph {
     pub(crate) start: u32,
     pub(crate) glyphs: u32,
     pub(crate) backwards: bool,
-    emoji: bool,
+    pub(crate) emoji: bool,
 }
 
 impl LoomTextGlyph {
@@ -2807,10 +2807,10 @@ fn measure_face(family: &str, size: f32, weight: f32, flags: u32) -> LoomTextFac
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct LoomTextInk {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
 }
 
 #[ffi_export]

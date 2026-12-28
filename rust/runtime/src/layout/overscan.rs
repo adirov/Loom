@@ -109,6 +109,13 @@ impl PageLayout {
         (height > 0. && top < window.length && top + height > 0.).then_some((top, super::window::position(&self.layout.tree, window.scroll?), self.frame_in_page(window.scroll?)))
     }
 
+    pub(crate) fn row_on_screen(&self, list: u32, index: usize) -> Option<(f64, f64, f64, u32)> {
+        let window = self.window(list, Size::default()).filter(|window| !window.across)?;
+        let table = self.layout.tree.rows(list);
+        let height = super::rows::known(*table.heights.get(index)?, table.resolved_estimate());
+        Some((*table.offsets.get(index)? - window.top, height, window.length, window.scroll?))
+    }
+
     pub fn visible_rows(&self, scroll: u32, slide: f64) -> Option<(u32, std::ops::Range<usize>)> {
         self.lists.iter().find_map(|&rows| {
             if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {

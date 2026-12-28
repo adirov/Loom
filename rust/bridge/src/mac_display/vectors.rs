@@ -131,3 +131,11 @@ fn paths(page: &Snapshot<'_, '_>, element: u32, op: Op, picture: u32) -> Option<
     }
     Some(result)
 }
+
+pub(super) fn bitmap(paths: &[Node], frame: Frame, scale: f64) -> Option<&Node> {
+    let [path] = paths else { return None };
+    let fits = [frame.width, frame.height]
+        .iter()
+        .all(|v| (1.0..=2048.0).contains(&(v * scale).ceil()));
+    (fits && path.path.as_slice().iter().all(|row| row[0] < 5.)).then_some(path)
+}

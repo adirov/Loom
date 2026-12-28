@@ -17,7 +17,7 @@ extension LoomView {
 
     func flushLazyAppearances() {
         guard let tracker = activeLazyAppearances else { return }
-        tracker.flush(updating: updating, engine: layoutEngine) {
+        tracker.flush(updating: updating, switches: layoutEngine.alternativeSwitchCount) {
             update(force: false)
         }
     }

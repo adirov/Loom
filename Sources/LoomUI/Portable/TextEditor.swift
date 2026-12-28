@@ -3,17 +3,9 @@ import LoomCore
 import LoomGeometry
 
 public class LoomTextEditor: NSObject {
-    enum EditKind {
-        case typing
-        case deleting
-        case other
-    }
+    enum EditKind { case typing, deleting, other }
 
-    enum Granularity {
-        case character
-        case word
-        case paragraph
-    }
+    enum Granularity { case character, word, paragraph }
 
     struct Composition {
         var text: NSAttributedString
@@ -41,7 +33,7 @@ public class LoomTextEditor: NSObject {
     public var isEditable = true { didSet { restartBlink(); refresh() } }
     public var allowsRichPaste = false
     public var caretWidth: CGFloat = 1 { didSet { refresh() } }
-    public var caretBlinkInterval: TimeInterval = 0.5 { didSet { restartBlink() } }
+    public var caretBlinkInterval: TimeInterval = 0.5 { didSet { restartBlink(); publishPaint() } }
 
     public var shouldChangeText: ((NSRange, NSAttributedString) -> Bool)?
     public var onTextChange: (() -> Void)?
@@ -172,6 +164,14 @@ public class LoomTextEditor: NSObject {
         stopBounce()
         setFocused(false)
         didDetach(from: view)
+    }
+
+    func restartBlink() {
+        blinkTimer?.invalidate()
+        blinkTimer = nil
+        caretVisible = true
+        guard showsCaret, caretBlinkInterval > 0, viewport != nil else { return }
+        blinkTimer = startTimer(interval: caretBlinkInterval) { $0.blinkCaret() }
     }
 
     func startTimer(interval: TimeInterval, _ step: @escaping (LoomTextEditor) -> Void) -> Timer {

@@ -158,7 +158,8 @@ def cache_path(root, command, env, libraries=None):
                     path.stat()
                     key.update(digest(path))
     for name in ("LOOM_PROOF_SLOT_ONCE", "LOOM_PROOF_BENCH_PICTURES", "LOOM_PROOF_WHITE_HOST",
-                 "LOOM_PROOF_ACTIVE", "LOOM_PROOF_SLOT_AUDIT", "LOOM_CAPTURE_RETAIN_RESOURCES"):
+                 "LOOM_PROOF_ACTIVE", "LOOM_PROOF_SLOT_AUDIT", "LOOM_CAPTURE_RETAIN_RESOURCES",
+                 "TG_RUST_TOKENS"):
         key.update(name.encode() + b"\0" + env.get(name, "").encode() + b"\0")
     token = key.hexdigest()
     return root / token[:2] / (token + ".gz")

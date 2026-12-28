@@ -24,6 +24,15 @@ impl Ring {
         }
     }
 
+    pub(super) fn geometry(self, bounds: Frame) -> [f64; 3] {
+        let width = self
+            .width
+            .unwrap_or_else(|| 1.6_f64.max(2.25 * (bounds.width / 50.)));
+        let margin = if self.width.is_none() { 5. } else { 0. };
+        let radius = (bounds.width - width - margin - self.inset) / 2.;
+        [radius.max(0.), width, self.progress.unwrap_or(-1.)]
+    }
+
     pub(super) fn draw(
         self,
         view: View,
@@ -32,18 +41,19 @@ impl Ring {
         time: Option<f64>,
         pen: &mut Pen<'_>,
     ) {
-        let width = self
-            .width
-            .unwrap_or_else(|| 1.6_f64.max(2.25 * (bounds.width / 50.)));
-        let margin = if self.width.is_none() { 5. } else { 0. };
-        let radius = (bounds.width - width - margin - self.inset) / 2.;
+        let [radius, width, _] = self.geometry(bounds);
         if !(radius > 0. && width > 0. && color[3] > 0.) {
             return;
         }
         let Some(motion) = pen.ring(view) else { return };
         let (start, end, wake) = motion.arc(self, time);
         let shown = (end - start).abs() > 0.001;
-        if let Some(seconds) = wake {
+        if pen.native_cycle() {
+            if !shown {
+                pen.put(Step::Control { kind: crate::layout::tree::Kind::InfiniteProgress, frame: bounds });
+                return;
+            }
+        } else if let Some(seconds) = wake {
             if shown && self.progress.is_none() { pen.endless(seconds) } else { pen.again(seconds) }
         }
         if !shown {
@@ -98,6 +108,8 @@ pub(super) fn sweep([cx, cy]: [f64; 2], radius: f64, from: f64, to: f64, tracer:
     }
 }
 
+pub(super) const TURN: [f64; 4] = [PI + 0.58, 3. * PI + 0.58, 1.5, 1.25];
+
 fn ease(t: f64) -> f64 {
     loom_animation_clock::bezier(0.42, 0., 0.58, 1., t.clamp(0., 1.))
 }
@@ -126,6 +138,10 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn ramp(&self) -> [f64; 2] {
+        self.sweep.map_or([0., 0.], |s| [s.from, s.duration])
+    }
+
     fn arc(&mut self, style: Ring, now: Option<f64>) -> (f64, f64, Option<f64>) {
         let now = now.filter(|v| v.is_finite());
         if let (Some(last), Some(time)) = (self.last, now) {
@@ -146,8 +162,8 @@ impl Motion {
             });
             self.style = Some(style);
         }
-        let turn = PI + 0.58;
-        let top = turn + (3. * PI + 0.58 - turn) * ((time % 1.5) / 1.5) - PI / 2.;
+        let [turn, end, period, half] = TURN;
+        let top = turn + (end - turn) * ((time % period) / period) - PI / 2.;
         let mut wake = now.map(|_| FRAME);
         let (start, end) = if let Some(sweep) = &mut self.sweep {
             if now.is_none() {
@@ -160,8 +176,9 @@ impl Motion {
             }
             (0., sweep.value(time))
         } else {
-            let phase = ease(((time - self.cycle) % 2.5) / 2.5) * 2.5;
-            (((phase - 1.25) / 1.25).max(0.), (phase / 1.25).min(1.))
+            let cycle = 2. * half;
+            let phase = ease(((time - self.cycle) % cycle) / cycle) * 2.;
+            ((phase - 1.).max(0.), phase.min(1.))
         };
         (top + start * 2. * PI, top + end * 2. * PI, wake)
     }

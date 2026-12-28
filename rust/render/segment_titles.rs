@@ -8,14 +8,15 @@ use super::{
 };
 use loom_render::runtime::Size;
 
-struct Label {
-    block: ShapedText,
-    size: Size,
+pub(super) struct Label {
+    pub block: ShapedText,
+    pub size: Size,
+    pub width: f64,
     baseline: f64,
 }
 
 impl Label {
-    fn new(text: &str, size: f32) -> Result<Self, Error> {
+    pub fn new(text: &str, size: f32) -> Result<Self, Error> {
         let text = if text.is_empty() { "\u{200b}" } else { text };
         let face = Face {
             family: ".SystemUIFont",
@@ -36,21 +37,22 @@ impl Label {
             attachment: None,
         };
         let block = ShapedText::prepare(text, face, &[span], &[Row { bytes, cut: None }])?;
-        let width = block.measured_line(0, false)?.width.ceil();
+        let width = block.measured_line(0, false)?.width;
         let m = face.metrics()?;
         let height = (f64::from(m.ascent) + f64::from(m.descent)).floor();
         let grid = LineGrid::new(height, (height * 0.12).floor(), 0.);
         Ok(Self {
             block,
+            width,
             size: Size {
-                width,
+                width: width.ceil(),
                 height: grid.advance(),
             },
             baseline: grid.baseline(0),
         })
     }
 
-    fn draw(
+    pub fn draw(
         &self,
         batch: &mut Batch<'_>,
         canvas: Canvas,

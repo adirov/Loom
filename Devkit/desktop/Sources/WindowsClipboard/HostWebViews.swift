@@ -84,6 +84,8 @@ public final class HostWebPage {
         let area: CGRect
         let clip: CGRect
         let width: CGFloat
+        let covers: [CGRect]
+        let isReachable: Bool
         var scale: CGFloat { width > 0 ? area.width / width : 1 }
     }
 
@@ -92,7 +94,15 @@ public final class HostWebPage {
     private weak var client: WindowsWebPageClient?
     private var calls: [UInt64: (String?) -> Void] = [:]
     private var lastCall: UInt64 = 0
-    private var place: Place?
+    private var place: Place? {
+        didSet {
+            guard place != oldValue else { return }
+            WindowsPlatform.onMain { [weak self] in
+                guard let self, HostWebViews.pages[id] === self, shown != place else { return }
+                settle(in: place.map { loom_window_handle($0.window) } ?? 0)
+            }
+        }
+    }
     private var shown: Place?
     private var hasEnded = false
     private(set) var hasFocus = false
@@ -105,8 +115,10 @@ public final class HostWebPage {
         pane?.page = self
     }
 
-    public func show(in window: UInt32, area: CGRect, clip: CGRect) { move(to: Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0)) }
-    public func hide() { move(to: nil) }
+    public func show(in window: UInt32, area: CGRect, clip: CGRect, under covers: [CGRect] = [], isReachable: Bool = true) {
+        place = Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0, covers: covers, isReachable: isReachable)
+    }
+    public func hide() { place = nil }
 
     public func focus(step: Int32 = 0) { moveFocus(step) }
     public func unfocus() { moveFocus(nil) }
@@ -132,21 +144,10 @@ public final class HostWebPage {
         WindowsPlatform.onMain { [weak self] in self?.pane?.pageWasPressed(button, at: place) }
     }
 
-    private func move(to next: Place?) {
-        guard place != next else { return }
-        place = next
-        WindowsPlatform.onMain { [weak self] in self?.settle() }
-    }
-
-    private func settle() {
-        guard HostWebViews.pages[id] === self, shown != place else { return }
-        settle(in: place.map { loom_window_handle($0.window) } ?? 0)
-    }
-
     func settle(in window: UInt64) {
         shown = place
         guard let place, window != 0 else { return loom_web_hide(id) }
-        loom_web_place(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale))
+        loom_web_place_under(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale), place.covers.map(LoomWebArea.init), place.covers.count, place.isReachable)
     }
 
     fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {

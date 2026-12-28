@@ -1,4 +1,7 @@
-VStack {
-    Particles(image: "star", birthRate: 20, lifetime: 1).frame(width: 40, height: 40)
-    Rect().frame(width: 40, height: 40).particles(style: "spoiler", stationary: true, revealed: false)
+ScrollView {
+    VStack(spacing: 0) {
+        Particles(image: "star", birthRate: 20, lifetime: 1, colors: ["#ffbe2700", "#ffbe27", "#ffbe27", "#ffbe2700"]).frame(width: 40, height: 40)
+        Rect().frame(width: 40, height: 40).particles(style: "spoiler", stationary: true, revealed: false)
+        Spacer().frame(height: 150)
+    }
 }

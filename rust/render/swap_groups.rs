@@ -6,6 +6,7 @@ use super::{
 };
 use gpui::{Bounds, Pixels, Point, px};
 use loom_render::drawing::{Command, Step, Swap, SwapMove, SwapPart, SwapPose};
+use loom_render::{geometry::Affine, runtime::PageLayout};
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
 #[derive(Clone)]
@@ -19,6 +20,7 @@ struct Picture {
     parts: Option<Rc<[Part]>>,
     live: bool,
     alpha: f64,
+    own: f64,
     #[cfg(feature = "capture")]
     unbound: Rc<[String]>,
 }
@@ -116,6 +118,7 @@ pub(super) struct Drawn {
     parts: Option<Rc<[Part]>>,
     live: bool,
     alpha: f64,
+    own: f64,
     #[cfg(feature = "capture")]
     unbound: Rc<[String]>,
 }
@@ -153,8 +156,12 @@ pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
 
 impl Groups {
     fn old(&self, swap: &Swap, bent: bool) -> Option<&Picture> {
-        let kept = self.kept.get(&(swap.id, bent))?;
-        if kept.turn == swap.turn {
+        self.before(swap.id, swap.turn, bent)
+    }
+
+    fn before(&self, id: u64, turn: u32, bent: bool) -> Option<&Picture> {
+        let kept = self.kept.get(&(id, bent))?;
+        if kept.turn == turn {
             kept.old.as_ref()
         } else {
             Some(&kept.now)
@@ -179,6 +186,7 @@ impl Groups {
                     parts: swap.parts,
                     live: swap.live,
                     alpha: swap.alpha,
+                    own: swap.own,
                     #[cfg(feature = "capture")]
                     unbound: swap.unbound,
                 },
@@ -198,6 +206,7 @@ impl Groups {
                         parts: swap.parts,
                         live: swap.live,
                         alpha: swap.alpha,
+                        own: swap.own,
                         #[cfg(feature = "capture")]
                         unbound: swap.unbound,
                     }
@@ -275,6 +284,7 @@ impl Picture {
             parts: None,
             live: false,
             alpha: strength,
+            own: 1.,
             #[cfg(feature = "capture")]
             unbound: Rc::new([]),
         })
@@ -444,6 +454,111 @@ pub(super) fn dissolved<'a>(
     Ok(())
 }
 
+pub(super) struct ShownText<'a> {
+    pub layout: &'a PageLayout,
+    pub element: u32,
+    pub t: Affine,
+    pub alpha: f64,
+    pub own: f64,
+}
+
+pub(super) struct FormerText(Picture);
+
+impl ShownText<'_> {
+    fn turn(&self) -> u32 {
+        self.layout.text_morph(self.element).map_or(0, |morph| morph.turn)
+    }
+
+    fn origin(&self) -> [f64; 2] {
+        let [x, y] = self.layout.content_base(self.element);
+        self.t.apply(x, y).into()
+    }
+
+    pub(super) fn former(&self, batch: &Batch<'_>) -> Option<FormerText> {
+        let id = self.layout.identity(self.element).0;
+        batch.former?.before(id, self.turn(), batch.bending.is_some()).cloned().map(FormerText)
+    }
+
+    pub(super) fn keep<'a>(
+        &self,
+        batch: &mut Batch<'a>,
+        start: usize,
+        draw: impl FnMut(&mut Batch<'a>, f64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let items = start.min(count())..count();
+        let alpha = self.alpha * self.own;
+        let is_single = || stage(|s| matches!(&s.frame.items[items.clone()], [] | [Item { shape: Shape::Text(..), .. }]));
+        if alpha > 0. && alpha < 1. && !is_single() {
+            let whole = self.whole(batch, draw)?;
+            self.push(batch, whole, None, 1.);
+        } else if stage(|s| s.is_layered()) {
+            self.push(batch, copied(items).map(Side::Copied), None, alpha);
+        } else {
+            self.push(batch, Some(Side::Items(items)), None, alpha);
+        }
+        Ok(())
+    }
+
+    fn whole<'a>(
+        &self,
+        batch: &mut Batch<'a>,
+        mut draw: impl FnMut(&mut Batch<'a>, f64) -> Result<(), Error>,
+    ) -> Result<Option<Side>, Error> {
+        let alpha = self.alpha * self.own;
+        let (start, marks) = (count(), batch.marks.count());
+        draw(batch, if alpha > 0. { 1. / alpha } else { 1. })?;
+        let whole = copied(start.min(count())..count()).map(Side::Copied);
+        rewind(start);
+        batch.marks.truncate(marks);
+        Ok(whole)
+    }
+
+    fn push(&self, batch: &mut Batch<'_>, now: Option<Side>, old: Option<Picture>, alpha: f64) {
+        let Some(now) = now else { return };
+        batch.swapped.push(Drawn {
+            id: self.layout.identity(self.element).0,
+            bent: batch.bending.is_some(),
+            turn: self.turn(),
+            origin: self.origin(),
+            bounds: super::Frame::default(),
+            background: false,
+            now,
+            old,
+            parts: None,
+            live: false,
+            alpha: if alpha > 0. { alpha } else { 1. },
+            own: self.own,
+            #[cfg(feature = "capture")]
+            unbound: Rc::new([]),
+        });
+    }
+
+    pub(super) fn dissolve<'a>(
+        &self,
+        batch: &mut Batch<'a>,
+        FormerText(old): FormerText,
+        progress: f32,
+        mut draw: impl FnMut(&mut Batch<'a>, f64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let (start, marks, origin) = (count(), batch.marks.count(), self.origin());
+        let whole = self.whole(batch, &mut draw)?;
+        let shown = dissolved(batch, progress, 1., |batch, leaving, strength| {
+            if !leaving {
+                return draw(batch, strength);
+            }
+            let pose = SwapPose { offset: [0.; 2], opacity: self.alpha * old.own * strength };
+            faded(batch, pose, |batch, shift, alpha| old.replay(batch, origin, shift, alpha))
+        });
+        if shown.is_err() {
+            rewind(start);
+            batch.marks.truncate(marks);
+            draw(batch, 1.)?;
+        }
+        self.push(batch, whole, shown.is_ok().then_some(old), 1.);
+        Ok(())
+    }
+}
+
 pub(super) fn faded<'a>(
     batch: &mut Batch<'a>,
     pose: SwapPose,
@@ -497,6 +612,7 @@ pub(super) fn draw<'a>(
             parts,
             live: swap.live,
             alpha: if alpha > 0. { alpha } else { 1. },
+            own: 1.,
             #[cfg(feature = "capture")]
             unbound,
         })
@@ -744,6 +860,7 @@ mod tests {
             parts: Some(Rc::new([part(1, 0..1, false, 10., 10.), part(2, 1..3, false, 20., 23.), part(2, 2..3, true, 20., 23.)])),
             live: true,
             alpha: 1.,
+            own: 1.,
             unbound: Rc::new([]),
         };
         let now = record(&[50., 60.]);

@@ -237,6 +237,7 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(
     env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
     env["LOOM_PROOF_SLOT_AUDIT"] = "1"
     env["LOOM_CAPTURE_RETAIN_RESOURCES"] = "1"
+    env.setdefault("TG_RUST_TOKENS", "1")
     if uses_telegram(Path(row["page"]), bundle, profile):
         env["LOOM_PROOF_PROFILE"] = str(profile)
         env["LOOM_PROOF_STRINGS"] = str(corpus / "projection/strings")

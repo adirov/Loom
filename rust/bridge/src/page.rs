@@ -34,6 +34,7 @@ use loom_runtime::{
     session::{EvaluatedProperty, Event, HostRows, Input, ListOp},
     values::Values,
 };
+use loom_motion::{Curve, CurveKind};
 use loom_runtime::session::Session;
 use std::{collections::HashMap, sync::Mutex};
 
@@ -558,7 +559,7 @@ impl Hosted {
         }
     }
 
-    fn title(&mut self, title: &str, size: f32, weight: Option<&str>) -> Option<f64> {
+    fn title(&mut self, title: &str, size: f32, weight: Option<&str>) -> Option<Size> {
         self.reset_scratch();
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
@@ -567,14 +568,15 @@ impl Hosted {
         if let Some(cache) = self.texts.get(body)
             && let Some((known, _)) = cache.find(f64::INFINITY, f64::INFINITY)
         {
-            return Some(known.size.width);
+            return Some(known.size);
         }
         let ([width, height], broke) = self.text_sizes()?;
+        let size = Size { width, height };
         let sample = TextSample {
             raw_width: f64::INFINITY,
             floored_width: f64::INFINITY,
             answer: TextAnswer {
-                size: Size { width, height },
+                size,
                 reusable: true,
             },
             broke,
@@ -586,7 +588,16 @@ impl Hosted {
             self.charge(key.len());
             self.texts.insert(key, TextCache::new(sample));
         }
-        Some(width)
+        Some(size)
+    }
+
+    fn icon(&mut self, name: &str) -> Option<Size> {
+        let mut request = frame::Writer(vec![host::IMAGE_SIZE]);
+        request.count(1)?;
+        request.byte(5)?;
+        request.string(name)?;
+        let [width, height] = self.asker.ask_with(host::BUILTIN, &mut request.0, input::size)?;
+        Some(Size { width, height }).filter(|s| s.width > 0. && s.height > 0.)
     }
 
     fn picture(&mut self, instance: u32, session: &Session<'_>) -> Option<Size> {
@@ -768,15 +779,29 @@ impl TextHost for Measurements {
     }
 
     fn segment_width(&mut self, title: &str, size: f32) -> Option<f64> {
-        self.hosted.as_mut()?.title(title, size, Some("medium"))
+        self.hosted.as_mut()?.title(title, size, Some("medium")).map(|s| s.width)
     }
 
     fn weighted_width(&mut self, title: &str, size: f32, weight: &str) -> Option<f64> {
-        self.hosted.as_mut()?.title(title, size, Some(weight))
+        self.hosted.as_mut()?.title(title, size, Some(weight)).map(|s| s.width)
+    }
+
+    fn line_size(&mut self, text: &str, size: f32, weight: f32, room: Option<f64>) -> Option<Size> {
+        if weight != 500. || room.is_some() {
+            return None;
+        }
+        self.hosted.as_mut()?.title(text, size, Some("medium"))
+    }
+
+    fn icon_size(&mut self, name: &str) -> Option<Size> {
+        match &mut self.hosted {
+            Some(hosted) => hosted.icon(name),
+            None => Some(self.image(name)).filter(|s| s.width > 0. && s.height > 0.),
+        }
     }
 
     fn marker_width(&mut self, size: f32) -> Option<f64> {
-        self.hosted.as_mut()?.title("A", size, None)
+        self.hosted.as_mut()?.title("A", size, None).map(|s| s.width)
     }
 
     fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
@@ -784,6 +809,9 @@ impl TextHost for Measurements {
     }
 
     fn field_prompt(&mut self, item: TextItem<'_>, width: f64, session: &loom_runtime::session::Session<'_>, props: &[EvaluatedProperty]) -> Option<TextAnswer> {
+        if self.hosted.is_some() && session.instances().get(item.instance as usize)?.kind == loom_runtime::layout::tree::Kind::TextField as u8 {
+            return None;
+        }
         Some(self.styled_text(item, width, session.values(), props))
     }
 
@@ -1670,6 +1698,23 @@ fn event<'a>(
             arguments: list(args)?,
         },
         &[Input::Int(10)] => Event::Refresh,
+        &[Input::Int(11), duration, delay, name, shape] => Event::Animate(Curve::new(
+            curve_kind(text(name)?, list(shape)?)?,
+            number(duration).filter(|&duration| duration > 0.)?,
+            number(delay)?,
+        )),
+        _ => return None,
+    })
+}
+
+fn curve_kind(name: &str, shape: &[Input<'_>]) -> Option<CurveKind> {
+    let &[a, b, c, d] = shape else {
+        return shape.is_empty().then(|| Curve::named(name, 0., 0.).kind);
+    };
+    let (a, b, c, d) = (number(a)?, number(b)?, number(c)?, number(d)?);
+    Some(match name {
+        "spring" => CurveKind::Spring { mass: a, stiffness: b, damping: c, spring_duration: d },
+        "bezier" => CurveKind::Bezier([a, b, c, d]),
         _ => return None,
     })
 }
@@ -2322,6 +2367,62 @@ fn perform(
     }
 }
 
+pub(crate) fn fill(arguments: u64, input: &[u8]) -> LoomBridgeAnswer {
+    bytes(|| {
+        let count = usize::try_from(arguments).ok()?;
+        if count > loom_runtime::values::COLLECTION_LIMIT || input.len() > loom_runtime::values::STATE_BYTES { return None; }
+        let mut strings = input.split(|byte| *byte == u8::MAX);
+        let format = str::from_utf8(strings.next()?).ok()?;
+        let values = strings.take(count + 1)
+            .map(|value| str::from_utf8(value).map(str::to_owned))
+            .collect::<Result<Vec<_>, _>>().ok()?;
+        if values.len() != count { return None; }
+        loom_runtime::format::fill(format, &values).map(String::into_bytes)
+    })
+}
+
+#[test]
+fn page_fill_keeps_empty_fields_and_embedded_nuls() {
+    let answer = fill(2, b"%2$@/{0}\xff\xffa\0b");
+    assert_eq!(find::<Vec<u8>>(answer.id).unwrap().as_slice(), b"a\0b/");
+    assert!(crate::free(answer.id));
+    assert_eq!(fill(1, b"%d"), crate::REFUSED_ANSWER);
+    assert_eq!(fill(1, b"%d\xff\x80"), crate::REFUSED_ANSWER);
+    assert_eq!(fill(0, &vec![b'x'; loom_runtime::values::STRING_BYTES + 1]), crate::REFUSED_ANSWER);
+}
+
+pub(crate) fn compile_plan(name_length: u64, input: &[u8]) -> LoomBridgeAnswer {
+    use loom_compiler::{Options, libraries::Libraries};
+    bytes(|| {
+        let (name, source) = str::from_utf8(input).ok()?.split_at_checked(name_length.try_into().ok()?)?;
+        let options = Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: Some(name),
+            lints: false,
+            pixels: false,
+        };
+        let (plan, _) = loom_compiler::compile_with_source_map(source, &options, None, false)
+            .inspect_err(|error| eprintln!("{name}: {error}"))
+            .ok()?;
+        plan.document.encoded().ok()
+    })
+}
+
+#[test]
+fn compile_plan_returns_a_page_document() {
+    let answer = compile_plan(4, b"teststate plan = nil\non change() { plan = true }\nSpacer()");
+    let bytes = find::<Vec<u8>>(answer.id).unwrap();
+    assert!(crate::free(answer.id));
+    let opened = open(Some(&bytes), 2, Some(&motion_tests::packet(None, None)));
+    assert_eq!(opened.state, crate::DONE);
+    assert!(crate::free(opened.id));
+    assert_eq!(compile_plan(5, b"test"), crate::REFUSED_ANSWER);
+    assert_eq!(compile_plan(4, b"teststate ="), crate::REFUSED_ANSWER);
+}
+
 #[cfg(test)]
 pub(crate) mod motion_tests {
     use super::*;
@@ -2449,6 +2550,49 @@ pub(crate) mod motion_tests {
             assert!(crate::free(answer.id));
         }
         assert!(crate::free(id));
+    }
+
+    fn frames(source: &str, changes: &[(usize, &[Input<'_>])]) -> Vec<String> {
+        let id = test_page(source);
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let frames = (0..16)
+            .map(|frame| {
+                let given = changes.iter().filter(|change| change.0 == frame).flat_map(|change| change.1);
+                let events: Vec<_> = given.map(|&value| event(value, &mut std::iter::empty()).unwrap()).collect();
+                let surface = Surface { now: frame as f64 * 0.05, ..live.surface };
+                perform(live, surface, &events, &[], Output::Advance).unwrap();
+                let scene = live.page.snapshot().unwrap().display.drawing().unwrap();
+                format!("{:?} {:?}", scene.commands, scene.exits.samples.len())
+            })
+            .collect();
+        drop(guard);
+        assert!(crate::free(id));
+        frames
+    }
+
+    #[test]
+    fn a_change_from_the_host_takes_the_time_and_the_curve_sent_with_it() {
+        let source = "state on = false
+            on turn() { withAnimation(0.4) { on = !on } }
+            ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 40).offset(x: on ? 90 : 0).opacity(on ? 1 : 0.2)
+            if on { Rect().fill(\"#ff0000\").frame(width: 20, height: 20).transition(\"|fade\") } }";
+        let change = |on| Input::List(if on { &[Input::Int(0), Input::Int(0), Input::Bool(true)] } else { &[Input::Int(0), Input::Int(0), Input::Bool(false)] });
+        let turn = [Input::Int(1), Input::Text("turn"), Input::List(&[])];
+        let turn = [Input::List(&turn)];
+        let timed = [Input::Int(11), Input::Double(0.4), Input::Double(0.), Input::Text("easeOut"), Input::List(&[])];
+        let (shown, hidden) = ([Input::List(&timed), change(true)], [Input::List(&timed), change(false)]);
+        let moved = frames(source, &[(1, &shown), (4, &hidden)]);
+        assert!(moved == frames(source, &[(1, &turn), (4, &turn)]));
+        let plain = frames(source, &[(1, &[change(true)])]);
+        let shape = [Input::Double(1.), Input::Double(150.), Input::Double(12.), Input::Double(0.6)];
+        let sprung = [Input::Int(11), Input::Double(0.6), Input::Double(0.), Input::Text("spring"), Input::List(&shape)];
+        let sprung = frames(source, &[(1, &[Input::List(&sprung), change(true)])]);
+        assert!(plain[10] == plain[15] && sprung[15] == plain[15] && moved[3] != moved[2]);
+        assert!(sprung[3] != plain[3] && sprung[3] != moved[3] && moved[3] != plain[3]);
+        let unknown = [Input::Int(11), Input::Double(0.4), Input::Double(0.), Input::Text("wave"), Input::List(&shape)];
+        assert!(event(Input::List(&unknown), &mut std::iter::empty()).is_none());
     }
 
     #[test]

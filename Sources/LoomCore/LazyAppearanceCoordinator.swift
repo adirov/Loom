@@ -25,13 +25,13 @@ package final class LoomLazyAppearanceCoordinator {
     }
 
     @discardableResult
-    package func flush(updating: Bool, engine: LayoutEngine, didUpdate: () -> Void) -> Int {
+    package func flush(updating: Bool, switches: @autoclosure () -> Int, didUpdate: () -> Void) -> Int {
         guard enabled, !flushing, !updating, let runtime else { return 0 }
         flushing = true
         defer { flushing = false }
         var passes = 0
         for _ in 0 ..< Self.maximumFlushPasses {
-            guard appearances.update(runtime, engine: engine) else { break }
+            guard appearances.update(runtime, switches: switches()) else { break }
             passes += 1
             didUpdate()
         }

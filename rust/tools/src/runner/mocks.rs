@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{Value, json, protocol::encode};
 use loom_runtime::{
-    host::{PureHost, SourceHost},
+    host::{PureHost, SourceHost, TextFacts, TextQueries, TextQuery},
     model::Value as Runtime,
     session::Input,
     values::{Error, Result, Values},
@@ -37,6 +37,7 @@ struct Trace {
 pub(super) struct Mocks<'a> {
     scripts: BTreeMap<&'a str, Input<'a>>,
     letters: Option<Fallback>,
+    queries: Option<TextQueries>,
     trace: Mutex<Trace>,
     playing: AtomicBool,
 }
@@ -44,10 +45,12 @@ impl<'a> Mocks<'a> {
     pub(super) fn new(
         scripts: impl Iterator<Item = (&'a str, Input<'a>)>,
         letters: Option<Fallback>,
+        queries: Option<TextQueries>,
     ) -> Self {
         Self {
             scripts: scripts.collect(),
             letters,
+            queries,
             trace: Mutex::default(),
             playing: AtomicBool::new(false),
         }
@@ -103,6 +106,10 @@ impl PureHost for Mocks<'_> {
     fn text_rows(&self, text: &str, max_width: f64) -> Option<Vec<usize>> {
         self.letters?;
         Some(rows(text, max_width).map(|(end, _)| end).collect())
+    }
+
+    fn text_facts(&self, query: &TextQuery<'_>) -> Option<TextFacts> {
+        self.queries?(query)
     }
 
     fn reply(&self, name: &str, values: Values<'_>, args: &[Runtime]) -> Result<Option<Input<'_>>> {

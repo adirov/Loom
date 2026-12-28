@@ -14,7 +14,12 @@ public extension LoomDocumentHost {
 
 public extension LoomView {
     func redactor() -> LoomRedactor { runtime.redactor() }
-    func measurePage(in size: CGSize) -> CGSize { layoutEngine.size(runtime.root, size) }
+    func measurePage(in size: CGSize) -> CGSize {
+        #if os(macOS) && !LOOM_PORTABLE
+        if size.height == .infinity, let measured = rustPage?.naturalSize(maxWidth: size.width) { return measured }
+        #endif
+        return layoutEngine.size(runtime.root, size)
+    }
     func layoutPage(in size: CGSize) -> CGSize {
         layoutEngine.layout(runtime.root, in: size)
         return runtime.root.frame.size
@@ -24,13 +29,37 @@ public extension LoomView {
         runtime.perform(action: action, on: element, arguments: arguments, directInput: directInput)
         return true
     }
-    private func pageElement(id: String) -> Element? {
+    internal func pageElement(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        if let page = rustPage, page.isLive { return page.inputField(id: id) ?? element(id: id, within: runtime.root) }
+        if let page = rustPage, page.isLive { return page.inputField(id: id) ?? renderer.controls.values.first { $0.style.id == id } ?? element(id: id, within: runtime.root) }
         #endif
         return element(id: id)
     }
-    func attachmentLayer(id: String) -> LoomPlatformLayer? { pageElement(id: id).flatMap(attachmentLayer(for:)) }
+    var selectedTextID: String? { selectedTextRange == nil ? nil : activeTextSelection?.element.style.id }
+    func clearTextSelection(inID id: String) { if let item = pageElement(id: id) { clearTextSelection(in: item) } }
+    @discardableResult func setTextSelection(id: String, _ range: NSRange) -> Bool {
+        guard let item = pageElement(id: id) else { return false }
+        setTextSelection(item, range)
+        return true
+    }
+    func shownOpacity(id: String) -> Double? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if rustPage?.isLive == true {
+            if let layer = attachmentLayer(id: id) { return Double(layer.presentation()?.opacity ?? layer.opacity) }
+            return visualStyle(ofElement: id).map { Double($0.opacity) }
+        }
+        #endif
+        return pageElement(id: id).flatMap(shownOpacity(of:))
+    }
+    func attachmentLayer(id: String) -> LoomPlatformLayer? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = rustPage, page.isLive {
+            let layers = page.layers(id: id)
+            return layers.count == 1 ? layers.first : nil
+        }
+        #endif
+        return pageElement(id: id).flatMap(attachmentLayer(for:))
+    }
 
     func attachmentLayer(for element: Element) -> LoomPlatformLayer? {
         #if os(macOS) && !LOOM_PORTABLE
@@ -43,13 +72,16 @@ public extension LoomView {
         return layer(of: element)
     }
 
-    func pageRect(id: String) -> CGRect? {
+    func pageRect(id: String, skipHidden: Bool = false) -> CGRect? {
         #if os(macOS) && !LOOM_PORTABLE
         if let page = rustPage, page.isLive, rustDeferredLayout {
-            return page.frame(of: id).map(viewRect(fromProjection:)) ?? page.inputField(id: id).map(rect(of:))
+            if let rect = page.rect(of: id, skipHidden: skipHidden) { return viewRect(fromProjection: rect) }
+            guard let field = page.inputField(id: id), !skipHidden || !field.style.hidden else { return nil }
+            return rect(of: field)
         }
         #endif
-        return frame(ofElement: id)
+        guard let item = pageElement(id: id), !skipHidden || !item.style.hidden else { return nil }
+        return rect(of: item)
     }
 
     func rowBounds(id: String, in scroll: any LoomScrollMetrics) -> (top: CGFloat, height: CGFloat)? {
@@ -106,6 +138,11 @@ public struct LoomPlacement {
     public var key: Value { item.key }
     public var renderedFrame: CGRect { view.renderedFrame(item) }
     public var isScroll: Bool { item.kind.isScroll }
+    public var kind: NodeKind { item.kind }
+    public var searchField: LoomSearchField? { view.searchField(for: item) }
+    public func tokenRect(_ token: Int64) -> CGRect? { view.tokenRect(item, token: token) }
+    public func setTextSelection(_ range: NSRange) { view.setTextSelection(item, range) }
+    public func dispatchLink(_ link: String, directInput: Bool) -> Bool { view.dispatchLink(link, on: item, directInput: directInput) }
     public var isActive: Bool {
         guard !isHidden, opacity > 0 else { return false }
         guard let parent = item.parent else { return view.isPageRoot(item) }
@@ -121,7 +158,7 @@ public struct LoomPlacement {
     public var tapAction: Int32? { item.style.onTap }
     public var longPressAction: Int32? { item.style.disabled ? nil : item.style.onLongPress }
     public var holdDelay: Double? { LoomPointerPress.holdDelay(of: item) }
-    public func tap(directInput: Bool) { view.dispatchTap(on: item, directInput: directInput) }
+    @discardableResult public func tap(arguments: [Value] = [], directInput: Bool) -> Bool { view.dispatchTap(on: item, arguments: arguments, directInput: directInput) }
     public func longPress(directInput: Bool) { view.dispatchLongPress(on: item, directInput: directInput) }
     public func scrollWheel(_ event: LoomInputEvent) {
         #if os(macOS) && !LOOM_PORTABLE
@@ -200,6 +237,8 @@ public struct LoomPlacement {
     public var attachment: LoomPlatformLayer? { view.attachmentLayer(for: item) }
     public func firstBaseline(in system: TextSystem) -> CGFloat? { system.firstBaseline(item) }
     public var isTextField: Bool { item.kind == .textField }
+    @_spi(LoomTools) public func automationTap() -> Bool { view.automationTap(item) }
+    @_spi(LoomTools) public var automationVisible: Bool { view.automationVisible(item) }
     public var isRendered: Bool { view.isRendered(item) }
     public var frame: CGRect { view.absoluteFrame(item) }
     public var rect: CGRect { view.rect(of: item) }
@@ -208,6 +247,38 @@ public struct LoomPlacement {
 
 public extension LoomView {
     func rect(of place: LoomPlacement) -> CGRect { rect(of: place.item) }
+    func hitID(at point: CGPoint, where matches: (String) -> Bool) -> String? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = rustPage, page.isLive {
+            guard var reply = page.hits("hitIDs", at: point) else { return nil }
+            while let id = reply.text() { if matches(id) { return id } }
+            return nil
+        }
+        #endif
+        return deepestElement(at: point) { !$0.style.id.isEmpty && matches($0.style.id) }?.style.id
+    }
+    func hitsDrag(at point: CGPoint) -> Bool {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = rustPage, page.isLive { return page.hits("hitDrag", at: point)?.firstFlag == true }
+        #endif
+        return deepestElement(at: point) { $0.style.onDrag != nil } != nil
+    }
+    func hitsHorizontalScroll(at point: CGPoint) -> Bool {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = rustPage, page.isLive { return page.hits("hitStrip", at: point)?.firstFlag == true }
+        #endif
+        return deepestElement(at: point) { $0.kind == .hscroll && !$0.style.pager && $0.contentSize.width > $0.frame.width + 1 } != nil
+    }
+    func pressTarget(at point: CGPoint, includingTaps: Bool = false) -> (style: ElementStyle, layer: LoomPlatformLayer?)? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = rustPage, page.isLive { return page.pressTarget(at: point, includingTaps: includingTaps) }
+        #endif
+        let target = deepestElement(at: point) { !$0.style.disabled && ($0.style.onPress != nil || includingTaps && $0.style.onTap != nil) }
+        return target.map { ($0.style, attachmentLayer(for: $0)) }
+    }
+    @_spi(LoomTools) func automationMenuTarget(at point: CGPoint) -> Element? {
+        deepestElement(at: point) { $0.style.onMenu != nil }
+    }
     func pointerHit(at point: CGPoint, limit: Int) -> (frame: CGRect, coverage: CGFloat, layer: LoomPlatformLayer?)? {
         func accepts(_ item: Element) -> Bool {
             let style = item.style
@@ -246,11 +317,13 @@ public extension LoomView {
     func placement(id: String) -> LoomPlacement? { pageElement(id: id).map(placement(of:)) }
     func placements(_ ids: Set<String>) -> [String: LoomPlacement] {
         var found: [String: LoomPlacement] = [:]
-        guard !ids.isEmpty else { return found }
-        forEachDescendant { item in
+        func collect(_ item: Element) {
+            guard found.count < ids.count else { return }
             let id = item.style.id
-            if !id.isEmpty, ids.contains(id), found[id] == nil { found[id] = LoomPlacement(view: self, item: item) }
+            if !id.isEmpty, ids.contains(id), found[id] == nil { found[id] = placement(of: item) }
+            for child in item.children where item.hostsChosenAlternative(child) { collect(child) }
         }
+        collect(runtime.root)
         return found
     }
 }
@@ -264,15 +337,16 @@ public extension LoomListHost {
     var scrollElement: Element? { root.firstScroll() }
     func realizedRowRect(key: Int) -> CGRect? {
         #if os(macOS) && !LOOM_PORTABLE
-        if root.rustPage?.isLive == true { return rowLocation(key: key).flatMap { root.pageRect(id: $0.id) } }
+        if root.showsRustRows { return rowLocation(key: key).flatMap { root.rowRect(id: $0.id) } }
         #endif
         return realizedRowElement(key: key).map(root.rect(of:))
     }
     func realizedRowElement(key: Int) -> Element? {
-        guard let list = root.pageLists.first, let rows = list.lazyRows, let location = rowLocation(key: key) else { return nil }
+        guard let location = rowLocation(key: key) else { return nil }
         #if os(macOS) && !LOOM_PORTABLE
         if root.showsRustRows { return root.rowElement(id: location.id, index: location.index) }
         #endif
+        guard let list = root.pageLists.first, let rows = list.lazyRows else { return nil }
         let row = rows.count == location.count && rows.indices.contains(location.index) ? rows[location.index] : list.children.first { root.rowKey(of: $0) == .int(key) }
         guard let target = row?.leadingChild(id: location.id), root.isRendered(target) else { return nil }
         return target
@@ -288,21 +362,66 @@ public extension Element {
     }
 }
 
+public struct LoomRenderedRow {
+    let node: Int32
+    public let index: Int, key: Value, rect: CGRect
+}
+
 public struct LoomListLayout {
-    fileprivate let view: LoomView, list: Element
-    public var originY: CGFloat { list.layoutParent?.frame.minY ?? 0 }
-    public var rowOffsets: [CGFloat] { list.rowOffsets }
-    public var rowHeightList: [CGFloat] { list.rowHeightList }
-    public var count: Int? { list.lazyRows?.count }
-    public func index(of key: Value, hint: Int? = nil) -> Int? { view.rowIndex(of: key, in: list, hint: hint) }
+    fileprivate let view: LoomView, list: Element?, pins: LoomPinRows?
+    public var originY: CGFloat { pins?.origin ?? list?.layoutParent?.frame.minY ?? 0 }
+    public func verticalOrigin(in scroll: any LoomScrollMetrics) -> CGFloat? {
+        if let pins { return pins.origin }
+        guard let list, list.offsetsLaidOut, let place = list.verticalListPlace, place.scroll === scroll else { return nil }
+        return place.top
+    }
+    public var rowOffsets: [CGFloat] { pins?.offsets ?? list?.rowOffsets ?? [] }
+    public var rowHeightList: [CGFloat] { pins?.heights ?? list?.rowHeightList ?? [] }
+    public var count: Int? { pins?.offsets.count ?? list?.lazyRows?.count }
+    public func index(of key: Value, hint: Int? = nil) -> Int? {
+        if let pins { return pins.index(of: key) }
+        return list.flatMap { view.rowIndex(of: key, in: $0, hint: hint) }
+    }
     public func row(at index: Int) -> LoomPlacement? {
-        list.lazyRows.flatMap { $0.indices.contains(index) ? $0[index] : nil }.map(view.placement(of:))
+        list?.lazyRows.flatMap { $0.indices.contains(index) ? $0[index] : nil }.map(view.placement(of:))
+    }
+    public var displayedKeys: [Int: Value] {
+        guard pins != nil, let list else { return [:] }
+        var keys: [Int: Value] = [:]
+        for row in view.renderedRows() where row.node == list.node { keys[row.index] = row.key }
+        return keys
     }
 }
 
 public extension LoomView {
     func listLayout(in scroll: any LoomScrollMetrics) -> LoomListLayout? {
-        pageLists.first { sequence(first: $0, next: \.layoutParent).dropFirst().contains { $0 === scroll } }
-            .map { LoomListLayout(view: self, list: $0) }
+        let list = pageLists.first { sequence(first: $0, next: \.layoutParent).dropFirst().contains { $0 === scroll } }
+        #if os(macOS) && !LOOM_PORTABLE
+        if rustDeferredLayout, let scroll = scroll as? Element, let pins = rustPage?.pinRows(scroll) {
+            return LoomListLayout(view: self, list: list, pins: pins)
+        }
+        #endif
+        return list.map { LoomListLayout(view: self, list: $0, pins: nil) }
+    }
+    var realizedRowKeys: [Value] {
+        #if os(macOS) && !LOOM_PORTABLE
+        if showsRustRows { return renderedRows().map(\.key) }
+        #endif
+        guard let list = pageLists.first, let rows = list.lazyRows, let span = list.realizedSpan else { return [] }
+        return span.compactMap { rows.indices.contains($0) ? rows[$0]?.key : nil }
+    }
+    func renderedRows(presentation: Bool = false) -> [LoomRenderedRow] {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = rustPage, page.isLive { return page.renderedRows() }
+        #endif
+        var result: [LoomRenderedRow] = []
+        for list in pageLists {
+            guard let rows = list.lazyRows else { continue }
+            for index in list.renderedRange where rows.indices.contains(index) {
+                guard let row = rows[index], let item = row.kind.isTransparent ? row.layoutChildren.first : row else { continue }
+                result.append(LoomRenderedRow(node: list.node, index: index, key: row.key, rect: presentation ? renderedFrame(item) : absoluteFrame(item)))
+            }
+        }
+        return result
     }
 }

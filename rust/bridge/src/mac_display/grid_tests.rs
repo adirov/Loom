@@ -27,7 +27,8 @@ ZStack(alignment: .topLeading) {{ Rect().fill("#ff0000").frame(width: 36, height
     shown(&source, |nodes| {
         let (id, ink) = nodes.iter().find(|(_, node)| node.style.color == [1., 0., 0., 1.]).unwrap();
         let (_, turn) = nodes.iter().find(|(_, node)| node.style.kind == 6 && node.children.contains(id)).unwrap();
-        (ink.style.frame, turn.style.args)
+        let t = super::leaving::turn_of(&turn.style);
+        (ink.style.frame, [t.a, t.b, t.c, t.d, t.tx, t.ty])
     })
 }
 

@@ -67,6 +67,7 @@ pub(crate) struct Entrances {
     gained: Members,
     paths: Members,
     edits: Map<InstanceId, std::ops::Range<usize>>,
+    moved: Vec<(InstanceId, u32)>,
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
@@ -109,8 +110,14 @@ impl Entrances {
         }
     }
 
+    pub(crate) fn moved(&mut self, rows: &[(InstanceId, u32)]) {
+        if !self.edits.is_empty() {
+            self.moved.extend_from_slice(rows);
+        }
+    }
+
     pub(crate) fn row(&mut self, element: u32, list: InstanceId, index: usize) {
-        if self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) {
+        if self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) && !self.moved.contains(&(list, index as u32)) {
             self.gained.insert(element);
         } else {
             self.realized.insert(element);
@@ -214,10 +221,29 @@ impl PageLayout {
 
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
+    fn fade_moved_rows(&mut self, time: f64) {
+        let (coming, seconds) = self.start_row_moves(time);
+        for e in coming {
+            let f = self.layout.tree.n(e).frame;
+            let context = Context {
+                frame: Rect::new(f.x, f.y, f.width, f.height),
+                container_width: None,
+                mirrored: false,
+                own: Some(loom_motion::Curve::named("easeOut", seconds, 0.)),
+                animation: 0.,
+                update_duration: seconds,
+                blur_limit: self.limits.blur,
+            };
+            self.entrances.active.insert(e, Moving::entering(Side::read("fade", crate::number::parse_double), context, time));
+            self.repaint(e);
+        }
+    }
+
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
         let duration = std::mem::take(&mut self.entrances.update_duration);
         self.entrances.running = duration;
         self.entrances.edits.clear();
+        self.entrances.moved.clear();
         self.entrances.paths.clear();
         let root = self.root();
         let screen = stage.filter(|_| root != NIL).map(|_| (self.identity(root), size, grid));
@@ -226,6 +252,7 @@ impl PageLayout {
             self.entrances.realized.clear();
             self.entrances.gained.clear();
             self.entrances.active.clear();
+            self.clear_row_moves();
             self.entrances.screen = screen;
             return;
         }
@@ -274,6 +301,7 @@ impl PageLayout {
                 self.repaint(e);
             }
         }
+        self.fade_moved_rows(stage.time);
         self.entrances.realized.clear();
         self.entrances.gained.clear();
         for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
@@ -331,6 +359,11 @@ impl Departure {
         {
             *curve = (update > 0.).then(|| loom_motion::Curve::named("linear", update, 0.));
         }
+        self
+    }
+
+    fn fading(mut self, curve: loom_motion::Curve) -> Self {
+        (self.style, self.branch) = (ExitStyle::Fade(Some(curve)), None);
         self
     }
 

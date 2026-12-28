@@ -341,10 +341,7 @@ public extension LoomView {
         interactionProxy(id: id, capturesSnapshot: capturesSnapshot)
     }
 
-    func hostedGlassView(id: String) -> NSView? {
-        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
-        return l.surface?.hostedGlass?.glass.view
-    }
+    func hostedGlassView(id: String) -> NSView? { glassLayer(id: id)?.surface?.hostedGlass?.glass.view }
 }
 
 typealias LoomPressedGlass = GlassPressEntry<Element, CALayer, CATransform3D, NSView>

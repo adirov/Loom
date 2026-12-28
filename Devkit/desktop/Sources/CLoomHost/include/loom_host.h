@@ -528,8 +528,9 @@ void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_media_source(LoomPageImageSource _Nullable source);
 LoomPageImage loom_host_fixture_animation(const char *_Nonnull name, double edge, double seconds);
 void loom_host_page_begin(void);
-bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, float opacity, bool is_flat, uint32_t background);
+bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background);
 bool loom_host_page_child(const char *_Nonnull name, uint64_t handle);
+bool loom_host_page_clip(double left, double top, double right, double bottom, double a, double b, double c, double d, bool smooth);
 bool loom_host_page_draw(uint64_t handle, float width, float height, float scale);
 double loom_host_refresh(void);
 void loom_host_redraw_window(uint32_t id);
@@ -794,6 +795,7 @@ static inline size_t loom_spelling_guess_read(const char *_Nonnull language, con
     return loom_spelling_guess(language, word, limit, (LoomSpellingText){data, length});
 }
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
+typedef struct { const LoomWebArea *_Nonnull data; size_t length; } LoomWebAreas;
 uint64_t loom_window_handle(uint32_t id);
 bool loom_web_available(void);
 void loom_web_observe(bool (*_Nonnull allows)(uint32_t id, uint64_t navigation, int32_t kind, uint32_t flags, const char *_Nonnull url),
@@ -806,7 +808,10 @@ void loom_web_reload(uint32_t id);
 void loom_web_stop(uint32_t id);
 void loom_web_call(uint32_t id, uint64_t ticket, const char *_Nonnull method, const char *_Nonnull parameters);
 void loom_web_set_background(uint32_t id, uint8_t red, uint8_t green, uint8_t blue);
-void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale);
+void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale, LoomWebAreas covers, bool reachable);
+static inline void loom_web_place_under(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale, const LoomWebArea *_Nonnull covers, size_t count, bool reachable) {
+    loom_web_place(id, window, area, clip, scale, (LoomWebAreas){covers, count}, reachable);
+}
 void loom_web_hide(uint32_t id);
 void loom_web_focus(uint32_t id, int32_t step);
 void loom_web_unfocus(uint32_t id);

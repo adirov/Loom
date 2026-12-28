@@ -89,7 +89,7 @@ fn spot(sample: &ExitSample, scene: &Scene, spaces: &[Space]) -> (usize, Spot, A
     }
 }
 
-fn turn_of(style: &Style) -> Affine {
+pub(super) fn turn_of(style: &Style) -> Affine {
     let ([x, y, ..], [a, b, c, d, tx, ty]) = (style.frame, style.args);
     Affine::moved(-x, -y).then(Affine { a, b, c, d, tx, ty }).then(Affine::moved(x, y))
 }

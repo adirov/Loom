@@ -44,7 +44,7 @@ fn optional_point(v: Input<'_>) -> Option<Option<Point>> {
 pub struct TypingHost {
     pub clusters: fn(&str) -> Vec<usize>,
     pub rows: fn(InstanceId) -> Rows,
-    pub spot: fn(InstanceId, Point) -> Option<usize>,
+    pub spot: fn(InstanceId, Point, bool) -> Option<usize>,
 }
 
 static TYPING: OnceLock<TypingHost> = OnceLock::new();
@@ -76,7 +76,9 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
         },
         &[Input::Int(15)] => Typed::Unmark,
         &[Input::Int(16), place] => Typed::Focus(integer(place), None),
-        &[Input::Int(16), place, x, y] => Typed::Focus(integer(place), Some(point(x, y)?)),
+        &[Input::Int(16), place, x, y, Input::Int(clicks)] => {
+            Typed::Focus(integer(place), Some((point(x, y)?, clicks == 2)))
+        }
         _ => return None,
     })
 }
@@ -90,6 +92,7 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     let host = TYPING.get();
     let rules = Segmented(host.map_or(scalar_ends, |host| host.clusters));
     let rows = host
+        .filter(|_| !matches!(input, Typed::Focus(..)))
         .zip(live.page.focused_identity())
         .map(|(host, identity)| (host.rows)(identity))
         .unwrap_or_default();
@@ -101,13 +104,12 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     if live.metrics.missing {
         return None;
     }
-    if let Some(point) = focus_point
+    if let Some((point, word)) = focus_point
         && let Some(identity) = live.page.focused_identity()
-        && let Some(offset) = host.and_then(|host| (host.spot)(identity, point))
+        && let Some(offset) = host.and_then(|host| (host.spot)(identity, point, word))
     {
-        let empty = Rows::default();
         live.page
-            .type_into(Typed::Caret(offset), &rules, &empty, system, surface, &mut live.metrics)
+            .type_into(Typed::Caret { offset, word }, &rules, &rows, system, surface, &mut live.metrics)
             .ok()?;
     }
     live.surface = surface;
@@ -133,6 +135,13 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     Some(w.0)
 }
 
+pub(super) fn slide(scroll: Input<'_>, distance: Input<'_>) -> Option<Option<(u32, f64)>> {
+    Some(match scroll {
+        Input::Null => None,
+        _ => Some((integer(scroll)?, scalar(distance)?)),
+    })
+}
+
 pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
     Some(match list(v)? {
         &[Input::Int(0), x, y, clicks] => Control::ClickPress {
@@ -149,6 +158,9 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             leave_local: optional_point(leave)?,
             content_changed,
         },
+        &[Input::Int(2)] => Control::LeaveLook,
+        &[Input::Int(2), Input::Null] => Control::HoverAction { point: None, slide: None },
+        &[Input::Int(2), x, y, scroll, distance] => Control::HoverAction { point: Some(point(x, y)?), slide: slide(scroll, distance)? },
         &[
             Input::Int(3),
             x,
@@ -170,7 +182,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             modifiers: integer(mods)?,
             inverted,
         },
-        &[Input::Int(4), Input::Text(key)] if key.len() <= 128 => Control::Key(key),
+        &[Input::Int(4), Input::Text(key)] | &[Input::Int(4), Input::Text(key), Input::Bool(_)] if key.len() <= 128 => Control::Key(key),
         &[Input::Int(5), Input::Bool(forward)] => Control::Traverse { forward },
         &[Input::Int(6), x, y, threshold] => Control::MovePress {
             point: point(x, y)?,
@@ -180,6 +192,11 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(9), Input::Bool(rolls)] => Control::RollsWheel(rolls),
         &[Input::Int(10)] => Control::WheelFrame,
         &[Input::Int(11)] => Control::Leave,
+        &[Input::Int(12), x, y] => Control::CheckHold {
+            point: point(x, y)?,
+            window_hit: true,
+            shown: true,
+        },
         &[Input::Int(8), x, y, clicks] => Control::DoubleTap {
             point: point(x, y)?,
             clicks: integer(clicks)?,
@@ -250,15 +267,18 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 return answer;
             }
             let mut pointed = None;
-            let mut events = Vec::with_capacity(rows.len() + 1);
+            let mut events = Vec::with_capacity(rows.len() + 2);
             for &row in rows {
                 if let Some(&[Input::Int(20), x, y, Input::Bool(buttons)]) = list(row) {
                     pointed = point(x, y).map(|at| (at, buttons));
                     continue;
                 }
                 let event = control(row)?;
-                if matches!(event, Control::ClickPress { .. }) && modifiers & SHIFT != 0 {
+                if matches!(event, Control::ClickPress { .. } | Control::Key(_)) && modifiers & SHIFT != 0 {
                     events.push(TimedInput { time: surface.now, event: Control::HoldShift });
+                }
+                if let Some(&[Input::Int(4), _, Input::Bool(true)]) = list(row) {
+                    events.push(TimedInput { time: surface.now, event: Control::RepeatsKey });
                 }
                 events.push(TimedInput { time: surface.now, event });
             }
@@ -407,9 +427,11 @@ mod tests {
 
     #[test]
     fn focus_input_can_carry_a_click_point() {
-        let input = [Input::Int(16), Input::Int(2), Input::Double(12.), Input::Double(8.)];
-        let value = Input::List(&input);
-        assert!(matches!(typed(value), Some(Typed::Focus(Some(2), Some(Point { x, y }))) if x == 12. && y == 8.));
+        for clicks in [1, 2] {
+            let input = [Input::Int(16), Input::Int(2), Input::Double(12.), Input::Double(8.), Input::Int(clicks)];
+            assert!(matches!(typed(Input::List(&input)), Some(Typed::Focus(Some(2), Some((Point { x, y }, word))))
+                if x == 12. && y == 8. && word == (clicks == 2)));
+        }
     }
 
     fn open(source: &str) -> u64 {
@@ -533,6 +555,47 @@ mod tests {
         };
         assert_eq!(press(0), 76.);
         assert_eq!(press(SHIFT), 450.);
+    }
+
+    #[test]
+    fn a_key_scrolls_the_page_with_its_shift_and_its_repeats() {
+        let list = |values: &[Input<'_>]| {
+            let mut bytes = vec![6];
+            bytes.extend((values.len() as u32).to_le_bytes());
+            for value in values {
+                match *value {
+                    Input::Int(n) => bytes.extend([&[3][..], &n.to_le_bytes()].concat()),
+                    Input::Bool(yes) => bytes.push(1 + u8::from(yes)),
+                    Input::Text(text) => bytes.extend([&[5][..], &(text.len() as u32).to_le_bytes(), text.as_bytes()].concat()),
+                    _ => unreachable!(),
+                }
+            }
+            bytes
+        };
+        let id = open("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()");
+        let press = |key: &[Input<'_>], modifiers: u32, reduces: i64| {
+            let surface = [200, 100, 0, 1, 1, reduces, 1, 1].map(Input::Int);
+            let mut packet = b"LPI1\x06\x04\0\0\0".to_vec();
+            packet.extend(list(&surface));
+            packet.extend(list(&[]));
+            packet.extend(list(&[Input::Int(0), Input::Int(0), Input::Int(modifiers.into())]));
+            packet.extend(b"\x06\x01\0\0\0");
+            packet.extend(list(&[&[Input::Int(4)], key].concat()));
+            let answer = dispatch(id, Some(&packet));
+            assert_eq!(answer.state, crate::DONE);
+            let is_used = find::<Vec<u8>>(answer.id).unwrap()[4] == 1;
+            assert!(crate::free(answer.id));
+            (is_used, crate::with_page_snapshot(id, |s| s.layout.layout.offset(s.layout.root()).y).unwrap())
+        };
+        let space = Input::Text("space");
+        let (held, reduces) = (Input::Bool(true), 4);
+        assert_eq!(press(&[space, held], 0, 0), (true, 76.));
+        assert_eq!(press(&[space, held], 0, 0), (true, 152.));
+        assert_eq!(press(&[space, held], SHIFT, 0), (true, 76.));
+        assert_eq!(press(&[space], 0, 0), (true, 76.));
+        assert_eq!(press(&[space, Input::Bool(false)], 0, reduces), (true, 228.));
+        assert_eq!(press(&[Input::Text("left")], 0, 0), (false, 228.));
+        assert!(crate::free(id));
     }
 
     #[test]

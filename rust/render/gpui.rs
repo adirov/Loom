@@ -126,6 +126,7 @@ impl Default for Pose {
 #[derive(Default)]
 pub struct Presenter {
     pose: Pose,
+    clips: Vec<RoundedRect>,
     reads_below: bool,
     awaits: bool,
     exits: exit_groups::Groups,
@@ -183,13 +184,23 @@ impl Presenter {
         self.last = None;
     }
 
-    fn pose(&mut self, pose: Pose) -> bool {
-        let changes = self.pose != pose;
+    fn pose(&mut self, pose: Pose, clips: impl Iterator<Item = RoundedRect> + Clone) -> bool {
+        let changes = self.pose != pose || !clips.clone().eq(self.clips.iter().copied());
         if changes {
             self.pose = pose;
+            self.clips.clear();
+            self.clips.extend(clips);
             self.last = None;
         }
         changes
+    }
+
+    fn back(&self, bounds: gpui::Bounds<gpui::Pixels>, shift: [f64; 2], color: u32, opacity: f64) -> Result<(), Error> {
+        let mut batch = Batch::new(DisplayList::default(), glass::loom_glass_supported());
+        batch.round(self.clips.iter().map(|clip| clip.moved_back(shift.map(|v| -v))));
+        let [x, y, width, height] = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|v| f64::from(f32::from(v)));
+        let shape = BoxShape { frame: Frame { x, y, width, height }, ..Default::default() };
+        stage(|stage| batch.quad(stage, Quad { shape, color, ..Default::default() }, opacity))
     }
 
     pub fn update<'a>(
@@ -214,6 +225,7 @@ impl Presenter {
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
         (batch.pose, batch.exit_space) = (self.pose, self.pose.t);
+        batch.round(self.clips.iter().copied());
         AWAITS_PICTURE.set(false);
         self.samples.begin_drawing();
         media::runtime_samples::swap(&mut self.samples);
@@ -227,7 +239,7 @@ impl Presenter {
             }
             Input::Runtime(frame) => {
                 batch.runtime = Some(frame);
-                self.exits.submit(frame, &mut batch, solid_clip.filter(|_| self.pose == Pose::default()))
+                self.exits.submit(frame, &mut batch, solid_clip.filter(|_| self.pose == Pose::default() && self.clips.is_empty()))
             }
         };
         let compiled = compiled.and_then(|()| {
@@ -393,6 +405,7 @@ struct Batch<'a> {
     waves: Vec<(usize, exit_groups::Wave)>,
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
+    old_text_is_drawn: bool,
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
     stops: Vec<(usize, Frame, f64)>,
@@ -440,6 +453,7 @@ impl<'a> Batch<'a> {
             waves: Vec::new(),
             former: None,
             swapped: Vec::new(),
+            old_text_is_drawn: false,
             bending: None,
             has_edge: false,
             stops: Vec::new(),
@@ -715,6 +729,13 @@ impl<'a> Batch<'a> {
             super::loom_clip_pop();
         }
         Ok(())
+    }
+
+    fn round(&mut self, clips: impl Iterator<Item = RoundedRect>) {
+        for (slot, clip) in self.clips.iter_mut().zip(clips) {
+            *slot = clip;
+            self.depth += 1;
+        }
     }
 
     fn departing(&self, picture: Picture) -> Result<(), Error> {

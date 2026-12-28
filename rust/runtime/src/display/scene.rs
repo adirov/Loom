@@ -19,6 +19,7 @@ use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, Reach, crossing, empty};
 use super::defaults::Named;
 use super::paint::Paint;
 use super::remembered::{Remembered, View};
+use super::row_flight::RowLabel;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
 use super::shader::{SceneShader, ShaderClock, ShaderFrame};
@@ -124,6 +125,7 @@ pub enum Effect {
     Shadow { offset: [f64; 2], radius: f64, color: Rgba },
     Clip(Shell),
     Mask { kind: MaskKind, bounds: Frame, stencil: u32, operand: u32 },
+    TextReveal { frame: Frame, reveal: super::TextReveal },
 }
 
 impl Effect {
@@ -146,6 +148,7 @@ pub enum Step {
     Content(Op),
     Letters { text: u32, copy: u8, frame: Frame, color: Rgba, align: Align },
     Dust { specks: TableRange, frame: Frame, opacity: f64 },
+    RowLabel { label: u32, frame: Frame },
     Spark { art: Option<u32>, spot: [f64; 2], scale: f64, side: f64, tint: Option<Rgba>, color: Rgba },
     Control { kind: Kind, frame: Frame },
     Group { effect: Effect, end: u32 },
@@ -178,6 +181,7 @@ pub struct Scene {
     pub front: usize,
     pub masks: Vec<MaskOperand>,
     pub mask_bands: Vec<(u32, super::MaskBand)>,
+    pub reveals: Vec<(u32, super::TextReveal)>,
     moving_masks: Vec<u32>,
     pub filters: Vec<super::Morphology>,
     pub matrices: Vec<loom_motion::transforms::Matrix>,
@@ -201,6 +205,7 @@ pub struct Scene {
     pub pixels: Vec<Arc<Pixels>>,
     pub patterns: Vec<Pattern>,
     pub arts: Vec<Arc<str>>,
+    pub row_labels: Vec<RowLabel>,
     pub letters: Vec<Arc<str>>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
@@ -432,6 +437,10 @@ impl Scene {
         &self.mask_bands
     }
 
+    pub fn reveal(&self, instance: u32) -> Option<super::TextReveal> {
+        self.reveals.iter().rev().find(|&&(id, _)| id == instance).map(|&(_, reveal)| reveal)
+    }
+
     pub fn glass_tint(&self, style: super::GlassStyle) -> Option<Rgba> {
         style.shown_tint(self.glass_tints)
     }
@@ -543,6 +552,7 @@ impl Scene {
         self.tabs.clear();
         self.masks.clear();
         self.mask_bands.clear();
+        self.reveals.clear();
         self.moving_masks.clear();
         self.filters.clear();
         self.matrices.clear();
@@ -551,6 +561,7 @@ impl Scene {
         self.pixels.clear();
         self.patterns.clear();
         self.arts.clear();
+        self.row_labels.clear();
         self.letters.clear();
         self.shaders.clear();
         self.dashes.clear();
@@ -667,6 +678,10 @@ impl Pen<'_> {
         if let Some(seconds) = self.into.dust_clock.wake() {
             self.again(seconds);
         }
+    }
+
+    pub(super) fn native_cycle(&self) -> bool {
+        self.into.native_loops
     }
 
     pub(super) fn endless(&mut self, seconds: f64) {
@@ -1191,6 +1206,7 @@ impl PageLayout {
             phase: None,
             shadow_opacity: None,
             window: None,
+            reveal: None,
         }
     }
 
@@ -1318,8 +1334,14 @@ impl PageLayout {
         self.effects.get(&element)?.mask()
     }
 
+    fn hosts_emitter(&self, kind: Kind, emitter: &super::sparks::Emitter) -> bool {
+        self.native_loops && kind == Kind::Particles && self.limits == super::MotionLimits::TRUSTED && emitter.loops_image()
+    }
+
     pub fn draws_particles(&self, element: u32) -> bool {
-        self.effects.get(&element).is_some_and(|fx| fx.emitter().is_some() || fx.dust().is_some())
+        self.effects.get(&element).is_some_and(|fx| {
+            fx.dust().is_some() || fx.emitter().is_some_and(|emitter| !self.hosts_emitter(self.layout.tree.n(element).kind, emitter))
+        })
     }
 
     pub fn tinted_blur_panel(&self, element: u32, shell: Shell, scene: &Scene) -> Option<(Shell, Option<Step>, Rgba, Option<Rgba>)> {
@@ -1334,6 +1356,14 @@ impl PageLayout {
         let fill = glass.tint.filter(|c| glass.force_blur && glass.custom_tint && c[3] >= 1.).unwrap_or_else(||
             super::glass_fill(&self.theme, glass.dark, scene.glass_tint(glass), glass.strength, scene.reduced_transparency));
         (shadow, fill)
+    }
+
+    pub fn progress_ring(&self, scene: &Scene, element: u32, bounds: Frame) -> Option<([f64; 5], Rgba, [f64; 4])> {
+        let ring = self.effects.get(&element)?.ring()?;
+        let paint = self.paints.get(element as usize)?;
+        let [radius, width, target] = ring.geometry(bounds);
+        let [from, duration] = scene.rings.get(self.identity(element))?.ramp();
+        Some(([radius, width, target, from, duration], self.theme.color(paint.foreground.or(paint.tint), "accent"), super::infinite::TURN))
     }
 
     pub fn segment_plate(&self, element: u32) -> Option<Rgba> {
@@ -1424,6 +1454,22 @@ impl PageLayout {
             | Kind::Wrap | Kind::Fits => self.paints_layer(e, kind, frame),
             _ => true,
         }
+    }
+
+    pub fn content_base(&self, element: u32) -> [f64; 2] {
+        let tree = &self.layout.tree;
+        let mut origin = [0.; 2];
+        let mut e = tree.n(element).parent;
+        for _ in 0..MAX_DEPTH {
+            let Some(node) = tree.nodes.get(e as usize) else { break };
+            if !node.kind.transparent() {
+                let offset = tree.offset(e);
+                origin[0] += node.frame.x - offset.x;
+                origin[1] += node.frame.y - offset.y;
+            }
+            e = node.parent;
+        }
+        self.layer_base(element, origin)
     }
 
     pub fn element_origin(&self, element: u32) -> [f64; 2] {
@@ -2121,6 +2167,10 @@ impl Traversal<'_> {
                 height: (content.height + dh).max(0.),
             };
         }
+        if let Some(color) = entrance.and_then(|p| self.lifted_backdrop(e, p.opacity)) {
+            let shell = Shell { frame: around(own), radii: [0.; 4], smooth: false };
+            into.commands.push(Command { element: e, instance: self.instance_of(e), step: Step::Fill { shell, color } });
+        }
         if has_effects
             && self.effects.has_cubes()
             && let Self::Layout(page) = self
@@ -2257,14 +2307,11 @@ impl Traversal<'_> {
         } else {
             None
         };
-        if let Some(row) = row_flight {
-            row.buttons(frame, |clip,shell,color| {
-                let level = pen.into.open.len();
-                pen.open(Effect::Clip(Shell {frame: clip,radii:[0.;4],smooth:false}));
-                pen.put(Step::Fill {shell,color});
-                pen.close(level);
-            });
+        if let Some((shell, mut color)) = row_flight.and_then(|row| row.surface(frame)) {
+            color[3] *= paint.opacity;
+            pen.put(Step::Fill { shell, color });
         }
+        let is_swiped = row_flight.is_some();
         let first = pen.into.commands.len();
         let first_group = pen.into.glass_groups.len();
         let first_glass = pen.into.glass.len();
@@ -2431,6 +2478,9 @@ impl Traversal<'_> {
                 let region = Frame { x: frame.x + mask.x, y: frame.y + mask.y, ..mask };
                 pen.open(Effect::Clip(Shell { frame: region, radii: [window.radius; 4], smooth: window.smooth.unwrap_or(shell.smooth) && window.radius > 0. }));
             }
+        } else if let Some(reveal) = shown.and_then(|shown| shown.reveal) {
+            pen.into.reveals.push((pen.instance, reveal));
+            pen.open(Effect::TextReveal { frame, reveal });
         }
         let mut stencil = None;
         if !transparent && (effects.is_some() || paint.opacity != 1.0 || entrance.is_some() || pen.into.exits.dresses(e)) {
@@ -2501,7 +2551,7 @@ impl Traversal<'_> {
             }
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
-                if let Some(emitter) = &effects.emitter() {
+                if let Some(emitter) = effects.emitter().filter(|emitter| !self.hosts_emitter(kind, emitter)) {
                     let now = scope.stage.map_or(0., |stage| stage.time);
                     let runs = scope.stage.is_some_and(|stage| stage.active);
                     let view = self.view(e);
@@ -2539,8 +2589,8 @@ impl Traversal<'_> {
                     pen.into.emissions.put(view, emission);
                     if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
-                let shades = effects.motions.as_ref().and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.shades());
-                if shades && self.native_loops {
+                let keyframes = effects.motions.as_ref().and_then(|motions| motions.keyframes.as_ref());
+                if keyframes.is_some_and(|keys| keys.shades() || keys.reveals()) && self.native_loops {
                     pen.into.missing.push((e, key::KEYFRAMES));
                 }
                 if effects.missing != 0 && !(displacement && pen.into.native_loops && effects.missing == key::BACKDROP) {
@@ -2865,6 +2915,24 @@ impl Traversal<'_> {
         {
             pen.into.moving_masks.push(group);
         }
+        if is_swiped && let Some(row) = self.row_flight(e) {
+            row.buttons(frame, |button| {
+                let level = pen.into.open.len();
+                let mut color = button.color;
+                color[3] *= paint.opacity;
+                pen.open(Effect::Clip(Shell { frame: button.clip, radii: [0.; 4], smooth: false }));
+                pen.put(Step::Fill { shell: button.shell, color });
+                pen.open(Effect::Transform(button.turn));
+                for (label, frame, opacity) in button.labels.into_iter().flatten() {
+                    if opacity > 0. {
+                        let label = RowLabel { opacity: opacity * paint.opacity, ..label.clone() };
+                        pen.into.row_labels.push(label);
+                        pen.put(Step::RowLabel { label: pen.into.row_labels.len() as u32 - 1, frame });
+                    }
+                }
+                pen.close(level);
+            });
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3015,8 +3083,7 @@ impl Traversal<'_> {
 
     fn holds_cut(&self, e: u32, depth: usize) -> bool {
         depth < MAX_DEPTH && self.layout.tree.children(e).iter().any(|&child| {
-            let mixing = self.effects.get(&child).and_then(|fx| fx.mixing);
-            matches!(mixing, Some(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut))
+            self.effects.cuts(child)
                 || self.layout.tree.n(child).kind.transparent() && self.holds_cut(child, depth + 1)
         })
     }
