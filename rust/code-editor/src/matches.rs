@@ -2,15 +2,34 @@ use crate::buffer::{CodeBuffer, CodeChange};
 use crate::range::NsRange;
 use crate::text::{composed, units};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PreparedQuery {
+    wanted: String,
+    inside: bool,
+    multiline: bool,
+}
+
+impl PreparedQuery {
+    fn new(query: &str) -> Self {
+        let query_units = units(query);
+        Self {
+            wanted: key(&query_units),
+            inside: query_units.first().is_some_and(|&first| composed(&[97, first], 1).start == 0),
+            multiline: query_units.contains(&10),
+        }
+    }
+}
+
 /// The places of a search text in a buffer, found without regard to case.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeMatches {
     query: String,
+    prepared: PreparedQuery,
     ranges: Vec<NsRange>,
 }
 
 /// The few letters whose case folding is not their lower case.
-fn fold(letter: char) -> std::vec::IntoIter<char> {
+fn push_folded(out: &mut String, letter: char) {
     let folded: &'static str = match letter {
         'ß' => "ss",
         'ς' => "σ",
@@ -24,17 +43,21 @@ fn fold(letter: char) -> std::vec::IntoIter<char> {
         '\u{fb05}' | '\u{fb06}' => "st",
         _ => "",
     };
-    let letters: Vec<char> = if folded.is_empty() { vec![letter] } else { folded.chars().collect() };
-    letters.into_iter()
+    if folded.is_empty() {
+        out.push(letter);
+    } else {
+        out.push_str(folded);
+    }
 }
 
 /// A composed character sequence without case, in one canonical form, so that `é` and `e` with an accent are one.
 fn key(units: &[u16]) -> String {
-    let folded: String = char::decode_utf16(units.iter().copied())
-        .map(|letter| letter.unwrap_or('\u{FFFD}'))
-        .flat_map(char::to_lowercase)
-        .flat_map(fold)
-        .collect();
+    let mut folded = String::with_capacity(units.len());
+    for letter in char::decode_utf16(units.iter().copied()) {
+        for lower in letter.unwrap_or('\u{FFFD}').to_lowercase() {
+            push_folded(&mut folded, lower);
+        }
+    }
     loom_strings::canonical(&folded).into_owned()
 }
 
@@ -42,7 +65,9 @@ impl CodeMatches {
     pub const LIMIT: usize = 5000;
 
     pub fn new(query: &str, buffer: &CodeBuffer) -> Self {
-        Self { query: query.to_string(), ranges: Self::find(query, buffer.units(), 0, buffer.length()) }
+        let prepared = PreparedQuery::new(query);
+        let ranges = Self::find(&prepared, buffer.units(), 0, buffer.length());
+        Self { query: query.to_string(), prepared, ranges }
     }
 
     pub fn query(&self) -> &str {
@@ -55,8 +80,9 @@ impl CodeMatches {
 
     /// Searches only the lines a change touched, and moves the matches after it.
     pub fn replace(&mut self, change: CodeChange, buffer: &CodeBuffer) {
-        if self.ranges.len() >= Self::LIMIT || self.query.encode_utf16().any(|unit| unit == 10) {
-            return *self = Self::new(&self.query, buffer);
+        if self.ranges.len() >= Self::LIMIT || self.prepared.multiline {
+            self.ranges = Self::find(&self.prepared, buffer.units(), 0, buffer.length());
+            return;
         }
         let lines = buffer.lines();
         let last = lines.line(change.location + change.inserted);
@@ -65,7 +91,7 @@ impl CodeMatches {
         let end = if last < lines.line_count() { lines.offset(last + 1) } else { buffer.length() };
         let first = self.ranges.partition_point(|range| range.location < start);
         let next = self.ranges.partition_point(|range| (range.location as i64) < end as i64 - delta);
-        let found = Self::find(&self.query, buffer.units(), start, end);
+        let found = Self::find(&self.prepared, buffer.units(), start, end);
         let count = found.len();
         self.ranges.splice(first..next.max(first), found);
         if delta != 0 {
@@ -76,14 +102,11 @@ impl CodeMatches {
         self.ranges.truncate(Self::LIMIT);
     }
 
-    fn find(query: &str, text: &[u16], from: usize, to: usize) -> Vec<NsRange> {
-        let query_units = units(query);
-        let wanted = key(&query_units);
-        let inside = query_units.first().is_some_and(|&first| composed(&[97, first], 1).start == 0);
+    fn find(prepared: &PreparedQuery, text: &[u16], from: usize, to: usize) -> Vec<NsRange> {
         let mut found = Vec::new();
         let mut start = from;
-        while !wanted.is_empty() && found.len() < Self::LIMIT {
-            let Some(range) = search(text, &wanted, inside, start, to) else { break };
+        while !prepared.wanted.is_empty() && found.len() < Self::LIMIT {
+            let Some(range) = search(text, &prepared.wanted, prepared.inside, start, to) else { break };
             found.push(range);
             start = range.max();
         }

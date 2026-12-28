@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
 use loom_runtime::display::{
-    Command, Effect, GradientShape, Grid, MaskKind, Mixing, Op, Scene, Step,
+    Command, Effect, GradientShape, Grid, MaskKind, Mixing, Op, Scene, Step, Theme,
 };
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
@@ -624,24 +624,25 @@ fn chart_plot_emits_series_paths_and_pie_sectors_in_the_chart_frame() {
 
 #[test]
 fn a_flat_glass_panel_uses_the_base_tint_for_its_resolved_appearance() {
-    use loom_runtime::display::GlassTints;
     let bytes = hex_bytes(include_str!("fixtures/glass-palette.txt"));
     let mut page = Page::open(&bytes);
-    let palette = GlassTints {
-        system: Some([1., 0., 0., 1.]),
-        light: None,
-        dark: Some([0., 1., 0., 0.7]),
+    let mut fill = |tints: &[(&str, [f64; 4])]| {
+        let tokens = tints.iter().map(|&(name, rgba)| (name.to_owned(), rgba)).collect();
+        page.layout.wear(Theme::new(false, tokens), &page.session).unwrap();
+        assert!(page.draw(VIEWPORT));
+        assert!(!page.draw(VIEWPORT));
+        let (range, style) = page.scene.glass[0];
+        let fill = range.slice(&page.scene.commands).unwrap().iter().find_map(|c| match c.step {
+            Step::Fill { color, .. } => Some(color), _ => None,
+        });
+        (page.scene.glass_tint(style), fill.unwrap())
     };
-    page.scene.set_glass_tints(palette);
-    assert!(page.draw(VIEWPORT));
-    let (range, style) = page.scene.glass[0];
-    assert_eq!(style.shown_tint(palette), Some([0., 1., 0., 0.25]));
-    let fill = range.slice(&page.scene.commands).unwrap().iter().find_map(|c| match c.step {
-        Step::Fill { color, .. } => Some(color), _ => None,
-    });
-    assert_eq!(fill, Some([0.17 * 0.75, 0.17 * 0.75 + 0.25, 0.18 * 0.75, 0.94]));
-    page.scene.set_glass_tints(palette);
-    assert!(!page.draw(VIEWPORT));
+    let red = ("glassBase", [1., 0., 0., 1.]);
+    let own = fill(&[red, ("glassBaseDark", [0., 1., 0., 0.7])]);
+    assert_eq!(own, (Some([0., 1., 0., 0.25]), [0.17 * 0.75, 0.17 * 0.75 + 0.25, 0.18 * 0.75, 0.94]));
+    let next = fill(&[red, ("glassBaseDark", [0., 0., 1., 0.7])]);
+    assert_eq!(next, (Some([0., 0., 1., 0.25]), [0.17 * 0.75, 0.17 * 0.75, 0.18 * 0.75 + 0.25, 0.94]));
+    assert_eq!(fill(&[red]).0, None);
 }
 
 #[test]

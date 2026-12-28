@@ -1201,7 +1201,7 @@ impl Painter<'_> {
                 self.posed(batch, at..end, opaque, &look)?;
                 let last = super::stage(|s| s.frame.items.len());
                 if start < last && let Some(record) = super::swap_groups::copied(start..last) {
-                    let child = super::exit_groups::Arrival { motion: motion.clone(), record, alpha: outer.alpha, rounds: Vec::new() };
+                    let child = super::exit_groups::Arrival { motion: motion.clone(), record, alpha: outer.alpha, rounds: Vec::new(), sheets: 0 };
                     batch.arrivals.push((first, start, std::rc::Rc::new(child)));
                 }
                 super::swap_groups::rewind(start);
@@ -1540,13 +1540,18 @@ impl Painter<'_> {
                 alpha: 1.,
                 ..canvas
             };
-            let before = batch.sources.len();
+            let (before, arrivals) = (batch.sources.len(), batch.arrivals.len());
             let joined = self.joined.clone();
             let (batch_joined, lenses, layer) = (batch.joined.len(), batch.lenses.len(), batch.marks.here());
             self.dressed(batch, look.own, range.clone(), inner)?;
             super::exit_groups::preserve(&mut batch.sources[before..]);
             if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes)) {
                 super::exit_groups::note_fade(batch, self.scene, (look.own, range), layer, true);
+                if super::stage(|s| s.frame.items.last().is_some_and(|item| super::exit_groups::sheet(item).is_some())) {
+                    for (_, _, child) in batch.arrivals[arrivals..].iter_mut().filter(|(_, slot, _)| *slot == layer.1) {
+                        std::rc::Rc::make_mut(child).sheets += 1;
+                    }
+                }
                 return Ok(());
             }
             self.joined = joined;
@@ -2770,7 +2775,7 @@ impl Painter<'_> {
                 batch.swap_media.push(source);
             }
         }
-        if matches!(kind, Kind::Media | Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
+        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
             && let Some(fills) = self.frame.resources.step_fills(instance)
         {
             if kind == Kind::PieChart

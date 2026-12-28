@@ -100,22 +100,12 @@ fn slice_graphemes(text: &str, from: usize, through: Option<usize>) -> Result<&s
     if from == 0 && through.is_none() {
         return Ok(text);
     }
-    let mut start = text.len();
-    let mut end = text.len();
-    let mut at = 0;
-    for (seen, cluster) in loom_strings::characters(text).enumerate() {
-        if seen == from {
-            start = at;
-            if through.is_none() {
-                break;
-            }
-        }
-        if through == Some(seen) {
-            end = at;
-            break;
-        }
-        at += cluster.len();
-    }
+    let mut clusters = loom_strings::characters(text);
+    let start: usize = clusters.by_ref().take(from).map(str::len).sum();
+    let end = match through {
+        Some(limit) => start + clusters.take(limit - from).map(str::len).sum::<usize>(),
+        None => text.len(),
+    };
     Ok(&text[start..end])
 }
 

@@ -1990,3 +1990,44 @@ fn cli_check_rejects_trailing_tokens_in_mock_expectations() {
     assert_eq!(good.field("ok"), &loom_tools::Value::Bool(true));
     assert_eq!(good.integer("checked"), Some(2));
 }
+
+#[test]
+fn scenario_handle_actions_accept_valid_forms_and_reject_invalid_objects() {
+    let dir = std::env::temp_dir().join(format!("loom-handle-action-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("saved.loom");
+    fs::write(
+        &page,
+        r#"state count = 0
+on saved(n) { count = count + (n ?? 1) }
+Text(count).id("count")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("mock.json"),
+        r#"{"scenarios":{
+            "valid":{"actions":[{"handle":"saved"},{"handle":{"name":"saved"}},{"handle":{"name":"saved","args":[2]}}]},
+            "unknown_key":{"actions":[{"handle":{"name":"saved","arg":[1]}}]},
+            "missing_name":{"actions":[{"handle":{"args":[1]}}]}
+        }}"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("test.loom"),
+        r#"test "valid" { scenario("valid") expect(count == 4) }
+test "unknown key" { scenario("unknown_key") expect(count == 0) }
+test "missing name" { scenario("missing_name") expect(count == 0) }
+"#,
+    )
+    .unwrap();
+    let summary = runner::run(&page, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    let expected =
+        r#"scenario action handle has the wrong form; write {"handle": "name"} or {"handle": {"name": "name", "args": […]}}"#;
+    assert!(summary.starts_with("1 passed, 2 failed\n"), "{summary}");
+    assert!(summary.contains(&format!("unknown key: {expected}")), "{summary}");
+    assert!(summary.contains(&format!("missing name: {expected}")), "{summary}");
+}

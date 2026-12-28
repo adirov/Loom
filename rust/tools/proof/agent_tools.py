@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from command_replies import budget_command_reply
+
 parser = argparse.ArgumentParser(description="Compare `loomc tool loom_tree|loom_why|loom_query|loom_budget` of the Rust build with the Rust commands `tree`, `query` and `budget` (already proven against Swift by proof/tree.py, query.py and budget.py) on the screens of the repository: stdout, stderr and the exit status. The Swift loomc of Linux has none of these four tools and none of these commands (they are macOS-only), so the macOS commands are the reference behind them.")
 parser.add_argument("out", type=Path, help="directory for the screens of the run and the two answers")
 parser.add_argument("--swift", type=Path, help="the Swift loomc: its answers to the other tools are not compared, it is only checked that it still refuses these four on this host")
@@ -188,8 +190,9 @@ def reference(name, call):
         value = json.loads(out)
     except ValueError:
         return out, err, code
+    if name == "loom_budget":
+        value, code = budget_command_reply(value, code)
     if code == 0 or "error" in value:
-        # The tool reports ok for a measured screen even when it is over budget, as the Swift tool does; the command says ok = passed.
         value["ok"] = "error" not in value
     return json.dumps(value, indent=2), err, 0 if value["ok"] else 1
 

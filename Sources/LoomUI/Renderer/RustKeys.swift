@@ -137,7 +137,7 @@ extension Screen {
         guard drawsRustPage, hostedPage?.takesKeys == true, painter.field == nil, painter.timeEntry == nil else { return false }
         Self.rustTypingScreen = self
         Self.pressesRustField = sendRust([[.int(16), .null, .double(Double(p.x)), .double(Double(p.y)), .int(clicks), .bool(modifiers & 1 != 0)]])
-        if Self.pressesRustField { unfocus() }
+        if Self.pressesRustField { (wantedFocus, leavesRust) = (nil, false) }
         return Self.pressesRustField
     }
 

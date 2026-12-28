@@ -279,6 +279,8 @@ pub fn quote(text: &str) -> String {
     out
 }
 
+pub(crate) use reference::HostVocabulary;
+
 pub fn lookup(query: &str, desktop: bool) -> Option<Cow<'static, str>> {
     lookup_with_components(query, desktop, "", String::new)
 }
@@ -288,6 +290,16 @@ pub(crate) fn lookup_with_components(
     desktop: bool,
     prelude: &str,
     components: impl FnOnce() -> String,
+) -> Option<Cow<'static, str>> {
+    lookup_with_host(query, desktop, prelude, components, &HostVocabulary::default())
+}
+
+pub(crate) fn lookup_with_host(
+    query: &str,
+    desktop: bool,
+    prelude: &str,
+    components: impl FnOnce() -> String,
+    host: &HostVocabulary,
 ) -> Option<Cow<'static, str>> {
     if query == "prelude" {
         return Some(Cow::Borrowed(PRELUDE));
@@ -332,7 +344,7 @@ pub(crate) fn lookup_with_components(
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or(1)
                 .max(1) as usize;
-            let text = reference::with_components(desktop, prelude, &components());
+            let text = reference::with_host(desktop, prelude, &components(), host);
             Some(Cow::Owned(bounded("reference", &text, part).into_owned()))
         }
         ["grep", terms @ ..] if !terms.is_empty() => {
@@ -361,3 +373,52 @@ mod vocabulary;
 
 mod command;
 pub(crate) use command::run;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_default_host_vocabulary_matches_builtins() {
+        let with_default = lookup_with_host(
+            "reference",
+            true,
+            "",
+            String::new,
+            &HostVocabulary::default(),
+        )
+        .unwrap();
+        let plain = lookup("reference", true).unwrap();
+        assert_eq!(with_default, plain);
+        assert!(plain.contains(
+            "## Theme colour tokens\n\naccent, accentText, background, black, blue, card, clear, gray, green, groupedBackground, indigo, muted, orange, overlay, pink, purple, red, secondary, separator, surface, systemBlue, systemOrange, systemTeal, systemYellow, teal, text, track, white, yellow\n\n"
+        ));
+        assert!(plain.contains(
+            "## Font styles\n\nbody, callout, caption, footnote, headline, largeTitle, subheadline, title, title2\n\n"
+        ));
+        assert!(!plain.contains("## Images"));
+    }
+
+    #[test]
+    fn reference_formats_custom_host_vocabulary_sections() {
+        let host = HostVocabulary {
+            colors: vec!["zeta".into(), "alpha".into()],
+            fonts: vec!["display".into(), "body".into()],
+            images: vec!["logo".into(), "arrow".into()],
+        };
+        let text = lookup_with_host("reference", true, "", String::new, &host).unwrap();
+        assert!(text.ends_with(
+            "## Theme colour tokens\n\nalpha, zeta\n\n## Font styles\n\nbody, display\n\n## Images\n\narrow, logo\n\nAny other name is drawn as an SF Symbol.\n\n"
+        ));
+
+        let empty = HostVocabulary {
+            colors: Vec::new(),
+            fonts: Vec::new(),
+            images: Vec::new(),
+        };
+        let text = lookup_with_host("reference", true, "", String::new, &empty).unwrap();
+        assert!(!text.contains("## Theme colour tokens"));
+        assert!(!text.contains("## Font styles"));
+        assert!(!text.contains("## Images"));
+    }
+}

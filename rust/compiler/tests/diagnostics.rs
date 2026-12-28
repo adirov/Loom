@@ -864,3 +864,45 @@ fn missing_module_member_is_not_a_missing_host_import() {
     assert_eq!((error.line, error.column), (2, 6));
     assert_eq!(error.message, "part.subtitle is not a function part exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns");
 }
+
+#[test]
+fn text_content_transitions_warn_on_buttons_and_containers() {
+    let libraries = Libraries::standard();
+    let lint = |source: &str| {
+        compile(
+            source,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &libraries,
+                resolver: None,
+                source_id: None,
+                lints: true,
+                pixels: false,
+            },
+        )
+        .unwrap()
+        .warnings
+    };
+    for name in ["textMorph", "stream", "push", "pushUp", "pushDown", "pushNumeric"] {
+        let button = lint(&format!("state n = 0\nButton(\"Count\") {{ n += 1 }}.contentTransition(\"{name}\")"));
+        assert_eq!(
+            button.iter().map(|w| w.message.as_str()).collect::<Vec<_>>(),
+            vec![format!(
+                ".contentTransition(\"{name}\") on Button(\"title\") does nothing: the title is a child Text and the modifier stays on the button. Write Button {{ Text(…).contentTransition(\"{name}\") }}.onTap {{ … }}"
+            )],
+            "button {name}"
+        );
+        let container = lint(&format!("VStack {{ Text(\"a\") }}.contentTransition(\"{name}\")"));
+        assert_eq!(
+            container.iter().map(|w| w.message.as_str()).collect::<Vec<_>>(),
+            vec![format!(
+                ".contentTransition(\"{name}\") animates the string of a Text; on VStack it only fades children that are swapped. Put it on the Text whose string changes"
+            )],
+            "container {name}"
+        );
+        let text = lint(&format!("Text(\"a\").contentTransition(\"{name}\")"));
+        assert!(text.is_empty(), "text {name}: {text:?}");
+    }
+    assert!(lint("VStack { Text(\"a\") }.contentTransition(\"fade\")").is_empty());
+}

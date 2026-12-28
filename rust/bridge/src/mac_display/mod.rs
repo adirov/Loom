@@ -307,9 +307,34 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     let looped = node.looped.as_ref().filter(|_| event == 2).map(|looped| {
         let mut rows = node.path.as_slice().to_vec();
         rows.extend(looped.0.rows(looped.1));
+        if looped.1 == LoopPart::Line && let Some((head, frames, segments)) = looped.0.path_frames() {
+            rows.push(head);
+            for (i, frame) in frames.iter().enumerate() {
+                let [a, b, c, d] = segments.curve(i).unwrap_or([0., 0., 1., 1.]);
+                rows.push([8., segments.keys()[i], frame.verbs.len() as f64, a, b, c, d]);
+                let mut points = frame.points.clone();
+                if node.style.flags & 1 != 0
+                    && let Ok(Some(bounds)) = loom_vectors::extent::path_bounds(&frame.verbs, points.iter().copied(), true)
+                {
+                    let [_, _, width, height] = node.style.frame;
+                    let fit = loom_vectors::geometry::Transform::fit(bounds, width, height);
+                    for [x, y] in &mut points {
+                        *x = *x * fit.a + fit.tx;
+                        *y = *y * fit.d + fit.ty;
+                    }
+                }
+                if let Some(path) = build_mac_rows(&frame.verbs, &points, true) {
+                    rows.extend(path);
+                }
+            }
+        }
         rows
     });
-    let (bytes, length) = if let Some(rows) = &looped {
+    let gradient;
+    let (bytes, length) = if event == 2 && !node.stops.is_empty() && node.path.len() > 0 {
+        gradient = [node.stops.as_flattened(), node.path.as_slice().as_flattened()].concat();
+        (gradient.as_ptr().cast(), gradient.len() * size_of::<f64>())
+    } else if let Some(rows) = &looped {
         (rows.as_ptr().cast(), rows.len() * size_of::<[f64; 7]>())
     } else if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
         (rgb.as_ptr(), rgb.len())
@@ -866,16 +891,39 @@ struct OwnBlur {
     shadow: Option<([f64; 2], f64, [f64; 4])>,
 }
 
-fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, owner: usize, first: usize, mut frame: [f64; 4], spacing: f64) -> Option<[f64; 4]> {
+struct GroupedPanel {
+    frame: [f64; 4],
+    press: [f64; 3],
+    opacity: f64,
+}
+
+fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, owner: usize, first: usize,
+                 mut frame: [f64; 4], spacing: f64, pressed: impl Fn(u32) -> Option<f64>) -> Option<GroupedPanel> {
+    let mut press = [0.; 3];
+    let mut opacity = 1.;
     if parent != owner {
         if groups.last()?.1 != parent { return None; }
         let at = groups.iter().rposition(|g| g.1 == owner)?;
-        for &(_, layer, _) in &groups[at + 1..] {
+        for &(_, layer, _) in groups[at + 1..].iter().rev() {
             let node = &tree.nodes[layer].1;
             let t = node.style.args;
-            if node.style.kind != 6 || t[..4] != [1., 0., 0., 1.] || node.looped.is_some() { return None; }
-            frame[0] += t[4];
-            frame[1] += t[5];
+            if node.looped.is_some() { return None; }
+            if node.style.kind == 5 && spacing > 0. {
+                opacity *= t[0];
+                continue;
+            }
+            if node.style.kind != 6 { return None; }
+            if node.style.flags & 4 != 0 && t[0] == t[3] && t[1] == 0. && t[2] == 0. {
+                let scale = pressed(node.instance)?;
+                let [x, y, w, h] = node.style.frame;
+                frame[0] += t[4] + (t[0] - 1.) * w / 2.;
+                frame[1] += t[5] + (t[3] - 1.) * h / 2.;
+                press = [scale, (scale - 1.) * (frame[0] - x + (frame[2] - w) / 2.), (scale - 1.) * (frame[1] - y + (frame[3] - h) / 2.)];
+            } else {
+                if t[..4] != [1., 0., 0., 1.] { return None; }
+                frame[0] += t[4];
+                frame[1] += t[5];
+            }
         }
     }
     if spacing == 0. {
@@ -886,7 +934,7 @@ fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, o
             if x < left + width && y < top + height && x + w > left && y + h > top { return None; }
         }
     }
-    Some(frame)
+    Some(GroupedPanel { frame, press, opacity })
 }
 
 fn local_transform([a, b, c, d, tx, ty]: [f64; 6], x: f64, y: f64) -> [f64; 6] {
@@ -989,55 +1037,12 @@ impl Presenter {
         let (size, grid) = s.display.surface()?;
         let scene = s.layout.native_display_scene(s.display, &mut self.scene)?;
         let mut masked = Set::default();
-        let mut gradient_tracks = Set::default();
-        if !scene.missing.is_empty() {
-            const KEYFRAMES: u16 = 72;
-            const MASK: u16 = 79;
-            const PARTICLES: u16 = 82;
-            const SHADER: u16 = 135;
-            let native: Set<_> = scene
-                .commands
-                .iter()
-                .filter_map(|cmd| match cmd.step {
-                    Step::Shade { .. } => {
-                        let item = s.session.instances().get(cmd.instance as usize)?;
-                        if item.kind != Kind::Rect as u8 {
-                            return None;
-                        }
-                        let props = item.properties.slice(s.session.properties())?;
-                        let prop = props.iter().rev().find(|p| p.action.is_none() && p.key == KEYFRAMES)?;
-                        let Value::Record(record) = prop.value else { return None };
-                        let values = s.session.values();
-                        let (keys, fields) = values.record(record).ok()?;
-                        keys.iter().zip(fields).any(|(&key, field)| {
-                            matches!(values.string(key), Ok("gradientColors" | "gradientStops"))
-                                && matches!(field, Value::List(range) if range.count >= 2)
-                        }).then_some((cmd.element, KEYFRAMES))
-                    }
-                    Step::Control { kind: Kind::Particles, .. } => Some((cmd.element, PARTICLES)),
-                    Step::Shader { .. } => Some((cmd.element, SHADER)),
-                    Step::Group {
-                        effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. },
-                        ..
-                    } => Some((cmd.element, MASK)),
-                    _ => None,
-                })
-                .collect();
-            for &(element, key) in &scene.missing {
-                if key == PARTICLES && s.layout.draws_particles(element) {
-                    continue;
-                }
-                if key == KEYFRAMES && s.layout.only_drives_control(element) {
-                    continue;
-                }
-                if !native.contains(&(element, key)) {
-                    if key == MASK {
-                        masked.insert(element);
-                    }
-                    continue;
-                }
-                if key == KEYFRAMES {
-                    gradient_tracks.insert(element);
+        const MASK: u16 = 79;
+        if scene.missing.iter().any(|&(_, key)| key == MASK) {
+            masked.extend(scene.missing.iter().filter_map(|&(element, key)| (key == MASK).then_some(element)));
+            for cmd in &scene.commands {
+                if matches!(cmd.step, Step::Group { effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. }, .. }) {
+                    masked.remove(&cmd.element);
                 }
             }
         }
@@ -1490,9 +1495,12 @@ impl Presenter {
                     if let Some((_, glass)) = surface
                         && let Some(index) = scene.hosted_glass_group(s.session, i, glass)
                         && let Some((owner, start, first, container)) = containers.get_mut(index)
-                        && let Some(placed) = grouped_panel(&tree, &groups, parent, *owner, *first, style.frame, scene.glass_groups[index].1)
+                        && let Some(placed) = grouped_panel(&tree, &groups, parent, *owner, *first, style.frame, scene.glass_groups[index].1,
+                            |at| Some(s.layout.press_scale(s.layout.element(at as usize)?)?.0.to))
                     {
-                        style.frame = placed;
+                        style.frame = placed.frame;
+                        style.args[..3].copy_from_slice(&placed.press);
+                        style.args[3] = 1. - placed.opacity;
                         parent = *owner;
                         let (instance, frame) = scene.glass_group_hosts[index];
                         let frame = snapped(frame, scale);
@@ -1663,10 +1671,6 @@ impl Presenter {
                         end = own.end;
                     }
                 }
-                Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
-                    style.control(snap_frame(shell.frame), item.kind);
-                    node.resource = s.resources;
-                }
                 Step::Shade { shell, gradient } => {
                     let shell = snap_shell(shell);
                     use loom_runtime::display::{GradientShape, Shape};
@@ -1675,13 +1679,13 @@ impl Presenter {
                     let binding = if source.stops.count == 0 { s.layout.gradient_space(cmd.element) } else { None };
                     let shape = if binding.is_some() {
                         Shape::Axial { start: [0.5, 0.], end: [0.5, 1.] }
-                    } else if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
-                        stops.extend(paint.stops.iter().map(|&(position, ink)| {
-                            let [r, g, b, a] = theme.color(ink, "clear");
-                            [position, r, g, b, a]
-                        }));
+                    } else if let Some((shape, rows)) = s.layout.gradient_paint(cmd.element, &mut stops) {
+                        if !rows.is_empty() {
+                            style.args[5] = stops.len() as f64;
+                            node.path = PathRows::Owned(rows);
+                        }
                         node.stops = stops;
-                        paint.shape
+                        shape
                     } else {
                         stops.extend(
                             source
@@ -2341,6 +2345,9 @@ impl Presenter {
                                     style.color = [1.; 4];
                                 }
                                 node.path = mac_path_rows(Outline::Text(data))?;
+                                if let Some((line, _)) = scene.loop_at(i) {
+                                    node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
+                                }
                                 if !outline.is_empty() {
                                     style.flags |= (*cap as u32) << 4 | (*join as u32) << 6;
                                     node.path.extend(outline.iter().map(|&width| [6., width, 0., 0., 0., 0., 0.]));
@@ -2824,9 +2831,9 @@ impl Presenter {
                         for &dash in line.dash.slice(&scene.dashes)? {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
                         }
-                        if let Some((line, _)) = scene.loop_at(i) {
-                            node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
-                        }
+                    }
+                    if let Some((line, _)) = scene.loop_at(i) {
+                        node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
                     }
                     if style.kind == VECTOR_BITMAP {
                         style.args[4] = 10.;

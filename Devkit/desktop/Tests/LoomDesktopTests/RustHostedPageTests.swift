@@ -2,7 +2,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class RustHostedPageTests: XCTestCase {
@@ -286,10 +286,11 @@ final class RustHostedPageTests: XCTestCase {
 
     private typealias Played = (picture: Data, offsets: [Double], values: [Value?])
 
-    private func playLists(_ source: String, _ acts: [Act], _ names: [String], _ state: [String: Value], steps: Int, held least: Int?, rolls: Bool = false, line: UInt) throws -> (rust: Played, swift: Played) {
+    private func playLists(_ source: String, _ acts: [Act], _ names: [String], _ state: [String: Value], steps: Int, held least: Int?, rolls: Bool = false, libraries: LoomLibraries = .standard, line: UInt, start: (Screen) throws -> Void = { _ in }) throws -> (rust: Played, swift: Played) {
         func play(rust: Bool) throws -> Played {
             RustHostedPage.isOn = rust
-            let size = CGSize(width: 300, height: 400), screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
+            let size = CGSize(width: 300, height: 400), screen = try Screen(document: LoomCompiler.compile(source, libraries: libraries), title: "", size: size, state: state, libraries: libraries)
+            try start(screen)
             var offsets: [Double] = [], held = 0
             let picture = try film(screen, size, 1, steps: steps) { step in
                 offsets.append(Double(screen.hostedPage?.scrollOffset?.y ?? screen.runtime.root.firstScrollDescendant?.scrollOffset.y ?? -1))
@@ -304,10 +305,10 @@ final class RustHostedPageTests: XCTestCase {
         return try (play(rust: true), play(rust: false))
     }
 
-    private func compareRun(_ source: String, _ acts: [Act], names: [String], state: [String: Value] = [:], rows: String = "", pictures: [Int] = [3, 4, 5, 9, 12, 20, 30, 47, 50, 51, 52, 53, 54, 56, 60, 70], held least: Int? = nil, jumps: Bool = false, movesBar: Bool = false, rolls: Bool = false, line: UInt = #line) throws {
+    private func compareRun(_ source: String, _ acts: [Act], names: [String], state: [String: Value] = [:], rows: String = "", pictures: [Int] = [3, 4, 5, 9, 12, 20, 30, 47, 50, 51, 52, 53, 54, 56, 60, 70], held least: Int? = nil, jumps: Bool = false, movesBar: Bool = false, rolls: Bool = false, libraries: LoomLibraries = .standard, line: UInt = #line, start: (Screen) throws -> Void = { _ in }) throws {
         hold(Screen.rollsWheel, rolls) { Screen.rollsWheel = $0 }
         for steps in pictures.filter({ $0 <= acts.count }) + [acts.count] {
-            let (rust, swift) = try playLists(source, acts, names, state, steps: steps, held: least, rolls: rolls, line: line)
+            let (rust, swift) = try playLists(source, acts, names, state, steps: steps, held: least, rolls: rolls, libraries: libraries, line: line, start: start)
             XCTAssertEqual(rust.values, swift.values, "\(rows) \(steps)", line: line)
             if !jumps, !names.contains("page"), !movesBar || !rows.hasPrefix("Lazy") { for (step, pair) in zip(rust.offsets, swift.offsets).enumerated() { XCTAssertEqual(pair.0, pair.1, accuracy: 0.01, "\(rows) \(steps) step \(step)", line: line) } }
             if names.contains("y"), let y = swift.values[0]?.asDouble, y > 0, rust.picture != swift.picture {
@@ -966,7 +967,6 @@ final class RustHostedPageTests: XCTestCase {
     }
 
     func testAPressOnAFieldOfARustPageTakesTheFocusFromAButton() throws {
-        hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
         let page = """
         state log = ""
         state draft = "Hello"
@@ -978,8 +978,29 @@ final class RustHostedPageTests: XCTestCase {
         }
         """
         let type: Act = { $0.edit(0, session: 0, range: nil, text: "x", selected: nil) }
+        try compareKeys(page, [rest, click(200, 107), { XCTAssertTrue($0.editing) }, type, rest])
         try compareKeys(page, [rest, key("tab"), rest, key("space"), click(200, 107), rest, type, rest, type, rest])
         try compareKeys(page, [rest, key("tab"), rest, click(180, 150), rest, rest])
+    }
+
+    func testRowsThatTheHostPreparesStayWhileAListScrollsInRustAsInSwiftAndAreGivenBack() throws {
+        let libraries = LoomLibraries([LoomLibrary(name: "app", summary: "", functions: [LoomFunction("ready", ["row"], access: .app, summary: "")])]).merged(with: .standard)
+        var ready: [Value: LoomLazyRowLifetime] = [:], held = 0, most = 0, early = 0
+        libraries.implement("app.ready") { early += ready[$0[0]] == nil ? 1 : 0; return .bool(ready[$0[0]] != nil) }
+        let source = """
+        import app
+        state rows = []
+        ScrollView { LazyVStack(spacing: 3) { for i in rows key i { Text("Row \\(i)").frame(width: 280, height: 24 + (i % 5) * 7).background(app.ready(i) ? "#dde4ff" : "#ff0000") } } }.frame(width: 300, height: 400)
+        """
+        let add: Act = { $0.runtime.set("rows", .list((60 ..< 300).map(Value.int))) }, down = Array(repeating: wheel(-300), count: 9), up = Array(repeating: wheel(300), count: 9)
+        try compareRun(source, joined(down, up, down, [add, rest], up, up, rests(3)), names: [], state: ["rows": .list((100 ..< 300).map(Value.int))], pictures: [2, 9, 12, 18, 25, 29, 33], held: 30, libraries: libraries) { screen in
+            (ready, held) = ([:], 0)
+            XCTAssertTrue(screen.runtime.bindLazyRowResources(to: try XCTUnwrap(screen.runtime.lazyForEaches.first), prepare: { row, _ in
+                (ready[row.key], held, most) = (row, held + 1, RustHostedPage.isOn ? max(most, held + 1) : most)
+            }, retire: { row in (ready[row.key], held) = (ready[row.key] == row ? nil : ready[row.key], held - 1) }))
+        }
+        XCTAssertEqual(early, 0)
+        XCTAssertLessThan(most, 100)
     }
 }
 #endif

@@ -84,6 +84,10 @@ pub fn command_with_host(
     check_output(&output, &inputs)?;
     let candidates = candidates(&variants, &source, scenarios.as_ref(), &[], input::edit)?;
     let env = &configured.env;
+    let libraries = match target {
+        Some(ref file) => super::registry(file, env)?,
+        None => std::borrow::Cow::Borrowed(&env.libraries),
+    };
     let mut remaining = PIXEL_BUDGET;
     let mut tiles = Vec::with_capacity(candidates.len());
     let mut pictures = Vec::with_capacity(candidates.len());
@@ -103,7 +107,7 @@ pub fn command_with_host(
                     target.as_deref(),
                     &candidate.source,
                     env,
-                    &env.libraries,
+                    &libraries,
                     false,
                 )?;
                 page.simulate_mocks = true;

@@ -265,3 +265,40 @@ fn foreign_keyframes_warning_is_not_repairable_and_leaves_screen_untouched() {
         prelude_screen_source
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn checking_a_link_uses_its_own_tests_and_preserves_the_link() {
+    use std::{os::unix::fs::symlink, process::ExitCode};
+    let dir = Folder::new();
+    let target = dir.write("status.loom", FADE);
+    let link = dir.0.join("preview.loom");
+    symlink("status.loom", &link).unwrap();
+    let check = ["check".into(), link.display().to_string(), "--fix".into()];
+    dir.write("status.test.loom", r#"test "valid" { advance(0) }"#);
+    dir.write("preview.test.loom", r#"test "broken" { typo() }"#);
+    assert_eq!(loom_tools::run(&check), ExitCode::FAILURE);
+    assert_eq!(fs::read_to_string(&target).unwrap(), FADE);
+    dir.write("preview.test.loom", r#"test "valid" { advance(0) }"#);
+    assert_eq!(loom_tools::run(&check), ExitCode::SUCCESS);
+    assert_eq!(fs::read_link(link).unwrap(), PathBuf::from("status.loom"));
+    assert_eq!(
+        fs::read_to_string(target).unwrap(),
+        FADE.replace(".keyframes", ".opacity(0).keyframes")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fixing_a_link_keeps_the_requested_folder_as_the_write_boundary() {
+    use std::{os::unix::fs::symlink, process::ExitCode};
+    let inside = Folder::new();
+    let outside = Folder::new();
+    let target = outside.write("status.loom", FADE);
+    let link = inside.0.join("preview.loom");
+    symlink(&target, &link).unwrap();
+    let check = ["check".into(), link.display().to_string(), "--fix".into()];
+    assert_eq!(loom_tools::run(&check), ExitCode::FAILURE);
+    assert_eq!(fs::read_link(link).unwrap(), target);
+    assert_eq!(fs::read_to_string(target).unwrap(), FADE);
+}

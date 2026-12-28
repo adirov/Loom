@@ -83,7 +83,8 @@ impl Library {
                 "app" => Trust::App,
                 _ => return Err(format!("invalid function access {access}")),
             };
-            if let Some(s) = optional(fields, "sensitive")?
+            let sensitive = optional(fields, "sensitive")?.map(str::to_owned);
+            if let Some(s) = sensitive.as_deref()
                 && !matches!(
                     s,
                     "signIn" | "security" | "sessions" | "account" | "secrets" | "money" | "developer" | "connection"
@@ -99,6 +100,7 @@ impl Library {
                 access,
                 waits: false,
                 refusal: None,
+                sensitive,
                 return_type,
             });
         }

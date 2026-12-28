@@ -137,6 +137,21 @@ final class RowMotionTests: XCTestCase {
         XCTAssertNil(entering.animation(forKey: LoomRowMotion.positionKey))
     }
 
+    func testAPartThatAppearsByItselfIsNotHeldAtItsFirstOpacity() throws {
+        let view = try makeList([]), root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: try policy())
+        let hidden = CALayer(), rising = CALayer()
+        for (layer, opacity) in [(hidden, Float(0)), (rising, 0.3)] {
+            (layer.frame, layer.opacity) = (CGRect(x: 0, y: 0, width: 40, height: 40), opacity)
+            root.addSublayer(layer)
+        }
+        motion.begin(view: view, targets: { _, _ in [:] })
+        motion.end(LoomRowMotionPlan(slides: true, fadeIn: [0]), view: view, targets: { _, _ in
+            [0: LoomRowMotion.Target(layers: [], frame: CGRect(x: 0, y: 0, width: 200, height: 40), isLayerless: true, natives: [hidden, rising])]
+        })
+        XCTAssertNil(hidden.animation(forKey: LoomRowMotion.fadeKey))
+        XCTAssertNil(try XCTUnwrap(rising.animation(forKey: LoomRowMotion.fadeKey) as? CABasicAnimation).toValue)
+    }
+
     func testThePartsOfARowThatChangesItsHeightSlideFromWhereTheyWere() throws {
         LoomLayerPresentation.evaluatesAnimations = true
         defer { LoomLayerPresentation.evaluatesAnimations = false }

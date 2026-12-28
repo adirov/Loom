@@ -111,6 +111,7 @@ fn mock_library() -> Library {
                 waits: false,
                 return_type: None,
                 refusal: None,
+                sensitive: None,
                 access: Trust::Untrusted,
             },
             Function {
@@ -121,6 +122,7 @@ fn mock_library() -> Library {
                 waits: false,
                 return_type: None,
                 refusal: None,
+                sensitive: None,
                 access: Trust::Untrusted,
             },
             Function {
@@ -131,6 +133,7 @@ fn mock_library() -> Library {
                 waits: false,
                 return_type: None,
                 refusal: None,
+                sensitive: None,
                 access: Trust::Untrusted,
             },
             Function {
@@ -141,6 +144,7 @@ fn mock_library() -> Library {
                 waits: false,
                 return_type: None,
                 refusal: None,
+                sensitive: None,
                 access: Trust::Untrusted,
             },
         ],

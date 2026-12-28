@@ -111,11 +111,20 @@ impl Screen<'_> {
                     .map(|(k, v)| (k.to_string(), v.clone()))
                     .collect()
             }
-            ("handle", Value::Record(_)) => {
-                args.pos.push(value.field("name").clone());
-                if value.contains("args") {
-                    args.named
-                        .insert("args".into(), value.field("args").clone());
+            ("handle", Value::Record(fields)) => {
+                let Some(handler) = fields.get("name").filter(|_| {
+                    fields
+                        .iter()
+                        .all(|(k, _)| matches!(k.as_ref(), "name" | "args"))
+                }) else {
+                    return Err(
+                        "a handle action is {\"handle\": \"name\"} or {\"handle\": {\"name\": \"name\", \"args\": […]}}"
+                            .into(),
+                    );
+                };
+                args.pos.push(handler.clone());
+                if let Some(extra) = fields.get("args") {
+                    args.named.insert("args".into(), extra.clone());
                 }
             }
             (_, Value::List(items)) => args.pos = items.as_ref().clone(),
@@ -123,8 +132,26 @@ impl Screen<'_> {
         }
         self.execute(args)
     }
-    pub(super) fn hidden_reason(&self, i: usize, id: &str, with_duplicates: bool) -> Option<String> {
-        let (frame, visible) = self.viewport.bounds(i);
+    fn test_obstacle(
+        &mut self,
+        i: usize,
+        id: &str,
+        with_duplicates: bool,
+    ) -> Result<Option<String>, String> {
+        let reach = self.transformed_reach(i)?;
+        Ok(self.hidden_reason(i, id, with_duplicates, reach))
+    }
+    pub(super) fn hidden_reason(
+        &self,
+        i: usize,
+        id: &str,
+        with_duplicates: bool,
+        reach: Option<super::drive::Reach>,
+    ) -> Option<String> {
+        let (frame, visible) = match &reach {
+            Some(reach) => (reach.frame, reach.visible),
+            None => self.viewport.bounds(i),
+        };
         if visible && !self.ancestors(i).any(|j| self.hidden(j)) {
             return None;
         }
@@ -182,7 +209,11 @@ impl Screen<'_> {
                 whole(vh)
             ));
         }
-        if let Some((ancestor, scrolls)) = self.viewport.clipping_ancestor(i) {
+        let clipped = match reach {
+            Some(reach) => reach.clipped_by.map(|(i, scrolls)| (Some(i), scrolls)),
+            None => self.viewport.clipping_ancestor(i),
+        };
+        if let Some((ancestor, scrolls)) = clipped {
             let name = ancestor
                 .and_then(|j| self.property(j, PropKey::Id))
                 .and_then(|v| v.as_str().map(str::to_owned))
@@ -342,7 +373,9 @@ impl Screen<'_> {
                         "cannot tap #{id}: it is a Segments control, and a tap does not say which segment; use select(\"{id}\", index)"
                     ));
                 }
-                if let Some(reason) = self.hidden_reason(i, id, !menu) {
+                let reach = self.transformed_reach(i)?;
+                let prepared = reach.is_some();
+                if let Some(reason) = self.hidden_reason(i, id, !menu, reach) {
                     return Err(format!("cannot {verb} #{id}: {reason}"));
                 }
                 let local = if args.named.is_empty() {
@@ -358,7 +391,11 @@ impl Screen<'_> {
                         args.name, args.name
                     ));
                 };
-                self.pointer(i, id, local, menu)
+                if prepared {
+                    self.prepared_pointer(i, id, local, menu)
+                } else {
+                    self.pointer(i, id, local, menu)
+                }
             }
             "type" => {
                 args.validate(2, &[])?;
@@ -367,7 +404,7 @@ impl Screen<'_> {
                     Some(i) => i,
                     None => self.existing(id, "type into")?,
                 };
-                if let Some(reason) = self.hidden_reason(i, id, true) {
+                if let Some(reason) = self.test_obstacle(i, id, true)? {
                     return Err(format!("cannot type into #{id}: {reason}"));
                 }
                 let kind = self.runtime.instances()[i].kind;
@@ -406,7 +443,7 @@ impl Screen<'_> {
                         "cannot select in #{id}: it is not a Segments control"
                     ));
                 }
-                if let Some(reason) = self.hidden_reason(i, id, false) {
+                if let Some(reason) = self.test_obstacle(i, id, false)? {
                     return Err(format!("cannot select in #{id}: {reason}"));
                 }
                 let index = args.number(1)?;
@@ -471,7 +508,7 @@ impl Screen<'_> {
                     Some(i) => i,
                     None => self.existing(id, "focus")?,
                 };
-                if let Some(reason) = self.hidden_reason(i, id, false) {
+                if let Some(reason) = self.test_obstacle(i, id, false)? {
                     return Err(format!("cannot focus #{id}: {reason}"));
                 }
                 self.focus(i)
@@ -534,5 +571,64 @@ impl Screen<'_> {
                 fixture::COMMANDS.join(", ")
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{check::Environment, files, json, runner::prepare, scenario::Scenario};
+    use loom_compiler::Options;
+
+    #[test]
+    fn handle_action_object_requires_name_and_rejects_unknown_keys() {
+        let env = Environment::default();
+        let options = Options {
+            libraries: &env.libraries,
+            trust: env.trust,
+            prelude: env.prelude.as_ref(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let compiled = files::compile_file(
+            r#"state count = 0
+on saved(n) { count = count + (n ?? 1) }
+Text(count).id("count")
+"#,
+            &options,
+            false,
+        )
+        .unwrap();
+        let page = prepare(
+            compiled.document,
+            &env.libraries,
+            &env,
+            compiled.document_functions,
+        )
+        .unwrap();
+        let expected =
+            r#"a handle action is {"handle": "name"} or {"handle": {"name": "name", "args": […]}}"#;
+        let scenario = Scenario::default();
+
+        Screen::run(&page, &scenario, |screen| {
+            let unknown_key = json::parse(r#"{"handle":{"name":"saved","arg":[1]}}"#).unwrap();
+            assert_eq!(screen.action(&unknown_key).unwrap_err(), expected);
+
+            let missing_name = json::parse(r#"{"handle":{"args":[1]}}"#).unwrap();
+            assert_eq!(screen.action(&missing_name).unwrap_err(), expected);
+
+            for raw in [
+                r#"{"handle":"saved"}"#,
+                r#"{"handle":{"name":"saved"}}"#,
+                r#"{"handle":{"name":"saved","args":[2]}}"#,
+            ] {
+                let action = json::parse(raw).unwrap();
+                screen.action(&action).unwrap();
+            }
+            screen.command(&fixture::parse("test \"t\" { expect(count == 4) }", "test").unwrap()[0].steps[0])
+        })
+        .unwrap();
     }
 }

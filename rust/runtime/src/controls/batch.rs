@@ -339,6 +339,9 @@ pub enum Input<'a> {
         rolls: bool,
         embedded: bool,
     },
+    LiftSpeed {
+        velocity: Point,
+    },
     DropSwipe,
     SwipeRules {
         late: bool,
@@ -590,6 +593,7 @@ pub struct Controls {
     wheel_field: Option<crate::identity::InstanceId>,
     rolls_wheel: bool,
     wheel_in_child: bool,
+    pub(super) lift_speed: Point,
     late_swipe: bool,
     refused_swipes: [bool; 2],
     drops_swipe: bool,
@@ -1713,6 +1717,7 @@ impl Controls {
                 Input::SwipeRules { late, refused } => {
                     (self.late_swipe, self.refused_swipes) = (late, refused);
                 }
+                Input::LiftSpeed { velocity } => self.lift_speed = velocity,
                 Input::WheelRules { rolls, embedded } => {
                     self.rolls_wheel = rolls;
                     self.wheel_in_child = embedded;

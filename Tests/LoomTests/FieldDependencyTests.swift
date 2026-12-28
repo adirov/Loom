@@ -118,6 +118,53 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertEqual(exprs.map { $0.fieldDeps.map(\.slot) }, [[0, 1, 2], [1, 2, 0], [2, 0, 1]])
     }
 
+    func testAnExpressionGetsOnlyTheSlotsItReads() {
+        var exprs = [
+            Expr(code: [.slot(2), .jumpIfFalse(4), .slot(70), .jump(5), .apply(1, 0)]),
+            Expr(code: [.slot(130), .each(.map, 2, 0)]),
+            Expr(code: [.slot(5), .local(0), .binary(.add)]),
+            Expr(code: [.push(.int(1))])
+        ]
+        Expr.link(&exprs)
+        let slots = (0..<140).map { $0 == 130 ? Value.list([.int(1), .int(2)]) : .int($0 == 2 ? 0 : $0) }
+        let picked = exprs[0].deps.picked(from: slots)
+        XCTAssertEqual(picked, slots.indices.map { [2, 5, 70, 130].contains($0) ? slots[$0] : .null })
+        XCTAssertEqual(exprs[3].deps.picked(from: slots), [])
+        let program = RustExpressions(exprs, slots: slots.count)
+        for index in exprs.indices {
+            var whole = 0, some = 0
+            let expected = program.evaluate(Int32(index), slots: slots, locals: [.int(3)], env: nil, work: &whole)
+            XCTAssertNotEqual(expected, .null)
+            XCTAssertEqual(program.evaluate(Int32(index), slots: exprs[index].deps.picked(from: slots), locals: [.int(3)], env: nil, work: &some), expected)
+            XCTAssertEqual(some, whole)
+        }
+    }
+
+    func testAnExpressionKnowsTheSlotsOfTheLongestChainOfCalls() {
+        let nested = VM.callDepthLimit, last = nested + VM.tailDepthLimit
+        var exprs = (0..<last).map { i in
+            Expr(code: i < nested ? [.apply(Int32(i + 1), 0), .push(.int(1)), .binary(.add)] : [.apply(Int32(i + 1), 0)])
+        }
+        exprs.append(Expr(code: [.slot(1)]))
+        Expr.link(&exprs)
+        let slots: [Value] = [.int(5), .int(7)], program = RustExpressions(exprs, slots: 2)
+        var work = 0
+        XCTAssertEqual(program.evaluate(0, slots: slots, locals: [], env: nil, work: &work), .int(7 + nested))
+        XCTAssertEqual(program.evaluate(0, slots: exprs[0].deps.picked(from: slots), locals: [], env: nil, work: &work), .int(7 + nested))
+    }
+
+    func testAValueTooLongToHandOverLeavesTheOtherExpressionsAlone() throws {
+        let rt = try loomRuntime("""
+        state title = "old"
+        state note = ""
+        VStack { Text(title + "!").id("title") }
+        """, trust: .app)
+        rt.set("note", .string(String(repeating: "a", count: 1 << 20 + 1)))
+        rt.set("title", .string("new"))
+        _ = rt.flush()
+        XCTAssertEqual(element(rt, "title")?.style.text, "new!")
+    }
+
     func testOneRowChangeEvaluatesIndependentlyOfRowCount() throws {
         var costs: [Int] = []
         for count in [4, 40, 400] {

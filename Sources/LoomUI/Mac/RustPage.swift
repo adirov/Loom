@@ -399,6 +399,14 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         root.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "backgroundColor": NSNull()]
         display = LoomMacDisplay(root: root, enabled: Self.isOn)
         finishShaders = display.bindPageLayers()
+        display.loopChanged = { [weak view] layer, playing in
+            guard let view, view.inactivePaused else { return }
+            if playing { view.renderer.createdSincePause.append(layer) }
+            else if view.inactivePausedLayers.contains(layer) {
+                view.inactivePausedLayers.remove(layer)
+                layer.resetAnimations()
+            }
+        }
         display.gradientSpace = { [spaces = view.renderer.gradientSpaces] layer, name, samples, at in
             if let name { spaces.bind(layer, space: name, samples: samples, sampleAt: at.map { CGFloat(truncating: $0) }) }
             else { _ = spaces.unbind(layer) }
@@ -424,6 +432,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 return pattern
             } else if let image = theme.images?(name) { use(image) }
             return nil
+        }
+        display.glassPress = { layer, scale, dx, dy in
+            guard let pane = layer as? LoomLayer, let tier = pane.surface?.hostedGlass?.group else { return }
+            var transform = CATransform3DMakeScale(scale, scale, 1)
+            (transform.m41, transform.m42) = (dx, dy)
+            LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform, spring: .pressScale)
         }
         display.resourceContent = { [weak self] kind, identity, instance, frame, textFlags in self?.resource(kind, identity, instance, frame, textFlags) }
         if !loomRustControls { root.show = { [weak self] in self?.flushPendingSync() } }
@@ -556,7 +570,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             let host = box.key.host != nil, small = entry != nil || plan.size.width * plan.size.height <= 2048
             let grows = box.emojis.isEmpty && StreamedText.fillsBands(box, plan), keeps = host || !grows && !small && plan.mode != 0
             let nativeInk = TextLayer.drawsLive(box, color: color, space: space)
-            if textFlags & 2 == 0, nativeInk || (!host && !grows && textFlags & 8 == 0 && !pipeline.renderer.prefersSharedTextRasters && TextLayer.storable(box)) {
+            if textFlags & 2 == 0, page?.view.suppressesRowMotion != true, nativeInk || (!host && !grows && textFlags & 8 == 0 && !pipeline.renderer.prefersSharedTextRasters && TextLayer.storable(box)) {
                 let align = s.textAlign
                 return attached(LoomMacPaintGrown(scale, gravity, false) { [weak renderer = pipeline.renderer] layer, kept in
                     let old = (kept as? (LiveTextLayer, TextBox))?.0
@@ -1888,9 +1902,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         for (id, old) in drawn {
             if old.layer.superlayer == nil { clear(old); drawn[id] = nil; continue }
             guard let layer = old.layer as? LoomLayer, let group = layer.surface?.glassGroup else { continue }
-            let members = layer.sublayers?.last?.sublayers?.compactMap { $0.rustGlassLayer?.surface?.hostedGlass } ?? []
-            view.renderer.reconcileGlassMembers(group, members)
-            group.membershipDirty = false
+            view.renderer.reconcileGlassMembers(group)
             view.renderer.mountBlendingGlassTier(layer)
             view.renderer.placeGlassGroup(group)
         }
@@ -2075,6 +2087,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             forgetRemoved(); placeHostedLayers(); view.invalidateRenderedText()
         default: break
         }
+        if !view.renderer.createdSincePause.isEmpty { view.syncInactivePause() }
         schedule(); return true
     }
 
@@ -2698,6 +2711,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         view.readNativeState(page)
         if loomRustControls, view.scrollIndex.live == nil { view.scrollIndex.live = { [weak self] in self?.indexedScroll($0) } }
         (isLive, hasFailed) = (true, false); view.restRows(true); schedule()
+        if !view.renderer.createdSincePause.isEmpty { view.syncInactivePause() }
         if loomRustControls, runtime.document.hasScrollPaths, !drawn.isEmpty { view.plugin(LoomScrollPaths.self)?.didRender(view) }
     }
 

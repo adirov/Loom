@@ -15,6 +15,7 @@ pub struct Profile {
     pub icons: Option<loom_vectors::table::Table>,
     pub contracts: crate::catalog::Catalog,
     pub libraries: Vec<Library>,
+    pub theme_directory: Option<String>,
 }
 
 impl Profile {
@@ -103,6 +104,18 @@ impl Profile {
             .string("referencePrelude")
             .map(|raw| read(&resolve(raw)?))
             .transpose()?;
+        let theme_directory = value
+            .field("tooling")
+            .string("themeDirectory")
+            .filter(|raw| {
+                !raw.is_empty()
+                    && !raw.starts_with(['/', '\\'])
+                    && raw.as_bytes().get(1) != Some(&b':')
+                    && !Path::new(raw)
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+            })
+            .map(str::to_owned);
         Ok(Self {
             name,
             prelude,
@@ -114,6 +127,7 @@ impl Profile {
             contracts,
             icons,
             modules,
+            theme_directory,
         })
     }
 

@@ -105,8 +105,78 @@ pub const KEYWORDS: &[&str] = &[
     "withAnimation",
 ];
 
+pub(crate) const DEFAULT_COLORS: &[&str] = &[
+    "accent",
+    "accentText",
+    "background",
+    "black",
+    "blue",
+    "card",
+    "clear",
+    "gray",
+    "green",
+    "groupedBackground",
+    "indigo",
+    "muted",
+    "orange",
+    "overlay",
+    "pink",
+    "purple",
+    "red",
+    "secondary",
+    "separator",
+    "surface",
+    "systemBlue",
+    "systemOrange",
+    "systemTeal",
+    "systemYellow",
+    "teal",
+    "text",
+    "track",
+    "white",
+    "yellow",
+];
+
+pub(crate) const DEFAULT_FONTS: &[&str] = &[
+    "body",
+    "callout",
+    "caption",
+    "footnote",
+    "headline",
+    "largeTitle",
+    "subheadline",
+    "title",
+    "title2",
+];
+
+pub(crate) const SYSTEM_COLORS: &[&str] =
+    &["systemBlue", "systemOrange", "systemTeal", "systemYellow"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HostVocabulary {
+    pub colors: Vec<String>,
+    pub fonts: Vec<String>,
+    pub images: Vec<String>,
+}
+
+impl Default for HostVocabulary {
+    fn default() -> Self {
+        Self {
+            colors: DEFAULT_COLORS.iter().map(|s| (*s).to_owned()).collect(),
+            fonts: DEFAULT_FONTS.iter().map(|s| (*s).to_owned()).collect(),
+            images: Vec::new(),
+        }
+    }
+}
+
+fn sorted_csv(items: &[String]) -> String {
+    let mut sorted: Vec<&str> = items.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    sorted.join(", ")
+}
+
 pub fn reference(desktop: bool) -> String {
-    with_components(desktop, "", "")
+    with_host(desktop, "", "", &HostVocabulary::default())
 }
 
 fn component_section(out: &mut String, title: &str, source: &str) {
@@ -148,7 +218,12 @@ fn component_section(out: &mut String, title: &str, source: &str) {
     out.push_str("\n```\n\n");
 }
 
-pub(super) fn with_components(desktop: bool, prelude: &str, components: &str) -> String {
+pub(super) fn with_host(
+    desktop: bool,
+    prelude: &str,
+    components: &str,
+    host: &HostVocabulary,
+) -> String {
     let mut out = format!(
         "# Loom reference (generated from the running engine)\n\n## Views\n\n{}\n\n",
         VIEWS.join(", ")
@@ -202,7 +277,24 @@ pub(super) fn with_components(desktop: bool, prelude: &str, components: &str) ->
     component_section(&mut out, "Prelude", prelude);
     component_section(&mut out, "User", components);
     if desktop {
-        out.push_str("## Theme colour tokens\n\naccent, accentText, background, black, blue, card, clear, gray, green, groupedBackground, indigo, muted, orange, overlay, pink, purple, red, secondary, separator, surface, systemBlue, systemOrange, systemTeal, systemYellow, teal, text, track, white, yellow\n\n## Font styles\n\nbody, callout, caption, footnote, headline, largeTitle, subheadline, title, title2\n\n");
+        if !host.colors.is_empty() {
+            out.push_str(&format!(
+                "## Theme colour tokens\n\n{}\n\n",
+                sorted_csv(&host.colors)
+            ));
+        }
+        if !host.fonts.is_empty() {
+            out.push_str(&format!(
+                "## Font styles\n\n{}\n\n",
+                sorted_csv(&host.fonts)
+            ));
+        }
+        if !host.images.is_empty() {
+            out.push_str(&format!(
+                "## Images\n\n{}\n\nAny other name is drawn as an SF Symbol.\n\n",
+                sorted_csv(&host.images)
+            ));
+        }
     }
     out
 }

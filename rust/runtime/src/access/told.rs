@@ -40,6 +40,7 @@ pub enum ToldRole {
     MenuItem,
     TabGroup,
     Toggle = 19,
+    ScrollBar,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +58,7 @@ pub struct Told {
     pub on: Option<bool>,
     pub is_selected: Option<bool>,
     pub range: Option<[f64; 3]>,
+    pub scroll: Option<(f64, bool)>,
     pub allowed: Allowed,
     pub actions: Vec<String>,
 }
@@ -170,8 +172,9 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             Role::MenuItem => ToldRole::MenuItem,
             Role::TabGroup => ToldRole::TabGroup,
             Role::RadioGroup => ToldRole::RadioGroup,
+            Role::ScrollBar => ToldRole::ScrollBar,
             Role::TextField if kind == Kind::KeyEntry => ToldRole::Field,
-            Role::TextField | Role::ScrollBar | Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
+            Role::TextField | Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
         }))
     }
 
@@ -233,7 +236,6 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                 return Ok(true);
             }
         }
-        let selected = self.value(instance, key::SELECTED)?;
         let mut row = Told {
             instance,
             role,
@@ -244,12 +246,19 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             link: node.link.clone(),
             is_enabled: node.enabled,
             on: node.on,
-            is_selected: if selected == Value::Null { None } else { Some(self.session.values().truth(selected)?) },
-            range: self.range(node, kind)?,
             allowed: allowed(self.session, node)?,
-            actions: offered_actions(self.session, self.layout, instance)?.into_iter().map(|action| action.name).collect(),
             ..Told::default()
         };
+        if let Some(position) = node.scroll_bar(self.layout) {
+            row.part = u32::MAX;
+            row.range = node.number.map(|value| [value, 0., 100.]);
+            row.scroll = Some((position.page_percent(), position.horizontal));
+        } else {
+            let selected = self.value(instance, key::SELECTED)?;
+            row.is_selected = if selected == Value::Null { None } else { Some(self.session.values().truth(selected)?) };
+            row.range = self.range(node, kind)?;
+            row.actions = offered_actions(self.session, self.layout, instance)?.into_iter().map(|action| action.name).collect();
+        }
         if role == ToldRole::Text && !row.value.is_empty() {
             let value = std::mem::take(&mut row.value);
             if row.label.is_empty() {

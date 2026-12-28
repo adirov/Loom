@@ -259,16 +259,27 @@ pub(crate) fn borders(text: &str, part: &str, is_end: bool) -> Option<bool> {
 }
 
 pub(crate) fn slice(text: &str, from: usize, through: Option<usize>) -> Option<&str> {
-    if !single(text) {
+    if text.len() > MAX_BYTES {
         return None;
     }
-    let start = offset(text, from).unwrap_or(text.len());
-    let count = through.map(|through| through.saturating_sub(from));
-    let rest = &text[start..];
-    Some(match count.and_then(|count| offset(rest, count)) {
-        Some(end) => &rest[..end],
-        None => rest,
-    })
+    let mut chars = text.chars();
+    if !chars.by_ref().take(from).all(is_single) {
+        return None;
+    }
+    let rest = chars.as_str();
+    let end = if let Some(limit) = through {
+        let count = limit.saturating_sub(from);
+        if !chars.by_ref().take(count).all(is_single) {
+            return None;
+        }
+        rest.len() - chars.as_str().len()
+    } else {
+        rest.len()
+    };
+    if chars.next().is_some_and(|c| !is_single(c)) {
+        return None;
+    }
+    Some(&rest[..end])
 }
 
 pub(crate) fn trimmed(text: &str) -> Option<&str> {
@@ -343,6 +354,19 @@ mod tests {
                 .map(|_| pieces[self.below(pieces.len())])
                 .collect()
         }
+    }
+
+    #[test]
+    fn slice_checks_the_cut_but_skips_the_unused_tail() {
+        let text = "Привет 👨‍👩‍👧‍👦";
+        assert_eq!(super::slice(text, 0, Some(3)), Some("При"));
+        assert_eq!(super::slice(text, 2, Some(5)), Some("иве"));
+        assert_eq!(super::slice(text, 3, None), Some("вет 👨‍👩‍👧‍👦"));
+        assert_eq!(super::slice("е\u{301}да", 0, Some(1)), None);
+        assert_eq!(super::slice("е\u{301}да", 1, None), None);
+        assert_eq!(super::slice("я\r\nты", 0, Some(2)), None);
+        let oversized = "é".repeat(MAX_BYTES / 2 + 1);
+        assert_eq!(super::slice(&oversized, 0, Some(1)), None);
     }
 
     #[test]

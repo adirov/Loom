@@ -21,6 +21,7 @@ pub fn voxel_mesh(size: [usize; 3], cells: &[u8], palette: &[u32], scale: f32, a
         vec![0u64; sy * sx],
         vec![0u64; sz * sy],
     ];
+    let mut occupied = [0u64; 3];
     for y in 0..sy {
         for z in 0..sz {
             let start = (y * sz + z) * sx;
@@ -32,7 +33,12 @@ pub fn voxel_mesh(size: [usize; 3], cells: &[u8], palette: &[u32], scale: f32, a
                     solids[1][y * sx + x] |= 1 << z
                 }
             }
-            solids[2][z * sy + y] = bits;
+            if bits != 0 {
+                occupied[0] |= bits;
+                occupied[1] |= 1u64 << y;
+                occupied[2] |= 1u64 << z;
+                solids[2][z * sy + y] = bits;
+            }
         }
     }
     let mut keys = vec![0u16; (sx * sy).max(sx * sz).max(sy * sz)];
@@ -40,19 +46,22 @@ pub fn voxel_mesh(size: [usize; 3], cells: &[u8], palette: &[u32], scale: f32, a
     for (axis, solid) in solids.iter().enumerate() {
         let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
         let (w, h) = (size[u], size[v]);
-        let Some(first) = solid.iter().position(|n| *n != 0) else {
+        let used = occupied[axis];
+        if used == 0 {
             return mesh;
-        };
-        let last = solid.iter().rposition(|n| *n != 0).unwrap_or(first);
-        let lo = first / h;
-        let hi = last / h + 1;
+        }
+        let lo = used.trailing_zeros() as usize;
+        let hi = 64 - used.leading_zeros() as usize;
         mesh.lo[axis] = (origin[axis] + lo as f32) * scale;
         mesh.hi[axis] = (origin[axis] + hi as f32) * scale;
         for positive in [true, false] {
             let mut normal = [0.; 3];
             normal[axis] = if positive { 1. } else { -1. };
             let packed = Vertex::pack_normal(normal);
-            for s in lo..hi {
+            let mut slices = used;
+            while slices != 0 {
+                let s = slices.trailing_zeros() as usize;
+                slices &= slices - 1;
                 let next = if positive {
                     Some(s + 1)
                 } else {

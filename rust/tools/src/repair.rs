@@ -168,6 +168,50 @@ mod tests {
             (Cow::Owned("é😀 k".into()), vec![1])
         );
     }
+
+    #[test]
+    fn change_new_keeps_single_bom_when_after_strips_it() {
+        let path = std::path::Path::new("card.loom");
+        let before = "\u{feff}VStack {\n    Text(\"Hello\")\n}\n".to_string();
+        let after = "VStack {\n    Text(\"World\")\n}\n".to_string();
+        let change = Change::new(path, before.clone(), after);
+        assert_eq!(change.before, before);
+        assert_eq!(change.after, "\u{feff}VStack {\n    Text(\"World\")\n}\n");
+        assert!(!change.after.starts_with("\u{feff}\u{feff}"));
+        assert!(!change.diff.contains('\u{feff}'));
+        assert!(change.diff.contains("-    Text(\"Hello\")"));
+        assert!(change.diff.contains("+    Text(\"World\")"));
+        assert!(!change.diff.contains("-VStack {"));
+    }
+
+    #[test]
+    fn change_new_avoids_double_bom_when_after_preserves_it() {
+        let path = std::path::Path::new("card.loom");
+        let before = "\u{feff}VStack {\n    Text(\"Hello\")\n}\n".to_string();
+        let after = "\u{feff}VStack {\n    Text(\"World\")\n}\n".to_string();
+        let change = Change::new(path, before.clone(), after.clone());
+        assert_eq!(change.before, before);
+        assert_eq!(change.after, after);
+        assert!(!change.after.starts_with("\u{feff}\u{feff}"));
+        assert!(!change.diff.contains('\u{feff}'));
+        assert!(change.diff.contains("-    Text(\"Hello\")"));
+        assert!(change.diff.contains("+    Text(\"World\")"));
+        assert!(!change.diff.contains("-VStack {"));
+    }
+
+    #[test]
+    fn change_new_leaves_non_bom_input_unchanged() {
+        let path = std::path::Path::new("card.loom");
+        let before = "VStack {\n    Text(\"Hello\")\n}\n".to_string();
+        let after = "VStack {\n    Text(\"World\")\n}\n".to_string();
+        let change = Change::new(path, before.clone(), after.clone());
+        assert_eq!(change.before, before);
+        assert_eq!(change.after, after);
+        assert!(!change.after.starts_with('\u{feff}'));
+        assert!(!change.diff.contains('\u{feff}'));
+        assert!(change.diff.contains("-    Text(\"Hello\")"));
+        assert!(change.diff.contains("+    Text(\"World\")"));
+    }
 }
 
 pub struct Change {
@@ -179,13 +223,20 @@ pub struct Change {
 
 impl Change {
     pub fn new(path: &std::path::Path, before: String, after: String) -> Self {
+        let has_bom = before.starts_with('\u{feff}');
+        let old = before.strip_prefix('\u{feff}').unwrap_or(&before);
+        let new = if has_bom {
+            after.strip_prefix('\u{feff}').unwrap_or(&after)
+        } else {
+            &after
+        };
         let diff = crate::diff::short(
-            before.strip_prefix('\u{feff}').unwrap_or(&before),
-            &after,
+            old,
+            new,
             &path.file_name().unwrap_or_default().to_string_lossy(),
         );
-        let after = if before.starts_with('\u{feff}') {
-            format!("\u{feff}{after}")
+        let after = if has_bom {
+            format!("\u{feff}{new}")
         } else {
             after
         };

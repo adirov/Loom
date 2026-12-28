@@ -35,7 +35,7 @@ const KEPT_ON_TRANSPARENT: [PropKey; 14] = [
     PropKey::BelowNatives,
 ];
 
-const TEXT_TRANSITIONS: [&str; 4] = ["textMorph", "push", "pushUp", "pushDown"];
+const TEXT_TRANSITIONS: [&str; 6] = ["textMorph", "stream", "push", "pushUp", "pushDown", "pushNumeric"];
 const HORIZONTAL_PADDING: [&str; 7] = ["leading", "trailing", "left", "right", "h", "horizontal", "all"];
 const VERTICAL_PADDING: [&str; 5] = ["top", "bottom", "v", "vertical", "all"];
 

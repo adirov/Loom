@@ -658,8 +658,15 @@ impl Template {
             let (piece, after) = rest.split_at(prefix_length(rest, end - cursor));
             (rest, cursor) = (after, end);
             if remaining > 0 && !piece.is_empty() {
-                let text = self.substitute(piece, remaining);
-                let text = prefix(&text, remaining).into_owned();
+                let text = if piece.contains(&self.prefix) {
+                    let text = self.substitute(piece, remaining);
+                    match prefix(&text, remaining) {
+                        Cow::Borrowed(slice) if slice.len() == text.len() => text,
+                        other => other.into_owned(),
+                    }
+                } else {
+                    prefix(piece, remaining).into_owned()
+                };
                 remaining -= length(&text);
                 runs.push((text, bold));
             }

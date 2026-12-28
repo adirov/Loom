@@ -283,3 +283,46 @@ VStack {
     }
     assert!(crate::free(id.id) && crate::free(page));
 }
+
+#[test]
+fn conic_keyframes_keep_the_gradient_and_send_the_full_turn_to_the_host() {
+    shown(r##"
+        state shown = false
+        ZStack {
+            Rect().frame(width: 40, height: 40).gradient(type: "conic", colors: ["#ff0000", "#0000ff"])
+                .keyframes(gradientColors: [["#ff0000", "#0000ff"], ["#00ff00", "#ff0000"]], gradientStops: [[0, 1], [0.1, 0.9]], startAngle: [0, 6.283185307179586], duration: 9, repeat: true)
+        }
+    "##, |nodes| {
+        let (_, gradient) = nodes.iter().find(|(_, node)| node.style.kind == 17).unwrap();
+        assert_eq!(gradient.stops.len(), 2);
+        let rows = gradient.path.as_slice();
+        assert_eq!(rows[0][1..3], [9., 2.]);
+        assert_eq!(rows[0][4..], [9., 0., f64::INFINITY]);
+        assert_eq!(rows[5][1..5], [0., 1., 0., 1.]);
+        assert_eq!(rows[7][1..3], [10., 2.]);
+        assert_eq!(rows[13][0], 0.9);
+        assert_eq!(rows[14][1..3], [11., 25.]);
+        assert!((rows[21][2] - 0.5).abs() < 1e-9);
+        assert_eq!(rows[21][3], 1.);
+        assert_eq!(rows[39][1], 1.);
+    });
+}
+
+#[test]
+fn a_path_mask_keeps_its_geometry_and_animates_with_a_conic_gradient() {
+    shown(r##"
+        state shown = false
+        ZStack {
+            Rect().frame(width: 100, height: 40).gradient(type: "conic", colors: ["#111111", "#222222"])
+                .mask(path: "M10 10 L90 10", stroke: 2)
+                .keyframes(path: ["M10 10 L90 10", "M10 14 L90 6"], lineWidth: [2, 3], gradientColors: [["#111111", "#222222"], ["#222222", "#111111"]], startAngle: [0, 1], duration: 1, repeat: true)
+        }
+    "##, |nodes| {
+        let get = |kind| &nodes.iter().find(|(_, node)| node.style.kind == kind).unwrap().1;
+        let mask = get(21);
+        assert_eq!(mask.path.len(), 2);
+        assert_eq!(mask.style.args[0], 2.);
+        assert!(mask.looped.is_some());
+        assert_eq!(get(17).path.as_slice()[0][1..3], [9., 2.]);
+    });
+}

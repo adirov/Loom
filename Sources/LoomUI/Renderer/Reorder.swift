@@ -13,7 +13,6 @@ final class Reorder: RowDrag {
     }
 
     var cancelHold: (() -> Void)?
-    private let session: LoomLayoutSession
     private let bodies: ElementBodies?
     private let scrollPaths: ScrollPaths?
     private let pressedContent: Affine
@@ -21,11 +20,11 @@ final class Reorder: RowDrag {
     private var settling: Slide?
     private var gapSliding: Slide?
     private var cornersSliding: Slide?
-    private var slides: [ObjectIdentifier: Slide] = [:]
+    private var slides: [ObjectIdentifier: (ElementLink, Slide)] = [:]
 
     init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, bodies: ElementBodies?, scrollPaths: ScrollPaths?, at p: CGPoint) {
         guard let container = row.layoutChildren.first?.layoutParent, let back = Painter.content(container, bodies, scrollPaths).inverse else { return nil }
-        (self.session, self.bodies, self.scrollPaths, pressedContent) = (session, bodies, scrollPaths, back)
+        (self.bodies, self.scrollPaths, pressedContent) = (bodies, scrollPaths, back)
         super.init(loop, row, in: session.runtime, down: back.apply(p), slot: Self.slot(row))
     }
 
@@ -33,7 +32,7 @@ final class Reorder: RowDrag {
 
     @discardableResult
     func reconcile(in screen: Screen) -> Bool {
-        if session.runtime.hasPendingChanges { screen.relayout() }
+        if screen.runtime.hasPendingChanges { screen.relayout() }
         return isCurrent
     }
 
@@ -65,8 +64,8 @@ final class Reorder: RowDrag {
         settling = slide(from: start, to: end, Pace(Self.followCurve, from: time))
     }
 
-    func moveHole(under p: CGPoint, in screen: Screen, at time: Double) {
-        guard let index = hole(at: content(p)) else { return }
+    func moveHole(under p: CGPoint, in screen: Screen, at time: Double, given: Int? = nil) {
+        guard let index = given ?? hole(at: content(p)), index != drag.hole else { return }
         var before: [ObjectIdentifier: (link: ElementLink, origin: CGPoint)] = [:]
         for other in loop.children where other !== row {
             let at = Self.slot(other).origin, shift = slide(of: other, at: time)
@@ -78,30 +77,24 @@ final class Reorder: RowDrag {
         slides = [:]
         for other in loop.children {
             let id = ObjectIdentifier(other)
-            if let start = before[id], start.link === other.link { slides[id] = slide(from: start.origin, to: Self.slot(other).origin, pace) }
+            if let start = before[id], start.link === other.link, let movement = slide(from: start.origin, to: Self.slot(other).origin, pace) {
+                slides[id] = (start.link, movement)
+            }
         }
         gapSliding = slide(from: CGPoint(x: old.x + gap.x, y: old.y + gap.y), to: new, pace)
         cornersSliding = slide(from: CGPoint(x: new.x + corners.x, y: new.y + corners.y), to: old, Pace(Self.cornersCurve, from: time))
     }
 
     private func shift(to index: Int, in screen: Screen) -> Bool {
-        let offsets = scrolls.map { ($0, $0.scrollOffset, $0.sticksToBottom) }
+        let follows = screen.rustMovesList
+        let offsets = follows ? [] : Screen.chain(container).compactMap { $0.kind.isScroll ? ($0, $0.scrollOffset, $0.sticksToBottom) : nil }
         guard moveHole(to: index) else { return false }
-        screen.relayout()
+        if follows { screen.wakeHostedPage() } else { screen.relayout() }
         for (e, offset, sticks) in offsets {
             e.scrollOffset = offset
             e.sticksToBottom = sticks
         }
         return true
-    }
-
-    private var scrolls: [Element] {
-        var found: [Element] = [], node: Element? = container
-        while let e = node {
-            if e.kind.isScroll { found.append(e) }
-            node = e.parent
-        }
-        return found
     }
 
     func revert(in screen: Screen) {
@@ -119,7 +112,10 @@ final class Reorder: RowDrag {
         from == to ? nil : Slide(from: CGPoint(x: from.x - to.x, y: from.y - to.y), pace: pace)
     }
 
-    func slide(of row: Element, at time: Double) -> CGPoint { slides[ObjectIdentifier(row)]?.remaining(at: time) ?? .zero }
+    func slide(of row: Element, at time: Double) -> CGPoint {
+        guard let (link, slide) = slides[ObjectIdentifier(row)], link === row.link else { return .zero }
+        return slide.remaining(at: time)
+    }
 
     func gapSlide(at time: Double) -> CGPoint { gapSliding?.remaining(at: time) ?? .zero }
 
@@ -127,7 +123,7 @@ final class Reorder: RowDrag {
 
     func isMoving(at time: Double) -> Bool {
         func moves(_ slide: Slide?) -> Bool { slide.map { !$0.pace.isOver(at: time) } ?? false }
-        return moves(settling) || moves(gapSliding) || moves(cornersSliding) || slides.values.contains { moves($0) }
+        return moves(settling) || moves(gapSliding) || moves(cornersSliding) || slides.values.contains { moves($0.1) }
     }
 }
 

@@ -88,8 +88,16 @@ fn glass_press(page: &mut Page<'_>, glass: loom_runtime::controls::page::GlassPr
         GlassPress::Outside(at) if external => (2, at),
         GlassPress::Outside(_) => return Some(vec![2]),
     };
-    let frame = page.control_frame(at).ok()?;
-    let session = page.snapshot().ok()?.session;
+    let mut frame = page.control_frame(at).ok()?;
+    let snapshot = page.snapshot().ok()?;
+    if tag == 1 {
+        let element = snapshot.layout.element(at as usize)?;
+        let shifted = snapshot.layout.shifted_frame(element);
+        let base = snapshot.layout.layout.tree.n(element).frame;
+        frame.x += base.x - shifted.x;
+        frame.y += base.y - shifted.y;
+    }
+    let session = snapshot.session;
     let items = session.instances();
     let item = items.get(at as usize)?;
     let mut out = frame::Writer(vec![tag]);
@@ -439,6 +447,20 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 [Input::Text("flight"), ref args @ ..] => flights::deliver(live, args, &mut flights)?,
                 [Input::Text("followTold"), Input::Int(identity), index] => {
                     if !live.page.follow_told(identity as u64, None, Some(integer(index)?), &mut live.metrics).ok()? { return None; }
+                }
+                [Input::Text("rule"), time, name, args, slot] => {
+                    let slot = integer::<usize>(slot).filter(|&i| i < session.state().len())?;
+                    let now = number(time)?;
+                    let event = Event::Handler(text(name)?, list(args)?);
+                    live.page.with_session(|s| {
+                        s.step(&[Event::Clock(now)])?;
+                        s.step(&[event])
+                    }).ok()?;
+                    let session = live.page.snapshot().ok()?.session;
+                    let mut writer = frame::Writer(Vec::with_capacity(32));
+                    writer.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+                    writer.value(session.values(), *session.state().get(slot)?, 0)?;
+                    return Some(writer.0);
                 }
                 [Input::Text("send"), time, input] => {
                     let now = number(time)?;

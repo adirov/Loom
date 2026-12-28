@@ -648,26 +648,19 @@ fn atlas_face(spec: &ShaderGlyphAtlas, color: u32) -> Face<'static> {
         .and_then(super::desktop_text::style)
         .or_else(|| super::desktop_text::style("body"))
         .unwrap_or((13., 400.));
-    let family = match spec.design.as_deref() {
-        Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
-        Some("serif") if cfg!(target_os = "macos") => ".AppleSystemUIFontSerif",
-        Some("serif") if cfg!(target_os = "windows") => "Georgia",
-        Some("serif") => "DejaVu Serif",
-        Some("monospaced") => super::desktop_text::monospaced(),
-        _ => ".SystemUIFont",
-    };
+    let weight = spec
+        .weight
+        .as_deref()
+        .map_or(base_weight, |w| super::desktop_text::weight(w).unwrap_or(400.));
     let mut flags = if spec.digits { 8 } else { 0 };
     if !spec.features.is_empty() {
         let tags: Vec<&str> = spec.features.iter().map(|s| &**s).collect();
         flags |= text::batch::feature_set(&tags) << 16;
     }
     Face {
-        family,
+        family: super::desktop_text::family(spec.design.as_deref(), weight),
         size: spec.size.unwrap_or(base_size).clamp(1., 200.),
-        weight: spec
-            .weight
-            .as_deref()
-            .map_or(base_weight, |w| super::desktop_text::weight(w).unwrap_or(400.)),
+        weight,
         flags,
         color,
     }

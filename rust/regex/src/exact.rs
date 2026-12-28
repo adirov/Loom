@@ -40,19 +40,26 @@ struct Thread {
     slots: Slots,
 }
 
+const BITSET_LIMIT: usize = 1 << 20;
+const EMPTY: u16 = u16::MAX;
+const SLOT_JOB: u64 = 1 << 63;
+
 #[derive(Default)]
 struct Threads {
     current: Vec<Thread>,
     next: Vec<Thread>,
     stack: Vec<Thread>,
     seen: Vec<usize>,
+    bits: Vec<u64>,
+    small_jobs: Vec<u64>,
+    jobs: Vec<Job>,
     round: usize,
     work: usize,
 }
 
 enum Job {
-    Go(usize, usize, u64),
-    Slot(usize, usize),
+    Go(u16, u16, u64),
+    Slot(u8, u16),
 }
 
 #[derive(Default)]
@@ -188,8 +195,8 @@ impl Exact {
     }
 
     pub(crate) fn read<T>(&self, text: &[u8], read: impl Fn(Finder) -> T) -> T {
-        let mut threads =
-            Threads { seen: vec![0; self.steps.len()], work: self.cost.budget(text), ..Threads::default() };
+        let seen = if self.has_empty_loop { Vec::new() } else { vec![0; self.steps.len()] };
+        let mut threads = Threads { seen, work: self.cost.budget(text), ..Threads::default() };
         read(&mut |from| self.find(text, from, &mut threads))
     }
 
@@ -198,7 +205,7 @@ impl Exact {
             return None;
         }
         let slots = if self.has_empty_loop {
-            self.evaluate(text, from, &mut threads.work)
+            self.evaluate(text, from, threads)
         } else {
             self.search(text, from, threads)
         }?;
@@ -206,35 +213,61 @@ impl Exact {
         Some(Match { start: slots[0], end: slots[1], group })
     }
 
-    fn evaluate(&self, text: &[u8], from: usize, work: &mut usize) -> Option<Slots> {
-        let (mut seen, mut jobs, mut start) = (Seen::default(), Vec::new(), from);
+    fn evaluate(&self, text: &[u8], from: usize, threads: &mut Threads) -> Option<Slots> {
+        let bits = (self.loops <= 16)
+            .then(|| (text.len() - from + 1).checked_mul(self.steps.len())?.checked_shl(self.loops))
+            .flatten();
+        if let Some(bits) = bits.filter(|&bits| bits <= BITSET_LIMIT) {
+            self.evaluate_bits(text, from, bits, threads)
+        } else {
+            self.evaluate_map(text, from, threads)
+        }
+    }
+
+    fn evaluate_bits(&self, text: &[u8], from: usize, bits: usize, threads: &mut Threads) -> Option<Slots> {
+        let needed = bits.div_ceil(64);
+        threads.bits.clear();
+        threads.bits.resize(needed, 0);
+        let words = threads.bits.as_mut_slice();
+        let jobs = &mut threads.small_jobs;
+        let work = &mut threads.work;
+        jobs.clear();
+        let steps = self.steps.len();
+        let loops = self.loops;
+        let mut start = from;
         while start <= text.len() {
-            let (mut place, mut at, mut active, mut slots) = (self.start, start, 0u64, [UNSET; 4]);
+            let (mut place, mut at, mut active, mut slots) = (self.start, start, 0u64, [EMPTY; 4]);
             loop {
-                let next = if seen.contains(&(active, (place << 16 | at) as u32)) {
+                let index = (((at - from) * steps + place) << loops) | active as usize;
+                let word = &mut words[index >> 6];
+                let mask = 1u64 << (index & 63);
+                let next = if *word & mask != 0 {
                     None
                 } else if *work == 0 {
                     return None;
                 } else {
+                    *word |= mask;
                     *work -= 1;
-                    seen.insert((active, (place << 16 | at) as u32));
                     match self.steps[place] {
-                        Step::Accept => return Some(slots),
+                        Step::Accept => {
+                            return Some(slots.map(|slot| if slot == EMPTY { UNSET } else { usize::from(slot) }));
+                        }
                         Step::Class(index, next) => self.classes[index].step(text, at).map(|end| (next, end, 0)),
                         Step::Assert(test, next) => test.holds(text, at).then_some((next, at, active)),
                         Step::Save(slot, next) => {
                             if let Some(slot) = self.slot(slot) {
-                                jobs.push(Job::Slot(slot, std::mem::replace(&mut slots[slot], at)));
+                                let old = std::mem::replace(&mut slots[slot], at as u16);
+                                jobs.push(SLOT_JOB | (slot as u64) << 16 | u64::from(old));
                             }
                             Some((next, at, active))
                         }
                         Step::Split(first, second) => {
-                            jobs.push(Job::Go(second, at, active));
+                            jobs.push(second as u64 | (at as u64) << 16 | active << 32);
                             Some((first, at, active))
                         }
                         Step::Loop(_, second, index) if active >> index & 1 != 0 => Some((second, at, active)),
                         Step::Loop(first, second, index) => {
-                            jobs.push(Job::Go(second, at, active));
+                            jobs.push(second as u64 | (at as u64) << 16 | active << 32);
                             Some((first, at, active | 1 << index))
                         }
                         Step::Enter(branch, index) => Some((branch, at, active | 1 << index)),
@@ -246,8 +279,72 @@ impl Exact {
                 }
                 let retry = loop {
                     match jobs.pop() {
-                        Some(Job::Slot(slot, old)) => slots[slot] = old,
-                        Some(Job::Go(place, at, active)) => break Some((place, at, active)),
+                        Some(job) if job & SLOT_JOB != 0 => {
+                            slots[((job >> 16) & 3) as usize] = job as u16;
+                        }
+                        Some(job) => {
+                            break Some(((job & 0xffff) as usize, ((job >> 16) & 0xffff) as usize, job >> 32));
+                        }
+                        None => break None,
+                    }
+                };
+                match retry {
+                    Some(next) => (place, at, active) = next,
+                    None => break,
+                }
+            }
+            start = after(text, start);
+        }
+        None
+    }
+
+    fn evaluate_map(&self, text: &[u8], from: usize, threads: &mut Threads) -> Option<Slots> {
+        let mut seen = Seen::default();
+        let jobs = &mut threads.jobs;
+        let work = &mut threads.work;
+        jobs.clear();
+        let mut start = from;
+        while start <= text.len() {
+            let (mut place, mut at, mut active, mut slots) = (self.start, start, 0u64, [EMPTY; 4]);
+            loop {
+                let next = if !seen.insert((active, (place << 16 | at) as u32)) {
+                    None
+                } else if *work == 0 {
+                    return None;
+                } else {
+                    *work -= 1;
+                    match self.steps[place] {
+                        Step::Accept => {
+                            return Some(slots.map(|slot| if slot == EMPTY { UNSET } else { usize::from(slot) }));
+                        }
+                        Step::Class(index, next) => self.classes[index].step(text, at).map(|end| (next, end, 0)),
+                        Step::Assert(test, next) => test.holds(text, at).then_some((next, at, active)),
+                        Step::Save(slot, next) => {
+                            if let Some(slot) = self.slot(slot) {
+                                jobs.push(Job::Slot(slot as u8, std::mem::replace(&mut slots[slot], at as u16)));
+                            }
+                            Some((next, at, active))
+                        }
+                        Step::Split(first, second) => {
+                            jobs.push(Job::Go(second as u16, at as u16, active));
+                            Some((first, at, active))
+                        }
+                        Step::Loop(_, second, index) if active >> index & 1 != 0 => Some((second, at, active)),
+                        Step::Loop(first, second, index) => {
+                            jobs.push(Job::Go(second as u16, at as u16, active));
+                            Some((first, at, active | 1 << index))
+                        }
+                        Step::Enter(branch, index) => Some((branch, at, active | 1 << index)),
+                    }
+                };
+                if let Some(next) = next {
+                    (place, at, active) = next;
+                    continue;
+                }
+                let retry = loop {
+                    match jobs.pop() {
+                        Some(Job::Slot(slot, old)) => slots[usize::from(slot)] = old,
+                        Some(Job::Go(place, at, active)) => break Some((usize::from(place), usize::from(at), active)),
                         None => break None,
                     }
                 };

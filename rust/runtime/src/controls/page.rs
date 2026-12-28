@@ -1974,6 +1974,14 @@ impl ControlPage {
         Some(place)
     }
 
+    pub fn tap_at(&self, instance: u32, local: Option<Point>) -> Option<Tap> {
+        let frame = self.nodes.get(instance as usize)?.frame;
+        let local = local.unwrap_or(Point { x: frame.width / 2., y: frame.height / 2. });
+        let point = Affine::moved(frame.x + local.x, frame.y + local.y).then(self.told_place(instance)?);
+        let window = Point { x: point.tx, y: point.ty };
+        Some(Tap { local, window, modifiers: 0 })
+    }
+
     pub fn answers(&self, instance: u32) -> bool {
         self.targets
             .get(instance as usize)

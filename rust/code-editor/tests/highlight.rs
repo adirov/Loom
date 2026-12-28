@@ -230,3 +230,21 @@ fn a_new_state_colours_its_name_everywhere() {
     tokens.replace(NsRange::new(10, 1), 0, &source);
     assert!(!later(&tokens));
 }
+
+#[test]
+fn state_declarations_match_swift_unicode_whitespace_and_word_boundaries() {
+    let states = |source: &str| {
+        classify(&units(source), Syntax::Loom, &libraries(&[]))
+            .into_iter()
+            .filter(|t| t.kind == loom_code_editor::TokenKind::State)
+            .map(|t| t.range)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(states("state\u{000B}foo = 1\nText(foo)").len(), 2);
+    assert_eq!(states("state\u{0085}foo = 1\nText(foo)").len(), 2);
+    assert!(states("a\u{0951}state foo = 1\nText(foo)").is_empty());
+    assert!(states("a\u{0E31}state foo = 1\nText(foo)").is_empty());
+    assert!(states("a\u{09BE}state foo = 1\nText(foo)").is_empty());
+    assert_eq!(states(" \u{0951}state foo = 1\nText(foo)").len(), 2);
+    assert_eq!(states(" \u{09BE}state foo = 1\nText(foo)").len(), 2);
+}

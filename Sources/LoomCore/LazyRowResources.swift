@@ -42,7 +42,7 @@ final class LazyRowResources {
     var live: [ObjectIdentifier: Lease] = [:], pageRows: [UInt64: Lease] = [:]
 
     func prepare<Peer: Sequence>(_ binding: Binding, list: ObjectIdentifier, key: Value, item: Value, peers: Peer, store: (Lease) -> Void) where Peer.Element == Lease {
-        if let lease = peers.first(where: { $0.owners == 1 && $0.list == list && $0.lifetime.key == key }) {
+        if let lease = peers.first(where: { $0.list == list && $0.lifetime.key == key }) {
             lease.owners += 1; store(lease); return
         }
         let lease = Lease(list, key: key, binding: binding)

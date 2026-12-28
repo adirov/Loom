@@ -897,31 +897,49 @@ impl PageLayout {
         let shown = |instance: Option<u32>| self.element(instance? as usize);
         let spoken = shown(spoken);
         let Some(current) = shown(focus).or(spoken) else { return };
+        let mut blocked = false;
         for node in nodes.iter_mut() {
             node.focused = false;
+            if matches!(node.role, Role::CodeField | Role::TimePicker) && node.element == current {
+                blocked = true;
+            }
         }
-        if nodes.iter().any(|node| matches!(node.role, Role::CodeField | Role::TimePicker) && node.element == current) {
+        if blocked {
             return;
         }
         let parent = |&e: &u32| Some(self.layout.n(e).parent).filter(|&parent| parent != NIL);
-        for e in std::iter::successors(Some(current), parent) {
-            let is_held = |node: &AccessNode| {
-                if !node.has_actions() {
-                    return false;
-                }
-                if Some(e) == spoken {
-                    node.role != Role::StaticText
-                        && std::iter::successors(Some(node.element), parent).any(|above| above == e)
-                } else {
-                    node.element == e
-                }
-            };
-            let first = nodes.iter().position(is_held);
-            let chosen = nodes.iter().position(|node| node.on == Some(true) && is_held(node));
-            if let Some(index) = chosen.or(first) {
-                nodes[index].focused = true;
-                return;
+        let ancestors: Vec<u32> = std::iter::successors(Some(current), parent).collect();
+        let spoken_depth = spoken.and_then(|s| ancestors.iter().position(|&e| e == s));
+        let mut best_depth = usize::MAX;
+        let mut best_first = None;
+        let mut best_on = None;
+        for (index, node) in nodes.iter().enumerate() {
+            if !node.has_actions() {
+                continue;
             }
+            let depth = ancestors
+                .iter()
+                .position(|&e| e == node.element)
+                .filter(|_| Some(node.element) != spoken || node.role != Role::StaticText)
+                .or_else(|| {
+                    let sd = spoken_depth?;
+                    (sd <= best_depth
+                        && node.role != Role::StaticText
+                        && std::iter::successors(Some(node.element), parent)
+                            .any(|above| Some(above) == spoken))
+                    .then_some(sd)
+                });
+            let Some(depth) = depth else { continue };
+            if depth < best_depth {
+                best_depth = depth;
+                best_first = Some(index);
+                best_on = (node.on == Some(true)).then_some(index);
+            } else if depth == best_depth && best_on.is_none() && node.on == Some(true) {
+                best_on = Some(index);
+            }
+        }
+        if let Some(index) = best_on.or(best_first) {
+            nodes[index].focused = true;
         }
     }
 }

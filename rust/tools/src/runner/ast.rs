@@ -27,7 +27,7 @@ pub fn command(args: &[String]) -> Result<String> {
     if edits.is_empty() || edits.iter().any(|op| op.string("op").is_none()) {
         return Err("Expected structural operations".into());
     }
-    let source = apply(&base, edits)?;
+    let source = apply(base.strip_prefix('\u{feff}').unwrap_or(&base), edits)?;
     let env = &config.env;
     let libraries = super::registry(&file, env)?;
     let root = files::module_root(&file);
@@ -41,7 +41,7 @@ pub fn command(args: &[String]) -> Result<String> {
         lints: false,
         pixels: false,
     };
-    loom_compiler::compile(&source, &options).map_err(|e| e.to_string())?;
+    files::compile_file(&source, &options, false).map_err(|e| e.to_string())?;
     let change = Change::new(&file, base, source);
     if let Some(output) = args.values.get("--output") {
         let target = Path::new(output);
@@ -149,6 +149,97 @@ mod tests {
         let diff = crate::diff::short(&old, &new, "screen.loom");
         assert!(diff.ends_with("more diff lines"));
         assert_eq!(diff.split('\n').count(), 81)
+    }
+
+    #[test]
+    fn edit_compiles_with_local_svg_assets_and_rejects_missing_svg() {
+        let root = std::env::temp_dir().join(format!("loom-ast-assets-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("card.loom");
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#;
+        fs::write(root.join("icon.svg"), svg).unwrap();
+        fs::write(&path, "VStack {\n    Svg(\"icon.svg\").id(\"icon\")\n}\n").unwrap();
+        let out = root.join("edited.loom");
+        let diff = command(&[
+            path.display().to_string(),
+            r#"[{"op":"addModifier","element":"icon","value":"padding(4)"}]"#.into(),
+            "--output".into(),
+            out.display().to_string(),
+        ])
+        .unwrap();
+        assert!(diff.contains("padding(4)"));
+        assert!(fs::read_to_string(&out).unwrap().contains(".padding(4)"));
+
+        let missing_out = root.join("never.loom");
+        let err = command(&[
+            path.display().to_string(),
+            r#"[{"op":"set","element":"icon","parameter":"0","value":"\"missing.svg\""}]"#.into(),
+            "--output".into(),
+            missing_out.display().to_string(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("missing.svg"), "{err}");
+        assert!(!missing_out.exists());
+
+        fs::remove_dir_all(root).unwrap()
+    }
+
+    #[test]
+    fn edit_preserves_single_bom_for_json_output_and_in_place() {
+        let root = std::env::temp_dir().join(format!("loom-ast-bom-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("card.loom");
+        let base = "\u{feff}VStack {\n    Text(\"Hello\").id(\"title\")\n}\n";
+        fs::write(&path, base).unwrap();
+
+        let add = r#"[{"op":"addModifier","element":"title","value":"padding(8)"}]"#;
+        let dry = json::parse(
+            &command(&[path.display().to_string(), add.into(), "--json".into()]).unwrap(),
+        )
+        .unwrap();
+        let source = dry.string("source").unwrap();
+        let dry_diff = dry.string("diff").unwrap();
+        assert!(source.starts_with('\u{feff}'));
+        assert!(!source.starts_with("\u{feff}\u{feff}"));
+        assert!(source.contains(".padding(8)"));
+        assert!(!dry_diff.contains('\u{feff}'));
+        assert!(!dry_diff.contains("-VStack {"));
+        assert!(dry_diff.contains("-    Text(\"Hello\").id(\"title\")"));
+        assert!(dry_diff.contains("+    Text(\"Hello\").id(\"title\").padding(8)"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), base);
+
+        let out = root.join("edited.loom");
+        let out_diff = command(&[
+            path.display().to_string(),
+            add.replace('8', "12"),
+            "--output".into(),
+            out.display().to_string(),
+        ])
+        .unwrap();
+        let written = fs::read_to_string(&out).unwrap();
+        assert!(written.starts_with('\u{feff}'));
+        assert!(!written.starts_with("\u{feff}\u{feff}"));
+        assert!(written.contains(".padding(12)"));
+        assert!(!out_diff.contains('\u{feff}'));
+        assert!(!out_diff.contains("-VStack {"));
+        assert!(out_diff.contains("+    Text(\"Hello\").id(\"title\").padding(12)"));
+
+        let in_place_diff = command(&[
+            path.display().to_string(),
+            add.replace('8', "6"),
+            "--output".into(),
+            path.display().to_string(),
+        ])
+        .unwrap();
+        let updated = fs::read_to_string(&path).unwrap();
+        assert!(updated.starts_with('\u{feff}'));
+        assert!(!updated.starts_with("\u{feff}\u{feff}"));
+        assert!(updated.contains(".padding(6)"));
+        assert!(!in_place_diff.contains('\u{feff}'));
+        assert!(!in_place_diff.contains("-VStack {"));
+        assert!(in_place_diff.contains("+    Text(\"Hello\").id(\"title\").padding(6)"));
+
+        fs::remove_dir_all(root).unwrap()
     }
 
     #[test]

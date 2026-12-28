@@ -1146,6 +1146,85 @@ fn write_components_rejects_invalid_and_restricted_sources() {
 }
 
 #[test]
+fn agent_tools_refuse_sensitive_user_functions_and_keep_app_baseline() {
+    let repo = Repo::new("sensitive-user");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let pay_screen = "import shop\nstate count = 1\nButton(\"Pay\") { shop.pay(\"tea\") }\n";
+    fs::write(screens.join("shop.home.loom"), pay_screen).unwrap();
+    fs::write(
+        repo.0.join("shop.json"),
+        r#"{"name":"shop","summary":"Shop helpers.","functions":[{"name":"shop.buy","parameters":["id"],"kind":"action","access":"user","optional":0,"summary":"Buys an item."},{"name":"shop.pay","parameters":["id"],"kind":"action","access":"user","optional":0,"summary":"Pays for an item.","sensitive":"money"},{"name":"shop.refund","parameters":["id"],"kind":"action","access":"app","optional":0,"summary":"Returns an item."}]}"#,
+    )
+    .unwrap();
+    let expected =
+        "shop.pay moves money (payments, Stars, TON or gifts), so a screen change can't use it";
+    let assert_refused = |report: &Value, expected_line: i64, expected_text: &str| {
+        let errors = report.field("errors").as_list().unwrap();
+        assert_eq!(errors.len(), 1, "{report:?}");
+        assert_eq!(errors[0].string("message"), Some(expected), "{report:?}");
+        assert_eq!(errors[0].integer("line"), Some(expected_line), "{report:?}");
+        assert_eq!(errors[0].integer("column"), Some(1), "{report:?}");
+        assert_eq!(errors[0].string("text"), Some(expected_text), "{report:?}");
+    };
+
+    let read = repo.tool("read_screen", r#"{"id":"shop.home"}"#);
+    assert_eq!(
+        read.field("contract"),
+        &json::parse(r#"[{"name":"count","initial":1}]"#).unwrap(),
+        "{read:?}"
+    );
+
+    let checked = repo.tool(
+        "check",
+        &crate::protocol::encode(&object([("source", Value::string(pay_screen))])),
+    );
+    assert_refused(&checked, 3, "Button(\"Pay\") { shop.pay(\"tea\") }");
+
+    let checked_crlf = repo.tool(
+        "check",
+        &crate::protocol::encode(&object([(
+            "source",
+            Value::string("import shop\r\nButton(\"Pay\") { shop.pay(\"tea\") }\r\n"),
+        )])),
+    );
+    assert_refused(&checked_crlf, 2, "Button(\"Pay\") { shop.pay(\"tea\") }");
+
+    let write_report = repo.tool(
+        "write_screen",
+        &crate::protocol::encode(&object([
+            ("id", Value::string("shop.home")),
+            ("source", Value::string(pay_screen)),
+        ])),
+    );
+    assert_eq!(write_report.field("installed"), &Value::Bool(false));
+    assert_refused(&write_report, 3, "Button(\"Pay\") { shop.pay(\"tea\") }");
+    assert_eq!(written(&repo, "shop.home"), None);
+
+    let edit_report = repo.tool(
+        "edit_screen",
+        r#"{"id":"shop.empty","edits":[{"old":"Text(\"Changed\")","new":"import shop\nButton(\"Pay\") { shop.pay(\"tea\") }"}]}"#,
+    );
+    assert_eq!(edit_report.field("installed"), &Value::Bool(false));
+    assert_refused(&edit_report, 2, "Button(\"Pay\") { shop.pay(\"tea\") }");
+    assert_eq!(
+        written(&repo, "shop.empty").as_deref(),
+        Some("Text(\"Changed\")\n")
+    );
+
+    let component_source = "import shop\nButton(\"Pay\") { shop.pay(\"tea\") }\n";
+    let error = failure(
+        &repo,
+        "write_components",
+        &crate::protocol::encode(&object([("source", Value::string(component_source))])),
+    );
+    assert_eq!(error, format!("components do not compile: {expected}"));
+    assert!(!repo.0.join("overrides/components.loom").exists());
+
+    assert_eq!(first_line_mentioning("no dotted name", "a\nb"), 0);
+    assert_eq!(first_line_mentioning("shop.pay moves money", "Text(\"hi\")"), 0);
+}
+
+#[test]
 fn editing_tools_reject_invalid_ids_and_create_the_overrides_folder() {
     let repo = Repo::new("ids");
     for id in ["../secret", "..\\\\secret", "shop.gone", "components"] {
@@ -1543,4 +1622,363 @@ fn goto_restores_an_element_or_a_property_of_a_version() {
         failure(&repo, "goto", r#"{"id":"shop.home","element":"title"}"#),
         "Missing version"
     );
+}
+
+const TASK_ROWS: &str = "VStack(spacing: 7) {\n    Rect().width(40).height(20).id(\"a\")\n    Rect().width(40).height(20)\n}\n";
+const TASK_LIMITS: &str = r#"{"cpuMs":1e9,"firstFrameMs":1e9,"frameMs":1e9,"hitches":1000,"memoryMB":1e9,"prepareMs":1e9}"#;
+
+#[test]
+fn task_installs_winning_fix_unless_dry_run() {
+    for (suffix, args) in [
+        ("omitted", r#"{"screen":"shop.spacing","goal":"spacing","budget":3}"#),
+        ("false", r#"{"screen":"shop.spacing","goal":"spacing","budget":3,"dry_run":false}"#),
+    ] {
+        let repo = Repo::new(&format!("task-install-{suffix}"));
+        let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+        fs::write(screens.join("shop.spacing.loom"), TASK_ROWS).unwrap();
+        fs::write(screens.join("shop.spacing.budget.json"), TASK_LIMITS).unwrap();
+        let answer = repo.tool("task", args);
+        assert_eq!(answer.string("stop"), Some("success"), "{suffix}: {answer:?}");
+        assert_eq!(answer.field("installed"), &Value::Bool(true), "{suffix}: {answer:?}");
+        assert_eq!(answer.integer("version"), Some(1), "{suffix}: {answer:?}");
+        assert_eq!(answer.integer("versions"), Some(2), "{suffix}: {answer:?}");
+        assert_eq!(answer.field("canUndo"), &Value::Bool(true), "{suffix}: {answer:?}");
+        assert!(
+            answer.string("diff").unwrap().contains("+VStack(spacing: 6) {"),
+            "{suffix}: {answer:?}"
+        );
+        let installed = written(&repo, "shop.spacing").unwrap();
+        assert!(installed.contains("VStack(spacing: 6) {"), "{suffix}: {installed}");
+        let history = repo.tool("history", r#"{"id":"shop.spacing"}"#);
+        assert_eq!(history.integer("current"), Some(1), "{suffix}: {history:?}");
+        let versions = history.field("versions").as_list().unwrap();
+        assert_eq!(versions.len(), 2, "{suffix}: {history:?}");
+        assert_eq!(versions[1].string("request"), Some("spacing"), "{suffix}: {history:?}");
+    }
+}
+
+#[test]
+fn task_dry_run_leaves_screen_untouched() {
+    let repo = Repo::new("task-dry-run");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    fs::write(screens.join("shop.spacing.loom"), TASK_ROWS).unwrap();
+    fs::write(screens.join("shop.spacing.budget.json"), TASK_LIMITS).unwrap();
+    let args = r#"{"screen":"shop.spacing","goal":"spacing","budget":3,"dry_run":true}"#;
+    let answer = repo.tool("task", args);
+    assert_eq!(answer.string("stop"), Some("success"), "{answer:?}");
+    assert_eq!(answer.field("installed"), &Value::Bool(false), "{answer:?}");
+    assert!(answer.string("diff").unwrap().contains("+VStack(spacing: 6) {"), "{answer:?}");
+    assert!(!answer.contains("version"), "{answer:?}");
+    assert_eq!(written(&repo, "shop.spacing"), None);
+    assert!(!repo.0.join("overrides/shop.spacing.loom.history").exists());
+}
+
+#[test]
+fn task_satisfied_does_not_install() {
+    let repo = Repo::new("task-satisfied");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let satisfied = TASK_ROWS.replace("spacing: 7", "spacing: 6");
+    fs::write(screens.join("shop.spacing.loom"), &satisfied).unwrap();
+    fs::write(screens.join("shop.spacing.budget.json"), TASK_LIMITS).unwrap();
+    let answer = repo.tool(
+        "task",
+        r#"{"screen":"shop.spacing","goal":"spacing","budget":3}"#,
+    );
+    assert_eq!(answer.string("stop"), Some("satisfied"), "{answer:?}");
+    assert_eq!(answer.field("installed"), &Value::Bool(false), "{answer:?}");
+    assert!(!answer.contains("version"), "{answer:?}");
+    assert_eq!(written(&repo, "shop.spacing"), None);
+}
+
+#[test]
+fn docs_reference_uses_default_vocabulary_without_themes_json() {
+    let repo = Repo::new("reference-default-vocab");
+    let text = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let body = text.string("text").unwrap();
+    let expected = crate::docs::lookup_with_components(
+        "reference",
+        true,
+        &fs::read_to_string(repo.0.join("prelude.loom")).unwrap(),
+        String::new,
+    )
+    .unwrap();
+    assert_eq!(body, expected.as_ref());
+    assert!(!body.contains("## Images"));
+}
+
+#[test]
+fn docs_reference_loads_theme_vocabulary_from_overrides_and_profile() {
+    let repo = Repo::new("reference-theme-vocab");
+    fs::write(
+        repo.0.join("profile.json"),
+        r#"{"name":"Shop","docs":{"checkout":"checkout.md"},"prelude":"prelude.loom","libraries":["shop.json"],"contracts":"contracts.json","tooling":{"themeDirectory":"host-theme"}}"#,
+    )
+    .unwrap();
+
+    let host_theme = repo.0.join("host-theme");
+    fs::create_dir_all(host_theme.join("images")).unwrap();
+    fs::write(
+        host_theme.join("themes.json"),
+        r##"{"order":["Brand","Alt"],"Brand":{"colors":{"brand":"#112233ff","accent":"#224466ff","systemBlue":"#007affff"},"fonts":{"headline":[16,"semibold"],"body":[13,"regular"]},"isDark":false},"Alt":{"colors":{"unused":"#000000ff"},"isDark":true}}"##,
+    )
+    .unwrap();
+    fs::write(host_theme.join("images/logo.png"), b"png").unwrap();
+    fs::write(host_theme.join("images/arrow.png"), b"png").unwrap();
+    fs::write(host_theme.join("images/ignore.txt"), b"txt").unwrap();
+
+    let from_profile = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let profile_text = from_profile.string("text").unwrap();
+    assert!(profile_text.ends_with(
+        "## Theme colour tokens\n\naccent, brand, systemBlue, systemOrange, systemTeal, systemYellow\n\n## Font styles\n\nbody, headline\n\n## Images\n\narrow, logo\n\nAny other name is drawn as an SF Symbol.\n\n"
+    ), "{profile_text}");
+
+    let override_theme = repo.0.join("overrides/theme");
+    fs::create_dir_all(override_theme.join("images")).unwrap();
+    fs::write(
+        override_theme.join("themes.json"),
+        r##"{"order":["Custom"],"Custom":{"colors":{"surface":"#ffffff"},"isDark":false}}"##,
+    )
+    .unwrap();
+    fs::write(override_theme.join("images/badge.png"), b"png").unwrap();
+
+    let from_override = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let override_text = from_override.string("text").unwrap();
+    assert!(override_text.ends_with(
+        "## Theme colour tokens\n\nsurface, systemBlue, systemOrange, systemTeal, systemYellow\n\n## Font styles\n\nbody, callout, caption, footnote, headline, largeTitle, subheadline, title, title2\n\n## Images\n\nbadge\n\nAny other name is drawn as an SF Symbol.\n\n"
+    ), "{override_text}");
+
+    fs::write(override_theme.join("themes.json"), b"not json").unwrap();
+    let malformed = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let malformed_text = malformed.string("text").unwrap();
+    assert!(malformed_text.contains(
+        "## Theme colour tokens\n\naccent, accentText, background, black, blue, card, clear, gray, green, groupedBackground, indigo, muted, orange, overlay, pink, purple, red, secondary, separator, surface, systemBlue, systemOrange, systemTeal, systemYellow, teal, text, track, white, yellow\n\n"
+    ), "{malformed_text}");
+    assert!(malformed_text.contains(
+        "## Images\n\nbadge\n\nAny other name is drawn as an SF Symbol.\n\n"
+    ), "{malformed_text}");
+}
+
+#[test]
+fn task_installs_winning_fix_on_utf8_bom_screen() {
+    let repo = Repo::new("task-install-utf8-bom");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    fs::write(screens.join("shop.spacing.loom"), format!("\u{feff}{TASK_ROWS}")).unwrap();
+    fs::write(screens.join("shop.spacing.budget.json"), TASK_LIMITS).unwrap();
+    let answer = repo.tool(
+        "task",
+        r#"{"screen":"shop.spacing","goal":"spacing","budget":3}"#,
+    );
+    assert_eq!(answer.string("stop"), Some("success"), "{answer:?}");
+    assert_eq!(answer.field("installed"), &Value::Bool(true), "{answer:?}");
+    assert_eq!(answer.integer("version"), Some(1), "{answer:?}");
+    let installed = written(&repo, "shop.spacing").unwrap();
+    assert!(installed.contains("VStack(spacing: 6) {"), "{installed}");
+}
+
+#[test]
+fn screen_with_local_svg_asset_reads_checks_and_edits() {
+    let repo = Repo::new("svg-asset");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let source = "state count = 1\nVStack {\n    Svg(\"icon.svg\").id(\"icon\")\n}\n";
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#;
+    let inline = format!("state count = 1\nVStack {{\n    Svg({svg:?}).id(\"icon\")\n}}\n");
+    fs::write(screens.join("shop.svg.loom"), source).unwrap();
+    fs::write(screens.join("icon.svg"), svg).unwrap();
+
+    let read = repo.tool("read_screen", r#"{"id":"shop.svg"}"#);
+    assert_eq!(read.string("source"), Some(source), "{read:?}");
+    assert_eq!(
+        read.field("contract"),
+        &json::parse(r#"[{"name":"count","initial":1}]"#).unwrap(),
+        "{read:?}"
+    );
+
+    let file_check = repo.tool("check", r#"{"id":"shop.svg"}"#);
+    let file_err = &file_check.field("errors").as_list().unwrap()[0];
+    assert_eq!(
+        file_err.string("message"),
+        Some("Svg requires inline data at user trust"),
+        "{file_check:?}"
+    );
+
+    let inline_check = repo.tool(
+        "check",
+        &format!(r#"{{"id":"shop.svg","source":{}}}"#, docs::quote(&inline)),
+    );
+    assert!(!inline_check.contains("errors"), "{inline_check:?}");
+    assert!(!inline_check.contains("error"), "{inline_check:?}");
+    assert!(inline_check.integer("nodes").unwrap() > 0, "{inline_check:?}");
+    assert_eq!(inline_check.field("state"), &list(["count"].into_iter()));
+
+    let edit_args = crate::protocol::encode(&object([
+        ("id", Value::string("shop.svg")),
+        (
+            "edits",
+            Value::list(vec![object([
+                ("old", Value::string("\"icon.svg\"")),
+                ("new", Value::string(&docs::quote(svg))),
+            ])]),
+        ),
+    ]));
+    let edited = repo.tool("edit_screen", &edit_args);
+    assert_eq!(edited.integer("version"), Some(1), "{edited:?}");
+    assert!(!edited.contains("errors"), "{edited:?}");
+    assert!(written(&repo, "shop.svg").unwrap().contains("<svg "));
+
+    fs::remove_file(screens.join("icon.svg")).unwrap();
+    let missing_read = repo.tool("read_screen", r#"{"id":"shop.svg"}"#);
+    assert_eq!(missing_read.field("contract"), &Value::list(vec![]));
+    let missing_check = repo.tool(
+        "check",
+        &format!(r#"{{"id":"shop.svg","source":{}}}"#, docs::quote(&inline)),
+    );
+    assert_eq!(missing_check.string("error"), Some("no screen shop.svg"));
+}
+
+#[test]
+fn screen_with_binary_aseprite_asset_checks_via_binary_resolver() {
+    let repo = Repo::new("aseprite-asset");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let source = "spritesheet hero(aseprite: \"hero.ase\")\nSprite(\"hero\")\n";
+    let mut ase = vec![0u8; 144];
+    for (offset, n) in [
+        (0, 144u16),
+        (4, 0xa5e0),
+        (6, 1),
+        (8, 2),
+        (10, 2),
+        (12, 32),
+        (14, 3),
+        (128, 16),
+        (132, 0xf1fa),
+        (136, 100),
+    ] {
+        ase[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
+    }
+    fs::write(screens.join("shop.sprite.loom"), source).unwrap();
+    fs::write(screens.join("hero.ase"), &ase).unwrap();
+
+    let checked = repo.tool("check", r#"{"id":"shop.sprite"}"#);
+    assert!(!checked.contains("errors"), "{checked:?}");
+    assert!(!checked.contains("error"), "{checked:?}");
+    assert_eq!(checked.integer("nodes"), Some(1), "{checked:?}");
+
+    fs::remove_file(screens.join("hero.ase")).unwrap();
+    let missing = repo.tool("check", r#"{"id":"shop.sprite"}"#);
+    assert!(missing.contains("errors"), "{missing:?}");
+}
+
+#[test]
+fn baseline_prefers_valid_sibling_loomb() {
+    let repo = Repo::new("baseline-loomb");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let libraries = loom_compiler::libraries::Libraries::default();
+    let options = Options {
+        libraries: &libraries,
+        trust: Trust::App,
+        prelude: None,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+
+    fs::write(screens.join("shop.binary.loom"), "state fallback = 0\nText(\"Fallback\")\n").unwrap();
+    let binary_bytes = loom_compiler::compile("state count = 42\nText(\"Binary\")\n", &options)
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap();
+    fs::write(screens.join("shop.binary.loomb"), binary_bytes).unwrap();
+
+    fs::write(screens.join("shop.guarded.loom"), "state fallback = 0\nText(\"Fallback\")\n").unwrap();
+    let guarded_bytes =
+        loom_compiler::compile("meta sensitive = true\nstate token = \"ok\"\nText(\"Guarded\")\n", &options)
+            .unwrap()
+            .document
+            .encoded()
+            .unwrap();
+    fs::write(screens.join("shop.guarded.loomb"), guarded_bytes).unwrap();
+
+    let listed = repo.tool("list_screens", "{}");
+    let listed_ids = listed
+        .field("screens")
+        .as_list()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.string("id"))
+        .collect::<Vec<_>>();
+    assert!(listed_ids.contains(&"shop.binary"), "{listed:?}");
+    assert!(listed_ids.contains(&"shop.guarded"), "{listed:?}");
+
+    let binary_read = repo.tool("read_screen", r#"{"id":"shop.binary"}"#);
+    assert_eq!(
+        binary_read.field("contract"),
+        &json::parse(r#"[{"name":"count","initial":42}]"#).unwrap(),
+        "{binary_read:?}"
+    );
+    let binary_check = repo.tool("check", r#"{"id":"shop.binary","source":"Text(\"Updated\")\n"}"#);
+    assert_eq!(
+        binary_check.string("contract"),
+        Some("missing state: count"),
+        "{binary_check:?}"
+    );
+    let binary_write = repo.tool(
+        "write_screen",
+        r#"{"id":"shop.binary","source":"Text(\"Updated\")\n"}"#,
+    );
+    assert_eq!(binary_write.field("installed"), &Value::Bool(false), "{binary_write:?}");
+    assert_eq!(
+        binary_write.string("contract"),
+        Some("missing state: count"),
+        "{binary_write:?}"
+    );
+
+    let guarded_read = repo.tool("read_screen", r#"{"id":"shop.guarded"}"#);
+    assert_eq!(
+        guarded_read.field("contract"),
+        &json::parse(r#"[{"name":"token","initial":"ok"}]"#).unwrap(),
+        "{guarded_read:?}"
+    );
+    let guarded_check = repo.tool("check", r#"{"id":"shop.guarded","source":"state token = \"x\"\nText(\"Updated\")\n"}"#);
+    assert_eq!(
+        guarded_check.string("error"),
+        Some("shop.guarded is a sensitive screen and can't be changed"),
+        "{guarded_check:?}"
+    );
+    let guarded_write = repo.tool(
+        "write_screen",
+        r#"{"id":"shop.guarded","source":"state token = \"x\"\nText(\"Updated\")\n"}"#,
+    );
+    assert_eq!(
+        guarded_write.string("error"),
+        Some("shop.guarded is a sensitive screen and can't be changed"),
+        "{guarded_write:?}"
+    );
+}
+
+#[test]
+fn baseline_falls_back_to_loom_when_loomb_is_corrupt() {
+    let repo = Repo::new("baseline-corrupt-loomb");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    fs::write(screens.join("shop.home.loomb"), b"not a valid loomb").unwrap();
+
+    let home = repo.tool("read_screen", r#"{"id":"shop.home"}"#);
+    assert_eq!(
+        home.field("contract"),
+        &json::parse(r#"[{"name":"count","initial":1}]"#).unwrap(),
+        "{home:?}"
+    );
+    let checked = repo.tool("check", r#"{"id":"shop.home","source":"Text(\"No state\")\n"}"#);
+    assert_eq!(
+        checked.string("contract"),
+        Some("missing state: count"),
+        "{checked:?}"
+    );
+    let written_res = repo.tool(
+        "write_screen",
+        r#"{"id":"shop.home","source":"state count = 2\nText(\"Ok\")\n"}"#,
+    );
+    assert_eq!(written_res.field("ok"), &Value::Bool(true), "{written_res:?}");
+    assert_eq!(written_res.integer("version"), Some(1), "{written_res:?}");
 }

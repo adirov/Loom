@@ -777,6 +777,19 @@ impl PageLayout {
             if !maybe_release && covered && extra.into_iter().flatten().all(|h| now.contains(&h) || retained.binary_search(&h).is_ok()) {
                 continue;
             }
+            if !maybe_release
+                && retained.is_empty()
+                && !now.is_empty()
+                && !next.is_empty()
+                && next.start <= now.end
+                && now.start <= next.end
+            {
+                let range = now.start.min(next.start)..now.end.max(next.end);
+                if extra.into_iter().flatten().all(|h| range.contains(&h)) {
+                    asked.push(Asked { id, rows, range, retained: Vec::new() });
+                    continue;
+                }
+            }
             built.clear();
             built.reserve(before);
             let split_at = retained.partition_point(|&row| row < now.start);

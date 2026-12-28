@@ -9,7 +9,6 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
-mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -1207,7 +1206,7 @@ pub(crate) fn open_hosted(
                     _ => (mode, false, false),
                 };
                 let (deferred, lookup) = match mode {
-                    [] => (false, false),
+                    [] => (false, draws_pins),
                     [Input::Bool(true)] => (true, false),
                     [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true),
                     _ => return None,
@@ -1825,8 +1824,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let slides = live.page.slide_targets();
         let (moving, due) = live.page.motion_schedule();
         let is_busy = live.page.shows_busy().ok()?;
+        let rows = u8::from(live.page.is_reordering()) << 5;
         let snapshot = live.page.snapshot().ok()?;
-        let mut w = frame::Writer(vec![moving.into()]);
+        let mut w = frame::Writer(vec![rows | u8::from(moving)]);
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();

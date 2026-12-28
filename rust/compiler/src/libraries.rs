@@ -24,6 +24,7 @@ pub struct Function {
     pub waits: bool,
     pub return_type: Option<String>,
     pub refusal: Option<String>,
+    pub sensitive: Option<String>,
     pub access: crate::Trust,
 }
 
@@ -101,7 +102,18 @@ impl Library {
             };
             let return_type = f.get("returnType").and_then(Value::as_str).map(str::to_owned);
             let refusal = f.get("refusal").and_then(Value::as_str).map(str::to_owned);
-            functions.push(Function { name: full, parameters, optional, kind, waits, access, return_type, refusal });
+            let sensitive = f.get("sensitive").and_then(Value::as_str).map(str::to_owned);
+            functions.push(Function {
+                name: full,
+                parameters,
+                optional,
+                kind,
+                waits,
+                access,
+                return_type,
+                refusal,
+                sensitive,
+            });
         }
         let mut modifiers = Vec::new();
         for m in record.get("modifiers").and_then(Value::as_list).unwrap_or_default() {
@@ -129,6 +141,7 @@ impl Library {
                 waits: false,
                 return_type: None,
                 refusal: None,
+                sensitive: None,
                 access: crate::Trust::App,
             });
         }
@@ -278,5 +291,20 @@ mod tests {
         let library = Library::from_json(text).unwrap();
         assert_eq!(library.functions[0].name, "host.share");
         assert_eq!(library.functions[0].signature(), "host.share(text, title?)");
+    }
+
+    #[test]
+    fn manifests_preserve_sensitive_tag() {
+        let text = r#"{"name":"shop","summary":"Shop.","functions":[{"name":"shop.pay","parameters":["amount"],"optional":0,"kind":"action","access":"user","summary":"Pays.","sensitive":"money"},{"name":"shop.view","parameters":[],"optional":0,"kind":"pure","access":"public","summary":"Views."}]}"#;
+        let from_manifest = Library::from_manifest(text.as_bytes()).unwrap();
+        assert_eq!(from_manifest.functions[0].sensitive.as_deref(), Some("money"));
+        assert_eq!(from_manifest.functions[1].sensitive, None);
+        let from_json = Library::from_json(text).unwrap();
+        assert_eq!(from_json.functions[0].sensitive.as_deref(), Some("money"));
+        assert_eq!(from_json.functions[1].sensitive, None);
+        assert_eq!(
+            Library::from_manifest(text.replace("money", "cash").as_bytes()).unwrap_err(),
+            "invalid function sensitivity cash"
+        );
     }
 }

@@ -933,17 +933,18 @@ impl Screen<'_> {
         local: Option<loom_runtime::controls::Point>,
         menu: bool,
     ) -> Result<(), String> {
-        use loom_runtime::controls::Point;
-        let (frame, _) = self.viewport.bounds(index);
-        let local = local.unwrap_or(Point {
-            x: frame.width / 2.,
-            y: frame.height / 2.,
-        });
-        let window = Point {
-            x: frame.x + local.x,
-            y: frame.y + local.y,
-        };
-        let change = if menu {
+        self.sync_control_page()?;
+        self.prepared_pointer(index, id, local, menu)
+    }
+    pub(super) fn prepared_pointer(
+        &mut self,
+        index: usize,
+        id: &str,
+        local: Option<loom_runtime::controls::Point>,
+        menu: bool,
+    ) -> Result<(), String> {
+        use loom_runtime::controls::hit::HitWalk;
+        let menu_action = if menu {
             let owner = self.ancestors(index).find_map(|i| {
                 if self.flag(i, PropKey::Disabled) {
                     return None;
@@ -957,29 +958,33 @@ impl Screen<'_> {
                     "cannot open the menu of #{id}: neither it nor a view around it has .onMenu {{ … }}"
                 ));
             };
-            let (owner_frame, _) = self.viewport.bounds(owner);
+            Some((owner as u32, action))
+        } else {
+            None
+        };
+        let controls = self.keyboard.as_mut().ok_or("control page unavailable")?;
+        let tap = controls
+            .page
+            .tap_at(index as u32, local)
+            .ok_or("control page unavailable")?;
+        let scene = controls.page.scene().ok_or("control page unavailable")?;
+        let change = if let Some((instance, action)) = menu_action {
+            let local = HitWalk::default()
+                .local_point(&scene.tree, scene.root, instance, tap.window)
+                .unwrap_or_default();
             Change::ContextMenu {
-                instance: owner as u32,
+                instance,
                 action,
-                window,
-                local: Point {
-                    x: window.x - owner_frame.x,
-                    y: window.y - owner_frame.y,
-                },
+                window: tap.window,
+                local,
                 segment: None,
             }
         } else {
             Change::Activate {
                 instance: index as u32,
-                local: Some(local),
+                local: Some(tap.local),
             }
         };
-        let controls = self.keyboard.get_or_insert_with(Default::default);
-        controls
-            .page
-            .sync(&self.runtime, &mut self.viewport.page)
-            .map_err(reason)?;
-        let scene = controls.page.scene().ok_or("control page unavailable")?;
         let control = scene.targets[index].control;
         if !menu && !control.interactive() {
             return if control.disabled {
@@ -996,11 +1001,7 @@ impl Screen<'_> {
         }
         let changed = controls
             .actions
-            .dispatch(&mut self.runtime, scene.targets, &[change], |_, _, _| Tap {
-                local,
-                window,
-                modifiers: 0,
-            })
+            .dispatch(&mut self.runtime, scene.targets, &[change], |_, _, _| tap)
             .map_err(|e| error(self.doc, e))?;
         if changed {
             self.record()?;
@@ -1012,6 +1013,11 @@ impl Screen<'_> {
     pub(super) fn settle_rows(&mut self) -> Result<(), String> {
         self.viewport.page.build_settled_rows();
         self.record()
+    }
+    fn sync_control_page(&mut self) -> Result<(), String> {
+        let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
+        page.sync(&self.runtime, &mut self.viewport.page)
+            .map_err(reason)
     }
     pub(super) fn drawn(&mut self) -> Result<Vec<Drawn>, String> {
         let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
@@ -1400,15 +1406,39 @@ impl Screen<'_> {
     pub fn ancestors(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(index), |i| self.parent(*i))
     }
-    pub fn element(&self, id: &str) -> Value {
+    pub(super) fn transformed_reach(
+        &mut self,
+        index: usize,
+    ) -> Result<Option<super::drive::Reach>, String> {
+        let page = &self.viewport.page;
+        if !self.ancestors(index).any(|i| {
+            page.element(i)
+                .is_some_and(|e| page.pose(e) != Default::default())
+        }) {
+            return Ok(None);
+        }
+        self.sync_control_page()?;
+        Ok(self.keyboard.as_ref().map(|controls| {
+            super::drive::drawn_reach(
+                self,
+                index,
+                |i| controls.page.inspected_frame(i as u32).unwrap_or_default(),
+                |_| {},
+            )
+        }))
+    }
+    fn element(&mut self, id: &str) -> Result<Value, String> {
         let Some(i) = self.index(id) else {
-            return object([
+            return Ok(object([
                 ("exists", Value::Bool(false)),
                 ("visible", Value::Bool(false)),
-            ]);
+            ]));
         };
         let (frame, intersects) = self.viewport.bounds(i);
-        let visible = intersects && !self.ancestors(i).any(|n| self.hidden(n));
+        let visible = self
+            .transformed_reach(i)?
+            .map_or(intersects, |reach| reach.visible)
+            && !self.ancestors(i).any(|n| self.hidden(n));
         let shown_text = |index| {
             if self.flag(index, PropKey::Hidden) {
                 String::new()
@@ -1428,14 +1458,14 @@ impl Screen<'_> {
                 }
             });
         }
-        object([
+        Ok(object([
             ("exists", Value::Bool(true)),
             ("visible", Value::Bool(visible)),
             ("disabled", Value::Bool(self.flag(i, PropKey::Disabled))),
             ("text", Value::string(&text)),
             ("frame", super::viewport::record(frame)),
             ("scrollOffset", Value::Double(self.viewport.position(i))),
-        ])
+        ]))
     }
 }
 
@@ -1509,7 +1539,7 @@ impl Screen<'_> {
                     .as_str()
                     .ok_or_else(|| format!("{name} argument 1 must be a string"))?;
                 if name == "element" {
-                    return Ok(self.element(id));
+                    return self.element(id);
                 }
                 export(
                     self.runtime.values(),

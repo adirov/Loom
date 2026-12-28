@@ -60,3 +60,13 @@ fn a_selection_marks_the_line_break_it_covers() {
     assert_eq!(code.frames(NsRange::new(1, 3), 1, 1, true).len(), 1);
     assert_eq!(code.frames(NsRange::new(1, 1), 0, 1, false), [Rect::new(10.0, 0.0, 10.0, 19.0)]);
 }
+
+#[test]
+fn unicode_17_emoji_presentation_scalars_are_wide() {
+    for emoji in ['\u{1F6D8}', '\u{1FA8A}', '\u{1FA8E}', '\u{1FAC8}', '\u{1FACD}', '\u{1FAEA}', '\u{1FAEF}'] {
+        let text = format!("{emoji}a");
+        let code = layout(&text, 100.0);
+        assert_eq!(code.x_of(2, 0), 20.0, "U+{:04X}", u32::from(emoji));
+        assert_eq!(code.x_of(3, 0), 30.0, "U+{:04X}", u32::from(emoji));
+    }
+}

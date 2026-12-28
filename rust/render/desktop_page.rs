@@ -87,16 +87,6 @@ fn face(request: &TextRequest<'_>) -> Result<resources::Face<'static>, Error> {
             (size.unwrap_or(f64::from(base.0)), weight.unwrap_or(base.1))
         }
     };
-    let family = match font.design {
-        Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
-        Some("rounded") => ".SystemUIFont",
-        Some("serif") if cfg!(target_os = "macos") => ".AppleSystemUIFontSerif",
-        Some("serif") if cfg!(target_os = "windows") => "Georgia",
-        Some("serif") => "DejaVu Serif",
-        Some("monospaced") => desktop_text::monospaced(),
-        _ if font.monospaced == Some(true) => desktop_text::monospaced(),
-        _ => ".SystemUIFont",
-    };
     let mut flags = desktop_text::feature_flags(request)?;
     for p in request.properties.iter().filter(|p| p.action.is_none()) {
         if matches!(p.key, 54 | 55) && request.values.truth(p.value).map_err(|_| Error::Index)? {
@@ -107,12 +97,16 @@ fn face(request: &TextRequest<'_>) -> Result<resources::Face<'static>, Error> {
         flags |= 8;
     }
     Ok(resources::Face {
-        family,
+        family: desktop_text::family(desktop_text::design(&font), weight),
         size: size.clamp(1., 200.) as f32,
         weight,
         flags,
         color: packed(request.color, 1.),
     })
+}
+
+pub(super) fn family(weight: f32) -> &'static str {
+    desktop_text::family(None, weight)
 }
 
 impl NativePage {
@@ -168,7 +162,6 @@ impl NativePage {
                 .map_err(|e| format!("hosted size: {e:?}"))?;
             if slot.source.is_empty()
                 || bound(&slot.source)
-                || snapshot.layout.host_layers(layer.element).is_some()
                 || frame.width == 0.
                 || frame.height == 0.
             {
@@ -216,8 +209,7 @@ impl NativePage {
                 }
                 Ok::<_, String>(())
             };
-            let mut stand_in = false;
-            let mut image = pictures.slot(
+            let image = pictures.slot(
                 &slot.source,
                 mode,
                 requested.width,
@@ -227,18 +219,11 @@ impl NativePage {
                 current,
             );
             if image.id == 0 && image.placeholder().is_none() {
-                if pictures.stands_in
-                    && let Some(dot) = pictures.stand_in_media(snapshot, layer.instance, frame, scale, current)
-                {
-                    image = dot;
-                    stand_in = true;
-                } else {
-                    remember(None)?;
-                    if !hidden {
-                        missing(&slot.source)?;
-                    }
-                    continue;
+                remember(None)?;
+                if !hidden {
+                    missing(&slot.source)?;
                 }
+                continue;
             }
             let emits = snapshot
                 .session
@@ -299,9 +284,7 @@ impl NativePage {
                     departing = departing.transformed(media.transform);
                 }
                 departing.opacity *= media.opacity as f32;
-                if !stand_in {
-                    remember(Some(departing))?;
-                }
+                remember(Some(departing))?;
                 let sampling = paint
                     .sampling(&layer)
                     .map_err(|e| format!("hosted sampling: {e:?}"))?;
@@ -517,8 +500,6 @@ impl NativePage {
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
-            loom_render::step_fills::StepFills::prepare_host_layers(&mut self.resources.steps, snapshot)
-                .map_err(|e| ("layers of the app".into(), e))?;
             if strict {
                 loom_render::step_fills::StepFills::prepare_segments(
                     &mut self.resources.steps,
@@ -988,7 +969,6 @@ impl DesktopPage {
                     active |= 1 << index;
                 } else if layer.opacity > 0.
                     && !slot.source.is_empty()
-                    && snapshot.layout.host_layers(layer.element).is_none()
                     && self
                         .root
                         .slots
@@ -1234,7 +1214,6 @@ fn borrow_children(
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry?;
             if !slot.source.is_empty()
-                && snapshot.layout.host_layers(layer.element).is_none()
                 && page
                     .slots
                     .binary_search_by_key(&layer.instance, |p| p.0)

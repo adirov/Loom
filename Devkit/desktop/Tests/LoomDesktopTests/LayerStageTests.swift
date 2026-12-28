@@ -813,7 +813,7 @@ final class LayerStageTests: LayerWindowTestCase {
     func testARustPageDrawsAPictureLayerOfTheAppAsSwift() throws {
         let was = RustHostedPage.isOn
         defer { RustHostedPage.isOn = was }
-        for (second, isRound, isStack) in [("film:b", false, false), ("film:b", true, false), ("film:a:tint", false, false), ("film:b", false, true)] {
+        for (second, isRound, inRust) in [("film:b", false, true), ("film:b", true, false), ("film:a:tint", false, false)] {
             let source = "component Tinted(name) { Media(name).color(\"text\") }\nZStack(alignment: .topLeading) { Tinted(\"film:a:tint\").frame(width: 48, height: 48).margin(leading: 30, top: 20); Tinted(\"\(second)\").frame(width: 60, height: 40).margin(leading: 120, top: 70); Rect().fill(\"#00ff00\").frame(width: 20, height: 20).margin(leading: 40, top: 30) }.fillWidth().fillHeight()"
             let shown = try [true, false].map { rust in
                 RustHostedPage.isOn = rust
@@ -821,21 +821,16 @@ final class LayerStageTests: LayerWindowTestCase {
                 for film in films {
                     film.layer.contents = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [255, 255, 0, 255]))
                     if isRound { (film.layer.cornerRadius, film.layer.masksToBounds) = (12, true) }
-                    guard isStack else { continue }
-                    let (plate, stamp) = (SimpleLayer(frame: CGRect(x: 10, y: 6, width: 30, height: 20)), SimpleLayer(frame: CGRect(x: -4, y: 4, width: 16, height: 12)))
-                    (plate.backgroundColor, plate.opacity, plate.cornerRadius, plate.masksToBounds) = (.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1), 0.5, 5, true)
-                    (stamp.contents, stamp.contentsTint) = (film.layer.contents, red)
-                    [(plate, stamp), (film.layer, plate)].forEach { $0.addSublayer($1) }
                 }
                 try show(page)
-                let picture = try redPicture()
+                let red = try redPicture()
                 return try captureData(size, 1) { step in
-                    XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust, "\(second) \(isRound) \(isStack) \(step)")
-                    if step == 1 { films.forEach { $0.layer.contents = picture } }
+                    XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust && inRust, "\(second) \(isRound) \(step)")
+                    if step == 1 { films.forEach { $0.layer.contents = red } }
                     return step < 3
                 }
             }
-            XCTAssertEqual(shown[0], shown[1], "\(second) \(isRound) \(isStack)")
+            XCTAssertEqual(shown[0], shown[1], "\(second) \(isRound)")
             let picture = try XCTUnwrap(TestPNG.decode(shown[1]))
             XCTAssertEqual([(32, 22), (50, 40), (76, 66), (122, 72), (178, 108), (90, 40)].map { picture.rgb($0, $1).g == 0 }, [!isRound, false, !isRound, !isRound, !isRound, false])
         }

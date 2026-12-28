@@ -105,6 +105,7 @@ public extension LoomView {
 
     func pulseFocus(id: String, since: TimeInterval) {
         updateIfPending()
+        surface.wakeForReading()
         element(id: id).map { surface.pulse($0, since: since) }
     }
 }

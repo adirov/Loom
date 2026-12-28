@@ -5,6 +5,10 @@ package struct LoomRustScroll {
     package struct Row { package let node: Int32, index: Int, place: CGFloat }
     package let instance: Int, node: Int32, offset: CGPoint, content: CGSize, size: CGSize
     package private(set) var row: Row?
+    package var isPulled: Bool {
+        func beyond(_ offset: CGFloat, _ content: CGFloat, _ size: CGFloat) -> Bool { offset < 0 || offset > max(0, content - size) }
+        return beyond(offset.x, content.width, size.width) || beyond(offset.y, content.height, size.height)
+    }
 
     package static func read(motion bytes: [UInt8]) -> (flags: UInt8, deadline: Double, scrolls: [LoomRustScroll])? {
         var reader = LoomRustReader(bytes)

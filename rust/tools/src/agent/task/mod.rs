@@ -272,6 +272,10 @@ impl<'a> Task<'a> {
     }
 
     fn run(&mut self, request: Request<'_>) -> Result<Record> {
+        self.run_with_source(request).map(|(record, _)| record)
+    }
+
+    fn run_with_source(&mut self, request: Request<'_>) -> Result<(Record, Option<(String, String)>)> {
         if !(1..=12).contains(&request.attempts) || !(256..=64000).contains(&request.tokens) {
             return Err("Use 1–12 attempts and 256–64000 tokens".into());
         }
@@ -291,9 +295,13 @@ impl<'a> Task<'a> {
         }
         let folder = self.file.parent().unwrap_or(self.file);
         let name = self.file.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        self.source = files::module(folder, name, None)
+        let mut text = files::module(folder, name, None)
             .map_err(|_| "Save any draft first and select a screen with source")?
             .text;
+        if text.starts_with('\u{feff}') {
+            text.remove(0);
+        }
+        self.source = text;
         let goal = Goal::new(request.goal, request.element)?;
         if request.variants.len() > 12 {
             return Err("Use at most twelve candidate variants".into());
@@ -325,7 +333,7 @@ impl<'a> Task<'a> {
             tokens: request.tokens as usize,
         };
         if !report.fits(0) {
-            return Ok(report.stop("tokens"));
+            return Ok((report.stop("tokens"), None));
         }
         if let Some(error) = self.component_error.take() {
             let error = loom_compiler::parse(&self.source).err().unwrap_or(error);
@@ -343,7 +351,7 @@ impl<'a> Task<'a> {
         report.before = issues.len();
         report.remaining = issues.len();
         if issues.is_empty() {
-            return Ok(report.stop("satisfied"));
+            return Ok((report.stop("satisfied"), None));
         }
         let mut best = self.source.clone();
         let mut tried = HashSet::new();
@@ -365,13 +373,13 @@ impl<'a> Task<'a> {
                     continue;
                 }
                 if !report.fits(size + 160) {
-                    return Ok(report.stop("tokens"));
+                    return Ok((report.stop("tokens"), None));
                 }
                 choice = Some(edits);
                 break;
             }
             let Some(edits) = choice else {
-                return Ok(report.stop("noProgress"));
+                return Ok((report.stop("noProgress"), None));
             };
             let mut entry = Record::empty();
             entry.set("step", Value::Int(step));
@@ -386,7 +394,7 @@ impl<'a> Task<'a> {
             let entry = Value::Record(entry);
             let size = encode(&entry).len();
             if !report.fits(size) {
-                return Ok(report.stop("tokens"));
+                return Ok((report.stop("tokens"), None));
             }
             report.cost += size;
             report.transcript.push(entry);
@@ -403,14 +411,14 @@ impl<'a> Task<'a> {
             }
             let diff = crate::diff::short(&self.source, &best, &format!("{}.loom", self.id));
             if !report.fits(diff.len()) {
-                return Ok(report.stop("tokens"));
+                return Ok((report.stop("tokens"), None));
             }
             report.cost += diff.len();
             let mut result = report.stop("success");
             result.set("diff", Value::string(&diff));
-            return Ok(result);
+            return Ok((result, Some((self.source.clone(), best))));
         }
-        Ok(report.stop("budget"))
+        Ok((report.stop("budget"), None))
     }
 
     fn attempt(
@@ -480,6 +488,16 @@ pub(super) fn tool_with_components(
     args: &Value,
     component_error: Option<CompileError>,
 ) -> Result<Record> {
+    tool_with_source(id, file, env, args, component_error).map(|(record, _)| record)
+}
+
+pub(super) fn tool_with_source(
+    id: &str,
+    file: &Path,
+    env: &Environment,
+    args: &Value,
+    component_error: Option<CompileError>,
+) -> Result<(Record, Option<(String, String)>)> {
     use crate::protocol::Fields;
     let count = |key: &str, default: i64| -> Result<i64> {
         if !args.contains(key) {
@@ -502,10 +520,10 @@ pub(super) fn tool_with_components(
         beside: &beside,
         env,
         component_error,
-        source: read(file).unwrap_or_default(),
+        source: super::read_screen(file).unwrap_or_default(),
         scenarios: None,
     }
-    .run(Request {
+    .run_with_source(Request {
         goal,
         element: args.string("element"),
         attempts,

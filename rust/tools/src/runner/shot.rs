@@ -33,6 +33,7 @@ mod png;
 pub struct Snapshot {
     pub width: u32,
     pub height: u32,
+    pub layers: usize,
     pub png: Vec<u8>,
     inspection: Option<Inspection>,
 }
@@ -149,13 +150,16 @@ fn capture_page(
                 PaintError::Unsupported(feature) => format!("screenshot cannot draw {feature}"),
                 PaintError::Invalid(error) => format!("could not draw screenshot: {error:?}"),
             })?;
-        snapshot(&image, screen, include_tree)
+        let mut display = Display::default();
+        screen.draw_at(grid, &mut display);
+        snapshot(&image, screen, display.layers.len(), include_tree)
     })
 }
 
 fn snapshot(
     image: &PictureLayer,
     screen: &mut Screen<'_>,
+    layers: usize,
     include_tree: bool,
 ) -> Result<Snapshot, String> {
     let area = image.area();
@@ -166,6 +170,7 @@ fn snapshot(
     Ok(Snapshot {
         width,
         height,
+        layers,
         png,
         inspection,
     })
@@ -390,8 +395,8 @@ impl<'a> HostedShot<'a> {
         paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
     ) -> Result<Snapshot, String> {
         let include_tree = self.include_tree;
-        self.rasterize(host, paint, |screen, image| {
-            snapshot(&image, screen, include_tree)
+        self.rasterize(host, paint, |screen, layers, image| {
+            snapshot(&image, screen, layers, include_tree)
         })
     }
 
@@ -400,7 +405,7 @@ impl<'a> HostedShot<'a> {
         host: &mut impl TextHost,
         paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
     ) -> Result<PreviewRaster, String> {
-        self.rasterize(host, paint, |screen, pixels| {
+        self.rasterize(host, paint, |screen, _, pixels| {
             let size = screen.viewport.size;
             Ok(PreviewRaster {
                 pixels,
@@ -418,7 +423,7 @@ impl<'a> HostedShot<'a> {
         self,
         host: &mut impl TextHost,
         paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
-        finish: impl FnOnce(&mut Screen<'_>, PictureLayer) -> Result<T, String>,
+        finish: impl FnOnce(&mut Screen<'_>, usize, PictureLayer) -> Result<T, String>,
     ) -> Result<T, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let Self {
@@ -478,7 +483,8 @@ impl<'a> HostedShot<'a> {
                 tooltip: None,
                 edit_menus: Default::default(),
             };
-            finish(screen, paint(surface, frame)?)
+            let layers = display.layers.len();
+            finish(screen, layers, paint(surface, frame)?)
         })
     }
 }
@@ -653,6 +659,7 @@ fn command_using(
             ("height", Value::Int(i64::from(shot.height))),
             ("scenario", Value::string(name)),
             ("theme", Value::string(theme)),
+            ("layers", Value::Int(shot.layers as i64)),
         ])));
     }
     Ok(format!(

@@ -156,6 +156,7 @@ pub(super) struct Arrival {
     pub motion: loom_render::motion::element_transition::Moving,
     pub record: Rc<Recorded>,
     pub alpha: f64,
+    pub sheets: usize,
 }
 
 impl Arrival {
@@ -906,14 +907,28 @@ fn dims(batch: &Batch<'_>, [.., from]: [usize; 3], source: &drawing::ExitSource,
     found.filter(|fade| (source.start..source.end).contains(&fade.at) && items.start <= fade.items.start && fade.items.end <= items.end).cloned().collect()
 }
 
-fn close_faded(shape: &mut Shape, factor: f64) -> bool {
-    use super::super::Fill;
-    use crate::desktop::group::Group;
-    match shape {
-        Shape::Group(Group::Over(opacity) | Group::Mix(_, opacity), _) => *opacity = (f64::from(*opacity) * factor).clamp(0., 1.) as f32,
-        Shape::Quad(_, _, Fill::Solid(color) | Fill::FadeSheet { color, .. }, ..) => color.a = 1. - (f64::from(1. - color.a) * factor).clamp(0., 1.) as f32,
-        _ => return false,
+pub(super) fn sheet(item: &Item) -> Option<(f32, usize)> {
+    match item.shape {
+        Shape::Quad(_, _, super::super::Fill::FadeSheet { color, children }, ..) => Some((1. - color.a, children as usize)),
+        _ => None,
     }
+}
+
+fn sheets(items: &[Item]) -> Vec<Range<usize>> {
+    items.iter().enumerate().filter_map(|(at, item)| Some(at.checked_sub(sheet(item)?.1)?..at)).collect()
+}
+
+pub(super) fn fit_sheet(shape: &mut Shape, at: usize, skipped: &[usize]) {
+    if let Shape::Quad(_, _, super::super::Fill::FadeSheet { children, .. }, ..) = shape {
+        let first = at.saturating_sub(*children as usize);
+        *children -= skipped.iter().filter(|skipped| (first..at).contains(skipped)).count() as u32;
+    }
+}
+
+fn close_faded(shape: &mut Shape, factor: f64) -> bool {
+    use crate::desktop::group::Group;
+    let Shape::Group(Group::Over(opacity) | Group::Mix(_, opacity), _) = shape else { return false };
+    *opacity = (f64::from(*opacity) * factor).clamp(0., 1.) as f32;
     true
 }
 
@@ -1374,13 +1389,16 @@ impl Groups {
                 }).collect();
                 let cuts_anew = scales && is_plain && batch.depth != 0;
                 let (scale, by) = if scales { (size, [x, y]) } else { (1., [0.; 2]) };
+                let sheets_here = sheets(items);
+                let reads_below = blur || frosted || matches!(source.effects, Effects::Mix { .. }) || items.iter().any(super::layer::reads_below);
+                let outer = if reads_below { usize::MAX } else { stage(|s| s.layering.fades.len()) };
                 let mut part = |span: Range<usize>, opacity: f64, swept: Option<&Sweep>| {
                     let (items, record) = swept.map_or((items, record), |sweep| (&sweep.record.items[..], &sweep.record));
                     let has_edge = batch.has_edge || swept.is_some();
                     let repositions = scales || geometry.is_some();
                     let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || transformed || has_edge);
                     if (repositions || transformed || has_edge) && seen.is_none() {
-                        return Ok(());
+                        return Ok(false);
                     }
                     let has_skipped = !scene.exits.skipped.is_empty()
                         && !source.matched.is_empty()
@@ -1398,15 +1416,36 @@ impl Groups {
                         next_media = at + 1;
                         Some(hosted)
                     };
+                    let inner = swept.map(|_| sheets(items));
+                    let sheets = inner.as_ref().unwrap_or(&sheets_here);
                     let mut remaining = if swept.is_some() { 0..items.len() } else { span.clone() };
                     while let Some((drop, factor, clip, curve)) = stage(|s| {
                         for at in remaining.by_ref() {
                             let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
+                            let opening = sheets.iter().filter(|sheet| sheet.start == at).count();
+                            let mut opened = 0;
+                            let mut open = |s: &mut super::Stage, count: usize| {
+                                while opened < count.min(opening) {
+                                    if !s.open_fade() {
+                                        return Err(Error::Effect);
+                                    }
+                                    opened += 1;
+                                }
+                                Ok(())
+                            };
                             while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
+                                open(s, child.sheets)?;
                                 child.replay(s, sample.time, opacity, scale, by)?;
                             }
+                            open(s, opening)?;
                             let Some(item) = items.get(at) else { break };
                             let index = source.items.start + local;
+                            if let Some((opacity, _)) = sheet(item) {
+                                let closing = source.dimmed(index, sample.time).1.unwrap_or(1.);
+                                let opacity = (f64::from(opacity) * closing).clamp(0., 1.) as f32;
+                                s.close(opacity, batch.keeps_wholes, outer, |_| Some(crate::desktop::group::Group::Over(opacity)));
+                                continue;
+                            }
                             if has_skipped
                                 && source.matched.iter().any(|(span, element)| {
                                     span.contains(&index)
@@ -1611,7 +1650,7 @@ impl Groups {
                             return Err(Error::Effect);
                         }
                     }
-                    Ok(())
+                    Ok(true)
                 };
                 let start = stage(|s| s.frame.items.len());
                 let mut replay = |opacity: f64| {
@@ -1623,7 +1662,12 @@ impl Groups {
                     let mut at = 0;
                     for (place, sweep) in &source.sweeps {
                         let [start, end] = [place.start, place.end].map(|index| index - source.items.start);
-                        part(at..start, opacity, None)?;
+                        let is_drawn = part(at..start, opacity, None)?;
+                        for _ in sheets_here.iter().filter(|sheet| is_drawn && sheet.start == start && sheet.end >= end) {
+                            if !super::layer::loom_fade_begin() {
+                                return Err(Error::Effect);
+                            }
+                        }
                         for (strip, share) in sweep.strips(sweep.band(sample.time), scale, by) {
                             let [x, y, w, h] = super::placement(strip);
                             super::super::loom_clip_push(x, y, w, h);

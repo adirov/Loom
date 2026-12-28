@@ -1863,6 +1863,7 @@ public final class LoomRuntime {
         let wanted = Set(nodes)
         return wanted.count == resources.bindings.count && lazyForEaches.lazy.filter { wanted.contains($0.node) }.count == wanted.count ? nodes : nil
     }
+    package var leasedRows: Value { .list(lazyForEaches.filter(hasLazyRowResources).map { .list([.int(Int($0.node)), .list($0.children.compactMap { $0.locals.last })]) }) }
     package func preparePageRow(_ id: UInt64, node: Int32, key: Value, item: Value) -> Bool {
         guard let resources = lazyRowResources, !resources.preparing, let list = lazyForEaches.first(where: { $0.node == node }),
               let binding = resources.bindings[ObjectIdentifier(list)] else { return false }
@@ -3860,7 +3861,7 @@ public final class LoomRuntime {
         let probe = profiler?.probe, restricted = trust < .app, before = work
         var spent = 0
         probe?.beginEvaluation(Int32(i))
-        let value = rustExpressions.evaluate(Int32(i), slots: exprs[i].deps.isEmpty ? [] : slots, locals: Array(locals), env: hostEnvironment ?? environment, work: &spent, app: !restricted)
+        let value = rustExpressions.evaluate(Int32(i), slots: exprs[i].deps.picked(from: slots), locals: Array(locals), env: hostEnvironment ?? environment, work: &spent, app: !restricted)
         let pending = probe?.endEvaluation()
         work += spent
         if !(restricted && running), spent > (restricted ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps) { recordLimit("expression instruction limit", Int32(i), profiler) }

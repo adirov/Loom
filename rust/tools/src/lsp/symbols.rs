@@ -3,6 +3,7 @@ use super::{
     units::{self, Tokens, Units, end, length, name_range, start, trim},
 };
 use loom_compiler::{Parser, Token, TokenKind};
+use loom_strings::equal;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -74,6 +75,14 @@ pub struct Symbols {
     bodies: Vec<(usize, Vec<Local>)>,
     frames: Vec<Frame>,
     probe: RefCell<Option<Probe>>,
+}
+
+fn named<'a, T>(map: &'a BTreeMap<String, T>, name: &str) -> Option<&'a T> {
+    map.get(name).or_else(|| {
+        map.iter()
+            .find(|(key, _)| equal(key, name))
+            .map(|(_, value)| value)
+    })
 }
 
 struct Probe {
@@ -848,7 +857,7 @@ impl Symbols {
 
     pub fn documented_local(&self, name: &str, offset: usize) -> Option<&Local> {
         for local in self.locals_at(offset).into_iter().rev() {
-            if local.name != name {
+            if !equal(&local.name, name) {
                 continue;
             }
             let Some((at, is_action)) = local.declaration.filter(|_| offset >= local.range.end)
@@ -1022,7 +1031,7 @@ impl Symbols {
     }
 
     pub fn type_entry(&self, name: &str) -> Option<Entry> {
-        let fields = self.types.get(name)?;
+        let fields = named(&self.types, name)?;
         let list = fields
             .iter()
             .map(|(name, ty)| format!("{name}: {ty}"))
@@ -1040,7 +1049,7 @@ impl Symbols {
     }
 
     pub fn enum_entry(&self, name: &str) -> Option<Entry> {
-        let cases = self.enums.get(name)?.join(", ");
+        let cases = named(&self.enums, name)?.join(", ");
         let signature = format!("enum {name} {{ {cases} }}");
         let summary = format!("Document enum with cases: {cases}.");
         Some(Entry {

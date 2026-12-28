@@ -289,3 +289,24 @@ fn a_filter_reads_the_whole_text() {
     assert!(digits.admits(INPUT_LIMIT) && !digits.admits(INPUT_LIMIT + 1));
     assert!(Filter::new("[").is_none());
 }
+
+#[test]
+fn empty_loop_patterns_match_across_bitset_and_map_paths() {
+    let cache = Cache::default();
+    let long = format!("{}c", "ab".repeat(1000));
+    assert_eq!(cache.extract(&long, "(a|b*)*c", 0), Some(long.as_str()));
+    assert_eq!(cache.extract(&"ab".repeat(1000), "(a|b*)*c", 0), None);
+    assert_eq!(cache.find_all("abcbacbbc", "(a|b*)*c", 64, 0), Some(vec!["abc", "bac", "bbc"]));
+    assert_eq!(cache.find_all("aabb", "((a*)b)*", 64, 2), Some(vec![""]));
+    assert_eq!(cache.extract("abbc", "((a|b*)*)(c)", 1), Some("abb"));
+    assert_eq!(cache.extract("abbc", "((a|b*)*)(c)", 3), Some("c"));
+    let many_loops = format!("{}(b?)*c|d", "a*".repeat(17));
+    assert_eq!(cache.extract("xxdxc", &many_loops, 0), Some("d"));
+    assert_eq!(cache.extract("aaabbbc", &many_loops, 0), Some("aaabbbc"));
+    assert_eq!(cache.find_all("dxdabbc", &many_loops, 64, 0), Some(vec!["d", "d", "abbc"]));
+    assert_eq!(cache.extract("xxxx", &many_loops, 0), None);
+    let wide_loops = format!("{}(b?)*c", "a*".repeat(10));
+    let wide_text = format!("{}abbc", "x".repeat(400));
+    assert_eq!(cache.extract(&wide_text, &wide_loops, 0), Some("abbc"));
+    assert_eq!(cache.extract(&"x".repeat(400), &wide_loops, 0), None);
+}

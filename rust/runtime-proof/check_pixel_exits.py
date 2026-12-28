@@ -399,6 +399,9 @@ ZStack(alignment: .topLeading) {
         replay_exit(swift, native, f"goes on: {name}", "state step = 0\non hide() { step = step + 1 }\n\nZStack {\n"
                     f'if step < 2 {{ {body}.transition("|fade/0.4").animation(0.4) }}\n{hint}.offset(y: 37)\n'
                     '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}, {"advance": 100}])
+    card = f'ZStack {{ {box} {hint.replace("80", "20")} }}.frame(width: 60, height: 40).background("#336699").opacity(0.5)'
+    for name, body in (("alone", card), ("round", card.replace(".opacity", ".cornerRadius(12).clip().opacity")), ("part of a view", f"VStack(spacing: 2) {{ {card}\n{hint} }}")):
+        replay_exit(swift, native, f"a see-through card slides over a box: {name}", stack(f'{hint.replace("80", "20")}.offset(x: -50)\nif visible {{ {body}.transition("|slideLeft/0.4").animation(0.4) }}'))
 
 
 def stack(body):

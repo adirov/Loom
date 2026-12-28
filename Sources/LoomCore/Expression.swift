@@ -277,7 +277,7 @@ public struct Expr: Hashable {
             changes = [Int](repeating: 0, count: exprs.count)
         }
         var time = 0
-        for pass in 0...VM.callDepthLimit {
+        for pass in 0..<(VM.callDepthLimit + VM.tailDepthLimit) {
             var changed = false
             var start = 0
             for caller in callers.indices {

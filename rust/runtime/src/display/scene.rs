@@ -532,13 +532,6 @@ impl Scene {
         !self.reduced_transparency
     }
 
-    pub fn set_glass_tints(&mut self, tints: super::GlassTints) {
-        if self.glass_tints != tints {
-            self.glass_tints = tints;
-            self.shown = None;
-        }
-    }
-
     pub fn set_reduced_transparency(&mut self, reduced: bool) {
         if self.reduced_transparency != reduced {
             self.reduced_transparency = reduced;
@@ -1155,6 +1148,7 @@ impl PageLayout {
         into.shown = shown;
         into.pictures = self.pictures;
         into.theme_gen = self.theme.generation();
+        into.glass_tints = self.theme.glass_tints();
         self.scene_turn += 1;
         into.turn = self.scene_turn;
         into.begin_wallpapers();
@@ -1746,8 +1740,23 @@ impl PageLayout {
         Some(self.effects.get(&element)?.spaced()?.binding())
     }
 
-    pub fn gradient_paint(&self, element: u32) -> Option<(&Shades, &super::Theme)> {
-        Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
+    pub fn gradient_paint(&self, element: u32, stops: &mut Vec<[f64; 5]>) -> Option<(Shape, Vec<[f64; 7]>)> {
+        let shades = self.effects.get(&element)?.gradient.as_ref()?;
+        let mut keyed = Vec::new();
+        if self.movers.keyed_stops(element, shades, &self.theme, &mut keyed).is_some() {
+            stops.extend(keyed.into_iter().map(|(at, [r, g, b, a])| [at, r, g, b, a]));
+        } else {
+            stops.extend(shades.stops.iter().map(|&(at, ink)| {
+                let [r, g, b, a] = self.theme.color(ink, "clear");
+                [at, r, g, b, a]
+            }));
+        }
+        let shape = match shades.shape {
+            Shape::Conic { center, angle } => Shape::Conic { center, angle: self.movers.keyed_angle(element).unwrap_or(angle) },
+            shape => shape,
+        };
+        let rows = self.movers.looped(element).map_or_else(Vec::new, |motion| motion.gradient_rows(shades, &self.theme));
+        Some((shape, rows))
     }
 
     pub fn moves(&self, element: u32) -> bool {
@@ -3932,6 +3941,9 @@ impl PageLayout {
         if kind == MaskKind::Shimmer && self.layout.tree.n(e).kind == Kind::Text {
             bounds = Frame {x: bounds.x - 2., y: bounds.y - 3., width: bounds.width + 4., height: bounds.height + 6.};
         }
+        if matches!(mask_operand, MaskOperand::Path { .. }) && let Some(line) = self.movers.line_loop(e) {
+            pen.play(line.clone(), [0.; 2]);
+        }
         pen.open(Effect::Mask { kind, bounds, stencil: u32::MAX, operand });
         Some((group, kind))
     }
@@ -4048,7 +4060,7 @@ impl PageLayout {
                 even_odd: effects.even_odd,
                 stroke,
             };
-            let looped = self.movers.line_loop(pen.element).filter(|_| effects.glass().is_none());
+            let looped = self.movers.line_loop(pen.element).filter(|_| effects.glass().is_none() && !matches!(effects.mask(), Some(MaskOperand::Path { .. })));
             if let Some(looped) = looped {
                 pen.play(looped.clone(), [0.; 2]);
             }

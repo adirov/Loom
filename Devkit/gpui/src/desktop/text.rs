@@ -39,6 +39,7 @@ struct Style {
     kern: f32,
     attachment: Option<f32>,
     raw_flags: u32,
+    asked: (SharedString, f32),
 }
 
 #[derive(PartialEq)]
@@ -2431,14 +2432,8 @@ fn text_style_with_state(
     gap: f32,
     kern: f32,
 ) -> Style {
-    let kern = finite(kern);
-    let mut face: Font = font(shared_family(family));
-    face.weight = FontWeight(finite(weight).clamp(100., 900.));
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    registered::select(&mut face);
-    if flags & 1 != 0 {
-        face.style = FontStyle::Italic;
-    }
+    let (kern, family) = (finite(kern), shared_family(family));
+    let mut face = plain_font(family.clone(), weight, flags);
     face.features = s.cached_features(flags, kern);
     Style {
         font: face,
@@ -2450,13 +2445,14 @@ fn text_style_with_state(
         kern,
         attachment: None,
         raw_flags: flags & 0xffff_000f,
+        asked: (family, finite(weight).clamp(100., 900.)),
     }
 }
 
 fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
-    let kern = finite(kern);
+    let (kern, family) = (finite(kern), shared_family(family));
     Style {
-        font: text_font(shared_family(family), weight, flags, kern),
+        font: text_font(family.clone(), weight, flags, kern),
         size: finite(size).clamp(1., 400.),
         color: rgba(color).into(),
         gap: finite(gap).max(0.),
@@ -2465,6 +2461,7 @@ fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap:
         kern,
         attachment: None,
         raw_flags: flags & 0xffff_000f,
+        asked: (family, finite(weight).clamp(100., 900.)),
     }
 }
 
@@ -2493,7 +2490,7 @@ fn installed(family: SharedString) -> SharedString {
     chosen.get_or_init(choose).clone()
 }
 
-pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+fn plain_font(family: SharedString, weight: f32, flags: u32) -> Font {
     #[cfg(target_os = "linux")]
     let family = installed(family);
     let mut face: Font = font(family);
@@ -2503,6 +2500,11 @@ pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32
     if flags & 1 != 0 {
         face.style = FontStyle::Italic;
     }
+    face
+}
+
+pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    let mut face = plain_font(family, weight, flags);
     if flags & 8 != 0 || (flags >> 16) != 0 || kern != 0. {
         face.features = STATE.with_borrow_mut(|s| s.cached_features(flags, kern));
     }
@@ -2565,6 +2567,7 @@ fn push_attachment(text: &str, size: f32, width: f32, gap: f32) {
             kern: 0.,
             attachment: Some(finite(width).max(0.)),
             raw_flags: 0,
+            asked: Default::default(),
         },
     );
 }
@@ -2990,7 +2993,7 @@ pub mod tests {
     fn style(weight: f32, kern: f32) -> Style {
         let mut font = font(".SystemUIFont");
         font.weight = FontWeight(weight);
-        Style { font, size: 13., color: rgba(255).into(), gap: 0., underline: false, strike: false, kern, attachment: None, raw_flags: 0 }
+        Style { font, size: 13., color: rgba(255).into(), gap: 0., underline: false, strike: false, kern, attachment: None, raw_flags: 0, asked: Default::default() }
     }
 
     fn rows(text: &str, width: usize) -> Vec<Row> {
@@ -3881,6 +3884,7 @@ pub mod tests {
             kern,
             attachment: None,
             raw_flags: 0,
+            asked: Default::default(),
         };
         let width = layout.width.into();
         let segment = Segment { x: 5., width, start: 0, len, rtl, text: SharedString::default(), layout: Some(Arc::new(layout)), styles: vec![(len, style)], gaps: vec![], clusters: OnceCell::new() };
@@ -4386,6 +4390,28 @@ pub mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
+    fn a_page_keeps_a_text_in_the_font_that_stands_in_for_the_asked_one() {
+        use crate::desktop::runtime_render::resources::{Face, Row, Span};
+        use loom_render::TableRange;
+        super::registered::loom_text_register(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/IBMPlexSans-Italic.ttf\0").try_into().unwrap());
+        install(bundled());
+        for (family, weight) in [(".SystemUIFont", 500.), ("IBMPlexSans-Italic", 500.), ("DejaVu Serif", 400.), ("DejaVu Sans Mono", 700.)] {
+            let face = Face { family, size: 14., weight, flags: 0, color: 255 };
+            let bytes = TableRange { start: 0, count: family.len() as u32 };
+            let [first, second] = [(); 2].map(|()| super::batch::prepare(family, face, &[Span { bytes, face, gap: 0., kern: 0., attachment: None }], &[Row { bytes, cut: None }]));
+            let chosen = super::text_font(family.into(), weight, 0, 0.);
+            STATE.with_borrow(|s| {
+                assert!(first != second && Rc::ptr_eq(&s.blocks[&first], &s.blocks[&second]), "{family}");
+                let super::Storage::Saved(saved) = &s.blocks[&first].source else { panic!("{family}") };
+                for font in [&saved.base.font, &saved.spans[0].style.font] {
+                    assert_eq!((&font.family, font.weight, font.style), (&chosen.family, chosen.weight, chosen.style), "{family}");
+                }
+            });
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn serif_is_a_font_of_the_system_with_a_bold_and_an_italic_face() {
         std::thread::spawn(|| {
             assert!(loom_ink_begin());
@@ -4715,7 +4741,7 @@ pub mod tests {
         let make_style = |family: &str, size: f32, weight: f32, gap: f32, kern: f32| {
             let mut f = font(SharedString::from(family.to_owned()));
             f.weight = FontWeight(weight);
-            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, kern, attachment: None, raw_flags: 0 }
+            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, kern, attachment: None, raw_flags: 0, asked: Default::default() }
         };
         let reference = |shaper: &Shaper<'_>, row: &Row| {
             let rtl = shaper.opens_right_to_left(row.range.start);

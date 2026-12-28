@@ -85,9 +85,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var liftsOverMedia = false
     let followHub = LoomFollowHub()
     private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
-    var collectsCreated = false
-    var createdSincePause: [LoomLayer] = []
-    var inactivePauseMark: UInt32 = 0
+    var createdSincePause: [CALayer] = []
     weak var reorderGap: CALayer?
     var slideCurve: LoomCurve?
     var slideSerial = 0
@@ -105,6 +103,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
         didSet {
             guard pluginsMoveGlass != oldValue else { return }
             for group in liveGlassGroups.values where group.blends { group.membershipDirty = true }
+            if blendingGlassGroupCount > 0 { placeGlassGroups(blendingOnly: true) }
         }
     }
     var navigating = false

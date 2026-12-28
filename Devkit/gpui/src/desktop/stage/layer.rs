@@ -222,6 +222,10 @@ pub(super) fn whole_pixels(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels>
     Bounds::from_corners(start, end)
 }
 
+pub(super) fn reads_below(item: &Item) -> bool {
+    matches!(item.shape, Shape::Blend(..) | Shape::Group(Group::Mix(..) | Group::Erase | Group::Outside, _))
+}
+
 fn plain_color(item: &Item, area: &Bounds<Pixels>) -> Option<Hsla> {
     let Shape::Quad(bounds, radii, Fill::Solid(color), border, _) = &item.shape else { return None };
     let holds = bounds.intersect(&item.clip).intersect(area) == *area;
@@ -273,7 +277,15 @@ impl Stage {
         true
     }
 
-    fn close(&mut self, opacity: f32, records_fade: bool, group: impl FnOnce(bool) -> Option<Group>) -> bool {
+    pub(super) fn open_fade(&mut self) -> bool {
+        let opens = self.depth() < MAX_DEPTH;
+        if opens {
+            self.layering.fades.push(self.frame.items.len());
+        }
+        opens
+    }
+
+    pub(super) fn close(&mut self, opacity: f32, records_fade: bool, outer: usize, group: impl FnOnce(bool) -> Option<Group>) -> bool {
         let Some(start) = self.layering.fades.pop() else { return false };
         let is_valid = opacity > 0. && opacity <= 1.;
         if start >= self.frame.items.len() {
@@ -289,13 +301,10 @@ impl Stage {
         };
         let area = whole_pixels(region, self.scale.max(1.));
         if let Group::Over(opacity) = group
-            && let Some(color) = self.plain(start, &area)
+            && let Some(color) = self.plain(start, &area, outer)
         {
             let color = Hsla { a: 1. - opacity, ..color };
-            let fill = if records_fade && self.clips.last().is_some_and(|outer| {
-                area.left() <= outer.left() || area.top() <= outer.top()
-                    || area.right() >= outer.right() || area.bottom() >= outer.bottom()
-            }) {
+            let fill = if records_fade {
                 Fill::FadeSheet { color, children: (self.frame.items.len() - start) as u32 }
             } else {
                 Fill::Solid(color)
@@ -319,12 +328,12 @@ impl Stage {
         true
     }
 
-    fn plain(&mut self, start: usize, area: &Bounds<Pixels>) -> Option<Hsla> {
+    fn plain(&mut self, start: usize, area: &Bounds<Pixels>, outer: usize) -> Option<Hsla> {
         let (behind, faded) = self.frame.items.split_at(start);
-        if faded.iter().any(|item| matches!(item.shape, Shape::Blend(..) | Shape::Group(Group::Mix(..) | Group::Erase | Group::Outside, _))) {
+        if faded.iter().any(reads_below) {
             return None;
         }
-        let first = self.layering.fades.last().copied().max(self.layers.start()).unwrap_or(0);
+        let first = self.layering.fades.iter().take(outer).last().copied().max(self.layers.start()).unwrap_or(0);
         let at = first + behind.get(first..)?.iter().enumerate().rev().take(MAX_BEHIND).find(|(_, item)| touches(item, area))?.0;
         let color = plain_color(&behind[at], area).filter(|_| !self.parts.any_after(at))?;
         self.replay.look_behind(at);
@@ -342,13 +351,7 @@ impl Stage {
 
 #[ffi_export]
 pub fn loom_fade_begin() -> bool {
-    stage(|s| {
-        let opens = s.depth() < MAX_DEPTH;
-        if opens {
-            s.layering.fades.push(s.frame.items.len());
-        }
-        opens
-    })
+    stage(Stage::open_fade)
 }
 
 #[ffi_export]
@@ -357,14 +360,14 @@ pub fn loom_fade_end(opacity: f32) -> bool {
 }
 
 pub(super) fn fade_end(opacity: f32, records_fade: bool) -> bool {
-    stage(|s| s.close(opacity, records_fade, |overlaps| overlaps.then_some(Group::Over(opacity))))
+    stage(|s| s.close(opacity, records_fade, usize::MAX, |overlaps| overlaps.then_some(Group::Over(opacity))))
 }
 
 #[ffi_export]
 pub fn loom_mix_end(mode: u32, linear: bool, opacity: f32) -> bool {
     stage(|s| {
         let blend = Blend::new(mode, linear);
-        s.close(opacity, false, |_| blend.map(|blend| Group::Mix(blend, opacity)))
+        s.close(opacity, false, usize::MAX, |_| blend.map(|blend| Group::Mix(blend, opacity)))
     })
 }
 
@@ -379,7 +382,7 @@ pub fn loom_cross_end(progress: f32) -> bool {
         let covered = if is_valid && old < new && new < end { covered(&s.frame.items[old..]) } else { None };
         let is_done = covered.and_then(|(whole, _)| s.region(whole)).is_some_and(|region| {
             let area = whole_pixels(region, s.scale.max(1.));
-            let ground = if s.keeps_groups() { s.plain(old, &area) } else { None };
+            let ground = if s.keeps_groups() { s.plain(old, &area, usize::MAX) } else { None };
             if let Some(color) = ground {
                 s.frame.items.insert(new, sheet(area, Fill::Solid(color)));
                 s.layers.shift(new);

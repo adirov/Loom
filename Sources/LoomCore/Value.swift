@@ -232,6 +232,10 @@ public struct SlotSet: Hashable {
         return index >= 1 && index < overflowRun.count && overflowRun[index] & (1 << UInt64(slot % 64)) != 0
     }
 
+    func picked(from slots: [Value]) -> [Value] {
+        isEmpty ? [] : slots.indices.map { contains($0) ? slots[$0] : .null }
+    }
+
     public mutating func formUnion(_ other: SlotSet) {
         bits |= other.bits
         guard !other.overflowRun.isEmpty else { return }

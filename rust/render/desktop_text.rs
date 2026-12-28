@@ -54,11 +54,69 @@ pub struct PageFont {
 }
 
 type FontSource = extern "C" fn(char_p::Raw) -> PageFont;
-thread_local! { static FONTS: std::cell::Cell<Option<FontSource>> = const { std::cell::Cell::new(None) }; }
+type FamilySource = extern "C" fn(f64, bool);
+thread_local! {
+    static FONTS: std::cell::Cell<Option<FontSource>> = const { std::cell::Cell::new(None) };
+    static FAMILIES: std::cell::Cell<Option<FamilySource>> = const { std::cell::Cell::new(None) };
+    static TAKEN: std::cell::Cell<&'static str> = const { std::cell::Cell::new(SYSTEM) };
+    static NAMES: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+const SYSTEM: &str = ".SystemUIFont";
+const MAX_FAMILIES: usize = 64;
+const MAX_FAMILY_BYTES: usize = 128;
 
 #[ffi_export]
 pub fn loom_host_page_font_source(source: Option<FontSource>) {
     FONTS.set(source);
+}
+
+#[ffi_export]
+pub fn loom_host_page_family_source(source: Option<FamilySource>) {
+    FAMILIES.set(source);
+}
+
+#[ffi_export]
+pub fn loom_host_page_family(name: char_p::Ref<'_>) {
+    let name = name.to_str();
+    if name.is_empty() || name.len() > MAX_FAMILY_BYTES {
+        return;
+    }
+    NAMES.with_borrow_mut(|names| {
+        if let Some(known) = names.iter().find(|known| **known == name) {
+            TAKEN.set(known);
+        } else if names.len() < MAX_FAMILIES {
+            let kept: &'static str = Box::leak(name.into());
+            names.push(kept);
+            TAKEN.set(kept);
+        }
+    });
+}
+
+pub(super) fn design<'a>(font: &loom_render::page_font::PageFont<'a>) -> Option<&'a str> {
+    match font.design {
+        design @ Some("rounded" | "serif") => design,
+        _ if font.monospaced == Some(true) => Some("monospaced"),
+        design => design,
+    }
+}
+
+pub(super) fn family(design: Option<&str>, weight: f32) -> &'static str {
+    match design {
+        Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
+        Some("rounded") => SYSTEM,
+        Some("serif") if cfg!(target_os = "macos") => ".AppleSystemUIFontSerif",
+        Some("serif") if cfg!(target_os = "windows") => "Georgia",
+        Some("serif") => "DejaVu Serif",
+        Some("monospaced") => monospaced(),
+        _ => {
+            TAKEN.set(SYSTEM);
+            if let Some(source) = FAMILIES.get() {
+                source(f64::from(weight), design == Some("app"));
+            }
+            TAKEN.get()
+        }
+    }
 }
 
 pub(super) fn style(name: &str) -> Option<(f32, f32)> {
@@ -366,6 +424,9 @@ pub(super) fn spans<'a>(
             face.weight = weight;
         }
         face.weight = run_weight.unwrap_or(face.weight);
+        if face.weight != base.weight {
+            face.family = family(design(&request.font), face.weight);
+        }
         if mono {
             if !matches!(request.font.design, Some("rounded" | "serif")) {
                 face.family = monospaced();
@@ -588,4 +649,44 @@ fn page_styles_follow_host_metrics_when_supplied() {
     assert_eq!(style("largeTitle"), Some((26., 700.)));
     assert_eq!(style("custom"), None);
     FONTS.set(previous);
+}
+
+#[test]
+fn words_take_the_family_that_the_host_names_for_their_weight() {
+    use super::{DesktopMeasurer, desktop_rows, resources::Paragraphs};
+    use loom_render::{list::Trust, page_text::PageText, runtime::{Page, PageSurface, Size}};
+    extern "C" fn resolve(weight: f64, is_host: bool) {
+        let name = if is_host { "Host" } else if weight < 500. { "Own-Regular" } else { "Own-SemiBold" };
+        loom_host_page_family(char_p::Box::try_from(name.to_owned()).unwrap().as_ref());
+    }
+    crate::desktop::text::tests::install_bundled();
+    let hex = "4c4f4f4d06000e0005706c61696e0873656d69626f6c6403617070057365726966046d6f6e6f0474657874046f6e6520067765696768740474776f20046e616d65034f776e046f776e2004636f6465040106020608030a06080205060000000000070300010000050100030002000005021a0005020003000200000503ac0005030003000200000504ac0005040003000200000505350002000300017d000604080005070801050905020802050b050c0502080302050d0000000006000102030405060000070000";
+    let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let surface = PageSurface { viewport: Size { width: 300., height: 200. }, ..PageSurface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut DesktopMeasurer::new(1.)).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let mut read = |source| {
+        let previous = FAMILIES.replace(source);
+        let (mut families, mut widths, mut cache) = (Vec::new(), Vec::new(), Paragraphs::default());
+        PageText::default()
+            .prepare_layers(&snapshot, |_, field, request, output| {
+                let mut theme = snapshot.layout.theme.clone();
+                let (block, spans) = desktop_rows::shape(
+                    &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., |_| Ok(()), |_, _| Ok(()),
+                )?;
+                families.extend(spans.iter().map(|span| span.face.family.to_owned()));
+                widths.push(block.measured_line(0, false)?.width);
+                Ok(())
+            })
+            .unwrap();
+        FAMILIES.set(previous);
+        (families, widths)
+    };
+    let serif = family(Some("serif"), 400.);
+    let (system, plain) = read(None);
+    assert_eq!(system, [SYSTEM, SYSTEM, SYSTEM, serif, monospaced(), SYSTEM, SYSTEM, "Own", monospaced()]);
+    let (named, missing) = read(Some(resolve as FamilySource));
+    assert_eq!(named, ["Own-Regular", "Own-SemiBold", "Host", serif, monospaced(), "Own-Regular", "Own-SemiBold", "Own", monospaced()]);
+    assert!(plain.iter().all(|width| *width > 10.));
+    assert_eq!(missing, plain);
 }

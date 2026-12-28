@@ -2431,7 +2431,7 @@ impl Snapshot {
                     saved.lines.push(block);
                     shape
                 }
-                Shape::Quad(_, _, Fill::Solid(_), ..) | Shape::Image(_) | Shape::Path(_, Fill::Solid(_)) => {
+                Shape::Quad(_, _, Fill::Solid(_) | Fill::FadeSheet { .. }, ..) | Shape::Image(_) | Shape::Path(_, Fill::Solid(_)) => {
                     let Some(shape) = super::replay::moved(&item.shape, Default::default(), |_, _| 0) else { return false };
                     shape
                 }
@@ -2462,7 +2462,7 @@ impl Snapshot {
                         drop.place(place.bounds(drop.bounds), place.scale, opacity);
                         Shape::Backdrop(drop)
                     }
-                    Shape::Quad(bounds, radii, Fill::Solid(color), border, line) => {
+                    Shape::Quad(bounds, radii, Fill::Solid(color) | Fill::FadeSheet { color, .. }, border, line) => {
                         let (mut radii, mut border, mut color, mut line) = (*radii, *border, *color, *line);
                         radii *= place.scale;
                         border *= place.scale;

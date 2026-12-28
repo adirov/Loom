@@ -37,7 +37,7 @@ final class ElasticEdgeTests: ScreenTestCase {
 
     private func list(_ screen: Screen) throws -> Element { try XCTUnwrap(find(screen, "list")) }
 
-    private func offset(_ screen: Screen) throws -> CGFloat { try list(screen).scrollOffset.y }
+    private func offset(_ screen: Screen) throws -> CGFloat { try screen.shownOffset(of: list(screen)).y }
 
     private func stretch(_ drag: Double, in height: Double = 200) -> CGFloat { CGFloat((1 - 1 / (drag * 0.075 / height + 1)) * height).rounded(.down) }
 
@@ -101,7 +101,7 @@ final class ElasticEdgeTests: ScreenTestCase {
             for _ in 0..<pulls { pull(screen, -step) }
             XCTAssertTrue(screen.lift())
             for _ in 0..<15 { frame(screen, after: 0.1) }
-            let end = try list(screen).maxScrollOffset
+            let end = try screen.shownEnd(of: list(screen))
             XCTAssertEqual(try offset(screen), end, accuracy: 0.01)
             pull(screen, -30)
             XCTAssertEqual(try offset(screen), end + 30, accuracy: 0.01)
@@ -139,20 +139,20 @@ final class ElasticEdgeTests: ScreenTestCase {
         for (edges, leading, trailing) in [("both", true, true), ("leading", true, false), ("trailing", false, true), ("none", false, false)] {
             let screen = try open(strip(edges)), strip = try list(screen)
             pull(screen, 0, dx: 100, precise: false)
-            XCTAssertEqual(strip.scrollOffset.x, 0, edges)
+            XCTAssertEqual(screen.shownOffset(of: strip).x, 0, edges)
             for _ in 0..<10 { pull(screen, 0, dx: 60) }
-            XCTAssertEqual(strip.scrollOffset.x, leading ? -stretch(600) : 0, accuracy: 0.01, edges)
+            XCTAssertEqual(screen.shownOffset(of: strip).x, leading ? -stretch(600) : 0, accuracy: 0.01, edges)
             XCTAssertEqual(screen.lift(), leading, edges)
             for _ in 0..<15 { frame(screen, after: 0.1) }
-            XCTAssertEqual(strip.scrollOffset.x, 0, edges)
+            XCTAssertEqual(screen.shownOffset(of: strip).x, 0, edges)
             pull(screen, 0, dx: -90)
             XCTAssertFalse(screen.lift())
             now += 0.01
             XCTAssertFalse(screen.glide(point, dx: -30, dy: 0))
             frame(screen, after: 0.05)
-            XCTAssertEqual(strip.scrollOffset.x > 105, trailing, edges)
+            XCTAssertEqual(screen.shownOffset(of: strip).x > 105, trailing, edges)
             for _ in 0..<15 { frame(screen, after: 0.1) }
-            XCTAssertEqual(strip.scrollOffset.x, 100, edges)
+            XCTAssertEqual(screen.shownOffset(of: strip).x, 100, edges)
         }
     }
 
@@ -161,15 +161,15 @@ final class ElasticEdgeTests: ScreenTestCase {
         pull(column, -100, precise: false)
         for _ in 0..<10 { pull(column, -60) }
         let screen = try open(strip("leading"), rightToLeft: true), strip = try list(screen)
-        XCTAssertEqual(strip.scrollOffset.x, 100)
+        XCTAssertEqual(screen.shownOffset(of: strip).x, 100)
         for _ in 0..<10 { pull(screen, 0, dx: -60) }
-        XCTAssertGreaterThan(strip.scrollOffset.x, 110)
-        XCTAssertEqual(strip.scrollOffset.x, try offset(column), accuracy: 0.01)
+        XCTAssertGreaterThan(screen.shownOffset(of: strip).x, 110)
+        XCTAssertEqual(screen.shownOffset(of: strip).x, try offset(column), accuracy: 0.01)
         XCTAssertTrue(screen.lift())
         for _ in 0..<15 { frame(screen, after: 0.1) }
-        XCTAssertEqual(strip.scrollOffset.x, 100)
+        XCTAssertEqual(screen.shownOffset(of: strip).x, 100)
         for _ in 0..<10 { pull(screen, 0, dx: 60) }
-        XCTAssertEqual(strip.scrollOffset.x, 0)
+        XCTAssertEqual(screen.shownOffset(of: strip).x, 0)
     }
 
     func testAShortListStretchesUnderATrackpadOnly() throws {
@@ -271,7 +271,7 @@ final class ElasticEdgeTests: ScreenTestCase {
         """)
         pull(screen, -200)
         for _ in 0..<5 { pull(screen, -60) }
-        let over = try list(screen).overscrollY
+        let over = try screen.shownPull(of: list(screen))
 #if os(Linux) || os(Windows)
         XCTAssertGreaterThan(over, 15)
 #else
@@ -281,7 +281,7 @@ final class ElasticEdgeTests: ScreenTestCase {
         frame(screen, after: 1.0 / 60)
         screen.send("more")
         frame(screen, after: 1.0 / 60)
-        XCTAssertEqual(try list(screen).maxScrollOffset, 600)
+        XCTAssertEqual(try screen.shownEnd(of: list(screen)), 600)
         let next = try offset(screen)
         frame(screen, after: 1.0 / 60)
         XCTAssertLessThan(try offset(screen), next)
@@ -300,7 +300,7 @@ final class ElasticEdgeTests: ScreenTestCase {
                 """)
                 for _ in 0..<12 { pull(screen, dy) }
                 let pulled = try offset(screen)
-                XCTAssertNotEqual(try list(screen).overscrollY, 0, anchor)
+                XCTAssertNotEqual(try screen.shownPull(of: list(screen)), 0, anchor)
                 if lifts { XCTAssertTrue(screen.lift()) }
                 screen.send("more")
                 frame(screen, after: 0)

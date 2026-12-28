@@ -550,7 +550,10 @@ public final class LoomRowMotion {
         LoomLayerTransaction.commit()
     }
 
-    private func fadeIn(_ layer: CALayer) { layer.add(Self.opacity(from: 0, to: layer.opacity, duration: policy.duration), forKey: Self.fadeKey) }
+    private func fadeIn(_ layer: CALayer) {
+        guard layer.opacity > 0 else { return }
+        layer.add(Self.opacity(from: 0, to: layer.opacity < 1 ? nil : 1, duration: policy.duration), forKey: Self.fadeKey)
+    }
 
     package static func cancelEntrance(of element: Element? = nil, in view: some LoomRowMotionHost, shownBy shown: [CALayer]?) {
         let layers = shown ?? element.map { renderLayers(in: $0) } ?? []
@@ -569,8 +572,8 @@ public final class LoomRowMotion {
         layer.add(animation, forKey: Self.fadeKey)
     }
 
-    private static func opacity(from: Float, to: Float, duration: Double) -> CABasicAnimation {
-        let animation = CABasicAnimation("opacity", from: NSNumber(value: from), to: NSNumber(value: to), seconds: duration, curve: .init(name: .easeOut))
+    private static func opacity(from: Float, to: Float?, duration: Double) -> CABasicAnimation {
+        let animation = CABasicAnimation("opacity", from: NSNumber(value: from), to: to.map(NSNumber.init(value:)), seconds: duration, curve: .init(name: .easeOut))
         animation.fillMode = .forwards
         return animation
     }

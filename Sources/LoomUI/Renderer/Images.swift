@@ -136,6 +136,10 @@ public final class Images {
             guard let (size, weight) = Screen.rustResourceOwner?.theme.fonts[String(cString: name)] else { return LoomPageFont() }
             return LoomPageFont(size: Double(size), weight: Palette.weight(weight))
         }
+        loom_host_page_family_source { weight, isHost in
+            let spec = FontSpec(weight: LoomFontWeight(number: weight).name, design: isHost ? FontSpec.designCode(.string("app")) : 0)
+            Screen.rustResourceOwner?.theme.face(spec).family.withCString(loom_host_page_family)
+        }
         loom_host_page_text_emoji_source { host, generation in
             guard let view = Screen.rustResourceOwner?.hostingView, let text = view.hostText(id: String(cString: host)), text.generation == generation else { return }
             let items = text.layout.emojiRects.filter { !$0.id.isEmpty && !$0.id.contains("\n") }
@@ -478,6 +482,11 @@ public final class Images {
                 let old = HostPicture(id: leaving.id, scale: leaving.scale).size
                 (image.leaving, image.leaving_width, image.leaving_height, image.arrival) = (leaving.id, old.width, old.height, leaving.arrival)
             }
+            return image
+        }
+        if let id = painter.artworks[name] {
+            var image = LoomPageImage()
+            (image.id, image.width, image.height, image.has_tint) = (id, size.width, size.height, true)
             return image
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }

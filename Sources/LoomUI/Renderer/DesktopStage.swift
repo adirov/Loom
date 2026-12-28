@@ -359,13 +359,27 @@ extension Screen: LoomViewSurface {
     public func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started, gesture: liveScrollIsGesture) }
     public func isScrollTouched(_ element: Element) -> Bool { Self.touchedScroll === element }
     public func isGliding(_ element: Element) -> Bool { glideOwner.map { $0.element === element && $0.time != nil } ?? false }
-    public func skipNextAppearances() { painter.transitions.quiet = true }
+    public func skipNextAppearances() {
+        painter.transitions.quiet = true
+        #if os(Linux) || os(Windows)
+        hostedPage?.skipNextEntrances()
+        #endif
+    }
     public func finishMotion(of element: Element) {
         painter.animations.land(element)
         painter.transitions.drop(element)
+        #if os(Linux) || os(Windows)
+        hostedPage?.land(element)
+        #endif
         loom_host_redraw()
     }
-    public func shownOpacity(of element: Element) -> Double { painter.animations.shownOpacity(of: element) ?? Look.opacity(element) }
+    public func shownOpacity(of element: Element) -> Double {
+        #if os(Linux) || os(Windows)
+        let isInHost = painter.presentedElements?().contains { host in sequence(first: element, next: \.parent).contains { $0 === host } } == true
+        if drawsRustPage, !isInHost, let shown = hostedPage?.shownOpacity(of: element) { return shown }
+        #endif
+        return painter.animations.shownOpacity(of: element) ?? Look.opacity(element)
+    }
     public func textLink(at point: CGPoint) -> (element: Element, target: String)? { link(at: point).map { ($0.0, $0.1) } }
 
     public func stopGlide(of element: Element) {

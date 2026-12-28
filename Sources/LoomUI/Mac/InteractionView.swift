@@ -83,7 +83,12 @@ extension LoomView {
             var target = CATransform3DMakeScale(press.m11, press.m22, 1)
             (target.m41, target.m42) = (shift.x, shift.y)
             if let glass, let tier = glass.surface?.hostedGlass?.group {
+                glass.pressTransform = CATransform3DIsIdentity(press) ? nil : press
                 LoomGlassMemberPress.apply(to: glass, in: tier, transform: target, spring: spring)
+                continue
+            }
+            if let glass, glass.surface?.hostedGlass != nil, key == LoomGlassTouch.key {
+                LoomGlassTouch.apply(glass, CATransform3DIsIdentity(press) ? nil : press, spring: spring)
                 continue
             }
             a.fromValue = NSValue(caTransform3D: CATransform3DConcat(layer.presentation()?.transform ?? layer.transform, CATransform3DInvert(layer.transform)))

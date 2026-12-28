@@ -44,32 +44,30 @@ impl Kept {
 }
 
 #[derive(Default)]
-pub struct Showing(u64);
+pub struct Showing(Vec<u32>);
 
 impl Showing {
-    fn mark(pane: u32) -> u64 {
-        1 << (pane % u64::BITS)
-    }
-
     pub fn show(&mut self) {
-        self.0 |= Self::mark(current());
+        if !self.is_here() {
+            self.0.push(current());
+        }
     }
 
     pub fn is_here(&self) -> bool {
-        self.0 & Self::mark(current()) != 0
+        self.0.contains(&current())
     }
 
     pub fn sweep(&mut self) -> bool {
-        let (here, was_here) = (Self::mark(current()), self.is_here());
-        self.0 &= !here;
-        if self.0 != 0 {
+        let (here, was_here) = (current(), self.is_here());
+        self.0.retain(|&pane| pane != here);
+        if !self.0.is_empty() {
             self.forget_closed();
         }
-        was_here || self.0 != 0
+        was_here || !self.0.is_empty()
     }
 
     fn forget_closed(&mut self) {
-        self.0 &= OPEN.with_borrow(|open| open.iter().fold(0, |marks, pane| marks | Self::mark(pane.id)));
+        OPEN.with_borrow(|open| self.0.retain(|id| open.iter().any(|pane| pane.id == *id)));
     }
 }
 
@@ -513,7 +511,7 @@ mod tests {
         cx.run_until_parked();
     }
 
-    fn two(test: impl FnOnce(&mut TestAppContext, AnyWindowHandle, AnyWindowHandle)) {
+    fn two_panes(second_id: u32, test: impl FnOnce(&mut TestAppContext, AnyWindowHandle, AnyWindowHandle)) {
         let _guard = media::tests::exclusive();
         surface::recycle();
         window::install_hooks(frame, mouse, scroll, key);
@@ -521,7 +519,7 @@ mod tests {
         loom_host_on_window(shown, closed);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let first = cx.open_window(size(px(480.), px(320.)), window::screen_view).into();
-        let second = cx.open_window(size(px(300.), px(200.)), window::screen_view).into();
+        let second = cx.open_window(size(px(300.), px(200.)), move |window, cx| window::pane_view(second_id, window, cx)).into();
         draw(&mut cx, first);
         draw(&mut cx, second);
         GOT.take();
@@ -533,6 +531,10 @@ mod tests {
         media::reset();
         assert_eq!(surface::live(), 0);
         assert!(windows().is_empty() && KEPT.with_borrow(HashMap::is_empty));
+    }
+
+    fn two(test: impl FnOnce(&mut TestAppContext, AnyWindowHandle, AnyWindowHandle)) {
+        two_panes(1, test);
     }
 
     fn moves(cx: &mut TestAppContext, window: AnyWindowHandle, x: f32) {
@@ -776,19 +778,21 @@ mod tests {
 
     #[test]
     fn a_frame_of_one_window_keeps_the_background_of_the_other() {
-        two(|cx, first, second| {
-            let id = picture();
-            let mut texture = || {
-                [first, second].into_iter().for_each(|window| draw(cx, window));
-                media::texture_id(id)
-            };
-            paints(move |pane| if pane == 0 { pattern(id) });
-            let shown = texture();
-            assert!(shown.is_some());
-            assert_eq!([texture(), texture()], [shown, shown]);
-            paints(|_| {});
-            assert_eq!(texture(), None);
-        });
+        for second_id in [1, 64] {
+            two_panes(second_id, |cx, first, second| {
+                let id = picture();
+                let mut texture = || {
+                    [first, second].into_iter().for_each(|window| draw(cx, window));
+                    media::texture_id(id)
+                };
+                paints(move |pane| if pane == 0 { pattern(id) });
+                let shown = texture();
+                assert!(shown.is_some());
+                assert_eq!([texture(), texture()], [shown, shown]);
+                paints(|_| {});
+                assert_eq!(texture(), None);
+            });
+        }
     }
 
     #[test]
@@ -840,20 +844,22 @@ mod tests {
 
     #[test]
     fn the_pictures_of_a_closed_window_go_with_the_next_frame() {
-        two(|cx, first, second| {
-            let [sharp, tiled] = [picture(), picture()];
-            paints(move |pane| {
-                if pane == 1 {
-                    image(sharp, RED, 20.);
-                    pattern(tiled);
-                }
+        for second_id in [1, 64] {
+            two_panes(second_id, |cx, first, second| {
+                let [sharp, tiled] = [picture(), picture()];
+                paints(move |pane| {
+                    if pane == second_id {
+                        image(sharp, RED, 20.);
+                        pattern(tiled);
+                    }
+                });
+                [second, first].into_iter().for_each(|window| draw(cx, window));
+                assert!(tints(sharp) == [RED] && media::texture_id(tiled).is_some());
+                close(cx, second);
+                draw(cx, first);
+                assert!(tints(sharp).is_empty() && media::texture_id(tiled).is_none());
             });
-            [second, first].into_iter().for_each(|window| draw(cx, window));
-            assert!(tints(sharp) == [RED] && media::texture_id(tiled).is_some());
-            close(cx, second);
-            draw(cx, first);
-            assert!(tints(sharp).is_empty() && media::texture_id(tiled).is_none());
-        });
+        }
     }
 
     #[test]

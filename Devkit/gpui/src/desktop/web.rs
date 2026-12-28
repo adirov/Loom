@@ -3,9 +3,10 @@ use gpui::Modifiers;
 use loom_win32_shell::web::{Area, Client, Event, Navigation, Options, Page, Reply, Response, available};
 use safer_ffi::prelude::*;
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
+    time::Duration,
 };
 use winsafe::{GetKeyState, co};
 
@@ -30,6 +31,7 @@ const USER: u32 = 1;
 const REDIRECT: u32 = 2;
 const BODY: u32 = 4;
 const FRAME: u32 = 8;
+const PATIENCE: Duration = Duration::from_secs(5);
 
 type Allows = extern "C" fn(u32, u64, i32, u32, char_p::Raw) -> bool;
 type Takes = extern "C" fn(u32, u32, u32) -> bool;
@@ -44,6 +46,7 @@ enum Waiting {
 thread_local! {
     static HOOKS: Cell<Option<(Allows, Takes, Receive)>> = const { Cell::new(None) };
     static PAGES: RefCell<HashMap<u32, Rc<Page>>> = RefCell::default();
+    static SPARE: RefCell<Option<(Owner, Rc<Page>)>> = RefCell::default();
     static WAITING: RefCell<HashMap<(u32, u64), Waiting>> = RefCell::default();
     static TICKET: Cell<u64> = const { Cell::new(0) };
 }
@@ -114,6 +117,34 @@ impl Client for Bridge {
     }
 }
 
+#[derive(Clone, Default)]
+struct Owner(Rc<OnceCell<Bridge>>);
+
+impl Client for Owner {
+    fn allows(&self, navigation: Navigation) -> bool {
+        self.0.get().is_some_and(|bridge| bridge.allows(navigation))
+    }
+
+    fn takes(&self, key: u32, repeats: bool) -> bool {
+        self.0.get().is_some_and(|bridge| bridge.takes(key, repeats))
+    }
+
+    fn receive(&self, event: Event) {
+        if let Some(bridge) = self.0.get() {
+            bridge.receive(event);
+        }
+    }
+}
+
+fn open(options: Options) -> Option<(Owner, Rc<Page>)> {
+    let spare = SPARE.with_borrow_mut(|spare| spare.take_if(|(_, page)| page.take(&options)));
+    spare.or_else(|| {
+        let owner = Owner::default();
+        let page = Page::open(options, Box::new(owner.clone())).ok()?;
+        Some((owner, page))
+    })
+}
+
 fn page(id: u32) -> Option<Rc<Page>> {
     PAGES.with_borrow(|pages| pages.get(&id).cloned())
 }
@@ -178,9 +209,9 @@ pub fn loom_web_open(
         transparent,
         schemes: schemes.to_str().split_whitespace().map(str::to_owned).collect(),
     };
-    let Ok(page) = Page::open(options, Box::new(Bridge(id))) else { return false };
+    let Some((owner, page)) = open(options) else { return false };
     PAGES.with_borrow_mut(|pages| pages.insert(id, page));
-    true
+    owner.0.set(Bridge(id)).is_ok()
 }
 
 #[ffi_export]
@@ -288,21 +319,12 @@ pub fn loom_web_close(id: u32) {
 
 #[ffi_export]
 pub fn loom_web_clear_cache(folder: char_p::Ref<'_>) {
-    struct Silent;
-    impl Client for Silent {
-        fn allows(&self, _: Navigation) -> bool {
-            false
-        }
-        fn takes(&self, _: u32, _: bool) -> bool {
-            false
-        }
-        fn receive(&self, _: Event) {}
+    let spare = open(Options { folder: folder.to_string(), transparent: true, ..Default::default() });
+    if let Some((_, page)) = &spare {
+        page.clear_cache();
+        page.keep_for(PATIENCE);
     }
-    let options = Options { folder: folder.to_string(), ..Default::default() };
-    if let Ok(page) = Page::open(options, Box::new(Silent)) {
-        let kept = page.clone();
-        page.clear_cache(move || kept.close());
-    }
+    drop(SPARE.replace(spare));
 }
 
 #[cfg(test)]
@@ -337,7 +359,7 @@ mod tests {
         false
     }
 
-    fn in_a_window<T: 'static>(name: &str, check: impl AsyncFnOnce(HWND, &mut AsyncApp) -> T + 'static) -> Option<T> {
+    fn in_a_window<T: 'static>(name: &str, follows: bool, check: impl AsyncFnOnce(HWND, &mut AsyncApp) -> T + 'static) -> Option<T> {
         let folder = std::env::temp_dir().join(format!("loom_web_{name}_{}", std::process::id()));
         let name = char_p::Box::try_from(folder.to_string_lossy().into_owned()).unwrap();
         let known = Rc::new(Cell::new(None));
@@ -351,9 +373,14 @@ mod tests {
                 let handle = loom_window_handle(panes::current());
                 if let Some(window) = processes::find(handle).filter(|_| opened) {
                     let area = WebArea { x: INSET, y: INSET, width: 300, height: 200 };
-                    loom_web_open(PAGE, name.as_ref(), c"".into(), c"".into(), true, false, false);
+                    if follows {
+                        loom_web_clear_cache(name.as_ref());
+                    }
+                    let spare = SPARE.with_borrow(|spare| spare.as_ref().map(|(_, page)| Rc::as_ptr(page)));
+                    loom_web_open(PAGE, name.as_ref(), c"".into(), c"".into(), !follows, false, follows);
+                    let is_taken = spare.is_some() && spare == page(PAGE).map(|page| Rc::as_ptr(&page));
                     loom_web_place(PAGE, handle, area, area, f64::from(window.GetDpiForWindow()) / 96., [area; 0][..].into(), true);
-                    found.set(Some(check(window, cx).await));
+                    found.set(Some(check(window, cx).await).filter(|_| is_taken == follows));
                     loom_web_close(PAGE);
                 }
                 cx.update(|cx| cx.quit());
@@ -370,9 +397,34 @@ mod tests {
     }
 
     #[test]
+    fn a_page_opens_in_the_one_that_cleared_the_cache() {
+        thread_local!(static TITLES: RefCell<Vec<u32>> = RefCell::default());
+        extern "C" fn allows(_: u32, _: u64, _: i32, _: u32, _: char_p::Raw) -> bool {
+            true
+        }
+        extern "C" fn takes(_: u32, _: u32, _: u32) -> bool {
+            false
+        }
+        extern "C" fn receive(id: u32, kind: u32, _: u64, _: i32, _: char_p::Raw, _: char_p::Raw) {
+            if kind == TITLE {
+                TITLES.with_borrow_mut(|titles| titles.push(id));
+            }
+        }
+        if available() {
+            let known = in_a_window("follows", true, async |window, cx| {
+                loom_web_observe(allows, takes, receive);
+                loom_web_navigate(PAGE, c"data:text/html,<title>new</title>".into());
+                let is_shown = finds("document.title=='new'", cx).await && knows_its_place(&window, cx).await;
+                (is_shown, TITLES.take().contains(&PAGE))
+            });
+            assert_eq!(known, Some((true, true)));
+        }
+    }
+
+    #[test]
     fn a_page_learns_that_its_window_moved() {
         if available() {
-            let known = in_a_window("moved", async |window, cx| {
+            let known = in_a_window("moved", false, async |window, cx| {
                 let before = knows_its_place(&window, cx).await;
                 let flags = co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::NOZORDER;
                 let moved = window.SetWindowPos(HwndPlace::None, POINT::with(400, 250), SIZE::default(), flags).is_ok();
@@ -386,7 +438,7 @@ mod tests {
     fn a_page_rests_while_its_window_cannot_be_seen() {
         if available() {
             let states = [(co::SW::SHOWNOACTIVATE, false), (co::SW::SHOWMINNOACTIVE, true), (co::SW::SHOWNOACTIVATE, false), (co::SW::HIDE, true), (co::SW::SHOWNA, false)];
-            let known = in_a_window("rests", async move |window, cx| {
+            let known = in_a_window("rests", false, async move |window, cx| {
                 let mut known = Vec::new();
                 for (state, rests) in states {
                     window.ShowWindow(state);

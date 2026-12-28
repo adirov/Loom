@@ -382,3 +382,76 @@ fn cli_renders_and_reports_edited_variants_from_one_source() {
     assert_eq!(fs::read_to_string(prelude).unwrap(), prelude_source);
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn cli_loads_sidecar_libraries_json_for_screen_previews() {
+    use loom_render::{Frame, picture_layer::PictureLayer};
+    use loom_runtime::layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{TextHost, TextItem},
+    };
+    use loom_tools::runner::previews::command_with_host;
+
+    struct Host(Vec<String>);
+    impl TextHost for Host {
+        fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
+            self.0.push(item.text.to_owned());
+            TextAnswer {
+                size: Size {
+                    width: (item.text.chars().count() as f64 * 8.).min(max_width),
+                    height: 16.,
+                },
+                reusable: true,
+            }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+
+    let folder = std::env::temp_dir().join(format!("loom-previews-sidecar-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let source_path = folder.join("shop.loom");
+    let libraries_path = folder.join("shop.libraries.json");
+    let mock_path = folder.join("shop.mock.json");
+    let output_path = folder.join("sheet.png");
+    let library = r#"{"name":"shop","summary":"Test shop library","functions":[{"name":"shop.price","parameters":["item"],"optional":0,"kind":"pure","access":"app","summary":"Returns formatted price"}]}"#;
+    fs::write(
+        &source_path,
+        "import shop\nVStack { Text(shop.price(1)).id(\"price\") }\n",
+    )
+    .unwrap();
+    fs::write(&libraries_path, library).unwrap();
+    fs::write(&mock_path, r#"{"libraries":{"shop.price":"42 USD"}}"#).unwrap();
+
+    let args = vec![
+        source_path.to_string_lossy().into_owned(),
+        r#"[{"label":"Price"}]"#.into(),
+        output_path.to_string_lossy().into_owned(),
+        "--json".into(),
+    ];
+    let mut host = Host(Vec::new());
+    let result = command_with_host(&args, |shot| {
+        shot.preview_raster(&mut host, |surface, _| {
+            PictureLayer::covering(Frame {
+                width: f64::from(surface.width * surface.scale),
+                height: f64::from(surface.height * surface.scale),
+                ..Frame::default()
+            })
+            .map_err(|error| format!("{error:?}"))
+        })
+    })
+    .unwrap();
+
+    let report = json::parse(&result).unwrap();
+    assert_eq!(report.field("ok"), &Value::Bool(true));
+    assert_eq!(report.field("variants").as_list().unwrap().len(), 1);
+    assert!(host.0.iter().any(|text| text == "42 USD"));
+    assert!(
+        fs::read(&output_path)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n")
+    );
+    fs::remove_dir_all(folder).unwrap();
+}

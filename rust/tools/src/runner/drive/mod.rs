@@ -397,24 +397,21 @@ pub(super) fn inspected_rows(
             fields.set("source", source)
         }
         let mut clips = vec![];
-        let mut visible = shared(frame, bounds);
-        if !contains(bounds, frame) {
-            clips.push(Value::string("viewport"))
-        }
-        for parent in screen.ancestors(i).skip(1) {
-            if !scrolls(screen, parent) && !screen.flag(parent, PropKey::Clip) {
-                continue;
-            }
-            let clip = drawn[parent].frame;
-            visible = visible.and_then(|v| shared(v, clip));
-            if !contains(clip, frame) {
-                clips.push(Value::string(&name_of(screen, parent)));
-            }
-        }
+        let reach = drawn_reach(
+            screen,
+            i,
+            |index| drawn[index].frame,
+            |clip| {
+                clips.push(match clip {
+                    Some(parent) => Value::string(&name_of(screen, parent)),
+                    None => Value::string("viewport"),
+                })
+            },
+        );
         if !clips.is_empty() {
             fields.set("clippedBy", Value::list(clips))
         }
-        fields.set("visible", Value::Bool(visible.is_some() && !hidden));
+        fields.set("visible", Value::Bool(reach.visible && !hidden));
         if !meets(frame.x, frame.width, bounds.width)
             || !meets(frame.y, frame.height, bounds.height)
         {
@@ -491,6 +488,46 @@ pub(super) fn inspected_rows(
     }
     Ok(result)
 }
+pub(super) struct Reach {
+    pub frame: Frame,
+    pub visible: bool,
+    pub clipped_by: Option<(usize, bool)>,
+}
+
+pub(super) fn drawn_reach(
+    screen: &Screen<'_>,
+    i: usize,
+    drawn: impl Fn(usize) -> Frame,
+    mut clipped: impl FnMut(Option<usize>),
+) -> Reach {
+    let frame = drawn(i);
+    let bounds = bounds(screen);
+    let mut visible = shared(frame, bounds);
+    let mut clipped_by = None;
+    if !contains(bounds, frame) {
+        clipped(None);
+    }
+    for parent in screen.ancestors(i).skip(1) {
+        let scroll = scrolls(screen, parent);
+        if !scroll && !screen.flag(parent, PropKey::Clip) {
+            continue;
+        }
+        let clip = drawn(parent);
+        visible = visible.and_then(|v| shared(v, clip));
+        if !contains(clip, frame) {
+            clipped(Some(parent));
+            if clipped_by.is_none() && shared(frame, clip).is_none() {
+                clipped_by = Some((parent, scroll));
+            }
+        }
+    }
+    Reach {
+        frame,
+        visible: visible.is_some(),
+        clipped_by,
+    }
+}
+
 fn meets(start: f64, length: f64, limit: f64) -> bool {
     start == 0. || start < limit && start + length > 0.
 }
@@ -543,7 +580,7 @@ fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Resu
         .find(|r| r.fields.string("path") == Some(path))
         .ok_or_else(|| format!("stale element {path}"))?;
     let id = string(screen, row.index, PropKey::Id);
-    if let Some(reason) = screen.hidden_reason(row.index, &id, false) {
+    if let Some(reason) = screen.hidden_reason(row.index, &id, false, None) {
         return Err(reason);
     }
     if !row.fields.field("visible").is_truthy() {
