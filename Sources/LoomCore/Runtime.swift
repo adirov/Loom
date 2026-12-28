@@ -1038,6 +1038,11 @@ public final class Element {
         }
     }
 
+    package func forEachInSubtree(_ body: (Element) -> Void) {
+        body(self)
+        forEachDescendant(body)
+    }
+
     package func descendant(id: String) -> Element? {
         for child in children {
             if child.style.id == id { return child }
