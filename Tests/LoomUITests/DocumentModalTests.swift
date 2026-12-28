@@ -11,9 +11,7 @@ final class DocumentModalTests: XCTestCase {
         override func sendEvent(_ event: NSEvent) {}
     }
 
-    private final class Field: NSView {
-        override var acceptsFirstResponder: Bool { true }
-    }
+    private final class Field: NSView { override var acceptsFirstResponder: Bool { true } }
 
     private final class Morph: LoomDocumentModalMorphing {
         var isOpening = true
@@ -41,10 +39,6 @@ final class DocumentModalTests: XCTestCase {
         }
         func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) { log.append(modal == nil ? "detached" : "attached") }
         func modalLoad() { log.append("load") }
-        func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void {
-            ready()
-            return {}
-        }
         func modalWillAppear() { log.append("willAppear") }
         func modalDidAppear(_ animated: Bool) { log.append("didAppear \(animated)") }
         func modalWillDisappear() { log.append("willDisappear") }
@@ -69,22 +63,27 @@ final class DocumentModalTests: XCTestCase {
         super.tearDown()
     }
 
-    private func window() -> QuietWindow {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+    private func window(height: CGFloat = 400) -> QuietWindow {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: height))
         root.wantsLayer = true
-        let window = QuietWindow(root)
-        return window
+        return QuietWindow(root)
     }
 
-    private func content() throws -> Content {
-        Content(try LoomCompiler.compile("""
-        state requested = [200, 120]
+    private func content(width: Int = 200, height: Int = 120, header: Int = 0, actions: String = "", motion: String = "") throws -> Content {
+        let content = Content(try LoomCompiler.compile("""
+        state requested = [\(width), \(height)]
+        \(actions)
         ZStack(alignment: .topLeading) {
-            VStack {
+            ZStack {
+                Spacer().fillWidth().fillHeight().id("modal.page")
                 Media("modal:content").fillWidth().fillHeight().id("modal.content")
-            }.frame(width: requested[0], height: requested[1]).id("modal.container")
+            }.frame(width: requested[0], height: requested[1] + \(header)).id("modal.container")
+            \(motion)
         }.fillWidth().fillHeight()
         """))
+        content.modalSize = CGSize(width: width, height: height)
+        content.view.frame.size = content.modalSize
+        return content
     }
 
     private func press(_ code: UInt16, in window: NSWindow) throws {
@@ -122,6 +121,21 @@ final class DocumentModalTests: XCTestCase {
         close(below)
         XCTAssertTrue(window.firstResponder === field.currentEditor())
         XCTAssertNotNil(field.currentEditor())
+    }
+
+    func testContentResizeBeforeAndAfterShowingModalChrome() throws {
+        let window = window(height: 1000), content = try content(width: 360, height: 200, header: 36)
+        let modal = LoomDocumentModal(content: content, window: window, animated: false)
+        defer { close(modal) }
+        for height: CGFloat in [727, 871] {
+            let page = CGRect(x: 0, y: 0, width: 360, height: height + 36)
+            modal.resize(to: CGSize(width: 360, height: height), animated: height == 871)
+            if height == 727 { modal.show() }
+            XCTAssertEqual(modal.rootView.pageFrame, page)
+            XCTAssertEqual(modal.rootView.containerFrame, page)
+            XCTAssertEqual(modal.rootView.containerHost.frame, page)
+            XCTAssertEqual(content.view.frame, page)
+        }
     }
 
     func testAModalAppearsResizesAndLeavesItsWindow() throws {
@@ -288,21 +302,16 @@ final class DocumentModalTests: XCTestCase {
     }
 
     private func flyingModal(in window: NSWindow) throws -> LoomDocumentModal {
-        let document = try LoomCompiler.compile("""
-        state requested = [200, 120]
+        let content = try content(actions: """
         state moves = nil
         state flight = nil
         on dismiss(kind, layer) { moves = ["done": "chrome"] }
         on fly(steps) { flight = steps }
-        ZStack(alignment: .topLeading) {
-            VStack {
-                Media("modal:content").fillWidth().fillHeight().id("modal.content")
-            }.frame(width: requested[0], height: requested[1]).id("modal.container")
-            Rect().frame(width: 1, height: 1).keyframes(opacity: moves == nil ? [] : [1, 0], duration: 0.05).id("modal.motion.chrome")
-            Rect().frame(width: 1, height: 1).keyframes(x: flight == nil ? [] : [0, 5], duration: 0.05).id("modal.motion.flight")
-        }.fillWidth().fillHeight()
+        """, motion: """
+        Rect().frame(width: 1, height: 1).keyframes(opacity: moves == nil ? [] : [1, 0], duration: 0.05).id("modal.motion.chrome")
+        Rect().frame(width: 1, height: 1).keyframes(x: flight == nil ? [] : [0, 5], duration: 0.05).id("modal.motion.flight")
         """)
-        let modal = LoomDocumentModal(content: Content(document), window: window, animated: false)
+        let modal = LoomDocumentModal(content: content, window: window, animated: false)
         modal.show()
         return modal
     }

@@ -51,25 +51,55 @@ pub struct YTicks {
     pub ticks: Vec<YTick>,
 }
 
-fn components(value: f64, currency: &str) -> (f64, &'static str, usize) {
-    if currency == "TON" {
-        return (value / 1_000_000_000.0, "", 9);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    Plain,
+    Ton,
+    Currency,
+}
+
+impl Unit {
+    fn new(currency: &str) -> Self {
+        match currency {
+            "" => Self::Plain,
+            "TON" => Self::Ton,
+            _ => Self::Currency,
+        }
     }
-    match value.abs() {
-        size if currency.is_empty() && size >= 1_000_000.0 => (value / 1_000_000.0, "M", 6),
-        size if currency.is_empty() && size >= 10_000.0 => (value / 1_000.0, "K", 3),
-        _ => (value, "", 0),
+
+    fn parts(self, value: f64) -> (f64, u32, usize) {
+        match value.abs() {
+            _ if self == Self::Ton => (value / 1_000_000_000.0, 0, 9),
+            size if self == Self::Plain && size >= 1_000_000.0 => (value / 1_000_000.0, 2, 6),
+            size if self == Self::Plain && size >= 10_000.0 => (value / 1_000.0, 1, 3),
+            _ => (value, 0, 0),
+        }
     }
 }
 
-pub fn vertical_ticks(scale: VerticalScale, displayed: Span, currency: &str, rate: Option<f64>) -> YTicks {
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ValueTick {
+    pub value: f64,
+    pub normalized_y: f64,
+    pub shown: f64,
+    pub suffix: u32,
+}
+
+pub fn value_ticks(
+    scale: VerticalScale,
+    displayed: Span,
+    unit: Unit,
+    rate: Option<f64>,
+    mut add: impl FnMut(ValueTick),
+) -> usize {
     let span = displayed.upper - displayed.lower;
     if span <= 0.0 || span.is_nan() || scale.count == 0 {
-        return YTicks::default();
+        return 0;
     }
-    let ton = currency == "TON";
+    let ton = unit == Unit::Ton;
     let last = scale.start + (scale.count - 1) as f64 * scale.step;
-    let shift = components(max(scale.start.abs(), last.abs()), currency).2;
+    let shift = unit.parts(max(scale.start.abs(), last.abs())).2;
     let mut fraction_digits = if ton { 9 } else { scale.fraction_digits };
     if !ton && shift > 0 && scale.step > 0.0 {
         let digits = shift as f64 - scale.step.log10();
@@ -77,21 +107,29 @@ pub fn vertical_ticks(scale: VerticalScale, displayed: Span, currency: &str, rat
             fraction_digits = digits.ceil() as usize + 1;
         }
     }
-    let tick = |index: usize| {
-        let value = scale.start + index as f64 * scale.step;
-        if ton && value != value.round() {
-            return None;
+    for value in (0..scale.count).map(|index| scale.start + index as f64 * scale.step) {
+        if !ton || value == value.round() {
+            let (shown, suffix, _) = match rate {
+                Some(rate) => (if ton { value / 1_000_000_000.0 } else { value } * rate, 0, 0),
+                None => unit.parts(value),
+            };
+            add(ValueTick { value, normalized_y: (value - displayed.lower) / span, shown, suffix });
         }
+    }
+    fraction_digits
+}
+
+pub fn vertical_ticks(scale: VerticalScale, displayed: Span, currency: &str, rate: Option<f64>) -> YTicks {
+    let unit = Unit::new(currency);
+    let mut ticks = Vec::new();
+    let fraction_digits = value_ticks(scale, displayed, unit, rate, |tick| {
         let label = match rate {
-            Some(rate) => TickLabel::Text(usd_amount(if ton { value / 1_000_000_000.0 } else { value } * rate)),
-            None => {
-                let (value, suffix, _) = components(value, currency);
-                TickLabel::Decimal { value, suffix }
-            }
+            Some(_) => TickLabel::Text(usd_amount(tick.shown)),
+            None => TickLabel::Decimal { value: tick.shown, suffix: ["", "K", "M"][tick.suffix as usize] },
         };
-        Some(YTick { value, normalized_y: (value - displayed.lower) / span, label })
-    };
-    YTicks { groups_digits: !ton, fraction_digits, ticks: (0..scale.count).filter_map(tick).collect() }
+        ticks.push(YTick { value: tick.value, normalized_y: tick.normalized_y, label });
+    });
+    YTicks { groups_digits: unit != Unit::Ton, fraction_digits, ticks }
 }
 
 pub fn resolved_x_format(format: XFormat, x: &[f64], step_interval: f64) -> XFormat {

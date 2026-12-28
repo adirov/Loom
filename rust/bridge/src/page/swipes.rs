@@ -34,6 +34,41 @@ pub(super) fn call(session: &Session<'_>, change: &Change) -> Option<Call> {
     Some(Call { row: place(session, instance)?, reply })
 }
 
+pub(super) struct KeyCall {
+    control: (InstanceId, u32),
+    does: KeyAct,
+}
+
+enum KeyAct {
+    Press,
+    Pick(i64),
+    Adjust(bool),
+}
+
+pub(super) fn key_call(session: &Session<'_>, change: &Change) -> Option<KeyCall> {
+    let (instance, does) = match *change {
+        Change::Activate { instance, .. } => (instance, KeyAct::Press),
+        Change::Pick { instance, index } => (instance, KeyAct::Pick(index.try_into().ok()?)),
+        Change::Adjust { instance, direction } => (instance, KeyAct::Adjust(direction > 0)),
+        _ => return None,
+    };
+    Some(KeyCall { control: place(session, instance)?, does })
+}
+
+pub(super) fn write_keys(w: &mut Writer, calls: Vec<KeyCall>) -> Option<()> {
+    w.count(calls.len())?;
+    for KeyCall { control, does } in calls {
+        w.open(3)?;
+        w.place(control)?;
+        match does {
+            KeyAct::Press => w.byte(0)?,
+            KeyAct::Pick(index) => w.whole(index)?,
+            KeyAct::Adjust(up) => w.flag(up)?,
+        }
+    }
+    Some(())
+}
+
 impl Writer {
     fn open(&mut self, count: usize) -> Option<()> {
         self.byte(6)?;

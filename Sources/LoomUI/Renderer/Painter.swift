@@ -2013,7 +2013,7 @@ public final class Painter {
         case .progress: progress(e, c, inner)
         case .spinner: spinnerFins(e, &look.pause, c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
         case .infiniteProgress: infinite(e, c, bounds, visible)
-        case .radialProgress: radial(e, c, bounds)
+        case .radialProgress: radial(e, c, bounds, visible)
         case .pieChart: pieChart(e, c, bounds)
         case .fireTimer: fireTimer(e, c, bounds, visible, sendsEvents: !drawsGone && !isBetweenFrames)
         case .textField, .searchField: input(e, c, bounds)

@@ -442,8 +442,8 @@ struct Batch<'a> {
     exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
     exit_shadows: std::collections::BTreeMap<usize, f64>,
-    lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
-    joined: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
+    lenses: Vec<(std::rc::Rc<gpui::BackdropEffect>, std::rc::Rc<exit_groups::Lens>)>,
+    joined: Vec<exit_groups::Joined>,
     waves: Vec<(usize, exit_groups::Wave)>,
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
@@ -453,6 +453,7 @@ struct Batch<'a> {
     sweeps: Vec<(usize, std::rc::Rc<scene_batch::Sweep>)>,
     stops: Vec<(usize, Frame, f64)>,
     wholes: Vec<exit_groups::Whole>,
+    opened: Option<std::rc::Rc<exit_groups::Opened>>,
     blend: Option<super::Blend>,
     keeps_wholes: bool,
     marks: swap_groups::Marks,
@@ -504,6 +505,7 @@ impl<'a> Batch<'a> {
             sweeps: Vec::new(),
             stops: Vec::new(),
             wholes: Vec::new(),
+            opened: None,
             blend: None,
             keeps_wholes: false,
             marks: Default::default(),
@@ -1190,6 +1192,38 @@ impl<'a> Batch<'a> {
                     bounds.height as f32,
                     [].as_slice().into(),
                     0,
+                );
+                result
+            }
+            Layer::Shader { bounds, shader } => {
+                let effect = self.list.shaders[shader as usize];
+                let starts = effect.starts.slice(self.list.shader_floats).ok_or(Error::Index)?;
+                let passes = effect.passes.slice(self.list.shader_floats).ok_or(Error::Index)?;
+                soft::loom_effect_begin(
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    effect.reach,
+                );
+                let result = draw(self, children, opacity);
+                for v in effect.arguments {
+                    crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
+                }
+                for pass in passes.chunks_exact(loom_render::passes::VALUES) {
+                    soft::loom_effect_pass(pass[0], pass[1], pass[2] as u32, pass[3], pass[4], pass[5], pass[6]);
+                }
+                let _ = soft::loom_effect_end(
+                    effect.kind.code(),
+                    effect.time,
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    starts.into(),
+                    effect.columns,
                 );
                 result
             }

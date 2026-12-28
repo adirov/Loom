@@ -8,10 +8,10 @@ class RustPageTestCase: DesktopTextTestCase {
     let window = TestRenderWindow()
 
     func play(_ source: String, inRust: Bool, _ steps: [(Screen) throws -> Void], step: Double = 1.0 / 60, prepare: (Screen) -> Void = { _ in }, inside: (Screen) throws -> Screen = { $0 }, staysInRust: Bool = true, look: @escaping (Screen) -> Void) throws -> Data {
-        let wasOn = RustHostedPage.isOn
+        let previous = (RustHostedPage.isOn, GlassHost.capturing)
         var failure: Error?, clock = 0.0
-        RustHostedPage.isOn = inRust
-        defer { RustHostedPage.isOn = wasOn }
+        (RustHostedPage.isOn, GlassHost.capturing) = (inRust, true)
+        defer { (RustHostedPage.isOn, GlassHost.capturing) = previous }
         let screen = try make(source, held: true)
         prepare(screen)
         let whole = try inside(screen)
@@ -44,6 +44,23 @@ final class RustPageCallsTests: RustPageTestCase {
         XCTAssertEqual(swift.calls, expected, "Swift", line: line)
         XCTAssertEqual(rust.calls, expected, "Rust", line: line)
         XCTAssertEqual(rust.picture, swift.picture, line: line)
+    }
+
+    func testRustAsksTheHostForMoreOncePerListToken() throws {
+        try compare("on loadMore(id) { emit(\"more\", id) }\nScrollView { Rect().frame(height: 20).loadMore(id: \"items\", hasMore: true, loading: false, token: 0) }", [["more items"]])
+    }
+
+    func testRustKeepsThePhysicsClockOfAPageWithoutBodies() throws {
+        let source = """
+        state ticks = 0
+        on tick(dt) { ticks += 1; if ticks == 1 { emit("clock", "start") } }
+        ZStack { Physics(gravity: [0, 0]) { Spacer() }.frame(width: 1, height: 1); Text(str(ticks)) }
+        """
+        try compare(source, [[], ["clock start"]], { _ in })
+    }
+
+    func testRustDrawsUpdatesFromAFrameSource() throws {
+        try compare("import time\nstate ms = 0 from time.frame()\nText(str(ms))", [[]])
     }
 
     func testAPageDrawnByRustTellsOfEveryViewThatComesAndGoes() throws {

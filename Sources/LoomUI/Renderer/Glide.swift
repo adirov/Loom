@@ -237,7 +237,7 @@ extension Screen {
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
         if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }
-        #if DEBUG && (os(Linux) || os(Windows))
+        #if os(Linux) || os(Windows)
         if owner.kind == .page { return turnRustPage(p, dx: dx, dy: dy, precise: true, momentum: 4) == true }
         #endif
         if owner.kind == .field {

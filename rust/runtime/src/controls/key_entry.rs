@@ -3,6 +3,7 @@ use super::{
     characters::{Characters, Clusters},
     field::FieldError,
     input_keys::navigation,
+    keyboard::{COMMAND, OPTION, SHIFT},
 };
 use crate::{
     model::Value,
@@ -112,6 +113,24 @@ pub fn binding(name: &str) -> Action<'static> {
         | "moveParagraphForward"
         | "moveToEndOfDocument"
         | "scrollToEndOfDocument" => command("end"),
+        _ => Ignored,
+    }
+}
+
+pub fn desktop_key(name: &str, flags: u32) -> Action<'static> {
+    use Action::*;
+    let (far, shift) = (flags & (OPTION | COMMAND) != 0, flags & SHIFT != 0);
+    match name {
+        "return" => Submit,
+        "escape" => Pass,
+        "delete" => Command(if far { "deleteToStart" } else { "deleteBackward" }, false),
+        "forwardDelete" => Command(if far { "deleteToEnd" } else { "deleteForward" }, false),
+        "left" => Command(if far { "home" } else { "left" }, shift),
+        "right" => Command(if far { "end" } else { "right" }, shift),
+        "home" | "up" => Command("home", shift),
+        "end" | "down" => Command("end", shift),
+        "a" => Command("selectAll", false),
+        "x" => Command("cut", false),
         _ => Ignored,
     }
 }
@@ -309,6 +328,14 @@ pub fn route(binding: &str, perform: impl FnOnce(&str) -> bool, forward: impl Fn
 }
 
 impl Entry {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn copied(&self) -> Option<String> {
+        Some(self.selected().to_owned()).filter(|text| !text.is_empty())
+    }
+
     pub fn copy(&self, write: impl FnOnce(&str)) {
         let selected = self.selected();
         if !selected.is_empty() {

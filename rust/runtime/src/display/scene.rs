@@ -373,6 +373,10 @@ impl Scene {
         true
     }
 
+    pub(crate) fn touch_color(&mut self, id: InstanceId, frame: Frame, touch: crate::controls::pickers::ColorTouch) -> Option<u32> {
+        self.pickers.get_mut(id)?.touch(frame, touch)
+    }
+
     pub(crate) fn preview_bar(&mut self, id: InstanceId, fraction: Option<f64>) -> bool {
         self.bars.get_mut(id).is_some_and(|bar| bar.preview(fraction))
     }
@@ -1088,6 +1092,17 @@ impl PageLayout {
                 Traversal::Layout(self).show_dragged_row(&scope, grid, into);
             }
             self.draw_outline(into);
+            if self.native_loops && empty(clip) && into.commands.is_empty() {
+                let mut instance = 0;
+                while let Some(element) = self.element(instance) {
+                    let kind = self.layout.tree.n(element).kind;
+                    if kind.is_input() && !self.is_out_of_sight(element) {
+                        let frame = self.shifted_frame(element);
+                        into.commands.push(Command { element, instance: instance as u32, step: Step::Control { kind, frame } });
+                    }
+                    instance += 1;
+                }
+            }
         }
         if let Some(stage) = stage && !into.sample_masks(stage.time).is_empty() && !into.native_loops {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));

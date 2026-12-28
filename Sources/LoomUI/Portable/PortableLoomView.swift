@@ -637,6 +637,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var presentationUpdate: LoomPresentationUpdate<LoomTheme>?
     private(set) var committed = false
     public private(set) var isUpdating = false
+    @_spi(LoomDiagnostics) public var hostedPageRevision: Int? { nil }
     public private(set) var renderPasses = 0
     private var queued = false
 

@@ -2,7 +2,7 @@ use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_w
 use loom_runtime::{controls::Point, layout::tree::Kind, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
-    matches!(Kind::from_code(kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField))
+    Kind::from_code(kind).is_some_and(Kind::is_input)
 }
 
 pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
@@ -12,6 +12,12 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let page = &mut live.page;
     let mut w = Writer(Vec::new());
     match *request {
+        [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
+        [Input::Text("loadMore")] => {
+            for id in page.host_load_more().ok()? {
+                w.string(&id)?;
+            }
+        }
         [Input::Text("native"), Input::List(kinds), ..] => {
             let mut wanted = [false; 256];
             for &kind in kinds {
@@ -31,7 +37,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             });
             let mut state = 0;
             for (at, _) in instances.iter().enumerate().filter(|(_, i)| wanted[usize::from(i.kind)]) {
-                if super::media_slots::is_layer(snapshot.session, at) { continue }
+                if super::media_slots::skip(&snapshot, at) { continue }
                 if !super::media_slots::is_slot(&snapshot, at) { state = 1; break }
                 state = 3;
             }
@@ -119,7 +125,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             }
         }
         [Input::Text("tabRing"), Input::Int(identity)] => {
-            if let Some(at) = instance(page, identity) {
+            if let Some(at) = instance(page, identity).filter(|&at| page.tab_visible(at)) {
                 w.u32(at)?;
                 if let Some(ring) = page.tab_ring(at) {
                     w.floats(&[ring.frame.x, ring.frame.y, ring.frame.width, ring.frame.height, ring.radius])?;
@@ -155,6 +161,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let calls = std::mem::take(&mut live.swipe_calls);
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
+        [Input::Text("keys")] => super::swipes::write_keys(&mut w, std::mem::take(&mut live.key_calls))?,
         [Input::Text("rows"), Input::Int(node)] => {
             super::swipes::rows(&mut w, page.snapshot().ok()?.session, node)?;
         }
@@ -371,6 +378,17 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 }
             }
         }
+        [Input::Text("segmentSelection"), Input::Text(id)] => {
+            let at = page.named_instance(id)? as usize;
+            let snapshot = page.snapshot().ok()?;
+            let name = snapshot.session.instances().get(at)?.identity;
+            let (index, pill, moving) = snapshot.display.drawing()?.strip_selection(name)?;
+            w.count(index.map_or(0, |i| i + 1))?;
+            w.byte(moving.into())?;
+            if let Some(frame) = pill {
+                w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+            }
+        }
         [Input::Text("segmentSlots"), Input::Text(id)] => {
             write_segments(page, page.named_instance(id)?, &mut w)?;
         }
@@ -551,13 +569,11 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             }
         }
         [Input::Text("slidePosition"), Input::Int(instance)] => {
-            let slides = page.slide_targets();
-            let snapshot = page.snapshot().ok()?;
-            let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
-            if !slides.iter().any(|(strip, _)| *strip == scroll) {
-                return None;
+            let (position, from, to, curve) = page.slide_motion(u32::try_from(instance).ok()?)?;
+            w.floats(&[position])?;
+            if let loom_motion::CurveKind::Spring { mass, stiffness, damping, .. } = curve.kind {
+                w.floats(&[from, to, curve.duration, mass, stiffness, damping])?;
             }
-            w.floats(&[snapshot.layout.layout.tree.offset(scroll).x])?;
         }
         [Input::Text("pinRows"), Input::Int(instance)] => {
             let snapshot = page.snapshot().ok()?;
@@ -754,12 +770,22 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[f.x, f.y, f.width, f.height, node.proposal.width, node.proposal.height])?;
             }
         }
-        [Input::Text("openingFrames")] => {
+        [Input::Text(mode @ ("openingFrames" | "hostFrames"))] => {
             use loom_runtime::layout::tree::bit;
             let snapshot = page.snapshot().ok()?;
             let tree = &snapshot.layout.layout.tree;
+            let host = mode == "hostFrames";
+            let mut rows = std::collections::HashMap::<u32, Vec<u32>>::new();
+            let instances = snapshot.session.instances();
+            if host {
+                for item in instances {
+                    if let (Some(parent), Some(index)) = (item.parent, item.row_index) {
+                        rows.entry(parent).or_default().push(index);
+                    }
+                }
+            }
             let mut lazy = None;
-            for (at, item) in snapshot.session.instances().iter().enumerate() {
+            for (at, item) in instances.iter().enumerate() {
                 if let Some(list) = lazy {
                     if item.parent.is_some_and(|parent| parent >= list) {
                         use loom_runtime::layout::tree::Kind;
@@ -776,15 +802,30 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     return None;
                 }
                 let node = tree.n(element);
-                if tree.is_lazy(element) {
-                    lazy = Some(at as u32);
-                }
+                let list = tree.is_lazy(element);
+                if list && !host { lazy = Some(at as u32); }
+                let scroll = tree.scroll(element).filter(|_| host && matches!(node.kind, Kind::Scroll | Kind::HScroll));
                 w.u32(item.node.0)?;
                 w.byte(item.kind)?;
-                w.byte(u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1)?;
+                w.byte(u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1
+                    | u8::from(scroll.is_some()) << 2 | u8::from(host && list) << 3)?;
                 w.u32(u32::from(node.choice))?;
                 let f = node.frame;
                 w.floats(&[f.x, f.y, f.width, f.height])?;
+                if let Some(s) = scroll {
+                    w.floats(&[s.content.width, s.content.height, s.offset.x, s.offset.y, s.lead])?;
+                }
+                if host && list {
+                    let (visible, pin) = snapshot.layout.row_window(element, snapshot.viewport);
+                    let (index, dy) = pin.unwrap_or((u32::MAX, 0.));
+                    w.u32(visible.start)?;
+                    w.u32(visible.end)?;
+                    w.u32(index)?;
+                    w.floats(&[dy])?;
+                    let realized = rows.get(&(at as u32)).map_or(&[][..], Vec::as_slice);
+                    w.count(realized.len())?;
+                    for index in realized { w.u32(*index)?; }
+                }
             }
         }
         [Input::Text("rowFrames"), Input::Text(name)] => {
@@ -933,7 +974,7 @@ fn close_record(out: &mut [u8], start: usize) -> Option<()> {
 
 pub(super) fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::controls::hit::Hit, w: &mut Writer, with_segment: bool) -> Option<()> {
     let at = hit.instance;
-    let frame = page.control_frame(at).ok()?;
+    let frame = page.anchor(at, None).ok()??;
     let session = page.snapshot().ok()?.session;
     let item = session.instances().get(at as usize)?;
     w.put(&item.identity.0.to_le_bytes())?;
@@ -1118,6 +1159,7 @@ VStack {
     TextField("Plain", text: $q)
     TimePicker(time: ["hours": 12, "minutes": 5, "seconds": nil])
     CodeField(count: 5).secretField("auth")
+    KeyEntry(text: "a", selection: 1)
 }"#);
         let handle = find::<PageHandle>(id).unwrap();
         let mut order = Vec::new();
@@ -1126,7 +1168,7 @@ VStack {
             let guard = handle.lock().unwrap();
             let session = guard.as_ref().unwrap().page.snapshot().unwrap().session;
             for (index, item) in session.instances().iter().enumerate() {
-                if matches!(Kind::from_code(item.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField)) {
+                if matches!(Kind::from_code(item.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField | Kind::KeyEntry)) {
                     order.extend_from_slice(&item.identity.0.to_le_bytes());
                 }
                 if item.kind == Kind::TokenField as u8 {
@@ -1308,6 +1350,27 @@ ScrollView {
     }
 
     #[test]
+    fn a_tab_stop_on_another_page_loses_the_focus_ring() {
+        let id = test_page(r#"state p = 1
+Pager(selection: $p) {
+    VStack { Rect().frame(width: 80, height: 40).onTap {}.id("first") }
+    VStack { Rect().frame(width: 80, height: 40).onTap {}.id("second") }
+}"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        for (name, visible) in [("first", false), ("second", true)] {
+            let (at, identity) = {
+                let guard = handle.lock().unwrap();
+                let page = &guard.as_ref().unwrap().page;
+                let at = page.named_instance(name).unwrap();
+                (at, page.snapshot().unwrap().session.instances()[at as usize].identity.0)
+            };
+            let reply = query(id, &[Input::Text("tabRing"), Input::Int(identity as i64)]).unwrap();
+            assert_eq!(u32::from_le_bytes(reply[..4].try_into().unwrap()), if visible { at } else { u32::MAX });
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn keyboard_scroll_follows_the_selected_page_even_when_the_other_list_is_measured() {
         let id = test_page(r#"state p = 1
 Pager(selection: $p) {
@@ -1377,6 +1440,43 @@ Pager(selection: $selected) {
         let id = test_page(r#"state query = ""
 ScrollView { List { for i in range(100) key i { SearchField("Name", text: $query).frame(height: 32) }.rowHeight(32) } }"#);
         assert!(query(id, &[Input::Text("openingFrames")]).is_none());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn host_frames_keep_scroll_geometry_realized_row_indices_and_following_siblings() {
+        let id = test_page("VStack { ScrollView { List { for i in range(200) key i { Rect().frame(height: 30) } } }.frame(height: 90)\nRect().frame(width: 20, height: 10) }");
+        let bytes = query(id, &[Input::Text("hostFrames")]).unwrap();
+        let mut frame = bytes.as_slice();
+        let mut scrolls = 0;
+        let mut lists = 0;
+        while !frame.is_empty() {
+            let flags = frame[5];
+            if frame.len() == 42 {
+                assert_eq!(frame[4], 17);
+                assert_eq!(f64::from_le_bytes(frame[34..42].try_into().unwrap()), 10.);
+            }
+            frame = &frame[42..];
+            if flags & 4 != 0 {
+                scrolls += 1;
+                assert!(f64::from_le_bytes(frame[8..16].try_into().unwrap()) > 90.);
+                frame = &frame[40..];
+            }
+            if flags & 8 != 0 {
+                lists += 1;
+                let number = |offset: usize| u32::from_le_bytes(frame[offset..offset + 4].try_into().unwrap());
+                assert_eq!(number(0), 0);
+                assert_eq!(number(4), 3);
+                assert_eq!(number(8), u32::MAX);
+                let count = number(20) as usize;
+                assert!((3..200).contains(&count));
+                for row in 0..count {
+                    assert_eq!(number(24 + row * 4), row as u32);
+                }
+                frame = &frame[24 + count * 4..];
+            }
+        }
+        assert_eq!((scrolls, lists), (1, 1));
         assert!(crate::free(id));
     }
 
@@ -1687,6 +1787,9 @@ VStack(spacing: 0) {
 }"#);
     let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
     let id = host::tests::hosted(&hex, 1);
+    let choice = query(id, &[Input::Text("segmentSelection"), Input::Text("s")]).unwrap();
+    assert_eq!(&choice[..5], &[1, 0, 0, 0, 0]);
+    assert_eq!(choice.len(), 37);
     let slots = query(id, &[Input::Text("segmentSlots"), Input::Text("s")]).unwrap();
     let f64_at = |b: &[u8], i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
     let (fx, fy) = (f64_at(&slots, 0), f64_at(&slots, 8));

@@ -191,6 +191,10 @@ impl PageLayout {
         if !used {
             return Ok(());
         }
+        self.track_more_requests(session)
+    }
+
+    pub(crate) fn track_more_requests(&mut self, session: &Session<'_>) -> Result<()> {
         let stamp = Some(self.stamp());
         if std::mem::replace(&mut self.load_more.seen, stamp) == stamp {
             return Ok(());

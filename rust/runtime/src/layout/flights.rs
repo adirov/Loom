@@ -15,6 +15,12 @@ const REVEAL: u16 = 0;
 const SETTLING_ROUNDS: usize = 3;
 const SLACK: f64 = 0.5;
 
+struct Pending {
+    request: ScrollRequest,
+    keyed: Option<InstanceId>,
+    previous_row: Option<Box<str>>,
+}
+
 struct Motion {
     scroll: InstanceId,
     target: InstanceId,
@@ -36,7 +42,7 @@ struct HeldRow {
 #[derive(Default)]
 pub(super) struct Flights {
     anchors: Vec<HeldRow>,
-    pending: Vec<(ScrollRequest, Option<InstanceId>)>,
+    pending: Vec<Pending>,
     moving: Vec<Motion>,
     kept: Vec<InstanceId>,
     focused: Option<InstanceId>,
@@ -152,13 +158,17 @@ impl PageLayout {
     }
 
     pub fn scroll_to(&mut self, request: ScrollRequest) {
-        self.flights.pending.push((request, None));
+        self.scroll_after(request, None);
+    }
+
+    pub(crate) fn scroll_after(&mut self, request: ScrollRequest, previous: Option<&str>) {
+        self.flights.pending.push(Pending { request, keyed: None, previous_row: previous.map(Box::from) });
     }
 
     pub fn glide(&mut self, scroll: u32, request: ScrollRequest) {
         let id = self.identity(scroll);
         self.cancel_scroll(scroll);
-        self.flights.pending.push((request, Some(id)));
+        self.flights.pending.push(Pending { request, keyed: Some(id), previous_row: None });
     }
 
     pub(crate) fn first_shown_scroll(&mut self) -> Option<u32> {
@@ -198,7 +208,7 @@ impl PageLayout {
     pub fn cancel_scroll(&mut self, scroll: u32) {
         let id = self.identity(scroll);
         self.flights.moving.retain(|m| m.scroll != id);
-        self.flights.pending.retain(|(_, keyed)| *keyed != Some(id));
+        self.flights.pending.retain(|pending| pending.keyed != Some(id));
     }
 
     pub fn catch_keyed(&mut self, scroll: u32) {
@@ -214,9 +224,8 @@ impl PageLayout {
 
     pub fn scroll_goal(&self, scroll: u32) -> Option<f64> {
         let id = self.identity(scroll);
-        let pending = self.flights.pending.iter().rfind(|(_, keyed)| *keyed == Some(id));
-        if let Some((request, _)) = pending {
-            return self.destination(request.aim, scroll, None).map(|d| d.offset);
+        if let Some(pending) = self.flights.pending.iter().rfind(|p| p.keyed == Some(id)) {
+            return self.destination(pending.request.aim, scroll, None).map(|d| d.offset);
         }
         self.flights.moving.iter().find(|m| m.scroll == id).map(|m| m.flight.to)
     }
@@ -568,7 +577,12 @@ impl<H: TextHost> Mover<'_, '_, H> {
             page.open_rows(f64::INFINITY);
             self.lay_out(page)?;
         }
-        for (request, keyed) in std::mem::take(&mut page.flights.pending) {
+        for Pending { mut request, keyed, previous_row } in std::mem::take(&mut page.flights.pending) {
+            if let (Aim::Minimal { previous, .. }, Some(name)) = (&mut request.aim, previous_row)
+                && let Some(row) = self.resolve(page, &name, None)?
+            {
+                *previous = page.frame_in_page(row).height;
+            }
             let Some(e) = self.resolve(page, &request.id, keyed)? else { continue };
             let target = page.identity(e);
             if page.layout.tree.hidden_page(e).is_some() {

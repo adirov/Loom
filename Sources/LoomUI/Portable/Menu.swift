@@ -56,6 +56,7 @@ public final class LoomMenuPresenter {
         var loading: LoomMenuSubtree.SubmenuLoad?
         var selected: Int?, hovered: Int?, hoverArmed: Int?
         var submenuTimer: Timer?, hoverTimer: Timer?
+        var way = LoomMenuWay()
 
         init(entries: [LoomMenuEntry], window: LoomMenuWindow, surface: LoomMenuSurface, content: LoomView, parentRow: Int?) {
             (self.entries, self.window, self.surface, self.content, self.parentRow) = (entries, window, surface, content, parentRow)
@@ -506,19 +507,38 @@ public final class LoomMenuPresenter {
 
     private func row(in level: Level, at screenPoint: CGPoint) -> Int? { pointerRows(in: level, at: screenPoint, includingHighlight: false).hovered }
 
-    private func pointerMoved(in level: Level) {
+    func pointerMoved(in level: Level, at mouse: CGPoint = LoomMenuScreen.pointer) {
         hoverCloseTimer?.invalidate(); hoverCloseTimer = nil
-        let mouse = LoomMenuScreen.pointer
         guard let index = levels.firstIndex(where: { $0 === level }) else { return }
+        level.way = LoomMenuWay()
         let child = levels.dropFirst(index + 1).first
+        if let child, keepsWay(from: level, to: child, at: mouse) { return }
         let move = LoomMenuSubtree.pointerMove(over: pointerRows(in: level, at: mouse, includingHighlight: true), entries: level.entries,
                                                selected: level.selected, childRow: child?.parentRow)
         hover(level, move.highlighted); arm(level, move.highlighted)
         if move.clearsSelection { select(level, nil) }
-        if move.leavesSubmenu, let child { scheduleCancel(child) }
+        if let child {
+            if move.leavesSubmenu { scheduleCancel(child) } else { child.way = LoomMenuWay(from: mouse) }
+        }
         level.submenuTimer?.invalidate(); level.submenuTimer = nil
         guard let hovered = move.opening else { return }
         scheduleSubmenu(in: level, row: hovered)
+    }
+
+    private func keepsWay(from level: Level, to child: Level, at mouse: CGPoint) -> Bool {
+        let step = child.way.step(to: mouse, menu: child.frame.insetBy(dx: LoomMenuPlacement.inset, dy: LoomMenuPlacement.inset))
+        guard step != .off else { return false }
+        hover(level, child.parentRow)
+        arm(level, child.parentRow)
+        select(level, child.parentRow, reveals: false)
+        guard step == .ahead || level.submenuTimer?.isValid != true else { return true }
+        level.submenuTimer?.invalidate()
+        level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuWay.rest, repeats: false) { [weak self, weak level, weak child] _ in
+            level?.submenuTimer = nil
+            child?.way = LoomMenuWay()
+            if let self, let level { self.pointerMoved(in: level) }
+        }
+        return true
     }
 
     private func scheduleSubmenu(in level: Level, row: Int) {
@@ -546,7 +566,7 @@ public final class LoomMenuPresenter {
     private func scheduleCancel(_ child: Level) {
         let revision = keyboardRevision
         DispatchQueue.main.asyncAfter(deadline: .now() + (loomRustControls ? loom_menu_delay(2) : LoomMenuPresenter.submenuCancelDelay)) { [weak self, weak child] in
-            guard let self, let child, let at = self.levels.firstIndex(where: { $0 === child }), at > 0 else { return }
+            guard let self, let child, !child.way.isOn, let at = self.levels.firstIndex(where: { $0 === child }), at > 0 else { return }
             let mouse = LoomMenuScreen.pointer, inside = child.contains(mouse)
             let hit = inside ? nil : self.row(in: self.levels[at - 1], at: mouse)
             guard loomRustControls ? loom_menu_cancel(revision, self.keyboardRevision, at, inside, child.parentRow ?? -1, hit ?? -1)
@@ -607,6 +627,7 @@ public final class LoomMenuPresenter {
             return
         }
         let child = makeLevel(entry.submenu, screen: screen, parentRow: row, source: entry.source)
+        child.way = LoomMenuWay(from: LoomMenuScreen.pointer)
         select(level, row)
         guard let itemRect = target() else { return }
         let itemScreen = level.content.screenRect(itemRect), itemSize = itemRect.size

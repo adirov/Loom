@@ -5,7 +5,7 @@ use std::ops::Range;
 
 #[derive(Default)]
 pub(crate) struct Tray {
-    block: Block,
+    block: Box<Block>,
     pieces: Vec<Piece>,
     order: Vec<usize>,
     waiting: Vec<Waiting>,
@@ -15,7 +15,8 @@ pub(crate) struct Tray {
 
 impl Tray {
     pub fn bytes(&self) -> usize {
-        self.pieces.capacity() * size_of::<Piece>()
+        size_of::<Block>()
+            + self.pieces.capacity() * size_of::<Piece>()
             + self.order.capacity() * size_of::<usize>()
             + self.waiting.capacity() * size_of::<Waiting>()
             + self.found.capacity() * size_of::<[u32; 2]>()

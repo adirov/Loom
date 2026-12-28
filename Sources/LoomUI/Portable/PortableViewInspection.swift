@@ -185,11 +185,7 @@ public extension LoomView {
 
     func nextPicture(scale: CGFloat) -> LoomPixelImage? { snapshot(scale: scale, region: nil, moves: true) }
 
-    func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
-        updateIfPending()
-        let scale = window?.backingScaleFactor ?? SimpleLayer.screenScale, showsChild = subviews.contains { !$0.isHidden && $0.frame.intersects(region) }
-        return (showsChild ? picture(in: region.intersection(bounds), scale: scale) : nil) ?? snapshot(scale: scale, region: region)
-    }
+    func snapshotPicture(in region: CGRect) -> LoomPixelImage? { snapshot(scale: window?.backingScaleFactor ?? SimpleLayer.screenScale, region: region) }
 
     private func snapshot(scale requested: CGFloat, region: CGRect?, moves: Bool = false) -> LoomPixelImage? {
         updateIfPending()
@@ -199,10 +195,10 @@ public extension LoomView {
             let cut = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral
             let part = cut.intersection(CGRect(x: 0, y: 0, width: bounds.width * scale, height: bounds.height * scale).integral)
             guard !part.isEmpty, let document = surface.snapshot(scale: scale, pixels: part) else { return nil }
-            return drawingHostedLayers(over: document, scale: scale, origin: part.origin)
+            return drawingHostedLayers(over: document, scale: scale, part: part.origin)
         }
         guard let document = moves ? surface.nextPicture(scale: scale) : surface.snapshot(scale: scale) else { return nil }
-        return drawingHostedLayers(over: document, scale: scale)
+        return drawingHostedLayers(over: document, scale: scale, part: region.map { _ in .zero })
     }
 
     @_spi(LoomTools) func snapshotPNG(scale: CGFloat) -> Data? {

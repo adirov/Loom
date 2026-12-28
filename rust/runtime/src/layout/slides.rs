@@ -59,6 +59,14 @@ impl Slides {
         self.strips.iter().any(|(_, slide)| slide.is_some())
     }
 
+    pub(crate) fn motion(&self, page: &mut PageLayout, e: u32) -> Option<(f64, f64, f64, Curve)> {
+        let id = page.identity(e);
+        let slide = self.strips.iter().find(|(strip, _)| *strip == id)?.1.as_ref()?;
+        let tree = &mut page.layout.tree;
+        let target = if tree.is_pager(e) { tree.pager_rest(e) } else { slide.target };
+        Some((tree.offset(e).x, target + slide.distance, target, slide.curve))
+    }
+
     pub fn targets(&self, page: &mut PageLayout) -> Vec<(u32, f64)> {
         let sliding = self.strips.iter().filter_map(|(id, slide)| Some((id, slide.as_ref()?.target)));
         sliding

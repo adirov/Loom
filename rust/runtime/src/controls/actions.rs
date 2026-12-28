@@ -505,6 +505,7 @@ impl Actions {
                     &[Input::Text(phase.name()), value.map_or(Input::Null, Double)],
                 )?,
                 Change::EndSwitchPreview { .. }
+                | Change::TouchColor { .. }
                 | Change::TouchTitles { .. }
                 | Change::Preview { .. }
                 | Change::SwitchPreview { .. } => (),

@@ -325,7 +325,7 @@ pub struct ImageItem<'a> {
 }
 
 pub struct PageLayout {
-    pub layout: Layout,
+    pub layout: Box<Layout>,
     drafts: Vec<Draft>,
     pub row_keep: Option<f64>,
     pub(crate) keeps_rows: bool,
@@ -505,7 +505,7 @@ impl PageLayout {
 impl Default for PageLayout {
     fn default() -> Self {
         Self {
-            layout: Layout::default(),
+            layout: Box::default(),
             drafts: Vec::new(),
             row_keep: None,
             keeps_rows: false,
@@ -1424,7 +1424,7 @@ impl PageLayout {
         self.by_identity_synced = true;
     }
 
-    pub(crate) fn is_hidden(&self, mut e: u32) -> bool {
+    pub fn is_hidden(&self, mut e: u32) -> bool {
         let tree = &self.layout.tree;
         while e != NIL && !tree.style(e).has(flag::HIDDEN) {
             e = tree.n(e).parent;
@@ -2043,6 +2043,10 @@ impl PageLayout {
         }
         if kind == Kind::Text && hides_words(session.values(), props)? != (side & side::HIDDEN_WORDS != 0) {
             side ^= side::HIDDEN_WORDS;
+        }
+        if kind == Kind::PieChart && !self.native_loops {
+            self.counters.update(e, next.effects.as_ref().and_then(|fx| fx.pie()).map_or("", |pie| &pie.text));
+            side |= side::COUNTER;
         }
         if matches!(kind, Kind::Chart | Kind::ChartPreview | Kind::ChartLegend) {
             self.charts.update(e, kind, session.values(), props);

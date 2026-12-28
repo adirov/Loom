@@ -1093,11 +1093,14 @@ fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     assert_eq!(place(&page), (instance, 160., 2));
     page.step(&[], &[Scroll { instance, distance: -160. }], time(4.), &mut host).unwrap();
     assert_eq!(page.slide_targets().iter().map(|slide| slide.1).collect::<Vec<_>>(), [0.]);
+    let (current, from, to, curve) = page.slide_motion(instance).unwrap();
+    assert_eq!((current, from, to, curve.duration), (160., 160., 0., 0.4));
     let snapshot = page.step(&[], &[], time(4.05), &mut host).unwrap();
     assert!(snapshot.moves_on);
     let x = place(&page).1;
     assert!(x > 0. && x < 160., "{x}");
     assert!(!page.step(&[], &[], time(6.), &mut host).unwrap().moves_on);
+    assert!(page.slide_motion(instance).is_none());
     assert_eq!(place(&page).1, 0.);
 }
 

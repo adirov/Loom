@@ -177,7 +177,7 @@ impl Document<'_> {
         let mut outside = false;
         let mut indices = vec![0; width * height];
         let mut colors = HashMap::new();
-        let mut cache = [(0u32, 0usize); 512];
+        let mut cache = [(0u32, 0u8); 512];
         self.compose_frames(|frame, canvas| {
             let col = frame % columns;
             let row = frame / columns;
@@ -188,24 +188,24 @@ impl Document<'_> {
             };
             let (ox, oy) = (step(col, fw), step(row, fh));
             for (y, src) in canvas.chunks_exact(self.width).enumerate() {
+                let start = (y as isize)
+                    .saturating_add(oy)
+                    .saturating_mul(width as isize)
+                    .saturating_add(ox);
                 for (x, &color) in src.iter().enumerate() {
                     if color & 255 == 0 {
                         continue;
                     }
                     let slot = &mut cache[(color.wrapping_mul(0x9e3779b1) >> 23) as usize];
                     if slot.0 != color {
-                        let next = colors.len() + 1;
+                        let next = u8::try_from(colors.len() + 1).unwrap_or(u8::MAX);
                         *slot = (color, *colors.entry(color).or_insert(next));
                     }
                     let id = slot.1;
                     if id <= 60 && x < fw && y < fh {
-                        let place = (y as isize)
-                            .saturating_add(oy)
-                            .saturating_mul(width as isize)
-                            .saturating_add(ox)
-                            .saturating_add(x as isize);
+                        let place = start.saturating_add(x as isize);
                         match usize::try_from(place).ok().and_then(|p| indices.get_mut(p)) {
-                            Some(index) => *index = id as u8,
+                            Some(index) => *index = id,
                             None => outside = true,
                         }
                     }
@@ -227,7 +227,7 @@ impl Document<'_> {
         palette.sort_unstable();
         let mut remap = [0u8; 61];
         for (i, color) in palette.iter().enumerate().skip(1) {
-            remap[colors[color]] = i as u8
+            remap[usize::from(colors[color])] = i as u8
         }
         for v in &mut indices {
             *v = remap[*v as usize]

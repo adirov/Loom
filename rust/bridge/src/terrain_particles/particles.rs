@@ -139,18 +139,17 @@ pub(crate) fn rebuild_grid(
     output: &mut [f32],
 ) -> bool {
     let (items, rem) = obstacles.as_chunks::<6>();
-    if !rem.is_empty() || output.len() != HEIGHT_COUNT {
+    let Ok(output) = <&mut [f32; HEIGHT_COUNT]>::try_from(output) else {
+        return false;
+    };
+    if !rem.is_empty() {
         return false;
     }
     let bounds = items.iter().map(|&[lx, ly, lz, hx, hy, hz]| Bounds {
         lo: [lx, ly, lz],
         hi: [hx, hy, hz],
     });
-    let Ok(heights) = grid.rebuild_samples(samples, bounds) else {
-        return false;
-    };
-    output.copy_from_slice(&heights);
-    true
+    grid.rebuild_samples_into(samples, bounds, output).is_ok()
 }
 
 #[cfg(test)]
@@ -479,6 +478,8 @@ mod tests {
         assert_eq!(grid.height_at(&heights, -23.5, -23.5), Ok(0.0));
         assert_eq!(grid.height_at(&heights, 0.0, 0.0), Ok(2.5));
         assert_eq!(grid.height_at(&heights, 2.0, 2.0), Ok(1.5));
+        assert!(!rebuild_grid(grid, &[], &samples[1..], &mut heights));
+        assert_eq!(grid.height_at(&heights, 0.0, 0.0), Ok(2.5));
         assert!(!rebuild_grid(grid, &obstacle[..5], &samples, &mut heights));
         assert!(!rebuild_grid(
             grid,

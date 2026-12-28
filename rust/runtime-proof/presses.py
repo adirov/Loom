@@ -16,7 +16,7 @@ import tempfile
 import zlib
 
 FIXTURES = Path(__file__).resolve().parents[1] / "runtime/tests/fixtures"
-PAGES = ("presses", "press-fields", "press-held", "press-layers", "press-gone")
+PAGES = ("presses", "press-fields", "press-held", "press-layers", "press-gone", "press-bars")
 LOOKS = {(0, 255, 0): "pressed", (255, 0, 0): "pointed"}
 INNER = {(255, 255, 0): "pressed", (0, 0, 255): "pointed"}
 

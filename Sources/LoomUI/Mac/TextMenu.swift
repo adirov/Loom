@@ -36,8 +36,7 @@ extension LoomView {
 
     public func nativeParagraphWordRange(at point: CGPoint) -> NSRange? {
         guard textSelectionPermitted, usesNativeParagraphTextInteraction,
-              let (element, _) = hit(runtime.root, point, { $0.kind == .text && !$0.style.disabled }),
-              let box = textBox(element), box.key.host != nil else { return nil }
-        return box.wordRange(at: textPoint(element, box, root: point), nativeParagraph: true)
+              let (_, box, local) = hitTextBox(at: point, matching: { !$0.style.disabled }), box.key.host != nil else { return nil }
+        return box.wordRange(at: local, nativeParagraph: true)
     }
 }

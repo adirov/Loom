@@ -24,6 +24,8 @@ pub struct SceneDrawing {
     programs: Vec<u8>,
     gradients: Vec<GradientPicture>,
     stops: Vec<ColorStop>,
+    shaders: Vec<ShaderEffect>,
+    shader_floats: Vec<f32>,
 }
 
 fn shape(shell: Shell) -> BoxShape {
@@ -481,6 +483,75 @@ impl SceneDrawing {
                     }
                 }
                 Step::Group {
+                    effect: Effect::Shader { shell, shader },
+                    end,
+                } => {
+                    let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
+                    let Some(kind) = crate::shade::Builtin::from_name(&program.name) else {
+                        return Err(Error::Effect);
+                    };
+                    let bounds = shell.frame;
+                    let layer = if bounds.width <= 0.
+                        || bounds.height <= 0.
+                        || (kind == crate::shade::Builtin::Grayscale
+                            && program.blurs.is_empty()
+                            && program.arguments[0][0] <= 0.)
+                        || (kind == crate::shade::Builtin::Identity && program.blurs.is_empty())
+                    {
+                        Layer::Opacity(1.)
+                    } else {
+                        let reach = loom_runtime::display::effect_reach(
+                            kind.name(),
+                            &program.arguments,
+                            &program.blurs,
+                            [bounds.width, bounds.height],
+                        ) as f32;
+                        let starts_start = drawing.shader_floats.len() as u32;
+                        drawing.shader_floats.extend_from_slice(&program.starts);
+                        let starts = TableRange {
+                            start: starts_start,
+                            count: program.starts.len() as u32,
+                        };
+                        let passes_start = drawing.shader_floats.len() as u32;
+                        for pass in &program.blurs {
+                            let [x, y, w, h] = pass.within;
+                            drawing.shader_floats.extend_from_slice(&[
+                                pass.radius[0],
+                                pass.radius[1],
+                                pass.flags as f32,
+                                x,
+                                y,
+                                w,
+                                h,
+                            ]);
+                        }
+                        let passes = TableRange {
+                            start: passes_start,
+                            count: (program.blurs.len() * crate::passes::VALUES) as u32,
+                        };
+                        let shader_index = drawing.shaders.len() as u32;
+                        drawing.shaders.push(ShaderEffect {
+                            kind,
+                            time: program.seconds,
+                            reach,
+                            arguments: program.arguments,
+                            starts,
+                            columns: program.columns,
+                            passes,
+                        });
+                        Layer::Shader {
+                            bounds,
+                            shader: shader_index,
+                        }
+                    };
+                    let index = drawing.layers.len() as u32;
+                    drawing.layers.push(layer);
+                    Command::Group {
+                        layer: index,
+                        children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
+                    }
+                }
+                Step::Group {
                     effect: Effect::Project { matrix, anchor },
                     end,
                 } => {
@@ -600,6 +671,19 @@ impl SceneDrawing {
                         }
                     }
                 }
+                Step::Control { kind, frame }
+                    if kind != Kind::GlassWave
+                        && (resources
+                            .hosted_pages()
+                            .binary_search_by_key(&item.instance, |h| h.instance)
+                            .is_ok()
+                            || resources
+                                .hosted_pictures()
+                                .binary_search_by_key(&item.instance, |p| p.0)
+                                .is_ok()) =>
+                {
+                    drawing.content(item.instance, item.element, frame, viewport, None)
+                }
                 Step::Control {
                     kind: Kind::Scene3D,
                     frame,
@@ -659,8 +743,10 @@ impl SceneDrawing {
                     }
                 }
                 Step::Control { kind: Kind::TextField | Kind::SearchField | Kind::TokenField, frame } => {
-                    let label = fields.at(item.instance, frame).ok_or(Error::Resource)?;
-                    drawing.content(item.instance, item.element, frame, viewport, Some(label))
+                    match fields.at(item.instance, frame) {
+                        Some(label) => drawing.content(item.instance, item.element, frame, viewport, Some(label)),
+                        None => drawing.quad(Quad::default()),
+                    }
                 }
                 Step::Content(op) => {
                     let frame = match op {
@@ -1157,6 +1243,46 @@ impl SceneDrawing {
                     kind: Kind::Media,
                     frame,
                 } => drawing.content(item.instance, item.element, frame, viewport, None),
+                Step::Letters { copy, .. } => {
+                    let shown = resources.letters(item.instance, copy)?;
+                    if shown.lines.is_empty() {
+                        drawing.quad(Quad::default())
+                    } else {
+                        let mut commands = Vec::with_capacity(
+                            shown.lines.len() + usize::from(shown.offset != 0.),
+                        );
+                        if shown.offset != 0. {
+                            let layer = drawing.layers.len() as u32;
+                            drawing.layers.push(Layer::Transform(crate::geometry::Affine {
+                                ty: shown.offset,
+                                ..crate::geometry::Affine::IDENTITY
+                            }));
+                            commands.push(Command::Group {
+                                layer,
+                                children: shown.lines.len() as u32,
+                            });
+                        }
+                        for &line in shown.lines {
+                            let index = drawing.text.len() as u32;
+                            drawing.text.push(if let Some(tint) = shown.tint {
+                                TextLine {
+                                    tint: Some(tint),
+                                    ..line
+                                }
+                            } else {
+                                line
+                            });
+                            commands.push(Command::Text(index));
+                        }
+                        if drawing.commands.len() + following.len() + commands.len() > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let mut commands = commands.into_iter();
+                        let first = commands.next();
+                        following.extend(commands.map(|command| (at, command)));
+                        first.unwrap_or_else(|| drawing.quad(Quad::default()))
+                    }
+                }
                 _ => return Err(Error::Effect),
             };
             drawing.commands.push(cmd);
@@ -1226,6 +1352,8 @@ impl SceneDrawing {
             text: &self.text,
             gradients: &self.gradients,
             stops: &self.stops,
+            shaders: &self.shaders,
+            shader_floats: &self.shader_floats,
             ..Default::default()
         }
     }

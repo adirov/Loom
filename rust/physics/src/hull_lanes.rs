@@ -731,12 +731,14 @@ pub struct HullRims {
 }
 
 impl Default for HullRims {
+    #[inline]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl HullRims {
+    #[inline]
     pub fn new() -> Self {
         Self {
             normals: [V3W::ZERO; MAX_POLY_FACES / LANES],

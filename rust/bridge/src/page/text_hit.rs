@@ -133,7 +133,7 @@ impl super::LivePage {
         press: bool,
         platform_ripples: bool,
     ) -> Option<(loom_runtime::controls::page::PointerRoute, Option<TextHit>)> {
-        let platform_reorder = !self
+        let platform_controls = !self
             .metrics
             .hosted
             .as_ref()
@@ -144,7 +144,7 @@ impl super::LivePage {
             .pointer_route_with_platform(
                 point,
                 press,
-                platform_reorder,
+                platform_controls,
                 platform_ripples,
                 |spot, session| {
                     hit = self.metrics.text_hit(spot, session);

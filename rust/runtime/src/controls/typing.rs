@@ -9,7 +9,9 @@ use super::{
     field_display::ActiveField,
     field_drag::FieldDrag,
     input_keys::{System, editor_command, navigation},
+    key_entry::Action,
     keyboard::{COMMAND, OPTION, SHIFT},
+    pickers::TimeValue,
 };
 use crate::{identity::InstanceId, model::Frame};
 use std::{borrow::Cow, ops::Range};
@@ -175,7 +177,7 @@ impl TextGeometry for Rows {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Press {
     pub point: Point,
-    pub word: bool,
+    pub clicks: i64,
     pub extends: bool,
 }
 
@@ -201,17 +203,26 @@ pub enum Typed<'a> {
     Select([usize; 2]),
     Unmark,
     Focus(Option<usize>, Option<Press>),
+    Drag(Press),
     Caret { offset: usize, word: bool },
     Reach(usize),
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Outcome {
+#[derive(Clone, Debug, PartialEq)]
+pub enum Report<'a> {
+    Time(TimeValue),
+    Entry(Action<'a>),
+    Submit(String),
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Outcome<'a> {
     pub handled: bool,
     pub copied: Option<String>,
     pub stored: Option<(u32, String)>,
     pub returned: bool,
     pub left: bool,
+    pub reports: Vec<(usize, Report<'a>)>,
 }
 
 pub struct Typing {
@@ -277,19 +288,19 @@ impl Typing {
         self.keep_side();
     }
 
-    pub fn apply(
+    pub fn apply<'t>(
         &mut self,
         rules: &impl Characters,
         rows: &Rows,
         system: System,
-        input: Typed<'_>,
-    ) -> Result<Outcome, FieldError> {
+        input: Typed<'t>,
+    ) -> Result<Outcome<'t>, FieldError> {
         let mut out = Outcome {
             handled: true,
             ..Outcome::default()
         };
         let keeps_view = match input {
-            Typed::Focus(..) | Typed::Caret { .. } | Typed::Reach(_) => true,
+            Typed::Focus(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
             Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark => false,
         };
@@ -336,6 +347,7 @@ impl Typing {
             Typed::Caret { offset, word } => {
                 self.editing.click(&mut self.editor.edit, rules, offset, word)?;
             }
+            Typed::Drag(_) => {}
             Typed::Reach(offset) => {
                 let edit = &mut self.editor.edit;
                 edit.select(edit.anchor(), offset);

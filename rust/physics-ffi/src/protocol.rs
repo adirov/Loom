@@ -218,7 +218,7 @@ fn decode_handle(handle: u64) -> Option<(u32, usize)> {
 }
 
 struct WorldSession {
-    world: World,
+    world: Box<World>,
     last_out: Vec<u8>,
     step_records: Option<Range<usize>>,
 }
@@ -1322,7 +1322,7 @@ pub fn world_create(input: &[u8], kernels: Kernels) -> Result<u64, i32> {
         r.finish()?;
         d
     };
-    let mut world = World::new(def);
+    let mut world = Box::new(World::new(def));
     world.solver_ws.kernels = kernels;
     let session = WorldSession {
         world,

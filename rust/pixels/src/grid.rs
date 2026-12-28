@@ -28,6 +28,20 @@ impl<'a> Image<'a> {
         [self.width, self.height]
     }
 
+    pub fn with_reduction(self, side: f32, draw: impl FnOnce(Image<'_>)) {
+        let longest = self.width.max(self.height);
+        if longest <= crate::reduction::SOURCE_SIDE as usize {
+            return draw(self);
+        }
+        let limit = crate::reduction::source_side(side);
+        if longest <= limit as usize {
+            return draw(self);
+        }
+        let size = (self.width as u32, self.height as u32);
+        let (w, h, pixels) = crate::reduction::reduce_pixels::<true>(limit, size, |y| self.row(y));
+        draw(Image { pixels: &pixels, width: w as usize, height: h as usize, bytes_per_row: w as usize * 4 });
+    }
+
     pub(crate) fn row(&self, y: usize) -> &'a [Level] {
         self.pixels[y * self.bytes_per_row..][..self.width * 4].as_chunks().0
     }
@@ -209,7 +223,27 @@ fn lanczos(distance: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{color, levels};
+    use super::{Image, color, levels};
+
+    #[test]
+    fn reduction_uses_the_last_column_and_skips_row_padding() {
+        let stride = 513 * 4 + 3;
+        let mut bytes = vec![255; stride * 2];
+        bytes[..513 * 4].fill(0);
+        bytes[stride..stride + 513 * 4].fill(64);
+        bytes[stride - 7..stride - 3].fill(3);
+        let image = Image::new(&bytes, 513, 2, stride).unwrap();
+        image.with_reduction(512., |small| {
+            assert_eq!(small.size(), [512, 1]);
+            assert_eq!(small.row(0)[..511], [[32; 4]; 511]);
+            assert_eq!(small.row(0)[511], [33; 4]);
+        });
+        image.with_reduction(513., |same| {
+            assert_eq!(same.size(), [513, 2]);
+            assert_eq!(same.row(0)[512], [3; 4]);
+            assert_eq!(same.row(1)[0], [64; 4]);
+        });
+    }
 
     #[test]
     fn levels_round_like_the_standard_library() {

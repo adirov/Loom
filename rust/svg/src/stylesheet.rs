@@ -692,8 +692,8 @@ impl Sheet {
         if walk.split
             && let Some(raw) = element.attrs.get(Name::Class).filter(|raw| !raw.is_empty())
         {
-            if raw.bytes().any(|b| numbers::is_space(b) || b >= 0x80) {
-                classes = text::words(raw);
+            if raw.bytes().any(|b| b.is_ascii_whitespace()) {
+                classes = raw.split_ascii_whitespace().collect();
             } else {
                 classes.push(raw);
             }
@@ -979,5 +979,13 @@ mod tests {
             .collect();
         let copies: HashSet<*const u8> = values.iter().map(|value| value.as_ptr()).collect();
         assert_eq!((values.len(), copies.len()), (2002, 1));
+    }
+
+    #[test]
+    fn nbsp_is_part_of_class_name() {
+        let svg = "<svg viewBox='0 0 100 100'><style>.a{fill:red}</style><rect width='5' height='5' class='a\u{a0}b'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_00ff));
     }
 }

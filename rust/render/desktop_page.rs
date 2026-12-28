@@ -462,7 +462,7 @@ impl NativePage {
             self.tokens
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
-            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
+            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
             let theme_gen = snapshot.layout.theme.generation();
             if self.palette.as_ref().is_none_or(|(known, _)| *known != theme_gen) {
                 self.palette = None;
@@ -945,8 +945,11 @@ impl DesktopPage {
         if !placing.is_valid() {
             return Err(Error::Geometry);
         }
+        if !super::stage(|stage| stage.is_painting) {
+            return self.draw(handle, surface).map(|()| true);
+        }
         static TABS: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var_os("TG_RUST_UI_TABS").is_some_and(|v| v == "1"));
+            std::sync::LazyLock::new(|| std::env::var_os("TG_RUST_UI_TABS").is_none_or(|v| v != "0"));
         let mut handles = std::iter::once(handle).chain(self.children[..self.used].iter().map(|c| c.1));
         if !*TABS
             && handles.any(|id| loom_bridge::with_page_snapshot(id, |s| s.has_tabs_or_steps()) == Some(true))
@@ -1117,7 +1120,10 @@ fn borrow_children(
         return borrow_children(rest, empty, active >> 1, previous, draw);
     }
     loom_bridge::with_painted_page(*handle, |snapshot| {
-        page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
+        {
+            let _child = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
+            page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
+        }
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {

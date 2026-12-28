@@ -182,13 +182,12 @@ pub struct LensPass {
 pub struct SegmentedPasses {
     pub platter: Vec<Pass>,
     pub clones: Vec<Pass>,
-    pub lens: Option<LensPass>,
+    pub lens: Option<Box<LensPass>>,
 }
 
 impl SegmentedPasses {
     pub fn new(f: &Segmented, root: &Scene, labels: &[Option<Rect>]) -> Self {
         let state = &f.state;
-        let scale = root.scale;
         let flex = state.platter.scale;
         let shape = LensShape::new(f);
         let outline = f.flexed(Rect::new(
@@ -204,30 +203,9 @@ impl SegmentedPasses {
             .enumerate()
             .filter_map(|(i, rect)| rect.map(|r| (i, r)))
             .collect();
-        let lens_scene = || {
-            let canvas = Size::new(root.canvas.width / flex, root.canvas.height / flex);
-            let mut scene = control_scenes::lens(shape.unflexed, canvas, scale * flex)?;
-            if let Some(transform) = shape.transform {
-                scene.shape_transform = Some(transform);
-            }
-            Some(scene)
-        };
         let mut passes = Self::default();
-        if state.lifted
-            && state.p > 0.0
-            && let Some(mut scene) = lens_scene()
-        {
-            scene.elements[0].gradient_ovalization = 0.5;
-            let amount = (9.0 * state.p * scale * flex) as f32;
-            passes
-                .platter
-                .push(Pass::Displacement(Box::new(Displacement::new(
-                    scene,
-                    shape.frame,
-                    f.layout.size.displacement_height(),
-                    amount,
-                    flex as f32,
-                ))));
+        if state.lifted && state.p > 0.0 {
+            passes.lens = passes.add_lens(f, &shape, root);
         }
         let pill = if state.lifted {
             layer_opacity(1.0 - state.p)
@@ -301,18 +279,34 @@ impl SegmentedPasses {
                 Pass::Vibrant(Box::new(vibrant), Some(index))
             })
             .collect();
-        if state.p > 0.0
-            && let Some(mut scene) = lens_scene()
-        {
-            scene.render_options.target_gamma = root.render_options.target_gamma;
-            let source = Press::lens_source_size(shape.frame, scale);
-            passes.lens = Some(LensPass {
-                scene,
-                foreground_aspect: source.width / source.height,
-                opacity: layer_opacity(state.p),
-            });
-        }
         passes
+    }
+
+    #[inline(never)]
+    fn add_lens(&mut self, f: &Segmented, shape: &LensShape, root: &Scene) -> Option<Box<LensPass>> {
+        let flex = f.state.platter.scale;
+        let canvas = Size::new(root.canvas.width / flex, root.canvas.height / flex);
+        let mut scene = control_scenes::lens(shape.unflexed, canvas, root.scale * flex)?;
+        if let Some(transform) = shape.transform {
+            scene.shape_transform = Some(transform);
+        }
+        let amount = (9.0 * f.state.p * root.scale * flex) as f32;
+        let mut displacement = Box::new(Displacement::new(
+            scene.clone(),
+            shape.frame,
+            f.layout.size.displacement_height(),
+            amount,
+            flex as f32,
+        ));
+        displacement.scene.elements[0].gradient_ovalization = 0.5;
+        self.platter.push(Pass::Displacement(displacement));
+        scene.render_options.target_gamma = root.render_options.target_gamma;
+        let source = Press::lens_source_size(shape.frame, root.scale);
+        Some(Box::new(LensPass {
+            scene,
+            foreground_aspect: source.width / source.height,
+            opacity: layer_opacity(f.state.p),
+        }))
     }
 }
 

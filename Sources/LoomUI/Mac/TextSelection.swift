@@ -27,14 +27,11 @@ extension LoomView {
         if rustPage?.ownsText(e) == true { return textSystem.box(e, maxWidth: e.frame.width) }
         if e.frame.width <= 0 { _ = placesFromPage() }
         guard e.frame.width > 0 else { return nil }
-        if let session = runtime.pageSession as? LoomRustSession, let handle = session.handle {
-            let request = LoomRustPacket(.list([.string("textLeaf"), .int(Int(e.node)), .string(e.style.id), .int(e.locals.last?.asInt ?? -1)])).bytes
-            guard let bytes = try? loom_page_observe(handle.id, request, request.count).bytes() else { return nil }
-            var reader = LoomRustReader(bytes), style = Style()
-            guard let width = reader.double(), let leaf = reader.readLeaf(into: &style) else { return nil }
-            return textSystem.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: width)
-        }
-        return textSystem.box(e, maxWidth: max(0, e.frame.width - e.style.padding.horizontal))
+        guard let handle = (runtime.pageSession as? LoomRustSession)?.handle else { return textSystem.box(e, maxWidth: max(0, e.frame.width - e.style.padding.horizontal)) }
+        var style = Style()
+        guard var reader = handle.observe([.string("textLeaf"), .int(Int(e.node)), .string(e.style.id), .int(e.locals.last?.asInt ?? -1)]),
+              let width = reader.double(), let leaf = reader.readLeaf(into: &style) else { return nil }
+        return textSystem.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: width)
     }
 
     func textPoint(_ e: Element, _ box: TextBox, root p: CGPoint) -> CGPoint {
@@ -76,12 +73,12 @@ extension LoomView {
     }
 
     public func setTextSelection(_ e: Element?, _ range: NSRange) {
+        let e = rustDeferredLayout && rustOnly ? e.map { rustPage?.selectionTarget($0) ?? $0 } : e
         let previous = textSelection.element, text = e.flatMap { textBox($0)?.string }
         let action = loom_selection_set(e != nil, textSelectionPermitted, range.location, range.length, text?.length ?? -1)
         guard action != 0 else { return }
         textSelection.element = action == 1 ? nil : e
-        textSelection.range = action == 1 ? LoomTextSelectionRules.none : range
-        textSelection.string = action == 1 ? "" : text ?? ""
+        (textSelection.range, textSelection.string) = action == 1 ? (LoomTextSelectionRules.none, "") : (range, text ?? "")
         showTextSelection(replacing: previous)
     }
 
@@ -110,8 +107,7 @@ extension LoomView {
     }
 
     public func clearTextSelection(in element: Element) {
-        guard loom_selection_clear(textSelection.element === element, textSelection.anchorElement === element) else { return }
-        clearTextSelection()
+        if loom_selection_clear(textSelection.element === element, textSelection.anchorElement === element) { clearTextSelection() }
     }
 
     public func clearTextSelection() {

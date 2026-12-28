@@ -327,6 +327,9 @@ impl<'a> Painter<'a> {
             Layer::AlphaFilter { bounds, filter } => {
                 return self.alpha_filter(image, bounds, filter, children, clip);
             }
+            Layer::Shader { bounds, shader } => {
+                return self.shader_effect(image, bounds, shader, children, clip);
+            }
         };
         if children.is_empty() || !bounds.positive() || opacity == 0. {
             return self.draw(image, children, Edges::default());

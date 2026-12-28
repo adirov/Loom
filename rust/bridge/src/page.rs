@@ -57,6 +57,7 @@ struct LivePage {
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
+    key_calls: Vec<swipes::KeyCall>,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
     metrics: Measurements,
@@ -840,10 +841,15 @@ impl TextHost for Measurements {
     }
 
     fn line_size(&mut self, text: &str, size: f32, weight: f32, room: Option<f64>) -> Option<Size> {
-        if weight != 500. || room.is_some() {
+        let weight = match weight {
+            400. => None,
+            500. => Some("medium"),
+            _ => return None,
+        };
+        if room.is_some() {
             return None;
         }
-        self.hosted.as_mut()?.title(text, size, Some("medium"), None)
+        self.hosted.as_mut()?.title(text, size, weight, None)
     }
 
     fn icon_size(&mut self, name: &str) -> Option<Size> {
@@ -1096,6 +1102,7 @@ fn configured(
                         element_scratch: Vec::new(),
                         control_resources: Vec::new(),
                         swipe_calls: Vec::new(),
+                        key_calls: Vec::new(),
                         page,
                         surface,
                         shown: (f64::NAN, 0.),
@@ -1288,6 +1295,7 @@ pub(crate) fn open_hosted(
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
                     swipe_calls: Vec::new(),
+                    key_calls: Vec::new(),
                     element_scratch: Vec::new(),
                     control_resources: Vec::new(),
                     page,
@@ -1762,12 +1770,12 @@ impl Default for ScrollJump {
     }
 }
 
-pub(crate) fn request_scroll(id: u64, request: loom_runtime::layout::request::ScrollRequest, queues: bool) -> Option<ScrollJump> {
+pub(crate) fn request_scroll(id: u64, request: loom_runtime::layout::request::ScrollRequest, previous: Option<&str>, queues: bool) -> Option<ScrollJump> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     let page = &mut guard.as_mut()?.page;
     if queues {
-        page.request_scroll(request);
+        page.request_scroll_after(request, previous);
         return Some(ScrollJump { taken: true, ..Default::default() });
     }
     let (scroll, edge) = page.scroll_moved_by(&request)?;
@@ -2411,6 +2419,17 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
                     out.string(&tab.title)?;
                     out.byte(u8::from(picked == Some(i)))?;
                 }
+            } else if instance.kind == loom_runtime::layout::tree::Kind::Text as u8 && node.link.is_none()
+                && matches!(role, Role::Group | Role::StaticText)
+            {
+                let links = loom_runtime::access::text_links(snapshot.session, snapshot.layout, node).ok()?;
+                out.count(links.len())?;
+                for link in links {
+                    out.string(&link.text)?;
+                    out.string(&link.target)?;
+                    out.count(link.range.start)?;
+                    out.count(link.range.len())?;
+                }
             } else {
                 out.count(0)?;
             }
@@ -2782,6 +2801,10 @@ pub(crate) mod motion_tests {
     }
 
     pub(crate) fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
+        viewport_packet(420, 1360, shown, scroll)
+    }
+
+    fn viewport_packet(width: i64, height: i64, shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
         let mut bytes = b"LPI1".to_vec();
         let list = |out: &mut Vec<u8>, count: u32| {
             out.push(6);
@@ -2793,7 +2816,7 @@ pub(crate) mod motion_tests {
         };
         list(&mut bytes, 4);
         list(&mut bytes, 8);
-        for n in [420, 1360, 0, 1, 2, 0, 1, 1] {
+        for n in [width, height, 0, 1, 2, 0, 1, 1] {
             int(&mut bytes, n);
         }
         list(&mut bytes, 0);
@@ -2860,6 +2883,29 @@ pub(crate) mod motion_tests {
         let handle = find::<PageHandle>(id).unwrap();
         handle.lock().unwrap().as_mut().unwrap().page.set_native_loops();
         id
+    }
+
+    #[test]
+    fn a_hosted_field_can_take_focus_before_the_panel_gets_its_size() {
+        use loom_runtime::display::Step;
+        let id = hosted(test_page(r#"state name = ""
+            VStack {
+                TextField("First", text: $name).id("first").frame(height: 30)
+                VStack { TextField("Hidden", text: $name) }.hidden(true)
+            }"#));
+        let fields = |width, height| {
+            let packet = viewport_packet(width, height, None, None);
+            assert_eq!(step(id, Some(&packet), Output::Host).state, crate::DONE);
+            crate::with_page_snapshot(id, |s| {
+                s.display.drawing().unwrap().commands.iter().filter_map(|cmd| {
+                    matches!(cmd.step, Step::Control { kind: loom_runtime::layout::tree::Kind::TextField, .. }).then_some(cmd.instance)
+                }).collect::<Vec<_>>()
+            }).unwrap()
+        };
+        let first = fields(0, 0);
+        assert_eq!(first.len(), 1);
+        assert_eq!(fields(300, 200), first);
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -2947,15 +2993,15 @@ pub(crate) mod motion_tests {
     fn the_host_sees_queued_scrolls_until_the_page_consumes_them() {
         let id = page("4c4f4f4d040002000573686f776e00010101000101010000051100020a0003500b0003904e000c00010b0003e802010013000001010f0001260100010200000001030400000700");
         let request = crate::scroll::request("missing", 2, "", 20., false).unwrap();
-        assert_eq!(request_scroll(id, request.clone(), false), None);
-        assert!(request_scroll(id, request.clone(), true).unwrap().taken);
+        assert_eq!(request_scroll(id, request.clone(), None, false), None);
+        assert!(request_scroll(id, request.clone(), None, true).unwrap().taken);
         let queued = motion(id);
         assert_eq!(crate::find::<Vec<u8>>(queued.id).unwrap()[0] & 4, 4);
         assert!(crate::free(queued.id));
         assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
         check(id, 1);
         assert!(crate::free(id));
-        assert_eq!(request_scroll(id, request, true), None);
+        assert_eq!(request_scroll(id, request, None, true), None);
     }
 
     #[test]

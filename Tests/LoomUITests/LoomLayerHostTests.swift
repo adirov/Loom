@@ -4,14 +4,6 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class BadgePlayer: LoomHostedLayer {
-    let layer = CALayer()
-    var playable: [Bool] = []
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
-    var playsMedia: Bool { true }
-    func setPlayable(_ playable: Bool) { self.playable.append(playable) }
-}
-
 private final class VisibilityPlayer: LoomHostedLayer {
     let layer = CALayer()
     var owners: [NSView?] = []
@@ -63,9 +55,7 @@ final class LoomLayerHostTests: XCTestCase {
     func testClicksFollowOffsetViews() throws {
         let host = LoomLayerHost(document: try document("""
         state n = 0
-        HStack {
-            Rect().frame(width: 20, height: 20).fill("red").offset(x: 40).onTap { n += 1 }.id("r")
-        }
+        HStack { Rect().frame(width: 20, height: 20).fill("red").offset(x: 40).onTap { n += 1 }.id("r") }
         """), size: CGSize(width: 100, height: 20))
         let r = try XCTUnwrap(host.element(id: "r"))
         let frame = host.frame(of: r)
@@ -117,11 +107,15 @@ final class LoomLayerHostTests: XCTestCase {
         }
     }
 
-    func testStateChangesRenderAgain() throws {
-        let host = LoomLayerHost(document: try document("""
+    private func resizingHost(_ motion: String = "") throws -> LoomLayerHost {
+        LoomLayerHost(document: try document("""
         state wide = false
-        HStack { Rect().frame(width: wide ? 60 : 20, height: 10).fill("red").id("r") }
+        HStack { Rect().frame(width: wide ? 60 : 20, height: 10).fill("red")\(motion).id("r") }
         """), size: CGSize(width: 100, height: 40))
+    }
+
+    func testStateChangesRenderAgain() throws {
+        let host = try resizingHost()
         let r = try XCTUnwrap(host.element(id: "r"))
         XCTAssertEqual(r.frame.width, 20)
         let passes = host.renderPasses
@@ -149,9 +143,7 @@ final class LoomLayerHostTests: XCTestCase {
     func testReportsIntrinsicSizeAndFitsItsLayer() throws {
         let host = LoomLayerHost(document: try document("""
         state count = 1
-        HStack(spacing: 2) {
-            for i in range(count) { Rect().frame(width: 10, height: 12).fill("red") }
-        }.padding(3)
+        HStack(spacing: 2) { for i in range(count) { Rect().frame(width: 10, height: 12).fill("red") } }.padding(3)
         """), rendersInitially: false)
         var reported: [CGSize] = []
         host.onIntrinsicSizeChange = { reported.append($0) }
@@ -202,11 +194,10 @@ final class LoomLayerHostTests: XCTestCase {
     }
 
     func testHostsMediaLayersAndPlaysThemWhenAsked() throws {
-        let player = BadgePlayer()
+        let player = TestPlayer(key: "status:1")
         var requests = 0
-        let host = LoomLayerHost(document: try document("""
-        HStack(spacing: 0) { Media("status:1").frame(width: 16, height: 16).id("m") }
-        """), size: CGSize(width: 16, height: 16), layers: { _ in requests += 1; return player })
+        let doc = try document(#"HStack(spacing: 0) { Media("status:1").frame(width: 16, height: 16).id("m") }"#)
+        let host = LoomLayerHost(document: doc, size: CGSize(width: 16, height: 16), layers: { _ in requests += 1; return player })
         XCTAssertEqual(requests, 1)
         XCTAssertTrue(layerTree(host.layer).contains { $0 === player.layer })
         XCTAssertEqual(player.layer.frame.size, CGSize(width: 16, height: 16))
@@ -244,26 +235,23 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertNil(second.owners.last ?? nil)
     }
 
+    private let green = LoomTheme(colors: ["accent": color(0, 1, 0)], isDark: false)
+    private func rgb(_ element: Element) throws -> [Double]? {
+        let layer = try XCTUnwrap(element.renderObject as? CALayer)
+        return layerTree(layer).compactMap { $0.backgroundColor ?? ($0 as? CAShapeLayer)?.fillColor }.first?.components?.prefix(3).map { Double($0) }
+    }
+
     func testThemeChangesRecolorTheLayers() throws {
-        var dark = LoomTheme.light
-        dark.colors["accent"] = CGColor(red: 0, green: 1, blue: 0, alpha: 1)
-        var light = LoomTheme.light
-        light.colors["accent"] = CGColor(red: 1, green: 0, blue: 0, alpha: 1)
-        let host = LoomLayerHost(document: try document("Rect().frame(width: 10, height: 10).fill(.accent).id(\"r\")"), theme: light, size: CGSize(width: 10, height: 10))
+        let red = LoomTheme(colors: ["accent": color(1, 0, 0)], isDark: false)
+        let host = LoomLayerHost(document: try document("Rect().frame(width: 10, height: 10).fill(.accent).id(\"r\")"), theme: red, size: CGSize(width: 10, height: 10))
         let element = try XCTUnwrap(host.element(id: "r"))
-        func color() -> CGColor? {
-            guard let layer = element.renderObject as? CALayer else { return nil }
-            return layerTree(layer).compactMap { $0.backgroundColor ?? ($0 as? CAShapeLayer)?.fillColor }.first
-        }
-        XCTAssertEqual(color()?.components?.prefix(3).map { Double($0) }, [1, 0, 0])
-        host.theme = dark
+        XCTAssertEqual(try rgb(element), [1, 0, 0])
+        host.theme = green
         host.updateNow()
-        XCTAssertEqual(color()?.components?.prefix(3).map { Double($0) }, [0, 1, 0])
+        XCTAssertEqual(try rgb(element), [0, 1, 0])
     }
 
     func testADeferredHostRendersOnlyWhenAskedAndWithTheLatestTheme() throws {
-        var green = LoomTheme.light
-        green.colors["accent"] = CGColor(red: 0, green: 1, blue: 0, alpha: 1)
         let host = LoomLayerHost(document: try document("HStack { Rect().frame(width: 10, height: 10).fill(.accent).id(\"r\") }"), rendersInitially: false)
         host.size = CGSize(width: 20, height: 20)
         host.sizesToFit = true
@@ -274,16 +262,21 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertNil(host.element(id: "r")?.renderObject)
         host.updateNow()
         XCTAssertEqual(host.renderPasses, 1)
-        let layer = try XCTUnwrap(host.element(id: "r")?.renderObject as? CALayer)
-        let color = layerTree(layer).compactMap { $0.backgroundColor ?? ($0 as? CAShapeLayer)?.fillColor }.first
-        XCTAssertEqual(color?.components?.prefix(3).map { Double($0) }, [0, 1, 0])
+        XCTAssertEqual(try rgb(XCTUnwrap(host.element(id: "r"))), [0, 1, 0])
+    }
+
+    func testAnAnimatedLayerFadeFinishesWithoutAnotherEvent() throws {
+        let doc = try document("state shown = false\nZStack { Rect().fill(\"black\") }.opacity(shown ? 0.9 : 0).animation(duration: 0.05)")
+        let host = LoomLayerHost(document: doc, size: CGSize(width: 32, height: 32), trust: .app, scale: 1)
+        for shown in [true, false] {
+            host.set("shown", .bool(shown))
+            awaitMain(after: 0.2)
+            XCTAssertEqual(try XCTUnwrap(coreAnimationImage(of: host.layer).colorAt(x: 16, y: 16)).alphaComponent, shown ? 0.9 : 0, accuracy: 0.02)
+        }
     }
 
     func testAnimatedStateChangesRunCoreAnimationOnTheLayers() throws {
-        let host = LoomLayerHost(document: try document("""
-        state wide = false
-        HStack { Rect().frame(width: wide ? 60 : 20, height: 10).fill("red").animation(duration: 0.3).id("r") }
-        """), size: CGSize(width: 100, height: 40))
+        let host = try resizingHost(".animation(duration: 0.3)")
         let layer = try XCTUnwrap(host.element(id: "r")?.renderObject as? CALayer)
         XCTAssertNil(layer.animationKeys())
         host.set("wide", .bool(true))
@@ -304,12 +297,10 @@ final class LoomLayerHostTests: XCTestCase {
     func testAHostedLayerMovesBetweenTwoHostsInEitherUpdateOrder() throws {
         let doc = try document("""
         state shows = false
-        ZStack {
-            if shows { Media("orbit:gift").frame(width: 20, height: 20).id("gift") }
-        }
+        ZStack { if shows { Media("orbit:gift").frame(width: 20, height: 20).id("gift") } }
         """)
-        let shared = BadgePlayer()
-        let layers: LoomHostedLayerFactory = { $0.style.image == "orbit:gift" ? shared : nil }
+        let shared = TestPlayer(key: "orbit:gift")
+        let layers: LoomHostedLayerFactory = { $0.style.image == shared.key ? shared : nil }
         let back = LoomLayerHost(document: doc, initialState: ["shows": .bool(true)], size: CGSize(width: 40, height: 40), layers: layers, scale: 2)
         let front = LoomLayerHost(document: doc, size: CGSize(width: 40, height: 40), layers: layers, scale: 2)
         let backSlot = try XCTUnwrap(back.element(id: "gift")?.renderObject as? CALayer)

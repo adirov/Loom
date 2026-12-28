@@ -406,7 +406,7 @@ impl PageLayout {
     pub fn spoken_chart_commands(&self, session: &Session<'_>, instance: u32) -> Result<Vec<String>> {
         let mut commands = Vec::new();
         let Some(element) = self.element(instance as usize) else { return Ok(commands) };
-        if !crate::access::can_adjust_chart(session, instance)? { return Ok(commands); }
+        if !crate::access::can_adjust(session, instance)? { return Ok(commands); }
         match self.layout.tree.n(element).kind {
             Element::ChartPreview => commands.extend(["Shorter Period", "Longer Period", "Reset Range"].map(String::from)),
             Element::ChartLegend => commands = self.chart_source(session, element)?.0.names()?,

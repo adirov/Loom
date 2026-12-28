@@ -113,7 +113,7 @@ impl Held {
             }
             "down" => {
                 self.screen.input(PageInput::ClickPress { point: point(), clicks: 1 });
-                let press = Press { point: point(), word: false, extends: event.has("modifiers", "shift") };
+                let press = Press { point: point(), clicks: 1, extends: event.has("modifiers", "shift") };
                 self.send(Typed::Focus(None, Some(press)));
             }
             "up" => {

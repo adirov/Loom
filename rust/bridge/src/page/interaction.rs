@@ -3,9 +3,10 @@ use loom_runtime::{
     layout::page::PageLayout,
     page::Surface,
     controls::{
-        input_keys::System,
+        input_keys::{System, code},
         field_drag::FieldRoom,
-        typing::{Press, Rows, Segmented, Typed},
+        key_entry::Action,
+        typing::{Press, Report, Rows, Segmented, Typed},
         Point,
         actions::Tap,
         batch::{Change, Input as Control, Pinch, TimedInput},
@@ -62,8 +63,11 @@ fn scalar_ends(text: &str) -> Vec<usize> {
 
 fn typed(v: Input<'_>) -> Option<Typed<'_>> {
     Some(match list(v)? {
-        &[Input::Int(11), code, letter, flags] => Typed::Key {
-            code: integer(code)?,
+        &[Input::Int(11), key, letter, flags] => Typed::Key {
+            code: match key {
+                Input::Text(name) => code(name).unwrap_or(u16::MAX),
+                _ => integer(key)?,
+            },
             letter: match letter {
                 Input::Text(letter) => Some(letter),
                 _ => None,
@@ -88,16 +92,24 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
         &[Input::Int(15)] => Typed::Unmark,
         &[Input::Int(16), place] => Typed::Focus(integer(place), None),
         &[Input::Int(16), place, x, y, Input::Int(clicks), Input::Bool(extends)] => {
-            Typed::Focus(integer(place), Some(Press { point: point(x, y)?, word: clicks == 2, extends }))
+            Typed::Focus(integer(place), Some(Press { point: point(x, y)?, clicks, extends }))
         }
+        &[Input::Int(21), x, y, Input::Bool(extends)] => Typed::Drag(Press { point: point(x, y)?, clicks: 1, extends }),
         _ => return None,
     })
 }
 
 fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> {
     let identity = live.page.focused_identity()?;
-    let host = TYPING.get()?;
     let mut w = frame::Writer(b"LPU1".to_vec());
+    if let Some(Frame { x, y, width, height }) = live.page.entry_frame() {
+        if question.is_empty() {
+            w.put(&identity.0.to_le_bytes())?;
+        }
+        w.floats(&[x, y, width, height])?;
+        return Some(w.0);
+    }
+    let host = TYPING.get()?;
     let rows = (host.rows)(live.page.snapshot().ok()?.layout);
     let frame = |units, upstream| {
         let Frame { x, y, width, height } = rows.frame(units, upstream);
@@ -105,6 +117,10 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
     };
     match question {
         [] => {
+            if live.page.types_time() {
+                w.put(&identity.0.to_le_bytes())?;
+                return Some(w.0);
+            }
             let edit = live.page.field_edit()?;
             let marked = edit.marked().map_or([u32::MAX; 2], |marked| [marked.start as u32, marked.end as u32]);
             w.put(&identity.0.to_le_bytes())?;
@@ -145,7 +161,8 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     if live.metrics.missing {
         return None;
     }
-    if let Some(Press { point, word, extends }) = press.filter(|_| outcome.handled) {
+    if let Some(Press { point, clicks, extends }) = press.filter(|_| outcome.handled && live.page.entry_frame().is_none()) {
+        let word = clicks == 2;
         live.page.press_field(room, focused, !word, surface.now);
         if let Some(offset) = host.and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, word)) {
             let input = if extends && !word { Typed::Reach(offset) } else { Typed::Caret { offset, word } };
@@ -161,6 +178,7 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     flags |= if outcome.stored.is_some() { 4 } else { 0 };
     flags |= if outcome.left { 8 } else { 0 };
     flags |= if outcome.returned { 16 } else { 0 };
+    flags |= if !outcome.reports.is_empty() { 32 } else { 0 };
     w.byte(flags)?;
     if let Some(copied) = &outcome.copied {
         w.count(copied.len())?;
@@ -170,6 +188,22 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
         w.count(*slot as usize)?;
         w.count(typed.len())?;
         w.put(typed.as_bytes())?;
+    }
+    if !outcome.reports.is_empty() {
+        w.count(outcome.reports.len())?;
+        for (place, report) in outcome.reports {
+            w.count(place)?;
+            w.byte(match &report {
+                Report::Submit(_) => 1,
+                Report::Entry(Action::Focus(_)) => 2,
+                _ => 0,
+            })?;
+            match report {
+                Report::Time(time) => time.with_record(|value| library::input(&mut w, value))?,
+                Report::Submit(text) => library::input(&mut w, Input::Text(&text))?,
+                Report::Entry(action) => action.with_record(|value| library::input(&mut w, value)).unwrap_or_else(|| w.byte(0))?,
+            }
+        }
     }
     w.count(0)?;
     if prior != live.page.snapshot().ok()?.revision {
@@ -280,7 +314,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             threshold: scalar(threshold)?,
             modifiers: integer(modifiers)?,
         },
-        &[Input::Int(19), x, y, threshold, modifiers] => Control::DragEnd {
+        &[Input::Int(21), x, y, threshold, modifiers] => Control::DragEnd {
             point: point(x, y)?,
             threshold: scalar(threshold)?,
             modifiers: integer(modifiers)?,
@@ -405,6 +439,8 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 super::selection::check(&mut live.selection, &snap, &live.metrics);
             }
             if live.metrics.hosted.is_some() {
+                let by_key = events.iter().any(|input| matches!(input.event, Control::Key(_)));
+                live.key_calls = changes.iter().filter(|_| by_key).filter_map(|change| super::swipes::key_call(snap.session, change)).collect();
                 live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
             }
             let mut looks = changes
@@ -545,7 +581,7 @@ mod tests {
             for extends in [false, true] {
                 let point = [Input::Int(16), Input::Int(2), Input::Double(12.), Input::Double(8.)];
                 let input = [&point[..], &[Input::Int(clicks), Input::Bool(extends)]].concat();
-                let press = Press { point: Point { x: 12., y: 8. }, word: clicks == 2, extends };
+                let press = Press { point: Point { x: 12., y: 8. }, clicks, extends };
                 assert!(matches!(typed(Input::List(&input)), Some(Typed::Focus(Some(2), Some(found))) if found == press));
             }
         }
@@ -897,6 +933,134 @@ mod tests {
         assert!(crate::free(id));
     }
 
+    fn count(data: &mut &[u8]) -> usize {
+        u32::from_le_bytes(*data.split_off(..4).unwrap().first_chunk().unwrap()) as usize
+    }
+
+    fn text(data: &mut &[u8]) -> String {
+        let length = count(data);
+        String::from_utf8(data.split_off(..length).unwrap().to_vec()).unwrap()
+    }
+
+    fn value(data: &mut &[u8]) -> String {
+        match data.split_off_first().unwrap() {
+            0 => "none".to_owned(),
+            kind @ (1 | 2) => (*kind == 2).to_string(),
+            3 => i64::from_le_bytes(*data.split_off(..8).unwrap().first_chunk().unwrap()).to_string(),
+            4 => f64::from_le_bytes(*data.split_off(..8).unwrap().first_chunk().unwrap()).to_string(),
+            5 => text(data),
+            7 => (0..count(data)).map(|_| [text(data), value(data)].join("=")).collect::<Vec<_>>().join(" "),
+            other => panic!("{other}"),
+        }
+    }
+
+    fn told_things(data: &[u8]) -> String {
+        let (flags, mut rest) = (data[4], &data[5..]);
+        let mut told = Vec::new();
+        if flags & 2 != 0 {
+            told.push(format!("copied {}", text(&mut rest)));
+        }
+        if flags & 32 != 0 {
+            for _ in 0..count(&mut rest) {
+                let (place, kind) = (count(&mut rest), *rest.split_off_first().unwrap());
+                told.push(format!("{place} {kind} {}", value(&mut rest)));
+            }
+        }
+        told.join(", ")
+    }
+
+    #[test]
+    fn a_time_picker_keeps_its_first_digit_when_a_view_comes_above_it() {
+        let source = |handler| {
+            format!(
+                "state time = [\"hours\": 1, \"minutes\": 5]
+                VStack(spacing: 0, alignment: .leading) {{
+                    if time.hours > 1 {{ TimePicker(time: [\"hours\": 1, \"minutes\": 2]).frame(height: 30) }}
+                    TimePicker(time: time).frame(height: 30){handler}
+                }}"
+            )
+        };
+        let surface = [200, 100, 0, 1, 1, 0, 1, 1].map(Input::Int);
+        for id in [open(&source(".onChange { time = newValue }")), hosted(&source(".onChange { }"))] {
+            let send = |event: &[Input<'_>]| {
+                let packet = [Input::List(&surface), Input::List(&[]), Input::List(&[Input::Int(0); 3]), Input::List(&[Input::List(event)])];
+                let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+                assert_eq!(answer.state, crate::DONE);
+                let data = find::<Vec<u8>>(answer.id).unwrap().to_vec();
+                assert!(crate::free(answer.id));
+                data
+            };
+            let typed = |text| told_things(&send(&[Input::Int(12), Input::Text(text)]));
+            send(&[Input::Int(16), Input::Int(0)]);
+            assert_eq!(typed("2"), "0 0 hours=2 minutes=5 seconds=none");
+            let mut packet = frame::Writer(b"LPI1\x06\x04\0\0\0".to_vec());
+            let time = Input::Record(&[("hours", Input::Int(2)), ("minutes", Input::Int(5))]);
+            let set = [Input::List(&[Input::Int(0), Input::Int(0), time])];
+            for part in [Input::List(&surface), Input::List(&[]), Input::List(&set), Input::List(&[])] {
+                library::input(&mut packet, part).unwrap();
+            }
+            assert_eq!(crate::page::step(id, Some(&packet.0), Output::Advance).state, crate::DONE);
+            assert_eq!(typed("3"), "1 0 hours=23 minutes=5 seconds=none");
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn a_key_entry_tells_its_document_what_was_done() {
+        let id = open(
+            "state on = true
+            VStack(spacing: 0, alignment: .leading) {
+                TextField(\"Name\").frame(width: 100, height: 20)
+                KeyEntry(text: \"12.5\", selection: [1, 3]).frame(width: 100, height: 20).onChange { }
+                KeyEntry(text: \"\", selection: [0, 0]).disabled(on).frame(width: 100, height: 20).onChange { }
+            }",
+        );
+        let surface = [200, 100, 0, 1, 1, 0, 1, 1].map(Input::Int);
+        let ask = |event: &[Input<'_>]| {
+            let packet = [Input::List(&surface), Input::List(&[]), Input::List(&[Input::Int(0); 3]), Input::List(&[Input::List(event)])];
+            let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+            assert_eq!(answer.state, crate::DONE, "{event:?}");
+            let data = find::<Vec<u8>>(answer.id).unwrap().to_vec();
+            assert!(crate::free(answer.id));
+            data
+        };
+        let send = |event: &[Input<'_>]| told_things(&ask(event));
+        let key = |code, letter, flags: u32| send(&[Input::Int(11), Input::Int(code), letter, Input::Int(flags.into())]);
+        let press = |y, clicks| send(&[Input::Int(16), Input::Null, Input::Double(30.), Input::Double(y), Input::Int(clicks), Input::Bool(false)]);
+        let drag = |x, shift| send(&[Input::Int(21), Input::Double(x), Input::Double(55.), Input::Bool(shift)]);
+        let command = |name, shift| format!("0 0 kind=command name={name} shift={shift}");
+        let focus = |place, on| format!("{place} 2 kind=focus focused={on}");
+        let point = |kind, x, clicks, shift, was| format!("0 0 kind={kind} x={x} y=15 clicks={clicks} shift={shift} wasFocused={was}");
+
+        assert_eq!(press(55., 1), [focus(0, true), point("click", 30, 1, false, false)].join(", "));
+        assert_eq!(ask(&[Input::Int(17)])[12..], [0f64, 40., 100., 20.].map(f64::to_le_bytes).concat());
+        assert_eq!(press(55., 2), point("click", 30, 2, false, true));
+        assert_eq!(drag(80., true), point("drag", 80, 2, true, true));
+        for (code, name) in [(51, "deleteBackward"), (117, "deleteForward"), (123, "left"), (124, "right"), (126, "home"), (125, "end"), (115, "home"), (119, "end")] {
+            assert_eq!(key(code, Input::Null, 0), command(name, false));
+        }
+        for (code, name, shift) in [(51, "deleteToStart", false), (117, "deleteToEnd", false), (123, "home", true), (124, "end", true)] {
+            assert_eq!(key(code, Input::Null, (1 << 20) | SHIFT), command(name, shift));
+        }
+        assert_eq!(key(0, Input::Text("a"), 1 << 20), command("selectAll", false));
+        assert_eq!(key(8, Input::Text("c"), 1 << 20), "copied 2.");
+        assert_eq!(key(7, Input::Text("x"), 1 << 20), format!("copied 2., {}", command("cut", false)));
+        assert_eq!(key(6, Input::Text("z"), 1 << 20), "");
+        assert_eq!(send(&[Input::Int(12), Input::Text("7")]), "0 0 kind=insert text=7");
+        assert_eq!(send(&[Input::Int(12), Input::Text("")]), "");
+        assert_eq!(send(&[Input::Int(13), Input::Text("40 000")]), "0 0 kind=paste text=40 000");
+        assert_eq!(key(36, Input::Null, 0), "0 1 12.5");
+        ask(&[Input::Int(5), Input::Bool(true)]);
+        assert_eq!(send(&[Input::Int(15)]), focus(0, false));
+        assert_eq!(send(&[Input::Int(12), Input::Text("7")]), "");
+        assert_eq!(press(55., 1), [focus(0, true), point("click", 30, 1, false, false)].join(", "));
+        assert_eq!(key(53, Input::Null, 0), focus(0, false));
+        assert_eq!(press(65., 1), focus(1, true));
+        assert_eq!(send(&[Input::Int(12), Input::Text("7")]), "");
+        assert_eq!(press(25., 1), focus(1, false));
+        assert!(crate::free(id));
+    }
+
     #[test]
     fn a_key_scrolls_the_page_with_its_shift_and_its_repeats() {
         let id = open("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()");
@@ -923,6 +1087,82 @@ mod tests {
         assert_eq!(press(&[space, Input::Bool(false)], 0, reduces), (true, 228.));
         assert_eq!(press(&[Input::Text("left")], 0, 0), (false, 228.));
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_hosted_page_tells_its_app_what_a_key_does_to_the_focused_control() {
+        use Input::{Bool, Int, List, Text};
+        let read = |source: &str, tabs: usize, events: &[&[Input<'_>]]| {
+            let id = hosted(source);
+            for event in std::iter::repeat_n(&[Int(5), Bool(true)][..], tabs).chain(events.iter().copied()) {
+                let packet = [&b"LPI1"[..], &written(&[
+                    List(&[200, 100, 0, 1, 1, 4, 1, 1].map(Int)),
+                    List(&[]),
+                    List(&[Int(10), Int(10), Int(0)]),
+                    List(&[List(event)]),
+                ])].concat();
+                let answer = dispatch(id, Some(&packet));
+                assert_eq!(answer.state, crate::DONE);
+                assert!(crate::free(answer.id));
+            }
+            let ask = || crate::page::queries::query(id, &[Text("keys")]).unwrap();
+            let told = ask();
+            assert_eq!(ask(), [0; 4]);
+            let view = crate::with_page_snapshot(id, |s| {
+                let view = &s.session.instances()[2];
+                written(&[Int(view.identity.0 as i64), Int(view.node.0.into())])
+            });
+            assert!(crate::free(id));
+            (told[..4] != [0; 4]).then(|| {
+                assert_eq!(told[..9], [1, 0, 0, 0, 6, 3, 0, 0, 0]);
+                assert_eq!(told[9..27], view.unwrap()[5..]);
+                told[27..].to_vec()
+            })
+        };
+        let value = |value: Input<'_>| Some(written(&[value])[5..].to_vec());
+        let source = |view: &str| format!("state at = 1\nstate level = 0.5\nVStack {{ Rect().frame(width: 20, height: 20).onTap {{ at = 9 }} {view} }}");
+        let key = |view: &str, name| read(&source(view), 2, &[&[Int(4), Text(name), Bool(false)]]);
+        let steps = r#"StepSlider(value: at, steps: ["a", "b", "c", "d"]).onChange { at = newValue }.frame(width: 90, height: 30)"#;
+        let titles = r#"Segments(titles: ["a", "b", "c"], selected: at).onChange { at = newValue }.frame(width: 90, height: 30)"#;
+        let tap = "Rect().frame(width: 20, height: 20).onTap { at = 2 }";
+        let slider = "Slider(value: $level).frame(width: 90, height: 20)";
+        for (view, name, expected) in [
+            (tap, "space", value(Input::Null)),
+            (tap, "enter", value(Input::Null)),
+            (tap, "right", None),
+            (tap, "escape", None),
+            (slider, "right", value(Bool(true))),
+            (slider, "left", value(Bool(false))),
+            (steps, "right", value(Bool(true))),
+            (steps, "left", value(Bool(false))),
+            (titles, "right", value(Int(2))),
+            (titles, "left", value(Int(0))),
+            (titles, "space", None),
+        ] {
+            assert_eq!(key(view, name), expected, "{name} {view}");
+        }
+        assert_eq!(key(&format!("{titles}.busy(true)"), "right"), None);
+        assert_eq!(read(&source(tap), 0, &[&[Int(4), Text("space"), Bool(false)]]), None);
+        assert_eq!(read(&source(tap), 2, &[&[Int(0), Int(10), Int(30), Int(1)], &[Int(1), Int(10), Int(30), Input::Null, Bool(false)]]), None);
+    }
+
+    #[test]
+    fn a_typed_key_is_known_by_its_name() {
+        use loom_runtime::controls::input_keys::code;
+        let read = |name, letter: Input<'_>, flags| {
+            match typed(Input::List(&[Input::Int(11), name, letter, Input::Int(flags)])) {
+                Some(Typed::Key { code, letter, flags }) => (code, letter.map(str::to_owned), flags),
+                _ => panic!("{name:?}"),
+            }
+        };
+        for (name, flags) in [("left", 0), ("enter", 1 << 17), ("a", 1 << 18), ("z", 1 << 20), ("backspace", 1 << 19)] {
+            let letter = if name.len() == 1 { Input::Text(name) } else { Input::Null };
+            let numbered = read(Input::Int(code(name).unwrap().into()), letter, flags);
+            assert_eq!(read(Input::Text(name), letter, flags), numbered);
+            assert_eq!(numbered.2 as i64, flags);
+        }
+        assert_eq!(read(Input::Text("f13"), Input::Null, 0), (u16::MAX, None, 0));
+        assert!(typed(Input::List(&[Input::Int(11), Input::Text("left"), Input::Int(0)])).is_none());
     }
 
     #[test]

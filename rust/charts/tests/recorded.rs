@@ -47,19 +47,32 @@ fn is_near(rust: &str, swift: &str) -> bool {
     rust.split(' ').count() == swift.split(' ').count() && rust.split(' ').zip(swift.split(' ')).all(same)
 }
 
+fn nan_spelling(answers: &str) -> &str {
+    let Some((other, variants)) = answers.split_once(' ') else { return answers };
+    let (windows, apple) = variants.split_once(' ').expect("Windows and Apple answers");
+    if cfg!(windows) {
+        windows
+    } else if cfg!(target_vendor = "apple") {
+        apple
+    } else {
+        other
+    }
+}
+
 #[test]
 fn answers_are_the_ones_that_swift_gave() {
     let recorded = include_str!("recorded.txt").lines().map(|line| line.rsplit_once(" = ").expect("answer"));
     let cases = recorded.clone().map(|(case, _)| case.split(' ').map(whole).collect::<Vec<_>>().join(" "));
     let answers = compare::answers(&cases.collect::<Vec<_>>().join("\n"));
     assert_eq!(answers.lines().count(), recorded.clone().count());
-    let rounded: Vec<_> = include_str!("rounded.txt").lines().map(|line| line.split_once(' ').expect("answer")).collect();
+    let rounded: Vec<_> =
+        include_str!("rounded.txt").lines().map(|line| line.split_once(' ').expect("answer")).collect();
     assert!(rounded.iter().all(|(key, swift)| short(swift) == *key));
     for ((case, swift), rust) in recorded.zip(answers.lines()) {
         // Windows rounds sines and cosines in the last bits differently
         if cfg!(windows) && rounded.iter().any(|(key, answer)| *key == swift && is_near(rust, answer)) {
             continue;
         }
-        assert_eq!(short(rust), swift, "{case}\n{rust}");
+        assert_eq!(short(rust), nan_spelling(swift), "{case}\n{rust}");
     }
 }

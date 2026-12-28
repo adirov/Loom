@@ -4,6 +4,7 @@ mod chart_steps;
 mod code_fills;
 #[path = "pie_labels.rs"]
 mod pie_labels;
+pub use pie_labels::PieTotal;
 #[path = "time_fills.rs"]
 mod time_fills;
 use loom_runtime::{
@@ -76,10 +77,10 @@ impl StepFills {
     }
 
     fn label(&mut self, label: Label, x: f64, y: f64, tint: u32) {
-        self.label_faded(label, x, y, tint, 1.);
+        self.label_faded(label, x, y, Some(tint), 1.);
     }
 
-    fn label_faded(&mut self, label: Label, x: f64, y: f64, tint: u32, opacity: f32) {
+    fn label_faded(&mut self, label: Label, x: f64, y: f64, tint: Option<u32>, opacity: f32) {
         self.commands.push(Command::Text(self.text.len() as u32));
         self.text.push(TextLine {
             block: label.block,
@@ -88,7 +89,7 @@ impl StepFills {
             baseline: (y + label.ascent) as f32,
             scale: 1.,
             opacity,
-            tint: Some(tint),
+            tint,
         });
     }
     pub fn chart_error(frame: Frame, label: Label, tint: u32) -> Self {

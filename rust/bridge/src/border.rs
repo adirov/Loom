@@ -1341,6 +1341,100 @@ extern "C" fn loom_charts_slice_place(
     })
 }
 
+use charts::{LoomChartDrag, LoomChartPress, LoomChartSpan, LoomChartStrip};
+use loom_charts::ValueTick;
+
+numbers!(ValueTick);
+
+const _: () = assert!(size_of::<ValueTick>() == 32);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_value_ticks(
+    axis: charts::LoomChartValueAxis,
+    ticks: *mut ValueTick,
+    capacity: usize,
+) -> charts::LoomChartValueTicks {
+    guard(charts::LoomChartValueTicks::default(), || {
+        lend_mut(ticks, capacity, |ticks| {
+            ticks.map_or_else(Default::default, |ticks| charts::value_ticks(axis, ticks))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_x_format(x: *const f64, length: usize, format: u32, step: f64) -> u32 {
+    guard(1, || {
+        lend(x, length, |x| {
+            charts::shown_format(x.unwrap_or_default(), format, step)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_range_title(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    format: u32,
+    step: f64,
+    kind: u32,
+    dual_axis: bool,
+) -> LoomChartSpan {
+    guard(LoomChartSpan::default(), || {
+        lend(x, length, |x| {
+            let range = Span::new(lower, upper);
+            charts::title(x.unwrap_or_default(), range, format, step, kind, dual_axis)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_range(lower: f64, upper: f64, least: f64) -> LoomChartPoint {
+    guard(charts::LAST, || {
+        loom_charts::clamped_range(lower, upper, least).into()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_page(index: i64, count: usize) -> LoomChartPoint {
+    guard(charts::LAST, || {
+        loom_charts::page_range(index, count).into()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_page_at(center: f64, count: usize) -> usize {
+    guard(0, || loom_charts::page_index(center, count))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_strip_hit(strip: LoomChartStrip, paged: bool) -> u32 {
+    guard(3, || strip.hit(paged))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_strip_press(
+    strip: LoomChartStrip,
+    clicks: usize,
+    paged: bool,
+) -> LoomChartPress {
+    guard(LoomChartPress::default(), || {
+        strip.press(clicks, paged).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_strip_drag(
+    strip: LoomChartStrip,
+    drag: LoomChartDrag,
+    least: f64,
+) -> LoomChartSpan {
+    guard(LoomChartSpan::default(), || {
+        strip.drag(drag, least).unwrap_or_default()
+    })
+}
+
 use charts::{LoomChartPoint, LoomPieCount, LoomPieFrame, LoomPieLabel, LoomPieTotal};
 use loom_charts::{Life, Sector};
 
@@ -7745,16 +7839,20 @@ control_calls! {
 #[unsafe(no_mangle)]
 extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, anchor:*const u8, length:usize, value:f64, animated:bool, queues:bool)->crate::page::ScrollJump{
     guard(crate::page::ScrollJump::default(), || shown_string(id,count,|name|shown_string(anchor,length,|a|{
-        let number = if matches!(kind, 5 | 6) {
-            crate::page::reveal_location(page, a, u32::MAX).map_or(0., |r| r.frame.height)
-        } else { value };
-        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,queues)
+        let (number, previous) = if matches!(kind, 5 | 6) {
+            match crate::page::reveal_location(page, a, u32::MAX) {
+                Some(row) => (row.frame.height, None),
+                None => (0., (!a.is_empty()).then_some(a)),
+            }
+        } else { (value, None) };
+        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,previous,queues)
     })).unwrap_or_default())
 }
 
 control_calls! {
     fn loom_menu_selection(old:isize,next:isize,reveal:bool) -> menu::Selection = menu::Selection::default(), menu::selection(old,next,reveal);
     fn loom_menu_shortcut(closed:bool,active:bool,revision:isize,current:isize) -> bool = false, !closed && active && revision==current;
+    fn loom_menu_way(way:menu::Way,x:f64,y:f64,submenu:ControlRect) -> menu::Way = menu::Way::default(), menu::way(way,x,y,submenu);
     fn loom_menu_delay(kind:u8) -> f64 = 0., menu::delay(kind);
     fn loom_menu_ready(closed:bool,present:bool,row:isize,actual:isize,count:isize) -> bool = false, menu::ready(closed,present,row,actual,count);
     fn loom_menu_cancel(revision:isize,current:isize,index:isize,inside:bool,parent:isize,hit:isize) -> bool = false, menu::cancel(revision,current,index,inside,parent,hit);

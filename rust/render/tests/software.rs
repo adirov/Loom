@@ -2352,4 +2352,472 @@ ZStack {
     assert!(flat_edge.bgra().iter().all(|&b| b == 0));
 }
 
+#[test]
+fn continuous_corner_shadows_and_hosted_scenes_render_in_software() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::{
+        TableRange,
+        bindings::Prepared,
+        runtime::{DisplayLayer, HostedPage, Page, PageSurface},
+    };
+    use loom_runtime::model::Trust;
 
+    let mut smooth = shadow(0., [0., 0.], 0., 2.);
+    smooth.shape.smooth = true;
+    let uniform = shadowed(smooth, 2.);
+    let at = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        img.bgra().as_chunks::<4>().0[y * 16 + x]
+    };
+    assert_eq!(at(&uniform, 7, 5), [0, 0, 0, 255]);
+    assert!(at(&uniform, 4, 2)[3] < 255);
+
+    let mut uneven = smooth;
+    uneven.shape.radii = [2., 0., 0., 0.];
+    let uneven_img = shadowed(uneven, 2.);
+    assert!(at(&uneven_img, 4, 2)[3] < 255);
+    assert_eq!(at(&uneven_img, 9, 2), [0, 0, 0, 255]);
+
+    let child_src = r##"ZStack { Path("M0 0 L8 0 L8 6 L0 6 Z").fill("#00FF00").frame(width: 8, height: 6) }.frame(width: 8, height: 6)"##;
+    let bytes = loom_compiler::compile(
+        child_src,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    struct Host;
+    impl loom_render::runtime::AccessHost for Host {}
+    impl loom_render::text::TextHost for Host {
+        fn text(&mut self, _: loom_render::text::TextItem<'_>, _: f64) -> loom_render::text::TextAnswer {
+            loom_render::text::TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let child_page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        PageSurface { viewport: Size { width: 8., height: 6. }, ..PageSurface::default() },
+        &mut Host,
+    )
+    .unwrap();
+    let child_shot = child_page.snapshot().unwrap();
+    assert!(child_shot.display.drawing().is_some());
+    let host_frame = Frame { x: 2., y: 1., width: 8., height: 6. };
+    let mut host_display = Display::default();
+    host_display.layers.push(DisplayLayer {
+        element: 1,
+        instance: 1,
+        frame: host_frame,
+        clip: Frame { x: 0., y: 0., width: 12., height: 10. },
+        opacity: 1.,
+        ops: 0,
+    });
+    let hosts = [HostedPage {
+        instance: 1,
+        page: RuntimeFrame { display: child_shot.display, resources: &() },
+    }];
+    let resources = Prepared { hosted: &hosts, ..Default::default() };
+    let list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    let hosted = paint_with_text(
+        Surface { width: 12., height: 10., scale: 1., effects: true },
+        list,
+        RuntimeFrame { display: &host_display, resources: &resources },
+        &Letters,
+    )
+    .unwrap();
+    let px = |x: usize, y: usize| hosted.bgra().as_chunks::<4>().0[y * 12 + x];
+    assert_eq!(px(4, 3), [0, 255, 0, 255]);
+    assert_eq!(px(0, 0), [0; 4]);
+    assert_eq!(px(11, 8), [0; 4]);
+}
+
+#[test]
+fn scene_drawing_paints_letters_with_offset_and_tint_at_both_scales() {
+    use loom_render::page_text::ShownLetters;
+    use loom_render::runtime::{Align, Bindings, Rgba};
+    use loom_render::scene_drawing::SceneDrawing;
+    use loom_runtime::display::{Command as SceneCommand, Scene, Step};
+
+    struct LetterBindings {
+        lines: [TextLine; 1],
+    }
+    impl Bindings for LetterBindings {
+        fn letters(&self, instance: u32, copy: u8) -> Result<ShownLetters<'_>, Error> {
+            assert_eq!(instance, 7);
+            Ok(match copy {
+                0 => ShownLetters {
+                    lines: &self.lines,
+                    offset: 0.,
+                    tint: None,
+                },
+                1 => ShownLetters {
+                    lines: &self.lines,
+                    offset: 3.,
+                    tint: Some(0x00ff_00ff),
+                },
+                _ => return Err(Error::Index),
+            })
+        }
+    }
+    struct BoxGlyphs;
+    impl GlyphSource for BoxGlyphs {
+        fn masks(
+            &self,
+            line: TextLine,
+            scale: f32,
+            draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        ) -> Result<(), PaintError> {
+            let rgba = match line.tint {
+                Some(color) => {
+                    let [r, g, b, a] = color.to_be_bytes().map(|c| f32::from(c) / 255.);
+                    [r, g, b, a]
+                }
+                None => [1., 0., 0., 1.],
+            };
+            let side = (2. * scale).round() as usize;
+            let coverage = vec![255u8; side * side];
+            draw(GlyphMask {
+                origin: [(line.x * scale).round() as i32, (line.baseline * scale).round() as i32],
+                width: side,
+                coverage: &coverage,
+                rgba,
+            })
+        }
+    }
+
+    let bindings = LetterBindings {
+        lines: [TextLine {
+            block: 1,
+            line: 0,
+            x: 2.,
+            baseline: 1.,
+            scale: 1.,
+            opacity: 1.,
+            tint: None,
+        }],
+    };
+    let mut scene = Scene::default();
+    scene.commands = vec![
+        SceneCommand {
+            element: 1,
+            instance: 7,
+            step: Step::Letters {
+                text: 0,
+                copy: 0,
+                frame: Frame { x: 2., y: 1., width: 4., height: 2. },
+                color: Rgba::default(),
+                align: Align::default(),
+            },
+        },
+        SceneCommand {
+            element: 1,
+            instance: 7,
+            step: Step::Letters {
+                text: 0,
+                copy: 1,
+                frame: Frame { x: 2., y: 4., width: 4., height: 2. },
+                color: Rgba::default(),
+                align: Align::default(),
+            },
+        },
+    ];
+    let display = Display::default();
+    let viewport = Frame { x: 0., y: 0., width: 10., height: 8. };
+    let drawing = SceneDrawing::new(&scene, viewport, &bindings, &display).unwrap();
+    for scale in [1usize, 2] {
+        let rendered = paint_with_text(
+            Surface { width: 10., height: 8., scale: scale as f32, effects: true },
+            drawing.list(),
+            drawing.frame(RuntimeFrame { display: &display, resources: &bindings }),
+            &BoxGlyphs,
+        )
+        .unwrap();
+        let px = |x: usize, y: usize| rendered.bgra().as_chunks::<4>().0[y * 10 * scale + x];
+        assert_eq!(px(2 * scale, scale), [0, 0, 255, 255], "base at {scale}x");
+        assert_eq!(px(2 * scale, 4 * scale), [0, 255, 0, 255], "shifted tinted at {scale}x");
+        assert_eq!(px(2 * scale, 3 * scale), [0; 4], "gap at {scale}x");
+    }
+}
+
+#[test]
+fn scene_drawing_paints_hosted_non_media_control() {
+    use loom_render::bindings::Prepared;
+    use loom_render::runtime::{DisplayLayer, HostedPage, Op};
+    use loom_render::scene_drawing::SceneDrawing;
+    use loom_runtime::display::{Command as SceneCommand, Scene, Step};
+    use loom_runtime::layout::tree::Kind;
+
+    let mut child = Display::default();
+    child.layers.push(DisplayLayer {
+        element: 1,
+        instance: 1,
+        frame: Frame { x: 0., y: 0., width: 6., height: 4. },
+        clip: Frame { x: 0., y: 0., width: 6., height: 4. },
+        opacity: 1.,
+        ops: 0,
+    });
+    child.ops.push(Op::Fill {
+        frame: Frame { x: 0., y: 0., width: 6., height: 4. },
+        color: [0., 1., 0., 1.],
+        radius: 0.,
+        ellipse: false,
+    });
+    let hosts = [HostedPage {
+        instance: 5,
+        page: RuntimeFrame { display: &child, resources: &() },
+    }];
+    let bindings = Prepared { hosted: &hosts, ..Default::default() };
+    let mut scene = Scene::default();
+    scene.commands = vec![SceneCommand {
+        element: 2,
+        instance: 5,
+        step: Step::Control {
+            kind: Kind::ColorPicker,
+            frame: Frame { x: 2., y: 1., width: 6., height: 4. },
+        },
+    }];
+    let display = Display::default();
+    let viewport = Frame { x: 0., y: 0., width: 10., height: 8. };
+    let drawing = SceneDrawing::new(&scene, viewport, &bindings, &display).unwrap();
+    let rendered = paint_with_text(
+        Surface { width: 10., height: 8., scale: 1., effects: true },
+        drawing.list(),
+        drawing.frame(RuntimeFrame { display: &display, resources: &bindings }),
+        &Letters,
+    )
+    .unwrap();
+    let px = |x: usize, y: usize| rendered.bgra().as_chunks::<4>().0[y * 10 + x];
+    assert_eq!(px(2, 1), [0, 255, 0, 255]);
+    assert_eq!(px(7, 4), [0, 255, 0, 255]);
+    assert_eq!(px(1, 1), [0; 4]);
+    assert_eq!(px(8, 4), [0; 4]);
+}
+
+#[test]
+fn transformed_hosted_page_paints_once_for_flat_pose_and_scene() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::{
+        TableRange,
+        bindings::Prepared,
+        runtime::{DisplayLayer, HostedPage, Op, Page, PageSurface, Size},
+        scene_drawing::SceneDrawing,
+    };
+    use loom_runtime::model::Trust;
+
+    let parent_src = r##"ZStack(alignment: .topLeading) { Path("M0 0").frame(width: 1, height: 1) Media("m").frame(width: 4, height: 4).offset(x: 3, y: 2) }.frame(width: 12, height: 10)"##;
+    let bytes = loom_compiler::compile(
+        parent_src,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    struct Host;
+    impl loom_render::runtime::AccessHost for Host {}
+    impl loom_render::text::TextHost for Host {
+        fn text(&mut self, _: loom_render::text::TextItem<'_>, _: f64) -> loom_render::text::TextAnswer {
+            loom_render::text::TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let parent_page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        PageSurface { viewport: Size { width: 12., height: 10. }, ..PageSurface::default() },
+        &mut Host,
+    )
+    .unwrap();
+    let parent_shot = parent_page.snapshot().unwrap();
+    let scene = parent_shot.display.drawing().unwrap();
+    let media_cmd = scene
+        .commands
+        .iter()
+        .find(|cmd| matches!(cmd.step, loom_runtime::display::Step::Control { kind: loom_runtime::layout::tree::Kind::Media, .. }))
+        .unwrap();
+    let loom_runtime::display::Step::Control { frame: media_frame, .. } = media_cmd.step else {
+        unreachable!()
+    };
+
+    let mut child = Display::default();
+    child.layers.push(DisplayLayer {
+        element: 1,
+        instance: 1,
+        frame: Frame { x: 0., y: 0., width: 4., height: 4. },
+        clip: Frame { x: 0., y: 0., width: 4., height: 4. },
+        opacity: 1.,
+        ops: 0,
+    });
+    child.ops.push(Op::Fill {
+        frame: Frame { x: 0., y: 0., width: 4., height: 4. },
+        color: [0., 0., 1., 1.],
+        radius: 0.,
+        ellipse: false,
+    });
+    let hosts = [HostedPage {
+        instance: media_cmd.instance,
+        page: RuntimeFrame { display: &child, resources: &() },
+    }];
+    let bindings = Prepared {
+        layout: Some(parent_shot.layout),
+        hosted: &hosts,
+        ..Default::default()
+    };
+    let mut flat_display = Display::default();
+    flat_display.layers.push(DisplayLayer {
+        element: media_cmd.element,
+        instance: media_cmd.instance,
+        frame: media_frame,
+        clip: Frame { x: 0., y: 0., width: 12., height: 10. },
+        opacity: 1.,
+        ops: 0,
+    });
+    let flat_list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    let viewport = Frame { x: 0., y: 0., width: 12., height: 10. };
+    let scene_drawing = SceneDrawing::new(scene, viewport, &bindings, parent_shot.display).unwrap();
+
+    for scale in [1usize, 2] {
+        let flat = paint_with_text(
+            Surface { width: 12., height: 10., scale: scale as f32, effects: true },
+            flat_list,
+            RuntimeFrame { display: &flat_display, resources: &bindings },
+            &Letters,
+        )
+        .unwrap();
+        let from_scene = paint_with_text(
+            Surface { width: 12., height: 10., scale: scale as f32, effects: true },
+            scene_drawing.list(),
+            scene_drawing.frame(RuntimeFrame { display: parent_shot.display, resources: &bindings }),
+            &Letters,
+        )
+        .unwrap();
+        assert_eq!(flat.bgra(), from_scene.bgra(), "flat pose and scene transform match at {scale}x");
+        let px = |x: usize, y: usize| flat.bgra().as_chunks::<4>().0[y * 12 * scale + x];
+        let ox = ((media_frame.x + 3.).round() as usize) * scale;
+        let oy = ((media_frame.y + 2.).round() as usize) * scale;
+        assert_eq!(px(ox + scale, oy + scale), [255, 0, 0, 255], "shifted blue at {scale}x");
+        assert_eq!(px(0, 0), [0; 4], "origin clear at {scale}x");
+    }
+}
+
+#[test]
+fn effect_shader_renders_builtin_group_filters_and_refuses_unknown_at_both_scales() {
+    use loom_render::scene_drawing::SceneDrawing;
+    use loom_runtime::display::{Command as SceneCommand, Effect, FillBlur, Scene, SceneShader, Shell, Step};
+
+    let render = |name: &str, arguments: [[f32; 4]; 8], blurs: Vec<FillBlur>, scale: usize| {
+        let mut scene = Scene::default();
+        scene.shaders.push(SceneShader {
+            name: name.into(),
+            arguments,
+            seconds: 0.,
+            moving: false,
+            passes: Vec::new(),
+            blurs,
+            starts: Vec::new(),
+            columns: 0,
+            textures: [None, None],
+            instances: None,
+            glyph_atlas: None,
+        });
+        let box_shell = Shell {
+            frame: Frame { x: 4., y: 4., width: 8., height: 8. },
+            radii: [0.; 4],
+            smooth: false,
+        };
+        scene.commands = vec![
+            SceneCommand {
+                element: 1,
+                instance: 1,
+                step: Step::Group {
+                    effect: Effect::Shader { shell: box_shell, shader: 0 },
+                    end: 2,
+                },
+            },
+            SceneCommand {
+                element: 2,
+                instance: 2,
+                step: Step::Fill {
+                    shell: box_shell,
+                    color: [1., 0., 0., 1.],
+                },
+            },
+        ];
+        let display = Display::default();
+        let viewport = Frame { x: 0., y: 0., width: 16., height: 16. };
+        let drawing = SceneDrawing::new(&scene, viewport, &(), &display)?;
+        let rendered = paint_with_text(
+            Surface { width: 16., height: 16., scale: scale as f32, effects: true },
+            drawing.list(),
+            drawing.frame(RuntimeFrame { display: &display, resources: &() }),
+            &Letters,
+        )
+        .unwrap();
+        Ok::<_, Error>(rendered)
+    };
+
+    assert_eq!(render("custom_unknown", [[0.; 4]; 8], Vec::new(), 1).err(), Some(Error::Effect));
+
+    for scale in [1usize, 2] {
+        let px = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+            img.bgra().as_chunks::<4>().0[y * 16 * scale + x]
+        };
+
+        let mut gray_args = [[0.; 4]; 8];
+        gray_args[0][0] = 1.;
+        let gray = render("grayscale", gray_args, Vec::new(), scale).unwrap();
+        assert_eq!(px(&gray, 8 * scale, 8 * scale), [54, 54, 54, 255]);
+        assert_eq!(px(&gray, 0, 0), [0; 4]);
+
+        let mut tint_args = [[0.; 4]; 8];
+        tint_args[0] = [0., 0., 1., 1.];
+        tint_args[1][0] = 1.;
+        let tinted = render("tint", tint_args, Vec::new(), scale).unwrap();
+        assert_eq!(px(&tinted, 8 * scale, 8 * scale), [255, 0, 0, 255]);
+
+        let mut glow_args = [[0.; 4]; 8];
+        glow_args[0] = [0., 1., 0., 1.];
+        glow_args[1][0] = 4.;
+        glow_args[2][0] = 1.;
+        let glowing = render("glow", glow_args, Vec::new(), scale).unwrap();
+        assert_eq!(px(&glowing, 8 * scale, 8 * scale), [0, 0, 255, 255]);
+        let halo = px(&glowing, 3 * scale, 8 * scale);
+        assert!(halo[1] > 0 && halo[3] > 0 && halo[2] == 0, "halo at {scale}x: {halo:?}");
+
+        let blur = vec![FillBlur { radius: [2., 2.], flags: 0, within: [0.; 4], scale: [1., 1.] }];
+        let blurred = render("identity", [[0.; 4]; 8], blur, scale).unwrap();
+        let edge = px(&blurred, 3 * scale, 8 * scale);
+        assert!(edge[2] > 0 && edge[3] > 0 && edge[3] < 255, "blur spread at {scale}x: {edge:?}");
+    }
+}

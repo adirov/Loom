@@ -67,11 +67,12 @@ impl Painter<'_> {
         }
         let capture = batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty();
         let start = capture.then(|| stage(|s| s.frame.items.len()));
+        let effect = resolved.effect.clone();
         super::host::glass(resolved);
         if let Some(index) = start
             && stage(|s| s.frame.items.len()) > index
         {
-            batch.lenses.push((index, std::rc::Rc::new(lens)));
+            batch.lenses.push((effect, std::rc::Rc::new(lens)));
         }
         if clips {
             super::host::loom_clip_pop();
@@ -129,6 +130,7 @@ impl Painter<'_> {
             active: window::is_key_window(),
             alpha,
             path: path.cloned(),
+            union: None,
         };
         Some((lens, screen))
     }

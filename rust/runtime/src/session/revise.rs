@@ -619,6 +619,7 @@ impl FrameState {
 }
 
 impl Session<'_> {
+    #[inline(never)]
     pub(super) fn revise_tree(&mut self, next: &mut FrameState, calls: &mut crate::vm::Calls) -> Result<bool> {
         let mut written = next.written.clone();
         written.sort_unstable_by_key(|slot| slot.0);

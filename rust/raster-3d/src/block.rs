@@ -41,6 +41,7 @@ pub(crate) struct Block {
 }
 
 impl Default for Block {
+    #[inline]
     fn default() -> Self {
         const ROW: Row = [0.; ROOM];
         Self {

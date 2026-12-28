@@ -112,6 +112,10 @@ impl TimePicker {
         }
     }
 
+    pub fn tabs_out(&self, forward: bool) -> bool {
+        self.focused.is_some_and(|field| field == if forward { self.time.last() } else { 0 })
+    }
+
     pub fn digit(&mut self, digit: u8, busy: bool, enabled: bool) -> Option<(TimeValue, bool)> {
         if !enabled || busy {
             return None;
@@ -260,6 +264,14 @@ impl ColorGeometry {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ColorTouch {
+    Press(Point),
+    Drag(Point),
+    Release,
+    Cancel,
+}
+
 pub struct ColorPicker {
     pub color: Hsv,
     shown: Option<u32>,
@@ -303,13 +315,17 @@ impl ColorPicker {
         else {
             return Ok(());
         };
+        self.show_rgb(next, codec);
+        Ok(())
+    }
+
+    pub(crate) fn show_rgb(&mut self, next: u32, codec: &impl ColorComponents) {
         if self.shown != Some(next) {
             if self.shown.is_none() || next != codec.pack(self.color) {
                 self.color = codec.unpack(next);
             }
             self.shown = Some(next);
         }
-        Ok(())
     }
     pub fn press(
         &mut self,

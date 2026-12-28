@@ -1410,6 +1410,69 @@ ScrollView { List(spacing: 0) { for i in range(count) key i {
 }
 
 #[test]
+fn the_total_of_a_pie_asks_for_frames_only_while_it_rolls() {
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let bytes = drawing_document(r##"
+state label = "5.3 GB"
+PieChart([["id": "a", "count": 1, "color": "#FF3B30"]], text: label).frame(width: 200, height: 200)
+"##);
+    let at = |now, reduces_motion| Surface { viewport: Size { width: 200., height: 200. }, now, reduces_motion, ..Surface::default() };
+    for reduced in [false, true] {
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], at(1., reduced), &mut Lines).unwrap();
+        let mut moves = |label: Option<&str>, now| {
+            let events: Vec<_> = label.map(|label| Event::Set(SlotId(0), Input::Text(label))).into_iter().collect();
+            page.step(&events, &[], at(now, reduced), &mut Lines).unwrap().moves_on
+        };
+        moves(None, 1.);
+        assert!(!moves(None, 9.));
+        assert_eq!(moves(Some("1.1 GB"), 10.), !reduced);
+        assert_eq!(moves(None, 10.3), !reduced);
+        assert_eq!(moves(Some("Empty"), 10.4), !reduced);
+        assert_eq!(moves(None, 10.8), !reduced);
+        assert!(!moves(None, 10.83));
+        assert_eq!(moves(Some(""), 11.), !reduced);
+        assert!(!moves(None, 11.43));
+        assert!(!moves(Some(""), 12.));
+    }
+}
+
+#[test]
+fn pie_badges_distinguish_the_same_text_in_different_styles() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        page::{Page, Surface},
+    };
+    let surface = Surface {
+        viewport: Size { width: 300., height: 200. },
+        reduces_motion: true,
+        ..Surface::default()
+    };
+    let documents = ["", r#", "weight": "bold""#, r##", "color": "#FF3B30""##].map(|extra| {
+        drawing_document(&format!(r##"
+state items = [["id": "a", "count": 1, "color": "#FF3B30", "badge": ["33%  ", ["text": "1.2 GB"{extra}]]]]
+PieChart(items, text: "").frame(width: 300, height: 200)
+"##))
+    });
+    let pages = documents.each_ref().map(|bytes| {
+        let mut page = Page::open_bytes(bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let event = Input::Hover { point: Point { x: 172., y: 160. }, leave_local: None, content_changed: false };
+        page.step_inputs(
+            &[], &[TimedInput { time: 0., event }], surface, &mut Lines, |_, _, _| Tap::default(),
+        ).unwrap();
+        page
+    });
+    let snapshots = pages.each_ref().map(|page| page.snapshot().unwrap());
+    let [plain, bold, red] = snapshots.each_ref().map(|snapshot| {
+        let scene = snapshot.display.drawing().unwrap();
+        let labels = scene.commands.iter().find_map(|cmd| cmd.pie_labels(snapshot.layout, scene)).unwrap();
+        assert_eq!(labels.bubbles[0].text, "33%  1.2 GB");
+        labels.bubbles[0]
+    });
+    assert_ne!(plain, bold);
+    assert_ne!(plain, red);
+}
+
+#[test]
 fn pie_chart_hover_click_badge_and_particles_match_swift() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::step_fills::{Label, StepFills};
@@ -1441,7 +1504,7 @@ fn pie_chart_hover_click_badge_and_particles_match_swift() {
         .unwrap()
     };
     let source = r##"
-state items = [["id": "a", "count": 50, "color": "#FF3B30", "badge": "Photos", "particle": "star"], ["id": "b", "count": 30, "color": "#34C759"], ["id": "c", "count": 20, "color": "#007AFF"]]
+state items = [["id": "a", "count": 50, "color": "#FF3B30", "badge": "Photos", "particle": "star"], ["id": "b", "count": 30, "color": "#34C759", "badge": [["text": "30%", "weight": "medium"], "  ", ["text": "50 МБ", "weight": "bold", "size": 14, "color": "#34C759", "italic": true, "underline": true, "strike": true, "kern": 1.5]]], ["id": "c", "count": 20, "color": "#007AFF"]]
 state picked = ""
 ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).color(.text).tint(.white).frame(width: 300, height: 200).id("c").onChange { picked = newValue } }
 "##;
@@ -1476,6 +1539,7 @@ ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).c
         assert_eq!(labels.hovered, Some("a"));
         assert_eq!(labels.bubbles.len(), 1);
         assert_eq!(labels.bubbles[0].text, "Photos");
+        assert!(labels.bubbles[0].spans.is_empty());
         assert!((labels.bubbles[0].opacity - 1.).abs() < 1e-6);
         assert_eq!(scene.arts.len(), 1);
         assert_eq!(scene.arts[0].as_ref(), "star");
@@ -1525,6 +1589,59 @@ ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).c
         let scene = snapshot.display.drawing().unwrap();
         let labels = scene.commands.iter().find_map(|cmd| cmd.pie_labels(snapshot.layout, scene)).unwrap();
         assert!((labels.drifted - drifted_before).abs() < 1e-9);
+    }
+
+    let point = Point { x: 176., y: 40. };
+    let event = Input::Hover { point, leave_local: None, content_changed: false };
+    page.step_inputs(
+        &[],
+        &[TimedInput { time: 65.1, event }],
+        Surface { now: 65.1, ..base },
+        &mut Lines,
+        |_, _, _| Tap::default(),
+    ).unwrap();
+    page.step(&[], &[], Surface { now: 65.2, ..base }, &mut Lines).unwrap();
+    {
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let labels = || scene.commands.iter().find_map(|cmd| cmd.pie_labels(snapshot.layout, scene)).unwrap();
+        let pie = labels();
+        assert_eq!(pie.hovered, Some("b"));
+        let bubble = pie.bubbles[0];
+        assert!(bubble.opacity > 0. && bubble.opacity < 1.);
+        let frame = Frame { x: 0., y: 0., width: 300., height: 200. };
+        let theme = &snapshot.layout.theme;
+        let ink = packed(theme.token("text"), 1.);
+        let label = |width| Label { block: 1, width, height: 15., ascent: 12. };
+        let fills = StepFills::styled_pie(pie, frame, |text, size, _, rounded, spans| {
+            if rounded {
+                return Ok(label(14.));
+            }
+            let badge: Vec<_> = spans.iter().map(|span| {
+                let piece = std::str::from_utf8(span.bytes.slice(text.as_bytes()).unwrap()).unwrap();
+                let color = packed(theme.color(span.ink, "text"), 1.);
+                (piece, span.size.unwrap_or(size.into()), span.weight.as_deref(), color)
+            }).collect();
+            assert_eq!(badge, [
+                ("30%", 13., Some("medium"), ink),
+                ("  ", 13., None, ink),
+                ("50 МБ", 14., Some("bold"), 0x34c759ff),
+            ]);
+            assert_eq!((spans[0].flags, spans[0].kern), (0, 0.));
+            assert_eq!((spans[2].flags, spans[2].kern), (7, 1.5));
+            Ok(label(72.25))
+        }).unwrap();
+        assert_eq!(fills.list().quads[0].shape.frame.width, 89.);
+        let line = fills.list().text.last().unwrap();
+        assert!(line.tint.is_none());
+        assert_eq!(line.opacity, bubble.opacity as f32);
+        let plain = StepFills::pie(labels(), frame, |text, _, _, rounded| {
+            if !rounded {
+                assert_eq!(text, "30%  50 МБ");
+            }
+            Ok(label(60.))
+        }).unwrap();
+        assert_eq!(plain.list().text.last().unwrap().tint, Some(ink));
     }
 
     let disabled_bytes = compile(r##"

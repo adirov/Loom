@@ -24,7 +24,7 @@ pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
 pub(crate) use speech::PageSpeech;
 pub use speech::{Announcements, BusySpeech, BusyWord, Speech};
-pub(crate) use time_fields::{change_time, time_frames};
+pub(crate) use time_fields::{change_time, time as shown_time, time_frames, time_layout};
 pub use time_fields::{TimeField, TimeFields, time_fields};
 pub(crate) use tokens::answers_press;
 pub(crate) use told::{Teller, ToldPlaces};
@@ -198,7 +198,7 @@ fn as_string(values: Values<'_>, value: Value) -> Result<Option<String>> {
     })
 }
 
-pub(crate) fn can_adjust_chart(session: &Session<'_>, instance: u32) -> Result<bool> {
+pub(crate) fn can_adjust(session: &Session<'_>, instance: u32) -> Result<bool> {
     Ok(!actions::holds(session, instance, key::DISABLED)? && !actions::waits(session, instance)?)
 }
 

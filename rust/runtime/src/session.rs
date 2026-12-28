@@ -365,6 +365,7 @@ struct Tables {
 impl Tables {
     const KEPT_BYTES: usize = 1 << 20;
 
+    #[inline(never)]
     fn of(frame: FrameState) -> Self {
         let FrameState {
             mut dependencies,
@@ -502,7 +503,7 @@ pub struct Session<'a> {
     live_sources: bool,
     source_floor: u64,
     trust: Trust,
-    frame: FrameState,
+    frame: Box<FrameState>,
     spare: Tables,
     identities: std::cell::Cell<Option<Identities>>,
     places: HashMap<InstanceId, usize>,
@@ -1572,7 +1573,7 @@ impl<'a> Session<'a> {
             next_identity,
             document,
             trust,
-            frame,
+            frame: Box::new(frame),
             spare,
             identities: Default::default(),
             places: HashMap::new(),
@@ -2097,23 +2098,7 @@ impl<'a> Session<'a> {
         let recorded = crate::journal::count();
         loop {
             let mut next = if reuse {
-                let mut next = FrameState {
-                    list_nodes: self.frame.list_nodes.clone(),
-                    moved: self.frame.moved.clone(),
-                    hovered: self.frame.hovered.clone(),
-                    views: self.frame.views.clone(),
-                    timers: self.frame.timers.clone(),
-                    pending: self.frame.pending.clone(),
-                    ..std::mem::take(&mut self.spare).frame()
-                };
-                next.slots.extend_from_slice(&self.frame.slots);
-                if self.projecting {
-                    next.animation_ms = self.frame.animation_ms;
-                    next.asked_curve = self.frame.asked_curve;
-                    next.effects.clone_from(&self.frame.effects);
-                }
-                next.arena = std::mem::take(&mut self.frame.arena);
-                next
+                self.reused_frame()
             } else {
                 self.compact_frame()?
             };
@@ -2176,20 +2161,19 @@ impl<'a> Session<'a> {
                 next.arena.forget_moves();
             }
             let previous = if self.projecting { self.frame.effects.len() } else { 0 };
-            self.spare = match update {
-                Some(update) => {
-                    if update.is_some() {
-                        self.frame.trade_values(&mut next);
-                    }
-                    self.frame.trade_outcome(&mut next);
-                    match update {
-                        Some(update) => self.frame.apply(update, &self.document.constants),
-                        None => self.finish_revision()?,
-                    }
-                    Tables::of(next)
+            if let Some(update) = update {
+                if update.is_some() {
+                    self.frame.trade_values(&mut next);
                 }
-                None => Tables::of(std::mem::replace(&mut self.frame, next)),
-            };
+                self.frame.trade_outcome(&mut next);
+                match update {
+                    Some(update) => self.frame.apply(update, &self.document.constants),
+                    None => self.finish_revision()?,
+                }
+            } else {
+                std::mem::swap(&mut *self.frame, &mut next);
+            }
+            self.spare = Tables::of(next);
             self.revision = revision;
             for effect in self.frame.effects.iter().skip(previous) {
                 if let Effect::Action { function, args } = effect
@@ -2210,6 +2194,28 @@ impl<'a> Session<'a> {
         }
     }
 
+    #[inline(never)]
+    fn reused_frame(&mut self) -> FrameState {
+        let mut next = FrameState {
+            list_nodes: self.frame.list_nodes.clone(),
+            moved: self.frame.moved.clone(),
+            hovered: self.frame.hovered.clone(),
+            views: self.frame.views.clone(),
+            timers: self.frame.timers.clone(),
+            pending: self.frame.pending.clone(),
+            ..std::mem::take(&mut self.spare).frame()
+        };
+        next.slots.extend_from_slice(&self.frame.slots);
+        if self.projecting {
+            next.animation_ms = self.frame.animation_ms;
+            next.asked_curve = self.frame.asked_curve;
+            next.effects.clone_from(&self.frame.effects);
+        }
+        next.arena = std::mem::take(&mut self.frame.arena);
+        next
+    }
+
+    #[inline(never)]
     fn compact_frame(&self) -> Result<FrameState> {
         let mut next = FrameState::default();
         next.arena.app = self.trust == Trust::App;
@@ -2251,6 +2257,7 @@ impl<'a> Session<'a> {
         Ok(next)
     }
 
+    #[inline(never)]
     fn rebuild(
         &self,
         events: &[Event<'_>],

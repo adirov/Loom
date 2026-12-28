@@ -1,7 +1,8 @@
+use super::super::exit_groups::{Lens, Pane, Union};
 use super::{Affine, Batch, Canvas, Effect, Frame, GlassStyle, PageLayout, Painter, Step, placed, scaled, stage};
 use crate::desktop::{glass, window};
 use loom_render::scene_lens::{Panel, group_program};
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 fn is_blocked(layout: Option<&PageLayout>, element: u32, blocked: &HashSet<u32>) -> bool {
     if blocked.is_empty() {
@@ -189,14 +190,26 @@ impl Painter<'_> {
             })
         };
         let Some(resolved) = resolved else { return };
+        let effect = resolved.effect.clone();
+        let slot = stage(|s| s.frame.items.len());
         super::host::glass(resolved);
         if batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty() {
-            for (range, t, own) in &members {
+            let lenses: Vec<_> = members.iter().filter_map(|(range, t, own)| {
                 let full = full(*t);
-                if let Some((lens, _)) = self.single_lens(full, canvas.alpha, full.a, range.clone(), *own) {
-                    batch.joined.push((range.start, std::rc::Rc::new(lens)));
-                }
+                Some((range, self.single_lens(full, canvas.alpha, full.a, range.clone(), *own)?.0))
+            }).collect();
+            let is_drawn = stage(|s| s.frame.items.len()) > slot && lenses.len() == count;
+            let union = is_drawn.then(|| {
+                let panes = lenses.iter().zip(&panels).map(|((range, lens), panel)| Pane {
+                    commands: (*range).clone(), frame: panel.frame, radius: panel.radius, path: lens.path.clone(),
+                });
+                Rc::new(Union { start: at, spacing, panes: panes.collect() })
+            });
+            if union.is_some() {
+                let zoom = if count == 1 { lenses[0].1.zoom } else { zoom };
+                batch.lenses.push((effect, Rc::new(Lens { zoom, union: union.clone(), ..lenses[0].1.clone() })));
             }
+            batch.joined.extend(lenses.into_iter().map(|(range, lens)| (range.start, Rc::new(lens), union.clone())));
         }
         self.joined.retain(|&pos| pos >= at);
         self.joined.extend(members.into_iter().map(|(range, _, _)| range.start));
@@ -304,7 +317,7 @@ mod tests {
             let (snap, scene) = (doc.snapshot().ok()?, doc.snapshot().ok()?.display.drawing()?);
             assert_eq!(scene.exits.sources.len(), 1);
             draw_scene(snap.layout, scene, Affine::IDENTITY, |batch, _| {
-                assert_eq!((batch.joined.len(), batch.lenses.len(), batch.sources.len()), (1, 1, 1));
+                assert_eq!((batch.joined.len(), batch.lenses.len(), batch.sources.len()), (1, 2, 1));
                 assert!((scene.exits.sources[0].start..scene.exits.sources[0].end).contains(&batch.joined[0].0));
             });
             Some(())

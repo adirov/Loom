@@ -27,22 +27,47 @@ impl<'a> Painter<'a> {
         if self.depth >= MAX_GROUP_DEPTH {
             return Err(Error::Limit.into());
         }
-        if page.display.drawing().is_some() {
-            return Err(Unsupported("hosted scene"));
-        }
-        if self.runtime.resources.layout().is_some_and(|layout| layer_pose(layout, host) != Pose::default()) {
-            return Err(Unsupported("transformed hosted content"));
-        }
+        let pose = if self.transformed {
+            Pose::default()
+        } else {
+            self.runtime
+                .resources
+                .layout()
+                .map_or(Pose::default(), |layout| layer_pose(layout, host))
+        };
+        let transformed = pose != Pose::default();
         crate::runtime::Input::Runtime(page).validate()?;
         let place = Edges::frame(host.frame).device(self.scale, true);
         if !crate::list::frame_ok(place.points(1.)) {
             return Err(Error::Geometry.into());
         }
-        let visible = clip.intersect(place);
-        if !visible.positive() || host.opacity <= 0. || page.display.layers.is_empty() {
+        let device = if transformed {
+            let t = crate::runtime::transform(host.frame, pose)?;
+            let device = Affine {
+                tx: t.tx * self.scale,
+                ty: t.ty * self.scale,
+                ..t
+            };
+            if !device.is_finite() {
+                return Err(Error::Geometry.into());
+            }
+            device
+        } else {
+            Affine::IDENTITY
+        };
+        let bounds = if transformed {
+            Edges::frame(device.bounds(place.points(1.)))
+        } else {
+            place
+        };
+        let visible = clip.intersect(bounds);
+        if !visible.positive()
+            || host.opacity <= 0.
+            || (page.display.drawing().is_none() && page.display.layers.is_empty())
+        {
             return Ok(());
         }
-        if !integral(place) {
+        if !transformed && !self.transformed && !integral(place) {
             return Err(Unsupported("hosted content between pixels"));
         }
         let size = Frame {
@@ -51,6 +76,9 @@ impl<'a> Painter<'a> {
             width: place.right - place.left,
             height: place.bottom - place.top,
         };
+        if size.width <= 0. || size.height <= 0. {
+            return Ok(());
+        }
         let mut content = PictureLayer::covering(size)?;
         let whole = Edges {
             left: 0.,
@@ -58,17 +86,47 @@ impl<'a> Painter<'a> {
             right: size.width,
             bottom: size.height,
         };
-        let commands = [Command::Layers(crate::TableRange {
-            start: 0,
-            count: page.display.layers.len() as u32,
-        })];
-        Self {
-            list: Default::default(),
-            runtime: page,
-            depth: self.depth + 1,
-            ..*self
+        if let Some(scene) = page.display.drawing() {
+            let viewport = Frame {
+                x: 0.,
+                y: 0.,
+                width: host.frame.width,
+                height: host.frame.height,
+            };
+            let drawing = crate::scene_drawing::SceneDrawing::new(
+                scene,
+                viewport,
+                page.resources,
+                page.display,
+            )?;
+            Painter {
+                list: drawing.list(),
+                runtime: drawing.frame(page),
+                glyphs: self.glyphs,
+                pictures: self.pictures,
+                shades: self.shades,
+                scale: self.scale,
+                effects: self.effects,
+                rounded_clip: self.rounded_clip,
+                transformed: self.transformed,
+                depth: self.depth + 1,
+                flat_frost: self.flat_frost,
+                behind: self.behind,
+            }
+            .draw(&mut content, drawing.list().commands, whole)?;
+        } else {
+            let commands = [Command::Layers(crate::TableRange {
+                start: 0,
+                count: page.display.layers.len() as u32,
+            })];
+            Self {
+                list: Default::default(),
+                runtime: page,
+                depth: self.depth + 1,
+                ..*self
+            }
+            .draw(&mut content, &commands, whole)?;
         }
-        .draw(&mut content, &commands, whole)?;
         let area = content.area().clone();
         let (width, height) = (
             (area.columns.end - area.columns.start) as usize,
@@ -80,10 +138,24 @@ impl<'a> Painter<'a> {
             tx: place.left,
             ty: place.top,
             ..Affine::IDENTITY
+        }
+        .then(device);
+        let source_frame = Frame {
+            x: 0.,
+            y: 0.,
+            width: width as f64,
+            height: height as f64,
         };
-        shown.draw_pixels(pixels, size, at, true, None, None)?;
-        if visible != place {
-            let coverage = polygon_coverage(&[corners(visible)], false, shown.area());
+        shown.draw_pixels(pixels, source_frame, at, !transformed, None, None)?;
+        let shown_area = shown.area();
+        let shown_edges = Edges {
+            left: shown_area.columns.start as f64,
+            top: shown_area.rows.start as f64,
+            right: shown_area.columns.end as f64,
+            bottom: shown_area.rows.end as f64,
+        };
+        if clip.intersect(shown_edges) != shown_edges {
+            let coverage = polygon_coverage(&[corners(clip.intersect(shown_edges))], false, shown.area());
             shown.ink().canvas_mut().keep(&coverage);
         }
         image.composite(&shown, host.opacity as f32)?;
@@ -456,6 +528,87 @@ impl<'a> Painter<'a> {
             true,
         );
         let source = Image::new(&filtered, width, height, width * 4).ok_or(Error::Geometry)?;
+        let mut shown = image.empty();
+        let frame = Frame {
+            x: whole.left,
+            y: whole.top,
+            width: whole.right - whole.left,
+            height: whole.bottom - whole.top,
+        };
+        shown.draw_pixels(source, frame, Affine::IDENTITY, true, None, None)?;
+        self.lay(image, shown, whole, clip.intersect(region))
+    }
+
+    pub(super) fn shader_effect(
+        &self,
+        image: &mut PictureLayer,
+        bounds: Frame,
+        shader: u32,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        if self.transformed || bounds.width <= 0. || bounds.height <= 0. {
+            return self.draw(image, children, clip);
+        }
+        let effect = self.list.shaders[shader as usize];
+        let starts = effect
+            .starts
+            .slice(self.list.shader_floats)
+            .ok_or(Error::Index)?;
+        let passes = effect
+            .passes
+            .slice(self.list.shader_floats)
+            .ok_or(Error::Index)?;
+        let reach = f64::from(effect.reach) * self.scale;
+        let region = Edges::frame(bounds).device(self.scale, false);
+        let region = Edges {
+            left: (region.left - reach).floor(),
+            top: (region.top - reach).floor(),
+            right: (region.right + reach).ceil(),
+            bottom: (region.bottom + reach).ceil(),
+        };
+        let (content, whole) = self.isolated(image, children)?;
+        let area = content.area().clone();
+        let (width, height) = (
+            (area.columns.end - area.columns.start) as usize,
+            (area.rows.end - area.rows.start) as usize,
+        );
+        let rgba: Vec<[u8; 4]> = content
+            .bgra()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[b, g, r, a]| [r, g, b, a])
+            .collect();
+        let origin = [
+            (bounds.x * self.scale - whole.left) as f32,
+            (bounds.y * self.scale - whole.top) as f32,
+        ];
+        let shade = crate::shade::BuiltinShade {
+            kind: effect.kind,
+            time: effect.time,
+            size: [bounds.width as f32, bounds.height as f32],
+            arguments: effect.arguments,
+            starts,
+            columns: effect.columns as usize,
+            passes,
+        };
+        let Some(mut shaded) = shade.draw(&crate::shade::Content {
+            pixels: &rgba,
+            columns: width,
+            rows: height,
+            origin,
+            density: [self.scale as f32; 2],
+        }) else {
+            return Err(Error::Geometry.into());
+        };
+        for pixel in shaded.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let source = Image::new(&shaded, width, height, width * 4).ok_or(Error::Geometry)?;
         let mut shown = image.empty();
         let frame = Frame {
             x: whole.left,

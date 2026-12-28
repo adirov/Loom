@@ -107,16 +107,25 @@ impl Grid {
         samples: &[f32],
         obstacles: impl IntoIterator<Item = Bounds>,
     ) -> Result<[f32; HEIGHT_COUNT], Error> {
+        let mut output = [0.0; HEIGHT_COUNT];
+        self.rebuild_samples_into(samples, obstacles, &mut output)?;
+        Ok(output)
+    }
+
+    pub fn rebuild_samples_into(
+        self,
+        samples: &[f32],
+        obstacles: impl IntoIterator<Item = Bounds>,
+        output: &mut [f32; HEIGHT_COUNT],
+    ) -> Result<(), Error> {
         self.validate()?;
-        let mut samples: [f32; HEIGHT_COUNT] =
+        let samples: &[f32; HEIGHT_COUNT] =
             samples.try_into().map_err(|_| Error::InvalidDimensions)?;
-        for height in &mut samples {
-            if !valid_height(*height) {
-                *height = 0.0;
-            }
+        for (out, &height) in output.iter_mut().zip(samples) {
+            *out = if valid_height(height) { height } else { 0.0 };
         }
-        self.apply_obstacles(&mut samples, obstacles);
-        Ok(samples)
+        self.apply_obstacles(output, obstacles);
+        Ok(())
     }
 
     fn apply_obstacles(

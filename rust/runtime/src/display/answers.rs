@@ -85,6 +85,7 @@ pub(crate) struct Answers {
     press: Option<(u32, Style)>,
     down: Option<(u32, bool)>,
     fades: Vec<(u32, PressFade)>,
+    interrupted: Option<(u32, PressFade)>,
     scales: Vec<Scale>,
     ripples: Vec<Ripple>,
     pub is_due: bool,
@@ -119,6 +120,7 @@ impl Answers {
         self.press = self.press.filter(|held| held.0 != e);
         self.down = self.down.filter(|held| held.0 != e);
         self.fades.retain(|fade| fade.0 != e);
+        self.interrupted = self.interrupted.filter(|old| old.0 != e);
         self.scales.retain(|scale| scale.element != e);
         self.ripples.retain(|ripple| ripple.element != e);
     }
@@ -195,13 +197,19 @@ impl Answers {
         let turned = |fade: &PressFade, to| PressFade { from: fade.opacity(time, false), to, start: time };
         for (e, fade) in &mut self.fades {
             if fade.to < 1.0 && held.is_none_or(|held| held.0 != *e) {
-                *fade = turned(fade, 1.0);
+                *fade = match self.interrupted.take() {
+                    Some((id, old)) if id == *e && fade.start == time => old,
+                    _ => turned(fade, 1.0),
+                };
             }
         }
         self.fades.retain(|(_, fade)| fade.to != 1.0 || fade.is_running(time, false));
         if let Some((e, to)) = held {
             match self.fades.iter_mut().find(|fade| fade.0 == e) {
-                Some((_, fade)) if fade.to != to => *fade = turned(fade, to),
+                Some((_, fade)) if fade.to != to => {
+                    self.interrupted = (fade.to == 1.0).then_some((e, *fade));
+                    *fade = turned(fade, to);
+                }
                 None if to != 1.0 => self.fades.push((e, PressFade { from: 1.0, to, start: time })),
                 _ => {}
             }

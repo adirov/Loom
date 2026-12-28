@@ -28,6 +28,12 @@ impl PressTravel {
     }
 
     #[inline]
+    pub fn allows_window_hold(&self, point: Point) -> bool {
+        self.allows_long_press(point)
+            && self.start.x - point.x < Self::LONG_PRESS_TOLERANCE
+            && point.y - self.start.y < Self::LONG_PRESS_TOLERANCE
+    }
+
     pub fn allows_long_press(&self, point: Point) -> bool {
         !self.is_drag
             && (point.x - self.start.x).abs() <= Self::LONG_PRESS_TOLERANCE
@@ -102,6 +108,7 @@ mod tests {
 #[derive(Clone, Copy, Debug)]
 pub struct PointerPress {
     pub checks_window_hit: bool,
+    pub checks_topmost: bool,
     pub activates_on_press: bool,
     pub held: bool,
     pub travel: PressTravel,
@@ -111,6 +118,7 @@ impl PointerPress {
     pub fn new(control: super::widgets::Control, start: Point, checks_window_hit: bool) -> Self {
         Self {
             checks_window_hit,
+            checks_topmost: false,
             activates_on_press: control.tap_on_press,
             held: false,
             travel: PressTravel::new(start),

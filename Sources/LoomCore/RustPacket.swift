@@ -82,7 +82,7 @@ package struct LoomRustPacket {
     }
 
     package static func encodeChunk(_ items: [Value], range: Range<Int>, into out: inout [UInt8], shapes: inout [LoomShape]) -> Int {
-        #if compiler(>=6.4)
+        #if compiler(>=6.4) && canImport(Swift, _version: 6.4)
         if #available(macOS 26.0, *) {
             if out.count < 4 { out = [UInt8](repeating: 0, count: 64 << 10) }
             while true {
@@ -102,7 +102,7 @@ package struct LoomRustPacket {
         return out.count
     }
 
-    #if compiler(>=6.4)
+    #if compiler(>=6.4) && canImport(Swift, _version: 6.4)
     @available(macOS 26.0, *)
     private static func chunkShape(_ shape: LoomShape, into span: inout MutableSpan<UInt8>, at pos: Int, shapes: inout [LoomShape]) -> (Int, Int) {
         if let id = shapes.firstIndex(where: { $0 === shape }) {

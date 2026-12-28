@@ -1,7 +1,7 @@
 use super::scene::{GradientShape, Pen, SceneGradient};
 use super::theme::{from_hsb, hsb};
 use super::{Cap, Effect, Join, Rgba, Shell, Step, Stroke};
-use crate::controls::pickers::{ColorGeometry, Hsv};
+use crate::controls::pickers::{ColorComponents, ColorGeometry, ColorPicker, ColorTouch, Hsv};
 use crate::model::{Frame, TableRange};
 
 const WHITE: Rgba = [1.; 4];
@@ -31,27 +31,35 @@ pub(super) fn read(text: &str) -> Option<u32> {
     known.then(|| u32::from_str_radix(digits, 16).ok()).flatten()
 }
 
-pub(super) struct Picker {
-    color: Hsv,
-    shown: Option<u32>,
+struct RGB;
+
+impl ColorComponents for RGB {
+    fn pack(&self, hsv: Hsv) -> u32 { packed(hsv) }
+    fn unpack(&self, rgb: u32) -> Hsv { unpacked(rgb) }
 }
 
-impl Default for Picker {
-    fn default() -> Self {
-        let color = Hsv { hue: 0., saturation: 1., brightness: 1. };
-        Self { color, shown: None }
-    }
+#[derive(Default)]
+pub(super) struct Picker {
+    state: ColorPicker,
 }
 
 impl Picker {
     pub fn show(&mut self, next: Option<u32>) -> Hsv {
-        if next.is_some() && next != self.shown {
-            if let Some(rgb) = next.filter(|&rgb| self.shown.is_none() || rgb != packed(self.color)) {
-                self.color = unpacked(rgb);
+        if let Some(rgb) = next { self.state.show_rgb(rgb, &RGB); }
+        self.state.color
+    }
+
+    pub fn touch(&mut self, frame: Frame, touch: ColorTouch) -> Option<u32> {
+        let geometry = ColorGeometry::new(frame.width, frame.height);
+        match touch {
+            ColorTouch::Press(p) => Some(self.state.press(p, &geometry, None, &RGB)),
+            ColorTouch::Drag(p) => self.state.drag(p, &geometry, &RGB),
+            ColorTouch::Release => self.state.release(&RGB),
+            ColorTouch::Cancel => {
+                self.state.cancel();
+                None
             }
-            self.shown = next;
         }
-        self.color
     }
 }
 
@@ -151,8 +159,8 @@ mod tests {
         assert_eq!(packed(picker.show(read("#"))), 0xff0000);
         assert_eq!(packed(picker.show(read("#3390ec"))), 0x3390ec);
         assert_eq!(packed(picker.show(read("3390e"))), 0x3390ec);
-        let hue = picker.color.hue;
-        picker.color.brightness = 0.;
+        let hue = picker.state.color.hue;
+        picker.state.color.brightness = 0.;
         assert_eq!(picker.show(read("#000000")).hue, hue);
         assert_eq!([read("#33\u{e9}0ec"), read("#+12345")], [None; 2]);
     }

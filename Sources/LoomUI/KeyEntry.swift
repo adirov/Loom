@@ -24,12 +24,6 @@ extension LoomView {
         return true
     }
 
-    func keyEntryMouseUp() -> Bool {
-        guard keyEntryTracking != nil else { return false }
-        keyEntryTracking = nil
-        return true
-    }
-
     func keyFieldSubmitted(_ e: Element, _ text: String) {
         LoomNativeControlChange.submit(text, of: e, in: runtime, field: secretFields[e.style.secretField])
     }

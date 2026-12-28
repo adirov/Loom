@@ -167,10 +167,9 @@ impl Painter<'_> {
         }
         let media = !entry.icons.is_empty() || !entry.attachments.is_empty() || entry.emoji != 0;
         let mut words = clip;
-        if (media || !entry.backgrounds.is_empty())
-            && let Some(bounds) = resources
-                .layout()
-                .and_then(|layout| field_clip(layout, layer, frame, entry.attachments, entry.icons))
+        if let Some(bounds) = resources
+            .layout()
+            .and_then(|layout| field_clip(layout, layer, frame, entry.attachments, entry.icons))
         {
             words = words.intersect(Edges::frame(bounds).device(self.scale, false));
         }

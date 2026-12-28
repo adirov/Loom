@@ -322,6 +322,34 @@ ZStack(alignment: .topLeading) {
         ("a text gives way to another", f'if visible {{ {thinking}.transition("|fade/0.4") }} else {{ Text("Here it is").font(size: 15).color("#ffffff").transition("fade/0.4") }}'),
     ):
         replay_exit(swift, native, f"shimmer: {name}", stack(f"{body}\n{hint}.offset(y: 37)"))
+    box = 'Rect().fill("#cc6633").frame(width: 30, height: 20)'
+    card = f'VStack(spacing: 0) {{ Text("Ab12").font(size: 15).color("#ffffff") {box} }}'
+    wide = f'ZStack {{ {box.replace("30", "150")} }}.frame(width: 110, height: 60).clip()'
+    for name, body, leaves in (
+        ("a box slides away", box, "slideLeft/0.4"),
+        ("a card slides away", card, "slideRight/0.4"),
+        ("a card springs", card, "springShrink"),
+        ("a card with a shadow", card + '.background("#33cc66").shadow(radius: 5, y: 2, color: "#ffffff")', "slideLeft/0.4"),
+        ("a card in a round clip of its own", f'ZStack {{ {card} }}.frame(width: 34, height: 30).background("#33cc66").cornerRadius(6).clip()', "shrink"),
+        ("a clip as large as the round card", wide, "slideLeft/0.4"),
+        ("a text with a shimmer", card.replace("Rect()", 'Text("Cd").font(size: 9).color("#ffffff").mask("shimmer") Rect()'), "slideLeft/0.4"),
+        ("a box with a shimmer", 'Rect().fill("#cc6633").frame(width: 60, height: 20).mask("shimmer")', "slideLeft/0.4"),
+        ("a box in a clip larger than the round card", 'ZStack { Rect().fill("#cc6633").frame(width: 130, height: 60) }.frame(width: 130, height: 60).clip()', "slideLeft/0.4"),
+        ("a box that fills a round clip of its own", 'ZStack { Rect().fill("#cc6633").frame(width: 34, height: 30) }.frame(width: 34, height: 30).cornerRadius(10).clip()', "shrink"),
+    ):
+        round_card = f'ZStack {{ if visible {{ {body}.transition("|{leaves}").animation(0.4) }} }}.frame(width: 110, height: 60).background("#003399").cornerRadius(20).clip()'
+        replay_exit(swift, native, f"round corner: {name}", stack(f"{round_card}\n{hint}.offset(y: 37)"))
+    glass = lambda width, tint="": f'ZStack {{}}.frame(width: {width}, height: 36).glass(radius: 18{tint})'
+    pair = f"HStack(spacing: 6) {{ {glass(44)} {glass(44)} }}.glassGroup(spacing: 24)"
+    for name, body, leaves in (
+        ("a pair fades", pair, "fade/0.4"),
+        ("a pair shrinks", pair, "shrink"),
+        ("a pair with a tint slides away", pair.replace("18)", '18, tint: "#33cc66", tintAlpha: 0.7)', 1), "slideLeft/0.4"),
+        ("a pair in a round card", f'ZStack {{ {pair.replace("44", "62")} }}.frame(width: 130, height: 36).background("#336699").cornerRadius(18).clip()', "fade/0.4"),
+        ("a pair with a label that fades sooner", pair.replace(") ZStack", f') if visible {{ {hint}.transition("|fade/0.15") }} ZStack'), "fade/0.4"),
+    ):
+        text = 'Text("Background 0123").font(size: 18).color("#ff8800")'
+        replay_exit(swift, native, f"joined glass: {name}", stack(f'{text}\nif visible {{ {body}.transition("|{leaves}").animation(0.4) }}\n{hint}.offset(y: 37)'))
 
 
 def stack(body):

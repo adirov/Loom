@@ -742,8 +742,8 @@ fn pressing_a_scroll_bar_stops_the_glide_and_leaves_the_row_behind_it() {
     let mut scene = f.scene();
     let mut c = Controls::default();
     let point = Point { x: 110., y: 10. };
-    let hover = Input::Hover {
-        point,
+    let hover = |x| Input::Hover {
+        point: Point { x, y: 10. },
         leave_local: None,
         content_changed: false,
     };
@@ -762,7 +762,7 @@ fn pressing_a_scroll_bar_stops_the_glide_and_leaves_the_row_behind_it() {
         let changes = c.batch(&mut scene, &[TimedInput { time: 1., event }]).to_vec();
         (changes, c.settling().count())
     };
-    assert_eq!(run(hover).0.len(), 1);
+    assert_eq!(run(hover(100.)).0.len(), 1);
     assert_eq!(run(glide).1, 1);
     let (changes, gliding) = run(Input::Press { point });
     assert!(matches!(changes[..], [Change::Scroll { offset: 0., .. }, last] if last == left));
@@ -777,7 +777,7 @@ fn pressing_a_scroll_bar_stops_the_glide_and_leaves_the_row_behind_it() {
         cancelled: false,
     };
     let twice = Input::DoubleTap { point, clicks: 2 };
-    for event in [begin, hover, twice, release, twice] {
+    for event in [begin, hover(point.x), twice, release, twice] {
         assert!(run(event).0.is_empty());
     }
 }

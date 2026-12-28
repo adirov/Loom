@@ -1125,7 +1125,9 @@ impl Movers {
         }
     }
 
-    pub fn add(&mut self, e: u32, mut motion: Motion) {
+    pub fn add(&mut self, e: u32, model: &Shown, traits: &Traits<'_>, lent: bool) {
+        let mut motion = Motion::new(model, traits);
+        motion.lent = lent;
         motion.paint = self.paint;
         let motion = if let Some(mut slot) = self.spare.pop() {
             *slot = motion;
@@ -1511,12 +1513,7 @@ impl PageLayout {
         let blur_limit = limits.blur;
         let fx_opt = self.effects.get(&e).map(Arc::as_ref);
         let effects = fx_opt.unwrap_or(Effects::empty());
-        let left_motion = left.map(|old| {
-            let traits = self.traits_with(e, kind, fx_opt);
-            let mut motion = Motion::new(&self.model(e, kind, &self.paints[e as usize], effects, old), &traits);
-            motion.lent = true;
-            motion
-        });
+        let previous = left.map(|old| self.model(e, kind, &self.paints[e as usize], effects, old));
         let is_hollow = !is_new && lag == 0.0 && self.movers.lending
             && self.is_hollow(e, kind, &self.paints[e as usize], effects);
         let is_in_list = !is_new && lag == 0.0 && self.movers.updates.scrolled.moved && self.is_in_list(e);
@@ -1536,14 +1533,11 @@ impl PageLayout {
         }) && self.in_mask(e);
         let lifts = self.is_lifted(e);
         let (theme, movers) = (&self.theme, &mut self.movers);
-        if let Some(motion) = left_motion {
-            movers.add(e, motion);
+        if !known {
+            movers.add(e, previous.as_ref().unwrap_or(model), &traits, previous.is_some());
         }
         let update = movers.updates.now;
         let paint = movers.paint;
-        if is_new {
-            movers.add(e, Motion::new(model, &traits));
-        }
         let motion = movers.motions.get_mut(&e)?;
         if motion.paint != paint {
             movers.painted += 1;

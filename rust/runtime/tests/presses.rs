@@ -29,6 +29,8 @@ const LAYERS: &str = include_str!("fixtures/press-layers.txt");
 const LAYERS_SWIFT: &str = include_str!("fixtures/press-layers-swift.txt");
 const GONE: &str = include_str!("fixtures/press-gone.txt");
 const GONE_SWIFT: &str = include_str!("fixtures/press-gone-swift.txt");
+const BARS: &str = include_str!("fixtures/press-bars.txt");
+const BARS_SWIFT: &str = include_str!("fixtures/press-bars-swift.txt");
 const ID: u16 = 48;
 const SLOP: f64 = 3.;
 
@@ -255,5 +257,11 @@ fn a_row_that_is_gone_keeps_its_values_until_it_hears_that_the_pointer_left() {
 #[test]
 fn a_layer_and_a_field_at_one_place_share_the_press_as_in_swift() {
     let different = differences(LAYERS, LAYERS_SWIFT);
+    assert!(different.is_empty(), "{different:#?}");
+}
+
+#[test]
+fn the_scroll_bar_takes_the_pointer_from_the_row_under_it() {
+    let different = differences(BARS, BARS_SWIFT);
     assert!(different.is_empty(), "{different:#?}");
 }

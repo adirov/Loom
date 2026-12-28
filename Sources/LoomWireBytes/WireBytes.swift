@@ -44,7 +44,7 @@ public enum LoomWireBytes {
     @inlinable
     @inline(__always)
     public static func u32(_ bytes: Span<UInt8>, at index: Int) -> UInt32 {
-        #if compiler(>=6.4)
+        #if compiler(>=6.4) && canImport(Swift, _version: 6.4)
         return UInt32(littleEndian: bytes.bytes.load(fromByteOffset: index, as: UInt32.self))
         #else
         return UInt32(bytes[index])
@@ -58,7 +58,7 @@ public enum LoomWireBytes {
     @inlinable
     @inline(__always)
     public static func u16(_ bytes: Span<UInt8>, at index: Int) -> UInt16 {
-        #if compiler(>=6.4)
+        #if compiler(>=6.4) && canImport(Swift, _version: 6.4)
         return UInt16(littleEndian: bytes.bytes.load(fromByteOffset: index, as: UInt16.self))
         #else
         return UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8)

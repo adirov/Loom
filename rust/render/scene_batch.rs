@@ -488,7 +488,15 @@ fn clipped(
     if shape.radii == [0.; 4] {
         let [x, y, w, h] = placement(shape.frame);
         host::loom_clip_push(x, y, w, h);
+        if !batch.keeps_wholes {
+            let result = body(batch);
+            host::loom_clip_pop();
+            return result;
+        }
+        let (level, outer) = (stage(|s| s.clips.len()), batch.opened.take());
+        batch.opened = Some(std::rc::Rc::new(super::exit_groups::Opened { level, area: host::rect(x, y, w, h), outer: outer.clone() }));
         let result = body(batch);
+        batch.opened = outer;
         host::loom_clip_pop();
         return result;
     }
@@ -1093,11 +1101,11 @@ impl Painter<'_> {
         {
             let settled = Canvas { alpha: canvas.alpha / opacity, ..outer };
             let look = Look { fades: settled.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own), blur: 0., ..look };
-            let departing = self.departing.clone();
+            let (departing, joined) = (self.departing.clone(), self.joined.clone());
             self.is_settling = true;
             let kept = super::exit_groups::keep_settled(batch, scene, first..end, outer.alpha, |batch| self.mixed(batch, at..end, settled, look));
             self.is_settling = false;
-            self.departing = departing;
+            (self.departing, self.joined) = (departing, joined);
             kept?;
         }
         if canvas.alpha <= 0.001 {

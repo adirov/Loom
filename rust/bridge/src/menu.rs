@@ -177,6 +177,34 @@ pub fn pointer(
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Way {
+    x: f64,
+    y: f64,
+    share: f64,
+    begun: bool,
+    step: u8,
+}
+pub fn way(old: Way, x: f64, y: f64, menu: ControlRect) -> Way {
+    let mut way = submenu::Way {
+        start: old.begun.then_some(Point { x: old.x, y: old.y }),
+        share: old.share,
+    };
+    let menu = Frame {
+        x: menu.x,
+        y: menu.y,
+        width: menu.width,
+        height: menu.height,
+    };
+    let step = way.step(Point { x, y }, menu) as u8;
+    Way {
+        share: way.share,
+        step,
+        ..old
+    }
+}
+
 fn item(bits: u8) -> MenuEntry<'static> {
     MenuEntry {
         searchable: "",
@@ -1134,6 +1162,7 @@ pub fn delay(kind: u8) -> f64 {
         1 => submenu::OPEN_DELAY,
         2 => submenu::CLOSE_DELAY,
         3 => 0.02,
+        5 => submenu::WAY_REST,
         _ => 0.3,
     }
 }

@@ -33,6 +33,28 @@ fn playing(handle: u64) -> Vec<(u32, Vec<[f64; 7]>)> {
     all
 }
 
+#[cfg(not(debug_assertions))]
+#[test]
+fn a_moving_page_opens_lays_out_and_draws_on_a_64k_stack() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let page = motion_tests::hosted(motion_tests::page(TWO));
+            let display = open();
+            let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+            later(page, start + 0.5);
+            assert_eq!(present(display.id, page, 2., 0, accept), Some(1));
+            assert_eq!(playing(display.id).len(), 3);
+            let edit = motion_tests::packet(Some(false), None);
+            assert_eq!(step(page, Some(&edit), Output::Advance).state, crate::DONE);
+            assert_eq!(present(display.id, page, 2., 0, accept), Some(1));
+            assert!(crate::free(display.id) && crate::free(page));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn endless_keyframes_are_sent_once_and_the_page_rests() {
     let page = motion_tests::hosted(motion_tests::page(TWO));

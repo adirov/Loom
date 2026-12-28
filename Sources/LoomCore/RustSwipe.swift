@@ -19,7 +19,7 @@ package struct LoomRustSwipe {
     package struct Call {
         package let id: Int, node: Int32, argument: Value
 
-        init?(_ value: Value) {
+        package init?(_ value: Value) {
             guard case let .list(items) = value, items.count == 3, case let .int(id) = items[0], case let .int(node) = items[1] else { return nil }
             (self.id, self.node) = (id, Int32(truncatingIfNeeded: node))
             if case let .list(report) = items[2] { argument = LoomSwipeSamples.report(report) } else { argument = items[2] }

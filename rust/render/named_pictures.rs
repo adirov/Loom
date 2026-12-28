@@ -58,6 +58,27 @@ impl Asked {
     }
 }
 
+thread_local! { static CHILD: Cell<u64> = const { Cell::new(0) }; }
+
+#[ffi_export]
+pub fn loom_host_page_image_child() -> u64 {
+    CHILD.get()
+}
+
+pub(crate) struct ChildImages(u64);
+
+impl ChildImages {
+    pub(crate) fn enter(handle: u64) -> Self {
+        Self(CHILD.replace(handle))
+    }
+}
+
+impl Drop for ChildImages {
+    fn drop(&mut self) {
+        CHILD.set(self.0);
+    }
+}
+
 #[ffi_export]
 pub fn loom_host_page_image_source(source: Option<Resolve>) {
     RESOLVE.set(source);
@@ -604,6 +625,27 @@ impl Drop for NamedPictures {
 mod tests {
     use super::*;
     use loom_render::{Frame, list::BoxShape, text::Value};
+
+    #[test]
+    fn image_requests_keep_their_child_during_nested_preparation() {
+        extern "C" fn owner(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+            HostPicture { ticket: loom_host_page_image_child(), ..Default::default() }
+        }
+        let previous = MEDIA.replace(Some(owner));
+        let request = || slot_picture("icon", "fit", 20., 20., 1., 0., 0).ticket;
+        assert_eq!(request(), 0);
+        {
+            let _first = ChildImages::enter(18);
+            assert_eq!(request(), 18);
+            {
+                let _next = ChildImages::enter(21);
+                assert_eq!(request(), 21);
+            }
+            assert_eq!(request(), 18);
+        }
+        assert_eq!(request(), 0);
+        MEDIA.set(previous);
+    }
 
     #[test]
     fn hosted_slots_only_take_matching_sized_variants_and_borrow_the_catalog_ticket() {

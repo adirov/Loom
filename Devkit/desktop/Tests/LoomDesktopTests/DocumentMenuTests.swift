@@ -184,6 +184,49 @@ final class DocumentMenuTests: DocumentMenuCase {
         XCTAssertEqual(delivered().suffix(3), ["opened", "pick mute", "closed"], "a row with an id and a submenu is picked by the pointer")
     }
 
+    func testASubmenuWaitsForAPointerThatIsOnItsWayToIt() throws {
+        for rightToLeft in [false, true] {
+            try open(page("""
+            [["title": "Mute", "items": ["Hour", "Day", "Week", "Month", "Year", "Ever"]], "Reply", "Pin", ["title": "Folder", "items": ["Work"]], "Delete"]
+            """), rightToLeft: rightToLeft)
+            click(CGPoint(x: rightToLeft ? 440 : 40, y: 30), button: 1)
+            draw(after: 1)
+            let start = try middle(0, 0), last = try middle(0, 3)
+            func show() {
+                move(to: start)
+                rest(0.25)
+                XCTAssertEqual(titles(1).first, "Hour")
+            }
+            show()
+            let near = rightToLeft ? try box(1).maxX : try box(1).minX
+            func pass(_ share: CGFloat) -> CGPoint { CGPoint(x: start.x + (near - start.x) * share, y: start.y + (last.y - start.y) * share) }
+            for share in [0.35, 0.6, 0.8, 0.95] {
+                move(to: pass(share))
+                move(to: pass(share - 0.05))
+                rest(0.15)
+                XCTAssertEqual(titles(1).first, "Hour", "\(share)")
+                XCTAssertEqual(levels[0].hovered, 0, "\(share)")
+            }
+            let day = try middle(1, 1)
+            move(to: day)
+            rest(0.4)
+            XCTAssertEqual(levels.map(\.hovered), [nil, 1])
+
+            show()
+            move(to: pass(0.95))
+            rest(0.7)
+            XCTAssertEqual(titles(1), ["Work"], "a pointer that rests takes the row under it")
+
+            show()
+            move(to: CGPoint(x: start.x, y: last.y))
+            XCTAssertEqual(levels[0].hovered, 3)
+            rest(0.3)
+            XCTAssertEqual(titles(1), ["Work"], "a pointer that goes down takes the row at once")
+            try keys("escape", "escape")
+            XCTAssertNil(menu)
+        }
+    }
+
     func testTheKeyboardWalksTheMenuAndItsSubmenu() throws {
         try open(page(actions))
         openMenu()

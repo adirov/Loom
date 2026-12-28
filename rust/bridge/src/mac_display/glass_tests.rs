@@ -10,6 +10,20 @@ fn collect(source: &str) -> Tree {
 }
 
 #[test]
+fn a_translated_group_has_its_own_size_even_when_the_contents_overflow() {
+    let tree = collect(r##"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#aaddff").frame(width: 100, height: 100).offset(x: -20, y: -20)
+            Rect().fill("#ffffff").frame(width: 12, height: 15)
+        }.frame(width: 60, height: 60).opacity(0.75).offset(x: 40, y: 10).id("group")
+    }"##);
+    for kind in [5, 6] {
+        let group = tree.nodes.iter().find(|(_, n)| n.style.kind == kind).unwrap();
+        assert_eq!(&group.1.style.frame[2..], &[60., 60.]);
+    }
+}
+
+#[test]
 fn glass_is_below_the_contents_and_limited_to_its_own_group() {
     let tree = collect(include_str!("../../../../Tests/Fixtures/rust-page-glass.loom"));
     let node = |id: &u64| &tree.nodes.iter().find(|n| n.0 == *id).unwrap().1;

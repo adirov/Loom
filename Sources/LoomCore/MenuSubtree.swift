@@ -31,6 +31,25 @@ package struct LoomMenuSizing {
     }
 }
 
+package struct LoomMenuWay {
+    package enum Step: UInt8 { case off, ahead, idle }
+
+    package static let rest = loom_menu_delay(5)
+    private var state = LoomMenuWayState()
+
+    package init(from start: CGPoint? = nil) {
+        guard let start else { return }
+        (state.x, state.y, state.begun) = (start.x, start.y, true)
+    }
+
+    package var isOn: Bool { state.share > 0 }
+
+    package mutating func step(to point: CGPoint, menu: CGRect) -> Step {
+        state = loom_menu_way(state, point.x, point.y, .init(menu))
+        return Step(rawValue: state.step) ?? .off
+    }
+}
+
 public enum LoomMenuSubtree {
     public static let openDelay = 0.157, closeDelay = 0.1, hoverDelay = 0.5
     public static let minWidth: CGFloat = 100, clickMaxHeight: CGFloat = 600, hoverMaxHeight: CGFloat = 288

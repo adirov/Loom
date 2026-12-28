@@ -12,11 +12,11 @@ final class RadialRingTests: XCTestCase {
         state kind = "\(kind)"
         state progress = \(progress)
         on show(value, amount) { kind = value; progress = amount }
-        VStack { RadialProgress(kind, progress: progress\(arguments)).opacity(env.reduceMotion ? 1 : 0.9) }
+        VStack { RadialProgress(kind, progress: progress\(arguments)).opacity(env.reduceMotion ? 1 : 0.9).id("ring") }
         """
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
         screen.frame(size, scale: 1, time: 0)
-        return (screen, RadialRing.of(try XCTUnwrap(screen.runtime.root.firstRing)))
+        return (screen, RadialRing.of(try element(screen, "ring")))
     }
 
     private func show(_ screen: Screen, _ kind: String, _ progress: Value, at time: Double) {
@@ -63,6 +63,21 @@ final class RadialRingTests: XCTestCase {
         XCTAssertNotEqual(ring.angle(at: 5.25), ring.angle(at: 5.5))
     }
 
+    func testTheHostTurnsTheRingWithoutTheScreen() throws {
+        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
+        for (marks, wait) in [(", cutout: true)", 1.0 / 60), (").offset(y: 50)", nil), (", clockwise: false)", nil)] as [(String, Double?)] {
+            let stage = try PaintStage("ZStack { RadialProgress(\"impossible\", progress: 0.3\(marks) }.frame(width: 60, height: 60)", size, paper: .clear)
+            stage.frame(0)
+            let before = try stage.shot(1.5), step = RenderWindows.parts.values.first?.values.first
+            XCTAssertEqual([stage.painter.wake, stage.painter.paced], [nil, wait], marks)
+            XCTAssertEqual(step != nil, marks.contains("clockwise"), marks)
+            guard let step else { continue }
+            let moved = try paintedData(size) { _ in XCTAssertEqual(step(0.3), 1.0 / 60) }
+            XCTAssertNotEqual(moved, before)
+            XCTAssertEqual(moved, try stage.shot(1.8))
+        }
+    }
+
     func testAStillRingRestsAfterItsChange() throws {
         let (screen, _) = try open("fetching", progress: "0.2", ", twist: false")
         show(screen, "fetching", .double(0.8), at: 1)
@@ -83,8 +98,7 @@ final class RadialRingTests: XCTestCase {
         show(screen, "success", .double(0), at: 1)
         let middle = ring.model.frame(at: 1.1)
         XCTAssertEqual(middle.old, .glyph(.play))
-        XCTAssertEqual(middle.scale, 1)
-        XCTAssertEqual(middle.oldScale, 1)
+        XCTAssertEqual([middle.scale, middle.oldScale], [1, 1])
     }
 
     private func fade(finishes: Bool) throws -> CGFloat {
@@ -108,13 +122,5 @@ final class RadialRingTests: XCTestCase {
         XCTAssertLessThan(ring.model.frame(at: 1.05).ring.alpha, 1)
         show(screen, "impossible", amount(2), at: 1.06)
         XCTAssertEqual(ring.model.frame(at: 1.06).ring.alpha, 1)
-    }
-}
-
-private extension Element {
-    var firstRing: Element? {
-        if kind == .radialProgress { return self }
-        for child in children { if let found = child.firstRing { return found } }
-        return nil
     }
 }

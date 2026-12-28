@@ -3,7 +3,7 @@ import Foundation
 enum ListMembership {
     case inactive
     case first
-    #if compiler(>=6.4)
+    #if compiler(>=6.4) && canImport(Swift, _version: 6.4)
     case seen([Value], Int)
     case indexed([Value], Set<Value>)
 

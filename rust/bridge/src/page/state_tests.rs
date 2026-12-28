@@ -471,7 +471,7 @@ impl PointerPage {
     fn with_text(source: &str, hit: u64) -> Self {
         extern "C" fn measure(hit: u64, kind: u32, request: u64, _: usize) {
             let result = match kind {
-                host::TEXT => list(&[int(80), int(24)]),
+                host::TEXT | host::PICTURE => list(&[int(80), int(24)]),
                 host::TEXT_HIT => {
                     let link = if hit == 1 || hit == 2 { text("local") } else { vec![0] };
                     let action = if hit == 3 {
@@ -501,7 +501,10 @@ impl PointerPage {
     }
 
     fn exercise(&self) {
-        let at = self.center();
+        self.exercise_at(self.center());
+    }
+
+    fn exercise_at(&self, at: [f64; 2]) {
         let away = [at[0] + 20., at[1]];
         let up = [vec![0], vec![1]];
         self.send(0, at, &[int(1)]);
@@ -534,6 +537,61 @@ impl PointerPage {
 
 impl Drop for PointerPage {
     fn drop(&mut self) { assert!(crate::free(self.0)); }
+}
+
+#[test]
+fn a_list_with_host_actions_offers_each_load_token_once() {
+    let page = PointerPage::open(r#"
+        state loading = false
+        ScrollView { Rect().frame(height: 20).loadMore(id: "items", hasMore: true, loading: loading, token: 0) }
+    "#);
+    let more = || super::queries::query(page.0, &[super::Input::Text("loadMore")]).unwrap();
+    let render = || ask(page.0, &[text("render"), list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int)), list(&[])]).unwrap();
+    render();
+    for loading in [false, true, false] {
+        ask(page.0, &[text("send"), int(1), list(&[int(0), int(0), vec![1 + u8::from(loading)]])]).unwrap();
+        render();
+        assert_eq!(more(), if loading { Vec::new() } else { b"\x05\x00\x00\x00items".to_vec() });
+        render();
+        assert!(more().is_empty());
+    }
+}
+
+#[test]
+fn a_hosted_list_requests_more_when_loading_ends_without_a_scroll() {
+    let page = PointerPage::open(r#"
+        state loading = true
+        state calls = 0
+        on loadMore(id) { calls = calls + 1 }
+        ScrollView { Rect().frame(height: 20).loadMore(id: "items", hasMore: true, loading: loading, token: 0) }
+    "#);
+    let render = || ask(page.0, &[text("render"), list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int)), list(&[])]).unwrap();
+    let calls = || ask(page.0, &[text("read"), int(1)]).unwrap();
+    assert_eq!(calls(), int(0));
+    for expected in [1, 2] {
+        for loading in [true, false] {
+            ask(page.0, &[text("send"), int(1), list(&[int(0), int(0), vec![1 + u8::from(loading)]])]).unwrap();
+            render();
+            assert_eq!(calls(), int(if loading { expected - 1 } else { expected }));
+        }
+        render();
+        assert_eq!(calls(), int(expected));
+    }
+}
+
+#[test]
+fn slider_input_delivers_every_vertical_wheel_step() {
+    let page = PointerPage::open(r#"
+        state got = []
+        ZStack(alignment: .topLeading) { Slider(0.5, vertical: true).padding(h: 6, v: 11).frame(width: 30, height: 100).id("target").onChange { got.append(newValue) } }
+    "#);
+    let at = page.center();
+    for dy in [6, 200] {
+        let result = page.send(3, at, &[int(0), int(dy), int(0), int(0), vec![2], int(0), vec![1]]);
+        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
+        assert_ne!(flags & 4, 0);
+    }
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), list(&[num(0.6), num(1.)]));
 }
 
 #[test]
@@ -616,6 +674,39 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
 }
 
 #[test]
+fn page_pointer_observes_native_holds_and_current_topmost_target() {
+    let page = PointerPage::open(r#"
+        state taps = 0
+        state holds = 0
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .trailing) {
+                Rect().frame(width: 20, height: 30).fill(.green).onTap { taps += 100 }
+            }.background(.red).frame(width: 80, height: 30).onTap { taps += 1 }.onLongPress { holds += 1 }.id("target")
+        }.fillWidth().fillHeight()
+    "#);
+    let mut taps = 0;
+    let mut holds = 0;
+    for (x, dx, dy, shown, fired) in [
+        (20., 2., -2., true, true), (20., -2., 0., true, false),
+        (20., 0., 2., true, false), (20., 0., 0., false, false),
+        (59.25, 1.5, 0., true, false), (20., 0., 0., true, true),
+    ] {
+        let down = [x, 15.];
+        let reply = page.send(0, down, &[int(1), vec![2], vec![2]]);
+        assert_ne!(reply[25] & 16, 0);
+        page.send(12, [x + dx, 15. + dy], &[vec![1 + shown as u8]]);
+        page.send(1, down, &[vec![0], vec![1]]);
+        holds += usize::from(fired);
+        taps += usize::from(!fired);
+        assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), int(holds), "{x} {dx} {dy}");
+        assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(taps));
+    }
+    page.send(0, [59.25, 15.], &[int(1), vec![2], vec![2]]);
+    page.send(1, [60.75, 15.], &[vec![0], vec![1]]);
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(taps));
+}
+
+#[test]
 fn page_pointer_checks_the_window_before_releasing() {
     let page = PointerPage::open(r#"
         state taps = 0
@@ -629,4 +720,156 @@ fn page_pointer_checks_the_window_before_releasing() {
         assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(taps));
     }
     page.exercise();
+}
+
+const ANCHOR_ELEMENTS: &[&str] = &[
+    "Rect()", "Circle()", "Divider()", "Spacer()", "Text(\"open\")", "Image(\"sun\")",
+    "VStack { Rect() }", "HStack { Rect() }", "ZStack { Rect() }", "Wrap { Text(\"a\") }",
+    "ScrollView { Rect() }", "ScrollView(.horizontal) { Rect() }", "List { Text(\"cell\") }",
+    "Button(\"Open\") {}", "Toggle(isOn: $enabled)", "Slider(value: $level)",
+    "StepSlider(value: $step, steps: [\"a\",\"b\"]).onChange {}", "Segments(titles: [\"One\", \"Two\"], selected: 0)",
+    "Grid(columns: 1) { Rect() }", "ViewThatFits { Rect() }", "HList { Rect() }",
+    "Progress(level)", "RadialProgress(\"remote\", progress: 0)", "InfiniteProgress()", "VoiceBlob(0.4)",
+    "SVG(\"<svg width='4' height='4'><rect width='4' height='4'/></svg>\")", "Scene3D { Mesh(.box) }", "Particles(image: \"star\", birthRate: 2, lifetime: 1)",
+    "Spinner()", "Media(\"picture\")", "FireTimer(deadline: 1, timeout: 1)",
+    "GlassWave(level: 1, max: 2, animated: false)", "Chart(type: .line, series: [], x: [])",
+    "PieChart([], text: \"0\")", "ChartLegend([])", "ChartPreview(type: .line, series: [], range: $span)",
+    "TextField(\"Name\", text: $query)", "SearchField(\"Find\", text: $query)",
+    "TokenField(\"To\", text: $query, tokens: [])", "CodeField(count: 5)",
+    "TimePicker(time: 1234)", "ColorPicker(color: \"#2481cc\")", "KeyEntry(text: \"x\", selection: 1)",
+];
+
+fn anchored(target: &str) -> PointerPage {
+    PointerPage::open(&format!(r#"
+        state enabled = true
+        state level = 0.4
+        state span = [0,1]
+        state query = ""
+        state opened = 0
+        state step = 0
+        ZStack {{
+            {target}.frame(width: 80, height: 30).offset(x: -32).id("target")
+                .onMenu {{ opened = 1 }}.tapOnPress().onTap {{ opened = 2 }}
+        }}.fillWidth().fillHeight().clip()
+    "#))
+}
+
+#[test]
+fn page_pointer_hosted_editors() {
+    for &target in ANCHOR_ELEMENTS.iter().filter(|s| s.contains("Field") || s.starts_with("TimePicker") || s.starts_with("KeyEntry")) {
+        let page = anchored(target);
+        if target.starts_with("SearchField") || target.starts_with("KeyEntry") {
+            let reply = page.send(2, page.center(), &[vec![0], vec![1]]);
+            assert!(reply.windows(5).any(|r| r == b"iBeam"), "{target}");
+        }
+        page.exercise();
+    }
+}
+
+#[test]
+fn page_pointer_color_picker_tracks_the_part_and_reports_changes() {
+    let page = PointerPage::open(r##"
+        state seen = []
+        state color = "#ff0000"
+        ColorPicker(color: color).frame(width: 100, height: 80).id("target")
+            .onChange { color = newValue; seen.append(color) }
+    "##);
+    let release = [vec![0], vec![1]];
+    page.send(0, [50., 20.], &[int(1)]);
+    page.send(6, [50., 20.], &[int(3)]);
+    page.send(6, [50., 58.], &[int(3)]);
+    page.send(1, [50., 58.], &release);
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(),
+        list(&[text("#80ffff"), text("#ffffff"), text("#ffffff")]));
+    page.send(0, [50., 0.], &[int(1)]);
+    page.send(1, [50., 0.], &release);
+    for (x, expected) in [(58., "#000000"), (42., "#00ffff")] {
+        page.send(0, [50., 52.], &[int(1)]);
+        page.send(6, [x, 52.], &[int(3)]);
+        page.send(1, [x, 52.], &release);
+        assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), text(expected));
+    }
+    page.exercise();
+}
+
+#[test]
+fn page_pointer_color_picker_stops_when_temporarily_blocked() {
+    let page = PointerPage::open(r##"
+        state locked = false
+        state busy = false
+        state count = 0
+        VStack {
+            ColorPicker(color: "#ff0000").frame(width: 100, height: 80)
+                .disabled(locked).onChange { count += 1 }
+        }.busy(busy)
+    "##);
+    for slot in 0..2 {
+        page.send(0, [50., 20.], &[int(1)]);
+        for value in [2, 1] {
+            ask(page.0, &[text("send"), int(2), list(&[int(0), int(slot), vec![value]])]).unwrap();
+            ask(page.0, &[text("render"), list(&[100, 80, 2, 1, 1, 0, 0, 0].map(int)), list(&[])]).unwrap();
+        }
+        page.send(6, [80., 15.], &[int(3)]);
+        page.send(1, [80., 15.], &[vec![0], vec![1]]);
+        assert_eq!(ask(page.0, &[text("read"), int(2)]).unwrap(), int(slot + 1));
+    }
+}
+
+#[test]
+fn page_pointer_charts() {
+    for &target in ANCHOR_ELEMENTS.iter().filter(|s| s.contains("Chart")) {
+        anchored(target).exercise();
+    }
+}
+
+#[test]
+fn page_pointer_scrub_hover() {
+    let page = PointerPage::open(r#"
+        state scrubs = 0
+        state level = 0.4
+        Slider(value: $level).onScrub { scrubs += 1 }.frame(width: 80, height: 30).id("target")
+    "#);
+    page.send(2, page.center(), &[vec![0], vec![1]]);
+    assert_ne!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(0));
+    page.exercise();
+}
+
+#[test]
+fn page_pointer_scroll_bar() {
+    let page = PointerPage::open(r#"ScrollView { Rect().frame(width: 90, height: 500).id("target") }.fillWidth().fillHeight()"#);
+    let start = page.center()[1];
+    page.send(0, [95., 58.], &[int(1)]);
+    page.send(1, [95., 58.], &[vec![0], vec![1]]);
+    assert!(page.center()[1] < start);
+    page.exercise_at([95., 35.]);
+}
+
+#[test]
+fn page_pointer_ripple_and_reorder() {
+    anchored(r##"Rect().ripple("#2481cc")"##).exercise();
+    PointerPage::open(r#"VStack { for n in [1, 2] key n { Rect().frame(width: 80, height: 30) }.onMove {} }"#).exercise_at([50., 25.]);
+}
+
+#[test]
+fn page_pointer_opens_menus_and_popovers_on_the_visible_part() {
+    use loom_runtime::session::Input;
+    for &target in ANCHOR_ELEMENTS {
+        let page = anchored(target);
+        let query = |request: &[Input<'_>]| super::queries::query(page.0, request).expect(target);
+        let popover = query(&[Input::Text("popoverAnchor"), Input::Text("target"), Input::Null, Input::Int(0)]);
+        let [x, y, w, h] = [0, 8, 16, 24].map(|i| f64::from_le_bytes(popover[i..i + 8].try_into().unwrap()));
+        assert!(w > 0. && w < 80. && h > 0., "{target} {x} {y} {w} {h}");
+        let at = [x + w / 2., y + h / 2.];
+        let [px, py] = at.map(Input::Double);
+        let menu = query(&[Input::Text("pageMenu"), px, py, Input::Bool(false)]);
+        assert_eq!(menu[0], 2, "{target}");
+        assert_eq!(&menu[29..61], &popover, "menu {target}");
+        page.send(15, at, &[]);
+        assert_eq!(ask(page.0, &[text("read"), int(4)]).unwrap(), int(1), "{target}");
+        if target.starts_with("Rect") || target.starts_with("Text(") || target.starts_with("Button") {
+            let down = page.send(0, at, &[int(1)]);
+            assert_eq!(&down[32..64], &popover, "opening {target}");
+            assert_eq!(ask(page.0, &[text("read"), int(4)]).unwrap(), int(2), "{target}");
+        }
+    }
 }

@@ -109,6 +109,21 @@ impl PageLayout {
         }
     }
 
+    pub(crate) fn time_entry(&mut self) -> Option<&mut TimePicker> {
+        match &mut self.outline {
+            Some(FocusOutline::Time { entry, .. }) => Some(entry),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tab_in_time(&mut self, forward: bool) -> bool {
+        let moved = self.time_entry().is_some_and(|entry| !entry.tabs_out(forward) && entry.select(entry.neighbor(forward)));
+        if moved {
+            self.redraw();
+        }
+        moved
+    }
+
     pub fn active_code(&self, index: u32) -> Option<(&str, usize)> {
         match self.outline.as_ref()? {
             FocusOutline::Code { instance, text, caret, .. } if *instance == index => Some((text, *caret)),

@@ -16,9 +16,6 @@ impl Painter<'_> {
         if shadow.inset {
             return Err(PaintError::Unsupported("inset shadow"));
         }
-        if shadow.shape.smooth && shadow.shape.radii != [0.; 4] {
-            return Err(PaintError::Unsupported("continuous corners"));
-        }
         let [r, g, b, a] = shadow.color.to_be_bytes().map(|v| f32::from(v) / 255.);
         if !(a > 0.) || !clip.positive() {
             return Ok(());
@@ -44,7 +41,7 @@ impl Painter<'_> {
                 frame,
                 radius: radii[0],
                 corners: [radii[0] > 0.; 4],
-                smooth: false,
+                smooth: shadow.shape.smooth,
             };
             let device = Affine {
                 a: self.scale,
@@ -86,7 +83,7 @@ impl Painter<'_> {
                     radius,
                     corners: [radius > 0.; 4],
                     unit: 1.,
-                    continuous: false,
+                    continuous: shadow.shape.smooth,
                 };
                 layer.ink().canvas_mut().fill(color, &round_coverage(&area, &inverse, &outer, None));
             }

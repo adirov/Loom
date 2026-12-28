@@ -14,6 +14,7 @@ mod picture;
 mod power;
 mod program;
 mod ramp;
+mod reduction;
 mod resample;
 mod round;
 mod runs;

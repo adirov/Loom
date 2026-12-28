@@ -11,7 +11,6 @@ use crate::{
         edit_menu::{Correction, EditMenu, EditMenus, EditOffer, ShownEditMenu},
         hover::{CursorName, cursor_kind},
         page::ControlPage,
-        pickers::TimeLayout,
     },
     display::{Display, Exits, FoundMark, Grid, Sign},
     document::decode,
@@ -162,6 +161,8 @@ struct Interaction {
     rich_text: Option<(u64, u32, bool)>,
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
+    entry: Option<crate::identity::InstanceId>,
+    entry_clicks: i64,
 }
 
 fn typing_lines(session: &Session<'_>, props: &[crate::session::EvaluatedProperty]) -> Option<i64> {
@@ -480,7 +481,7 @@ impl<'doc> Page<'doc> {
                     environment,
                 )?
             };
-            Self::open_configured(session, surface, config, host).map_err(OpenError::Runtime)
+            Self::open_configured(Box::new(session), surface, config, host).map_err(OpenError::Runtime)
         }))
         .unwrap_or(Err(OpenError::Runtime(Error::PageFault)))
     }
@@ -490,11 +491,12 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Self> {
-        Self::open_configured(session, surface, OpenConfig::default(), host)
+        Self::open_configured(Box::new(session), surface, OpenConfig::default(), host)
     }
 
+    #[inline(never)]
     fn open_configured(
-        session: Session<'doc>,
+        session: Box<Session<'doc>>,
         surface: Surface,
         config: OpenConfig,
         host: &mut (impl TextHost + AccessHost),
@@ -503,7 +505,7 @@ impl<'doc> Page<'doc> {
         if config.host_insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
             return Err(Error::InvalidReference);
         }
-        let mut display = Display::default();
+        let mut display = Box::<Display>::default();
         display.scene_only = config.scene_only;
         let facts = session.document().facts();
         display.exits = config.exits;
@@ -531,9 +533,9 @@ impl<'doc> Page<'doc> {
             pager_turns: Vec::new(),
             follows_pointer: false,
             slides: Default::default(),
-            session: Box::new(session),
+            session,
             layout,
-            display: Box::new(display),
+            display,
             access: Vec::new(),
             speech: access::PageSpeech::default(),
             surface,
@@ -669,8 +671,17 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
+    pub fn host_load_more(&mut self) -> Result<Vec<String>> {
+        self.layout.track_more_requests(&self.session)?;
+        Ok(self.layout.take_more_requests())
+    }
+
     pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
         self.layout.scroll_to(request);
+    }
+
+    pub fn request_scroll_after(&mut self, request: crate::layout::request::ScrollRequest, previous: Option<&str>) {
+        self.layout.scroll_after(request, previous);
     }
 
     pub fn point_out(&mut self, name: &str, sign: Sign) -> Result<()> {
@@ -691,6 +702,11 @@ impl<'doc> Page<'doc> {
             return None;
         }
         self.layout.scroll_moved_by(&mut self.session, request).ok()?
+    }
+
+    pub fn slide_motion(&mut self, instance: u32) -> Option<(f64, f64, f64, loom_motion::Curve)> {
+        let element = self.layout.element(instance as usize)?;
+        self.slides.motion(&mut self.layout, element)
     }
 
     pub fn slide_targets(&mut self) -> Vec<(u32, f64)> {
@@ -744,7 +760,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn spoken_chart_step(&mut self, instance: u32, index: usize) -> Result<Option<access::SpokenChartChange>> {
-        if !access::can_adjust_chart(&self.session, instance)? {
+        if !access::can_adjust(&self.session, instance)? {
             return Ok(None);
         }
         self.layout.spoken_chart_step(&self.session, instance, index)
@@ -985,7 +1001,7 @@ impl<'doc> Page<'doc> {
                 }
             }
             if let AccessAction::Chart(index) = action {
-                change = if access::can_adjust_chart(&self.session, instance)? {
+                change = if access::can_adjust(&self.session, instance)? {
                     self.layout.chart_step(&self.session, instance, index as usize)?
                 } else {
                     None
@@ -1307,6 +1323,12 @@ impl<'doc> Page<'doc> {
         self.layout.measure_root(&self.session, host, proposal)
     }
 
+    pub fn check_press_target(&mut self, window: bool, topmost: bool) {
+        if let Some(state) = &mut self.interaction {
+            state.controls.check_press_target(window, topmost);
+        }
+    }
+
     pub fn checks_window(&self) -> bool {
         self.interaction.as_ref().is_some_and(|i| i.controls.window_press().is_some())
     }
@@ -1347,25 +1369,35 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn pointer_route_with_reorder(&mut self, point: Point, press: bool, platform_reorder: bool) -> Result<crate::controls::page::PointerRoute> {
-        self.pointer_route_with_covers(point, press, platform_reorder, |_, _| false)
+        self.pointer_route_with_text(point, press, platform_reorder, true, true, |_, _| false)
     }
 
     pub fn pointer_route_with_covers(
         &mut self, point: Point, press: bool, platform_reorder: bool,
-        covered: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
+        mut covered: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
     ) -> Result<crate::controls::page::PointerRoute> {
-        self.pointer_route_with_platform(point, press, platform_reorder, true, covered)
+        self.pointer_route_with_text(point, press, platform_reorder, false, true, move |spot, session| {
+            !press || !covered(spot, session)
+        })
     }
 
     pub fn pointer_route_with_platform(
-        &mut self, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool,
+        &mut self, point: Point, press: bool, platform_controls: bool, platform_ripples: bool,
+        text_hit: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
+    ) -> Result<crate::controls::page::PointerRoute> {
+        self.pointer_route_with_text(point, press, platform_controls, false, platform_ripples, text_hit)
+    }
+
+    fn pointer_route_with_text(
+        &mut self, point: Point, press: bool, platform_controls: bool, platform_text: bool,
+        platform_ripples: bool,
         mut text_hit: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
     ) -> Result<crate::controls::page::PointerRoute> {
         self.sync_controls()?;
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
         let (session, layout, revision, known) = (&self.session, &self.layout, self.revision, &mut interaction.rich_text);
-        Ok(scene.pointer_route(session, point, press, platform_reorder, platform_ripples, |hit, selectable| {
+        Ok(scene.pointer_route(session, point, press, platform_controls, platform_ripples, platform_text, |hit, selectable| {
             let instance = hit.instance;
             let interactive = selectable || match *known {
                 Some((at, text, is_rich)) if (at, text) == (revision, instance) => is_rich,
@@ -1375,8 +1407,13 @@ impl<'doc> Page<'doc> {
                     is_rich
                 }
             };
-            interactive && layout.text_spot(session, instance, hit.point).ok().flatten()
-                .is_some_and(|spot| text_hit(&spot, session))
+            layout.text_spot(session, instance, hit.point).ok().flatten().is_some_and(|spot| {
+                if platform_text {
+                    !access::answers_pointer(session, layout, instance).unwrap_or(true)
+                } else {
+                    interactive && text_hit(&spot, session)
+                }
+            })
         }))
     }
 
@@ -2496,7 +2533,7 @@ impl<'doc> Page<'doc> {
 
     pub fn time_frames(&self, row: u32, host: &mut impl TextHost) -> Result<Vec<Frame>> {
         let Some(node) = self.access.get(row as usize) else { return Ok(Vec::new()) };
-        access::time_frames(&self.session, &self.layout, node, |text| host.line_size(text, TimeLayout::FONT_SIZE, TimeLayout::FONT_WEIGHT, None))
+        access::time_frames(&self.session, &self.layout, node, host)
     }
 
     pub fn mark_found(&mut self, marks: &[FoundMark]) {
@@ -2539,6 +2576,10 @@ impl<'doc> Page<'doc> {
         let mut steps = Vec::new();
         scene.reveal_focus(at, |_, scroll, delta| steps.push((scroll, delta)));
         Ok(steps)
+    }
+
+    pub fn tab_visible(&mut self, at: u32) -> bool {
+        self.layout.element(at as usize).is_some_and(|e| !self.layout.is_out_of_sight(e))
     }
 
     pub fn tab_ring(&mut self, at: u32) -> Option<crate::controls::focus::Ring> {
@@ -2599,7 +2640,8 @@ impl<'doc> Page<'doc> {
         if let Some(field) = control.filter(|&id| scene.opens_field(instances, id)) {
             return Ok((Some(field), true));
         }
-        if state.view.declines_focus_at(point) {
+        let is_time = control.is_some_and(|id| instances[id as usize].kind == crate::layout::tree::Kind::TimePicker as u8);
+        if is_time || state.view.declines_focus_at(point) {
             return Ok((focus, false));
         }
         let is_free = control.is_none()
@@ -2609,25 +2651,48 @@ impl<'doc> Page<'doc> {
         Ok((scene.and_then(|scene| scene.field_near(self.session.instances(), point)), false))
     }
 
-    pub fn type_into(
+    pub fn type_into<'t>(
         &mut self,
-        input: crate::controls::typing::Typed<'_>,
+        input: crate::controls::typing::Typed<'t>,
         rules: &impl crate::controls::characters::Characters,
         rows: &crate::controls::typing::Rows,
         system: crate::controls::input_keys::System,
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
-    ) -> Result<crate::controls::typing::Outcome> {
+    ) -> Result<crate::controls::typing::Outcome<'t>> {
+        let mut outcome = self.type_in(input, rules, rows, system, surface, host)?;
+        let turned = self.turn_entry();
+        outcome.reports.splice(..0, turned);
+        Ok(outcome)
+    }
+
+    fn type_in<'t>(
+        &mut self,
+        input: crate::controls::typing::Typed<'t>,
+        rules: &impl crate::controls::characters::Characters,
+        rows: &crate::controls::typing::Rows,
+        system: crate::controls::input_keys::System,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<crate::controls::typing::Outcome<'t>> {
         use crate::controls::{field_display::FieldUpdate, typing::{Outcome, Typed, Typing}};
         self.step(&[], &[], surface, host)?;
         self.sync_controls()?;
-        let (mut committed, mut takes_press) = (None, None);
+        let (mut committed, mut takes_press, mut part) = (None, None, None);
+        let was = self.focus();
         if let Typed::Focus(place, press) = input {
             let (next, is_under) = self.field_to_focus(place, press)?;
             takes_press = press.map(|_| is_under);
+            if let Some(instance) = next.filter(|&instance| is_under && self.is_time(instance)) {
+                part = press.map_or(Ok(Some(0)), |press| self.time_part(instance, press.point, host))?;
+                if part.is_none() {
+                    let is_idle = self.interaction.as_ref().is_none_or(|state| state.controls.focus.is_none());
+                    return Ok(Outcome { left: is_idle, ..Outcome::default() });
+                }
+            }
             if next != self.interaction.as_ref().and_then(|state| state.controls.focus) {
                 if self.field_edit().is_some_and(|edit| edit.marked().is_some()) {
-                    committed = self.type_into(Typed::Unmark, rules, rows, system, surface, host)?.stored;
+                    committed = self.type_in(Typed::Unmark, rules, rows, system, surface, host)?.stored;
                 }
                 let next = self.field_to_focus(place, press)?.0;
                 self.move_focus(next, surface, host)?;
@@ -2636,6 +2701,19 @@ impl<'doc> Page<'doc> {
                     state.typing = None;
                 }
             }
+        }
+        if let Some(part) = part {
+            return Ok(Outcome { stored: committed, ..self.aim_time(part, surface, host)? });
+        }
+        if let Some(instance) = self.interaction.as_ref().and_then(|state| state.controls.focus).filter(|&instance| self.is_time(instance)) {
+            return self.type_time(instance, input, rules, surface, host);
+        }
+        if let Some(instance) = self.focus().filter(|&instance| self.is_entry(instance)) {
+            let outcome = match input {
+                Typed::Focus(_, Some(press)) if takes_press == Some(true) => self.point_entry(instance, "click", press, was == Some(instance))?,
+                _ => self.type_entry(instance, input, rules, surface, host)?,
+            };
+            return Ok(Outcome { stored: committed, ..outcome });
         }
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let focused = interaction.controls.focus.and_then(|id| {
@@ -2751,6 +2829,8 @@ impl<'doc> Page<'doc> {
                     first: self.layout.first_shown_scroll(),
                 };
             }
+            let stays = matches!(inputs, [TimedInput { event: crate::controls::batch::Input::Traverse { forward }, .. }, ..] if self.layout.tab_in_time(*forward));
+            let inputs = if stays { &[] } else { inputs };
             let before = self.session.revision();
             let bars = interaction.controls.bars;
             let previous_focus = interaction.controls.focus;
@@ -2779,10 +2859,21 @@ impl<'doc> Page<'doc> {
                         changed |= self.layout.point_at(Some([point.x, point.y]));
                     }
                 }
-                let mut redraws = false;
+                let mut redraws = stays;
                 let mut chosen = Vec::new();
-                let mut pie_picks: Vec<(u32, String)> = Vec::new();
+                let mut picked_values: Vec<(u32, String)> = Vec::new();
                 for &change in changes {
+                    if let Change::TouchColor { instance, touch } = change
+                        && let Some(target) = interaction.view.targets().get(instance as usize)
+                        && let Some(element) = self.layout.element(instance as usize)
+                        && let Some(scene) = self.display.drawing_mut()
+                    {
+                        let frame = self.layout.layout.tree.n(element).frame;
+                        if let Some(rgb) = scene.touch_color(target.identity, frame, touch) {
+                            picked_values.push((instance, format!("#{rgb:06x}")));
+                        }
+                        redraws = true;
+                    }
                     changed |= matches!(
                         change,
                         Change::Focus(_)
@@ -2801,7 +2892,7 @@ impl<'doc> Page<'doc> {
                     {
                         let frame = self.layout.layout.tree.n(element).frame;
                         if let Some(sector_id) = scene.click_pie(target.identity, pie, frame, [point.x, point.y], surface.now) {
-                            pie_picks.push((instance, sector_id));
+                            picked_values.push((instance, sector_id));
                         }
                         redraws = true;
                     }
@@ -2849,9 +2940,9 @@ impl<'doc> Page<'doc> {
                         changed = true;
                     }
                 }
-                if !pie_picks.is_empty() {
+                if !picked_values.is_empty() {
                     let captured = interaction.controls.capture(session);
-                    for (instance, sector_id) in pie_picks {
+                    for (instance, value) in picked_values {
                         let has_change = session
                             .instances()
                             .get(instance as usize)
@@ -2861,7 +2952,7 @@ impl<'doc> Page<'doc> {
                             session.step(&[Event::ActivateWith {
                                 instance,
                                 property: 36,
-                                arguments: &[crate::session::Input::Text(&sector_id)],
+                                arguments: &[crate::session::Input::Text(&value)],
                             }])?;
                             changed = true;
                         }
@@ -2904,10 +2995,9 @@ impl<'doc> Page<'doc> {
             let field = if let Some(Input::Field(update)) = pending {
                 Some(update)
             } else if let Some(Input::Traverse { .. }) = pending
-                && let Some(from) = previous_focus
                 && let Some(instance) = interaction.controls.focus
                 && let Some(typing) = &mut interaction.typing
-                && typing.can_select_on_tab(self.layout.active_field(from))
+                && typing.can_select_on_tab(previous_focus.and_then(|from| self.layout.active_field(from)))
                 && let Some(node) = self.session.instances().get(instance as usize)
                 && node.kind == Kind::TextField as u8
                 && !access::is_secret(&self.session, instance)?
@@ -3231,6 +3321,9 @@ impl<'doc> Page<'doc> {
 
 pub mod hosted;
 pub(crate) mod row_drag;
+
+mod entry_input;
+mod time_input;
 
 #[cfg(test)]
 mod control_table;

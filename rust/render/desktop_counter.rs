@@ -6,9 +6,10 @@ use crate::desktop::text;
 use loom_render::{
     Frame,
     list::TextLine,
-    motion::{CounterLine, CounterRoll, segments},
+    motion::{CounterLine, CounterRoll, CounterSegment, segments},
     page_text::{TextOutput, TextRequest},
     runtime::DisplayLayer,
+    step_fills::PieTotal,
     text::Value,
 };
 use std::collections::HashMap;
@@ -20,6 +21,16 @@ pub(super) struct Counters {
     session: u64,
     previous: HashMap<u64, Counter>,
     current: HashMap<u64, Counter>,
+    totals: HashMap<u64, Total>,
+    shown_totals: HashMap<u64, Total>,
+}
+
+struct Total {
+    text: String,
+    size: f32,
+    line: Option<CounterLine>,
+    roll: Option<CounterRoll>,
+    glyphs: HashMap<String, ShapedText>,
 }
 
 struct Counter {
@@ -67,18 +78,106 @@ pub(super) fn single(text: &str, face: Face<'_>, kern: f32) -> Result<ShapedText
     ShapedText::prepare(text, face, &[span], &[Row { bytes, cut: None }])
 }
 
+fn rolled(
+    roll: &CounterRoll,
+    now: f64,
+    mut glyphs: HashMap<String, ShapedText>,
+    face: Face<'_>,
+    kern: f32,
+    line: &TextLine,
+    mut push: impl FnMut(TextLine) -> Result<(), Error>,
+) -> Result<HashMap<String, ShapedText>, Error> {
+    let metrics = Face {
+        flags: face.flags & !1,
+        ..face
+    }
+    .metrics()?;
+    let height = f64::from(metrics.ascent) + f64::from(metrics.descent);
+    let mut used = HashMap::new();
+    for glyph in roll.glyphs(now) {
+        let shaped = match glyphs.remove(glyph.text) {
+            Some(shaped) => used.entry(glyph.text.to_owned()).or_insert(shaped),
+            None => match used.entry(glyph.text.to_owned()) {
+                std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
+                std::collections::hash_map::Entry::Vacant(place) => {
+                    place.insert(single(glyph.text, face, kern)?)
+                }
+            },
+        };
+        let pose = glyph.pose;
+        if pose.opacity <= 0. {
+            continue;
+        }
+        let left = f64::from(line.x) + glyph.x;
+        let baseline = f64::from(line.baseline);
+        let center = [
+            left + glyph.advance / 2.,
+            baseline - f64::from(face.size) * CAP_HEIGHT / 2.,
+        ];
+        push(TextLine {
+            block: shaped.handle(),
+            line: 0,
+            x: (center[0] + (left - center[0]) * pose.scale) as f32,
+            baseline: (center[1]
+                + pose.offset * height
+                + (baseline - center[1]) * pose.scale) as f32,
+            scale: pose.scale as f32,
+            opacity: line.opacity * pose.opacity as f32,
+            tint: line.tint,
+        })?;
+    }
+    Ok(used)
+}
+
 impl Counters {
     pub(super) fn begin(&mut self, session: u64) {
         self.previous.clear();
+        self.shown_totals.clear();
         if self.session == session {
             std::mem::swap(&mut self.current, &mut self.previous);
+            std::mem::swap(&mut self.totals, &mut self.shown_totals);
         }
         self.current.clear();
+        self.totals.clear();
         self.session = session;
     }
 
     pub(super) fn finish(&mut self) {
         self.previous.clear();
+        self.shown_totals.clear();
+    }
+
+    pub(super) fn total(&mut self, key: u64, face: Face<'_>, time: Option<f64>, total: PieTotal<'_>) -> Result<Option<Vec<TextLine>>, Error> {
+        let segments = total.text.chars().map(|c| CounterSegment::new(c.encode_utf8(&mut [0; 4]), c.is_ascii_digit())).collect();
+        let edges = total.cells.iter().map(|[x, _]| *x).chain([total.cells.last().map_or(0., |[x, advance]| x + advance)]).collect();
+        let next = CounterLine::new(segments, edges, total.origin);
+        let (mut roll, mut glyphs) = (None, HashMap::new());
+        if let (Some(old), Some(now)) = (self.shown_totals.remove(&key), time) {
+            roll = old.roll.filter(|roll| roll.is_running(now));
+            if old.size == total.size {
+                glyphs = old.glyphs;
+            }
+            if old.text != total.text {
+                roll = old.line.zip(next.clone()).map(|(from, to)| {
+                    let mut roll = roll.unwrap_or_else(|| CounterRoll::new(from));
+                    roll.change(to, false, now);
+                    roll
+                });
+            }
+        }
+        let mut lines = None;
+        if let (Some(roll), Some(now)) = (&roll, time) {
+            let line = TextLine { block: 0, line: 0, x: total.x as f32, baseline: total.baseline as f32, scale: 1., opacity: 1., tint: Some(total.tint) };
+            let lines = lines.insert(Vec::new());
+            glyphs = rolled(roll, now, glyphs, face, 0., &line, |line| {
+                lines.push(line);
+                Ok(())
+            })?;
+        } else {
+            glyphs.clear();
+        }
+        self.totals.insert(key, Total { text: total.text.to_owned(), size: total.size, line: next, roll, glyphs });
+        Ok(lines)
     }
 
     pub(super) fn tracked(layer: &DisplayLayer, request: &TextRequest<'_>, spans: &[Span<'_>]) -> Result<bool, Error> {
@@ -181,46 +280,7 @@ impl Counters {
             }
         }
         if let (Some(roll), Some(now), [line]) = (&roll, time, lines.as_slice()) {
-            let metrics = Face {
-                flags: face.flags & !1,
-                ..face
-            }
-            .metrics()?;
-            let height = f64::from(metrics.ascent) + f64::from(metrics.descent);
-            let mut used = HashMap::new();
-            for glyph in roll.glyphs(now) {
-                let shaped = match glyphs.remove(glyph.text) {
-                    Some(shaped) => used.entry(glyph.text.to_owned()).or_insert(shaped),
-                    None => match used.entry(glyph.text.to_owned()) {
-                        std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(place) => {
-                            place.insert(single(glyph.text, face, kern)?)
-                        }
-                    },
-                };
-                let pose = glyph.pose;
-                if pose.opacity <= 0. {
-                    continue;
-                }
-                let left = f64::from(line.x) + glyph.x;
-                let baseline = f64::from(line.baseline);
-                let center = [
-                    left + glyph.advance / 2.,
-                    baseline - f64::from(face.size) * CAP_HEIGHT / 2.,
-                ];
-                output.line(TextLine {
-                    block: shaped.handle(),
-                    line: 0,
-                    x: (center[0] + (left - center[0]) * pose.scale) as f32,
-                    baseline: (center[1]
-                        + pose.offset * height
-                        + (baseline - center[1]) * pose.scale) as f32,
-                    scale: pose.scale as f32,
-                    opacity: line.opacity * pose.opacity as f32,
-                    tint: line.tint,
-                })?;
-            }
-            glyphs = used;
+            glyphs = rolled(roll, now, glyphs, face, kern, line, |line| output.line(line))?;
         } else {
             glyphs.clear();
             for line in lines {

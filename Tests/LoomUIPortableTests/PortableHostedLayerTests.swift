@@ -329,7 +329,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         try XCTUnwrap(picture.nativeContent as? SimpleLayer).backgroundColor = red
         window.backingScaleFactor = 1
         let view = try hosting("VStack(spacing: 0) { Rect().frame(height: 10); Media(\"sticker\").frame(width: 20, height: 20) }", picture)
-        let drawn = view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1)
+        let drawn = view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1, part: nil)
         let grid = try XCTUnwrap(LoomPixelGrid(drawn))
         XCTAssertEqual([Int(grid.bytes(20, 20).z), Int(grid.bytes(20, 20).x)], [255, 0])
         XCTAssertEqual([Int(grid.bytes(4, 20).z), Int(grid.bytes(4, 20).x)], [0, 255])
@@ -398,7 +398,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         view.moveHostedLayers()
         XCTAssertLessThanOrEqual(picture.scales.count, arranged + 1)
         XCTAssertFalse(view.slotsLag)
-        let grid = try XCTUnwrap(LoomPixelGrid(view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1)))
+        let grid = try XCTUnwrap(LoomPixelGrid(view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1, part: nil)))
         XCTAssertEqual([grid.bytes(10, 10), grid.bytes(18, 18), grid.bytes(22, 10), grid.bytes(10, 22)].map { [Int($0.z), Int($0.x)] }, [[255, 0], [255, 0], [0, 255], [0, 255]])
         view.runtime.set("zoom", .double(0))
         view.updateNow()

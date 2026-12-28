@@ -3,9 +3,11 @@
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_charts::{
     ChartData, ChartKind, HitTest, Life, PieCount, PieLayout, PieSlice, PlotInput, PlotLayout,
-    Point, Samples, Sector, Series, Size, Span, XFormat, XTicks, cut_pie, decimate_bars,
-    decimate_stacked, hit_angles, hit_test, simulate, tracks, vertical_scale, weight_at, x_ticks,
-    y_range,
+    Point, Samples, Sector, Series, Size, Span, Unit, ValueTick, VerticalScale, XFormat, XTicks,
+    cut_pie, decimate_bars, decimate_stacked, hit_angles, hit_test, range_title, resolved_x_format,
+    simulate,
+    strip::{self, Drag, Hit},
+    tracks, vertical_scale, weight_at, x_ticks, y_range,
 };
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -428,6 +430,218 @@ pub(crate) fn slice_hit(
     let place = |LoomChartPoint { x, y }| Point { x, y };
     let angles = angles.iter().map(|angle| [angle.x, angle.y]);
     hit_angles(place(point), place(center), radius, angles)
+}
+
+impl From<Span> for LoomChartPoint {
+    fn from(range: Span) -> Self {
+        Self {
+            x: range.lower,
+            y: range.upper,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct LoomChartValueAxis {
+    start: f64,
+    step: f64,
+    lower: f64,
+    upper: f64,
+    rate: f64,
+    fraction_digits: usize,
+    unit: u32,
+    converts: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LoomChartValueTicks {
+    count: usize,
+    fraction_digits: usize,
+}
+
+pub(crate) fn value_ticks(
+    axis: LoomChartValueAxis,
+    output: &mut [ValueTick],
+) -> LoomChartValueTicks {
+    let scale = VerticalScale {
+        start: axis.start,
+        step: axis.step,
+        count: output.len(),
+        intervals: 0,
+        fraction_digits: axis.fraction_digits,
+    };
+    let unit = match axis.unit {
+        0 => Unit::Plain,
+        1 => Unit::Ton,
+        _ => Unit::Currency,
+    };
+    let displayed = Span::new(axis.lower, axis.upper);
+    let rate = axis.converts.then_some(axis.rate);
+    let mut count = 0;
+    let fraction_digits = loom_charts::value_ticks(scale, displayed, unit, rate, |tick| {
+        output[count] = tick;
+        count += 1;
+    });
+    LoomChartValueTicks {
+        count,
+        fraction_digits,
+    }
+}
+
+const FORMATS: [XFormat; 5] = [
+    XFormat::Auto,
+    XFormat::Day,
+    XFormat::Hour,
+    XFormat::Minutes5,
+    XFormat::TimeOfDay,
+];
+
+fn format(number: u32) -> XFormat {
+    FORMATS
+        .get(number as usize)
+        .copied()
+        .unwrap_or(XFormat::Auto)
+}
+
+pub(crate) fn shown_format(x: &[f64], number: u32, step: f64) -> u32 {
+    let shown = resolved_x_format(format(number), x, step);
+    FORMATS
+        .iter()
+        .position(|format| *format == shown)
+        .unwrap_or(1) as u32
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LoomChartSpan {
+    lower: f64,
+    upper: f64,
+    known: bool,
+}
+
+impl From<Span> for LoomChartSpan {
+    fn from(range: Span) -> Self {
+        Self {
+            lower: range.lower,
+            upper: range.upper,
+            known: true,
+        }
+    }
+}
+
+pub(crate) fn title(
+    x: &[f64],
+    range: Span,
+    number: u32,
+    step: f64,
+    chart: u32,
+    dual_axis: bool,
+) -> LoomChartSpan {
+    kind(chart)
+        .and_then(|kind| range_title(x, range, format(number), step, kind, dual_axis))
+        .map_or_else(LoomChartSpan::default, |title| {
+            Span::new(title.from, title.to).into()
+        })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct LoomChartStrip {
+    x: f64,
+    left: f64,
+    width: f64,
+    lower: f64,
+    upper: f64,
+    pages: usize,
+    snaps: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LoomChartDrag {
+    grip: u32,
+    lower: f64,
+    upper: f64,
+    anchor: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LoomChartPress {
+    drag: LoomChartDrag,
+    range: LoomChartSpan,
+    known: bool,
+}
+
+impl From<Drag> for LoomChartDrag {
+    fn from(drag: Drag) -> Self {
+        let (grip, lower, upper, anchor) = match drag {
+            Drag::Lower(offset) => (1, 0.0, 0.0, offset),
+            Drag::Upper(offset) => (2, 0.0, 0.0, offset),
+            Drag::Pan(range, anchor) => (3, range.lower, range.upper, anchor),
+        };
+        Self {
+            grip,
+            lower,
+            upper,
+            anchor,
+        }
+    }
+}
+
+impl LoomChartStrip {
+    fn range(&self) -> Span {
+        Span::new(self.lower, self.upper)
+    }
+
+    fn snapped(&self, range: Span) -> Span {
+        if self.snaps {
+            strip::snapped(range, self.pages)
+        } else {
+            range
+        }
+    }
+
+    pub(crate) fn hit(&self, paged: bool) -> u32 {
+        match strip::hit(self.x, self.left, self.width, self.range(), paged) {
+            Hit::Lower => 0,
+            Hit::Upper => 1,
+            Hit::Pan => 2,
+            Hit::Recenter => 3,
+        }
+    }
+
+    pub(crate) fn press(&self, clicks: usize, paged: bool) -> Option<LoomChartPress> {
+        let clicks = clicks.min(2) as u32;
+        let (drag, next) =
+            strip::begin(self.x, self.left, self.width, self.range(), clicks, paged)?;
+        let (drag, next) = match (drag, next) {
+            (Some(Drag::Pan(_, anchor)), Some(next)) => {
+                let next = self.snapped(next);
+                (Some(Drag::Pan(next, anchor)), Some(next))
+            }
+            kept => kept,
+        };
+        Some(LoomChartPress {
+            drag: drag.map_or_else(Default::default, Into::into),
+            range: next.map_or_else(Default::default, Into::into),
+            known: true,
+        })
+    }
+
+    pub(crate) fn drag(&self, drag: LoomChartDrag, least: f64) -> Option<LoomChartSpan> {
+        let drag = match drag.grip {
+            1 => Drag::Lower(drag.anchor),
+            2 => Drag::Upper(drag.anchor),
+            3 => Drag::Pan(Span::new(drag.lower, drag.upper), drag.anchor),
+            _ => return None,
+        };
+        let next = drag.next(self.x, self.left, self.width, self.range(), least)?;
+        let next = self.snapped(next);
+        strip::is_changed(self.range(), next).then(|| next.into())
+    }
 }
 
 #[repr(C)]

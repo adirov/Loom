@@ -42,3 +42,36 @@ public extension Element {
                                                linkWeight: s.markdownLink))
     }
 }
+
+package protocol LoomRustMeasurer: TextMeasurer {
+    func pageMeasurement(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]?
+}
+
+package extension TextMeasurer {
+    func pageMeasurement(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
+        if let host = self as? LoomRustMeasurer { return host.pageMeasurement(kind, request) }
+        var request = request
+        let width = kind == 1 ? 0 : request.double()
+        guard let width, kind != 0 || request.integer(8) != nil else { return nil }
+        let height = kind == 5 ? request.double() : nil
+        if kind == 5, height == nil || request.count() == nil || request.count() == nil { return nil }
+        guard let rows = request.rows(), let leaf = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
+        let item = leaf.element, limit = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
+        defer { withExtendedLifetime(leaf.ancestors) {} }
+        switch kind {
+        case 0:
+            var out = LoomRustPacket.size(measureText(item, maxWidth: limit))
+            out[5] = 3
+            out.append(textBrokeLines(item).map { $0 ? 2 : 1 } ?? 0)
+            return out
+        case 1: return LoomRustPacket.size(imageSize(item))
+        case 5: return mediaSize(item, offered: CGSize(width: width, height: height ?? 0)).map(LoomRustPacket.size)
+        case 6: return measureControl(item, maxWidth: limit).map(LoomRustPacket.size)
+        case 10:
+            if item.kind != .textField { _ = measureText(item, maxWidth: .greatestFiniteMagnitude) }
+            let baseline = item.kind == .textField ? fieldBaseline(item, height: limit) : firstBaseline(item)
+            return baseline.map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
+        default: return nil
+        }
+    }
+}

@@ -103,8 +103,7 @@ public final class Images {
     private var arts: [String: Art?] = [:]
     private var notes: [String: Note] = [:]
     private var leaving: Set<String> = []
-    private var frame = 0
-    private var isPainting = false
+    private var frame = 0, isPainting = false
     var recorded: [Note]?
     private(set) var handles: [String: UInt32] = [:]
     private var paths: [String: PathShape?] = [:]
@@ -135,10 +134,11 @@ public final class Images {
     public init(icons: URL?, media: URL?) throws {
         #if os(Linux) || os(Windows)
         loom_host_page_image_source { name, mode, width, height, scale, current in
-            guard let screen = Screen.placingRustPage ?? RenderWindows.current.screen else { return LoomPageImage() }
-            return screen.images.pageImage(String(cString: name), mode: String(cString: mode),
-                                           size: CGSize(width: width, height: height), scale: scale,
-                                           current: Ink(rgba: current), painter: screen.painter)
+            guard let root = Screen.placingRustPage ?? RenderWindows.current.screen else { return LoomPageImage() }
+            let child = loom_host_page_image_child()
+            let screen = child == 0 ? root : root.nested.values.first { $0.hostedPage?.handle == child } ?? root
+            return screen.images.pageImage(String(cString: name), mode: String(cString: mode), size: CGSize(width: width, height: height),
+                                           scale: scale, current: Ink(rgba: current), painter: screen.painter)
         }
         #endif
         let isSet = icons?.pathExtension.lowercased() == "lvt"

@@ -104,6 +104,9 @@ class Batch:
     def place(self, width, height, start, end, fraction, count=2, raised=0):
         self.add("place", *map(num, (width, height, start, end, fraction)), count, num(raised))
 
+    def strip(self, x, left, width, span, clicks=1, paged=False, pages="-", least=.01, moves=()):
+        self.add("strip", *map(num, (x, left, width, *span)), clicks, paged, pages, num(least), *map(num, moves))
+
     def tip(self, kind, visible, index, zoomed=False, total_value=0, dual=False, xformat=AUTO, currency="", rate=0, zoomable=False, to_pie=False,
             total="", glass=False):
         self.add("tip", kind, flag(*visible), zoomed, index, num(total_value), dual, xformat, text(currency), num(rate), zoomable, to_pie, text(total), glass)
@@ -468,7 +471,17 @@ def weighting(rng, count):
     return [rng.choice((1, 1, 0, .5, .001, .0011, .004, .0041, rng.random())) for _ in range(count)]
 
 
+def add_strip(case, rng):
+    low, high = sorted((rng.choice((0, rng.random())), rng.choice((1, rng.random()))))
+    left, width = rng.choice((0, 16, rng.uniform(-50, 50))), rng.choice((100, 360, 1, 1.5, 30, rng.uniform(2, 900)))
+    spots = [rng.choice((left + width * low, left + width * high, left + width * rng.uniform(-.3, 1.3))) + rng.uniform(-30, 30) for _ in range(5)]
+    paged = rng.randrange(3) == 0
+    case.strip(spots[0], left, width, (low, high), rng.randrange(4), paged, rng.choice(("-", 0, 1, 4, 7, 30)) if paged else "-",
+               rng.choice((.005, .01, .1, .5, 1, 2, 0, NAN)), spots[1:])
+
+
 def randomized(seed, charts):
+    strip_rng = random.Random(seed)
     rng, case = random.Random(seed), Batch()
     for _ in range(charts):
         count = pick(rng, 0, 1, 2, 3, rng.randrange(20), rng.randrange(20), rng.randrange(100), rng.randrange(300), rng.randrange(300), rng.randrange(3000))
@@ -502,6 +515,7 @@ def randomized(seed, charts):
             case.hit(rng.choice((0, 1, -.1, 1.1, rng.random(), rng.random(), NAN)), interval(rng), pick(rng, step, 1, 0), bool(rng.randrange(2)), pick(rng, 0, step))
         case.pie(visible, pick(rng, None, weights), interval(rng), rng.choice(("-", "-", -1, rng.randrange(count + 2))),
                  [(rng.uniform(10, 190), rng.uniform(0, 180)) for _ in range(4)])
+        add_strip(case, strip_rng)
         start = rng.uniform(1, 7)
         case.place(rng.uniform(0, 500), rng.uniform(0, 500), start, start + rng.uniform(0, 7), rng.random() ** 2, rng.randrange(4), pick(rng, 0, 1, rng.random()))
         case.axis(rng.choice((360, 720, 100, 0, 1e4)), rng.choice((0, 16)), rng.randrange(5), pick(rng, step, 1), interval(rng), rng.randrange(8),

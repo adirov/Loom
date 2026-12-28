@@ -18,4 +18,7 @@ sliver|8|6|0/0,0,0,0|0/0,0,0,0|ZStack { Image("probe").frame(width: 2, height: 1
 stretch|8|6|0/0,0,0,0|0/0,0,0,0|Image("probe").frame(width: 8, height: 6).contentMode("stretch")
 tint|8|6|tinted picture|tinted picture|Image("probe").frame(width: 8, height: 6).contentMode("stretch").tint("#FF0000")
 turn|8|6|transformed picture|transformed picture|ZStack { Image("probe").frame(width: 4, height: 2).rotation(0.5) }.frame(width: 8, height: 6)
-wide|8|6|picture reduction|picture reduction|Image("wide").frame(width: 8, height: 6).contentMode("stretch")
+wide|8|6|0/0,0,0,0|0/0,0,0,0|Image("wide").frame(width: 8, height: 6).contentMode("stretch")
+wide-half|8|6|0/0,0,0,0|0/0,0,0,0|ZStack { Image("wide").frame(width: 6, height: 4).contentMode("stretch").opacity(0.5) }.frame(width: 8, height: 6)
+wide-fill|8|6|0/0,0,0,0|0/0,0,0,0|ZStack { Image("wide").frame(width: 8, height: 6).contentMode("fill") }.frame(width: 8, height: 6)
+wide-crop|8|6|0/0,0,0,0|0/0,0,0,0|ZStack { Image("wide").frame(width: 4, height: 4).contentMode("stretch") }.frame(width: 8, height: 6)

@@ -15,7 +15,7 @@ use still::EDGE_CELLS;
 use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, replay::Pictures, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
-    blur::{self, blur, blur_last},
+    blur::{self, MAX_TURNED_SIDE, blur, blur_last},
     passes,
     shade::{Content, Kind, Shade},
     shader,
@@ -96,7 +96,6 @@ const ALPHA_SHADOW_BYTES: usize = 4 << 20;
 const STRETCHED_AREA: usize = 1 << 20;
 const WHOLE_FLOATS: f32 = 12_582_912.;
 const LEVEL: f32 = 1. / 255.;
-const MAX_TURNED_SIDE: f32 = 4096.;
 const NOT_ONE: f32 = 1.000_001;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
 const PARALLEL_AREA: u32 = 65_536;
@@ -963,7 +962,7 @@ impl Group {
                 }
                 Part::Picture(bounds, image, radii, opacity, data) => {
                     let side = f32::from(image.size.width.max(image.size.height)) * resolution;
-                    let most = if detailed { (side as u32).clamp(blur::SOURCE_SIDE, MAX_TURNED_SIDE as u32).next_power_of_two() } else { blur::SOURCE_SIDE };
+                    let most = if detailed { blur::source_side(side) } else { blur::SOURCE_SIDE };
                     let img_edges = edges(image);
                     let area = edges(&bounds.intersect(image));
                     let rad = sides(radii);

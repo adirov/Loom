@@ -6,11 +6,11 @@ use std::sync::LazyLock;
 
 const CODES: usize = 16_384;
 static DECODED: LazyLock<[f32; 256]> = LazyLock::new(|| from_fn(|i| linear(i as f32 / 255.)));
-static ENCODED: LazyLock<[u8; CODES + 1]> = LazyLock::new(|| {
-    from_fn(|i| {
+static ENCODED: LazyLock<Box<[u8]>> = LazyLock::new(|| {
+    (0..=CODES).map(|i| {
         let step = i as f32 / CODES as f32;
         (encoded(step * step) * 255.).round() as u8
-    })
+    }).collect()
 });
 
 pub(crate) fn linear(c: f32) -> f32 {
@@ -34,10 +34,10 @@ pub(crate) fn bytes(rgb: [f32; 3]) -> u32 {
 }
 
 const FIRST: usize = 0x3900;
-static THRESHOLDS: LazyLock<[(u8, f32); 0x3f80 - FIRST]> = LazyLock::new(|| {
-    from_fn(|i| {
+static THRESHOLDS: LazyLock<Box<[(u8, f32)]>> = LazyLock::new(|| {
+    (FIRST..0x3f80).map(|i| {
         let byte = |bits: u32| (encoded(f32::from_bits(bits)).min(1.) * 255. + 0.5) as u8;
-        let mut lo = ((FIRST + i) as u32) << 16;
+        let mut lo = (i as u32) << 16;
         let mut hi = lo + 0xffff;
         let base = byte(lo);
         if byte(hi) == base {
@@ -52,7 +52,7 @@ static THRESHOLDS: LazyLock<[(u8, f32); 0x3f80 - FIRST]> = LazyLock::new(|| {
             }
         }
         (base, f32::from_bits(hi))
-    })
+    }).collect()
 });
 
 pub(crate) fn encode(rgb: [f32; 3], alpha: u8) -> [u8; 4] {

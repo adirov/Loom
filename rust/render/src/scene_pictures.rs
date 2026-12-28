@@ -175,6 +175,11 @@ impl SceneClock {
     }
 }
 
+#[inline(never)]
+fn new_document(trust: Trust) -> Box<DocumentScene> {
+    Box::new(DocumentScene::new(trust))
+}
+
 struct Retained {
     inputs: SceneInputs,
     drawn: Option<Drawn>,
@@ -441,7 +446,7 @@ impl ScenePictures {
                         models: 0,
                         dark: snapshot.layout.theme.dark,
                         world: Arc::new(World(Mutex::new(Live {
-                            document: DocumentScene::new(trust),
+                            document: new_document(trust),
                             clock: SceneClock { last: now, interval: 0. },
                             size: [0.; 2],
                             moved: false,

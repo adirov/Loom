@@ -196,14 +196,14 @@ final class Scenes {
         if refused != nil { scene.steppedAt = nil }
     }
 
-    func finish(turn: Int) {
+    func finish(turn: Int? = nil, moving: Bool = false) {
         for scene in shown {
-            guard scene.turn == turn else {
+            guard turn == nil || scene.turn == turn else {
                 scene.release()
                 panels?.release(from: scene.driver)
                 continue
             }
-            guard scene.driver.wantsClock, scene.steppedAt == nil else {
+            guard moving || scene.driver.wantsClock, scene.steppedAt == nil else {
                 scene.rest()
                 continue
             }

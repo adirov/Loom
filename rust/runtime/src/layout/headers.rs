@@ -195,6 +195,11 @@ impl PageLayout {
         self.facts.get(&self.identity(rows)).is_some_and(|learned| !learned.facts.sticky.is_empty())
     }
 
+    pub fn row_window(&self, rows: u32, viewport: super::box_model::Size) -> (std::ops::Range<u32>, Option<(u32, f64)>) {
+        let Some(seen) = self.window(rows, viewport) else { return (0..0, None) };
+        (self.shown_rows(rows, &seen), self.sticking(rows, &seen))
+    }
+
     pub(crate) fn pinned_views(&self, rows: u32) -> Option<(Vec<u32>, f64)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         if facts.sticky.is_empty() {

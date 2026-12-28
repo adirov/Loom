@@ -47,6 +47,7 @@ extension Element {
                 case let (.onLongPress, .action(action)): s.onLongPress = action
                 case let (.onMenu, .action(action)): s.onMenu = action
                 case let (.onLink, .action(action)): s.onLink = action
+                case let (.onTextAction, .action(action)): s.onTextAction = action
                 case let (.onReveal, .action(action)): s.onReveal = action
                 case let (.onSwipe, .action(action)): s.onSwipe = action
                 case let (.onScroll, .action(action)): s.onScroll = action
@@ -110,6 +111,14 @@ extension Element {
         frame = CGRect(origin: .zero, size: size)
         needsLayout = false
         subtreeNeedsLayout = false
+    }
+
+    package func adoptPageFrames(_ reader: inout LoomRustReader, pose: ((Element) -> Void)? = nil) -> Bool {
+        guard reader.count() == Int(node), reader.byte() == kind.rawValue,
+              let direction = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
+        adoptRustFrame(frame, direction: direction, choice: choice)
+        if hasExtendedStyle { pose?(self) }
+        return children.allSatisfy { $0.adoptPageFrames(&reader, pose: pose) }
     }
 
     package func adoptRustFrame(_ rect: CGRect, direction: UInt8, choice: Int? = nil, rendered: Bool? = nil, proposal: CGSize? = nil) {

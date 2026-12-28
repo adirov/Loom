@@ -121,7 +121,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     public var trust: LoomTrust {
         didSet {
+            let reopen = oldValue != trust && runtime.pageSession != nil
             runtime.trust = trust
+            if reopen { runtime.startPageSession(LoomRustSession.start) }
             renderer.trust = trust
             textSystem.hostTextTrust = trust
             updateWindowInputMonitor()
@@ -138,7 +140,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 check(runtime.root); runtime.root.forEachDescendant(check)
             }
             if detach { discardDrawing(runtime.root) }
-            if detach || (textChanged && committed) { update(force: true) }
+            if detach || (textChanged || reopen) && committed { update(force: true) }
         }
     }
     public var effectBudget: LoomEffectBudget? {
@@ -403,6 +405,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public private(set) var themeStats = ThemeStats()
+    @_spi(LoomDiagnostics) public var hostedPageRevision: Int? { var reply = rustPage?.observe([.string("revision")]); return reply?.integer(8).flatMap(Int.init(exactly:)) }
     public var layoutMeasures: Int { layoutEngine.measureCount }
     public var textShapings: Int { textSystem.layouts }
 
@@ -2669,13 +2672,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func nativeInput(for e: Element) -> LoomNativeTextInput? { natives[ObjectIdentifier(e)] as? LoomNativeTextInput }
 
-    private func textInputElement(id: String) -> Element? { element(id: id).flatMap(LoomInputLookup.input) }
-
     @discardableResult
     public func focusField(id: String, selectAll: Bool = false) -> Bool {
         guard !isPassivePreview else { return false }
         flushForTextInputLookup()
-        guard let e = textInputElement(id: id), !e.style.disabled else { return false }
+        if bounds.isEmpty, window != nil, rustPage?.isLive == false { rustPage?.sync(.input) }
+        guard let e = element(id: id).flatMap(LoomInputLookup.input), !e.style.disabled else { return false }
         if let responder = keyFieldResponder(e) ?? materializedInput(e)?.responder {
             guard window?.makeFirstResponder(responder) == true else { return false }
         } else {
@@ -3330,16 +3332,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         releasePointerLock()
         let point = convert(event.locationInWindow, from: nil)
         if onHostSecondaryPointer?(event, point) == true { return }
-        if rustDeferredLayout, rustOnly || !usesNativeParagraphTextInteraction, let page = rustPage {
-            switch page.contextMenu(at: point) {
-            case .action:
-                menuEvent = event; defer { menuEvent = nil }
-                _ = page.pointer(15, at: point, window: event.locationInWindow, flags: event.modifierFlags.rawValue, extra: [])
-                return
-            case let .hit(hit): if openMenu(hit.element, event: event, local: hit.local, segment: hit.segment) { return }
-            case .none: super.rightMouseDown(with: event); return
-            case .fallback: break
-            }
+        if rustDeferredLayout, rustOnly || !usesNativeParagraphTextInteraction, let handled = rustPage?.contextMenu(at: point, event: event) {
+            if !handled { super.rightMouseDown(with: event) }
+            return
         }
         prepareInput()
         if !openContextMenu(event, at: point) { super.rightMouseDown(with: event) }
@@ -3376,8 +3371,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func nativeParagraphLink(at point: CGPoint) -> (target: String, frame: CGRect)? {
-        guard usesNativeParagraphTextInteraction, let hit = textLink(at: point) else { return nil }
-        return (hit.target, hit.frame)
+        usesNativeParagraphTextInteraction ? textLink(at: point).map { ($0.target, $0.frame) } : nil
     }
 
     func openLink(_ e: Element, _ target: String) { _ = runtime.openLink(target, from: e) }
@@ -3427,7 +3421,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         Self.scheduleLongPressWork(delay, item)
     }
 
-    private func pagePointer(_ kind: Int, event: NSEvent, extra: [Value]) -> (focus: Bool, cursor: String, handled: Bool, selectable: Bool)? {
+    private func pagePointer(_ kind: Int, event: NSEvent, extra: [Value]) -> (focus: Bool, cursor: String, handled: Bool, selectable: Bool, editor: Bool)? {
         guard kind != 0 && rustPress || rustDeferredLayout && focused == nil && pointerLockState == nil && !runtime.lookHandlers && (rustOnly || !usesNativeParagraphTextInteraction) &&
               (kind == 2 || hitTestDepthContainerID == nil) && (kind != 0 || onSegmentPick == nil) &&
               (rustOnly || textSelection.element == nil) && reorder == nil && pressed == nil && (kind == 2 || !event.modifierFlags.contains(.control)) else { return nil }
@@ -3454,37 +3448,38 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         pagePress = .idle
         dropLongPress()
         pluginPress = nil
-        let pageInput = rustDeferredLayout || rustPress
+        let pageInput = rustDeferredLayout
         if pageInput, hostTakesPagePointer(event) { return }
+        if rustOnly, pageInput, usesNativeParagraphTextInteraction, event.modifierFlags.contains(.control) {
+            pagePress = .cancelled
+            if event.clickCount == 1 { rightMouseDown(with: event) }
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
         if rustOnly, rustDeferredLayout, textSelection.hasSelection, event.modifierFlags.isDisjoint(with: [.control, .shift]) {
-            let p = convert(event.locationInWindow, from: nil)
-            if preservesTextSelectionOnPress == nil || rustPage?.pressHit(p).map({ preservesSelection(on: $0.1) }) != true { clearTextSelection() }
+            if preservesTextSelectionOnPress == nil || rustPage?.pressHit(point).map({ preservesSelection(on: $0.1) }) != true { clearTextSelection() }
         }
         if rustDeferredLayout, event.clickCount == 1 {
-            let point = convert(event.locationInWindow, from: nil)
             pluginPress = plugins.lazy.compactMap { $0 as? LoomPagePressPlugin }.first { $0.wantsPress(self, at: point) && $0.mouseDown(self, at: point, event: event) }
             if pluginPress != nil { return }
         }
         if event.clickCount == 1 || !usesTableRowPointerActivation, let hit = pagePointer(0, event: event, extra: [.int(event.clickCount)]) {
             pagePress = .tracking
-            let point = convert(event.locationInWindow, from: nil)
+            if hit.editor, editorMouseDown(event, point) { return }
             if hit.selectable { _ = selectionMouseDown(event, point) }
             pressHostedSubview(at: point)
             if glassPull != nil { watchPress() }
-            if window?.firstResponder !== self, onKeyboardFocus != nil || acceptsFocus && hit.focus && preservesPointerFocus?(convert(event.locationInWindow, from: nil)) != true { window?.makeFirstResponder(self) }
+            if window?.firstResponder !== self, onKeyboardFocus != nil || acceptsFocus && hit.focus && preservesPointerFocus?(point) != true && !preservesResponderForSelectionOnlyMenu(at: point, passiveOnly: true) { window?.makeFirstResponder(self) }
             return
         }
-        if rustDeferredLayout, reorder == nil {
-            let p = convert(event.locationInWindow, from: nil)
-            if tokenFieldMouseDown(p) || searchFieldMouseDown(p) { return }
-        }
+        if rustDeferredLayout, reorder == nil, tokenFieldMouseDown(point) || searchFieldMouseDown(point) { return }
         prepareInput()
         if let r = reorder, r.landing {
             landReorder(r, emit: true)
             updateNow()
         }
         let p = convert(event.locationInWindow, from: nil)
-        if colorPickerMouseDown(p) || timePickerMouseDown(p) || codeFieldMouseDown(p) || keyEntryMouseDown(event, p) || tokenFieldMouseDown(p) || searchFieldMouseDown(p) { return }
+        if colorPickerMouseDown(p) || editorMouseDown(event, p) { return }
         #if LOOM_NO_SWIFT_ENGINE
         let navigating = rustPage?.hasJumps == true
         #else
@@ -3649,11 +3644,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             pointer = convert(event.locationInWindow, from: nil)
             hostedSubviewPress?.move(to: pointer, in: self)
             glassPull?.drag(to: pointer)
-            if textSelection.anchorElement != nil { _ = selectionMouseDragged(event) }
+            if !keyEntryMouseDragged(event), textSelection.anchorElement != nil { _ = selectionMouseDragged(event) }
             _ = pagePointer(6, event: event, extra: [.double(pressSlop * renderer.interfaceScale)])
             return
         }
         if rustDeferredLayout, tokenFieldTracking != nil || searchFieldTracking != nil { return }
+        if rustOnly, keyEntryTracking == nil, textSelection.anchorElement == nil, pagePointer(6, event: event, extra: [.double(pressSlop * renderer.interfaceScale)]) != nil { return }
         prepareInput()
         if keyEntryMouseDragged(event) { return }
         if let e = colorPickerTracking {
@@ -3729,18 +3725,20 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let pluginPress { self.pluginPress = nil; _ = pluginPress.mouseUp(self, at: convert(event.locationInWindow, from: nil)); return }
         let pageInput = rustDeferredLayout || rustPress
         if pageInput, hostTakesPagePointer(event) { return }
+        let p = convert(event.locationInWindow, from: nil)
+        let edited = keyEntryTracking != nil || tokenFieldMouseUp(p) || searchFieldMouseUp(p)
+        keyEntryTracking = nil
         if pagePress != .idle {
             defer { pagePress = .idle }
             guard rustPress, !LoomOpeningPress.consume(event, from: self) else { return }
             dropLongPress(); stopWatchingPress(); hostedSubviewPress?.end(in: self); endGlassPress(animated: true)
-            let selected = textSelection.anchorElement != nil && selectionMouseUp(event) && textSelection.hasSelection
+            let selected = !edited && (textSelection.anchorElement != nil || event.modifierFlags.contains(.shift) && textSelection.hasSelection) && selectionMouseUp(event) && textSelection.hasSelection
             if event.clickCount == 2 { _ = pagePointer(8, event: event, extra: [.int(2)]) }
             _ = pagePointer(1, event: event, extra: [.null, .bool(selected)])
             return
         }
-        if tokenFieldMouseUp(convert(event.locationInWindow, from: nil)) || searchFieldMouseUp(convert(event.locationInWindow, from: nil)) { return }
+        if edited { return }
         prepareInput()
-        if keyEntryMouseUp() { return }
         if let e = colorPickerTracking {
             colorPickerTracking = nil
             if let l = e.renderObject as? ColorPickerLayer, let hex = l.release() { nativeChanged(e, .string(hex)) }
@@ -3752,7 +3750,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if LoomOpeningPress.consume(event, from: self) { return }
         let windowPress = windowPointerPress
         windowPointerPress = nil
-        let p = convert(event.locationInWindow, from: nil)
         pressEnd(at: p)
         if layerScroll?.scrollerMouseUp(at: p) == true { return }
         endGlassPress(animated: true)
@@ -3977,9 +3974,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func nudgeVertical(_ e: Element, by points: CGFloat) {
         guard !e.style.disabled, !isBusy(e), let l: BarLayer = pressLayer(e), let g = LoomVerticalSlider(e, size: l.bounds.size) else { return }
-        let span = e.style.maxValue - e.style.minValue
+        let span = e.style.maxValue - e.style.minValue, id = ObjectIdentifier(e)
         guard span > 0 else { return }
-        let id = ObjectIdentifier(e)
         let current = sliderPending.flatMap { $0.id == id && runtime.hasPendingChanges ? $0.fraction : nil } ?? (e.style.value - e.style.minValue) / span
         guard let f = g.nudged(current, by: points) else { return }
         sliderPending = (id, f)
@@ -3993,15 +3989,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func verticalSliderWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
+        if rustDeferredLayout, rests(.slider), let page = rustPage, let (_, target) = page.pressHit(p), target.kind == .slider, target.style.vertical {
+            let wheel: [Value] = [.double(event.scrollingDeltaX), .double(event.scrollingDeltaY), .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)), .bool(event.hasPreciseScrollingDeltas), .int(Int(event.eventModifiers.rawValue)), .bool(event.isDirectionInvertedFromDevice)]
+            return page.pointer(3, at: p, window: convert(p, to: nil), flags: event.modifierFlags.rawValue, extra: wheel)?.handled == true
+        }
         guard renderer.hasVerticalSlider || rests(.slider), let (e, _) = hit(runtime.root, p, { $0.kind == .slider && $0.style.vertical && self.isInteractive($0) }) else { return false }
         nudgeVertical(e, by: event.scrollingDeltaY)
         return true
     }
 
-    func setSlider(_ e: Element, _ value: Double) {
-        guard !e.style.disabled else { return }
-        runtime.write(.double(value), to: e)
-    }
+    func setSlider(_ e: Element, _ value: Double) { if !e.style.disabled { runtime.write(.double(value), to: e) } }
 
     public override func scrollWheel(with event: NSEvent) {
         if tokenFieldScrollWheel(event) || onHostScrollWheel?(event) == true { return }
@@ -5347,49 +5344,49 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard let event = NSApp?.currentEvent, event.type == .leftMouseDown,
               let window, event.window == nil || event.window === window else { return true }
         let point = convert(event.locationInWindow, from: nil)
-        if pointerDeclinesFocus(at: point) || colorPicker(at: point) != nil || timePicker(at: point) != nil || codeField(at: point) != nil || keyEntry(at: point) != nil || tokenField(at: point) != nil || searchField(at: point) != nil { return false }
-        guard let preservesPointerFocus else { return true }
-        return !preservesPointerFocus(point)
+        if pointerDeclinesFocus(at: point) || hitsColorPicker(point) || timePicker(at: point) != nil || codeField(at: point) != nil || keyEntry(at: point) != nil || tokenField(at: point) != nil || searchField(at: point) != nil { return false }
+        return preservesPointerFocus?(point) != true
+    }
+
+    private func editorMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
+        timePickerMouseDown(p) || codeFieldMouseDown(p) || keyEntryMouseDown(event, p) || tokenFieldMouseDown(p) || searchFieldMouseDown(p)
     }
 
     func uncoveredControl(_ kind: NodeKind, at p: CGPoint) -> Element? {
+        if rustDeferredLayout, NodeKind.pageEditors.contains(kind) { return rustPage?.field(kind, at: p) }
         var cover = LoomNativeCover(in: runtime.document) { [renderer] in renderer.raised[ObjectIdentifier($0)] != nil }
         return hit(runtime.root, p) { !cover.hides($0) && $0.kind == kind }.map { rustPage?.hostedInput(for: $0.0) ?? $0.0 }
     }
 
+    private func hitsColorPicker(_ p: CGPoint) -> Bool {
+        rustDeferredLayout ? rustPage?.fieldID(.colorPicker, at: p) != nil : colorPicker(at: p) != nil
+    }
     private func colorPicker(at p: CGPoint) -> ColorPickerLayer? {
-        guard renderer.colorPickersCount > 0 || rests(.colorPicker), let e = uncoveredControl(.colorPicker, at: p) else { return nil }
-        return pressLayer(e)
+        (renderer.colorPickersCount > 0 || rests(.colorPicker)) ? uncoveredControl(.colorPicker, at: p).flatMap(pressLayer) : nil
     }
 
     private func colorPickerMouseDown(_ p: CGPoint) -> Bool {
         guard let l = colorPicker(at: p), let e = l.owner else { return false }
-        if e.style.disabled || isBusy(e) {
-            l.cancelTracking()
-            return true
-        }
+        if e.style.disabled || isBusy(e) { l.cancelTracking(); return true }
         colorPickerTracking = e
         nativeChanged(e, .string(l.press(at: l.convert(p, from: content))))
         return true
     }
 
     private func takeFocus(at point: CGPoint) {
-        if acceptsFocus, !pointerDeclinesFocus(at: point), preservesPointerFocus?(point) != true {
-            window?.makeFirstResponder(self)
-        }
+        guard acceptsFocus, !pointerDeclinesFocus(at: point), preservesPointerFocus?(point) != true else { return }
+        window?.makeFirstResponder(self)
     }
 
     public var firstMouse: ((NSEvent?) -> Bool)?
-
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         if let event, event.window == nil || event.window === window {
             let point = convert(event.locationInWindow, from: nil)
-            if colorPicker(at: point) != nil { return false }
+            if hitsColorPicker(point) { return false }
             if timePicker(at: point) != nil || codeField(at: point) != nil || keyEntry(at: point) != nil { return true }
             if tokenField(at: point) != nil || searchField(at: point) != nil { return false }
         }
-        if let firstMouse { return firstMouse(event) }
-        return documentTextInput?.acceptsFirstMouse(event) ?? true
+        return firstMouse?(event) ?? documentTextInput?.acceptsFirstMouse(event) ?? true
     }
 
     func pageTakesClick(at point: CGPoint) -> Bool? { hitTestDepthContainerID == nil ? rustPage?.hasControl(at: projectedPoint(fromView: point), painted: true) : nil }

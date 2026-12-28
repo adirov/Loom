@@ -3,14 +3,14 @@ use crate::pyramid::{Capture, PyramidPlan};
 use crate::scene::Scene;
 use crate::sdf::{group_clamp, group_image_rect};
 use crate::{Point, Rect, Size, swift_max, swift_min};
+use std::sync::Arc;
 
 const MAX_SIDE: i64 = 8192;
 const MAX_PIXELS: i64 = 16_777_216;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    pub root: Scene,
-    pub scene: Scene,
+    pub root: Arc<Scene>,
     pub pyramid: PyramidPlan,
     pub geometry: Capture,
     pub canvas: [f64; 4],
@@ -54,8 +54,7 @@ impl Plan {
             Point::new(geometry.origin_points.x - ox, geometry.origin_points.y - oy);
         let canvas = Size::new(width as f64 / k, height as f64 / k);
         Some(Self {
-            root: scene.clone(),
-            scene: scene.offset(ox, oy, canvas),
+            root: Arc::new(scene.clone()),
             pyramid,
             geometry,
             canvas: [ox, oy, canvas.width, canvas.height],
@@ -81,8 +80,7 @@ impl Plan {
             geometry.origin_points.y - canvas[1],
         );
         Self {
-            root: scene.clone(),
-            scene: scene.offset(canvas[0], canvas[1], Size::new(canvas[2], canvas[3])),
+            root: Arc::new(scene.clone()),
             pyramid,
             geometry,
             canvas,
@@ -102,6 +100,11 @@ impl Plan {
             self.width,
             self.height,
         )
+    }
+
+    pub fn local_scene(&self) -> Scene {
+        let [x, y, width, height] = self.canvas;
+        self.root.offset(x, y, Size::new(width, height))
     }
 
     pub fn root_rect(&self, r: [f64; 4]) -> [f64; 4] {

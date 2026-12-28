@@ -858,15 +858,22 @@ impl PageLayout {
             }
         }
         if seen.clips {
+            let mut last_clipper = NIL;
+            let mut clip = layer_clip(scope.clip);
             for at in held..into.layers.len() {
                 let clipper = into.places[at].clipper;
                 if clipper == NIL || (clipper as usize) < first {
                     into.places[at].clipper = scope.clipper;
                 } else {
-                    let clipper = clipper as usize - first + held;
-                    let around = into.layers[clipper];
-                    into.places[at].clipper = clipper as u32;
-                    into.layers[at].clip = layer_clip(crossing(around.clip, around.frame));
+                    let parent = clipper as usize - first + held;
+                    debug_assert!(parent < at);
+                    if clipper != last_clipper {
+                        let around = into.layers[parent];
+                        clip = layer_clip(crossing(around.clip, around.frame));
+                        last_clipper = clipper;
+                    }
+                    into.places[at].clipper = parent as u32;
+                    into.layers[at].clip = clip;
                 }
             }
         } else if scope.clipper != NIL {

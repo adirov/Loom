@@ -179,6 +179,7 @@ pub(crate) struct Spots {
 }
 
 impl Default for Spots {
+    #[inline]
     fn default() -> Self {
         const ROW: Row = [0.; SPOTS];
         const WORDS: Row<u32> = [0; SPOTS];

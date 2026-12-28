@@ -456,6 +456,12 @@ impl super::Scene {
         strip.state.layout.slots(strip.state.scroll_offset).position(|s| x >= s.x && x < s.x + s.width)
     }
 
+    pub fn strip_selection(&self, id: InstanceId) -> Option<(Option<usize>, Option<Frame>, bool)> {
+        let strip = self.strips.get(id).filter(|_| self.strips.is_drawn(id))?;
+        let pill = strip.position.and_then(|p| strip.state.layout.pill(strip.state.scroll_offset, p));
+        Some((strip.state.choice.index, pill, strip.track.as_ref().is_some_and(Track::runs)))
+    }
+
     pub(crate) fn strip_slots(&self, id: InstanceId) -> Option<Vec<Frame>> {
         let strip = self.strips.get(id).filter(|_| self.strips.is_drawn(id))?;
         Some(strip.state.layout.slots(strip.state.scroll_offset).collect())

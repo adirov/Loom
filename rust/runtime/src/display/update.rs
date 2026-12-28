@@ -1,6 +1,6 @@
 use super::effects::Effects;
 use super::list::inset;
-use super::motion::{Motion, Paces, Stage, Track};
+use super::motion::{Paces, Stage, Track};
 use super::paint::Paint;
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
@@ -244,13 +244,13 @@ impl PageLayout {
         if kind.transparent() || frame == Frame::default() || !self.was_shown(e) {
             return;
         }
-        let effects = self.effects.get(&e).cloned().unwrap_or_default();
-        let owns = owns || effects.motions.is_some();
+        let effects = self.effects.get(&e).map(AsRef::as_ref);
+        let owns = owns || effects.is_some_and(|fx| fx.motions.is_some());
         if !self.movers.motions.contains_key(&e) {
             let layer = self.layer(e, frame);
-            let model = self.model(e, kind, &self.paints[e as usize], &effects, layer);
-            let traits = self.traits(e, kind);
-            self.movers.add(e, Motion::new(&model, &traits));
+            let model = self.model(e, kind, &self.paints[e as usize], effects.unwrap_or(Effects::empty()), layer);
+            let traits = self.traits_with(e, kind, effects);
+            self.movers.add(e, &model, &traits, false);
         }
         if !owns {
             if let Some(motion) = self.movers.motions.get_mut(&e) {

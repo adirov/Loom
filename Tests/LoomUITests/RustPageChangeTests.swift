@@ -2741,7 +2741,7 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(layer.indicator.opacity, 1)
         let spent = LoomRustTimes.spent
         now += 5
-        while !work.isEmpty { work.removeFirst()() }
+        let due = work; work = []; due.forEach { $0() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(layer.indicator.opacity, 0)
         XCTAssertNotNil(layer.indicator.animation(forKey: "flash"))
@@ -2783,7 +2783,7 @@ final class RustPageChangeTests: XCTestCase {
             for step in steps {
                 if step.name == "later" {
                     now += 5
-                    while !work.isEmpty { work.removeFirst()() }
+                    let due = work; work = []; due.forEach { $0() }
                     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
                 }
                 try step.body(view)
@@ -2809,6 +2809,19 @@ final class RustPageChangeTests: XCTestCase {
     private func leaveWindow(_ view: LoomView) throws {
         view.mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                                      windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)))
+    }
+
+    func testTheScrollBarClockDoesNotWaitForAnotherList() throws {
+        let (view, _) = try makeHostedView(Self.nestedLists, state: [:], size: CGSize(width: 240, height: 160))
+        let layer = try XCTUnwrap(view.scrollBar(of: scrollViews(view)[0]))
+        let schedule = ScrollLayer.scheduleIndicatorWork
+        defer { ScrollLayer.scheduleIndicatorWork = schedule }
+        var pending: (() -> Void)?
+        ScrollLayer.scheduleIndicatorWork = { _, body in pending = body }
+        layer.flashIndicator()
+        let fade = try XCTUnwrap(pending)
+        _ = try checkBars(Self.nestedLists, awake: false, [("other list", { _ in fade() }), ("later", { _ in })])
+        XCTAssertEqual(layer.indicator.opacity, 1)
     }
 
     func testTheScrollBarGetsWiderUnderThePointer() throws {

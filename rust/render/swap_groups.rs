@@ -701,7 +701,7 @@ pub(super) fn draw<'a>(
         if is_new && old.live && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, parts, origin, alpha, &turn) {
             old = live;
         }
-        if card.is_none() && swap.snapshot.is_some() {
+        if (card.is_none() || progress <= 0.) && swap.snapshot.is_some() {
             old.freeze(batch)?;
         }
         if progress <= 0. {

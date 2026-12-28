@@ -160,6 +160,21 @@ pub enum Layer {
         bounds: Frame,
         filter: crate::silhouette::Silhouette,
     },
+    Shader {
+        bounds: Frame,
+        shader: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderEffect {
+    pub kind: crate::shade::Builtin,
+    pub time: f32,
+    pub reach: f32,
+    pub arguments: crate::shade::Arguments,
+    pub starts: TableRange,
+    pub columns: u32,
+    pub passes: TableRange,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -194,6 +209,8 @@ pub struct DisplayList<'a> {
     pub layers: &'a [Layer],
     pub stops: &'a [ColorStop],
     pub programs: &'a [u8],
+    pub shaders: &'a [ShaderEffect],
+    pub shader_floats: &'a [f32],
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -332,6 +349,12 @@ impl DisplayList<'_> {
                                 && filter.gain.is_finite()
                                 && filter.bias.is_finite()
                                 && filter.tint.iter().all(|v| v.is_finite())
+                        }
+                        Layer::Shader { bounds, shader } => {
+                            let effect = self.shaders.get(shader as usize).ok_or(Error::Index)?;
+                            effect.starts.slice(self.shader_floats).ok_or(Error::Index)?;
+                            effect.passes.slice(self.shader_floats).ok_or(Error::Index)?;
+                            frame_ok(bounds) && effect.reach.is_finite() && effect.reach >= 0.0
                         }
                     }
                 }

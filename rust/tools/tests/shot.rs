@@ -468,3 +468,76 @@ Text(selected ? "after" : "before").id("caption").onTap { selected = true }
     assert!(wrote_png);
     assert!(measured.into_inner().iter().any(|text| text == "before"));
 }
+
+#[test]
+fn hosted_shot_shows_the_hint_or_the_value_of_a_field() {
+    use loom_render::{
+        list::DisplayList,
+        runtime::{Display, Op},
+        software::paint,
+    };
+    use loom_runtime::layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{TextHost, TextItem},
+    };
+
+    struct Host;
+    impl TextHost for Host {
+        fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+            panic!("unexpected text {}", item.text)
+        }
+
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+
+    let folder = std::env::temp_dir().join(format!("loom-shot-fields-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let source = folder.join("fields.loom");
+    let output = folder.join("fields.png");
+    fs::write(
+        folder.join("fields.mock.json"),
+        r#"{"width": 100, "height": 90}"#,
+    )
+    .unwrap();
+    let mut shown = Vec::new();
+    for opacity in [1., 0.5] {
+        fs::write(
+            &source,
+            format!(
+                r#"
+state name = ""
+state value = "Anna"
+VStack(spacing: 0) {{
+    TextField("Name", text: $name).frame(width: 100, height: 30)
+    TextField("Name", text: $value).frame(width: 100, height: 30)
+    TextField("", text: $name).frame(width: 100, height: 30)
+}}.opacity({opacity}).frame(width: 100, height: 90)
+"#
+            ),
+        )
+        .unwrap();
+        let args = [source.display().to_string(), output.display().to_string()];
+        loom_tools::runner::shot::command_with_host(&args, |shot| {
+            shot.capture(&mut Host, |surface, page| {
+                let tops: Vec<_> = page
+                    .display
+                    .ops
+                    .iter()
+                    .filter_map(|op| match op {
+                        Op::Text { frame, .. } => Some((frame.y / 30.).floor()),
+                        _ => None,
+                    })
+                    .collect();
+                shown.push((page.display.drawing().is_some(), tops));
+                paint(surface, DisplayList::default(), &Display::default())
+                    .map_err(|error| format!("{error:?}"))
+            })
+        })
+        .unwrap();
+    }
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(shown, [(false, vec![0., 1.]), (true, vec![0., 1.])]);
+}

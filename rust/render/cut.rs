@@ -1,7 +1,7 @@
 use super::super::{self as host, MAX_ITEMS};
 use super::{
     Batch, BoxShape, CornerCurve, Error, Fill, Frame, Item, LoomSpeck, Quad, Shape, Stage,
-    corners, exit_groups::Whole, faded, placement, rect, stage, transform,
+    corners, exit_groups::{Whole, look}, faded, placement, rect, stage, transform,
 };
 use gpui::{Bounds, Pixels, px, rgba};
 use loom_render::{
@@ -239,18 +239,9 @@ impl PlainQuads<'_, '_, '_> {
                     stops: [0., 1.],
                     quad,
                 };
-                let (start, clip) = (stage.frame.items.len(), stage.clips.last().copied());
+                let start = stage.frame.items.len();
                 batch.cut(stage, cut, 1., batch.depth)?;
-                let items = start..stage.frame.items.len();
-                if batch.keeps_wholes && !items.is_empty() {
-                    batch.wholes.push(Whole {
-                        items,
-                        quad,
-                        opacity: 1.,
-                        depth: batch.depth,
-                        clip,
-                    });
-                }
+                batch.remember(stage, start, quad, 1.);
                 Ok(())
             }
         }
@@ -417,17 +408,34 @@ impl<'b> Batch<'b> {
             stops: [0., 1.],
             quad,
         };
-        let (start, clip) = (stage.frame.items.len(), stage.clips.last().copied());
+        let start = stage.frame.items.len();
         self.cut(stage, cut, opacity, self.depth)?;
-        let items = start..stage.frame.items.len();
-        if self.keeps_wholes
-            && !items.is_empty()
-            && quad.gradient.is_none()
-            && self.clips[..self.depth].iter().any(|clip| clip.reaches(cut.view.rect))
-        {
-            self.wholes.push(Whole { items, quad, opacity, depth: self.depth, clip });
-        }
+        self.remember(stage, start, quad, opacity);
         Ok(())
+    }
+
+    fn remember(&mut self, stage: &Stage, start: usize, quad: Quad, opacity: f64) {
+        if self.keeps_wholes
+            && quad.gradient.is_none()
+            && self.blend.is_none()
+            && let Some(look) = look(&stage.frame.items[start..])
+        {
+            self.wholes.push(Whole {
+                items: start..stage.frame.items.len(),
+                quad,
+                opacity,
+                depth: self.depth,
+                round: self.innermost(),
+                clips: (stage.clips.len(), stage.clips.last().copied()),
+                opened: self.opened.clone(),
+                look,
+                inner: None,
+            });
+        }
+    }
+
+    pub(super) fn innermost(&self) -> Option<RoundedRect> {
+        self.clips[..self.depth].last().copied()
     }
 
     fn cut(

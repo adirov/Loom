@@ -11,10 +11,8 @@ final class LoomModalStage {
     private let region: (() -> LoomDocumentModal.Region?)?
 
     init(window: LoomPlatformWindow, parentView: LoomPlatformView?, source: (() -> LoomPlatformView?)?, region: (() -> LoomDocumentModal.Region?)?) {
-        self.window = window
-        self.parentView = parentView
-        self.source = source
-        self.region = region
+        (self.window, self.parentView) = (window, parentView)
+        (self.source, self.region) = (source, region)
     }
 
     var hasSource: Bool { source != nil }
@@ -76,25 +74,19 @@ extension LoomDocumentModal {
 }
 
 extension LoomDocumentModalView {
-    public var containerElement: Element? { loomView.element(id: LoomDocumentModalViewPlan.containerElementID) }
+    private typealias Plan = LoomDocumentModalViewPlan
+    private func layout(_ id: String) -> CGRect? { loomView.frame(ofElement: id, layoutOnly: true) }
 
-    public var containerFrame: CGRect {
-        LoomDocumentModalViewPlan.resolvedFrame(elementFrame: containerElement.map { loomView.layoutFrame(of: $0) })
-    }
-
-    public var pageFrame: CGRect { frame(of: LoomDocumentModalViewPlan.pageElementID, missing: clipFrame) }
-    public var clipFrame: CGRect { frame(of: LoomDocumentModalViewPlan.contentElementID, missing: containerHost.bounds) }
-
-    private func frame(of id: String, missing: CGRect) -> CGRect {
-        LoomDocumentModal.relativeFrame(loomView.element(id: id).map { loomView.layoutFrame(of: $0) }, container: containerFrame, missing: missing)
-    }
+    public var containerElement: Element? { loomView.element(id: Plan.containerElementID) }
+    public var containerFrame: CGRect { Plan.resolvedFrame(elementFrame: layout(Plan.containerElementID)) }
+    public var pageFrame: CGRect { LoomDocumentModal.relativeFrame(layout(Plan.pageElementID), container: containerFrame, missing: clipFrame) }
+    public var clipFrame: CGRect { LoomDocumentModal.relativeFrame(layout(Plan.contentElementID), container: containerFrame, missing: containerHost.bounds) }
 
     func syncContainer() {
         switch containerBinding.update(containerElement, isMorphing: isMorphing) {
-        case .unchanged:
-            break
+        case .unchanged: break
         case let .attach(element):
-            if LoomDocumentModalViewPlan.shouldAttachContainer(isAttached: containerHost.superview != nil) { loomView.addSubview(containerHost) }
+            if Plan.shouldAttachContainer(isAttached: containerHost.superview != nil) { loomView.addSubview(containerHost) }
             loomView.setPresentationHosts([(element, containerHost)])
         case .detach:
             loomView.setPresentationHosts([])

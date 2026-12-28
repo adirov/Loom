@@ -120,7 +120,6 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
     for (handle, reason) in [
         (10, "missing picture"),
         (11, "multiple picture frames"),
-        (9, "picture reduction"),
     ] {
         assert_eq!(
             show(Picture {
@@ -132,6 +131,12 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
             Some(PaintError::Unsupported(reason))
         );
     }
+    let invisible = Picture {
+        handle: 9,
+        opacity: 0.,
+        ..picture()
+    };
+    assert_eq!(show(invisible).unwrap().bgra(), [0; 32]);
     let empty = Picture {
         image: Frame::default(),
         ..picture()
@@ -150,6 +155,46 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
             Some(PaintError::Invalid(Error::Geometry))
         );
     }
+}
+
+#[test]
+fn a_large_picture_uses_its_full_destination_size_before_clipping() {
+    let wide = Picture {
+        handle: 9,
+        image: Frame {
+            width: 512.,
+            height: 4.,
+            ..Frame::default()
+        },
+        ..picture()
+    };
+    let draw = |scale| {
+        paint_with_pictures(
+            Surface {
+                width: 4.,
+                height: 2.,
+                scale,
+                effects: true,
+            },
+            DisplayList {
+                commands: &[Command::Picture(0)],
+                pictures: &[wide],
+                ..DisplayList::default()
+            },
+            RuntimeFrame {
+                display: &Display::default(),
+                resources: &(),
+            },
+            None,
+            &Tile,
+        )
+        .unwrap()
+    };
+    let reduced = [
+        0, 128, 128, 255, 128, 0, 0, 128, 64, 128, 64, 128, 192, 128, 192, 192,
+    ];
+    assert_eq!(draw(1.).bgra(), reduced.repeat(2));
+    assert_eq!(draw(2.).bgra(), TILE.repeat(4));
 }
 
 fn sample(
@@ -394,3 +439,59 @@ fn a_picture_hosted_by_a_layer_is_drawn_with_the_opacity_of_the_layer() {
     // The first pixel of the tile is opaque red; the layer halves it.
     assert_eq!(image.bgra()[..4], [0, 0, 128, 128]);
 }
+
+#[test]
+fn picture_supports_uneven_and_continuous_corners() {
+    struct Solid;
+    impl PictureSource for Solid {
+        fn pixels(
+            &self,
+            _: u32,
+            draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+        ) -> Result<(), PaintError> {
+            draw(Bitmap::new(&[255, 255, 255, 255], 1, 1, 4).unwrap())
+        }
+    }
+    let rect = Frame { x: 0., y: 0., width: 16., height: 16. };
+    for (radii, smooth, round_tl, round_tr) in [
+        ([6., 6., 6., 6.], true, true, true),
+        ([6., 0., 0., 0.], false, true, false),
+        ([6., 0., 0., 0.], true, true, false),
+    ] {
+        let pic = Picture {
+            handle: 7,
+            time: 0.,
+            shape: BoxShape { frame: rect, radii, smooth },
+            image: rect,
+            tint: Some(0xff0000ff),
+            opacity: 1.,
+            grows: 0.,
+        };
+        let list = DisplayList {
+            commands: &[Command::Picture(0)],
+            pictures: &[pic],
+            ..DisplayList::default()
+        };
+        for scale in [1usize, 2] {
+            let image = paint_with_pictures(
+                Surface { width: 16., height: 16., scale: scale as f32, effects: true },
+                list,
+                RuntimeFrame { display: &Display::default(), resources: &() },
+                None,
+                &Solid,
+            )
+            .unwrap();
+            let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 16 * scale + x];
+            assert_eq!(px(8 * scale, 8 * scale), [0, 0, 255, 255]);
+            if round_tl {
+                assert_eq!(px(0, 0)[3], 0, "tl should be clipped ({radii:?}, smooth={smooth}, {scale}x)");
+            }
+            if round_tr {
+                assert_eq!(px(16 * scale - 1, 0)[3], 0);
+            } else {
+                assert_eq!(px(16 * scale - 1, 0), [0, 0, 255, 255]);
+            }
+        }
+    }
+}
+

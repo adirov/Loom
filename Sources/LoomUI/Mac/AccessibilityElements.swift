@@ -54,7 +54,8 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
 final class LoomAccessibilityElement: NSAccessibilityElement {
     weak var view: LoomView?, element: Element?
     var prefix = "", rustInfo: LoomAccessibilityInfo?, rustItem: LoomSpokenItem?
-    var link: (text: String, target: String, range: NSRange)?
+    typealias Link = (text: String, target: String, range: NSRange)
+    var link: Link?
     var textAction: (index: Int, id: String, label: String)? {
         didSet { if let textAction { link = (textAction.label, "", NSRange(location: NSNotFound, length: 0)) } }
     }
@@ -65,8 +66,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     var hasRowProxyModel: Bool { rowProxyPolicyID != nil }
     private(set) var isVirtualRowProxy = false
 
-    func adopted(by view: LoomView, _ element: Element, parent: AnyObject) -> LoomAccessibilityElement {
-        (self.view, self.element) = (view, element)
+    func adopted(by view: LoomView, _ element: Element, parent: AnyObject, link: Link? = nil) -> LoomAccessibilityElement {
+        (self.view, self.element, self.link) = (view, element, link)
         if (accessibilityParent() as AnyObject?) !== parent { setAccessibilityParent(parent) }
         return self
     }
@@ -370,8 +371,8 @@ extension LoomView {
         guard let text = accessibilityTextLinks(e), !text.links.isEmpty, e.singleLink(in: text) == nil else { return actions.isEmpty ? nil : actions }
         let host = (e.textLayout as? TextBox)?.key.host
         return actions + text.links.map { link in
-            let ax = LoomAccessibilityElement().adopted(by: self, e, parent: parent)
-            (ax.link, ax.hostLink) = ((text.string.substring(with: link.range), link.target, link.range), host)
+            let ax = LoomAccessibilityElement().adopted(by: self, e, parent: parent, link: (text.string.substring(with: link.range), link.target, link.range))
+            ax.hostLink = host
             return ax
         }
     }
@@ -413,6 +414,7 @@ extension LoomView {
     }
     private var currentAccessibilityGroupContext: LoomAccessibilityGroupContext { .init(voiceOver: readsSensitive, segmentParent: segmentAccessibilityParent.map(ObjectIdentifier.init)) }
     func refreshAccessibilityGroupsIfNeeded() {
+        if (runtime.pageSession as? LoomRustSession)?.dirty == true { rustPage?.sync(.update); rustPage?.flushPendingSync() }
         if accessibilityRowProxyPolicy != nil || accessibilityGroupContext != currentAccessibilityGroupContext { _ = accessibilityChildren(registeringNative: nil) }
     }
 
@@ -445,22 +447,19 @@ extension LoomView {
                 return tab
             }
         }
-        for (element, parent, info, item, tabs) in tree.rows {
+        for (element, parent, info, item, tabs, links) in tree.rows {
             let id = ObjectIdentifier(element), ax = accessibilityElements[id].flatMap { $0.element === element && $0.rustInfo != nil ? $0 : nil } ?? LoomAccessibilityElement()
             if let old = ax.groupChildren?.compactMap({ $0 as? LoomSegmentAccessibilityItem }), !old.isEmpty { cachedTabs[id] = old }
             (ax.rustInfo, ax.rustItem, ax.groupChildren) = (info, item, info.role == .tabGroup ? [] : nil)
-            if element.kind == .segments, nodes.indices.contains(parent), nodes[parent].rustInfo?.role == .tabGroup {
-                let group = nodes[parent]
+            let group = nodes.indices.contains(parent) ? nodes[parent] : nil
+            if element.kind == .segments, let group, group.rustInfo?.role == .tabGroup {
                 group.groupChildren = (group.groupChildren ?? []) + makeTabs(tabs, of: element, item: item, owner: group)
-                nodes.append(ax); continue
-            }
-            if !tabs.isEmpty { ax.groupChildren = makeTabs(tabs, of: element, item: item, owner: ax) }
-            if nodes.indices.contains(parent) {
-                let group = nodes[parent]
-                live[id] = ax.adopted(by: self, element, parent: group)
-                group.groupChildren = (group.groupChildren ?? []) + [ax]
             } else {
-                live[id] = ax.adopted(by: self, element, parent: area ?? self); roots.append(ax)
+                if !tabs.isEmpty { ax.groupChildren = makeTabs(tabs, of: element, item: item, owner: ax) }
+                let actions = element.style.onTextAction == nil ? [] : textActionAccessibilityChildren(of: element, parent: ax)
+                if !links.isEmpty || !actions.isEmpty { ax.groupChildren = actions + links.map { LoomAccessibilityElement().adopted(by: self, element, parent: ax, link: $0) } }
+                live[id] = ax.adopted(by: self, element, parent: group ?? area ?? self)
+                if let group { group.groupChildren = (group.groupChildren ?? []) + [ax] } else { roots.append(ax) }
             }
             nodes.append(ax)
         }
