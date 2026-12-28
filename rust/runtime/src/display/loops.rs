@@ -1,3 +1,4 @@
+use super::finite::Tracks;
 use super::keyframes::{Channel, Playing};
 use super::motion::Turn;
 use std::sync::Arc;
@@ -8,6 +9,7 @@ pub enum LoopPart {
     Fade,
     Line,
     Shadow,
+    Fill,
 }
 
 impl LoopPart {
@@ -31,9 +33,9 @@ impl LoopPart {
 }
 
 #[derive(Debug)]
-struct Movement {
-    playing: Playing,
-    is_mirrored: bool,
+enum Movement {
+    Keys { playing: Playing, is_mirrored: bool },
+    Finite(LoopPart, Tracks),
 }
 
 #[derive(Clone, Debug)]
@@ -46,14 +48,40 @@ impl PartialEq for Loop {
     fn eq(&self, other: &Self) -> bool {
         self.lag == other.lag
             && (Arc::ptr_eq(&self.movement, &other.movement)
-                || self.movement.is_mirrored == other.movement.is_mirrored && self.movement.playing.goes_as(&other.movement.playing))
+                || match (&*self.movement, &*other.movement) {
+                    (Movement::Keys { playing: a, is_mirrored: x }, Movement::Keys { playing: b, is_mirrored: y }) => x == y && a.goes_as(b),
+                    (Movement::Finite(p, a), Movement::Finite(q, b)) => p == q && a == b,
+                    _ => false,
+                })
     }
 }
 
 impl Loop {
+    pub(super) fn finite(part: LoopPart, tracks: Tracks) -> Self {
+        Self { movement: Arc::new(Movement::Finite(part, tracks)), lag: 0. }
+    }
+
+    pub fn is_entrance(&self) -> bool {
+        matches!(&*self.movement, Movement::Finite(_, tracks) if tracks.entrance)
+    }
+
+    pub(super) fn cleanup(&self) -> Option<f64> {
+        match &*self.movement {
+            Movement::Finite(_, tracks) => Some(tracks.end + self.lag),
+            _ => None,
+        }
+    }
+
+    fn keys(&self) -> Option<&Playing> {
+        match &*self.movement {
+            Movement::Keys { playing, .. } => Some(playing),
+            _ => None,
+        }
+    }
+
     pub(super) fn tween(channel: Channel, values: [f64; 2], start: f64, options: loom_motion::KeyframeOptions) -> Self {
         let playing = Playing::tween(channel, values, start, options);
-        Self { movement: Arc::new(Movement { playing, is_mirrored: false }), lag: 0. }
+        Self { movement: Arc::new(Movement::Keys { playing, is_mirrored: false }), lag: 0. }
     }
 
     pub(super) fn of(playing: &Playing, turn: Turn, has_line: bool, is_mirrored: bool, lag: f64, was: Option<Self>, played: f64, begins: bool) -> Option<Self> {
@@ -76,13 +104,13 @@ impl Loop {
         if !is_plain || !has_line && playing.source.path.is_some() || playing.has(|channel| !is_drawn(channel)) {
             return None;
         }
-        let movement = was.map(|was| was.movement).filter(|was| was.is_mirrored == is_mirrored && was.playing.goes_as(playing));
-        let movement = movement.or_else(|| (begins || playing.ends()).then(|| Arc::new(Movement { playing: playing.clone(), is_mirrored })))?;
+        let movement = was.map(|was| was.movement).filter(|was| matches!(&**was, Movement::Keys { playing: old, is_mirrored: flip } if *flip == is_mirrored && old.goes_as(playing)));
+        let movement = movement.or_else(|| (begins || playing.ends()).then(|| Arc::new(Movement::Keys { playing: playing.clone(), is_mirrored })))?;
         Some(Self { movement, lag })
     }
 
     pub(super) fn is_over(&self, now: Option<f64>) -> bool {
-        now.is_none_or(|now| self.movement.playing.progress(now - self.lag).is_none())
+        now.is_none_or(|now| self.keys().is_none_or(|keys| keys.progress(now - self.lag).is_none()))
     }
 
     pub(super) fn later(&self, by: f64) -> Self {
@@ -90,45 +118,59 @@ impl Loop {
     }
 
     pub fn media_start(&self) -> Option<f64> {
-        if self.lag == 0. { self.movement.playing.media_start() } else { None }
+        if self.lag == 0. { self.keys()?.media_start() } else { None }
     }
 
     pub fn commit_delay(&self) -> f64 {
-        self.movement.playing.source.commit_delay()
+        self.keys().map_or(0., |keys| keys.source.commit_delay())
     }
 
     pub fn has(&self, part: LoopPart) -> bool {
-        part == LoopPart::Line && self.movement.playing.source.path.is_some()
-            || self.movement.playing.has(|channel| part.code(channel).is_some())
+        match &*self.movement {
+            Movement::Finite(own, _) => part == *own,
+            Movement::Keys { playing, .. } => part == LoopPart::Line && playing.source.path.is_some()
+                || playing.has(|channel| part.code(channel).is_some()),
+        }
     }
 
     pub(super) fn gradient_rows(&self, shades: &super::Shades, theme: &super::Theme) -> Vec<[f64; 7]> {
-        self.movement.playing.gradient_rows(self.lag, shades, theme)
+        self.keys().map_or_else(Vec::new, |keys| keys.gradient_rows(self.lag, shades, theme))
     }
 
     pub fn reveal_timing(&self) -> Option<[f64; 4]> {
-        let [start, duration, reverses, repeats] = self.movement.playing.timing();
-        self.movement.playing.source.reveals().then_some([start + self.lag, duration, reverses, repeats])
+        let [start, duration, reverses, repeats] = self.keys()?.timing();
+        self.keys()?.source.reveals().then_some([start + self.lag, duration, reverses, repeats])
     }
 
     pub fn path_frames(&self) -> Option<([f64; 7], &[loom_vectors::path::Path], &loom_motion::Segments)> {
-        let path = self.movement.playing.source.path.as_ref()?;
-        let [start, duration, reverses, repeats] = self.movement.playing.timing();
+        let path = self.keys()?.source.path.as_ref()?;
+        let [start, duration, reverses, repeats] = self.keys()?.timing();
         let kind = if path.discrete { 15. } else { 14. };
         let head = [7., kind, path.frames.len() as f64, start + self.lag, duration, reverses, repeats];
         Some((head, &path.frames, &path.segments))
     }
 
     pub fn rows(&self, part: LoopPart) -> Vec<[f64; 7]> {
+        let (playing, mirrored) = match &*self.movement {
+            Movement::Finite(own, tracks) if *own == part => {
+                let mut rows = tracks.rows.clone();
+                if self.lag != 0. {
+                    for row in rows.iter_mut().filter(|row| row[0] == 7.) { row[3] += self.lag; }
+                }
+                return rows;
+            }
+            Movement::Finite(..) => return Vec::new(),
+            Movement::Keys { playing, is_mirrored } => (playing, *is_mirrored),
+        };
         let mut rows = Vec::new();
-        for (channel, values, segments) in self.movement.playing.source.tracks() {
+        for (channel, values, segments) in playing.source.tracks() {
             let Some(code) = part.code(channel) else { continue };
             let by = match channel {
                 Channel::Rotation => std::f64::consts::PI / 180.0,
-                Channel::X if self.movement.is_mirrored => -1.0,
+                Channel::X if mirrored => -1.0,
                 _ => 1.0,
             };
-            let [start, duration, reverses, repeats] = self.movement.playing.timing();
+            let [start, duration, reverses, repeats] = playing.timing();
             rows.push([7.0, f64::from(code), values.len() as f64, start + self.lag, duration, reverses, repeats]);
             rows.extend(values.iter().zip(segments.keys()).enumerate().map(|(index, (&value, &key))| {
                 let [a, b, c, d] = segments.curve(index).unwrap_or([0.0, 0.0, 1.0, 1.0]);

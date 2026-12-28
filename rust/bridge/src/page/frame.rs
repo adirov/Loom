@@ -239,6 +239,14 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
     w.count(count)?;
     for effect in session.effects() {
         match effect {
+            Effect::Timer { id, schedule } => {
+                w.byte(if schedule.is_some() { 5 } else { 6 })?;
+                w.u64(*id)?;
+                if let Some((kind, interval)) = schedule {
+                    w.byte(*kind)?;
+                    w.floats(&[*interval])?;
+                }
+            }
             Effect::Await {
                 request,
                 branch,

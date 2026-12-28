@@ -280,6 +280,98 @@ impl<'a> PagePaint<'a> {
         self.media_places(layout, display, false)
     }
 
+    pub fn visit_controls(
+        &self,
+        layout: &PageLayout,
+        drawing: &crate::drawing::Scene,
+        include_held: bool,
+        wanted: impl Fn(Kind) -> bool,
+        mut visit: impl FnMut(Kind, DisplayLayer, crate::geometry::Affine, f64, bool, bool) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut transform = crate::geometry::Affine::IDENTITY;
+        let mut opacity = 1.;
+        let mut stack: Vec<(usize, crate::geometry::Affine, f64)> = Vec::new();
+        let mut hidden_until = 0;
+        let mut projected_until = 0;
+        for (index, command) in drawing.commands.iter().enumerate() {
+            if !include_held && index < hidden_until {
+                continue;
+            }
+            while let Some(&(end, saved_t, saved_a)) = stack.last() {
+                if end > index {
+                    break;
+                }
+                stack.pop();
+                transform = saved_t;
+                opacity = saved_a;
+            }
+            match command.step {
+                crate::drawing::Step::Group { effect, end } => match effect {
+                    crate::drawing::Effect::Transform(_) | crate::drawing::Effect::Project { .. } => {
+                        if matches!(effect, crate::drawing::Effect::Project { .. }) {
+                            projected_until = projected_until.max(end as usize);
+                        }
+                        let Some(t) = drawing.flat_turn(effect) else { continue };
+                        stack.push((end as usize, transform, opacity));
+                        let next = crate::geometry::Affine {
+                            a: t.a,
+                            b: t.b,
+                            c: t.c,
+                            d: t.d,
+                            tx: t.tx,
+                            ty: t.ty,
+                        };
+                        transform = next.then(transform);
+                    }
+                    crate::drawing::Effect::Opacity(_) if drawing.exits.unseen.binary_search(&index).is_ok() => {
+                        hidden_until = hidden_until.max(end as usize);
+                    }
+                    crate::drawing::Effect::Opacity(by) => {
+                        stack.push((end as usize, transform, opacity));
+                        opacity *= by;
+                    }
+                    crate::drawing::Effect::Clip(_) | crate::drawing::Effect::Viewport(_)
+                        if layout
+                            .layout
+                            .tree
+                            .nodes
+                            .get(command.element as usize)
+                            .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll)) =>
+                    {
+                        stack.push((end as usize, transform, opacity));
+                        let offset = layout.layout.tree.offset(command.element);
+                        let [x, y] = crate::clip::scroll_shift(
+                            transform,
+                            [offset.x, offset.y],
+                            layout.layout.scale,
+                        );
+                        let next = crate::geometry::Affine {
+                            tx: x,
+                            ty: y,
+                            ..crate::geometry::Affine::IDENTITY
+                        };
+                        transform = next.then(transform);
+                    }
+                    _ => {}
+                },
+                crate::drawing::Step::Control { kind, frame } if wanted(kind) => {
+                    let layer = DisplayLayer {
+                        element: command.element,
+                        instance: command.instance,
+                        frame,
+                        clip: frame,
+                        opacity: 1.,
+                        ops: 0,
+                    };
+                    let held = index < hidden_until && !layout.prepares_entering_media();
+                    visit(kind, layer, transform, opacity, held, index < projected_until)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn media_places(
         &self,
         layout: &PageLayout,
@@ -288,93 +380,12 @@ impl<'a> PagePaint<'a> {
     ) -> Result<Vec<PresentedMedia<'a>>, Error> {
         let mut found = Vec::new();
         if let Some(drawing) = display.drawing() {
-            let mut transform = crate::geometry::Affine::IDENTITY;
-            let mut opacity = 1.;
-            let mut stack: Vec<(usize, crate::geometry::Affine, f64)> = Vec::new();
-            let mut hidden_until = 0;
-            for (index, command) in drawing.commands.iter().enumerate() {
-                if !include_held && index < hidden_until {
-                    continue;
+            self.visit_controls(layout, drawing, include_held, |kind| kind == Kind::Media, |_, layer, transform, opacity, held, _| {
+                if let Some(slot) = self.media_slot(&layer)? {
+                    found.push(PresentedMedia { held, layer, slot, transform, opacity });
                 }
-                while let Some(&(end, saved_t, saved_a)) = stack.last() {
-                    if end > index {
-                        break;
-                    }
-                    stack.pop();
-                    transform = saved_t;
-                    opacity = saved_a;
-                }
-                match command.step {
-                    crate::drawing::Step::Group { effect, end } => match effect {
-                        crate::drawing::Effect::Transform(_) | crate::drawing::Effect::Project { .. } => {
-                            let Some(t) = drawing.flat_turn(effect) else { continue };
-                            stack.push((end as usize, transform, opacity));
-                            let next = crate::geometry::Affine {
-                                a: t.a,
-                                b: t.b,
-                                c: t.c,
-                                d: t.d,
-                                tx: t.tx,
-                                ty: t.ty,
-                            };
-                            transform = next.then(transform);
-                        }
-                        crate::drawing::Effect::Opacity(_) if drawing.exits.unseen.binary_search(&index).is_ok() => {
-                            hidden_until = hidden_until.max(end as usize);
-                        }
-                        crate::drawing::Effect::Opacity(by) => {
-                            stack.push((end as usize, transform, opacity));
-                            opacity *= by;
-                        }
-                        crate::drawing::Effect::Clip(_) | crate::drawing::Effect::Viewport(_)
-                            if layout
-                                .layout
-                                .tree
-                                .nodes
-                                .get(command.element as usize)
-                                .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll)) =>
-                        {
-                            stack.push((end as usize, transform, opacity));
-                            let offset = layout.layout.tree.offset(command.element);
-                            let [x, y] = crate::clip::scroll_shift(
-                                transform,
-                                [offset.x, offset.y],
-                                layout.layout.scale,
-                            );
-                            let next = crate::geometry::Affine {
-                                tx: x,
-                                ty: y,
-                                ..crate::geometry::Affine::IDENTITY
-                            };
-                            transform = next.then(transform);
-                        }
-                        _ => {}
-                    },
-                    crate::drawing::Step::Control {
-                        kind: Kind::Media,
-                        frame,
-                    } => {
-                        let layer = DisplayLayer {
-                            element: command.element,
-                            instance: command.instance,
-                            frame,
-                            clip: frame,
-                            opacity: 1.,
-                            ops: 0,
-                        };
-                        if let Some(slot) = self.media_slot(&layer)? {
-                            found.push(PresentedMedia {
-                                held: index < hidden_until && !layout.prepares_entering_media(),
-                                layer,
-                                slot,
-                                transform,
-                                opacity,
-                            });
-                        }
-                    }
-                    _ => {}
-                }
-            }
+                Ok(())
+            })?;
             for command in &drawing.entering_media {
                 let crate::drawing::Step::Control { frame, .. } = command.step else { continue };
                 let (element, instance) = (command.element, command.instance);

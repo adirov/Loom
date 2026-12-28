@@ -237,6 +237,27 @@ fn hover_describes_the_name_under_the_pointer() {
 }
 
 #[test]
+fn argument_help_keeps_the_spelling_of_equivalent_local_names() {
+    let mut client = Client::new(Host::default());
+    for (name, usage) in [("café", "cafe\u{301}"), ("cafe\u{301}", "café")] {
+        let function = format!("func {name}(n) = n * 2\nText(str({usage}(‸1)))");
+        assert_eq!(client.help(&function), format!("func {name}(n) #0"));
+        let component = format!("component T{name}(n) {{ Text(n) }}\nT{usage}(‸n: 1)");
+        assert_eq!(client.help(&component), format!("T{name}(n) #0"));
+    }
+    assert_eq!(client.help("func café(n) = n * 2\nText(str(cafe(‸1)))"), "");
+}
+
+#[test]
+fn argument_help_matches_equivalent_labels_out_of_order() {
+    let mut client = Client::new(Host::default());
+    for (name, usage) in [("café", "cafe\u{301}"), ("cafe\u{301}", "café")] {
+        let source = format!("component Tile(a, {name}) {{ Text(a) }}\nTile({usage}: ‸2, a: 1)");
+        assert_eq!(client.help(&source), format!("Tile(a, {name}) #1"));
+    }
+}
+
+#[test]
 fn argument_help_knows_libraries_modules_and_physics() {
     let mut client = Client::new(Host::default());
     for (source, expected) in [
@@ -342,6 +363,34 @@ fn modules_of_the_host_are_known_in_a_document_without_a_file() {
         client.inserted("import other from \"app:other\"\nother.li‸"),
         "slice() split()"
     );
+}
+
+#[test]
+fn import_completion_limits_the_ranked_results_and_the_resolve_cache() {
+    let mut env = Environment::default();
+    let mut host = Host::default();
+    for i in 0..=300 {
+        let manifest =
+            r#"{"name":"pack","functions":[{"name":"pack.read","kind":"pure","access":"public"}]}"#
+                .replace("pack", &format!("pack{i:03}"));
+        env.libraries
+            .declare(loom_compiler::libraries::Library::from_json(&manifest).unwrap());
+        host.manifests.push(value(&manifest));
+    }
+    let mut client = Client(Server::new(env, host));
+    client.ask("initialize", "{}");
+    let list = client.at_mark("completion", "import pack‸");
+    let items = list.field("items").as_list().unwrap();
+    assert_eq!(items.len(), 300);
+    assert_eq!(items[299].string("label"), Some("pack299"));
+    let last = client.ask("completionItem/resolve", &encode(&items[299]));
+    assert!(last.contains("documentation"));
+    let extra = client.ask(
+        "completionItem/resolve",
+        r#"{"label":"pack300","data":300}"#,
+    );
+    assert!(!extra.contains("documentation"));
+    assert_eq!(client.inserted("import pack3‸"), "pack300");
 }
 
 #[test]

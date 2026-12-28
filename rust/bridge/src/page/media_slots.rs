@@ -144,7 +144,6 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
         }
         if i == at { found.own = [opacity, shown]; } else { found.opacity *= shown; }
         let kind = Kind::from_code(parent.kind);
-        if kind == Some(Kind::Fits) { return None }
         if clips && i != at { found.clips.push(Clip { inside, depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
         if let Some(scroll @ (Kind::Scroll | Kind::HScroll)) = kind {
             found.scrolls.push(i as u32);
@@ -188,9 +187,9 @@ pub(super) fn requested(kinds: &[Input<'_>]) -> Option<[bool; 256]> {
     Some(wanted)
 }
 
-pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) -> Option<()> {
+fn ordered(page: &mut Page<'_>, kinds: &[Input<'_>], controls: bool) -> Option<Vec<u32>> {
     let mut wanted = requested(kinds)?;
-    wanted[Kind::TextField as usize] = true;
+    if !controls { wanted[Kind::TextField as usize] = true; }
     let snapshot = page.snapshot().ok()?;
     let mut order: Vec<u32> = snapshot.session.instances().iter().enumerate()
         .filter(|(_, item)| wanted[item.kind as usize]).map(|(at, _)| at as u32).take(2).collect();
@@ -200,57 +199,129 @@ pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) ->
             if wanted[kind as usize] { order.push(at) }
         });
     }
-    order.retain(|&at| !skip(&snapshot, at as usize));
-    let order: Vec<_> = order.into_iter().filter(|&at| !page.is_on_hidden_page(at)).collect();
-    w.count(order.len())?;
-    for at in order {
-        let at = at as usize;
-        let item = page.snapshot().ok()?.session.instances().get(at)?;
-        w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
-        if item.kind == Kind::TextField as u8 { continue }
-        let mut found = ancestry(&page.snapshot().ok()?, at)?;
-        let mut frame = page.inspected_frame(at as u32).ok()?;
-        let layout = page.snapshot().ok()?.layout;
-        let element = layout.element(at)?;
-        let pad = layout.insets(element);
-        let lift = layout.lifted_offset(element);
-        if let Some(offset) = lift {
-            found.shift[0] += offset.x;
-            found.shift[1] += offset.y;
+    order.retain(|&at| !loom_runtime::controls::field_capture::protected_ancestor(snapshot.session, at as usize));
+    order.retain(|&at| if controls {
+        snapshot.layout.element(at as usize).is_some_and(|e| !snapshot.layout.is_hidden(e))
+            && is_slot(&snapshot, at as usize)
+    } else { !skip(&snapshot, at as usize) });
+    order.retain(|&at| !page.is_on_hidden_page(at));
+    Some(order)
+}
+
+#[derive(Default)]
+pub(super) struct Changes {
+    cursor: u64,
+    records: std::collections::HashMap<u64, Vec<u8>>,
+    scratch: Vec<u8>,
+}
+
+impl Changes {
+    pub(super) fn write(&mut self, page: &mut Page<'_>, kinds: &[Input<'_>], since: u64, controls: bool, w: &mut Writer) -> Option<()> {
+        let order = ordered(page, kinds, controls)?;
+        let snapshot = page.snapshot().ok()?;
+        let instances = snapshot.session.instances();
+        let mut live = std::collections::HashSet::with_capacity(order.len());
+        for &at in &order {
+            if !live.insert(instances.get(at as usize)?.identity.0) { return None }
         }
-        frame.x += found.shift[0] + pad.leading;
-        frame.y += found.shift[1] + pad.top;
-        frame.width = (frame.width - pad.horizontal()).max(0.);
-        frame.height = (frame.height - pad.vertical()).max(0.);
-        let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
-        let clips = found.clips.iter().map(|clip| page.inspected_frame(clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
-        let session = page.snapshot().ok()?.session;
-        let item = &session.instances()[at];
-        w.u32(item.node.0)?;
-        w.put(&pin(session, at).to_le_bytes())?;
-        w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
-        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3 | u8::from(found.disabled) << 4)?;
-        w.count(found.scrolls.len())?;
-        for scroll in found.scrolls { w.u32(scroll)?; }
-        w.count(clips.len())?;
-        for (clip, mut frame) in found.clips.iter().zip(clips) {
-            frame.x += found.shift[0] - clip.inside[0];
-            frame.y += found.shift[1] - clip.inside[1];
-            w.byte(clip.kind)?; w.u32(clip.depth)?;
-            w.floats(&[frame.x, frame.y, frame.width, frame.height, clip.radius])?;
-            w.value(session.values(), clip.corners, 0)?;
-            w.value(session.values(), clip.path, 0)?;
+        let reset = since != self.cursor;
+        let mut removed = 0;
+        w.put(&[0; 16])?;
+        if !reset {
+            for key in self.records.keys().filter(|key| !live.contains(key)) {
+                w.u64(*key)?;
+                removed += 1u32;
+            }
         }
-        if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
-        w.floats(&found.own)?;
-        let locals = session.instance_locals(at as u32)?;
-        w.count(locals.len())?;
-        for &v in locals { w.value(session.values(), v, 0)?; }
-        let mut style = Vec::new();
-        host::append_element(session, at as u32, &mut style)?;
-        w.count(style.len())?;
-        w.put(&style)?;
+        let mut scratch = Writer(std::mem::take(&mut self.scratch));
+        let mut updated = Vec::new();
+        let mut total = 0usize;
+        for (rank, at) in order.into_iter().enumerate() {
+            let id = page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0;
+            scratch.0.clear();
+            scratch.count(rank)?;
+            record(page, at, controls, &mut scratch)?;
+            total = total.checked_add(scratch.0.len())?;
+            if total > 32 << 20 { return None }
+            if reset || self.records.get(&id) != Some(&scratch.0) {
+                w.count(scratch.0.len())?;
+                let start = w.0.len();
+                w.put(&scratch.0)?;
+                updated.push((id, start..w.0.len()));
+            }
+        }
+        self.scratch = scratch.0;
+        let count = u32::try_from(updated.len()).ok()?;
+        if reset || count + removed > 0 || self.cursor == 0 {
+            self.cursor = self.cursor.checked_add(1)?;
+            self.records.retain(|k, _| live.contains(k));
+            for (id, range) in updated {
+                let data = self.records.entry(id).or_default();
+                data.clear();
+                data.extend_from_slice(&w.0[range]);
+            }
+        }
+        w.0[..8].copy_from_slice(&self.cursor.to_le_bytes());
+        w.0[8..12].copy_from_slice(&count.to_le_bytes());
+        w.0[12..16].copy_from_slice(&if reset { u32::MAX } else { removed }.to_le_bytes());
+        Some(())
     }
+}
+
+pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) -> Option<()> {
+    let order = ordered(page, kinds, false)?;
+    w.count(order.len())?;
+    for at in order { record(page, at, false, w)?; }
+    Some(())
+}
+
+fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Option<()> {
+    let at = at as usize;
+    let item = page.snapshot().ok()?.session.instances().get(at)?;
+    w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
+    if !controls && item.kind == Kind::TextField as u8 { return Some(()) }
+    let mut found = ancestry(&page.snapshot().ok()?, at)?;
+    let mut frame = page.inspected_frame(at as u32).ok()?;
+    let layout = page.snapshot().ok()?.layout;
+    let element = layout.element(at)?;
+    let pad = layout.insets(element);
+    let lift = layout.lifted_offset(element);
+    if let Some(offset) = lift {
+        found.shift[0] += offset.x;
+        found.shift[1] += offset.y;
+    }
+    frame.x += found.shift[0] + pad.leading;
+    frame.y += found.shift[1] + pad.top;
+    frame.width = (frame.width - pad.horizontal()).max(0.);
+    frame.height = (frame.height - pad.vertical()).max(0.);
+    let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
+    let clips = found.clips.iter().map(|clip| page.inspected_frame(clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
+    let session = page.snapshot().ok()?.session;
+    let item = &session.instances()[at];
+    w.u32(item.node.0)?;
+    w.put(&pin(session, at).to_le_bytes())?;
+    w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
+    w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3 | u8::from(found.disabled) << 4)?;
+    w.count(found.scrolls.len())?;
+    for scroll in found.scrolls { w.u32(scroll)?; }
+    w.count(clips.len())?;
+    for (clip, mut frame) in found.clips.iter().zip(clips) {
+        frame.x += found.shift[0] - clip.inside[0];
+        frame.y += found.shift[1] - clip.inside[1];
+        w.byte(clip.kind)?; w.u32(clip.depth)?;
+        w.floats(&[frame.x, frame.y, frame.width, frame.height, clip.radius])?;
+        w.value(session.values(), clip.corners, 0)?;
+        w.value(session.values(), clip.path, 0)?;
+    }
+    if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
+    w.floats(&found.own)?;
+    let locals = session.instance_locals(at as u32)?;
+    w.count(locals.len())?;
+    for &v in locals { w.value(session.values(), v, 0)?; }
+    let mut style = Vec::new();
+    host::append_element(session, at as u32, &mut style)?;
+    w.count(style.len())?;
+    w.put(&style)?;
     Some(())
 }
 
@@ -436,6 +507,80 @@ fn disabled_rows_keep_their_icons_and_the_other_native_slots() {
         let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
         assert_eq!(slots[..4], 2u32.to_le_bytes());
         assert_eq!(slots[65] & 16 != 0, disabled);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn changed_slots_follow_occurrences_and_release_once() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let id = test_page(r#"state swap = false
+        ZStack {
+            ZStack {
+                for key in (swap ? [2, 1] : [1, 2]) key key {
+                    Media("child").frame(width: 80, height: 60).id("same")
+                }
+            }.clip()
+            if !swap { Media("composer:field").frame(width: 100, height: 24) }
+        }"#);
+    let kinds = [Input::Int(Kind::Media as i64)];
+    let changes = |since| queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(since), Input::Bool(false)]).expect("slot changes");
+    let read = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i+4].try_into().unwrap()) as usize;
+    let cursor = |b: &[u8]| i64::from_le_bytes(b[..8].try_into().unwrap());
+    let ids = |b: &[u8]| {
+        let mut pos = 16 + read(b, 12) * 8;
+        let mut result = vec![];
+        for _ in 0..read(b, 8) {
+            let size = read(b, pos);
+            result.push((read(b, pos + 4), u64::from_le_bytes(b[pos+9..pos+17].try_into().unwrap())));
+            pos += 4 + size;
+        }
+        assert_eq!(pos, b.len());
+        result
+    };
+    let first = changes(0);
+    let a = ids(&first);
+    assert_eq!(a.len(), 3);
+    assert_ne!(a[0].1, a[1].1);
+    assert_eq!(changes(cursor(&first)).len(), 16);
+    assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+    let second = changes(cursor(&first));
+    assert_eq!(read(&second, 12), 1);
+    assert_eq!(second[16..24], a[2].1.to_le_bytes());
+    assert_eq!(ids(&second), [(0, a[1].1), (1, a[0].1)]);
+    assert_eq!(changes(cursor(&second)).len(), 16);
+    assert_eq!(step(id, Some(&packet(Some(false), None)), Output::Advance).state, crate::DONE);
+    let last = changes(cursor(&second));
+    let b = ids(&last);
+    assert_eq!(b[..2], a[..2]);
+    assert_eq!(b[2].0, 2);
+    assert_ne!(b[2].1, a[2].1);
+    assert_eq!(read(&last, 12), 0);
+    let stale = changes(cursor(&second));
+    assert_eq!(read(&stale, 12), u32::MAX as usize);
+    assert_eq!(read(&stale, 8), b.len());
+    assert!(crate::free(id));
+}
+
+#[test]
+fn the_host_never_gets_an_unshielded_child_of_a_closed_group() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let id = test_page(r#"state closed = false
+        ZStack {
+            ZStack { Media("private:child").preventsCapture(false) }.preventsCapture(closed)
+            Media("composer:field")
+        }"#);
+    let kinds = [Input::Int(Kind::Media as i64)];
+    for controls in [true, false] {
+        let mut cursor = 0;
+        for (closed, mounted, removed) in [(false, 2, 0), (true, 1, 1), (true, 0, 0), (false, 2, 0)] {
+            assert_eq!(step(id, Some(&packet(Some(closed), None)), Output::Advance).state, crate::DONE);
+            let b = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(cursor), Input::Bool(controls)]).unwrap();
+            assert_eq!(u32::from_le_bytes(b[8..12].try_into().unwrap()), mounted);
+            if cursor != 0 { assert_eq!(u32::from_le_bytes(b[12..16].try_into().unwrap()), removed); }
+            if closed { assert!(!b.windows(13).any(|s| s == b"private:child")); }
+            cursor = i64::from_le_bytes(b[..8].try_into().unwrap());
+        }
     }
     assert!(crate::free(id));
 }

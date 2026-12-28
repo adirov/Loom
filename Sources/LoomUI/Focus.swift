@@ -65,7 +65,7 @@ extension LoomView {
 
     func placeFocusRing(show: Bool = false) {
         guard let e = focused, show || focusRing.superlayer != nil else { return }
-        let ring = rustPage?.tabTarget === e ? rustPage?.tabRing() : LoomFocusTraversal.ring(around: e, in: runtime)
+        let ring = rustPage?.tabTarget === e ? rustPage?.tabRing() : LoomFocusTraversal.ring(around: e, in: runtime, drawn: projectedFrame)
         let plane = rustPage?.shownContent ?? content
         LoomLayerTransaction.begin(animated: false)
         if show {

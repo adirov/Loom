@@ -313,10 +313,7 @@ extension Screen {
         return CGRect(origin: .zero, size: size).intersection(back.bounds(CGRect(origin: .zero, size: top.size)))
     }
 
-    func canCapture(_ e: Element) -> Bool {
-        wakePages(in: e)
-        return !protects(around: e) && !protects(inside: e)
-    }
+    func canCapture(_ e: Element) -> Bool { !protects(around: e, subtree: true) && shownDocuments.values.allSatisfy { $0.canCapture($0.runtime.root) } }
 
     func wakeForPicture() {
         #if os(Linux) || os(Windows)
@@ -325,21 +322,10 @@ extension Screen {
         wakeHostedPage()
     }
 
-    private func wakePages(in e: Element) {
-        for page in documents(in: e) {
-            page.wakeHostedPage()
-            page.wakePages(in: page.runtime.root)
-        }
-        e.children.forEach(wakePages)
-    }
-
-    func protects(around e: Element) -> Bool {
-        isHeldFromCapture() || sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true
-    }
-
-    private func protects(inside e: Element) -> Bool {
-        guard !painter.leavesOutProtected else { return false }
-        return e.style.preventsCapture || documents(in: e).contains { $0.protects(inside: $0.runtime.root) } || e.children.contains(where: protects(inside:))
+    func protects(around e: Element, subtree: Bool = false) -> Bool {
+        guard permitsCapture, !painter.showsGuarded, !e.style.preventsCapture, !runtime.hasPendingChanges, let page = (runtime.pageSession ?? session.engine.hostedSession)?.handle,
+              page.observe([.string("captureAllowed"), .string(e.style.id), .bool(subtree)])?.firstFlag == true else { return true }
+        return hosting.map { $0.parent.protects(around: $0.element) } == true
     }
 
     func leavingOutProtected<T>(_ draw: () -> T) -> T {

@@ -118,13 +118,9 @@ public extension LoomView {
     }
 
     func invalidateMedia(_ matching: (String) -> Bool) {
-        var found = false
-        runtime.root.forEachDescendant { element in
-            guard element.kind == .media, matching(element.style.image) else { return }
-            element.invalidateLayout()
-            found = true
-        }
-        if found, committed { forceUpdate() }
+        layoutEngine.mediaGeneration &+= 1
+        for element in childSlots where matching(element.style.image) { element.invalidateLayout() }
+        if committed { forceUpdate() }
     }
 
     @discardableResult
@@ -265,16 +261,13 @@ extension LoomView {
         syncChildDocumentHooks()
         let changes = LoomChildDocumentChanges.compare(old, childDocuments)
         guard !changes.isEmpty else { return }
-        var affected = false
-        runtime.root.forEachDescendant { element in
-            guard element.kind == .media, let change = changes[element.style.image] else { return }
-            pendingChildViews.take(for: element)
-            if change == .replaced { replaceChildDocument(for: element) }
+        layoutEngine.mediaGeneration &+= 1
+        pendingChildViews = .init()
+        for element in childSlots where changes[element.style.image] != nil {
+            if changes[element.style.image] == .replaced { replaceChildDocument(for: element) }
             element.invalidateLayout()
-            affected = true
         }
-        guard affected, committed else { return }
-        redrawAll()
+        if committed { redrawAll() }
     }
 
     func observeVisibleRect() {

@@ -419,6 +419,25 @@ final class GlassProgramTests: XCTestCase {
         XCTAssertNil(GlassProgramBuilder(frame: GlassProgramFrame(originPixels: [0, 0], size: [10, 10])).finish())
     }
 
+    func testAnOutlineBlurSoftensTheGroupFieldAndTakesNewNormals() throws {
+        var glass = try groupGlass()
+        func passes(_ program: GlassProgram) -> [GlassProgramEntry] {
+            program.images.flatMap { image -> [GlassProgramEntry] in
+                guard case let .steps(_, steps) = image.content else { return [] }
+                return steps.map(\.entry).filter { [.unionCS, .softenCS, .normalsCS, .borderCS].contains($0) }
+            }
+        }
+        let sharp = try build(glass)
+        glass.outlineBlur = 0.1
+        XCTAssertEqual(try build(glass).encoded(), sharp.encoded())
+        glass.outlineBlur = 8
+        let soft = try build(glass)
+        XCTAssertEqual(passes(soft).filter { $0 != .borderCS }, [.unionCS, .unionCS, .softenCS, .softenCS, .normalsCS])
+        XCTAssertNotNil(soft.encoded())
+        XCTAssertEqual(MetalGlassFieldSoften(blur: 8, scale: 2)?.parameters(horizontal: false), [0, 1, 16, 3, 16])
+        XCTAssertNil(MetalGlassFieldSoften(blur: 0.2, scale: 2))
+    }
+
     func testAPathWithoutCoverageForItsFloodIsRefused() throws {
         var glass = try pathGlass(coverage: true)
         guard case var .path(outline, dark) = glass.shape else { return XCTFail() }

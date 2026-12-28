@@ -20,3 +20,18 @@ fn parts_of_an_address_are_encoded_as_foundation_does() {
         assert_eq!(percent_encoded("a", part), None);
     }
 }
+
+#[test]
+fn unchanged_addresses_borrow_the_input() {
+    for (text, part) in [
+        ("gift/model:blue", "path"),
+        ("model:blue", "segment"),
+        ("color=blue&size=1", "query"),
+        ("a/b?c", "fragment"),
+        ("example.org", "host"),
+        ("[2001:db8::1]", "host"),
+        ("Dark_Blue-1", "unreserved"),
+    ] {
+        assert!(matches!(percent_encoded(text, part), Some(std::borrow::Cow::Borrowed(value)) if value == text));
+    }
+}

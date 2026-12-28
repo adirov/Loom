@@ -207,6 +207,15 @@ impl Moving {
             blur_radius,
         }
     }
+    pub fn interval(&self) -> Option<[f64; 2]> {
+        if self.blur.is_some() { return None; }
+        let start = self.exit.map(|(at, _)| at).or_else(|| {
+            [self.opacity.map(|s| s.start), self.scale.map(|s| s.start)].into_iter()
+                .flatten().chain(self.shifts.iter().map(|s| s.start)).reduce(f64::min)
+        })?;
+        Some([start, self.end()])
+    }
+
     pub fn travels(&self) -> bool {
         self.scale.is_some() || self.blur.is_some() || !self.shifts.is_empty() || self.held != Point::default()
     }

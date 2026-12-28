@@ -125,8 +125,32 @@ impl Default for Pose {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Omission {
+    at: usize,
+    end: usize,
+    element: u32,
+    error: Error,
+}
+
+#[derive(Default)]
+struct Recovery {
+    omitted: Vec<Omission>,
+    failed: Option<Omission>,
+}
+
+impl Recovery {
+    fn retry(&mut self) -> bool {
+        let Some(item) = self.failed.take() else { return false };
+        if self.omitted.len() >= 8 || self.omitted.iter().any(|old| old.at == item.at) { return false; }
+        self.omitted.push(item);
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct Presenter {
+    recovery: Recovery,
     pose: Pose,
     clips: Vec<RoundedRect>,
     reads_below: bool,
@@ -228,6 +252,21 @@ impl Presenter {
         }
         surface.validate()?;
         let list = list.into();
+        self.recovery.omitted.clear();
+        self.recovery.failed = None;
+        loop {
+            let result = self.compile_scene(surface, revision, list, compare);
+            if result.is_ok() || !self.recovery.retry() { return result; }
+        }
+    }
+
+    fn compile_scene(
+        &mut self,
+        surface: Surface,
+        revision: Revision,
+        list: Input<'_>,
+        compare: Option<fn(&Scene, &Scene, Surface) -> Damage>,
+    ) -> Result<Damage, Error> {
         let solid_clip = list.validated_solid_clip()?;
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(surface.effects);
@@ -235,6 +274,7 @@ impl Presenter {
         super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
+        if compare.is_none() { batch.recovery = Some(std::mem::take(&mut self.recovery)); }
         batch.vector_revision = Some((revision.session, revision.resources));
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
@@ -283,6 +323,7 @@ impl Presenter {
             self.retried_media = batch.retried_media;
             self.swapped_media = batch.swapped_media;
         }
+        if let Some(recovery) = batch.recovery { self.recovery = recovery; }
         let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
         let turns = stage(|s| s.take_turns(is_refused));
         self.reads_below = stage(|s| s.layers.reads_below());
@@ -487,6 +528,7 @@ struct Batch<'a> {
     turn: std::cell::Cell<Option<Turn>>,
     arc: std::cell::Cell<Option<(loom_render::drawing::Endless, [f64; 2])>>,
     is_refused: std::cell::Cell<bool>,
+    recovery: Option<Recovery>,
     hosted_depth: usize,
     scroll_snap: [f64; 2],
     exit_space: loom_render::geometry::Affine,
@@ -542,6 +584,7 @@ impl<'a> Batch<'a> {
             turn: Default::default(),
             arc: Default::default(),
             is_refused: Default::default(),
+            recovery: None,
             hosted_depth: 0,
             scroll_snap: [0.; 2],
             exit_space: loom_render::geometry::Affine::IDENTITY,

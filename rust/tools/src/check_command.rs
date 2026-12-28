@@ -1,7 +1,11 @@
 use crate::arguments::{Arguments, OPTIONS};
-use crate::{check::Environment, docs::quote};
+use crate::{
+    check::{Environment, Report, input_files},
+    docs::quote,
+};
 use std::{
-    path::{Path, PathBuf},
+    collections::BTreeMap,
+    path::{Component, Path, PathBuf},
     process::ExitCode,
 };
 
@@ -13,6 +17,65 @@ fn check_path(path: &Path) -> std::io::Result<PathBuf> {
         return Ok(path.with_file_name(".").canonicalize()?.join(name));
     }
     path.canonicalize()
+}
+
+fn named_inputs(
+    requested: &Path,
+    resolved: &Path,
+    paths: &mut BTreeMap<PathBuf, PathBuf>,
+) -> Result<Vec<PathBuf>, String> {
+    let files = input_files(resolved)?;
+    if resolved.is_file() {
+        let shown = std::path::absolute(requested).map_err(|e| e.to_string())?;
+        if shown != resolved
+            && !shown.components().any(|part| part == Component::ParentDir)
+            && let Some(folder) = shown.parent()
+        {
+            paths.extend(
+                files
+                    .iter()
+                    .filter_map(|file| Some((file.clone(), folder.join(file.file_name()?)))),
+            );
+        }
+    }
+    Ok(files)
+}
+
+fn outcome(
+    mut report: Report,
+    paths: &BTreeMap<PathBuf, PathBuf>,
+    fix: bool,
+    dry: bool,
+    json: bool,
+) -> (bool, String) {
+    report.use_report_paths(paths);
+    (
+        report.ok(),
+        if json {
+            report.json()
+        } else {
+            report.text(fix, dry)
+        },
+    )
+}
+
+fn target(
+    env: &Environment,
+    requested: &Path,
+    path: &Path,
+    fix: bool,
+    dry: bool,
+    json: bool,
+) -> Result<(bool, String), String> {
+    let mut names = BTreeMap::new();
+    let files = named_inputs(requested, path, &mut names)?;
+    let folder = if path.is_file() {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    let report = env.run_files(&files, folder, fix, dry)?;
+    Ok(outcome(report, &names, fix, dry, json))
 }
 
 fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
@@ -35,15 +98,7 @@ fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
     }
     let path =
         check_path(Path::new(raw)).map_err(|_| format!("screen or path not found: {raw}"))?;
-    let report = env.run(&path, fix, dry)?;
-    Ok((
-        report.ok(),
-        if json {
-            report.json()
-        } else {
-            report.text(fix, dry)
-        },
-    ))
+    target(&env, Path::new(raw), &path, fix, dry, json)
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -82,33 +137,25 @@ fn repository(
         let path = screens
             .get(id)
             .ok_or_else(|| format!("screen or path not found: {id}"))?;
-        let report = env.run(&check_path(path).map_err(|e| e.to_string())?, fix, dry)?;
-        return Ok((
-            report.ok(),
-            if json {
-                report.json()
-            } else {
-                report.text(fix, dry)
-            },
-        ));
+        return target(
+            env,
+            path,
+            &check_path(path).map_err(|e| e.to_string())?,
+            fix,
+            dry,
+            json,
+        );
     }
     if screens.is_empty() {
         return Err(format!("no Loom screens in {}", root.display()));
     }
     let mut files = Vec::new();
+    let mut names = BTreeMap::new();
     for file in screens.into_values() {
-        files.extend(crate::check::input_files(
-            &check_path(&file).map_err(|e| e.to_string())?,
-        )?)
+        let path = check_path(&file).map_err(|e| e.to_string())?;
+        files.extend(named_inputs(&file, &path, &mut names)?);
     }
     files.sort();
     let report = env.run_files(&files, root, fix, dry)?;
-    Ok((
-        report.ok(),
-        if json {
-            report.json()
-        } else {
-            report.text(fix, dry)
-        },
-    ))
+    Ok(outcome(report, &names, fix, dry, json))
 }

@@ -13,6 +13,7 @@ use windows::{
     Storage::Streams::RandomAccessStreamReference,
     core::{HSTRING, Result},
 };
+use winsafe::{GetMessage, MSG};
 
 const PLAYBACK: u32 = 1;
 const DISPLAY: u32 = 1 << 1;
@@ -72,9 +73,7 @@ fn start() {
                 && CONTROLS.set(controls).is_ok()
             {
                 emit(2, 0);
-                loop {
-                    thread::park();
-                }
+                while GetMessage(&mut MSG::default(), None, 0, 0) == Ok(true) {}
             }
         });
     });
@@ -166,7 +165,7 @@ pub fn loom_transport_clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::mpsc, time::Duration};
+    use std::{env, process::Command, sync::mpsc, time::Duration};
     use windows::{
         Graphics::Imaging::BitmapDecoder,
         Media::Control::{
@@ -174,6 +173,7 @@ mod tests {
             GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
         },
     };
+    use winsafe::{EnumWindows, GetCurrentProcessId};
 
     const WAIT: Duration = Duration::from_secs(5);
     static EVENTS: Mutex<Option<mpsc::Sender<(u32, i64)>>> = Mutex::new(None);
@@ -210,6 +210,36 @@ mod tests {
             thread::sleep(WAIT / 100);
         }
         panic!("nothing changed")
+    }
+
+    #[test]
+    fn the_windows_of_the_controls_answer() {
+        const ALONE: &str = "LOOM_OPENS_CONTROLS";
+        if env::var_os(ALONE).is_none() {
+            let (_, test) = concat!(module_path!(), "::the_windows_of_the_controls_answer").split_once("::").unwrap();
+            let status = Command::new(env::current_exe().unwrap()).args(["--exact", test]).env(ALONE, "1").status().unwrap();
+            return assert!(status.success());
+        }
+        let (send, events) = mpsc::channel();
+        *EVENTS.lock().unwrap() = Some(send);
+        loom_transport_observe(receive);
+        start();
+        if events.recv_timeout(WAIT).is_err() {
+            return;
+        }
+        let (send, answers) = mpsc::channel();
+        let mut asked = 0;
+        let _ = EnumWindows(|window| {
+            if window.GetWindowThreadProcessId().1 == GetCurrentProcessId() {
+                let send = send.clone();
+                thread::spawn(move || send.send(window.GetWindowText().is_ok()));
+                asked += 1;
+            }
+            true
+        });
+        for _ in 0..asked {
+            assert!(answers.recv_timeout(WAIT).is_ok());
+        }
     }
 
     #[test]

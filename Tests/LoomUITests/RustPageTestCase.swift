@@ -46,6 +46,8 @@ class RustPageTestCase: VisibleWindowTestCase {
 
         func passTime(_ seconds: Double) { view.layer?.timeOffset += seconds }
 
+        func showFrame() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+
         func look(_ step: String, after seconds: Double = 0.45) throws {
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
             let image = try coreAnimationImage(of: XCTUnwrap(view.layer))

@@ -165,6 +165,29 @@ final class PortableChildDocumentTests: XCTestCase {
         XCTAssertEqual(view.rect(of: below).minY, child.convert(child.bounds, to: view).maxY)
     }
 
+    func testRepeatedChildrenStayWithTheirKeysWhileTheComposerWaitsForItsSibling() throws {
+        let view = try open("""
+        state swap = false
+        ZStack { for k in (swap ? [2, 1] : [1, 2]) key k { Media("card").id("same").frame(width: 80, height: 60) }
+            Media("composer:field").frame(width: 90, height: 24) }.frame(width: 120, height: 100).clip()
+        """, [:])
+        let editor = LoomHostView()
+        var cards: [LoomHostView] = [], ready = false
+        view.media = { e, _ in
+            if e.style.image == "composer:field" { return LoomViewSlot(editor) }
+            guard ready else { return nil }
+            let child = LoomHostView(); cards.append(child); return LoomViewSlot(child)
+        }
+        XCTAssertEqual(editor.frame, CGRect(x: 105, y: 188, width: 90, height: 24))
+        let slots = try XCTUnwrap(view.slots), mounted = view.pageSlots.elements
+        XCTAssertEqual(mounted.map(slots.receipt), [.pending, .pending, .ready])
+        ready = true; view.updateNow(); XCTAssertEqual(cards.count, 2)
+        XCTAssertEqual(mounted.map(slots.receipt), [.ready, .ready, .ready])
+        view.set("swap", .bool(true)); view.updateNow()
+        XCTAssertEqual(view.subviews.filter { $0 !== editor }, Array(cards.reversed()))
+        XCTAssertTrue(editor.superview === view)
+    }
+
     func testChildDocumentsAndTheMediaOfTheHostShareAView() throws {
         let hosted = LoomHostView()
         let view = try open("""

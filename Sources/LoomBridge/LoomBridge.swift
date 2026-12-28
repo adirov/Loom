@@ -5,7 +5,7 @@ public enum LoomBridgeError: Error {
 }
 
 public enum LoomPageFailure: UInt32, Error {
-    case absent = 1, busy, stale, ambiguous, invalid, unavailable, pending
+    case absent = 1, busy, stale, ambiguous, invalid, unavailable, pending, timerLimit
 }
 
 public final class LoomBridgeObject: Sendable {

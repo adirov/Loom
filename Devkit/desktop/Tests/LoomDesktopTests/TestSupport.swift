@@ -320,10 +320,7 @@ private var capture: (frame: ((Double) -> Void)?, step: (Int) -> Bool)?
 func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     capture = (frame, step)
-    defer {
-        capture = nil
-        try? FileManager.default.removeItem(at: file)
-    }
+    defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
         if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktop.frame(width, height, scale, time) }
     }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { capture?.step(Int($0)) ?? false }))

@@ -135,6 +135,15 @@ pub fn build(b: &mut Builder) {
         2,
         &[zeros(16), Binding::Target, input],
     );
+    for entry in [Entry::SoftenCS, Entry::NormalsCS] {
+        compute(
+            b,
+            Shader::Sdf,
+            entry,
+            2,
+            &[zeros(16), Binding::Target, input],
+        );
+    }
     compute(
         b,
         Shader::Flood,

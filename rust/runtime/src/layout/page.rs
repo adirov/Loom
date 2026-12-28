@@ -344,6 +344,7 @@ pub struct PageLayout {
     pub(crate) spoken_row: String,
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
+    pub nests_glass: bool,
     pub fields: FieldHost,
     pub host_texts: std::collections::HashSet<String>,
     pub nearest_rows_only: bool,
@@ -404,7 +405,6 @@ pub struct PageLayout {
     pub(crate) uncovered_texts: crate::display::UncoveredTexts,
     marked: Option<(InstanceId, MarkedText)>,
     pub(crate) found_marks: crate::display::FoundMarks,
-    pub(crate) host_layers: Map<InstanceId, Vec<crate::display::HostLayer>>,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
@@ -535,6 +535,7 @@ impl Default for PageLayout {
             spoken_row: String::new(),
             keeps_rows: false,
             reduces_transparency: false,
+            nests_glass: false,
             fields: FieldHost::PLAIN,
             host_texts: Default::default(),
             overscan: None,
@@ -593,7 +594,6 @@ impl Default for PageLayout {
             uncovered_texts: Default::default(),
             marked: None,
             found_marks: Default::default(),
-            host_layers: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
@@ -1293,6 +1293,7 @@ impl PageLayout {
 
     pub fn set_native_loops(&mut self, native: bool) {
         self.native_loops = native;
+        self.answers.native = native;
     }
 
     pub fn set_host_insets(&mut self, insets: Option<[f64; 2]>) -> bool {
@@ -2274,7 +2275,7 @@ impl PageLayout {
                 self.text_morphs.forget(e);
                 side &= !side::TEXT_MORPH;
             }
-            if counts && !self.native_loops {
+            if counts {
                 self.counters.update(e, &content(session.values(), kind, props)?.0);
                 side |= side::COUNTER;
             } else if side & side::COUNTER != 0 {

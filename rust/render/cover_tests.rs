@@ -171,6 +171,11 @@ fn glass_is_a_plate_when_transparency_is_reduced() {
         custom_tint: false,
         clip: false,
         clear: false,
+        outline_blur: None,
+        lens_depth: None,
+        elevation: None,
+        flatten: None,
+        clarity: None,
     };
     scene.glass.push((TableRange { start: 0, count: 1 }, style));
     let found = [false, true].map(|reduced| {

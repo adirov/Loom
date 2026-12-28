@@ -33,10 +33,16 @@ pub fn percent_encoded<'a>(text: &'a str, part: &str) -> Option<Cow<'a, str>> {
     let is_framed = part == "host" && text.starts_with('[') && text.ends_with(']');
     let place = PARTS[..6].iter().position(|&(name, _)| name == part)?;
     let part = 1 << if is_framed { 6 } else { place };
+    if place != 0 && !is_framed {
+        return encode(text, |_, b| STAYS[usize::from(b)] & part != 0);
+    }
     let slash = if place == 0 { text.find('/').unwrap_or(text.len()) } else { text.len() };
-    let stays = |i: usize, b: u8| {
+    encode(text, |i, b| {
         STAYS[usize::from(b)] & part != 0 || b == b':' && i > slash || is_framed && (i == 0 || i + 1 == text.len())
-    };
+    })
+}
+
+fn encode(text: &str, stays: impl Fn(usize, u8) -> bool) -> Option<Cow<'_, str>> {
     let changed = text.bytes().enumerate().filter(|&(i, b)| !stays(i, b)).count();
     if changed == 0 {
         return Some(Cow::Borrowed(text));

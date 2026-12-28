@@ -347,10 +347,13 @@ fn show_rust_page(
     draw: impl FnOnce(&mut stage::runtime_render::DesktopPages) -> Result<bool, stage::runtime_render::Error>,
 ) -> bool {
     let shown = RUST_PAGE.with_borrow_mut(|page| {
-        let is_seen = draw(page).ok()?;
+        let is_seen = draw(page).map_err(|error| page.failed(handle, error)).ok()?;
         Some((page.is_guarded(), page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY }))
     });
-    let Some((guarded, plays, wait)) = shown else { return false };
+    let Some((guarded, plays, wait)) = shown else {
+        note_rust_page_shield(true);
+        return false;
+    };
     note_rust_page_shield(guarded);
     if plays { loom_host_pace(1. / 60.) }
     if wait > 0. && wait <= SOON { loom_host_pace(wait + EARLY) } else { loom_host_wake(wait) }
@@ -399,9 +402,13 @@ pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x:
 
 #[ffi_export]
 pub fn loom_host_page_fallback(page: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
+    log_page_failure(page.to_str(), reason.to_str())
+}
+
+pub(crate) fn log_page_failure(page: &str, reason: &str) {
     use std::{ffi::OsString, fs::OpenOptions, io::Write, path::PathBuf};
     let field = |s: &str| s.chars().filter(|c| !c.is_control()).take(256).collect::<String>();
-    let row = format!("{}\t{}\n", field(page.to_str()), field(reason.to_str()));
+    let row = format!("{}\t{}\n", field(page), field(reason));
     let home = || std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|dir| {
         OsString::from(PathBuf::from(dir).join("farm/handover/rust-into-app/fallback.tsv"))
     });

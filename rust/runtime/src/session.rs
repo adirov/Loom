@@ -234,6 +234,7 @@ pub enum Event<'a> {
     Refresh,
     Animate(Curve),
     Clock(f64),
+    Timer(u64),
     #[cfg(feature = "probe")]
     ClockLimited {
         time: f64,
@@ -1800,10 +1801,6 @@ impl<'a> Session<'a> {
         self.revision
     }
 
-    pub fn next_identity(&self) -> u64 {
-        self.next_identity
-    }
-
     pub fn changed(&self) -> Option<&[u32]> {
         self.frame.changed.as_deref()
     }
@@ -2006,6 +2003,7 @@ impl<'a> Session<'a> {
 
     pub fn accepts_callback(&self, event: &Event<'_>) -> bool {
         match *event {
+            Event::Timer(id) => self.frame.timers.accepts(id),
             Event::Reply { request, branch, .. } => self.awaiting(request, branch),
             Event::Source { slot, generation, .. }
             | Event::SourceHandler { slot, generation, .. }
@@ -2414,6 +2412,9 @@ impl<'a> Session<'a> {
                     }
                 }
                 Event::Clock(time) => turn.advance(time, None, None)?,
+                Event::Timer(id) => {
+                    if turn.state.timers.accepts(id) { turn.fire_timer(id)?; }
+                }
                 #[cfg(feature = "probe")]
                 Event::ClockLimited {
                     time,

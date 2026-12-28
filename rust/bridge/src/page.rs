@@ -9,7 +9,6 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
-mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -48,7 +47,6 @@ use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct ScrollPlaces {
-    next_identity: u64,
     row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
@@ -58,11 +56,13 @@ struct LivePage {
     presented: u64,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
+    drag_revision: Option<u64>,
     scene_keys: [scene_keys::Keys; 2],
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
+    media: media_slots::Changes,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
     metrics: Measurements,
@@ -82,6 +82,7 @@ enum Reason {
     Invalid = 5,
     Unavailable = 6,
     Pending = 7,
+    TimerLimit = 8,
 }
 
 impl Reason {
@@ -165,6 +166,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         reduces_motion: flags & 4 != 0,
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
+        nests_glass: flags & 1024 != 0,
         inactive: flags & 64 != 0,
         app_active: flags & 512 != 0,
         rests: flags & 256 != 0,
@@ -749,14 +751,11 @@ impl Hosted {
     }
 
     fn media(&self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
-        let instances = session.instances();
-        let node = instances.get(instance as usize)?.node;
-        let before = instances[..instance as usize].iter().filter(|other| other.node == node).count();
+        let item = session.instances().get(instance as usize)?;
         let mut request = Vec::with_capacity(256);
         request.extend_from_slice(&offered.width.to_le_bytes());
         request.extend_from_slice(&offered.height.to_le_bytes());
-        request.extend_from_slice(&node.0.to_le_bytes());
-        request.extend_from_slice(&u32::try_from(before).ok()?.to_le_bytes());
+        request.extend_from_slice(&item.identity.0.to_le_bytes());
         host::append_element(session, instance, &mut request)?;
         let [width, height] = self.asker.ask_with(host::MEDIA, &mut request, input::size)?;
         Some(Size { width, height })
@@ -1190,9 +1189,11 @@ fn configured(
                         presented: 0,
                         audio: audio::Audio::default(),
                         selection: None,
+                        drag_revision: None,
                         scene_keys: Default::default(),
                         scrolls: ScrollPlaces::default(),
                         moves: Default::default(),
+                        media: Default::default(),
                         element_scratch: Vec::new(),
                         control_resources: Vec::new(),
                         swipe_calls: Vec::new(),
@@ -1392,11 +1393,13 @@ pub(crate) fn open_hosted(
                     presented: 0,
                     audio: audio::Audio::default(),
                     selection: None,
+                    drag_revision: None,
                     scene_keys: Default::default(),
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
                     swipe_calls: Vec::new(),
                     key_calls: Vec::new(),
+                    media: Default::default(),
                     element_scratch: Vec::new(),
                     control_resources: Vec::new(),
                     page,
@@ -1899,8 +1902,6 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
-        let has_new_media = live.scrolls.revision != revision && instances.iter()
-            .any(|instance| instance.kind == Element::Media as u8 && instance.identity.0 >= live.scrolls.next_identity);
         let scan = if live.scrolls.revision == revision {
             live.scrolls.range.clone()
         } else {
@@ -1940,12 +1941,11 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 w.floats(&[place])?;
             }
         }
+        w.0[0] |= u8::from(!moving && snapshot.display.drawing().and_then(|s| s.cleanup) == Some(due)) << 7;
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
         w.0[0] |= u8::from(!snapshot.layout.cleared_tokens().is_empty()) << 6;
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
-        w.0[0] |= u8::from(has_new_media) << 7;
         live.scrolls.row_generation = snapshot.layout.row_generation;
-        live.scrolls.next_identity = snapshot.session.next_identity();
         live.scrolls.revision = revision;
         live.scrolls.range = range;
         Some(w.0)
@@ -2959,6 +2959,63 @@ pub(crate) mod motion_tests {
         answer.id
     }
 
+    pub(crate) fn touch(id: u64, time: f64, down: bool) {
+        use loom_runtime::controls::{Point, actions::Tap, batch::{Input, TimedInput}};
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        live.surface.now = time;
+        let point = Point { x: 210., y: 680. };
+        let event = if down { Input::Press { point } } else { Input::Release { point, window_local: None, cancelled: false } };
+        live.page.step_inputs(&[], &[TimedInput { time, event }], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
+        perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn schedule(id: u64) -> (bool, f64) {
+        find::<PageHandle>(id).unwrap().lock().unwrap().as_ref().unwrap().page.motion_schedule()
+    }
+
+    pub(crate) fn nesting_page(source: &str) -> u64 {
+        let id = test_page(source);
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let surface = Surface { nests_glass: true, ..live.surface };
+        perform(live, surface, &[], &[], Output::Advance).unwrap();
+        id
+    }
+
+    pub(crate) fn change(id: u64, time: f64, value: bool) {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        live.surface.now = time;
+        perform(live, live.surface, &[Event::Set(SlotId(0), Input::Bool(value))], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn slide(id: u64, time: f64, by: f64) {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let index = live.page.named_instance("row").unwrap();
+        let layout = live.page.snapshot().unwrap().layout;
+        let element = layout.identity(layout.element(index as usize).unwrap());
+        let slide = loom_runtime::display::RowSlide {
+            offset: Some([0., by]), fades: true, height: None, start: time, curve: loom_motion::Curve::named("linear", 1., 0.),
+        };
+        live.page.slide_rows([(element, slide)]);
+        live.surface.now = time;
+        perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn rect(id: u64, name: &str) -> loom_runtime::model::Frame {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let page = &mut guard.as_mut().unwrap().page;
+        let index = page.named_instance(name).unwrap();
+        page.inspected_frame(index).unwrap()
+    }
+
     pub(crate) fn show_with_image(id: u64, name: &str, size: Size) {
         let handle = find::<PageHandle>(id).unwrap();
         let mut guard = handle.lock().unwrap();
@@ -3252,13 +3309,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 8]), Some([false; 8])));
-        assert_eq!(read(511), Some([true; 8]));
+        assert_eq!((read(0), read(16)), (Some([false; 10]), Some([false; 10])));
+        assert_eq!(read(2047), Some([true; 10]));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {

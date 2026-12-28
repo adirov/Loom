@@ -54,7 +54,10 @@ final class LoomChildDocumentControl: LoomHostProvider {
 }
 
 extension LoomView {
-    public func childView(id: String) -> LoomView? { element(id: id).flatMap(childDocumentControl)?.child }
+    public func childView(id: String) -> LoomView? {
+        let matches = childSlots.filter { $0.style.id == id }
+        return matches.count == 1 ? childDocumentControl(of: matches[0])?.child : nil
+    }
 
     func makeChildDocumentControl(_ e: Element) -> LoomNativeControl? {
         guard let spec = childDocuments[e.style.image] else { return nil }
@@ -62,14 +65,14 @@ extension LoomView {
         return LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
     }
 
-    func measureChildDocument(_ e: Element, maxWidth: CGFloat) -> CGSize? {
+    func measureChildDocument(_ e: Element, maxWidth: CGFloat, slot: Element? = nil) -> CGSize? {
         guard let spec = childDocuments[e.style.image] else { return nil }
-        let control: LoomChildDocumentControl
-        if let made = childDocumentControl(of: e) ?? pendingChildViews.control(for: e) {
+        let control: LoomChildDocumentControl, target = slot ?? e
+        if let made = childDocumentControl(of: target) ?? pendingChildViews.control(for: target) {
             control = made
         } else {
             control = LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
-            pendingChildViews.hold(control, for: e)
+            pendingChildViews.hold(control, for: target)
         }
         control.write(e.style.embedState)
         let width = LoomChildDocumentPolicy.measurementWidth(maxWidth)

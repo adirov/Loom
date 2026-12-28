@@ -140,8 +140,8 @@ impl Formats {
                 short_time,
                 full_duration,
                 clock: chosen_locale("LOOM_CLOCK_LOCALE", "LC_TIME", English::named),
-                zone: Zone::chosen(&["LOOM_TIMEZONE", "TZ"]),
-                local: Zone::chosen(&["TZ"]),
+                zone: Zone::chosen(&["LOOM_TIMEZONE", "TZFILE", "TZ"]),
+                local: Zone::chosen(&["TZFILE", "TZ"]),
             })
         })
     }

@@ -810,9 +810,41 @@ impl Painter<'_> {
         canvas: Canvas,
     ) -> Result<(), Error> {
         let mut at = range.start;
+        let result = self.draw_range(batch, range.clone(), canvas, &mut at);
+        if let Err(error @ (Error::Effect | Error::Resource | Error::Index | Error::Geometry | Error::SegmentsGlass)) = result
+            && batch.hosted_depth == 0
+            && let Some(recovery) = &mut batch.recovery
+            && let Some(command) = self.scene.commands.get(at)
+        {
+            let limit = match command.step {
+                Step::Group { effect, end } => {
+                    if recovery.failed.is_some() && !matches!(effect, Effect::Mask { .. } | Effect::Capture(_) | Effect::AlphaFilter(_)) { return result; }
+                    end as usize
+                }
+                _ if recovery.failed.is_none() => at + 1,
+                _ => return result,
+            };
+            if at < limit && limit <= range.end {
+                recovery.failed = Some(super::Omission { at, end: limit, element: command.element, error });
+            }
+        }
+        result
+    }
+
+    fn draw_range(&mut self, batch: &mut Batch<'_>, range: std::ops::Range<usize>, canvas: Canvas, current: &mut usize) -> Result<(), Error> {
+        let mut at = range.start;
         let range_end = range.end;
         while at < range.end {
+            *current = at;
             batch.spend(1)?;
+            if batch.hosted_depth == 0
+                && let Some(recovery) = &batch.recovery
+                && let Some(item) = recovery.omitted.iter().find(|item| item.at == at)
+            {
+                if item.end > range_end { return Err(Error::Group); }
+                at = item.end;
+                continue;
+            }
             let scene = self.scene;
             if batch.marks.depth > 0 {
                 batch.marks.note(at);
@@ -2810,7 +2842,7 @@ impl Painter<'_> {
                 batch.swap_media.push(source);
             }
         }
-        if matches!(kind, Kind::Media | Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
+        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
             && let Some(fills) = self.frame.resources.step_fills(instance)
         {
             if kind == Kind::PieChart
@@ -3505,6 +3537,7 @@ fn the_flat_glass_setting_keeps_the_panel_fill() {
     let style = GlassStyle {
         lens: false, baked: false, dark: false, follows_system: true, radius: None, tint: None, strength: 1.,
         border: false, shadow: false, force_blur: false, custom_tint: false, clip: false, clear: false,
+        outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
     };
     scene.commands.push(drawing::Command { element: 0, instance: 0, step: Step::Fill { shell, color } });
     scene.glass.push((TableRange { start: 0, count: 1 }, style));
@@ -3520,6 +3553,50 @@ fn the_flat_glass_setting_keeps_the_panel_fill() {
     set_window_effects(effects);
     let flat = std::env::var_os("LOOM_GLASS").is_some_and(|v| v == "flat");
     assert_eq!(matches!(built.items()[0].shape, host::Shape::Quad(..)), flat);
+}
+
+#[cfg(feature = "capture")]
+#[test]
+fn a_rejected_group_never_draws_its_children_or_loses_its_siblings() {
+    let _guard = crate::desktop::media::tests::exclusive();
+    let mut scene = Scene::default();
+    let frame = Frame { x: 0., y: 0., width: 10., height: 10. };
+    let fill = |x| Step::Fill {
+        shell: Shell { frame: Frame { x, ..frame }, radii: [0.; 4], smooth: false },
+        color: [1., 0., 0., 1.],
+    };
+    let capture = Step::Group { effect: Effect::Capture(frame), end: 3 };
+    scene.commands = [fill(0.), capture, fill(12.), fill(24.)].into_iter().enumerate()
+        .map(|(index, step)| drawing::Command { element: index as u32, instance: index as u32, step }).collect();
+    let input = RuntimeFrame { display: &Default::default(), resources: &() };
+    let mut local = host::Stage::default();
+    host::swap(&mut local);
+    host::begin(host::rect(0., 0., 64., 64.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    batch.recovery = Some(Default::default());
+    let refused = page(&mut batch, input, &scene, Affine::IDENTITY, 1.);
+    host::swap(&mut local);
+    host::retire(&mut local);
+    let mut recovery = batch.recovery.take().unwrap();
+    assert_eq!(refused, Err(Error::Effect));
+    assert!(recovery.retry());
+    assert_eq!(recovery.omitted.len(), 1);
+    assert_eq!(recovery.omitted[0].element, 1);
+    let mut local = host::Stage::default();
+    host::swap(&mut local);
+    host::begin(host::rect(0., 0., 64., 64.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    batch.recovery = Some(recovery);
+    let result = page(&mut batch, input, &scene, Affine::IDENTITY, 1.);
+    let built = host::end();
+    host::swap(&mut local);
+    assert_eq!(result, Ok(()));
+    assert_eq!(built.items().len(), 2);
+    let positions: Vec<_> = built.items().iter().map(|item| {
+        let host::Shape::Quad(bounds, ..) = item.shape else { panic!() };
+        f32::from(bounds.origin.x)
+    }).collect();
+    assert_eq!(positions, [0., 24.]);
 }
 
 #[cfg(feature = "capture")]

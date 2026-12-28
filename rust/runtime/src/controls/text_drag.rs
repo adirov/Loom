@@ -138,7 +138,7 @@ impl TextDrag {
     }
 
     pub fn lift(&mut self, point: Point) -> bool {
-        self.is_active |= (point.x - self.start.x).hypot(point.y - self.start.y) >= THRESHOLD;
+        self.is_active = self.is_active || (point.x - self.start.x).hypot(point.y - self.start.y) >= THRESHOLD;
         self.is_active
     }
 

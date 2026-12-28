@@ -15,6 +15,11 @@ public struct LoomGlassSpecPolicy: Equatable {
     public let clear: Bool
     public let clip: Bool
     public let contentLensing: Bool
+    public let outlineBlur: CGFloat?
+    public let lensDepth: CGFloat?
+    public let elevation: CGFloat?
+    public let flatten: CGFloat?
+    public let clarity: CGFloat?
 
     public init(_ value: Value, cornerRadius: CGFloat, darkTheme: Bool, backgroundLightness: @autoclosure () -> CGFloat) {
         let fields: LoomRecord?
@@ -46,6 +51,11 @@ public struct LoomGlassSpecPolicy: Equatable {
         clear = fields?["style"]?.text == "clear"
         clip = flag("clip")
         contentLensing = flag("contentLensing")
+        outlineBlur = number("outlineBlur").map { max(0, min(64, $0)) }
+        lensDepth = number("lensDepth").map { max(0, min(256, $0)) }
+        elevation = number("elevation").map { max(0, min(1, $0)) }
+        flatten = number("flatten").map { max(0, min(1, $0)) }
+        clarity = number("clarity").map { max(0, min(1, $0)) }
     }
 
     public func tint(_ own: [Double]?, base: (_ appearance: String?) -> [Double]?) -> [Double]? {

@@ -130,8 +130,15 @@ impl PageLayout {
             .map(|c| (c.old.as_str(), c.tint, c.progress))
     }
 
+    pub(super) fn content_cleanup(&self) -> Option<f64> {
+        if !self.native_loops { return None; }
+        self.image_fades.changes.values().filter_map(|fade| Some(fade.start? + fade.duration))
+            .chain(self.counters.cleanup()).reduce(f64::min)
+    }
+
     pub(crate) fn content_moving(&self) -> bool {
-        !self.native_loops && self.text_morphing() || self.uncovered_texts.moves() || self.text_paths.moving || self.text_rolls.moving || self.counters_moving() || self.step_scales.moving || self.charts.shaking() || !self.image_fades.changes.is_empty()
+        !self.native_loops && (self.text_morphing() || self.counters_moving() || !self.image_fades.changes.is_empty())
+            || self.uncovered_texts.moves() || self.text_paths.moving || self.text_rolls.moving || self.step_scales.moving || self.charts.shaking()
     }
 }
 

@@ -59,6 +59,10 @@ impl<T> Default for Retiring<T> {
 }
 
 impl<T> Retiring<T> {
+    pub fn moving(&self, id: u64) -> Option<(&Moving, &T)> {
+        self.layers.get(&id).map(|layer| (&layer.motion, &layer.visual))
+    }
+
     pub fn keep(&mut self, leaving: Leaving, retired: Retired<T>) {
         let id = leaving.element;
         if self.layers.insert(id, retired).is_some() {

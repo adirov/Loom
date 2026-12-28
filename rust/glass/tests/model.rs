@@ -1,8 +1,16 @@
+use loom_glass::builder::{Builder, Frame, Glass, Member, Shape};
 use loom_glass::disc_placement::{Ease, Placement, Term, Weighted};
+use loom_glass::field_passes::FieldSoften;
+use loom_glass::layout::{BACKDROP_CLARITY, COUNT};
+use loom_glass::plan::Plan;
+use loom_glass::program::{Entry, Program, Shader};
 use loom_glass::sdf::{self, Step};
 use loom_glass::segments::{SegmentSize, SegmentedLayout};
 use loom_glass::spring::{Spring, SpringValue};
-use loom_glass::{Point, half_round, swift_max, swift_min};
+use loom_glass::{
+    Element, Foreground, Number, Point, PyramidPlan, Recipe, Rect, Scene, Size, half_round, pack,
+    swift_max, swift_min,
+};
 
 #[test]
 fn half_precision_rounding() {
@@ -573,4 +581,194 @@ fn disc_placement_matches_brute_force_across_terms_ties_and_edges() {
         edge_place.best(60.0, 6.0, [1.0, 1.1, 1.0], ease, &edge_terms),
         brute_best(400.0, 400.0, &sym_xs, &sym_ys, &sym_rects, &edge_discs, 60.0, 6.0, [1.0, 1.1, 1.0], ease, &edge_terms),
     );
+}
+
+fn group_glass() -> Glass {
+    let frames = [
+        Rect::new(100.0, 110.0, 80.0, 40.0),
+        Rect::new(160.0, 130.0, 110.0, 80.0),
+    ];
+    let scene = Recipe::default().scene(
+        "group",
+        Size::new(400.0, 300.0),
+        2.0,
+        &[(Rect::new(100.0, 110.0, 170.0, 100.0), 0.0)],
+        1.0,
+    );
+    let mut glass = Glass::new(Plan::new(&scene, 8.0).unwrap());
+    let boxed = |r: Rect| [r.x, r.y, r.width, r.height];
+    glass.shape = Shape::Group {
+        members: frames
+            .iter()
+            .map(|frame| Member::Rounded(Element::new(*frame, 20.0), boxed(*frame)))
+            .collect(),
+        rect: [80.0, 90.0, 210.0, 140.0],
+        smoothness: 8.0,
+        clamp: 52.0,
+    };
+    glass
+}
+
+fn program_of(glass: &Glass) -> Program {
+    let mut builder = Builder::new(Frame::window(glass.plan.root_pixels));
+    assert!(builder.glass(glass, None));
+    builder.finish().unwrap().clone()
+}
+
+#[test]
+fn an_outline_blur_softens_the_group_field_and_takes_new_normals() {
+    let steps_of = |bytes: &[u8], entry: Entry| {
+        let needle: Vec<u8> = [Shader::Sdf as u32, entry as u32]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        bytes.windows(needle.len()).filter(|w| *w == needle).count()
+    };
+    let mut glass = group_glass();
+    let sharp = program_of(&glass).encoded().unwrap();
+    glass.outline_blur = 0.1;
+    assert_eq!(program_of(&glass).encoded().unwrap(), sharp);
+    glass.outline_blur = 8.0;
+    let soft = program_of(&glass).encoded().unwrap();
+    for (entry, before, after) in [
+        (Entry::UnionCS, 2, 2),
+        (Entry::SoftenCS, 0, 2),
+        (Entry::NormalsCS, 0, 1),
+    ] {
+        assert_eq!(steps_of(&sharp, entry), before, "{entry:?}");
+        assert_eq!(steps_of(&soft, entry), after, "{entry:?}");
+    }
+    let soften = FieldSoften::new(8.0, 2.0).unwrap();
+    assert_eq!(soften.parameters(false), [0.0, 1.0, 16.0, 3.0, 16.0]);
+    assert!(FieldSoften::new(0.2, 2.0).is_none());
+}
+
+#[test]
+fn clarity_stays_out_of_the_uniforms_a_program_binds() {
+    let mut glass = group_glass();
+    let count = |glass: &Glass, floats: usize| {
+        let bytes = program_of(glass).encoded().unwrap();
+        let needle: Vec<u8> = [5u32, floats as u32]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        bytes.windows(needle.len()).filter(|w| *w == needle).count()
+    };
+    assert_eq!(COUNT, 333);
+    assert!(count(&glass, BACKDROP_CLARITY) > 0);
+    assert_eq!(count(&glass, COUNT), 0);
+    std::sync::Arc::make_mut(&mut glass.plan.root)
+        .inputs
+        .numbers
+        .set(Number::BackdropClarity, 0.5);
+    assert_eq!(count(&glass, COUNT), 0);
+}
+
+fn reference_scene(recipe: &Recipe, frame: Rect) -> Scene {
+    recipe.scene("", Size::new(400.0, 300.0), 2.0, &[(frame, 12.0)], 1.0)
+}
+
+#[test]
+fn elevation_sets_the_drop_shadow_instead_of_the_size() {
+    let mut recipe = Recipe {
+        elevation: Some(1.0),
+        ..Recipe::default()
+    };
+    let lifted = recipe.inputs(40.0, 2.0);
+    assert_eq!(lifted.num(Number::ShadowRadius), 24.0);
+    assert!((lifted.num(Number::ShadowOpacity) - 0.4).abs() < 1e-9);
+    recipe.elevation = Some(0.0);
+    let flat = recipe.inputs(400.0, 2.0);
+    assert_eq!(flat.num(Number::ShadowRadius), 4.0);
+    assert!((flat.num(Number::ShadowOpacity) - 0.04).abs() < 1e-9);
+    assert_eq!(
+        flat.num(Number::BlurOpacity0),
+        Recipe::default()
+            .inputs(400.0, 2.0)
+            .num(Number::BlurOpacity0)
+    );
+}
+
+#[test]
+fn the_margin_grows_only_for_a_shadow_that_outreaches_it() {
+    for dark in [false, true] {
+        for step in 0..=1120 {
+            let m = 20.0 + f64::from(step) / 4.0;
+            let mut recipe = Recipe {
+                dark,
+                ..Recipe::default()
+            };
+            let own = reference_scene(&recipe, Rect::new(0.0, 0.0, m, m));
+            let margin = if own.inputs.num(Number::BleedOpacity) > 0.0 {
+                own.inputs.num(Number::BleedAmount)
+            } else {
+                swift_max(16.0, m / 4.0)
+            };
+            assert_eq!(own.margin_width, margin, "{m}");
+            recipe.elevation = Some(1.0);
+            let lifted = reference_scene(&recipe, Rect::new(0.0, 0.0, m, m));
+            assert_eq!(lifted.shadow_reach(), 56.0);
+            assert!(lifted.margin_width >= 56.0);
+            assert!(lifted.margin_width >= own.margin_width);
+        }
+    }
+}
+
+#[test]
+fn backdrop_clarity_occupies_its_own_uniform() {
+    let mut scene = reference_scene(&Recipe::default(), Rect::new(100.0, 75.0, 200.0, 150.0));
+    let geometry = PyramidPlan::new(&scene).geometry();
+    let plain = pack(&scene, &geometry);
+    scene.inputs.numbers.set(Number::BackdropClarity, 0.5);
+    let clear = pack(&scene, &geometry);
+    let changed: Vec<usize> = (0..COUNT).filter(|&i| plain[i] != clear[i]).collect();
+    assert_eq!(changed, [BACKDROP_CLARITY]);
+    assert_eq!(clear[BACKDROP_CLARITY], 0.5);
+    assert!(!PyramidPlan::new(&scene).no_base_mip);
+}
+
+#[test]
+fn content_displacement_bends_to_the_given_depth_without_aberration() {
+    let bend = Foreground::content_displacement(40.0);
+    assert_eq!(
+        (
+            bend.refraction_amount,
+            bend.refraction_height,
+            bend.refraction_offset,
+            bend.aberration_amount
+        ),
+        (-40.0, 40.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        Foreground::content_displacement(0.0).refraction_height,
+        0.001
+    );
+}
+
+#[test]
+fn flattening_moves_the_face_toward_grey_and_dims_the_rim() {
+    let plain = reference_scene(&Recipe::default(), Rect::new(100.0, 75.0, 200.0, 150.0));
+    let mut scene = plain.clone();
+    scene.flatten(0.0);
+    assert_eq!(
+        scene.inputs.num(Number::BleedOpacity),
+        plain.inputs.num(Number::BleedOpacity)
+    );
+    scene.flatten(1.0);
+    for (number, value) in [
+        (Number::FaceColorMatrixBlack, 0.105),
+        (Number::FaceColorMatrixWhite, 0.285),
+        (Number::FaceColorMatrixSaturation, 1.0),
+        (Number::BlurOpacity0, 0.0),
+        (Number::BleedOpacity, 0.0),
+        (Number::InnerRefractionAmount, 0.0),
+    ] {
+        assert!(
+            (scene.inputs.num(number) - value).abs() < 1e-9,
+            "{number:?}"
+        );
+    }
+    let (before, after) = (plain.rim.unwrap(), scene.rim.unwrap());
+    assert!((after.key_amount - before.key_amount * 0.45).abs() < 1e-9);
+    assert!((after.fill_amount - before.fill_amount * 0.45).abs() < 1e-9);
 }

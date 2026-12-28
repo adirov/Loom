@@ -78,7 +78,9 @@ pub(crate) struct Entrances {
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
     styled: Members,
-    pub(super) time: f64,
+    pub(crate) time: f64,
+    pub(crate) retained: bool,
+    pub(crate) hosted: bool,
     pub(crate) update_duration: f64,
     pub(crate) timer_pending: bool,
     running: f64,
@@ -194,11 +196,51 @@ impl Entrances {
         if self.active.is_empty() && self.slides.is_empty() {
             return None;
         }
-        let own = self.active.get(&e).map(|moving| moving.pose(self.time));
+        self.at(e, self.time)
+    }
+
+    fn at(&self, e: u32, time: f64) -> Option<Pose> {
+        let own = self.active.get(&e).map(|moving| moving.pose(time));
         match self.slides.get(&e) {
-            Some(slide) => slide.pose(own, self.time),
+            Some(slide) => slide.pose(own, time),
             None => own,
         }
+    }
+
+    pub(super) fn interval(&self, e: u32) -> Option<[f64; 2]> {
+        if !self.hosted { return None; }
+        let slide = self.slides.get(&e);
+        let active = self.active.get(&e);
+        match (active, slide) {
+            (Some(moving), Some(slide)) => {
+                let (a, b) = (moving.interval()?, slide.interval()?);
+                Some([a[0].min(b[0]), a[1].max(b[1])])
+            }
+            (Some(moving), None) => moving.interval(),
+            (None, Some(slide)) => slide.interval(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn playback(&self, e: u32, size: f64) -> Option<super::Loop> {
+        let span = self.interval(e)?;
+        let mut tracks = super::finite::Tracks { entrance: true, ..Default::default() };
+        tracks.pose(span, size, |time| self.at(e, time).map_or([1., 1., 0., 0.], |pose| {
+            [pose.opacity, pose.scale, pose.offset.x, pose.offset.y]
+        }));
+        Some(tracks.play(super::LoopPart::Turn))
+    }
+
+    pub(crate) fn projected(&self) -> impl Iterator<Item = (u32, Pose)> + '_ {
+        let slides = self.slides.keys().filter(|e| !self.active.contains_key(*e));
+        self.active.keys().chain(slides).filter_map(|&e| {
+            self.interval(e)?;
+            Some((e, self.pose(e)?))
+        })
+    }
+
+    pub(super) fn cleanup(&self) -> Option<f64> {
+        self.active.keys().chain(self.slides.keys()).filter_map(|&e| Some(self.interval(e)?[1])).reduce(f64::min)
     }
 
     #[inline(always)]
@@ -267,6 +309,11 @@ impl PageLayout {
 
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
+    pub(crate) fn needs_entrance_frames(&self) -> bool {
+        self.entrances.active.keys().any(|&e| self.entrances.interval(e).is_none())
+            || self.matching.needs_frames() || self.row_flights.iter().any(|r| r.moving())
+    }
+
     fn fade_moved_rows(&mut self, time: f64) {
         let (coming, seconds) = self.start_row_moves(time);
         self.row_moves.start_ghosts(time);
@@ -298,6 +345,7 @@ impl PageLayout {
         self.entrances.paths.clear();
         if let Some(stage) = stage
             && self.begin_slides(stage.time)
+            && self.entrances.slides.keys().any(|&e| self.entrances.interval(e).is_none())
         {
             *wake = Some(FRAME);
         }
@@ -370,7 +418,7 @@ impl PageLayout {
         for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
             self.entrances.paths.insert_way(&self.layout.tree, e);
         }
-        *wake = self.entrances.active.iter().map(|(&e, moving)| {
+        *wake = self.entrances.active.iter().filter(|(e, _)| self.entrances.interval(**e).is_none()).map(|(&e, moving)| {
             if self.is_near_view(e, size) { FRAME } else { (moving.end() - stage.time).max(FRAME) }
         }).reduce(f64::min).or(*wake);
     }

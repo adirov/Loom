@@ -1,8 +1,8 @@
 use crate::field_passes::{
-    FieldImage, FieldPass, FieldPasses, FieldUnion, distances, rounded_parameters,
+    FieldImage, FieldPass, FieldPasses, FieldSoften, FieldUnion, distances, rounded_parameters,
 };
 use crate::glow::{NOISE, NOISE_SIDE, SHADOW_TEXELS, SHADOWS};
-use crate::layout::COUNT;
+use crate::layout::{BACKDROP_CLARITY, COUNT};
 use crate::overlays::{pack_foreground_aspect, pack_foreground_content};
 use crate::pack::{self, pack_tint};
 use crate::plan::Plan;
@@ -131,6 +131,7 @@ pub struct Glass {
     pub press: Vec<Press>,
     pub parts: Parts,
     pub lit: Option<Vec<usize>>,
+    pub outline_blur: f64,
 }
 
 impl Glass {
@@ -144,6 +145,7 @@ impl Glass {
             press: Vec::new(),
             parts: Parts::WHOLE,
             lit: None,
+            outline_blur: 0.0,
         }
     }
 }
@@ -647,7 +649,7 @@ impl Builder {
         [
             source,
             Binding::LinearSampler,
-            Binding::Uniform(u),
+            Binding::Uniform(&u[..BACKDROP_CLARITY]),
             Binding::Uniform(v),
             Binding::Image(image),
             Binding::Uniform(field.map_or(&DEFAULT_FIELD_RECT, |f| &f.rect)),
@@ -954,6 +956,7 @@ impl Builder {
         rect: [f64; 4],
         smoothness: f64,
         clamp: f64,
+        blur: f64,
         plan: &Plan,
     ) -> Option<Field> {
         let scale = plan.root.scale;
@@ -968,7 +971,7 @@ impl Builder {
             .collect();
         let union = FieldUnion::new(&members, rect4(rect), smoothness, clamp, scale)?;
         let size = [union.width as i64, union.height as i64];
-        let own = [Texture::new(size[0], size[1], Format::Rgba16Float); 2];
+        let mut own = vec![Texture::new(size[0], size[1], Format::Rgba16Float); 2];
         let clear = pad::<16>(&[clamp as f32]);
         let mut inner = vec![self.compute(
             Shader::Sdf,
@@ -1029,7 +1032,39 @@ impl Builder {
                 size,
             ));
         }
-        let border = self.bordered(Binding::Texture(union.result() as i64), size);
+        let mut result = union.result() as i64;
+        if let Some(soften) = FieldSoften::new(blur, scale) {
+            let spare = own.len() as i64;
+            own.push(own[0]);
+            for (horizontal, from, into) in [(true, result, spare), (false, spare, 1 - result)] {
+                let values = pad::<16>(&soften.parameters(horizontal));
+                inner.push(self.compute(
+                    Shader::Sdf,
+                    Entry::SoftenCS,
+                    &[
+                        Binding::Uniform(&values),
+                        Binding::Target,
+                        Binding::Texture(from),
+                    ],
+                    Target::Texture(into, 0),
+                    size,
+                ));
+            }
+            let values = pad::<16>(&[FieldSoften::NORMAL_STEP]);
+            inner.push(self.compute(
+                Shader::Sdf,
+                Entry::NormalsCS,
+                &[
+                    Binding::Uniform(&values),
+                    Binding::Target,
+                    Binding::Texture(1 - result),
+                ],
+                Target::Texture(spare, 0),
+                size,
+            ));
+            result = spare;
+        }
+        let border = self.bordered(Binding::Texture(result), size);
         inner.push(border);
         Some(self.field(plan, rect, size, &own, &inner))
     }
@@ -1096,10 +1131,12 @@ impl Builder {
                 rect,
                 smoothness,
                 clamp,
-            } => match self.group_field(members, *rect, *smoothness, *clamp, plan) {
-                Some(field) => Some(field),
-                None => return self.fail(),
-            },
+            } => {
+                match self.group_field(members, *rect, *smoothness, *clamp, g.outline_blur, plan) {
+                    Some(field) => Some(field),
+                    None => return self.fail(),
+                }
+            }
         };
         let mut lit_field = None;
         if scene.content_fill.is_some()
@@ -1114,7 +1151,7 @@ impl Builder {
             ) = (&g.lit, &g.shape)
         {
             let chosen: Vec<Member> = lit.iter().map(|i| members[*i].clone()).collect();
-            match self.group_field(&chosen, *rect, *smoothness, *clamp, plan) {
+            match self.group_field(&chosen, *rect, *smoothness, *clamp, g.outline_blur, plan) {
                 Some(field) => lit_field = Some(field),
                 None => return self.fail(),
             }

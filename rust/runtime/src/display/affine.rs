@@ -37,7 +37,7 @@ impl Affine {
 
     pub fn inverse(self) -> Option<Self> {
         let k = self.a * self.d - self.b * self.c;
-        if !k.is_finite() || k.abs() < 1e-12 {
+        if !k.is_finite() || k.abs() < 1e-12 || !self.tx.is_finite() || !self.ty.is_finite() {
             return None;
         }
         Some(Self {

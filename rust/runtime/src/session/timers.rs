@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 #[derive(Clone)]
 pub(super) struct Timer {
     kind: u8,
+    hosted: bool,
     key: Option<String>,
     pub deadline: f64,
     #[cfg(feature = "probe")]
@@ -27,10 +28,27 @@ impl Timer {
 #[derive(Clone, Default)]
 pub(super) struct Timers {
     sequence: u64,
+    hosted: bool,
     entries: BTreeMap<u64, Timer>,
 }
 
+impl Session<'_> {
+    pub fn host_timers(&mut self, enabled: bool) {
+        self.frame.timers.hosted = enabled;
+    }
+}
+
 impl Timers {
+    pub(super) fn accepts(&self, id: u64) -> bool {
+        self.entries.get(&id).is_some_and(|timer| timer.hosted)
+    }
+
+    fn cancel(&mut self, id: u64, effects: &mut Vec<Effect>) {
+        if self.entries.remove(&id).is_some_and(|timer| timer.hosted) {
+            effects.push(Effect::Timer { id, schedule: None });
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.entries.clear();
     }
@@ -49,6 +67,7 @@ impl Timers {
         Ok(Self {
             entries,
             sequence: self.sequence,
+            hosted: self.hosted,
         })
     }
     pub(super) fn sweep(&mut self, sweep: &mut crate::values::Sweep<'_>) {
@@ -59,6 +78,7 @@ impl Timers {
     pub(super) fn next(&self) -> Option<(u64, f64, u64)> {
         self.entries
             .iter()
+            .filter(|(_, timer)| !timer.hosted)
             .min_by(|a, b| {
                 a.1.deadline
                     .total_cmp(&b.1.deadline)
@@ -89,7 +109,7 @@ impl Turn<'_, '_> {
                 .strip_prefix("loom-timer:")
                 .and_then(|s| s.parse::<u64>().ok());
             if let Some(id) = id {
-                self.state.timers.entries.remove(&id);
+                self.state.timers.cancel(id, &mut self.state.effects);
             }
         }
         Ok(())
@@ -146,7 +166,7 @@ impl Turn<'_, '_> {
                     }
                     return Ok(());
                 }
-                timers.entries.remove(&existing);
+                timers.cancel(existing, &mut self.state.effects);
             }
             if timers.entries.len() < limit {
                 let min = match (kind, self.trust) {
@@ -166,10 +186,14 @@ impl Turn<'_, '_> {
                 }
                 #[cfg(feature = "probe")]
                 let clock_order = self.state.pending.issue_clock_order(self.hosts)?;
+                if timers.hosted {
+                    self.state.effects.push(Effect::Timer { id, schedule: Some((kind, interval)) });
+                }
                 timers.entries.insert(
                     id,
                     Timer {
                         kind,
+                        hosted: timers.hosted,
                         key: name,
                         deadline,
                         #[cfg(feature = "probe")]
@@ -203,6 +227,9 @@ impl Turn<'_, '_> {
             .entries
             .remove(&id)
             .ok_or(Error::InvalidReference)?;
+        if timer.hosted && timer.kind != 1 {
+            self.state.effects.push(Effect::Timer { id, schedule: None });
+        }
         if timer.kind == 3 {
             return Ok(());
         }

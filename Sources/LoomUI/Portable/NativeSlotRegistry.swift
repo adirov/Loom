@@ -1,7 +1,11 @@
 import Foundation
+import LoomBridge
 import LoomCore
 
 public final class LoomNativeSlotRegistry {
+    enum Receipt { case pending, ready }
+    func receipt(for element: Element) -> Receipt { host(of: element) == nil ? .pending : .ready }
+
     private final class Slot {
         let element: Element
         var control: LoomNativeControl?
@@ -15,11 +19,7 @@ public final class LoomNativeSlotRegistry {
 
         init(_ element: Element) { self.element = element }
 
-        func adopt(_ control: LoomNativeControl) {
-            self.control = control
-            isAdopted = true
-            playing = nil
-        }
+        func adopt(_ control: LoomNativeControl) { (self.control, isAdopted, playing) = (control, true, nil) }
 
         func takesUpdate(_ theme: LoomTheme) -> Bool {
             let stamp = LoomHostedStamp(style: element.styleStamp, theme: theme.identity, size: frame.size)
@@ -30,12 +30,8 @@ public final class LoomNativeSlotRegistry {
         }
 
         func takePlayback(from previous: Slot) {
-            if previous.control === control {
-                playing = previous.playing
-                previous.playing = false
-            } else {
-                previous.setPlaying(false)
-            }
+            guard previous.control === control else { return previous.setPlaying(false) }
+            (playing, previous.playing) = (previous.playing, false)
         }
 
         func setPlaying(_ value: Bool) {
@@ -157,10 +153,7 @@ public final class LoomNativeSlotRegistry {
                   let host = slot.host, player.mountHost === host else { continue }
             let plays = playable(slot.element, host, player)
             if !plays { slot.visibleSince = 0 }
-            if plays, !slot.isPlaying, !admits(host, &slot.visibleSince) {
-                waits = true
-                continue
-            }
+            if plays, !slot.isPlaying, !admits(host, &slot.visibleSince) { waits = true; continue }
             slot.setPlaying(plays)
         }
         return waits
@@ -170,10 +163,7 @@ public final class LoomNativeSlotRegistry {
 
     public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
     public func hosts(within container: Element) -> [LoomHost] {
-        owners.values.compactMap { slot in
-            guard let host = slot.host, LoomShakeMotion.isDescendant(slot.element, of: container) else { return nil }
-            return host
-        }
+        owners.values.compactMap { LoomShakeMotion.isDescendant($0.element, of: container) ? $0.host : nil }
     }
     func element(of host: LoomHost) -> Element? { owners[ObjectIdentifier(host)]?.element }
 
@@ -215,9 +205,7 @@ public final class LoomNativeSlotRegistry {
         return release(element)
     }
 
-    func hitPolicy(for host: LoomHost) -> LoomNativeHitPolicy {
-        owners[ObjectIdentifier(host)]?.control?.hitPolicy ?? .view
-    }
+    func hitPolicy(for host: LoomHost) -> LoomNativeHitPolicy { owners[ObjectIdentifier(host)]?.control?.hitPolicy ?? .view }
 
     private func remove(_ host: LoomHost) {
         let holder = (host as? LoomPlatformView)?.superview
@@ -231,5 +219,70 @@ public final class LoomNativeSlotRegistry {
         owners.removeValue(forKey: ObjectIdentifier(host))
         remove(host)
         if slot.host == nil { slot.setPlaying(false) }
+    }
+}
+
+struct LoomPageSlots {
+    struct Mount {
+        let rank: Int, element: Element, ancestors: [Element], scrolls: [(Element, ArraySlice<Int>)]
+        let pin: UInt64, flags: UInt8, level: Float, pose: CGRect?
+    }
+    private weak var source: LoomBridgeObject?
+    private var cursor = 0, fields: [UInt64: Int] = [:]
+    private(set) var mounts: [UInt64: Mount] = [:]
+    func isBehind(_ page: LoomBridgeObject?) -> Bool { page != nil && page !== source }
+    var elements: [Element] { mounts.values.sorted { $0.rank < $1.rank }.map(\.element) }
+
+    mutating func invalidate() { cursor = 0 }
+    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, controls: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
+        let same = page === source
+        guard var data = page.observe([.string("mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls)]),
+              let next = data.integer(8), let count = data.count(), let released = data.count() else { return nil }
+        if same, next == cursor, count == 0, released == 0, data.isAtEnd { return false }
+        if !same || released == Int(UInt32.max) {
+            if !same { for mount in mounts.values { remove(mount.element) }; mounts.removeAll() }
+            fields.removeAll()
+        } else {
+            for _ in 0..<released {
+                guard let key = data.integer(8) else { return nil }
+                if let old = mounts.removeValue(forKey: key) { remove(old.element) }
+                fields[key] = nil
+            }
+        }
+        var stale = released == Int(UInt32.max) ? Set(mounts.keys) : []
+        for _ in 0..<count {
+            guard let length = data.count(), var r = data.slice(length), let rank = r.count(), let kind = r.byte().flatMap(NodeKind.init(rawValue:)), let id = r.integer(8) else { return nil }
+            stale.remove(id)
+            if kind == .textField && !controls { guard r.isAtEnd else { return nil }; fields[id] = rank; continue }
+            guard let index = r.count(), document.nodes.indices.contains(index), document.nodes[index].kind == kind,
+                  let pin = r.integer(8), let frame = r.rect(), let opacity = r.double(), let flags = r.byte(), let own = r.counts(), let clips = r.count() else { return nil }
+            var chain: [Element] = [], scrolls: [(Element, ArraySlice<Int>)] = [], style = Style()
+            for _ in 0..<clips {
+                guard let tag = r.byte(), tag <= 2, let depth = r.count(), depth <= own.count, let rect = r.rect(), let radius = r.double(), let corners = r.value(), let path = r.value() else { return nil }
+                let clip = Element.slotAncestor(tag == 0 ? .zstack : tag == 1 ? .hscroll : .scroll, rect, corners: corners, path: path, radius: radius, clips: tag != 1 || chain.contains { $0.kind == .scroll })
+                scrolls.append((clip, own[depth...])); chain.append(clip)
+            }
+            if opacity != 1 { chain.insert(.slotAncestor(.zstack, .zero, corners: .null, radius: 0, clips: false, opacity: opacity), at: 0) }
+            for (e, above) in zip(chain, chain.dropFirst()) { e.adoptSlot(e.frame, under: above) }
+            let pose = flags & 4 != 0 ? r.rect() : nil, former = mounts[id]?.element
+            guard flags & 4 == 0 || pose != nil, let still = r.double(), let level = r.double(), let locals = r.values(), let size = r.count(), var props = r.slice(size), r.isAtEnd,
+                  let leaf = props.readLeaf(into: &style, keepsRounding: true), leaf.kind == kind else { return nil }
+            if flags & 16 != 0 { style.disabled = true }
+            style.opacity = former.map(follows) == true ? level : still
+            let e = Element.hostedTarget(former, node: Int32(index), props: document.nodes[index].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: kind)
+            e.adoptSlot(frame, under: chain.first); scrolls.append((e, own[...]))
+            mounts[id] = Mount(rank: rank, element: e, ancestors: chain, scrolls: scrolls, pin: pin, flags: flags, level: Float(level), pose: pose)
+        }
+        guard data.isAtEnd else { return nil }
+        for id in stale { if let old = mounts.removeValue(forKey: id) { remove(old.element) } }
+        source = page; cursor = Int(truncatingIfNeeded: next)
+        return true
+    }
+
+    func order(_ field: (UInt64) -> Element?) -> [ObjectIdentifier: Int]? {
+        guard !mounts.isEmpty else { return nil }
+        var ranks = Dictionary(uniqueKeysWithValues: mounts.values.map { (ObjectIdentifier($0.element), $0.rank) })
+        for (key, rank) in fields { if let e = field(key) { ranks[ObjectIdentifier(e)] = rank } }
+        return ranks
     }
 }

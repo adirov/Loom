@@ -1,6 +1,6 @@
 use crate::layout::tree::Kind;
 use crate::model::Value;
-use crate::session::EvaluatedProperty;
+use crate::session::{EvaluatedProperty, Session};
 use crate::values::{Result, Values};
 
 pub fn empty_host_slot(kind: u8, property: &EvaluatedProperty) -> bool {
@@ -10,6 +10,28 @@ pub fn empty_host_slot(kind: u8, property: &EvaluatedProperty) -> bool {
             (Kind::from_code(kind), property.key),
             (Some(Kind::TextField | Kind::CodeField), 241) | (Some(Kind::Text), 244)
         )
+}
+
+pub fn protected_ancestor(session: &Session<'_>, instance: usize) -> bool {
+    let mut next = Some(instance);
+    let values = session.values();
+    while let Some(i) = next {
+        let Some(item) = session.instances().get(i) else { return true };
+        let Some(props) = item.properties.slice(session.properties()) else { return true };
+        for key in [164, 241, 244] {
+            if let Some(prop) = props.iter().rev().find(|p| p.key == key && p.action.is_none()) {
+                let protected = match (key, prop.value) {
+                    (164, value) => values.truth(value).unwrap_or(true),
+                    (_, Value::Null) => false,
+                    (_, Value::String(id)) => !values.string(id).is_ok_and(str::is_empty),
+                    _ => true,
+                };
+                if protected { return true }
+            }
+        }
+        next = item.parent.map(|at| at as usize);
+    }
+    false
 }
 
 pub fn uses_host_text(kind: u8, props: &[EvaluatedProperty], values: Values<'_>) -> Result<bool> {

@@ -94,7 +94,7 @@ extension Painter {
         var finish: (() -> Void)?
         func paint() -> Bool {
             guard glass.glass([made], id: ObjectIdentifier(e), spacing: nil, zoom: zoom, opacity: c.alpha) else { return false }
-            if look.contentLensing, e.hasChildren { finish = glass.captureContent(made, zoom: zoom, opacity: c.alpha) }
+            if look.contentLensing, e.hasChildren { finish = glass.captureContent([made], id: ObjectIdentifier(e), spacing: nil, zoom: zoom, opacity: c.alpha) }
             return true
         }
         var drawn = false
@@ -107,10 +107,15 @@ extension Painter {
         return finish
     }
 
-    func group(_ container: Element, _ c: Canvas) {
-        guard let zoom = c.place.zoom else { return }
-        let place = c.place.unzoomed(zoom), apart = container.style.glassGroup == 0
+    private func mergesOutlines(_ e: Element) -> Bool {
+        e.children.contains { !$0.style.hidden && (glassLook($0).map { $0.outlineBlur != nil } ?? mergesOutlines($0)) }
+    }
+
+    func group(_ container: Element, _ c: Canvas) -> (() -> Void)? {
+        guard let zoom = c.place.zoom else { return nil }
+        let place = c.place.unzoomed(zoom), apart = container.style.glassGroup == 0 && !mergesOutlines(container)
         var members: [GlassMember] = []
+        var lensed = false
         var tiers = LoomGlassTiers<GlassMember>()
         func cover(_ e: Element, _ t: Affine) {
             guard apart, !e.style.hidden, !isUnseen(e) else { return }
@@ -169,8 +174,9 @@ extension Painter {
                 if role.canJoin, let look = glassLook(child), glassSegments(child) == nil,
                    var made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl,
                                      frame: shown?.pathFrame, inheritedPress: inheritedPress) {
-                    made.look.contentLensing = false
+                    if apart { made.look.contentLensing = false }
                     joined = join(made, role)
+                    lensed = lensed || joined && made.look.contentLensing
                 }
                 if role.isBoundary || role.blocksChildren(joined: joined) {
                     cover(child, t)
@@ -197,9 +203,11 @@ extension Painter {
         }
         let passes = apart ? tiers.tiers : [Array(members.prefix(MetalGlassUniforms.maxElements))]
         for (tier, drawn) in passes.enumerated() where !drawn.isEmpty {
-            guard glass.glass(drawn, id: ObjectIdentifier(container), tier: tier, spacing: Double(container.style.glassGroup), zoom: zoom, opacity: c.alpha) else { return }
+            guard glass.glass(drawn, id: ObjectIdentifier(container), tier: tier, spacing: Double(container.style.glassGroup), zoom: zoom, opacity: c.alpha) else { return nil }
             grouped.formUnion(drawn.map { ObjectIdentifier($0.element) })
         }
+        guard lensed, let drawn = passes.first else { return nil }
+        return glass.captureContent(drawn, id: ObjectIdentifier(container), spacing: Double(container.style.glassGroup), zoom: zoom, opacity: c.alpha)
     }
 
     func glassSegments(_ e: Element) -> MetalGlassSegmentSize? {

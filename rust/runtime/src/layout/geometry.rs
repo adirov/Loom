@@ -250,12 +250,13 @@ impl PageLayout {
 
     fn geometry(&self, e: u32) -> [f64; FIELDS] {
         let tree = &self.layout.tree;
-        let frame = tree.n(e).frame;
+        let frame = self.projected_frame(e);
         let (mut x, mut y) = (frame.x, frame.y);
         let mut host = tree.host(e);
         while let Some(h) = host {
-            x += tree.n(h).frame.x;
-            y += tree.n(h).frame.y;
+            let parent = self.projected_frame(h);
+            x += parent.x;
+            y += parent.y;
             host = tree.host(h);
         }
         let (offset, content) = (tree.offset(e), tree.content(e));

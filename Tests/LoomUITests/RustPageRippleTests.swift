@@ -39,6 +39,7 @@ final class RustPageRippleTests: RustPageTestCase {
                 try hand.look("\(name) over")
                 hand.stopTime()
                 try hand.send(.leftMouseDown, x, y)
+                hand.showFrame()
                 for (at, moment) in moments.enumerated() {
                     hand.passTime(moment)
                     try hand.look("\(name) wave \(at)", after: 0.02)
@@ -68,6 +69,7 @@ final class RustPageRippleTests: RustPageTestCase {
         let seen = try compareDrawing(source, size: CGSize(width: 240, height: 60), at: points, tolerance: 12, spare: 2) { hand in
             hand.stopTime()
             try hand.send(.leftMouseDown, 120, 30)
+            hand.showFrame()
             hand.passTime(0.05)
             try hand.look("small", after: 0.02)
             set(hand.view, "count", .int(60))

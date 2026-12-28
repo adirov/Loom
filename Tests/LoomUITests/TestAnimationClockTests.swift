@@ -79,6 +79,45 @@ final class TestAnimationClockTests: XCTestCase {
         XCTAssertEqual(try opacity(), 0.5, accuracy: 0.03)
     }
 
+    @MainActor func testPicturesShowGroupGlassAtTheTimeOfTheClock() throws {
+        guard #available(macOS 10.15, *), LoomMetalGlassPipelines.shared != nil else { throw XCTSkip("Metal glass is not available") }
+        let saved = (LoomMetalGlass.enabled, LoomMetalGlass.reduceTransparency)
+        LoomMetalGlass.enabled = true
+        LoomMetalGlass.reduceTransparency = { false }
+        defer { (LoomMetalGlass.enabled, LoomMetalGlass.reduceTransparency) = saved }
+        let document = try LoomCompiler.compile("""
+        state open = false
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ZStack { Rect().fill("red").frame(width: 20, height: 20).blur(open ? 0 : 10).animation(duration: 1, curve: "linear").id("content") }
+                    .frame(width: 80, height: 80).cornerRadius(open ? 10 : 40).glass(contentLensing: true).offset(x: 40, y: 40)
+                    .animation(duration: 1, curve: "linear").id("a")
+                ZStack {}.frame(width: 80, height: 80).cornerRadius(40).glass().offset(x: 200, y: 40)
+            }.frame(width: 400, height: 200).glassGroup(spacing: open ? 100 : 20).animation(duration: 1, curve: "linear").id("group")
+        }.frame(width: 400, height: 200)
+        """)
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 400, height: 200), trust: .app, rendersInitially: false)
+        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let window = makeWindow(view)
+        defer { window.close() }
+        for _ in 0..<30 { clock.advance() }
+        _ = clock.picture()
+        view.runtime.set("open", .bool(true))
+        _ = clock.picture()
+        for _ in 0..<30 { clock.advance() }
+        let image = try XCTUnwrap(clock.picture())
+        XCTAssertEqual(image.width, Int(400 * view.renderer.scale))
+        let member = try XCTUnwrap(view.mountedLayer("a")?.surface?.metalGlass)
+        let group = try XCTUnwrap(member.group), owner = try XCTUnwrap(group.owner as? LoomLayer)
+        XCTAssertTrue(group.onTop)
+        XCTAssertEqual(member.radius(live: true), 25, accuracy: 1.5)
+        XCTAssertEqual(group.spacing, 60, accuracy: 3)
+        let spacing = try XCTUnwrap(owner.presentation()?.value(forKey: LoomMetalGlassGroup.spacingKey) as? NSNumber)
+        XCTAssertEqual(spacing.doubleValue, 60, accuracy: 3)
+        let content = try XCTUnwrap(view.rustPage?.layers(id: "content").first)
+        XCTAssertEqual(LoomBlur.radius(try XCTUnwrap(LoomLayerCopy(content, presentation: true)).make()), 5, accuracy: 0.5)
+    }
+
     @MainActor func testShaderPhaseStartsWhenCreated() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))

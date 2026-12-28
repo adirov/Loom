@@ -475,7 +475,20 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     writer.value(session.values(), *session.state().get(slot)?, 0)?;
                     return Some(writer.0);
                 }
-                [Input::Text("send"), time, input] => {
+                [Input::Text("tick"), id] => {
+                    let event = Event::Timer(integer(id)?);
+                    if !session.accepts_callback(&event) {
+                        *reason = Reason::Stale;
+                        return None;
+                    }
+                    live.page.with_session(|s| s.step(&[event])).ok()?;
+                }
+                [Input::Text("send"), time, input, ref options @ ..] => {
+                    let hosted = match options {
+                        [] => false,
+                        [Input::Bool(enabled)] => *enabled,
+                        _ => return None,
+                    };
                     let now = number(time)?;
                     let (input, asked) = match list(input)? {
                         [event @ .., Input::Int(11), _, _, Input::Text(_), Input::List(_)] if !event.is_empty() => {
@@ -515,6 +528,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     };
                     live.page
                         .with_session(|s| {
+                            s.host_timers(hosted);
                             s.step(&[Event::Clock(now)])?;
                             if matches!(command, Event::Clock(_)) {
                                 return Ok(());
@@ -532,6 +546,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             }
                             revision_result = written.map(|(slot, known)| s.slot_revision(slot).filter(|_| known.is_some() || s.slot_revision(slot) != was).unwrap_or(0));
                             Ok(())
+                        })
+                        .map_err(|error| {
+                            if error == loom_runtime::values::Error::Limit("timer limit") { *reason = Reason::TimerLimit; }
                         })
                         .ok()?;
                 }

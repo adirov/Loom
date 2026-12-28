@@ -467,6 +467,7 @@ fn beside_the_window(hex: &str, scale: f32, check: impl FnOnce(&[[u8; 4]], &[[u8
     use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_on_background};
     let bytes = kept_page(hex);
     let whole = Frame { width: 104., height: 96., ..Frame::default() };
+    let mut capture = Capture::open(104., 96., scale).unwrap();
     with_glyphs(|glyphs| {
         let surface = PageSurface { viewport: Size { width: 104., height: 96. }, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
         let mut host = DesktopMeasurer::new(scale.into());
@@ -475,7 +476,6 @@ fn beside_the_window(hex: &str, scale: f32, check: impl FnOnce(&[[u8; 4]], &[[u8
         let mut native = NativePage::default();
         let prepared = native.proof_scene(&snapshot).unwrap();
         let runtime = prepared.frame();
-        let mut capture = Capture::open(104., 96., scale).unwrap();
         capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
         let window = capture.expose().unwrap();
         let scene = snapshot.display.drawing().map(|scene| SceneDrawing::new(scene, whole, runtime.resources, snapshot.display).unwrap());
@@ -554,6 +554,31 @@ fn a_movement_that_also_drives_a_control_has_the_pixels_of_the_window() {
                 let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
                 assert!(far <= 1, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
             }
+        });
+    }
+}
+
+#[test]
+fn letters_have_the_place_and_the_shape_of_the_window() {
+    let words = concat!(
+        "4c4f4f4d06000f000f57696e646d696c6c2c2031343a303507236666666666660d61206c6f6e6765",
+        "72206c696e65072334306130666605636f6c6f720474657874067765696768740723666636303430",
+        "04626f6c640473697a65072334306666383009207468696e20696c6c0968616c6620676f6e65076c",
+        "656164696e67020305060703050a06000000000005030003000005011900031a1200050200030004",
+        "0000050319000316120005040800049a9999999999d93f000300027d000602080005080509050908",
+        "01050b0314050c12000502000300060000050d19000318160004000000000000e03f120005022c00",
+        "04333333333333d33f2d0004333333333333e33f000000040200050e010003040a0003d0010b0003",
+        "c0010400010203040000070000",
+    );
+    for scale in [1., 1.25, 1.5, 2.] {
+        beside_the_window(words, scale, |window, painter| {
+            let mut drawn = 0;
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 1, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 1000, "{drawn}");
         });
     }
 }

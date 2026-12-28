@@ -35,7 +35,7 @@ impl Role {
             "slider" => Role::Slider,
             "levelIndicator" => Role::LevelIndicator,
             "progressIndicator" => Role::ProgressIndicator,
-            "group" | "groupWithChildren" => Role::Group,
+            "group" | "groupWithChildren" | "menu" => Role::Group,
             "row" => Role::Row,
             "menuItem" => Role::MenuItem,
             "tabGroup" => Role::TabGroup,
@@ -46,7 +46,7 @@ impl Role {
     pub fn exposes_children(name: &str) -> bool {
         matches!(
             name,
-            "groupWithChildren" | "buttonWithChildren" | "tabGroup"
+            "groupWithChildren" | "buttonWithChildren" | "menu" | "tabGroup"
         )
     }
 

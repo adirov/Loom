@@ -103,6 +103,7 @@ impl AnswerTargets {
 #[derive(Default)]
 pub(crate) struct Answers {
     now: f64,
+    pub native: bool,
     press: Option<(u32, Style)>,
     down: Option<(u32, bool)>,
     fades: Vec<(u32, PressFade)>,
@@ -226,7 +227,10 @@ impl Answers {
         let old = self.scales.iter().position(|scale| scale.element == element).map(|at| self.scales.swap_remove(at));
         let current = old.as_ref().map(|old| old.change.value(time - old.start));
         let scale = pressed.unwrap_or_else(|| old.map_or(1.0, |old| old.change.to));
-        if let Some(change) = PressScale::new(scale, pressed.is_some(), pressed.is_none(), current, still) {
+        if let Some(mut change) = PressScale::new(scale, pressed.is_some(), pressed.is_none(), current, still) {
+            if self.native && !still && let Some(current) = current {
+                change.from = current;
+            }
             self.scales.push(Scale { element, change, start: time });
         }
     }
@@ -259,6 +263,29 @@ impl Answers {
         self.pulls.settle(time);
     }
 
+    pub(super) fn play(&self, e: u32, pivot: [f64; 2], extent: f64, pen: &mut super::scene::Pen<'_>) {
+        use super::{Affine, Effect, LoopPart, finite::Tracks};
+        if let Some(scale) = self.scales.iter().find(|scale| scale.element == e) {
+            let change = scale.change;
+            if self.now < scale.start + loom_motion::PRESS_DURATION && change.from != change.to {
+                let mut tracks = Tracks::default();
+                tracks.scalar(1, scale.start, loom_motion::PRESS_DURATION, extent, |t| change.value(t));
+                pen.play(tracks.play(LoopPart::Turn), pivot);
+            }
+            let [x, y] = pivot;
+            let pose = Affine::moved(-x, -y).then(Affine::scaled(change.to, change.to)).then(Affine::moved(x, y));
+            pen.open(Effect::Transform(pose));
+        }
+        if let Some((_, fade)) = self.fades.iter().find(|fade| fade.0 == e) {
+            if self.now < fade.start + fade.duration() && fade.from != fade.to {
+                let mut tracks = Tracks::default();
+                tracks.scalar(0, fade.start, fade.duration(), 1360., |t| fade.opacity(fade.start + t, false));
+                pen.play(tracks.play(LoopPart::Fade), [0.; 2]);
+            }
+            pen.open(Effect::Opacity(fade.to));
+        }
+    }
+
     pub(super) fn look(&self, e: u32) -> Option<Look> {
         let time = self.now;
         let fade = self.fades.iter().find(|fade| fade.0 == e).map(|fade| fade.1);
@@ -268,13 +295,13 @@ impl Answers {
         if fade.is_none() && scale.is_none() && !has_ripple && pull.is_none() {
             return None;
         }
-        let runs = fade.is_some_and(|fade| fade.is_running(time, false))
+        let runs = !self.native && (fade.is_some_and(|fade| fade.is_running(time, false))
             || scale.is_some_and(|scale| scale.change.is_moving(time - scale.start))
-            || pull.is_some_and(|(_, moves)| moves)
-            || self.ripples.iter().any(|ripple| ripple.element == e && ripple.wave.is_moving(time));
+            || self.ripples.iter().any(|ripple| ripple.element == e && ripple.wave.is_moving(time)))
+            || pull.is_some_and(|(_, moves)| moves);
         Some(Look {
-            dim: fade.map_or(1.0, |fade| fade.opacity(time, false)),
-            scale: scale.map_or(1.0, |scale| scale.change.value(time - scale.start)),
+            dim: fade.filter(|_| !self.native).map_or(1.0, |fade| fade.opacity(time, false)),
+            scale: scale.filter(|_| !self.native).map_or(1.0, |scale| scale.change.value(time - scale.start)),
             pull: pull.map(|(pose, _)| pose),
             wake: runs.then_some(FRAME),
         })

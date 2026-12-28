@@ -181,7 +181,7 @@ impl Camera {
             width: picture.width,
             height: picture.height,
             rotation: 0,
-            bt601: picture.height <= 576,
+            bt601: picture.bt601,
             full: false,
             time: picture.time,
         };

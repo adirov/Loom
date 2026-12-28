@@ -56,6 +56,25 @@ impl Picture {
     }
 }
 
+pub fn nv12(picture: &Picture) -> Vec<u8> {
+    let width = picture.width as usize;
+    let pixels = picture.pixels.as_chunks::<4>().0;
+    let part = |pixel: [i32; 3], weights: [i32; 3], base: i32| {
+        ((pixel.iter().zip(weights).map(|(value, weight)| value * weight).sum::<i32>() + 128 >> 8) + base) as u8
+    };
+    let channels = |pixel: &[u8; 4]| [pixel[0], pixel[1], pixel[2]].map(i32::from);
+    let mut planes: Vec<u8> = pixels.iter().map(|pixel| part(channels(pixel), [47, 157, 16], 16)).collect();
+    for rows in pixels.chunks_exact(width * 2) {
+        let (upper, lower) = rows.split_at(width);
+        for (upper, lower) in upper.chunks_exact(2).zip(lower.chunks_exact(2)) {
+            let square = [upper[0], upper[1], lower[0], lower[1]].map(|pixel| channels(&pixel));
+            let mean = [0, 1, 2].map(|channel| (square.iter().map(|pixel| pixel[channel]).sum::<i32>() + 2) / 4);
+            planes.extend([part(mean, [-26, -86, 112], 128), part(mean, [112, -102, -10], 128)]);
+        }
+    }
+    planes
+}
+
 pub fn thumbnail(path: &str, side: i32, flags: i32) -> Result<Picture> {
     let item = item(path)?;
     if unsafe { item.GetAttributes(SFGAO_LINK)? }.contains(SFGAO_LINK) {

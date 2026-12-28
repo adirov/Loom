@@ -6,6 +6,19 @@ struct LoomPendingChildren<Control: AnyObject> {
         let control: Control
     }
 
+    private var measured: [UInt64: Element] = [:]
+    mutating func target(_ id: UInt64, _ slots: LoomPageSlots, _ leaf: Element) -> Element {
+        if let mounted = slots.mounts[id]?.element { return mounted }
+        if let held = measured[id] { return held }
+        measured[id] = leaf
+        return leaf
+    }
+    mutating func bind(_ slots: LoomPageSlots) {
+        for (id, leaf) in measured {
+            if let target = slots.mounts[id]?.element, let child = take(for: leaf) { hold(child, for: target) }
+        }
+        measured.removeAll(keepingCapacity: true)
+    }
     private var items: [ObjectIdentifier: Item] = [:]
 
     var count: Int { items.count }

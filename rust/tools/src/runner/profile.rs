@@ -1,5 +1,5 @@
 use super::{
-    Prepared, Screen,
+    Fonts, Prepared, Screen,
     bench::{can_scroll, resident},
     compiled, prepare,
 };
@@ -50,10 +50,14 @@ struct Table {
 }
 
 pub fn command(args: &[String]) -> Result<String, String> {
+    command_with_fonts(args, Fonts::Fixed)
+}
+
+pub fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend(["--scenario", "--top"]);
     let parsed = Arguments::parse("profile", args, &options, &[])?;
-    let configured = parsed.runtime_environment()?;
+    let configured = parsed.runtime_environment()?.measured_with(fonts);
     parsed.require("profile", 1..=1)?;
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;

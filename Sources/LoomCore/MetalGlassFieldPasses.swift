@@ -59,6 +59,24 @@ public struct MetalGlassFieldPasses: Equatable, Sendable {
     public func index(_ image: Image) -> Int { images.firstIndex(of: image) ?? 0 }
 }
 
+public struct MetalGlassFieldSoften: Equatable, Sendable {
+    public static let reach = 16
+    public static let normalStep: Float = 2
+
+    public let sigma: Float
+    public let stride: Float
+
+    public init?(blur: Double, scale: Double) {
+        sigma = Float(blur * scale)
+        guard sigma >= 0.5 else { return nil }
+        stride = max(1, sigma * 3 / Float(Self.reach))
+    }
+
+    public func parameters(horizontal: Bool) -> [Float] {
+        [horizontal ? 1 : 0, horizontal ? 0 : 1, sigma, stride, Float(Self.reach)]
+    }
+}
+
 public struct MetalGlassFieldUnion: Equatable, Sendable {
     public struct Part: Equatable, Sendable {
         public let width: Int

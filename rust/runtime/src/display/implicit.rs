@@ -1,0 +1,111 @@
+use super::{Blended, Motion, Pace, Shown, Track};
+use crate::display::{Loop, LoopPart, finite::Tracks};
+use crate::layout::tree::Kind;
+
+#[derive(Default)]
+pub(in crate::display) struct Playback {
+    pub slide: Option<Loop>,
+    pub turn: Option<Loop>,
+    pub fade: Option<Loop>,
+    pub fill: Option<Loop>,
+}
+
+impl<T: Copy + Blended> Track<T> {
+    fn samples<const N: usize>(&self, tracks: &mut Tracks, path: u8, scale: f64, read: impl Fn(T) -> [f64; N]) {
+        let Some((from, Pace { start, curve })) = self.start else { return };
+        if read(from) == read(self.target) { return; }
+        tracks.sample(path, start + curve.delay, curve.duration, scale,
+            |t| read(from.blended(self.target, curve.progress(curve.delay + t))));
+    }
+}
+
+impl Track<[f64; 2]> {
+    pub(super) fn sampled_trim(&self) -> Option<Loop> {
+        let mut tracks = Tracks::default();
+        self.samples(&mut tracks, 7, 2048., |v| [v[0].clamp(0., 1.)]);
+        self.samples(&mut tracks, 8, 2048., |v| [v[1].clamp(0., 1.)]);
+        (!tracks.rows.is_empty()).then(|| tracks.play(LoopPart::Line))
+    }
+}
+
+impl Motion {
+    pub(in crate::display) fn hand_over(&mut self, kind: Kind, bare: bool, stroked: bool, model: &Shown) -> bool {
+        if !self.runs() || self.playing.is_some() || self.settling.is_some() || self.depth.is_some()
+            || self.border.runs() || self.edge.runs() || self.blur.runs() || self.shadow.runs() || self.trim.runs() && !stroked
+            || self.path.as_ref().is_some_and(|path| path.running()) || self.sides.as_ref().is_some_and(|s| s.runs())
+            || self.shader.as_ref().is_some_and(|shader| shader.runs())
+        {
+            return false;
+        }
+        let resizes = self.size.runs();
+        let paints = self.fill.runs() || self.radii.runs() || resizes;
+        let uniform = |r: [f64; 4]| r == [r[0]; 4];
+        if paints && (!bare || !uniform(model.radii) || self.radii.start.is_some_and(|(from, _)| !uniform(from.values))
+            || model.frame.width <= 0. || model.frame.height <= 0. || !self.fill.runs() && model.fill.color.is_none())
+        {
+            return false;
+        }
+        let mut plan = Playback::default();
+        let mut slide = Tracks::default();
+        let mut turn = Tracks::default();
+        let mut fade = Tracks::default();
+        let mut fill = Tracks::default();
+        let extent = model.frame.width.hypot(model.frame.height).max(1.);
+        for i in 0..2 {
+            let path = 5 + i as u8;
+            self.center.samples(&mut slide, path, 1., |v| [v[i] - self.center.target[i]]);
+            self.turn.samples(&mut turn, path, 1., |v| [v.offset[i]]);
+            self.size.samples(&mut fill, path, 1., |v| [(self.size.target.0[i] - v.0[i]) * 0.5]);
+        }
+        if self.turn.start.is_some_and(|(v, _)| v.scale[0] == v.scale[1]) && model.turn.scale[0] == model.turn.scale[1] {
+            self.turn.samples(&mut turn, 1, extent, |v| [v.scale[0]]);
+        } else {
+            self.turn.samples(&mut turn, 2, extent, |v| [v.scale[0]]);
+            self.turn.samples(&mut turn, 3, extent, |v| [v.scale[1]]);
+        }
+        self.turn.samples(&mut turn, 4, extent, |v| [v.angle.to_radians()]);
+        self.opacity.samples(&mut fade, 0, 255., |v| [v.clamp(0., 1.)]);
+        self.fill.samples(&mut fill, 17, 255., |v| v.color.unwrap_or([0.; 4]));
+        if resizes && kind == Kind::Circle {
+            self.size.samples(&mut fill, 18, 1., |v| [v.0[0].min(v.0[1]) * 0.5]);
+        } else {
+            self.radii.samples(&mut fill, 18, 1., |v| [v.values[0].max(0.)]);
+        }
+        self.size.samples(&mut fill, 19, 1., |v| v.0);
+        if !slide.rows.is_empty() { plan.slide = Some(slide.play(LoopPart::Turn)); }
+        if !turn.rows.is_empty() { plan.turn = Some(turn.play(LoopPart::Turn)); }
+        if !fade.rows.is_empty() { plan.fade = Some(fade.play(LoopPart::Fade)); }
+        if !fill.rows.is_empty() { plan.fill = Some(fill.play(LoopPart::Fill)); }
+        if self.trim.runs() {
+            self.trim_loop = self.trim.sampled_trim();
+        }
+        if self.trim_loop.is_none() && plan.slide.is_none() && plan.turn.is_none() && plan.fade.is_none() && plan.fill.is_none() { return false; }
+        self.playback = Some(Box::new(plan));
+        true
+    }
+}
+
+impl super::Movers {
+    pub(crate) fn projected(&self, e: u32) -> Option<Shown> {
+        if self.projected_elements.is_empty() { return None; }
+        let m = self.motions.get(&e)?;
+        if m.paint != self.paint || m.playback.is_none() { return None; }
+        let mut shown = m.shown?;
+        m.look_in_place(&mut shown, self.read_time);
+        Some(shown)
+    }
+}
+
+impl crate::layout::page::PageLayout {
+    pub(crate) fn projected_frame(&self, e: u32) -> crate::model::Frame {
+        let own = self.layout.tree.n(e).frame;
+        let Some(shown) = self.movers.projected(e) else { return own };
+        let layer = self.layer(e, own);
+        crate::model::Frame {
+            x: own.x + shown.frame.x - layer.x,
+            y: own.y + shown.frame.y - layer.y,
+            width: own.width + shown.frame.width - layer.width,
+            height: own.height + shown.frame.height - layer.height,
+        }
+    }
+}

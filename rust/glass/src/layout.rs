@@ -78,9 +78,10 @@ pub const ELEMENTS: usize = 136;
 pub const ELEMENT_STRIDE: usize = 12;
 pub const MAX_ELEMENTS: usize = 16;
 pub const SHAPE_XFORM: usize = ELEMENTS + ELEMENT_STRIDE * MAX_ELEMENTS;
-pub const COUNT: usize = SHAPE_XFORM + 4;
+pub const BACKDROP_CLARITY: usize = SHAPE_XFORM + 4;
+pub const COUNT: usize = BACKDROP_CLARITY + 1;
 
-pub const FIELDS: [(&str, usize); 79] = [
+pub const FIELDS: [(&str, usize); 80] = [
     ("displacement_mat", DISPLACEMENT_MAT),
     ("inner_refraction_amount", INNER_REFRACTION_AMOUNT),
     ("inner_refraction_inv_height", INNER_REFRACTION_INV_HEIGHT),
@@ -172,4 +173,5 @@ pub const FIELDS: [(&str, usize); 79] = [
     ("elements", ELEMENTS),
     ("element_stride", ELEMENT_STRIDE),
     ("shape_xform", SHAPE_XFORM),
+    ("backdrop_clarity", BACKDROP_CLARITY),
 ];

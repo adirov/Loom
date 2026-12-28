@@ -38,4 +38,22 @@ final class PageMeasurementTests: XCTestCase {
         wait(for: [done], timeout: 5)
         XCTAssertEqual(layout.proposedSize(runtime, limit), size)
     }
+
+    func testRepeatedRowNamesResolveOnlyInTheSelectedList() throws {
+        let list = #"ScrollView { List(spacing: 0) { for i in range(80) key i { Rect().frame(width: 32, height: 40).id("part") } } }.frame(width: 100, height: 90)"#
+        let document = try LoomCompiler.compile("HStack(spacing: 0) { \(list).id(\"left\") \(list).id(\"right\") }")
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
+        let session = try XCTUnwrap(runtime.pageSession), page = try XCTUnwrap(session.handle)
+        XCTAssertTrue(session.render([.int(200), .int(90), .int(1), .int(1), .int(1), .int(0), .null, .int(0)], []))
+        let stamp = try page.present(page.scope(), success: true)
+        func part(_ scope: Value) -> CGRect? {
+            var reader = page.observe([.string("motionRow"), scope, .int(1), .string("part"), .null, .double(0)])
+            guard reader?.integer(8) != nil, let frame = reader?.rect(), reader?.rect() == frame, reader?.isAtEnd == true else { return nil }
+            return frame
+        }
+        XCTAssertNil(part(.null))
+        let left = try XCTUnwrap(part(.string("left"))), right = try XCTUnwrap(part(.string("right")))
+        XCTAssertEqual(left.offsetBy(dx: 100, dy: 0), right)
+        XCTAssertEqual(try page.scope(presented: true).revision, stamp.revision)
+    }
 }

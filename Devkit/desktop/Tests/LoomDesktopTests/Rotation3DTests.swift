@@ -9,13 +9,9 @@ final class Rotation3DTests: ScreenTestCase {
     override var holdsClock: Bool { true }
 
     private func drawn(_ screen: Screen, at time: Double = 0) -> [String: Affine] {
-        var log: [String: Affine] = [:]
-        screen.draw { name, canvas, _ in
-            log[name] = canvas.place
-            return true
-        }
         screen.frame(size, scale: 1, time: time)
-        return log
+        guard let art = screen.hostedPage?.presentedArt() else { XCTFail("Missing Rust drawing"); return [:] }
+        return art.reduce(into: [:]) { $0[$1.name] = $1.place }
     }
 
     private func picture(_ modifiers: String, state: String = "") -> String {

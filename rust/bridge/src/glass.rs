@@ -517,6 +517,7 @@ impl<'a> Words<'a> {
         glass.opacity = self.optional(Self::number)?;
         glass.press = self.list(MAX_ITEMS, Self::press)?;
         glass.parts = Parts::from_raw(u8::try_from(self.next()?).ok()?);
+        glass.outline_blur = self.number().filter(|v| v.is_finite() && *v >= 0.0)?;
         glass.lit = self.optional(Self::lit)?;
         let members = match &glass.shape {
             Shape::Group { members, .. } => members.len(),

@@ -11,6 +11,7 @@ public enum GlassProgramEntry: UInt32, CaseIterable, Sendable {
     case pathCS, blurCS, gradientsCS, roundedCS, clearCS, unionCS, borderCS
     case keepFrag, mixFrag
     case floodInitCS, floodJumpCS, floodFieldCS
+    case softenCS, normalsCS
 
     public var name: String {
         switch self {
@@ -39,6 +40,8 @@ public enum GlassProgramEntry: UInt32, CaseIterable, Sendable {
         case .floodInitCS: "flood_init_cs"
         case .floodJumpCS: "flood_jump_cs"
         case .floodFieldCS: "flood_field_cs"
+        case .softenCS: "soften_cs"
+        case .normalsCS: "normals_cs"
         }
     }
 }

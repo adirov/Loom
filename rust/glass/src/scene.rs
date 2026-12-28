@@ -205,6 +205,16 @@ impl Foreground {
         }
     }
 
+    pub fn content_displacement(depth: f64) -> Self {
+        Self {
+            refraction_amount: -depth,
+            refraction_height: swift_max(depth, 0.001),
+            refraction_offset: 0.0,
+            aberration_amount: 0.0,
+            ..Self::content_lensing()
+        }
+    }
+
     pub fn none() -> Self {
         Self {
             refraction_amount: 0.0,
@@ -370,6 +380,46 @@ impl Scene {
             render_options: Options::default(),
             shape_transform: None,
             origin_px: Point::default(),
+        }
+    }
+
+    pub fn shadow_reach(&self) -> f64 {
+        if self.inputs.num(Number::ShadowOpacity) <= 0.0 {
+            return 0.0;
+        }
+        let offset = self
+            .inputs
+            .shadow_offset
+            .map_or(0.0, |o| swift_max(o.x.abs(), o.y.abs()));
+        2.0 * self.inputs.num(Number::ShadowRadius) + offset
+    }
+
+    pub fn flatten(&mut self, share: f64) {
+        let black = 0.105;
+        let targets = [
+            (Number::FaceColorMatrixBlack, black),
+            (Number::FaceColorMatrixWhite, black + 0.18),
+            (Number::FaceColorMatrixSaturation, 1.0),
+        ];
+        let cleared = [
+            Number::BlurOpacity0,
+            Number::BlurOpacity1,
+            Number::BlurFillNormalOpacity,
+            Number::BlurFillDarkenOpacity,
+            Number::BleedOpacity,
+            Number::RefractionOpacity,
+            Number::InnerRefractionAmount,
+        ]
+        .map(|number| (number, 0.0));
+        for (number, target) in targets.into_iter().chain(cleared) {
+            let from = self.inputs.num(number);
+            self.inputs
+                .numbers
+                .set(number, from + (target - from) * share);
+        }
+        if let Some(rim) = &mut self.rim {
+            rim.key_amount *= 1.0 - 0.55 * share;
+            rim.fill_amount *= 1.0 - 0.55 * share;
         }
     }
 

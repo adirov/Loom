@@ -678,6 +678,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
     if !custom_tint && let (Some(color), Some(alpha)) = (&mut tint, strength) {
         color[3] = alpha;
     }
+    let limited = |key, limit: f64| -> Result<Option<f64>> { Ok(number(key)?.map(|n| n.clamp(0., limit))) };
     Ok(super::GlassStyle {
         baked: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() == Some("baked"),
         lens: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() != Some("baked") && !flag("forceBlur", false)?,
@@ -692,6 +693,11 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
         custom_tint,
         clip: flag("clip", false)?,
         clear: fields.input("style")?.text() == Some("clear"),
+        outline_blur: limited("outlineBlur", 64.)?,
+        lens_depth: limited("lensDepth", 256.)?,
+        elevation: limited("elevation", 1.)?,
+        flatten: limited("flatten", 1.)?,
+        clarity: limited("clarity", 1.)?,
     })
 }
 
@@ -1756,6 +1762,69 @@ mod tests {
         let path = tinted_backdrop(Some("menu"), true);
         assert_eq!(path.glass().unwrap().tint, Some(menu.backdrop().unwrap().tint));
         assert!(path.backdrop().is_none());
+    }
+
+    fn glass_with(option: &str, given: f64) -> crate::display::GlassStyle {
+        use crate::session::Input;
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let record = Input::Record(&[("material", Input::Text("glass")), (option, Input::Double(given))])
+            .value(&constants, &mut arena).unwrap();
+        let props = [EvaluatedProperty { key: key::BACKDROP, value: record, action: None, binding: None }];
+        let values = Values { constants: &constants, arena: &arena };
+        Effects::read(values, &mut Theme::standard(false), Kind::Rect, &props, &MotionLimits::TRUSTED)
+            .unwrap().unwrap().glass().unwrap()
+    }
+
+    fn assert_limited(option: &str, limit: f64, read: fn(crate::display::GlassStyle) -> Option<f64>) {
+        assert_eq!(read(glass_with("other", 0.5)), None, "{option}");
+        for (given, taken) in [
+            (0.5, Some(0.5)),
+            (-3., Some(0.)),
+            (limit + 3., Some(limit)),
+            (f64::INFINITY, Some(limit)),
+            (f64::NAN, None),
+        ] {
+            assert_eq!(read(glass_with(option, given)), taken, "{option} {given}");
+        }
+    }
+
+    #[test]
+    fn glass_reads_an_outline_blur_up_to_64() {
+        assert_limited("outlineBlur", 64., |style| style.outline_blur);
+    }
+
+    #[test]
+    fn glass_reads_a_lens_depth_up_to_256() {
+        assert_limited("lensDepth", 256., |style| style.lens_depth);
+    }
+
+    #[test]
+    fn glass_reads_an_elevation_up_to_one() {
+        assert_limited("elevation", 1., |style| style.elevation);
+    }
+
+    #[test]
+    fn glass_reads_a_flatten_share_up_to_one() {
+        assert_limited("flatten", 1., |style| style.flatten);
+    }
+
+    #[test]
+    fn glass_reads_a_clarity_share_up_to_one() {
+        assert_limited("clarity", 1., |style| style.clarity);
+    }
+
+    #[test]
+    fn a_shared_glass_takes_the_largest_option_of_its_members() {
+        let quiet = glass_with("other", 0.);
+        let low = crate::display::GlassStyle { elevation: Some(0.2), flatten: Some(0.), ..quiet };
+        let high = crate::display::GlassStyle { elevation: Some(0.7), clarity: Some(0.4), ..quiet };
+        let shared = low.shared(high);
+        assert_eq!(
+            (shared.outline_blur, shared.lens_depth, shared.elevation, shared.flatten, shared.clarity),
+            (None, None, Some(0.7), Some(0.), Some(0.4))
+        );
+        assert_ne!(quiet.optics(), low.optics());
     }
 
     #[test]

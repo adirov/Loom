@@ -38,6 +38,10 @@ impl Counters {
         }
     }
 
+    pub(super) fn cleanup(&self) -> Option<f64> {
+        self.starts.values().flatten().map(|start| start + COUNTER_ROLL.duration).reduce(f64::min)
+    }
+
     pub(crate) fn tick(&mut self, stage: Stage) -> bool {
         let now = Some(stage.time).filter(|time| time.is_finite() && !stage.reduces_motion);
         let passed = self.time != now;

@@ -43,6 +43,10 @@ public struct GlassSceneLayout {
         stretches.append(stretch)
     }
 
+    public func merges(paths: Bool) -> Bool {
+        !single && (paths || look.outlineBlur != nil)
+    }
+
     public func buildableGroup<Path>(_ boxes: [CGRect], paths: [(path: Path, box: CGRect)], check: (Path, CGRect) -> Bool) -> Bool {
         guard let first = boxes.first else { return true }
         let union = boxes.dropFirst().reduce(first) { $0.union($1) }
@@ -51,6 +55,12 @@ public struct GlassSceneLayout {
             let rect = MetalGlassPathSDF.groupImageRect(box: box.glassBox, m: m, spacing: smoothness, dark: look.dark)
             return check(path, CGRect(glassBox: rect))
         }
+    }
+
+    public static func local(_ frame: CGRect, in shown: CGRect, bounds: CGRect) -> CGRect {
+        let x = bounds.width / shown.width, y = bounds.height / shown.height
+        return CGRect(x: bounds.minX + (frame.minX - shown.minX) * x, y: bounds.minY + (frame.minY - shown.minY) * y,
+                      width: frame.width * x, height: frame.height * y)
     }
 
     public var union: CGRect {
@@ -74,15 +84,22 @@ public struct GlassSceneLayout {
         scene.scale *= zoom
         if !grouped { for (index, stretch) in stretches.enumerated() { scene.elements[index].stretch = stretch } }
         scene.renderOptions.targetGamma = gamma
+        if let share = look.flatten, share > 0 { scene.flatten(Double(share)) }
+        if let share = look.clarity, share > 0 {
+            scene.inputs["BackdropClarity"] = Double(share)
+            scene.backdropScale = 1
+        }
         if tabBar { (scene.renderOptions.pyramidEdgeMode, scene.renderOptions.pyramidReach) = (1, 0) }
-        if let innerMin { scene.tuneGroup(innerMinimum: innerMin) }
-        if single && look.contentLensing { scene.foreground = .contentLensing }
+        if let innerMin, look.outlineBlur == nil { scene.tuneGroup(innerMinimum: innerMin) }
+        if look.contentLensing { scene.foreground = look.lensDepth.map { .contentDisplacement(depth: Double($0)) } ?? .contentLensing }
         if clipPath {
             for name in ["ShadowOpacity", "RingShadowOpacity"] where scene.inputs.numbers[name] != nil { scene.inputs.numbers[name] = 0 }
         }
         guard let core = MetalGlassPlan(scene: scene, pad: 8) else { return nil }
         guard grouped else { return (core, nil) }
-        let group = MetalGlassGroupLayout(boxes: frames.map(\.frame), spacing: smoothness, dark: look.dark)
+        let reach = max(smoothness, 3 * Double(look.outlineBlur ?? 0))
+        let cast = look.elevation == nil ? 0 : core.root.shadowReach
+        let group = MetalGlassGroupLayout(boxes: frames.map(\.frame), spacing: max(reach, cast), dark: look.dark)
         guard group.rect[2] * scene.scale <= groupLimit, group.rect[3] * scene.scale <= groupLimit else { return (core, nil) }
         return (core, group)
     }
@@ -114,5 +131,16 @@ extension MetalGlassPlan {
         local.frame[1] -= canvas[1]
         local.gradientOvalization = root.elements[0].gradientOvalization
         return local
+    }
+}
+
+extension MetalGlassScene {
+    public mutating func flatten(_ share: Double) {
+        let black = 0.105
+        var targets = [("FaceColorMatrixBlack", black), ("FaceColorMatrixWhite", black + 0.18), ("FaceColorMatrixSaturation", 1.0)]
+        targets += ["BlurOpacity0", "BlurOpacity1", "BlurFillNormalOpacity", "BlurFillDarkenOpacity", "BleedOpacity", "RefractionOpacity", "InnerRefractionAmount"].map { ($0, 0.0) }
+        for (name, target) in targets { inputs[name] += (target - inputs.num(name)) * share }
+        rim?.keyAmount *= 1 - 0.55 * share
+        rim?.fillAmount *= 1 - 0.55 * share
     }
 }

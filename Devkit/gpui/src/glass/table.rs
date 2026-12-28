@@ -171,6 +171,8 @@ pub const ENTRIES: &[Entry] = &[
         "flood_field_cs",
         &[Uniform(4), SCALAR, Loaded, Loaded],
     ),
+    compute(6, 26, "soften_cs", &[Uniform(16), FIELD, Loaded]),
+    compute(6, 27, "normals_cs", &[Uniform(16), FIELD, Loaded]),
 ];
 
 pub fn entry(shader: u32, number: u32) -> Option<&'static Entry> {

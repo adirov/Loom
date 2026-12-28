@@ -49,9 +49,6 @@ final class LoomPendingAwait {
 }
 
 final class LoomAsyncState {
-    var hostAsync: [(([Value], LoomCall) -> Void)?] = []
-    var hostAsyncAllowed: [Bool] = []
-    var defaultAwaitTimeout: Double = LoomRuntimeLimits.defaultAwaitTimeout
     var nextCallId: UInt64 = 1
     var pending: [UInt64: LoomPendingAwait] = [:]
     var pendingCost: Int { pending.values.reduce(0) { $0 + $1.cost } }

@@ -403,36 +403,6 @@ extension LoomView {
     }
 }
 
-extension LoomBlur {
-    static func animate(_ l: LoomLayer, _ a: CAAnimation, key: String) {
-        a.delegate = LoomAnimationCompletion { [weak l] finished in
-            guard finished, let l, l.superlayer != nil, l.hasFilters,
-                  l.animation(forKey: animationKey) == nil, l.animation(forKey: keyframeKey) == nil else { return }
-            if radius(l) == 0 { remove(l) }
-        }
-        l.add(a, forKey: key)
-    }
-}
-
-protocol LoomTransitionHost: LoomEffectHost {
-    var pendingSinks: [(LoomLayer, String)] { get set }
-    static func entrance(_ track: LoomEntranceTrack, timing: CAMediaTimingFunction) -> CAAnimation
-}
-
-extension LoomTransitionHost {
-    func appearBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
-        guard let track = LoomEntranceTrack.enteringBlur(side, duration: duration, limit: LoomLimits.of(trust).blur, own: l.hasFilters ? LoomBlur.radius(l) : 0) else { return }
-        if !l.hasFilters { LoomBlur.install(l, radius: 0) }
-        LoomBlur.animate(l, Self.entrance(track, timing: timing), key: LoomBlur.animationKey)
-    }
-
-    func exitBlur(_ l: LoomLayer, side: LoomTransition.Side, duration: Double, timing: CAMediaTimingFunction) {
-        guard let track = LoomEntranceTrack.leavingBlur(side, duration: duration, limit: LoomLimits.of(trust).blur, shown: l.hasFilters ? LoomBlur.shownRadius(l) : 0) else { return }
-        if !l.hasFilters { LoomBlur.install(l, radius: 0) }
-        l.add(Self.entrance(track, timing: timing), forKey: LoomBlur.animationKey)
-    }
-}
-
 public enum LoomLayerProperty: String {
     case position, bounds, transform, sublayerTransform, opacity, contents, backgroundColor
     case cornerRadius, borderWidth, borderColor, shadowOpacity, shadowRadius, shadowOffset, shadowColor, shadowPath

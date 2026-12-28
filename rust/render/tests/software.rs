@@ -1682,6 +1682,11 @@ fn a_flat_glass_panel_draws_its_shadow_fill_and_border_and_refuses_a_lens() {
         custom_tint: false,
         clip: false,
         clear: false,
+        outline_blur: None,
+        lens_depth: None,
+        elevation: None,
+        flatten: None,
+        clarity: None,
     };
     let program = loom_render::scene_lens::program(
         glass_style,
@@ -3262,6 +3267,11 @@ fn malformed_or_extreme_lens_programs_never_panic() {
         custom_tint: false,
         clip: false,
         clear: false,
+        outline_blur: None,
+        lens_depth: None,
+        elevation: None,
+        flatten: None,
+        clarity: None,
     };
     let program = loom_render::scene_lens::program(
         style,

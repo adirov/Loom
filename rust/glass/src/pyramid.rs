@@ -129,7 +129,9 @@ impl PyramidPlan {
         let no_base_mip = if options.pyramid_no_base_mip >= 0 {
             options.pyramid_no_base_mip == 1
         } else {
-            !shadow_vibrancy && 1.6 * c * i.num(Number::BlurRadius) * interior >= 2.0
+            !shadow_vibrancy
+                && i.num(Number::BackdropClarity) <= 0.0
+                && 1.6 * c * i.num(Number::BlurRadius) * interior >= 2.0
         };
         let capture_half = match options.pyramid_capture_format {
             CaptureFormat::Eight => false,

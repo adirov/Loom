@@ -2,8 +2,6 @@
 mod chart_steps;
 #[path = "code_fills.rs"]
 mod code_fills;
-#[path = "host_layers.rs"]
-mod host_layers;
 #[path = "pie_labels.rs"]
 mod pie_labels;
 pub use pie_labels::PieTotal;
@@ -116,9 +114,9 @@ impl StepFills {
     pub fn prepare(
         items: &mut Vec<(u32, Self)>,
         page: &Snapshot<'_, '_>,
-        line: impl FnMut(&str, f32, f32) -> Result<Label, Error>,
+        mut line: impl FnMut(&str, f32, f32) -> Result<Label, Error>,
     ) -> Result<(), Error> {
-        Self::prepare_pictured(items, page, &PageImages::default(), line)
+        Self::prepare_pictured(items, page, &PageImages::default(), |_, text, size, weight| line(text, size, weight))
     }
 
     pub(crate) fn pictures(
@@ -147,7 +145,7 @@ impl StepFills {
         items: &mut Vec<(u32, Self)>,
         page: &Snapshot<'_, '_>,
         images: &PageImages,
-        mut line: impl FnMut(&str, f32, f32) -> Result<Label, Error>,
+        mut line: impl FnMut(Kind, &str, f32, f32) -> Result<Label, Error>,
     ) -> Result<(), Error> {
         items.clear();
         let Some(scene) = page.display.drawing() else {
@@ -163,6 +161,7 @@ impl StepFills {
             else {
                 continue;
             };
+            let mut line = |text: &str, size: f32, weight: f32| line(kind, text, size, weight);
             page.layout
                 .layout
                 .tree

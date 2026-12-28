@@ -83,7 +83,7 @@ fn prepared(page: &Snapshot<'_, '_>, images: &PageImages) -> Vec<(u32, StepFills
         Ok(Label { block, width: 8. * text.len() as f64, height: 14., ascent: 11. })
     };
     let mut items = Vec::new();
-    StepFills::prepare_pictured(&mut items, page, images, |text, _, _| line(text)).unwrap();
+    StepFills::prepare_pictured(&mut items, page, images, |_, text, _, _| line(text)).unwrap();
     let scene = page.display.drawing().unwrap();
     for command in &scene.commands {
         if let Step::Control { kind: Kind::CodeField, frame } = command.step {

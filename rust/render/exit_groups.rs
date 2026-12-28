@@ -26,6 +26,7 @@ pub(super) struct Lens {
 pub(super) struct Union {
     pub start: usize,
     pub spacing: f64,
+    pub style: drawing::GlassStyle,
     pub panes: Vec<Pane>,
 }
 
@@ -111,7 +112,7 @@ impl Lens {
                 .map(|(index, pane)| loom_render::scene_lens::Panel { frame: place(pane.frame, by(index)), radius: pane.radius, path: pane.path.as_deref() })
                 .collect();
             return loom_render::scene_lens::group_program(
-                self.style, self.tint, &panels, union.spacing, self.viewport, self.scale, zoom, self.active, self.alpha * factor,
+                self.style.shared(union.style), self.tint, &panels, union.spacing, self.viewport, self.scale, zoom, self.active, self.alpha * factor,
             );
         }
         loom_render::scene_lens::program_with_path(

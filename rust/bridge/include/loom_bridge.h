@@ -16,6 +16,7 @@
 #define LOOM_PAGE_INVALID 5u
 #define LOOM_PAGE_UNAVAILABLE 6u
 #define LOOM_PAGE_PENDING 7u
+#define LOOM_PAGE_TIMER_LIMIT 8u
 
 typedef struct { uint64_t id; size_t length; uint32_t state; uint32_t reason; } LoomBridgeAnswer;
 

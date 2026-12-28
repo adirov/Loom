@@ -209,21 +209,13 @@ extension LoomView {
 
     private func replaceLayers(after kept: Int, with elements: ArraySlice<Element>, factory: LoomHostedLayerFactory) {
         let previous = mountedLayers.dropFirst(kept)
-        var displaced: [ObjectIdentifier: LoomMountedLayer] = [:]
-        if !elements.isEmpty {
-            displaced.reserveCapacity(previous.count)
-            for mounted in previous where mounted.isCurrent { displaced[ObjectIdentifier(mounted.element)] = mounted }
-        }
+        var displaced = Dictionary(uniqueKeysWithValues: previous.map { (ObjectIdentifier($0.element), $0) })
         var shown: [LoomMountedLayer] = []
         shown.reserveCapacity(kept + elements.count)
         shown.append(contentsOf: mountedLayers.prefix(kept))
         for element in elements {
             let id = ObjectIdentifier(element)
-            if let known = displaced[id], known.reuse(for: element) {
-                displaced[id] = nil
-                shown.append(known)
-                continue
-            }
+            if let known = displaced[id], known.reuse(for: element) { displaced[id] = nil; shown.append(known); continue }
             guard let hosted = factory(element), let mounted = LoomMountedLayer(element, hosted), mounted.isCurrent else { continue }
             addSubview(mounted.view)
             hosted.mount(in: self)
@@ -237,11 +229,7 @@ extension LoomView {
             shown.append(mounted)
         }
         mountedLayers = shown
-        if elements.isEmpty {
-            for mounted in previous { mounted.unmount() }
-        } else {
-            for mounted in previous where !mounted.isCurrent || displaced[ObjectIdentifier(mounted.element)] === mounted { mounted.unmount() }
-        }
+        for mounted in previous where displaced[ObjectIdentifier(mounted.element)] != nil || !mounted.isCurrent { mounted.unmount() }
     }
 
     @_spi(LoomDesktop) public var isShown: Bool { window != nil || documentLayer?.isInHierarchy == true }

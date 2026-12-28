@@ -32,3 +32,5 @@
 8 23 compute - flood_init_cs flood.wgsl none -
 8 24 compute - flood_jump_cs flood.wgsl none -
 8 25 compute - flood_field_cs flood.wgsl none -
+6 26 compute - soften_cs sdf.wgsl none -
+6 27 compute - normals_cs sdf.wgsl none -

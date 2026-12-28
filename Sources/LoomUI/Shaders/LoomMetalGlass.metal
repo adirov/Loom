@@ -77,6 +77,7 @@
 #define U_elements 136
 #define U_element_stride 12
 #define U_shape_xform 328
+#define U_backdrop_clarity 332
 
 #include <metal_stdlib>
 using namespace metal;
@@ -785,6 +786,11 @@ fragment half4 glass_frag(VOut in [[stage_in]], texture2d<half> tex [[texture(0)
             float tt = saturate(fma(float(d), 1.0 / (t1 - t0), -t0 / (t1 - t0)));
             Cc = mix(Cc, R4, half4(refrOp * half(tt)));
         }
+        half clarity = HF(U_backdrop_clarity);
+        if (clarity > 0.0h) {
+            half4 S4 = tex.sample(sLinear, uv, level(0.0));
+            Cc.rgb = mix(Cc.rgb, unpremul_flush_h(S4), half3(clarity));
+        }
         half faceOp = HF(U_face_opacity);
         if (faceOp > 0.0h) {
             Cc.rgb = mix(Cc.rgb, face_matrix_h(Cc.rgb, U), half3(faceOp));
@@ -1009,6 +1015,11 @@ fragment half4 glass_frag_sdf(VOut in [[stage_in]], texture2d<half> tex [[textur
             float t0 = F(U_refraction_threshold0), t1 = F(U_refraction_threshold1);
             float tt = saturate(fma(float(d), 1.0 / (t1 - t0), -t0 / (t1 - t0)));
             Cc = mix(Cc, R4, half4(refrOp * half(tt)));
+        }
+        half clarity = HF(U_backdrop_clarity);
+        if (clarity > 0.0h) {
+            half4 S4 = tex.sample(sLinear, uv, level(0.0));
+            Cc.rgb = mix(Cc.rgb, unpremul_flush_h(S4), half3(clarity));
         }
         half faceOp = HF(U_face_opacity);
         if (faceOp > 0.0h) {
@@ -1620,6 +1631,32 @@ fragment half4 sdf_group_union(SdfGenOut in [[stage_in]], texture2d<half> acc [[
     return half4(half(d), half(n.x), half(n.y), 1.0h);
 }
 
+fragment half4 sdf_field_soften(SdfGenOut in [[stage_in]], texture2d<half> field [[texture(0)]], constant float* u [[buffer(0)]]) {
+    constexpr sampler soft(coord::pixel, address::clamp_to_edge, filter::linear);
+    float2 dir = float2(u[0], u[1]);
+    float sigma = u[2];
+    float stride = u[3];
+    int reach = int(u[4]);
+    float acc = 0.0, wsum = 0.0;
+    for (int k = -reach; k <= reach; ++k) {
+        float at = float(k) * stride;
+        float w = exp(-0.5 * at * at / (sigma * sigma));
+        acc += w * float(field.sample(soft, in.position.xy + dir * at).x);
+        wsum += w;
+    }
+    return half4(half(acc / wsum), 0.0h, 0.0h, 1.0h);
+}
+
+fragment half4 sdf_field_normals(SdfGenOut in [[stage_in]], texture2d<half> field [[texture(0)]], constant float* u [[buffer(0)]]) {
+    constexpr sampler soft(coord::pixel, address::clamp_to_edge, filter::linear);
+    float2 p = in.position.xy;
+    float step = u[0];
+    float2 g = float2(float(field.sample(soft, p + float2(step, 0.0)).x) - float(field.sample(soft, p - float2(step, 0.0)).x),
+                      float(field.sample(soft, p - float2(0.0, step)).x) - float(field.sample(soft, p + float2(0.0, step)).x));
+    float2 n = g * rsqrt(max(dot(g, g), 1e-12));
+    return half4(field.sample(soft, p).x, half(n.x), half(n.y), 1.0h);
+}
+
 fragment half4 loom_sdf_rounded_frag(SdfGenOut in [[stage_in]], constant float* u [[buffer(0)]]) {
     float2 p = float2(u[0] + in.position.x / u[2], u[1] - in.position.y / u[2]);
     return compute_sdf_with_mode_h(p, 4, float4(u[4], u[5], u[6], u[7]), float4(1.0, 0.0, 0.0, 1.0), float4(u[8], u[9], u[10], u[11]));
@@ -1627,6 +1664,17 @@ fragment half4 loom_sdf_rounded_frag(SdfGenOut in [[stage_in]], constant float* 
 
 fragment half4 loom_glass_over_frag(GCOut in [[stage_in]], texture2d<half> src [[texture(0)]], constant int2& at [[buffer(0)]]) {
     return src.read(uint2(int2(in.position.xy) - at));
+}
+
+static half4 loom_glass_inside(texture2d<half> src, int2 p) {
+    return all(p >= 0) && p.x < int(src.get_width()) && p.y < int(src.get_height()) ? src.read(uint2(p)) : half4(0.0h);
+}
+
+fragment half4 loom_glass_stack_frag(GCOut in [[stage_in]], texture2d<half> glass [[texture(0)]], texture2d<half> content [[texture(1)]],
+                                     constant int4& at [[buffer(0)]], constant float& share [[buffer(1)]]) {
+    int2 p = int2(in.position.xy);
+    half4 top = loom_glass_inside(glass, p - at.xy);
+    return (top + loom_glass_inside(content, p - at.zw) * (1.0h - top.a)) * half(share);
 }
 
 static float4 glass_changes(float4 c, float4 b) { return all(c == b) ? float4(0.0) : c; }

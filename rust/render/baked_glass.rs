@@ -110,6 +110,7 @@ fn baked_panel_draws_a_rounded_gradient_inside_the_clamped_outline() {
         baked: true, lens: false, dark: false, follows_system: false, radius: Some(8.),
         tint: None, strength: 0.3, border: true, shadow: false, force_blur: false,
         custom_tint: false, clip: false, clear: false,
+        outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
     }));
     let input = RuntimeFrame { display: &Default::default(), resources: &() };
     let mut local = host::Stage::default();

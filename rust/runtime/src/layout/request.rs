@@ -137,10 +137,10 @@ impl PageLayout {
     pub(crate) fn frame_after(&self, e: u32, slide: Option<crate::page::Scroll>) -> Frame {
         let tree = &self.layout.tree;
         let slid = slide.and_then(|slide| Some((self.element(slide.instance as usize)?, slide.distance)));
-        let mut rect = tree.n(e).frame;
+        let mut rect = self.projected_frame(e);
         let mut host = tree.host(e);
         while let Some(h) = host {
-            let (frame, offset) = (tree.n(h).frame, tree.offset(h));
+            let (frame, offset) = (self.projected_frame(h), tree.offset(h));
             rect.x += frame.x - offset.x;
             rect.y += frame.y - offset.y - slid.map_or(0., |(e, distance)| if e == h { distance } else { 0. });
             host = tree.host(h);
@@ -311,6 +311,21 @@ impl PageLayout {
             host = self.layout.tree.host(h);
         }
         Some((frame, f64::NAN))
+    }
+
+    pub fn keyboard_offset(&self, scroll: u32, row: u32, inset: f64, direction: Option<i64>, previous: Option<u32>) -> Option<f64> {
+        let host = self.nearest(self.element(row as usize)?, false)?;
+        if self.instance(host) != Some(scroll) { return None }
+        let (frame, y) = self.reveal_location(row, scroll)?;
+        let seen = self.seen(host);
+        let start = y - inset;
+        let end = y + frame.height - (seen.size.height - seen.insets[1]);
+        if start >= seen.offset.y && end <= seen.offset.y { return None }
+        if let Some(direction) = direction {
+            let height = previous.and_then(|p| self.element(p as usize)).map_or(0., |e| self.reveal_frame(e).height);
+            return Some(if direction > 0 { start - height } else { end + height });
+        }
+        Some(if start < seen.offset.y { start } else { start.min(end) })
     }
 
     fn seen(&self, scroll: u32) -> Seen {

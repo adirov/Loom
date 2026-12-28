@@ -97,7 +97,7 @@ final class GlassRenderer {
     }
 
     func glass(_ members: [GlassMember], id: ObjectIdentifier, tier: Int = 0, spacing: Double?, zoom: Double, opacity: Double) -> Bool {
-        let members = Array(members.filter { min($0.rect.width, $0.rect.height) * CGFloat(zoom) >= 1 }.prefix(MetalGlassUniforms.maxElements))
+        let members = Self.drawable(members, zoom: zoom)
         guard !members.isEmpty, GlassHost.size.width >= 1, GlassHost.size.height >= 1 else { return false }
         var key = GlassKey(numbers: [spacing ?? -2, zoom, opacity], text: [])
         for m in members {
@@ -107,17 +107,26 @@ final class GlassRenderer {
             if let o = m.origin { key.numbers += [Double(o.x), Double(o.y), m.growth ?? 1] }
             key.paths.append(m.path)
         }
-        return draw(GlassCacheID(element: id, part: spacing == nil ? 0 : tier == 0 ? 1 : 3 + tier), key) {
+        return draw(Self.identity(id, spacing: spacing, tier: tier), key) {
             Self.build(members, spacing: spacing, zoom: zoom, opacity: opacity)
         }
     }
 
-    func captureContent(_ member: GlassMember, zoom: Double, opacity: Double) -> (() -> Void)? {
+    private static func drawable(_ members: [GlassMember], zoom: Double) -> [GlassMember] {
+        Array(members.filter { min($0.rect.width, $0.rect.height) * CGFloat(zoom) >= 1 }.prefix(MetalGlassUniforms.maxElements))
+    }
+
+    private static func identity(_ element: ObjectIdentifier, spacing: Double?, tier: Int) -> GlassCacheID {
+        GlassCacheID(element: element, part: spacing == nil ? 0 : tier == 0 ? 1 : 3 + tier)
+    }
+
+    func captureContent(_ members: [GlassMember], id element: ObjectIdentifier, spacing: Double?, zoom: Double, opacity: Double) -> (() -> Void)? {
         #if LOOM_PORTABLE
-        let id = GlassCacheID(element: ObjectIdentifier(member.element), part: 0)
-        guard cache[id]?.bytes?.isEmpty == false, GlassSceneLayout.usable(member.rect) else { return nil }
+        let id = Self.identity(element, spacing: spacing, tier: 0), members = Self.drawable(members, zoom: zoom)
+        let union = members.reduce(CGRect.null) { $0.union($1.rect) }
+        guard cache[id]?.bytes?.isEmpty == false, GlassSceneLayout.usable(union) else { return nil }
         let scale = GlassHost.scale * zoom
-        let box = MetalGlassForeground.contentOffscreen(glassPixels: member.rect.glassBox.map { $0 * scale })
+        let box = MetalGlassForeground.contentOffscreen(glassPixels: union.glassBox.map { $0 * scale })
         let width = box[2], height = box[3]
         guard width <= 4096, height <= 4096, width * height <= 1 << 21, loom_glass_content_begin() else { return nil }
         contentCaptures += 1
@@ -128,7 +137,7 @@ final class GlassRenderer {
             contentBuilds += 1
             let rect = box.map { Double($0) / scale }
             let content = GlassProgramContent(rgba: rgba, width: width, height: height, rect: rect)
-            guard let bytes = Self.build([member], spacing: nil, zoom: zoom, opacity: opacity, content: content) else { return }
+            guard let bytes = Self.build(members, spacing: spacing, zoom: zoom, opacity: opacity, content: content) else { return }
             _ = loom_glass_content_paint(bytes, bytes.count)
         }
         #else
@@ -150,13 +159,14 @@ final class GlassRenderer {
             if let path = member.path { layout.add(path.box) }
             else { layout.add(member.rect, radius: member.look.radius, stretch: member.stretch ?? CGSize(width: 1, height: 1)) }
         }
+        let merged = layout.merges(paths: hasPath)
         guard let (plan, group) = layout.plan(size: GlassHost.canvas(at: zoom), scale: GlassHost.scale, gamma: gamma, zoom: zoom, pressScale: members[0].growth ?? 1,
-                                             members: hasPath ? members.count : 0, clipPath: look.clip && hasPath, groupLimit: groupLimit) else {
+                                             members: merged ? members.count : 0, clipPath: look.clip && hasPath, groupLimit: groupLimit) else {
             return layout.union.insetBy(dx: -64, dy: -64).intersects(visible(zoom)) ? nil : []
         }
         let origin = CGPoint(x: plan.canvas[0], y: plan.canvas[1])
         let shape: GlassProgramShape
-        if hasPath && !layout.single {
+        if merged && (hasPath || group != nil) {
             guard let group else { return nil }
             let parts: [(path: GlassPath?, rect: CGRect, rounded: MetalGlassElement?)] = zip(members, group.rects).map { member, box in
                 if let path = member.path {
@@ -189,6 +199,7 @@ final class GlassRenderer {
         return program(plan) {
             var drawn = GlassProgramGlass(plan: plan, shape: shape, content: local, opacity: opacity < 1 ? opacity : nil, press: presses)
             drawn.lit = lit
+            drawn.outlineBlur = Double(look.outlineBlur ?? 0)
             return $0.glass(drawn)
         }
     }

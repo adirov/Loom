@@ -39,6 +39,7 @@ struct Leaf<'a> {
     spot: Spot,
     space: Affine,
     sample: &'a ExitSample,
+    exits: &'a loom_runtime::display::ExitGroups,
     entered: Option<Pose>,
     parts: Vec<Part>,
 }
@@ -148,7 +149,7 @@ impl<'a> Leaving<'a> {
                 let parts = parts(sample.id, former, planes, &mut parents);
                 let (at, spot, space) = spot(sample, scene, &spaces);
                 let entered = former.entered.iter().find(|entered| entered.0 == sample.id).map(|entered| entered.1);
-                (!parts.is_empty()).then_some(Leaf { at, spot, space, sample, entered, parts })
+                (!parts.is_empty()).then_some(Leaf { at, spot, space, sample, entered, parts, exits: &scene.exits })
             })
             .collect();
         leaves.sort_by_key(|leaf| (leaf.at, leaf.spot.order()));
@@ -198,8 +199,14 @@ impl<'a> Leaving<'a> {
                 let Some(parent) = parent.filter(|&parent| tree.nodes[parent].1.style.kind != super::DISPLACEMENT) else { continue };
                 let is_routed = part.plane != plane && part.plane >= ROOTS.len();
                 let Some(back) = (if is_routed { Some(still) } else { outer.inverse() }) else { continue };
-                let (pose, turn) = leaf.sample.since(leaf.entered);
-                let turn = part.around.then(turn).then(leaf.space).then(back);
+                let after = leaf.space.then(back);
+                let (pose, turn, looped) = match leaf.exits.playback(leaf.sample, leaf.entered, part.around, after) {
+                    Some((pose, turn, plan)) => (pose, turn, Some(Box::new((plan, super::LoopPart::Turn)))),
+                    None => {
+                        let (pose, turn) = leaf.sample.since(leaf.entered);
+                        (pose, part.around.then(turn).then(after), None)
+                    }
+                };
                 let mut style = Style { kind: 6, flags: 64, ..Style::default() };
                 style.rect(canvas);
                 style.color[3] = pose.opacity.min(1.);
@@ -209,7 +216,7 @@ impl<'a> Leaving<'a> {
                 }
                 let kind = 1000 * part.plane as u32;
                 let (place, id) = reserve(leaf.sample.id | OWN, kind + 6)?;
-                tree.add(id, Node { instance: u32::MAX, style, ..Node::default() }, place);
+                tree.add(id, Node { instance: u32::MAX, style, looped, ..Node::default() }, place);
                 tree.push_child(parent, id)?;
                 if stencils.get(&parent).is_some_and(|&start| at < start || at == start && leaf.spot != Spot::Before) {
                     tree.nodes[parent].1.style.args[0] += 1.;
@@ -254,6 +261,9 @@ impl<'a> Leaving<'a> {
             for &at in &part.nodes {
                 let (id, node) = &former.nodes[at];
                 let mut node = Node { identity: 0, instance: u32::MAX, is_leaving: true, ..node.clone() };
+                if node.looped.as_ref().is_some_and(|plan| plan.0.is_entrance()) {
+                    node.looped = None;
+                }
                 node.children.retain(|child| own.contains(child));
                 let protected = former.protected(at);
                 if !inner.contains(id) && !protected {

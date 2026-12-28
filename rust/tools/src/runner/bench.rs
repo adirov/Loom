@@ -1,4 +1,4 @@
-use super::{Prepared, Runner, Screen, compiled};
+use super::{Fonts, Prepared, Runner, Screen, compiled};
 use crate::{
     Record, Value,
     arguments::{Arguments, OPTIONS},
@@ -25,10 +25,14 @@ struct Report {
 }
 
 pub fn command(args: &[String]) -> Result<String, String> {
+    command_with_fonts(args, Fonts::Fixed)
+}
+
+pub(crate) fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend(["--runs", "--fixture", "--snapshots", "--output"]);
     let parsed = Arguments::parse("bench", args, &options, &[])?;
-    let configured = parsed.runtime_environment()?;
+    let configured = parsed.runtime_environment()?.measured_with(fonts);
     let runs = parsed.values.get("--runs").copied().unwrap_or("5");
     let runs = runs
         .parse::<i64>()

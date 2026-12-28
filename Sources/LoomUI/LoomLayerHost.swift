@@ -45,7 +45,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         self.pipeline = pipeline
         runtime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
                               imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) },
-                              openSession: { LoomSwiftTrial.rustOnly ? LoomRustSession($0, text: pipeline.textSystem) : nil })
+                              openSession: { LoomRustSession($0, text: pipeline.textSystem) })
         let renderer = pipeline.renderer
         renderer.pagers = runtime.hasPagers
         LoomAccessibilityDisplay.adopt(runtime)

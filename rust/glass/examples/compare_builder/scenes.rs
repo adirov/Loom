@@ -23,7 +23,11 @@ pub fn rgba(c: &loom_glass::Rgba) -> [f64; 4] {
 }
 
 pub fn dump(s: &Scene) -> String {
-    let mut names: Vec<&str> = Number::ALL.iter().map(|n| n.name()).collect();
+    let mut names: Vec<&str> = Number::ALL
+        .iter()
+        .filter(|&&n| n != Number::BackdropClarity)
+        .map(|n| n.name())
+        .collect();
     names.sort_unstable();
     let mut out = vec![
         ds(&[s.canvas.width, s.canvas.height]),

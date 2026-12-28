@@ -22,6 +22,11 @@ pub struct GlassStyle {
     pub custom_tint: bool,
     pub clip: bool,
     pub clear: bool,
+    pub outline_blur: Option<f64>,
+    pub lens_depth: Option<f64>,
+    pub elevation: Option<f64>,
+    pub flatten: Option<f64>,
+    pub clarity: Option<f64>,
 }
 
 impl GlassStyle {
@@ -35,6 +40,21 @@ impl GlassStyle {
         };
         self.tint
             .or_else(|| base.map(|[r, g, b, _]| [r, g, b, self.strength]))
+    }
+
+    pub fn shared(mut self, other: Self) -> Self {
+        let most = |a: Option<f64>, b: Option<f64>| a.into_iter().chain(b).reduce(f64::max);
+        self.outline_blur = most(self.outline_blur, other.outline_blur);
+        self.lens_depth = most(self.lens_depth, other.lens_depth);
+        self.elevation = most(self.elevation, other.elevation);
+        self.flatten = most(self.flatten, other.flatten);
+        self.clarity = most(self.clarity, other.clarity);
+        self
+    }
+
+    pub fn optics(self) -> [Option<u64>; 5] {
+        [self.outline_blur, self.lens_depth, self.elevation, self.flatten, self.clarity]
+            .map(|value| value.map(f64::to_bits))
     }
 
     pub(crate) fn shell(self, mut shell: super::Shell) -> super::Shell {
@@ -89,6 +109,7 @@ fn baked_glass_quantizes_the_coat_and_uses_translucent_black_without_a_dark_tint
         baked: true, lens: false, dark: true, follows_system: false, radius: Some(10.),
         tint: None, strength: 0.3, border: true, shadow: false, force_blur: false,
         custom_tint: false, clip: false, clear: false,
+        outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
     };
     assert_eq!(style.baked_fill(&theme), [0., 0., 0., 77. / 255.]);
     style.tint = Some([36. / 255., 129. / 255., 204. / 255., 0.96]);

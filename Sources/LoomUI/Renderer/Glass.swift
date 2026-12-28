@@ -62,7 +62,7 @@ extension MetalGlassLook {
     }
 
     var numbers: [Double] {
-        [dark, clear, keyWindow, interacting, clip, contentLensing].map { $0 ? 1 : 0 } + [Double(radius)] + (tint ?? [-1])
+        [dark, clear, keyWindow, interacting, clip, contentLensing].map { $0 ? 1 : 0 } + [radius, outlineBlur, lensDepth, elevation, flatten, clarity].map { Double($0 ?? -1) } + (tint ?? [-1])
     }
 }
 

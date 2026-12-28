@@ -11,6 +11,7 @@ use loom_render::{
 #[derive(Clone, Copy)]
 enum StepFont<'a> {
     System,
+    Page,
     Rounded,
     Monospaced,
     Badge(&'a [BadgeSpan], &'a Theme),
@@ -22,6 +23,7 @@ impl StepFont<'_> {
             family: match self {
                 Self::Rounded if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
                 Self::Monospaced => super::desktop_text::monospaced(),
+                Self::Page => super::family(weight),
                 Self::System | Self::Rounded | Self::Badge(..) => ".SystemUIFont",
             },
             size,
@@ -133,8 +135,9 @@ pub(super) fn prepare(
     snapshot: &Snapshot<'_, '_>,
 ) -> Result<(), Error> {
     let mut line = styled_lines(blocks, paragraphs);
-    StepFills::prepare_pictured(steps, snapshot, images, |text, size, weight| {
-        line(text, size, weight, None, StepFont::System)
+    StepFills::prepare_pictured(steps, snapshot, images, |kind, text, size, weight| {
+        let font = if kind == loom_render::Kind::StepSlider { StepFont::Page } else { StepFont::System };
+        line(text, size, weight, None, font)
     })?;
     let Some(scene) = snapshot.display.drawing() else {
         return Ok(());
@@ -245,4 +248,29 @@ pub(super) fn prepare(
         }
     }
     Ok(())
+}
+
+#[test]
+fn the_words_of_a_step_slider_have_the_font_of_the_page_and_a_clock_keeps_the_systems() {
+    use super::{DesktopMeasurer, desktop_text::{loom_host_page_family, loom_host_page_family_source}};
+    use loom_render::{list::Trust, page_images::PageImages, runtime::{Page, PageSurface, Size}};
+    use safer_ffi::prelude::char_p;
+    thread_local!(static ASKED: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) });
+    extern "C" fn resolve(weight: f64, _: bool) {
+        ASKED.with_borrow_mut(|asked| asked.push(weight));
+        loom_host_page_family(char_p::Box::try_from("Own".to_owned()).unwrap().as_ref());
+    }
+    crate::desktop::text::tests::install_bundled();
+    let hex = "4c4f4f4d0600060005536d616c6c064d656469756d054c6172676505686f757273076d696e75746573010204050000000000031600051e00030241000603050105020503420006020316031e0a0003e0030b00038c0100270003420008000312033c0a000398020b00033c0000000101000300020001020000070000";
+    let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let surface = PageSurface { viewport: Size { width: 240., height: 100. }, ..PageSurface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut DesktopMeasurer::new(1.)).unwrap();
+    let (mut steps, mut blocks) = (Vec::new(), Vec::new());
+    loom_host_page_family_source(Some(resolve));
+    let mut counters = desktop_counter::Counters::default();
+    prepare(&mut steps, &mut blocks, &mut Paragraphs::default(), &mut counters, &PageImages::default(), &page.snapshot().unwrap()).unwrap();
+    loom_host_page_family_source(None);
+    let words: Vec<_> = steps.iter().map(|(_, step)| step.list().text.len()).collect();
+    assert!(words.len() == 2 && words[0] == 5 && words[1] > 1, "{words:?}");
+    assert_eq!(ASKED.take(), [400.; 6]);
 }

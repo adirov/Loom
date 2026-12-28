@@ -9,31 +9,22 @@ final class TransformMatrixTests: XCTestCase {
     private var captured = false
 
     private func open(_ body: String) throws -> Screen {
-        let source = """
-        state m = nil
-        ZStack { \(body) }.frame(width: 240, height: 200)
-        """
+        let source = "state m = nil\nZStack { \(body) }.frame(width: 240, height: 200)"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        screen.inLayers["ink"] = try Screen(document: LoomCompiler.compile("Rect().fill(.red)"), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         return screen
     }
 
     private func draw(_ screen: Screen, at time: Double = 0) -> Affine? {
-        var drawn: Affine?, framed = false
-        screen.painter.art = { _, canvas, _ in
-            (drawn, framed) = (canvas.place, canvas.frame != nil)
-            return true
-        }
         screen.frame(size, scale: 1, time: time)
-        captured = framed
-        return drawn
+        guard let art = screen.hostedPage?.presentedArt() else { XCTFail("Missing Rust drawing"); return nil }
+        captured = art.last?.projected == true
+        return art.last?.place
     }
 
     private func face(_ modifiers: String) throws -> Screen {
-        try open("""
-        ZStack { Media("ink").frame(width: 40, height: 20) }
-            .frame(width: 40, height: 20)\(modifiers).onTap { emit("tap") }.accessibilityLabel("Face")
-        """)
+        try open("ZStack { Media(\"ink\").frame(width: 40, height: 20) }.frame(width: 40, height: 20)\(modifiers).onTap { emit(\"tap\") }.accessibilityLabel(\"Face\")")
     }
 
     private func point(_ p: CGPoint, _ x: Double, _ y: Double, line: UInt = #line) {

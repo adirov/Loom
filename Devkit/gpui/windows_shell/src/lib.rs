@@ -19,7 +19,7 @@ pub mod spelling;
 pub mod web;
 pub mod webcam;
 
-pub use pictures::{Picture, icon, thumbnail};
+pub use pictures::{Picture, icon, nv12, thumbnail};
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;

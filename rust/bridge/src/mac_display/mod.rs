@@ -1193,10 +1193,11 @@ impl Presenter {
                 _ => None,
             };
             let surface = glass.get(&i);
-            if let Some(&(end, _)) = surface {
+            if let Some(&(end, glass)) = surface {
                 painted = end;
                 panel = scene.commands[i..end].iter().find_map(|c| match c.step {
                     Step::Fill { shell, .. } => Some(shell),
+                    Step::Path { frame, .. } if glass.lens && s.layout.nests_glass => Some(Shell { frame, radii: [0.; 4], smooth: false }),
                     _ => None,
                 });
             }
@@ -1241,10 +1242,29 @@ impl Presenter {
                 parent = tree.nodes.len() - 1;
                 groups.push((end, parent, plane));
             }
-            while let Some((range, _)) = scene.glass_groups.get(containers.len()) {
-                if range.start as usize > i { break; }
-                let root = groups.last()?.1;
-                containers.push((root, tree.nodes.get(root)?.1.children.len(), tree.nodes.len(), None));
+            while let Some(&(range, spacing)) = scene.glass_groups.get(containers.len()) {
+                let (start, stop) = (range.start as usize, (range.start + range.count) as usize);
+                if start > i { break; }
+                if !s.layout.nests_glass || i >= stop || groups.last().is_none_or(|top| stop > top.0)
+                    || !scene.glass.iter().any(|(at, glass)| glass.lens && (start..stop).contains(&(at.start as usize)))
+                {
+                    let root = groups.last()?.1;
+                    containers.push((root, tree.nodes.get(root)?.1.children.len(), tree.nodes.len(), None));
+                    continue;
+                }
+                let (instance, frame) = scene.glass_group_hosts[containers.len()];
+                let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
+                let (place, id) = reserve(identity, GLASS_GROUP)?;
+                let mut host = glass_host(identity, instance, s.resources, snapped(frame, scale), spacing);
+                host.style.flags = 1;
+                tree.push_child(parent, id)?;
+                if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                    tree.nodes[parent].1.style.args[0] += 1.;
+                }
+                parent = tree.nodes.len();
+                tree.add(id, host, place);
+                groups.push((stop, parent, plane));
+                containers.push((usize::MAX, 0, 0, None));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
             debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
@@ -1485,10 +1505,20 @@ impl Presenter {
                     }
                 }
                 _ if surface.is_some() && item.kind == Kind::Segments as u8 => return Some(()),
+                Step::Path { fill: None, stroke: None, .. } if s.layout.nests_glass && glass.contains_key(&(i + 1)) => return Some(()),
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
                     node.resource = s.resources;
+                    if let Some(&(stop, glass)) = surface && glass.lens && s.layout.nests_glass {
+                        if let Some(radius) = glass.radius {
+                            (style.flags, style.args[4]) = (2, radius);
+                        }
+                        let grouped = containers.iter().zip(&scene.glass_groups)
+                            .any(|(&(owner, ..), (range, _))| owner == usize::MAX && i < (range.start + range.count) as usize);
+                        end = scene.glass_content(s.session, &s.layout.layout.tree, i, stop, grouped);
+                        style.flags |= u32::from(end.is_some());
+                    }
                     if let Some((_, glass)) = surface
                         && let Some(index) = scene.hosted_glass_group(s.session, i, glass)
                         && let Some((owner, start, first, container)) = containers.get_mut(index)
@@ -1506,10 +1536,7 @@ impl Presenter {
                         } else {
                             let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
                             let (place, id) = reserve(identity, GLASS_GROUP)?;
-                            let mut host = Node { identity, instance, resource: s.resources, ..Node::default() };
-                            host.style.kind = GLASS_GROUP;
-                            host.style.rect(frame);
-                            host.style.args[0] = scene.glass_groups[index].1;
+                            let host = glass_host(identity, instance, s.resources, frame, scene.glass_groups[index].1);
                             let at = tree.nodes.len();
                             tree.add(id, host, place);
                             let owner = &mut tree.nodes[parent].1;
@@ -1775,17 +1802,15 @@ impl Presenter {
                     ];
                     node.pixels = Some(image.clone());
                 }
-                Step::Fill { mut shell, color } if item.kind == Kind::Toggle as u8
+                Step::Fill { shell, color } if item.kind == Kind::Toggle as u8
                     && shell.radii.iter().all(|&radius| radius == shell.radii[0]) =>
                 {
-                    let (on, pressed, animated, offset) = scene.switch_pose(item.identity).unwrap_or_default();
+                    let (on, pressed, animated, _) = scene.switch_pose(item.identity).unwrap_or_default();
                     let state = u32::from(on) | u32::from(pressed) << 1 | u32::from(animated) << 2;
                     if let Some((_, mut shadow)) = toggle_shadow.take().filter(|(index, _)| *index == i) {
                         if color[3] > 0. {
                             shadow[3] = (shadow[3] / color[3]).min(1.);
                         }
-                        shell.frame.x -= offset;
-                        shadow[5] = offset;
                         style.args = shadow;
                         style.flags = 16 | state;
                     } else if scene.commands.get(i + 1).is_some_and(|next| {
@@ -1797,11 +1822,8 @@ impl Presenter {
                     style.rect(shell.frame);
                     style.color = color;
                     style.radii = shell.radii;
-                    if style.flags != 0 {
-                        use loom_runtime::controls::widgets::ToggleDrag;
-                        let frequency = std::f64::consts::TAU / ToggleDrag::RESPONSE;
-                        style.radii[1..].copy_from_slice(&[frequency * frequency, 2. * ToggleDrag::DAMPING * frequency, ToggleDrag::SETTLING]);
-                        style.args[4] = ToggleDrag::LIFT;
+                    if let Some((plan, _)) = scene.loop_at(i) {
+                        node.looped = Some(Box::new((plan.clone(), LoopPart::Fill)));
                     }
                 }
                 Step::Fill { shell, color }
@@ -1848,6 +1870,16 @@ impl Presenter {
                         [ARC_ROW, center[0], center[1], radius, 0., std::f64::consts::TAU, 0.],
                         [4., 0., 0., 0., 0., 0., 0.],
                     ]);
+                }
+                Step::Fill { shell, color } if scene.loop_at(i).is_some_and(|(track, _)| track.has(LoopPart::Fill)) => {
+                    style.kind = 28;
+                    style.shell(shell);
+                    style.color = color;
+                    node.looped = Some(Box::new((scene.loop_at(i)?.0.clone(), LoopPart::Fill)));
+                    if let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i) {
+                        style.flags |= 64;
+                        style.args[0] = a;
+                    }
                 }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
@@ -2216,6 +2248,23 @@ impl Presenter {
                             style.kind = DISPLACEMENT;
                             style.rect(snap_frame(frame));
                             node.resource = s.resources;
+                        }
+                        Effect::Composite(_) if scene.container_transition(item.identity, i).is_some() => {
+                            use loom_runtime::display::{Edge, SwapMove};
+                            let (turn, active) = scene.container_transition(item.identity, i)?;
+                            style.kind = 5;
+                            style.args[0] = 1.;
+                            style.args[1] = f64::from(turn);
+                            if let Some((movement, duration, ease)) = active {
+                                style.radii[1] = f64::from(!ease);
+                                style.radii[2] = match movement {
+                                    SwapMove::Push(Edge::Right) => 2.,
+                                    SwapMove::Push(Edge::Left) => -2.,
+                                    SwapMove::MoveIn(Edge::Bottom) => 3.,
+                                    _ => 0.,
+                                };
+                                style.radii[3] = duration;
+                            }
                         }
                         Effect::Composite(_) => {
                             if !self.direct_controls && item.kind == Kind::RadialProgress as u8
@@ -2671,8 +2720,9 @@ impl Presenter {
                                     if values.double(last(30)).unwrap_or_default() != 0. {
                                         style.flags |= 256;
                                     }
-                                    node.operands = tree.take_operands();
-                                    node.operands.extend([0.2, 0.2, 5., 900., 88., loom_motion::PRESS_DURATION]);
+                                    if let Some((plan, _)) = scene.loop_at(i) {
+                                        node.looped = Some(Box::new((plan.clone(), LoopPart::Turn)));
+                                    }
                                 }
                                 if let Some((_, opacity)) = fill_opacity.take().filter(|(index, _)| *index == i) {
                                     style.flags |= 64;
@@ -3163,6 +3213,14 @@ impl Presenter {
     }
 }
 
+fn glass_host(identity: u64, instance: u32, resource: u64, frame: Frame, spacing: f64) -> Node {
+    let mut host = Node { identity, instance, resource, ..Node::default() };
+    host.style.kind = GLASS_GROUP;
+    host.style.rect(frame);
+    host.style.args[0] = spacing;
+    host
+}
+
 fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
     let index = if matches!(scene.commands[at].step, Step::Border { .. }) { at.checked_sub(1)? } else { at };
     let paint = &scene.commands[index];
@@ -3422,6 +3480,17 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
             state.orders.dedup();
         }
         send(sink, ctx, 1, 0, &empty);
+        if !renewed {
+            for &idx in &state.changes {
+                let (id, n) = &next.nodes[idx];
+                if n.style.kind == 5 && n.style.radii[3] > 0.
+                    && let Some(before) = next.places[idx].1
+                    && old[before].1.style.args[1] != n.style.args[1]
+                {
+                    send_style(sink, ctx, 12, *id, &n.style);
+                }
+            }
+        }
         if any_gone || !replaced.is_empty() {
             let protected = Style { kind: CAPTURE, ..Style::default() };
             for (at, ((id, _), &removed)) in old.iter().zip(&state.gone).enumerate() {

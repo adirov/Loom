@@ -111,6 +111,51 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.runtime.value(of: "ticks"), .int(2))
     }
 
+    func testDetachedPagerPageHidesItsNativeViewAndClipsAttachedPages() throws {
+        let source = "state page = 0\nZStack(alignment: .topLeading) { Rect().frame(width: 10, height: 10).opacity(page > 0 ? 0.5 : 1).animation(duration: 5)\nPager(selection: $page) { Media(\"a\").frame(width: 140, height: 100); Media(\"b\").fillWidth().fillHeight(); Media(\"c\").fillWidth().fillHeight() }.frame(width: 100, height: 100).margin(leading: 20) }.fillWidth().fillHeight()"
+        let size = CGSize(width: 240, height: 100), clip = CGRect(x: 20, y: 0, width: 100, height: 100)
+        #if os(Linux) || os(Windows)
+        let modes = [false, true], setRust = { (on: Bool) in self.hold(RustHostedPage.isOn, on) { RustHostedPage.isOn = $0 } }, checkRust = { (s: Screen?, on: Bool) in XCTAssertEqual(s?.drawsRustPage, on) }
+        #else
+        let modes = [false], setRust: (Bool) -> Void = { _ in }, checkRust: (Screen?, Bool) -> Void = { _, _ in }
+        #endif
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
+        for inRust in modes {
+            LoomStandardLibrary.reduceMotionOverride = false
+            setRust(inRust)
+            hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+            prepareDesktopText()
+            let window = LoomViewWindow(size: size), pages = (0..<3).map { _ in LoomHostView(frame: .zero) }
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { e, _ in LoomViewSlot(pages[["a", "b", "c"].firstIndex(of: e.style.image) ?? 0]) }, trust: .app)
+            window.root.addSubview(view)
+            let stage = try DesktopStage(window, title: "Pager")
+            func turn(_ page: Int, _ times: [Double]) {
+                view.runtime.set("page", .int(page))
+                for time in times { stage.draw(in: size, at: time) }
+            }
+            stage.draw(in: size, at: 0)
+            checkRust(view.surface as? Screen, inRust)
+            XCTAssertEqual(pages.map(\.viewport), [clip, .null, .null])
+            XCTAssertNil(pages[1].hitTest(CGPoint(x: 150, y: 50)))
+            turn(1, [0.1])
+            XCTAssertEqual(pages[0].frame.minX, 20, accuracy: 0.5)
+            stage.draw(in: size, at: 0.15)
+            XCTAssertTrue(pages[0].frame.minX < 20 && pages[0].frame.minX > -80)
+            XCTAssertEqual(pages[1].frame.minX, pages[0].frame.minX + 100, accuracy: 0.5)
+            turn(2, [0.2, 0.25])
+            XCTAssertEqual(pages.map(\.viewport), [.null, clip, clip])
+            if inRust { stage.draw(in: size, at: 1.0) } else { stage.arrange(in: size, scale: 1, time: 1.0) }
+            XCTAssertEqual(pages[2].frame, clip)
+            XCTAssertEqual(pages.map(\.viewport), [.null, .null, clip])
+            XCTAssertEqual(pages.map(\.superview), [view, view, view])
+            LoomStandardLibrary.reduceMotionOverride = true
+            turn(0, [2.0])
+            turn(1, [2.1])
+            XCTAssertEqual(pages.map(\.viewport), [.null, clip, .null])
+            XCTAssertNil(pages[0].hitTest(CGPoint(x: 40, y: 50)))
+        }
+    }
+
     func testTheHostHearsOfAChangeMadeInAFrame() throws {
         let wasOn = RustHostedPage.isOn
         defer { RustHostedPage.isOn = wasOn }

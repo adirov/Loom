@@ -5,6 +5,7 @@ use loom_glass::{
     layout::MAX_ELEMENTS,
     outline,
     plan::GroupLayout,
+    swift_max,
 };
 
 pub struct Panel<'a> {
@@ -30,7 +31,8 @@ pub fn group_program(
         || !style.lens
         || !(0.0..=1.).contains(&opacity)
         || !spacing.is_finite()
-        || spacing <= 0.
+        || spacing < 0.
+        || (spacing == 0. && style.outline_blur.is_none())
         || !scale.is_finite()
         || scale <= 0.
         || !zoom.is_finite()
@@ -55,6 +57,7 @@ pub fn group_program(
         tint: tint
             .map(|color| loom_glass::tint_rule::tint(&color, style.dark, style.clear, active)),
         smoothness: spacing,
+        elevation: style.elevation,
         ..Recipe::default()
     };
     let mut frames = Vec::with_capacity(panels.len());
@@ -84,27 +87,33 @@ pub fn group_program(
             paths.push(None);
         }
     }
-    let mixed = paths.iter().any(Option::is_some);
-    let mut scene = if mixed {
+    let merged = style.outline_blur.is_some() || paths.iter().any(Option::is_some);
+    let mut scene = if merged {
         let bounds = frames.iter().map(|p| p.0).reduce(|a, b| a.union(&b))?;
-        let minimum = frames
-            .iter()
-            .map(|(r, _)| r.width.min(r.height))
-            .reduce(f64::min)?;
-        let mut scene = recipe.scene("group", canvas, scale, &[(bounds, 0.)], 1.);
-        scene.tune_group(minimum);
-        scene
+        recipe.scene("group", canvas, scale, &[(bounds, 0.)], 1.)
     } else {
         recipe.scene("group", canvas, scale, &frames, 1.)
     };
     scene.scale *= zoom;
     scene.render_options.target_gamma = 2.2;
+    shade(&mut scene, style);
+    if merged && style.outline_blur.is_none() {
+        let minimum = frames
+            .iter()
+            .map(|(r, _)| r.width.min(r.height))
+            .reduce(f64::min)?;
+        scene.tune_group(minimum);
+    }
     let plan = Plan::new(&scene, 8.)?;
     let mut builder = Builder::new(ProgramFrame::window(plan.root_pixels));
     let mut glass = Glass::new(plan);
-    if mixed {
+    if merged {
         let boxes = frames.iter().map(|p| p.0).collect::<Vec<_>>();
-        let layout = GroupLayout::new(&boxes, spacing, style.dark);
+        let reach = swift_max(spacing, 3. * style.outline_blur.unwrap_or(0.));
+        let cast = style
+            .elevation
+            .map_or(0., |_| glass.plan.root.shadow_reach());
+        let layout = GroupLayout::new(&boxes, swift_max(reach, cast), style.dark);
         if layout.rect.width * scene.scale > 4096. || layout.rect.height * scene.scale > 4096. {
             return None;
         }
@@ -141,6 +150,7 @@ pub fn group_program(
             clamp: layout.clamp,
         };
     }
+    glass.outline_blur = style.outline_blur.unwrap_or(0.);
     glass.opacity = (opacity < 1.).then_some(opacity);
     if !builder.glass(&glass, None) {
         return None;
@@ -166,6 +176,11 @@ fn analytic_and_mixed_groups_keep_the_spacing_and_canvas_limits() {
         custom_tint: false,
         clip: false,
         clear: false,
+        outline_blur: None,
+        lens_depth: None,
+        elevation: None,
+        flatten: None,
+        clarity: None,
     };
     let panel = |x, path| Panel {
         frame: Frame {

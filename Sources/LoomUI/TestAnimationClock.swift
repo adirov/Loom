@@ -22,6 +22,29 @@
         frame += 1
         view.presentManualFrame(clock, at: 1 + time)
     }
+
+    public func picture() -> CGImage? {
+        guard let view else { return nil }
+        view.flushManualFrame()
+        view.rustPage?.prepareSnapshot()
+        return view.renderer.picture()
+    }
+}
+
+extension LoomMetalGlassHost {
+    func picture() -> CGImage? {
+        guard #available(macOS 10.14, *), let pipelines = LoomMetalGlassPipelines.shared else { return nil }
+        drawMetalGlass(still: false, waits: true)
+        LoomLayerTransaction.flush()
+        let shown = LoomMetalGlassLayer.painted(around: root)
+        let width = Int((shown.bounds.width * scale).rounded()), height = Int((shown.bounds.height * scale).rounded())
+        guard width > 0, height > 0, let copy = LoomLayerCopy(shown, presentation: true),
+              let drawn = pipelines.capture(copy, origin: .zero, width: width, height: height, scale: scale, background: theme.color(nil, default: "background"), space: LoomRasterSpace.sRGB, owner: self),
+              let shared = pipelines.device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(width, height)),
+              let commands = pipelines.queue.makeCommandBuffer(), pipelines.copy(commands, from: drawn, to: shared) else { return nil }
+        pipelines.finish(commands)
+        return LoomShaders.readBack(shared)
+    }
 }
 
 extension LoomView {

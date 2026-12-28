@@ -8,6 +8,7 @@ public class LoomLayoutState {
     public let measurer: TextMeasurer
     public internal(set) final var measureCount = 0
     package internal(set) final var alternativeSwitchCount = 0
+    package var mediaGeneration = 1
     public final var scale: CGFloat = 2, interfaceScale: CGFloat = 1
     public final var fractionalFrames = false
     public final var visibleResizeOnly = false, visibleReflowOnly = false, resizeMargin: CGFloat = 250
@@ -46,7 +47,7 @@ extension LoomLayoutState {
 #if LOOM_NO_SWIFT_ENGINE && LOOM_PORTABLE
 extension LoomLayoutState {
     package func placePage(_ runtime: LoomRuntime, in size: CGSize) -> Bool {
-        let surface: [Value] = [.double(size.width), .double(size.height), .double(LoomHostClock.now), .double(interfaceScale), .double(scale), .int(rightToLeft ? 2 : 0), .null, .int(1)]
+        let surface: [Value] = [.double(size.width), .double(size.height), .double(LoomHostClock.now), .double(interfaceScale), .double(scale), .int(rightToLeft ? 2 : 0), .null, .int(mediaGeneration)]
         guard let page = runtime.pageSession ?? detachedPage(runtime), page.render(surface, []) else { return false }
         measureCount &+= 1
         moveCount &+= 1

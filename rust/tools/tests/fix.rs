@@ -268,6 +268,31 @@ fn foreign_keyframes_warning_is_not_repairable_and_leaves_screen_untouched() {
 
 #[cfg(unix)]
 #[test]
+fn check_reports_the_requested_directory_path() {
+    use loom_tools::{json, protocol::Fields};
+    use std::{os::unix::fs::symlink, process::Command};
+
+    let project = Folder::new();
+    project.write("status.loom", FADE);
+    let workspace = Folder::new();
+    let linked = workspace.0.join("project");
+    symlink(&project.0, &linked).unwrap();
+    let file = linked.join("status.loom");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+        .args(["check", "--json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report = json::read(&output.stdout, 4096, 24, true).unwrap();
+    let issues = report.field("issues").as_list().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].string("file"), file.to_str());
+}
+
+#[cfg(unix)]
+#[test]
 fn checking_a_link_uses_its_own_tests_and_preserves_the_link() {
     use std::{os::unix::fs::symlink, process::ExitCode};
     let dir = Folder::new();

@@ -60,6 +60,46 @@ final class MetalGlassCaptureTests: XCTestCase {
         return layer
     }
 
+    private func stacked(fade opacity: Float = 0.5, beside: Bool = false, shared: Float = 1) -> (root: Layer, lower: Layer, upper: Layer, page: Layer, branch: Layer, card: Layer) {
+        let lower = Layer("lower"), upper = Layer("upper"), page = fill("page", box(0)), card = fill("card", box(40))
+        let branch = Layer("fade", box(0), lower)
+        if beside { branch.addSublayer(fill("beside", box(0))) }
+        branch.opacity = opacity
+        let body = Layer("body", box(0), page, branch, card, Layer("over", box(0), upper))
+        body.opacity = shared
+        return (Layer("root", box(0), body), lower, upper, page, branch, card)
+    }
+
+    func testALowerGlassFadedUnderStaticLayersIsDescribedForTheOneAboveIt() throws {
+        let tree = stacked()
+        let fade = try XCTUnwrap(tree.lower.fade(beneath: tree.upper, in: tree.root))
+        XCTAssertEqual(fade.faded.map(\.name), ["lower", "fade"])
+        XCTAssertEqual(fade.shared.map(\.name), ["body", "root"])
+        XCTAssertEqual(fade.opacity, 0.5)
+        XCTAssertEqual(fade.earlier, [ObjectIdentifier(tree.page), ObjectIdentifier(tree.branch)])
+        XCTAssertFalse(fade.earlier.contains(ObjectIdentifier(tree.card)))
+    }
+
+    func testAFadeThatCannotBeComposedApartIsRefused() {
+        let beside = stacked(beside: true)
+        XCTAssertNil(beside.lower.fade(beneath: beside.upper, in: beside.root))
+        let shared = stacked(shared: 0.9)
+        XCTAssertNil(shared.lower.fade(beneath: shared.upper, in: shared.root))
+        let reversed = stacked()
+        XCTAssertNil(reversed.upper.fade(beneath: reversed.lower, in: reversed.root))
+        XCTAssertNil(reversed.branch.fade(beneath: reversed.lower, in: reversed.root))
+    }
+
+    func testPaintOutsideAnAreaCountsUnlessAClipHoldsIt() {
+        let area = box(0, 0, 100, 100), clip = Layer("clip", box(10, 10), fill("wide", box(-200, 0, 600, 40))), apart = fill("apart", box(500))
+        clip.masksToBounds = true
+        let owner = Layer("owner", box(0, 0, 400, 300), clip, apart)
+        XCTAssertTrue(owner.paints(onlyWithin: area, apart: apart, frame: { $0.frame }))
+        XCTAssertFalse(owner.paints(onlyWithin: area, apart: nil, frame: { $0.frame }))
+        clip.masksToBounds = false
+        XCTAssertFalse(owner.paints(onlyWithin: area, apart: apart, frame: { $0.frame }))
+    }
+
     private func collect(_ root: Layer, glasses: [Layer], skipped: [Layer] = [], apart: Set<String> = [], unplanned: Set<String> = [],
                          measured: ((String) -> Void)? = nil) -> (names: [String], below: [[Int]], outputs: Int, clips: [[Int]?]) {
         var layout = MetalGlassBatchLayout<String>()

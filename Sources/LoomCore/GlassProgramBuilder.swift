@@ -133,6 +133,7 @@ public struct GlassProgramGlass {
     public var press: [GlassProgramPress]
     public var parts: GlassProgramParts
     public var lit: [Int]?
+    public var outlineBlur = 0.0
 
     public init(plan: MetalGlassPlan, shape: GlassProgramShape = .analytic, content: GlassProgramContent? = nil, foregroundAspect: Double? = nil,
                 opacity: Double? = nil, press: [GlassProgramPress] = [], parts: GlassProgramParts = .whole) {

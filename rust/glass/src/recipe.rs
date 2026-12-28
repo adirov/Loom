@@ -98,6 +98,7 @@ pub struct Recipe {
     pub interacting: bool,
     pub tint: Option<Tint>,
     pub smoothness: f64,
+    pub elevation: Option<f64>,
 }
 
 impl Default for Recipe {
@@ -110,6 +111,7 @@ impl Default for Recipe {
             interacting: false,
             tint: None,
             smoothness: 8.0,
+            elevation: None,
         }
     }
 }
@@ -185,7 +187,8 @@ impl Recipe {
         n.set(Number::InnerRefractionHeight, swift_min(20.0, m / 4.0));
         n.set(Number::OuterRefractionAmount, swift_max(16.0, m / 4.0));
         n.set(Number::OuterRefractionHeight, swift_max(16.0, m / 5.0));
-        n.set(Number::ShadowRadius, 4.0 + 20.0 * t);
+        let lift = self.elevation.map_or(t, clamp01);
+        n.set(Number::ShadowRadius, 4.0 + 20.0 * lift);
         if self.dark {
             n.set(Number::BleedColorMatrixBlack, 0.125);
             n.set(Number::BleedColorMatrixSaturation, 1.0);
@@ -204,7 +207,7 @@ impl Recipe {
             colors.set("FaceColorMatrixFillColor", Rgba::new(0.0, 0.0, 0.0, 0.0));
             n.set(Number::KeyFillHighlightSpread, 1.309);
             n.set(Number::KeyFillHighlightSpreadSdr, 1.309);
-            n.set(Number::ShadowOpacity, 0.04 + 0.56 * t);
+            n.set(Number::ShadowOpacity, 0.04 + 0.56 * lift);
         } else {
             n.set(Number::BleedColorMatrixBlack, 0.9);
             n.set(Number::BleedColorMatrixSaturation, 1.2);
@@ -222,7 +225,7 @@ impl Recipe {
             colors.set("FaceColorMatrixFillColor", Rgba::new(1.0, 1.0, 1.0, 0.2));
             n.set(Number::KeyFillHighlightSpread, 1.67552);
             n.set(Number::KeyFillHighlightSpreadSdr, 1.85005);
-            n.set(Number::ShadowOpacity, 0.04 + 0.36 * t);
+            n.set(Number::ShadowOpacity, 0.04 + 0.36 * lift);
         }
         let bleed_blur = if n.get(Number::BleedOpacity).unwrap_or(0.0) > 0.0 {
             swift_min(160.0, 0.35 * m)
@@ -406,6 +409,7 @@ impl Recipe {
             tint.fill_offset = -Self::edge_highlight(scale);
         }
         s.content_fill = self.interacting.then_some(fill);
+        s.margin_width = swift_max(s.margin_width, s.shadow_reach());
         s
     }
 }

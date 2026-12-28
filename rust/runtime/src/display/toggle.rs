@@ -45,7 +45,7 @@ impl Toggle {
         theme: &Theme,
         pen: &mut Pen<'_>,
     ) {
-        let Shown { place, lift, offset, glass } = shown;
+        let Shown { place, lift, offset, glass, source } = shown;
         let unit = unit(bounds);
         if unit == 0. {
             return;
@@ -63,11 +63,13 @@ impl Toggle {
         let x = bounds.x + bounds.width / 2. - 22. * unit;
         let y = bounds.y + bounds.height / 2. - 10. * unit;
         let track = shell(x, y, 44. * unit, 20. * unit);
+        let off = theme.color_or(self.off_tint, "toggleOff", "track");
+        let on = track_ink(theme.color(paint.tint, "accent"));
+        let (background, thumb) = source.map(|(id, time)| pen.switch_tracks(id, time, unit, off, on)).unwrap_or_default();
         let color = if self.disabled {
             theme.color_or(self.disabled_tint, "disabledTrack", "track")
         } else {
-            let off = theme.color_or(self.off_tint, "toggleOff", "track");
-            let on = track_ink(theme.color(paint.tint, "accent"));
+            if let Some(plan) = background { pen.play(plan, [0.; 2]); }
             let t = place.clamp(0., 1.);
             std::array::from_fn(|i| off[i] + (on[i] - off[i]) * t)
         };
@@ -96,6 +98,7 @@ impl Toggle {
             radius: 0.5,
             color: [0., 0., 0., 0.12 * alpha],
         });
+        if let Some(plan) = thumb { pen.play(plan, [0.; 2]); }
         pen.put(Step::Fill {
             shell: knob,
             color: [1., 1., 1., alpha],
@@ -117,6 +120,7 @@ fn lens_pose(lifted: bool, unit: f64) -> LensPose {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Shown {
+    pub source: Option<(crate::identity::InstanceId, f64)>,
     pub place: f64,
     pub lift: f64,
     pub offset: f64,
@@ -210,6 +214,41 @@ impl Position {
         (None, false)
     }
 
+    pub fn tracks(&self, time: f64, unit: f64, off: Rgba, on: Rgba) -> (Option<super::Loop>, Option<super::Loop>) {
+        let mut track = super::finite::Tracks::default();
+        let mut thumb = super::finite::Tracks::default();
+        let spring = self.spring;
+        let start = spring.start_time;
+        let moving = spring.end_age.is_finite() && time < start + spring.end_age;
+        if moving && off != on {
+            track.sample(17, start, spring.end_age, 255., |t| {
+                let p = spring.value(start + t).clamp(0., 1.);
+                std::array::from_fn::<_, 4, _>(|i| off[i] + (on[i] - off[i]) * p)
+            });
+        }
+        let lift = self.lift;
+        let pull = self.pull;
+        let held = lift.start.map(|s| s.1);
+        let stretch = held.into_iter().chain(pull.start.map(|s| s.1));
+        let starts = moving.then_some(start).into_iter().chain(stretch.clone()).reduce(f64::max);
+        let ends = moving.then_some(start + spring.end_age).into_iter().chain(stretch.map(|at| at + ToggleDrag::LIFT)).reduce(f64::max);
+        if let (Some(at), Some(end)) = (starts, ends) {
+            thumb.scalar(5, at, end - at, 1., |t| {
+                let time = at + t;
+                let x = 14. * (spring.value(time) - spring.target()) - 7. * (lift.value(time) - lift.target);
+                x * unit + pull.value(time) - pull.target
+            });
+        }
+        if let Some(at) = held {
+            let value = |t| lift.value(at + t);
+            thumb.scalar(6, at, ToggleDrag::LIFT, 1., |t| -4. * (value(t) - lift.target) * unit);
+            thumb.scalar(18, at, ToggleDrag::LIFT, 1., |t| (8. + 4. * value(t)) * unit);
+            thumb.sample(19, at, ToggleDrag::LIFT, 1., |t| [(26. + 14. * value(t)) * unit, (16. + 8. * value(t)) * unit]);
+        }
+        let play = |t: super::finite::Tracks| (!t.rows.is_empty()).then(|| t.play(super::LoopPart::Fill));
+        (play(track), play(thumb))
+    }
+
     pub fn update(&mut self, on: bool, now: Option<f64>) -> (f64, bool) {
         self.drawn = true;
         let goal = f64::from(on);
@@ -219,6 +258,7 @@ impl Position {
         };
         if self.spring.target() != goal {
             self.spring.retarget(goal, Spring::new(ToggleDrag::RESPONSE, ToggleDrag::DAMPING), time, 0.);
+            if self.native.is_some() { self.spring.end(ToggleDrag::SETTLING); }
         }
         if self.spring.is_settled(time, 1e-3) {
             (goal, false)

@@ -267,6 +267,7 @@ pub fn pack_at(
     u.set(BLEED_DARKEN, if darken { 1.0 } else { -1.0 });
     u.set(BLEED_DARKEN + 1, if darken { 0.0 } else { 1.0 });
     u.set(SHADOW_DIST_OFFSET, n(Number::ShadowDistanceOffset));
+    u.set(BACKDROP_CLARITY, n(Number::BackdropClarity));
     u.set(SHADOW_OPACITY, clamp01(n(Number::ShadowOpacity)));
     u.set(REFRACTION_OPACITY, n(Number::RefractionOpacity));
     u.set(

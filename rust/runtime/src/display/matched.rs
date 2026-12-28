@@ -31,6 +31,11 @@ impl Travel {
         }
     }
 
+    fn displacement(&self, now: f64) -> [f64; 2] {
+        let point = self.center.value(now);
+        std::array::from_fn(|i| point[i] - self.center.target()[i])
+    }
+
     fn runs(&mut self, now: f64) -> bool {
         let moves = self.center.settle(now) | self.size.settle(now);
         moves || now - self.began < self.curve.playing_duration()
@@ -48,6 +53,8 @@ impl Travel {
 #[derive(Default)]
 pub(crate) struct Matches {
     pub(super) matches_views: bool,
+    pub(super) hosted: bool,
+    pub(crate) time: f64,
     ids: Map<u32, Arc<str>>,
     shown: Map<u32, Frame>,
     radii: Map<u32, Radii>,
@@ -79,8 +86,43 @@ impl Matches {
         }
     }
 
+    fn native(&self, e: u32) -> Option<&Travel> {
+        self.moving.get(&e).filter(|t| self.hosted && !t.size.runs())
+    }
+
+    pub(super) fn playback(&self, e: u32) -> Option<super::Loop> {
+        let travel = self.native(e)?;
+        let interval = travel.center.interval()?;
+        let mut tracks = super::finite::Tracks { entrance: true, ..Default::default() };
+        tracks.pose(interval, 1., |time| {
+            let [x, y] = travel.displacement(time);
+            [1., 1., x, y]
+        });
+        Some(tracks.play(super::LoopPart::Turn))
+    }
+
+    pub(super) fn needs_frames(&self) -> bool {
+        self.moving.keys().any(|&e| self.native(e).is_none())
+    }
+
+    pub(super) fn cleanup(&self) -> Option<f64> {
+        self.moving.keys().filter_map(|&e| {
+            let t = self.native(e)?;
+            Some(t.center.interval().map_or(t.began + t.curve.playing_duration(), |span| span[1]))
+        }).reduce(f64::min)
+    }
+
+    pub(crate) fn projected(&self) -> impl Iterator<Item = (u32, [f64; 2])> + '_ {
+        self.moving.keys().filter_map(|&e| Some((e, self.native(e)?.displacement(self.time))))
+    }
+
     pub fn forget(&mut self, e: u32) {
-        let shown = self.shown.remove(&e);
+        let mut shown = self.shown.remove(&e);
+        if let (Some(frame), Some(t)) = (&mut shown, self.native(e)) {
+            let [dx, dy] = t.displacement(self.time);
+            frame.x += dx;
+            frame.y += dy;
+        }
         if !self.ids.is_empty() {
             if let (Some(id), Some(f)) = (self.ids.remove(&e), shown) {
                 self.leaving.push(e);
@@ -107,6 +149,7 @@ impl Matches {
     }
 
     pub fn begin(&mut self, stage: Stage, size: Size, grid: Grid) {
+        self.time = stage.time;
         self.taken.clear();
         if stage.reduces_motion
             || stage.rests
@@ -172,6 +215,7 @@ impl Matches {
             return None;
         }
         self.sampled.get(&e)?;
+        if self.native(e).is_some() { return None; }
         self.shown.get(&e).copied()
     }
 

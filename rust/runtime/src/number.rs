@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 const EXACT_INTEGERS: f64 = 9_007_199_254_740_992.0;
 
 pub fn double_text(d: f64) -> String {
@@ -14,41 +16,39 @@ pub(crate) fn description(d: f64) -> String {
     if d.is_infinite() {
         return if d > 0.0 { "inf".into() } else { "-inf".into() };
     }
-    let mut scientific = format!("{:e}", d.abs());
-    loom_numbers::even_tie(d, &mut scientific);
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let mut out = String::with_capacity(digits.len() + 8);
-    if d.is_sign_negative() {
-        out.push('-');
-    }
-    if d == 0.0 || (exponent >= -4 && d.abs() <= EXACT_INTEGERS) {
+    let mut out = String::with_capacity(24);
+    write!(out, "{:e}", d.abs()).unwrap();
+    loom_numbers::even_tie(d, &mut out);
+    let (mantissa, power) = out.split_once('e').unwrap();
+    let end = mantissa.len();
+    let exponent: i32 = power.parse().unwrap();
+    if exponent < -4 || d.abs() > EXACT_INTEGERS {
         if exponent >= 0 {
-            let whole = exponent as usize + 1;
-            if digits.len() > whole {
-                out.push_str(&digits[..whole]);
-                out.push('.');
-                out.push_str(&digits[whole..]);
-            } else {
-                out.push_str(&digits);
-                out.extend(std::iter::repeat_n('0', whole - digits.len()));
-                out.push_str(".0");
-            }
-        } else {
-            out.push_str("0.");
-            out.extend(std::iter::repeat_n('0', (-exponent - 1) as usize));
-            out.push_str(&digits);
+            out.insert(end + 1, '+');
+        }
+        if exponent.unsigned_abs() < 10 {
+            out.insert(end + 2, '0');
         }
     } else {
-        out.push_str(mantissa);
-        out.push('e');
-        out.push(if exponent < 0 { '-' } else { '+' });
-        let magnitude = exponent.unsigned_abs();
-        if magnitude < 10 {
-            out.push('0');
+        out.truncate(end);
+        if out.as_bytes().get(1) == Some(&b'.') {
+            out.remove(1);
         }
-        out.push_str(&magnitude.to_string());
+        if exponent < 0 {
+            let zeros = (-exponent - 1) as usize;
+            out.insert_str(0, &"0.000"[..2 + zeros]);
+        } else {
+            let whole = exponent as usize + 1;
+            if out.len() > whole {
+                out.insert(whole, '.');
+            } else {
+                out.extend(std::iter::repeat_n('0', whole - out.len()));
+                out.push_str(".0");
+            }
+        }
+    }
+    if d.is_sign_negative() {
+        out.insert(0, '-');
     }
     out
 }
@@ -115,6 +115,11 @@ mod tests {
         assert_eq!(description(0.00009999), "9.999e-05");
         assert_eq!(description(-1e16), "-1e+16");
         assert_eq!(description(8.5e15), "8500000000000000.0");
+        assert_eq!(description(-0.0), "-0.0");
+        assert_eq!(description(-0.0001), "-0.0001");
+        assert_eq!(description(-1.25e-9), "-1.25e-09");
+        assert_eq!(description(-1.25e-10), "-1.25e-10");
+        assert_eq!(description(-f64::MAX), "-1.7976931348623157e+308");
     }
 
     #[test]

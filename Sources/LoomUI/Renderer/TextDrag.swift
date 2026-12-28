@@ -10,9 +10,8 @@ final class TextDrag {
     let pressed: FieldSpot
     let text: String
     let label: String
-    let start: CGPoint
     private let edit: LoomTextEdit
-    private(set) var isActive = false
+    var isActive = false
     private(set) var pointer: CGPoint
     private var offer = LoomTextDropOffer()
     private var isOverItself = false
@@ -21,7 +20,7 @@ final class TextDrag {
 
     init(_ source: Field, _ pressed: FieldSpot, from start: CGPoint) {
         (self.source, self.pressed, edit, text) = (source, pressed, source.edit, source.edit.selected)
-        (self.start, pointer) = (start, start)
+        pointer = start
         let line = LoomSingleLine.flattened(text)
         label = line.count > Self.labelLength ? line.prefix(Self.labelLength) + "\u{2026}" : line
     }
@@ -35,27 +34,13 @@ final class TextDrag {
         source === focused && source.edit == edit
     }
 
-    func lift(at p: CGPoint) -> Bool {
-        if !isActive {
-            isActive = hypot(p.x - start.x, p.y - start.y) >= LoomTextDrop.threshold
-            if isActive { RenderWindows.current.dragText(text) }
-        }
-        return isActive
-    }
-
-    func end() {
-        cancelScroll()
-        if isActive { RenderWindows.current.dragText("") }
-    }
-
     func leave(at p: CGPoint, modifiers: LoomModifierFlags) {
         cancelScroll()
         (pointer, offer, isOverItself, target) = (p, LoomTextDropOffer(local: modifiers), false, nil)
     }
 
     func aim(at spot: FieldSpot, in field: Field) {
-        let dragged = edit.selection
-        isOverItself = field === source && LoomTextDrop.isInside(spot.offset, dragged: NSRange(location: dragged.lowerBound, length: dragged.count))
+        isOverItself = field === source && LoomTextDrop.isInside(spot.offset, dragged: NSRange(edit.selection))
         target = isOverItself ? nil : (field, spot)
     }
 

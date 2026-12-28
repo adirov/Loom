@@ -1,5 +1,5 @@
 use super::*;
-use loom_glass::{outline, segmented::lens_plan};
+use loom_glass::{builder::Member, outline, segmented::lens_plan};
 
 #[derive(Default)]
 struct Writer(Vec<u64>);
@@ -180,7 +180,7 @@ fn panel(plan: &Plan) -> Writer {
 fn a_plain_panel_gives_the_bytes_of_the_crate() {
     let plan = plan();
     let mut w = panel(&plan);
-    w.ints(&[0, 0, 0, 0, 0, 7, 0, 0]);
+    w.ints(&[0, 0, 0, 0, 0, 7, 0, 0, 0]);
     let out = program(&w.0, &[]).unwrap();
     assert_eq!(
         out,
@@ -236,7 +236,7 @@ fn an_outline_a_press_and_a_picture_give_the_bytes_of_the_crate() {
     w.ints(&[1]);
     w.rect(frame);
     w.numbers(&[30.0]);
-    w.ints(&[0, 0, 0, 0, 7, 0, 0]);
+    w.ints(&[0, 0, 0, 0, 7, 0, 0, 0]);
     let pixels: Vec<u8> = (0..16).collect();
     let mut glass = Glass::new(plan.clone());
     glass.shape = Shape::Path(outline::outline(&steps, frame, image, origin, 2.0), false);
@@ -268,7 +268,7 @@ fn an_outline_a_press_and_a_picture_give_the_bytes_of_the_crate() {
 #[test]
 fn short_and_damaged_input_is_refused() {
     let mut w = panel(&plan());
-    w.ints(&[0, 0, 0, 0, 0, 7, 0, 0]);
+    w.ints(&[0, 0, 0, 0, 0, 7, 0, 0, 0]);
     for length in 0..w.0.len() {
         assert!(program(&w.0[..length], &[]).is_none(), "{length}");
     }
@@ -450,7 +450,7 @@ fn a_tab_ink_a_light_and_a_masked_vibrant_give_the_bytes_of_the_crate() {
 fn what_is_drawn_before_the_rim_stands_inside_the_glass() {
     let plan = plan();
     let mut w = panel(&plan);
-    w.ints(&[0, 0, 0, 0, 0, 7, 0, 1, 3]);
+    w.ints(&[0, 0, 0, 0, 0, 7, 0, 0, 1, 3]);
     w.rect(RECT);
     w.numbers(&[400.0, 300.0, 2.0, 1.0]);
     w.ints(&[0, 1, 0, 7, 1]);
@@ -543,5 +543,38 @@ fn every_flag_of_a_vibrant_command_reaches_the_builder() {
         };
         let expected = direct(frame, |b| b.vibrant(vibrant, None, CANVAS, 2.0, 2.2));
         assert_eq!(program(&w.0, &[]).unwrap(), expected, "flag {set}");
+    }
+}
+
+#[test]
+fn an_outline_blur_reaches_the_group_and_refuses_what_is_not_a_length() {
+    let plan = plan();
+    let element = Element::new(Rect::new(40.0, 40.0, 200.0, 60.0), 30.0);
+    let rect = [40.0, 40.0, 200.0, 60.0];
+    let mut glass = Glass::new(plan.clone());
+    glass.shape = Shape::Group {
+        members: vec![Member::Rounded(element.clone(), rect)],
+        rect,
+        smoothness: 8.0,
+        clamp: 52.0,
+    };
+    glass.outline_blur = 8.0;
+    let words = |blur: f64| {
+        let mut w = panel(&plan);
+        w.ints(&[2, 1, 0]);
+        w.element(&element);
+        w.numbers(&rect);
+        w.numbers(&rect);
+        w.numbers(&[8.0, 52.0]);
+        w.ints(&[0, 0, 0, 0, 7]);
+        w.numbers(&[blur]);
+        w.ints(&[0, 0]);
+        w.0
+    };
+    let out = program(&words(8.0), &[]).unwrap();
+    assert_eq!(out, expected(&glass, Frame::window(plan.root_pixels)));
+    assert_ne!(out, program(&words(0.0), &[]).unwrap());
+    for blur in [-1.0, f64::NAN, f64::INFINITY] {
+        assert!(program(&words(blur), &[]).is_none(), "{blur}");
     }
 }

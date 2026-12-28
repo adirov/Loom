@@ -20,6 +20,15 @@ impl Checkmark {
         ]
     }
 
+    pub fn playback(&self, time: f64) -> Option<super::Loop> {
+        let start = self.start?;
+        if self.from == [0., 0.] || time >= start + PRESS_DURATION { return None; }
+        let mut tracks = super::finite::Tracks::default();
+        tracks.scalar(0, start, 0.2, 255., |elapsed| self.sample(elapsed)[0]);
+        tracks.scalar(1, start, PRESS_DURATION, 128., |elapsed| self.sample(elapsed)[1]);
+        Some(tracks.play(super::LoopPart::Turn))
+    }
+
     pub fn update(&mut self, on: bool, now: Option<f64>) -> bool {
         self.drawn = true;
         let Some(time) = now.filter(|t| t.is_finite()) else {

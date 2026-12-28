@@ -259,7 +259,7 @@ fn enclosing_call(units: &Units, cursor: usize, through_list: bool) -> Option<Ca
                 let segment = units.text(argument..cursor);
                 let label = segment.trim().split_once(':').map(|(name, _)| trim(name));
                 let is_label = |c: char| c.is_alphanumeric() || c == '_';
-                let label = label.filter(|s| !s.is_empty() && s.chars().all(is_label));
+                let label = label.filter(|s| s.starts_with(is_label) && s.chars().all(is_name));
                 return Some(Call {
                     is_modifier: chain.len() == 1 && start > 0 && units.is(start - 1, '.'),
                     callee,
@@ -419,8 +419,7 @@ impl Data<'_> {
             .filter(|l| l.offers(self.trust, |_| true))
             .collect();
         found.sort_by_key(|l| (self.symbols.libraries.contains(&l.name), rank(&l.name)));
-        let limit = found.len().max(500);
-        let found = ranked(&found, partial, limit, |l| &l.import.search);
+        let found = ranked(&found, partial, LIMIT, |l| &l.import.search);
         found.into_iter().map(|l| l.import.item.clone()).collect()
     }
 
@@ -1407,9 +1406,9 @@ impl Data<'_> {
         };
         let local = owner.is_none().then(|| {
             let components = &mut symbols.components.iter();
-            let component = components.find(|c| c.name == name);
+            let component = components.find(|c| equal(&c.name, name));
             component.map(Symbols::component_entry).or_else(|| {
-                let function = symbols.functions.iter().find(|f| f.name == name);
+                let function = symbols.functions.iter().find(|f| equal(&f.name, name));
                 function.map(Symbols::function_entry)
             })
         });
@@ -1451,7 +1450,7 @@ impl Data<'_> {
         let labelled = call
             .label
             .as_ref()
-            .and_then(|label| entry.parameters.iter().position(|p| p.name == *label));
+            .and_then(|label| entry.parameters.iter().position(|p| equal(&p.name, label)));
         let active = match (labelled, count) {
             (_, 0) => -1,
             (Some(at), _) => at as i64,

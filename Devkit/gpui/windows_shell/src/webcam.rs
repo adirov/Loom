@@ -22,7 +22,8 @@ use windows::{
             IReferenceClock,
             MediaFoundation::{
                 AM_MEDIA_TYPE, CLSID_FilterGraph, CLSID_SystemDeviceEnum, CLSID_VideoInputDeviceCategory, FORMAT_VideoInfo, FORMAT_VideoInfo2,
-                MEDIASUBTYPE_IYUV, MEDIASUBTYPE_NV12, MEDIASUBTYPE_YUY2, MEDIASUBTYPE_YV12, MEDIATYPE_Video, VIDEOINFOHEADER, VIDEOINFOHEADER2,
+                MEDIASUBTYPE_ARGB32, MEDIASUBTYPE_IYUV, MEDIASUBTYPE_NV12, MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2,
+                MEDIASUBTYPE_YV12, MEDIATYPE_Video, VIDEOINFOHEADER, VIDEOINFOHEADER2,
             },
         },
         System::{
@@ -46,6 +47,7 @@ enum Packing {
     I420,
     Yv12,
     Yuy2,
+    Rgb { size: usize, is_upward: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,6 +64,8 @@ impl Shape {
             MEDIASUBTYPE_I420 | MEDIASUBTYPE_IYUV => Packing::I420,
             MEDIASUBTYPE_YV12 => Packing::Yv12,
             MEDIASUBTYPE_YUY2 => Packing::Yuy2,
+            MEDIASUBTYPE_RGB24 => Packing::Rgb { size: 3, is_upward: height > 0 },
+            MEDIASUBTYPE_RGB32 | MEDIASUBTYPE_ARGB32 => Packing::Rgb { size: 4, is_upward: height > 0 },
             _ => return None,
         };
         let edge = |n: usize| ((2..=4096).contains(&n) && n.is_multiple_of(2)).then_some(n);
@@ -83,9 +87,29 @@ impl Shape {
         Self::new(kind.subtype, header.biWidth, header.biHeight)
     }
 
+    fn is_rgb(self) -> bool {
+        matches!(self.packing, Packing::Rgb { .. })
+    }
+
+    fn is_bt601(self) -> bool {
+        !self.is_rgb() && self.height <= 576
+    }
+
     fn nv12(self, bytes: &[u8]) -> Option<Vec<u8>> {
         let Self { width, height, packing } = self;
         let luma = width * height;
+        if let Packing::Rgb { size, is_upward } = packing {
+            let pitch = (width * size).next_multiple_of(4);
+            let bytes = bytes.get(..pitch * height)?;
+            let mut pixels = vec![0; 4 * luma];
+            for (line, target) in pixels.chunks_exact_mut(4 * width).enumerate() {
+                let line = if is_upward { height - 1 - line } else { line };
+                for (target, source) in target.as_chunks_mut().0.iter_mut().zip(bytes[line * pitch..].chunks_exact(size)) {
+                    *target = [source[2], source[1], source[0], 255];
+                }
+            }
+            return Some(crate::nv12(&crate::Picture { width: width as u32, height: height as u32, pixels }));
+        }
         let mut picture = vec![0; luma / 2 * 3];
         let (y, colors) = picture.split_at_mut(luma);
         if packing == Packing::Yuy2 {
@@ -120,6 +144,7 @@ pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub nv12: Vec<u8>,
+    pub bt601: bool,
     pub time: i64,
 }
 
@@ -309,7 +334,7 @@ impl Entry {
                 }
                 slice::from_raw_parts(start, size)
             };
-            Some(Picture { width: shape.width as u32, height: shape.height as u32, nv12: shape.nv12(bytes)?, time })
+            Some(Picture { width: shape.width as u32, height: shape.height as u32, nv12: shape.nv12(bytes)?, bt601: shape.is_bt601(), time })
         });
         self.inbox.change(|post| match picture {
             Some(picture) => post.picture = Some(picture),
@@ -479,10 +504,12 @@ fn output(camera: &IBaseFilter) -> Result<IPin> {
 
 fn connect(graph: &IGraphBuilder, from: &IPin, to: &IPin) -> Result<()> {
     unsafe {
-        if let Ok(kinds) = from.EnumMediaTypes() {
+        for is_rgb in [false, true] {
+            let Ok(kinds) = from.EnumMediaTypes() else { break };
             let mut kind = [null_mut()];
             while kinds.Next(&mut kind, None) == S_OK {
-                let joined = kind[0].as_ref().and_then(Shape::read).is_some() && graph.ConnectDirect(from, to, Some(kind[0])).is_ok();
+                let fits = kind[0].as_ref().and_then(Shape::read).is_some_and(|shape| shape.is_rgb() == is_rgb);
+                let joined = fits && graph.ConnectDirect(from, to, Some(kind[0])).is_ok();
                 forget(kind[0]);
                 if joined {
                     return Ok(());
@@ -555,7 +582,7 @@ mod tests {
         Graphics::Gdi::BITMAPINFOHEADER,
         Media::{
             DirectShow::IEnumMediaTypes_Impl,
-            MediaFoundation::{CLSID_MemoryAllocator, MEDIASUBTYPE_RGB24, MEDIATYPE_Audio},
+            MediaFoundation::{CLSID_MemoryAllocator, MEDIASUBTYPE_UYVY, MEDIATYPE_Audio},
         },
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
     };
@@ -747,7 +774,7 @@ mod tests {
         assert_eq!(next(&webcam).unwrap(), Some((2, 2, ROWS[..6].to_vec())));
         send(&exit, &ROWS[6..], None);
         assert_eq!(next(&webcam).unwrap(), Some((2, 2, ROWS[6..].to_vec())));
-        send(&exit, &ROWS, Some((MEDIASUBTYPE_RGB24, 2, 2)));
+        send(&exit, &ROWS, Some((MEDIASUBTYPE_UYVY, 2, 2)));
         assert_eq!(next(&webcam).unwrap_err().code(), VFW_E_TYPE_NOT_ACCEPTED);
         let (exit, webcam) = camera(&[(MEDIASUBTYPE_NV12, 4, 2)]);
         send(&exit, &ROWS[..11], None);
@@ -764,6 +791,32 @@ mod tests {
         for link in ["", "{", "{00000000-0000-0000-0000-000000000001}"] {
             assert!(Webcam::open(link).is_err());
         }
+    }
+
+    #[test]
+    fn a_camera_that_gives_only_rgb_is_shown_upright_and_in_its_colours() {
+        let [red, blue] = [[0, 0, 255, 0], [255, 0, 0, 0]];
+        for (subtype, size) in [(MEDIASUBTYPE_RGB24, 3), (MEDIASUBTYPE_RGB32, 4), (MEDIASUBTYPE_ARGB32, 4)] {
+            for (height, rows) in [(4, [blue, blue, red, red]), (-4, [red, red, blue, blue])] {
+                let (exit, webcam) = camera(&[(subtype, 2, height)]);
+                let webcam = webcam.unwrap();
+                let bytes = rows.map(|color| [&color[..size], &color[..size], &[9; 2][..8 - 2 * size]].concat()).concat();
+                send(&exit, &bytes, None);
+                assert_eq!(Shape::new(subtype, 2, height).unwrap().nv12(&bytes[1..]), None);
+                assert_eq!(next(&webcam).unwrap(), Some((2, 4, vec![63, 63, 63, 63, 32, 32, 32, 32, 102, 240, 240, 118])));
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_picture_is_bt601_unless_the_camera_gives_rgb() {
+        for (subtype, bytes, bt601) in [(MEDIASUBTYPE_NV12, &ROWS[..], true), (MEDIASUBTYPE_RGB32, &[0; 32], false)] {
+            let (exit, webcam) = camera(&[(subtype, 4, 2)]);
+            let webcam = webcam.unwrap();
+            send(&exit, bytes, None);
+            assert_eq!(webcam.next(Duration::ZERO).unwrap().unwrap().bt601, bt601);
+        }
+        assert_eq!([576, 578].map(|height| Shape::new(MEDIASUBTYPE_NV12, 4, height).unwrap().is_bt601()), [true, false]);
     }
 
     #[test]

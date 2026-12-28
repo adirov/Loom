@@ -247,6 +247,7 @@ pub enum Exits {
 #[derive(Default)]
 pub struct ExitGroups {
     pub(in crate::display) is_hosted: bool,
+    pub(in crate::display) cleanup: Option<f64>,
     pub unseen: Vec<usize>,
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
@@ -676,12 +677,42 @@ impl PageLayout {
     }
 }
 
+impl OrderedExit {
+    fn playback(&self) -> Option<(&loom_motion::element_transition::Moving, [f64; 2])> {
+        let (moving, active) = self.exit.moving()?;
+        if active.motion.is_some() || active.scale.is_some() { return None; }
+        Some((moving, moving.interval()?))
+    }
+}
+
 impl ExitGroups {
+    pub fn playback(&self, sample: &Sample, entered: Option<Pose>, before: Affine, after: Affine) -> Option<(Pose, Affine, crate::display::Loop)> {
+        self.cleanup?;
+        let (moving, interval) = self.active.iter().find(|e| e.exit.id() == sample.id)?.playback()?;
+        let original = moving.pose(sample.time);
+        let at = |time| {
+            let mut current = *sample;
+            current.pose = moving.pose(time);
+            current.pose.offset.x += sample.pose.offset.x - original.offset.x;
+            current.pose.offset.y += sample.pose.offset.y - original.offset.y;
+            let (pose, turn) = current.since(entered);
+            (pose, before.then(turn).then(after))
+        };
+        let mut tracks = crate::display::finite::Tracks::default();
+        tracks.pose(interval, sample.frame.width.hypot(sample.frame.height), |time| {
+            let (pose, turn) = at(time);
+            [pose.opacity.min(1.), turn.a.hypot(turn.b), turn.tx, turn.ty]
+        });
+        let (pose, turn) = at(interval[1]);
+        Some((pose, turn, tracks.play(crate::display::LoopPart::Turn)))
+    }
+
     pub(crate) fn holds_items(&self) -> bool {
         !self.sources.is_empty() || !self.active.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
+        self.cleanup = None;
         self.samples.clear();
         self.waves.clear();
         self.skipped.clear();
@@ -799,6 +830,7 @@ impl ExitGroups {
         turns: &[(usize, [f64; 2])],
         wake: &mut Option<f64>,
     ) {
+        self.cleanup = None;
         self.samples.clear();
         self.skipped.clear();
         self.waves.clear();
@@ -1029,8 +1061,12 @@ impl ExitGroups {
             ) && gone
         });
         self.taken_parts.retain(|&(id, _, _)| self.active.iter().any(|entry| entry.exit.id() == id));
-        if !self.active.is_empty() {
-            *wake = Some(wake.map_or(FRAME, |t| t.min(FRAME)));
+        for entry in &self.active {
+            if page.entrances.hosted && let Some((_, [_, end])) = entry.playback() {
+                self.cleanup = Some(self.cleanup.map_or(end, |t| t.min(end)));
+            } else {
+                *wake = Some(wake.map_or(FRAME, |t| t.min(FRAME)));
+            }
         }
         if !tracks && self.samples.is_empty() && self.taken.is_empty() && self.taken_parts.is_empty() {
             self.dresses.clear();
@@ -1450,7 +1486,7 @@ impl ExitGroups {
             matched: Vec::new(),
             slides: 0..0,
             waves: Vec::new(),
-            entered: page.entrances.pose(element).filter(|pose| pose.opacity > 0. && pose.scale > 0.),
+            entered: page.entrances.pose(element).filter(|pose| page.entrances.interval(element).is_none() && pose.opacity > 0. && pose.scale > 0.),
             id: departure.element.0,
             start: range.start,
             end: range.end,

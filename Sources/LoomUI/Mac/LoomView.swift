@@ -49,7 +49,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     let pipeline: LoomPipeline, renderer: LoomPipelineHost, content = CALayer()
     private(set) var rustPage: LoomRustPage?
     private var rustLayoutHasFields = false, pageKinds: Set<NodeKind> = []
-    private(set) var rustNativeQuery: [UInt8]?, rustSlotQuery: [UInt8] = []
+    private(set) var rustNativeQuery: [UInt8]?, rustSlotKinds: [Value] = []
     var rustNativeBlocker: String?
     var rustDeferredLayout = false { didSet { if rustDeferredLayout, !oldValue, loomRustControls { rustPage?.adoptRustScrolls() } } }
     private(set) var rustMediaSlots = false
@@ -576,13 +576,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return rustPage?.sprites ?? [:]
     }
     var spriteViews: [ObjectIdentifier: LoomSpriteView] = [:]
-    public var childDocuments: [String: LoomChildDocument] = [:] { didSet { childDocumentsChanged(from: oldValue) } }
+    public var childDocuments: [String: LoomChildDocument] = [:] { didSet { rustLayoutChecked = nil; childDocumentsChanged(from: oldValue) } }
 
-    private var showsMedia: Bool {
-        var found = runtime.root.kind == .media
-        runtime.root.forEachDescendant { found = found || $0.kind == .media }
-        return found && committed
-    }
+    private var showsMedia: Bool { committed && runtime.document.nodes.contains { $0.kind == .media } }
+    var childSlots: [Element] { controlElements.values.filter { $0.kind == .media } }
 
     public var media: LoomNativeControlFactory? {
         didSet {
@@ -1166,23 +1163,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private static func undrawnContainers(_ moved: [Element]) -> [Element]? {
-        let undrawn = moved.allSatisfy { e in
-            e.renderObject == nil && (e.kind.isTransparent || e.kind == .zstack || e.kind == .vstack || e.kind == .hstack)
-        }
-        return undrawn ? moved : nil
-    }
-
-    private func settleMotionMarks(_ changed: [Element]) {
-        for e in changed {
-            var p = e.parent
-            while let x = p, x.touched {
-                x.touched = false
-                p = x.parent
-            }
-        }
-    }
-
     private func invalidateLayout(_ e: Element) { LoomPipeline.touchSubtree(e) }
 
     private func invalidateTrustDependentText() -> Bool {
@@ -1245,7 +1225,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private(set) var committed = false
     private static var shapingQueue: DispatchQueue { LoomPipeline.shapingQueue }
     public var hasPendingUpdate: Bool { scheduled || shapingInFlight || heldUpdate != nil || runtime.hasPendingChanges || runtime.hasPendingLazyRowRemovals }
-    private func completeHeldUpdate() { if heldUpdate != nil || (committed && runtime.hasPendingChanges) { update(force: false) } }
 
     private struct RasterGuess {
         let key: TextKey, width: CGFloat, color: CGColor, size: CGSize, padW: CGFloat?, padH: CGFloat?, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace
@@ -1456,7 +1435,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             rustLayoutHasFields = !pageKinds.isDisjoint(with: NodeKind.pageEditors) || (pageKinds.contains(.media) && kinds.contains(.media))
             let native: [Value] = pageKinds.subtracting(NodeKind.pageEditors).filter { $0.isFieldInput || kinds.contains($0) }.map { .int(Int($0.rawValue)) }
             rustNativeQuery = native.isEmpty ? nil : LoomRustPacket(.list([.string("native"), .list(native)])).bytes
-            rustSlotQuery = native.isEmpty ? [] : LoomRustPacket(.list([.string("mediaSlots"), .list(native)])).bytes
+            rustSlotKinds = native
             readNativeState(runtime.pageSession?.handle)
         }
     }
@@ -1504,18 +1483,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func rowRect(id: String) -> CGRect? { pageRect(id: id) }
 
-    public func rowElement(id: String, index _: Int) -> Element? {
-        rustPage?.flushPendingSync()
-        return rustPage?.rowTree(id)
-    }
-
-    public func placeRow(_ row: Element) -> Bool {
-        rustPage?.flushPendingSync()
-        guard let page = rustPage, page.adoptRowFrames(row), let place = page.rect(of: row.style.id, skipHidden: false) else { return false }
-        let known = renderer.contentFrameInRoot(row) ?? renderer.layerFrameInRoot(row) ?? drawnFrameInRoot(row)
-        row.adoptSlot(row.frame.offsetBy(dx: place.minX - known.minX, dy: place.minY - known.minY), under: row.parent)
-        return true
-    }
+    public func rowElement(id: String, index _: Int) -> Element? { rustPage?.rowTree(id) }
 
     func traceSwift(_ reason: @autoclosure () -> String, _ caller: StaticString = #function) {
         #if DEBUG
@@ -2031,7 +1999,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func attachNative(_ e: Element, id: ObjectIdentifier, into container: NSView? = nil) -> LoomNativeControl? {
         guard let n = takeAdoptedNative(e) ?? makeControl(e, { [weak self, weak e] value in
-            guard let self, let e else { return }
+            guard let self, let e, self.controlElements[id] === e else { return }
             if rustDeferredLayout, e.kind == .tokenField { nativeStamps[id] = nil; rustPage?.inputsChanged = true }
             nativeChanged(e, value)
         }) else { if rustDeferredLayout, e.kind == .media { rustPage?.inputsChanged = true }; return nil }
@@ -2039,7 +2007,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         accessibilityGroupContext = nil
         if let player = n as? LoomMediaPlaybackControl {
             player.onPlaybackEvent = { [weak self, weak e] event in
-                guard let self, let e else { return }
+                guard let self, let e, self.controlElements[id] === e, self.natives[id] != nil else { return }
                 self.mediaPlaybackEvent(e, event)
             }
         }
@@ -3328,10 +3296,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func shownOpacity(of element: Element) -> Double? { (element.renderObject as? CALayer).map { Double($0.presentation()?.opacity ?? $0.opacity) } }
 
-    public func rect(of e: Element) -> CGRect {
+    public func rect(of e: Element) -> CGRect { viewRect(fromProjection: projectedFrame(of: e)) }
+
+    func projectedFrame(of e: Element) -> CGRect {
         let layerFrame = rustPage?.isLive == true ? nil : renderer.layerFrameInRoot(e)
-        let rect = rustPage?.inputFrame(e) ?? rustPage?.displayFrame(e) ?? renderer.contentFrameInRoot(e) ?? layerFrame ?? drawnFrameInRoot(e)
-        return viewRect(fromProjection: rect)
+        return rustPage?.inputFrame(e) ?? rustPage?.displayFrame(e) ?? renderer.contentFrameInRoot(e) ?? layerFrame ?? drawnFrameInRoot(e)
     }
 
     func pickSegment(_ e: Element, _ index: Int, changed: Bool) {
@@ -3550,7 +3519,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let colors: [PropValue]?
         let inherited: ColorRef
         let conditions: [(condition: PropValue, expected: Bool)]
-        var drawsAhead: Bool { widths.count == 1 && colors != nil && (isSpans || !key.markdown.isEmpty) }
 
         private func value(_ p: PropValue, _ slots: [Value], _ locals: [Value], _ env: LoomEnvironment?, _ program: [Expr]) -> Value? {
             switch p {
@@ -3601,7 +3569,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var ranges: [ObjectIdentifier: WarmRangeKey] = [:]
         var inputs: [ObjectIdentifier: (row: ObjectIdentifier, version: Int, color: ColorRef?)] = [:]
         var templates: [ObjectIdentifier: [WarmTemplate]] = [:]
-        var drawn: [ObjectIdentifier: (glide: TimeInterval, rows: Range<Int>)] = [:]
 
         func viewportsAhead(_ id: ObjectIdentifier) -> Int { templates[id]?.contains { $0.isSpans } == true ? 3 : 4 }
     }
@@ -3717,58 +3684,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             text.warm(keys, generation: generation)
             text.warmWrapped(wrapped, generation: generation)
-        }
-    }
-
-    private func drawTextsAhead(_ fe: Element, from near: CGFloat, to next: CGFloat, viewport: CGFloat, glide: TimeInterval) {
-        let id = ObjectIdentifier(fe), offsets = fe.rowOffsets
-        let far = min(max(next, near - viewport), near + viewport), edge = far > near ? viewport : 0
-        guard far != near, offsets.count == fe.rowCount, let templates = warm.templates[id]?.filter(\.drawsAhead) else { return }
-        let rows = fe.row(before: min(near, far) + edge)..<LoomRowSearch.first(atOrAfter: max(near, far) + edge, in: offsets)
-        let drawn = warm.drawn[id].flatMap { $0.glide == glide ? $0.rows : nil } ?? 0..<0
-        let ranges = LoomDrawnRows.subtract(rows, drawn)
-        guard !ranges.isEmpty else { return }
-        var places: [Int32: TextRasterizer.Place] = [:]
-        for row in fe.children where places.count < templates.count {
-            row.forEachDescendant { e in
-                guard templates.contains(where: { $0.node == e.node }), let place = TextRasterizer.Place(e) else { return }
-                places[e.node] = place
-            }
-        }
-        guard !places.isEmpty else { return }
-        warm.drawn[id] = (glide, rows)
-        var texts: [(place: TextRasterizer.Place, box: TextBox)] = []
-        for row in ranges.joined() {
-            fe.lazyRows?[row]?.forEachDescendant { e in
-                guard var place = places[e.node], let box = e.textLayout as? TextBox else { return }
-                place.color = theme.color(e.effectiveForeground, default: "text")
-                texts.append((place, box))
-            }
-        }
-        TextRasterizer.shared.drawAhead(texts)
-        let sources = ranges.compactMap { runtime.rowTextSources(fe, range: $0) }.filter { !$0.rows.isEmpty }
-        guard !sources.isEmpty else { return }
-        let env = runtime.environment, program = runtime.document.exprs, text = textSystem, generation = text.currentGeneration, palette = text.theme.identity
-        warmQueue.async { [weak self] in
-            var keys: [(place: TextRasterizer.Place, key: TextKey, width: CGFloat, ink: ColorRef)] = []
-            for (slots, rows) in sources {
-                for locals in rows {
-                    var met: [PropValue: Bool] = [:]
-                    for t in templates {
-                        guard let place = places[t.node], t.applies(slots, locals, env, program, met: &met), let key = t.text(slots, locals, env, program) else { continue }
-                        keys.append((place, key.hashingContentOnce(), t.widths[0], t.ink(slots, locals, env, program)))
-                    }
-                }
-            }
-            DispatchQueue.main.async {
-                guard self?.layerScrollMotion.glide.plan?.anchorTime == glide, text.theme.identity == palette else { return }
-                TextRasterizer.shared.drawAhead(keys.compactMap { place, key, width, ink in
-                    guard let box = text.cached(key, width: width, generation: generation) else { return nil }
-                    var place = place
-                    place.color = text.theme.color(ink, default: "text")
-                    return (place, box)
-                })
-            }
         }
     }
 
@@ -4122,7 +4037,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             w.ranges = w.ranges.filter { live.contains($0.key) }
             w.inputs = w.inputs.filter { live.contains($0.key) }
             w.templates = w.templates.filter { live.contains($0.key) }
-            w.drawn = w.drawn.filter { live.contains($0.key) }
             swap(&w, &warm)
         }
         for fe in lists {

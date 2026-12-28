@@ -1,4 +1,4 @@
-use super::motion::{FRAME, Movers};
+use super::motion::FRAME;
 use super::timing::MotionLimits;
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
@@ -138,9 +138,9 @@ impl ViewClocks {
     }
 }
 
-impl Movers {
+impl ViewClocks {
     pub(super) fn paced(&self, tree: &Tree, e: u32, wake: Option<f64>) -> Option<f64> {
-        if self.clocks.above(tree, e) { wake.filter(|_| !self.clocks.stands(tree, e)).map(|_| FRAME) } else { wake }
+        if self.above(tree, e) { wake.filter(|_| !self.stands(tree, e)).map(|_| FRAME) } else { wake }
     }
 }
 

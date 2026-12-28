@@ -12,8 +12,9 @@ extension Screen {
     static var rustTypist: Screen? { rustTypingScreen.flatMap { $0.drawsRustPage && $0.hostedPage != nil ? $0 : nil } }
 
     func publishRustField() {
-        guard Self.rustTypist === self else { return }
-        guard case (var answer, let size)? = askRustField([]) else { Self.rustField.identity = nil; return RenderWindows.current.publish(RenderedField(session: 0)) }
+        guard Self.rustTypist === self else { rustDragWindow = nil; return }
+        guard case (var answer, let size)? = askRustField([], checkingDrag: rustDragWindow != nil) else { rustDragWindow = nil; Self.rustField.identity = nil; return RenderWindows.current.publish(RenderedField(session: 0)) }
+        if rustDragWindow != nil, answer.byte() != 1 { rustDragWindow = nil }
         guard let identity = answer.integer(8) else { return }
         (Self.typesEntry, Self.typesCode) = (size == 44, size == 48)
         let session = identity == Self.rustField.identity ? Self.rustField.shown.session : Self.rustField.shown.session - 1
@@ -31,8 +32,8 @@ extension Screen {
         trace(field, undo: undo)
     }
 
-    private func askRustField(_ question: [Value]) -> (reader: LoomRustReader, size: Int)? {
-        hostedPage?.send([[.int(17)] + question], at: .zero, modifiers: 0).map { (LoomRustReader($0, start: 4), $0.count) }
+    private func askRustField(_ question: [Value], checkingDrag: Bool = false) -> (reader: LoomRustReader, size: Int)? {
+        hostedPage?.send([[.int(17)] + (checkingDrag ? [.string("drag")] : question)], at: .zero, modifiers: 0).map { (LoomRustReader($0, start: 4), $0.count - (checkingDrag ? 1 : 0)) }
     }
 
     static func rustCaret(_ session: UInt32, _ range: Range<Int>) -> CGRect? {
@@ -200,6 +201,7 @@ extension Screen {
     func receiveRust(_ data: [UInt8], at offset: Int) -> Bool {
         var answer = LoomRustReader(data, start: offset)
         guard let flags = answer.byte() else { return false }
+        rustDragWindow = nil
         if flags & 2 != 0, let text = answer.text() { _ = Self.copyVisible(text) }
         if flags & 4 != 0, let slot = answer.count(), let text = answer.text() { _ = runtime.set(slot: slot, .string(text)) }
         var kept: (name: String, text: String)?

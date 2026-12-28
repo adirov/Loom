@@ -1074,17 +1074,82 @@ fn scroll_bar_state(page: u64) -> String {
     }).unwrap()
 }
 
-#[test]
-fn hosted_scroll_bar_inputs_match_swift() {
+fn recorded_document(code: &str) -> Vec<u8> {
+    (0..code.len()).step_by(2).map(|i| u8::from_str_radix(&code[i..i + 2], 16).unwrap()).collect()
+}
+
+fn recorded_page(bytes: &[u8], trust: u32, surface: Vec<u8>) -> PointerPage {
     extern "C" fn host(_: u64, kind: u32, request: u64, _: usize) {
         if matches!(kind, host::TEXT | host::PICTURE) {
             host::answer(request, Some(&[b"LPI1".to_vec(), list(&[int(0), int(0)])].concat()));
         }
     }
+    let settings = list(&[surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![1], text("rawInputs")]);
+    let config = [b"LPI1".to_vec(), settings].concat();
+    let opened = open_hosted(Some(bytes), trust, Some(&config), host::Asker::new(0, host));
+    assert_eq!(opened.state, crate::DONE);
+    PointerPage(opened.id)
+}
+
+#[test]
+fn hosted_drops_keep_empty_text_and_reveal_files_only_on_landing_as_in_swift() {
+    let recording = include_str!("../../../runtime/tests/fixtures/drops.txt");
+    let bytes = recorded_document(recording.lines().next().unwrap());
+    for (name, steps) in [
+        ("a drag with nothing", 3),
+        ("a drag with an empty text", 2),
+        ("a page without the trust of the app", 4),
+        ("a page with the trust of a user", 2),
+    ] {
+        let case = recording.split("case\t").find(|s| s.lines().next() == Some(name)).unwrap();
+        let mut lines = case.lines().skip(1);
+        let trust = match lines.next().unwrap() {
+            "open\tapp\t=\t-" => 2,
+            "open\tuser\t=\t-" => 1,
+            "open\tuntrusted\t=\t-" => 0,
+            other => panic!("{other}"),
+        };
+        let surface = list(&[400, 300, 0, 1, 1, 0, 0, 0].map(int));
+        let page = recorded_page(&bytes, trust, surface);
+        let carry = lines.next().unwrap();
+        let fields = carry.split('\t').collect::<Vec<_>>();
+        let ["carry", files, "0", content, board, "=", "-"] = fields[..] else { panic!("{carry}") };
+        let paths = files.split('|').filter(|p| !p.is_empty()).map(text).collect::<Vec<_>>();
+        let value = (content != "-").then(|| content.strip_prefix('+').unwrap());
+        let kinds = usize::from(!paths.is_empty()) | (usize::from(value.is_some()) << 2);
+        let mut seen = Vec::new();
+        assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), list(&seen));
+        assert_eq!(lines.clone().count(), steps, "{name}");
+        for line in lines {
+            let (action, expected) = line.split_once("\t=\t").unwrap();
+            let (phase, x, y) = match action.split('\t').collect::<Vec<_>>()[..] {
+                [op @ ("over" | "drop"), x, y] => {
+                    let phase = if op == "drop" { "land" } else { "over" };
+                    (phase, x.parse().unwrap(), y.parse().unwrap())
+                }
+                ["leave"] => ("leave", 0., 0.),
+                _ => panic!("{action}"),
+            };
+            let answer = ask(page.0, &[
+                text("drop"), text(phase), num(x), num(y), int(kinds), list(&paths), text(value.unwrap_or("")), text(board),
+            ]).unwrap();
+            let mut fields = expected.split('\t');
+            let taken = match fields.next().unwrap() {
+                "-" if phase == "leave" => false,
+                value => value.parse::<bool>().unwrap(),
+            };
+            let changed = u32::from_le_bytes(answer[12..16].try_into().unwrap()) as usize;
+            assert_eq!(&answer[16 + 4 * changed..], &[0, 0, 0, 0, u8::from(taken)], "{name}: {action}");
+            seen.extend(fields.map(text));
+            assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), list(&seen), "{name}: {action}");
+        }
+    }
+}
+
+#[test]
+fn hosted_scroll_bar_inputs_match_swift() {
     let mut lines = include_str!("../../../runtime/tests/fixtures/scroll-bar.txt").lines();
-    let code = lines.next().unwrap();
-    let bytes: Vec<_> = (0..code.len()).step_by(2)
-        .map(|i| u8::from_str_radix(&code[i..i + 2], 16).unwrap()).collect();
+    let bytes = recorded_document(lines.next().unwrap());
     let mut counts = [(0, 0); 2];
     for line in lines {
         let [rtl, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
@@ -1093,13 +1158,7 @@ fn hosted_scroll_bar_inputs_match_swift() {
         count.0 += 1;
         let mut now = 1.;
         let surface = |t| list(&[int(400), int(450), num(t), int(1), int(1), int(if rtl { 2 } else { 0 }), vec![0], int(0)]);
-        let settings = list(&[
-            surface(now), list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![1], text("rawInputs"),
-        ]);
-        let config = [b"LPI1".to_vec(), settings].concat();
-        let opened = open_hosted(Some(&bytes), 2, Some(&config), host::Asker::new(0, host));
-        assert_eq!(opened.state, crate::DONE);
-        let page = PointerPage(opened.id);
+        let page = recorded_page(&bytes, 2, surface(now));
         let expected = match expected.split_once(" or on Linux and Windows ") {
             Some((_, other)) if cfg!(any(target_os = "linux", target_os = "windows")) => other,
             Some((mac, _)) => mac,
@@ -1627,4 +1686,76 @@ fn cancellation_does_not_cancel_the_next_exclusive_call_or_accept_a_late_reply()
     assert_eq!(reply(2).reason, super::Reason::Stale as u32);
     assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[int(4), int(9)]));
     assert!(crate::free(page));
+}
+
+#[test]
+fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
+    let page = motion_tests::test_page(r#"
+        state n = 0
+        on go() {
+            let old = every(1) { n += 99 }
+            old.cancel()
+            let add = 2
+            after(1) { n += add; after(1) { n += add } }
+        }
+        Rect()
+    "#);
+    let start = || ask(page, &[text("send"), int(1), list(&[int(1), text("go"), list(&[])]), vec![2]]).unwrap();
+    let fire = |timer| ask(page, &[text("tick"), int(timer)]);
+    let value = || ask(page, &[text("read"), int(0)]).unwrap();
+    let scheduled = start();
+    assert_eq!(scheduled[4..12], f64::INFINITY.to_le_bytes());
+    assert_eq!(&scheduled[16..20], &3u32.to_le_bytes());
+    assert!(fire(1).is_none());
+    assert_eq!(value(), int(0));
+    assert!(fire(2).is_some());
+    assert!(fire(2).is_none());
+    assert_eq!(value(), int(2));
+    assert!(fire(3).is_some());
+    assert_eq!(value(), int(4));
+    start();
+    ask(page, &[text("cancel")]).unwrap();
+    assert!(fire(5).is_none());
+    assert_eq!(value(), int(4));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn only_presented_public_subtrees_allow_capture() {
+    use loom_runtime::session::Input;
+    let id = motion_tests::test_page(r#"state closed = false
+        VStack {
+            ZStack { Rect().frame(width: 12, height: 12).id("child") }.preventsCapture(closed).id("box")
+            Rect().frame(width: 24, height: 12).id("public")
+        }.id("all")"#);
+    let can = |name| super::queries::query(id, &[Input::Text("captureAllowed"), Input::Text(name), Input::Bool(true)]);
+    for closed in [false, true, false, true] {
+        assert_eq!(step(id, Some(&motion_tests::packet(Some(closed), None)), Output::Advance).state, crate::DONE);
+        let bytes = super::queries::query(id, &[Input::Text("revision")]).unwrap();
+        let revision = u64::from_le_bytes(bytes.try_into().unwrap()) as usize;
+        assert_ne!(can("child"), Some(vec![1]));
+        let present = |ok| ask(id, &[text("present"), int(id as usize), int(revision), vec![if ok { 2 } else { 1 }]]);
+        present(false).unwrap();
+        assert_ne!(can("child"), Some(vec![1]));
+        present(true).unwrap();
+        for name in ["child", "box", "all", ""] { assert_eq!(can(name), Some(vec![(!closed) as u8])); }
+        assert_eq!(can("public"), Some(vec![1]));
+        assert_ne!(can("missing"), Some(vec![1]));
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn ordinary_accessibility_skips_the_protected_group_and_keeps_its_neighbor() {
+    let id = motion_tests::test_page(r#"VStack {
+        VStack { Rect().frame(width: 12, height: 12).accessibility("Private", role: "button") }.preventsCapture()
+        Rect().frame(width: 12, height: 12).accessibility("Visible", role: "button")
+    }"#);
+    let area = loom_runtime::model::Frame { x: 0., y: 0., width: 800., height: 800. };
+    for allowed in [false, true, false] {
+        let rows = read(super::told(id, allowed, area)).unwrap();
+        assert!(rows.windows(7).any(|s| s == b"Visible"));
+        assert_eq!(rows.windows(7).any(|s| s == b"Private"), allowed);
+    }
+    assert!(crate::free(id));
 }

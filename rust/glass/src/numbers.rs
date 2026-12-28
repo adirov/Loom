@@ -101,6 +101,7 @@ numbers! {
     ShadowOpacity "ShadowOpacity" = 1.0,
     ShadowRadius "ShadowRadius" = 25.0,
     ShadowVibrancyContribution "ShadowVibrancyContribution" = 1.0,
+    BackdropClarity "BackdropClarity" = 0.0,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -114,11 +114,8 @@ impl GlyphSource for DesktopGlyphs {
             }
             let mut params = parameters(font_id, glyph_id, size, is_emoji);
             params.scale_factor = scale;
-            let [x, y] = if is_emoji {
-                text::device_spot(origin, size, true, scale).0
-            } else {
-                panel_spot(origin, [0.; 2], scale)
-            };
+            let ([x, y], variant) = text::device_spot(origin, size, is_emoji, scale);
+            params.subpixel_variant.x = variant;
             let ink = glyph(&mut cache, params, color).ok_or(Error::Resource)?;
             if ink.place.is_empty() {
                 continue;

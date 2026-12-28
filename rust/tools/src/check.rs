@@ -95,6 +95,26 @@ impl Report {
         self.issues.iter().all(|i| i.severity != "error")
     }
 
+    pub(crate) fn use_report_paths(&mut self, paths: &BTreeMap<PathBuf, PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        fn relabel<T>(entries: &mut BTreeMap<PathBuf, T>, paths: &BTreeMap<PathBuf, PathBuf>) {
+            *entries = std::mem::take(entries)
+                .into_iter()
+                .map(|(file, value)| (paths.get(&file).cloned().unwrap_or(file), value))
+                .collect();
+        }
+        for issue in self.issues.iter_mut().chain(&mut self.repaired) {
+            if let Some(path) = paths.get(&issue.file) {
+                issue.file.clone_from(path);
+            }
+        }
+        relabel(&mut self.costs, paths);
+        relabel(&mut self.budgets, paths);
+        relabel(&mut self.regressions, paths);
+    }
+
     pub fn json(&self) -> String {
         let cost = match self.costs.len() {
             0 => String::new(),

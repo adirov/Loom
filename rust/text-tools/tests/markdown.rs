@@ -229,3 +229,23 @@ fn closing_stars_before_a_kannada_vowel_follow_foundation() {
         assert_eq!(link, shown("\u{cc7}", &[], &[]));
     }
 }
+
+#[test]
+fn a_value_on_its_own_preserves_marker_order_and_spelling() {
+    let mut template = Template::new("x");
+    let first = template.insert("LMMDVALUExN1END");
+    let second = template.insert("**Маша**");
+    assert_eq!(template.substituted(&first), "**Маша**");
+    assert_eq!(template.plain_runs(&format!("**{second}**"), false), [("**Маша**".to_owned(), true)]);
+    for literal in ["LMMDVALUExN01END", "LMMDVALUExN+1END", "LMMDVALUExN2END"] {
+        assert_eq!(template.substituted(literal), literal);
+    }
+}
+
+#[test]
+fn a_single_value_respects_the_space_left_in_the_run() {
+    let mut template = Template::new("x");
+    let marker = template.insert("👍");
+    let text = format!("{}**{marker}**", "x".repeat(399_999));
+    assert_eq!(template.plain_runs(&text, false)[1], ("\u{FFFD}".to_owned(), true));
+}

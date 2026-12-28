@@ -255,6 +255,7 @@ pub(crate) struct LensHead {
     pub zoom: u64,
     pub alpha: u64,
     pub spacing: Option<u64>,
+    pub optics: [Option<u64>; 5],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -303,6 +304,9 @@ fn hash_lens(head: LensHead, boxes: &[LensBox], paths: &[Option<&str>]) -> u64 {
     }
     if let Some(spacing) = head.spacing {
         h = mix(h, spacing ^ 0x9e37_79b9_7f4a_7c15);
+    }
+    for word in head.optics {
+        h = mix(h, word.unwrap_or(u64::MAX));
     }
     h = mix(h, boxes.len() as u64);
     for panel in boxes {
@@ -1095,6 +1099,7 @@ mod tests {
             zoom: 1_f64.to_bits(),
             alpha: 1_f64.to_bits(),
             spacing: None,
+            optics: [None; 5],
         };
         let recycle_box = LensBox {
             frame: [0., 0., 64., 64.].map(f64::to_bits),
@@ -1140,6 +1145,7 @@ mod tests {
             zoom: 1_f64.to_bits(),
             alpha: 1_f64.to_bits(),
             spacing: None,
+            optics: [None; 5],
         };
         let base_box = LensBox {
             frame: [12., 12., 366., 44.].map(f64::to_bits),
@@ -1165,6 +1171,8 @@ mod tests {
             (LensHead { zoom: 0.5_f64.to_bits(), ..base_head }, base_box, None),
             (LensHead { alpha: 0.5_f64.to_bits(), ..base_head }, base_box, None),
             (LensHead { spacing: Some(12_f64.to_bits()), ..base_head }, base_box, None),
+            (LensHead { optics: [None, None, None, Some(0.5_f64.to_bits()), None], ..base_head }, base_box, None),
+            (LensHead { optics: [None, None, None, Some(1_f64.to_bits()), None], ..base_head }, base_box, None),
             (base_head, LensBox { frame: [12., 13., 366., 44.].map(f64::to_bits), ..base_box }, None),
             (base_head, LensBox { radius: 16_f64.to_bits(), ..base_box }, None),
             (base_head, LensBox { stretch: [1.02, 0.97].map(f64::to_bits), ..base_box }, None),

@@ -11,7 +11,7 @@ enum MetalGlassNumber: Int, CaseIterable {
         ringShadowMask, ringShadowOffset, ringShadowOpacity, ringShadowStrokeWidth, sdrGradientDistance0, sdrGradientDistance1,
         sdrHoldingToneEnabled, sdrHoldingToneWhite, sdrShadowOpacity, shadowAmount, shadowBlurRadius, shadowColorMatrixBlack,
         shadowColorMatrixSaturation, shadowColorMatrixWhite, shadowDistanceOffset, shadowHeight, shadowOpacity, shadowRadius,
-        shadowVibrancyContribution
+        shadowVibrancyContribution, backdropClarity
 
     static let names = [
         "AberrationAmount", "AberrationAngle", "AberrationHeight", "AberrationOffset", "BleedAmount", "BleedBlurRadius",
@@ -26,7 +26,7 @@ enum MetalGlassNumber: Int, CaseIterable {
         "RingShadowBlurRadius", "RingShadowMask", "RingShadowOffset", "RingShadowOpacity", "RingShadowStrokeWidth", "SDRGradientDistance0",
         "SDRGradientDistance1", "SDRHoldingToneEnabled", "SDRHoldingToneWhite", "SDRShadowOpacity", "ShadowAmount", "ShadowBlurRadius",
         "ShadowColorMatrixBlack", "ShadowColorMatrixSaturation", "ShadowColorMatrixWhite", "ShadowDistanceOffset", "ShadowHeight",
-        "ShadowOpacity", "ShadowRadius", "ShadowVibrancyContribution",
+        "ShadowOpacity", "ShadowRadius", "ShadowVibrancyContribution", "BackdropClarity",
     ]
 
     private static let places = Dictionary(uniqueKeysWithValues: zip(names, allCases))

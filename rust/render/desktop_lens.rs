@@ -56,6 +56,7 @@ impl Painter<'_> {
             zoom: lens.zoom.to_bits(),
             alpha: lens.alpha.to_bits(),
             spacing: None,
+            optics: lens.style.optics(),
         };
         let boxes = [glass::LensBox {
             frame: [lens.frame.x, lens.frame.y, lens.frame.width, lens.frame.height]
@@ -305,6 +306,11 @@ pub(super) mod tests {
             custom_tint: false,
             clip: false,
             clear: false,
+            outline_blur: None,
+            lens_depth: None,
+            elevation: None,
+            flatten: None,
+            clarity: None,
         };
         for (index, clip) in [false, true].into_iter().enumerate() {
             both.commands.push(super::super::drawing::Command {
@@ -371,6 +377,7 @@ pub(super) mod tests {
         GlassStyle {
             lens: true, baked: false, dark: false, follows_system: true, radius, tint: None,
             strength: 0.3, border: true, shadow: true, force_blur: false, custom_tint: false, clip: false, clear: false,
+            outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
         }
     }
 

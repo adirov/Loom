@@ -274,6 +274,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
 
     fn hidden(&self, e: u32) -> bool {
         self.page.layout.style(e).has(flag::HIDDEN)
+            || !self.host.reads_sensitive() && crate::controls::field_capture::protected_ancestor(self.session, self.page.instance_of(e) as usize)
     }
 
     fn properties(&self, e: u32) -> Result<&[EvaluatedProperty]> {

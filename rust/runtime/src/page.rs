@@ -45,6 +45,7 @@ pub struct Surface {
     pub now: f64,
     pub reduces_motion: bool,
     pub reduces_transparency: bool,
+    pub nests_glass: bool,
     pub inactive: bool,
     pub app_active: bool,
     pub fields: FieldHost,
@@ -535,6 +536,7 @@ impl<'doc> Page<'doc> {
         layout.layout.holds_hidden_pages = matches!(config.exits, Exits::Hosted) && facts.holds_hidden_pages;
         layout.limits.draws_pins = config.draws_pins;
         layout.host_animates = config.host_animates;
+        layout.entrances.retained = config.exits == Exits::Hosted;
         if config.native_loops {
             layout.set_native_loops(true);
         }
@@ -775,7 +777,7 @@ impl<'doc> Page<'doc> {
             || self.slides.moving()
             || self.layout.is_moving()
             || self.layout.awaits_rows()
-            || wake.is_none() && self.layout.has_entrances()
+            || wake.is_none() && self.layout.needs_entrance_frames()
             || self.layout.asks_for_more()
             || self.layout.answers.is_due
             || self.layout.signs.is_due()
@@ -886,17 +888,20 @@ impl<'doc> Page<'doc> {
         Ok(nodes)
     }
 
+    pub fn revision(&self) -> Result<u64> {
+        if self.failed { return Err(Error::PageFault) }
+        Ok(self.revision)
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
-        if self.failed {
-            return Err(Error::PageFault);
-        }
+        let revision = self.revision()?;
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.layout.answers.is_due || self.layout.signs.is_due() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves()) || self.display.drawing().is_some_and(|s| s.next_wake().is_some()),
+            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.needs_entrance_frames() || self.layout.asks_for_more() || self.layout.answers.is_due || self.layout.signs.is_due() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves()) || self.display.drawing().is_some_and(|s| s.next_wake().is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
-            revision: self.revision,
+            revision,
             session: &self.session,
             layout: &self.layout,
             display: &self.display,
@@ -1476,7 +1481,7 @@ impl<'doc> Page<'doc> {
         while let Some(at) = next {
             let (Some(owner), Some(page)) = (self.layout.element(at as usize), self.layout.element(held as usize)) else { return false };
             let tree = &mut self.layout.layout.tree;
-            if tree.is_pager(owner) && !tree.page_attached(owner, page) {
+            if tree.is_pager(owner) && !tree.page_attached(owner, page) || tree.n(owner).kind == crate::layout::tree::Kind::Fits && tree.chosen(owner) != page {
                 return true;
             }
             if !tree.n(owner).kind.transparent() {
@@ -2102,7 +2107,7 @@ impl<'doc> Page<'doc> {
         let Some(is_shown) = self.tips().map(|tips| tips.is_shown()) else {
             return Ok(());
         };
-        let is_moving = self.layout.is_moving() || self.slides.moving() || self.layout.has_entrances();
+        let is_moving = self.layout.is_moving() || self.slides.moving() || self.layout.needs_entrance_frames();
         let places = self.places();
         let is_new = self.interaction.as_mut().is_some_and(|state| state.resting.stir(places, is_moving));
         if !is_shown {
@@ -2614,6 +2619,55 @@ impl<'doc> Page<'doc> {
         self.slid_popover_anchor(id, None)
     }
 
+    pub fn hit_row(&mut self, point: Point, slide: Option<Scroll>, root: Option<u32>) -> Result<Option<u32>> {
+        self.after_slide(slide, |_, scene, session| {
+            let mut row = None;
+            crate::controls::hit::HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
+                let mut current = Some(hit.instance);
+                let mut candidate = None;
+                while let Some(at) = current {
+                    let item = &session.instances()[at as usize];
+                    if candidate.is_none() && item.row_key.is_some() && item.row_index.is_some()
+                        && item.parent.is_some_and(|p| session.lazy_rows(session.instances()[p as usize].identity).is_some())
+                    {
+                        candidate = Some(at);
+                    }
+                    if root == Some(at) || root.is_none() && candidate.is_some() {
+                        row = candidate;
+                        return row.is_some();
+                    }
+                    current = item.parent;
+                }
+                false
+            });
+            row
+        })
+    }
+
+    pub fn visible_frame(&mut self, at: u32, slide: Option<Scroll>, top: f64) -> Result<Option<Frame>> {
+        self.sync_controls()?;
+        let size = self.surface.viewport;
+        let viewport = Frame { width: size.width, height: size.height, ..Default::default() };
+        let view = &self.interaction.as_ref().ok_or(Error::PageFault)?.view;
+        let mut visible = view.visible_popover_anchor(at, viewport, slide);
+        let mut current = self.session.instances().get(at as usize).and_then(|item| item.parent);
+        while let (Some(parent), Some(frame)) = (current, visible) {
+            let tree = &self.layout.layout.tree;
+            if let Some(e) = self.layout.element(parent as usize)
+                && let Some(scroll) = tree.scroll(e)
+                && tree.n(e).kind == crate::layout::tree::Kind::Scroll
+            {
+                let Some(mut bounds) = view.slid_frame(parent, slide) else { return Ok(None) };
+                let inset = top.max(scroll.inset_top);
+                bounds.y += inset;
+                bounds.height -= inset + scroll.inset_bottom.max(0.);
+                visible = crate::controls::popover::clipped_anchor(frame, bounds);
+            }
+            current = self.session.instances()[parent as usize].parent;
+        }
+        Ok(visible)
+    }
+
     pub fn slid_popover_anchor(&mut self, id: &str, slide: Option<Scroll>) -> Result<Option<Frame>> {
         self.sync_controls()?;
         let size = self.surface.viewport;
@@ -2782,13 +2836,6 @@ impl<'doc> Page<'doc> {
         access::time_frames(&self.session, &self.layout, node, host)
     }
 
-    pub fn take_host_layers(&mut self, layers: impl IntoIterator<Item = (crate::identity::InstanceId, Vec<crate::display::HostLayer>)>) {
-        if self.layout.take_host_layers(layers.into_iter().collect()) {
-            self.layout.redraw();
-            self.host_changed = true;
-        }
-    }
-
     pub fn mark_found(&mut self, marks: &[FoundMark]) {
         self.host_changed |= self.layout.mark_found(marks);
     }
@@ -2804,12 +2851,25 @@ impl<'doc> Page<'doc> {
         Ok(self.layout.token_frames(&self.session, node.instance))
     }
 
+    pub fn motion_end(&self) -> Option<f64> {
+        self.display.drawing()?.cleanup
+    }
+
+    pub fn sample_motion(&mut self, now: f64) {
+        self.layout.movers.read_time = now;
+        if self.layout.entrances.hosted {
+            self.layout.entrances.time = now;
+            self.layout.matching.time = now;
+        }
+    }
+
     fn sync_controls(&mut self) -> Result<()> {
         let interaction = self.interaction.get_or_insert_with(Box::default);
         if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
             interaction.view.sync(&self.session, &mut self.layout)?;
             interaction.revision = self.revision;
         }
+        interaction.view.project_motion(&self.layout);
         Ok(())
     }
 
@@ -2839,7 +2899,7 @@ impl<'doc> Page<'doc> {
         self.sync_controls().ok()?;
         let scene = self.interaction.as_mut()?.view.scene()?;
         let corner = scene.targets.get(at as usize)?.corner_radius;
-        scene.ring(at, corner, |index| scene.focus_frame(index))
+        scene.ring(at, corner, |index| scene.placed_focus_frame(index, true))
     }
 
     pub fn reveal_focus_next(&mut self) {
@@ -2892,6 +2952,28 @@ impl<'doc> Page<'doc> {
         spot(&self.layout, point, typing.drag.unit.is_some())
     }
 
+    pub fn offered_drag(&mut self) -> Option<&crate::controls::text_drag::TextDrag> {
+        use crate::layout::tree::Kind;
+        let state = self.interaction.as_mut()?;
+        let field = state.typing.as_mut()?;
+        let drag = field.active_drag()?;
+        let current = state.controls.focus.is_some_and(|source| {
+            let Some(node) = self.session.instances().get(source as usize) else { return false };
+            let Some(shown) = self.layout.active_field(source) else { return false };
+            let Some(target) = state.view.targets().get(source as usize) else { return false };
+            matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
+                && !target.control.disabled && !target.control.busy && !field.secure()
+                && node.identity == field.identity && shown.identity == field.identity
+                && drag.is_current(Some((field.identity, &field.editor.edit))) && shown.edit.stands_as(&field.editor.edit)
+                && matches!(access::is_secret(&self.session, source), Ok(false))
+        });
+        if !current {
+            field.cancel_text_drag();
+            return None;
+        }
+        field.active_drag()
+    }
+
     pub fn drop_field(
         &mut self,
         point: Point,
@@ -2903,6 +2985,9 @@ impl<'doc> Page<'doc> {
         spot: impl FnOnce(&PageLayout, Option<(InstanceId, &str)>) -> Option<usize>,
     ) -> Result<Option<usize>> {
         use crate::{controls::typing::Typing, layout::tree::Kind};
+        if self.typing().is_some_and(|field| field.active_drag().is_some()) && self.offered_drag().is_none() {
+            return Ok(None);
+        }
         let Some(hit) = self.text_drop_at(point)? else { return Ok(None) };
         let Some((source, _)) = self.layout.focused_field() else { return Ok(None) };
         if source == hit.instance { return Ok(spot(&self.layout, None)) }
@@ -3426,6 +3511,7 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<()> {
         surface.validate()?;
+        self.sample_motion(surface.now);
         self.follow_tooltip(surface.now)?;
         if let Some(state) = &mut self.interaction {
             if surface.viewport != self.surface.viewport {
@@ -3466,7 +3552,7 @@ impl<'doc> Page<'doc> {
             || self.layout.answers.is_due
             || self.layout.signs.is_due()
             || self.layout.row_drag.as_ref().is_some_and(|drag| drag.moves(self.surface.now))
-            || (self.layout.has_entrances() || self.layout.content_moving() || self.layout.answers.moves() || !self.layout.signs.is_empty()) && self.surface.now != surface.now
+            || (self.layout.needs_entrance_frames() || self.layout.content_moving() || self.layout.answers.moves() || !self.layout.signs.is_empty()) && self.surface.now != surface.now
             || Surface {
                 now: surface.now,
                 ..self.surface
@@ -3568,6 +3654,7 @@ impl<'doc> Page<'doc> {
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
         self.layout.reduces_transparency = surface.reduces_transparency;
+        self.layout.nests_glass = surface.nests_glass;
         self.layout.fields = surface.fields;
         self.layout.builds_rows_later = true;
         let environment_changed = std::mem::take(&mut self.pending_environment) || environment_changed;

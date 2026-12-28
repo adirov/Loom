@@ -340,9 +340,30 @@ impl Session<'_> {
         let mut lists = self.frame.lists.keys().copied().filter(|&id| self.list_node(id) == Some(node));
         let Some(id) = lists.next() else { return Ok(None); };
         if lists.next().is_some() { return Ok(None); }
+        self.lazy_index_in(id, key, hint)
+    }
+
+    pub fn lazy_index_in(&mut self, id: InstanceId, key: Input<'_>, hint: Option<u32>) -> Result<Option<u32>> {
+        if self.trust != Trust::App { return Err(Error::AccessDenied); }
         let mut storage = Arena::default();
         let key = key.value(&self.document.constants, &mut storage)?;
         self.held_row_index(id, key, &storage, hint)
+    }
+
+    pub fn mounted_rows(&self, key: Input<'_>, mut visit: impl FnMut(u32, u32) -> bool) -> Result<()> {
+        if self.trust != Trust::App { return Err(Error::AccessDenied); }
+        let mut storage = Arena::default();
+        let key = key.value(&self.document.constants, &mut storage)?;
+        let requested = Values { constants: &self.document.constants, arena: &storage };
+        for (at, item) in self.instances().iter().enumerate() {
+            if let (Some(parent), Some(value), Some(_)) = (item.parent, item.row_key, item.row_index)
+                && row_edit::same(self.values(), value, requested, key, 0) == Some(true)
+                && !visit(parent, at as u32)
+            {
+                break;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn held_row_index(&mut self, id: InstanceId, key: Value, storage: &Arena, hint: Option<u32>) -> Result<Option<u32>> {

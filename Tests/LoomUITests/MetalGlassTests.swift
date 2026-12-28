@@ -195,7 +195,7 @@ final class MetalGlassTests: XCTestCase {
         let mixed = try XCTUnwrap(plan())
         XCTAssertEqual(mixed.root.elements.map(\.frame), [[100, 110, 220, 90]])
         XCTAssertTrue(mixed.sdfDark)
-        XCTAssertNil(mixed.lensed)
+        XCTAssertTrue(mixed.lensed?.layer === owner)
         let dx = -mixed.canvas.minX, dy = -mixed.canvas.minY
         XCTAssertEqual(mixed.sdfRect, CGRect(x: 52, y: 62, width: 316, height: 186).offsetBy(dx: dx, dy: dy))
         XCTAssertEqual(mixed.sdfGroup.count, 2)
@@ -210,7 +210,7 @@ final class MetalGlassTests: XCTestCase {
         let tiny = try XCTUnwrap(plan())
         XCTAssertEqual(tiny.root.elements.count, 1)
         XCTAssertNil(tiny.sdfPath)
-        XCTAssertNil(tiny.lensed)
+        XCTAssertTrue(tiny.lensed?.layer === owner)
         right.isHidden = true
         let lone = try XCTUnwrap(plan())
         XCTAssertNotNil(lone.sdfPath)
@@ -1121,6 +1121,137 @@ extension MetalGlassTests {
         XCTAssertEqual(own.batched, 0)
         XCTAssertEqual(shared.batched, 5)
         for (i, name) in ["a", "b", "c", "d", "e", "f", "g"].enumerated() { XCTAssertEqual(own.pictures[i], shared.pictures[i], name) }
+    }
+
+    func testKeptBackdropDrawsAsAFreshCaptureDoes() throws {
+        try requireGPU()
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = false
+        defer {
+            LoomMetalGlass.stills = savedStills
+            LoomMetalGlass.keepsCaptures = true
+        }
+        let source = """
+        state w = 60
+        state x = 100
+        state fill = "#101010"
+        state round = 0
+        state dim = 1.0
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) { for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#1E6FD9" : "#F2B705").frame(width: 20, height: 300) } }
+            Rect().fill(fill).frame(width: 60, height: 30).cornerRadius(round).offset(x: 140, y: 120)
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#20A040").frame(width: 30, height: 30).offset(x: 130, y: 90)
+                ZStack(alignment: .topLeading) {
+                    ZStack {}.frame(width: w, height: w).glass(radius: 20).offset(x: x, y: 80).id("a")
+                }.frame(width: 400, height: 300).opacity(1 - (w - 60) / 400.0)
+            }.frame(width: 400, height: 300).opacity(dim)
+        }.frame(width: 400, height: 300)
+        """
+        let steps: [(String, Value)] = [("w", .int(62)), ("w", .int(64)), ("w", .int(90)), ("w", .int(120)), ("x", .int(90)), ("fill", .string("#FF0000")),
+                                        ("w", .int(100)), ("round", .int(12)), ("w", .int(96)), ("w", .int(98)), ("dim", .double(0.5)), ("w", .int(99))]
+        func pictures(kept: Bool) throws -> (pictures: [Data], copied: [Int]) {
+            LoomMetalGlass.keepsCaptures = kept
+            let (view, window) = try self.view(source)
+            defer { window.close() }
+            let group = try XCTUnwrap(layer(view, id: "a")?.surface?.metalGlass?.group)
+            var data: [Data] = [], copied: [Int] = []
+            func converge() {
+                for _ in 0..<200 {
+                    let drawn = view.renderer.drawMetalGlass(still: false)
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                    if drawn == 0, group.inFlight == 0 { break }
+                }
+            }
+            for (name, value) in steps {
+                group.dirty = true
+                converge()
+                view.runtime.set(name, value)
+                view.updateNow()
+                converge()
+                data.append(try XCTUnwrap(LoomShaders.readBack(try XCTUnwrap(group.latest?.texture))?.dataProvider?.data) as Data)
+                copied.append(group.lastCopiedLayers)
+            }
+            return (data, copied)
+        }
+        let fresh = try pictures(kept: false), kept = try pictures(kept: true)
+        XCTAssertFalse(fresh.copied.contains(0))
+        XCTAssertGreaterThan(kept.copied.filter { $0 == 0 }.count, 2)
+        XCTAssertGreaterThan(kept.copied[5], 0)
+        XCTAssertGreaterThan(kept.copied[8], 0)
+        for i in steps.indices { XCTAssertEqual(fresh.pictures[i], kept.pictures[i], "step \(i)") }
+    }
+
+    func testAStackedGlassTakesTheCurrentGlassBelowItInOnePass() throws {
+        try requireGPU()
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = false
+        defer {
+            LoomMetalGlass.stills = savedStills
+            LoomMetalGlass.stacksGlass = true
+        }
+        func glass(_ id: String) -> String {
+            """
+            ZStack(alignment: .topLeading) {
+                ZStack { Rect().fill(tint).frame(width: 40, height: 40) }.frame(width: w, height: w).cornerRadius(20).clip().glass(radius: 20, contentLensing: true).offset(x: x, y: 80).id("\(id)")
+            }.frame(width: 400, height: 300).glassGroup(spacing: 0)
+            """
+        }
+        let source = """
+        state w = 80
+        state x = 100
+        state fade = 1.0
+        state tint = "#E03030"
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) { for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#1E6FD9" : "#F2B705").frame(width: 20, height: 300) } }
+            ZStack { \(glass("lower")) }.frame(width: 400, height: 300).opacity(fade)
+            Rect().fill("#20A040").frame(width: 24, height: 24).offset(x: 108, y: 88)
+            \(glass("upper"))
+        }.frame(width: 400, height: 300)
+        """
+        let steps: [(String, Value)] = [("tint", .string("#2030E0")), ("w", .int(90)), ("fade", .double(0.6)), ("tint", .string("#20C040")), ("x", .int(120)),
+                                        ("w", .int(100)), ("fade", .double(1)), ("tint", .string("#FFFFFF"))]
+        func pictures(stacked: Bool) throws -> [Data] {
+            LoomMetalGlass.stacksGlass = stacked
+            let (view, window) = try self.view(source)
+            defer { window.close() }
+            let groups = try ["lower", "upper"].map { try XCTUnwrap(layer(view, id: $0)?.surface?.metalGlass?.group) }
+            func settle() {
+                for _ in 0..<200 {
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                    if groups.allSatisfy({ $0.inFlight == 0 }) { break }
+                }
+            }
+            func converge() {
+                for _ in 0..<200 {
+                    let drawn = view.renderer.drawMetalGlass(still: false)
+                    settle()
+                    if drawn == 0 { break }
+                }
+            }
+            converge()
+            return try steps.map { name, value -> Data in
+                view.runtime.set(name, value)
+                view.updateNow()
+                LoomLayerTransaction.flush()
+                let drawn = groups[1].draws
+                if stacked {
+                    view.renderer.drawMetalGlass(still: false)
+                    settle()
+                    XCTAssertEqual(groups[1].draws, drawn + 1, "one draw of the upper glass after \(name)")
+                } else {
+                    converge()
+                }
+                return try XCTUnwrap(LoomShaders.readBack(try XCTUnwrap(groups[1].latest?.texture))?.dataProvider?.data) as Data
+            }
+        }
+        let settled = try pictures(stacked: false), stacked = try pictures(stacked: true)
+        for i in steps.indices {
+            XCTAssertEqual(settled[i].count, stacked[i].count)
+            let furthest = zip(settled[i], stacked[i]).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+            XCTAssertLessThanOrEqual(furthest, 2, "step \(i)")
+        }
+        XCTAssertNotEqual(stacked[2], stacked[3])
     }
 
     @available(macOS 10.14, *)

@@ -6,39 +6,42 @@ import XCTest
 
 class RustPageTestCase: DesktopTextTestCase {
     let window = TestRenderWindow()
-
-    func play(_ source: String, inRust: Bool, _ steps: [(Screen) throws -> Void], step: Double = 1.0 / 60, prepare: (Screen) -> Void = { _ in }, inside: (Screen) throws -> Screen = { $0 }, staysInRust: Bool = true, look: @escaping (Screen) -> Void) throws -> Data {
+    func play(_ source: String, inRust: Bool, _ steps: [(Screen) -> Void], step: Double = 1.0 / 60, prepare: (Screen) -> Void = { _ in }, inside: (Screen) throws -> Screen = { $0 }, staysInRust: Bool = true, look: @escaping (Screen) -> Void) throws -> Data {
         let previous = (RustHostedPage.isOn, GlassHost.capturing)
-        var failure: Error?, clock = 0.0
+        var clock = 0.0
         (RustHostedPage.isOn, GlassHost.capturing) = (inRust, true)
         defer { (RustHostedPage.isOn, GlassHost.capturing) = previous }
         let screen = try make(source, held: true)
         prepare(screen)
         let whole = try inside(screen)
-        let picture = try captureData(size, frame: { [unowned self] scale in
-            clock += step
-            window.wake = nil
+        return try captureData(size, frame: { [unowned self] scale in
+            (clock, window.wake) = (clock + step, nil)
             window.perform { whole.frame(size, scale: scale, time: clock) }
             if staysInRust { XCTAssertEqual(screen.drawsRustPage, inRust) }
         }) { index in
             look(screen)
             guard index < steps.count else { return false }
-            do { try steps[index](screen) } catch { failure = error }
-            return failure == nil
+            steps[index](screen)
+            return true
         }
-        if let failure { throw failure }
-        return picture
     }
 }
 
 final class RustPageCallsTests: RustPageTestCase {
-    private func told(by source: String, inRust: Bool, inside: (Screen) throws -> Screen = { $0 }, _ steps: [(Screen) throws -> Void]) throws -> (calls: [[String]], picture: Data) {
+    private struct Playback: Decodable { let calls: [[String]], picture: Data }
+    private var reference = 0
+    private func told(by source: String, inRust: Bool, inside: (Screen) throws -> Screen = { $0 }, _ steps: [(Screen) -> Void]) throws -> Playback {
+        if !inRust && RustHostedPage.rustOnly {
+            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/RustPageCalls.json")
+            let frames = try JSONDecoder().decode([String: [Playback]].self, from: Data(contentsOf: url))
+            defer { reference += 1 }
+            return try XCTUnwrap(frames[name]?.dropFirst(reference).first)
+        }
         var calls: [[String]] = []
         let picture = try play(source, inRust: inRust, steps, step: 0.5, inside: inside) { [unowned self] _ in calls.append(take()) }
-        return (calls, picture)
+        return Playback(calls: calls, picture: picture)
     }
-
-    private func compare(_ source: String, _ expected: [[String]], inside: (Screen) throws -> Screen = { $0 }, line: UInt = #line, _ steps: ((Screen) throws -> Void)...) throws {
+    private func compare(_ source: String, _ expected: [[String]], inside: (Screen) throws -> Screen = { $0 }, line: UInt = #line, _ steps: ((Screen) -> Void)...) throws {
         let steps = steps + [{ _ in }, { _ in }], expected = expected + [[], []]
         let swift = try told(by: source, inRust: false, inside: inside, steps), rust = try told(by: source, inRust: true, inside: inside, steps)
         XCTAssertEqual(swift.calls, expected, "Swift", line: line)
@@ -123,7 +126,7 @@ final class RustPageCallsTests: RustPageTestCase {
 
     func testAPageDrawnByRustWakesTheWindowForAnActionThatWaits() throws {
         let page = "ZStack { Rect().fill(.red).frame(width: 40, height: 20).onAppear { after(0.02) { emit(\"later\") } } }"
-        for inRust in [false, true] {
+        for inRust in RustHostedPage.rustOnly ? [true] : [false, true] {
             var calls: [[String]] = [], wakes: [Double?] = []
             _ = try play(page, inRust: inRust, [{ _ in }, { _ in }, { _ in }]) { [unowned self] _ in
                 calls.append(take())
@@ -181,7 +184,7 @@ final class RustPageCallsTests: RustPageTestCase {
         """
         func film(_ p: CGPoint) throws -> [Data] {
             let press: (Screen) -> Void = { $0.down(p, button: 0, clicks: 1, modifiers: 0) }, lift: (Screen) -> Void = { $0.up(p, button: 0, clicks: 1, modifiers: 0) }
-            let steps: [(Screen) throws -> Void] = [
+            let steps: [(Screen) -> Void] = [
                 { $0.move(p, held: false) }, press, { _ in }, { $0.show(["waits": .bool(true)]) }, { _ in }, lift, { _ in },
                 press, lift, { $0.show(["waits": .bool(false)]) }, { _ in }, press, lift, { _ in },
             ]

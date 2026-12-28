@@ -73,6 +73,48 @@ fn gradients_cs(@builtin(global_invocation_id) id: vec3u) {
     textureStore(field_out, id.xy, vec4f(half(d), half(n.x), half(n.y), 1.0));
 }
 
+fn between(t: texture_2d<f32>, at: vec2f) -> f32 {
+    let q = at - 0.5;
+    let base = vec2i(floor(q));
+    let part = q - floor(q);
+    return mix(
+        mix(load(t, base), load(t, base + vec2i(1, 0)), part.x),
+        mix(load(t, base + vec2i(0, 1)), load(t, base + vec2i(1, 1)), part.x),
+        part.y,
+    );
+}
+
+@compute @workgroup_size(8, 8)
+fn soften_cs(@builtin(global_invocation_id) id: vec3u) {
+    if (any(id.xy >= textureDimensions(field_out))) { return; }
+    let at = vec2f(id.xy) + 0.5;
+    let dir = P[0].xy;
+    let sigma = P[0].z;
+    let stride = P[0].w;
+    let reach = i32(P[1].x);
+    var sum = 0.0;
+    var weights = 0.0;
+    for (var k = -reach; k <= reach; k++) {
+        let offset = f32(k) * stride;
+        let weight = exp(-0.5 * offset * offset / (sigma * sigma));
+        sum += weight * between(in_a, at + dir * offset);
+        weights += weight;
+    }
+    textureStore(field_out, id.xy, vec4f(half(sum / weights), 0.0, 0.0, 1.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn normals_cs(@builtin(global_invocation_id) id: vec3u) {
+    if (any(id.xy >= textureDimensions(field_out))) { return; }
+    let at = vec2i(id.xy);
+    let step = i32(P[0].x);
+    let n = unit(vec2f(
+        load(in_a, at + vec2i(step, 0)) - load(in_a, at - vec2i(step, 0)),
+        load(in_a, at - vec2i(0, step)) - load(in_a, at + vec2i(0, step)),
+    ));
+    textureStore(field_out, id.xy, vec4f(load(in_a, at), half(n.x), half(n.y), 1.0));
+}
+
 fn supercircle_sdf(q: vec2f, h: vec2f, r: f32, s: vec2f) -> vec3f {
     let ra = abs(r);
     let R = ra * 1.528665;

@@ -611,6 +611,7 @@ impl Screen<'_> {
                     args,
                     ..
                 } => (*function, args, Some(Target::Source(*slot, *generation))),
+                Effect::Timer { .. } => continue,
                 Effect::CancelAwait { request, branch } => {
                     self.pending.retain(
                         |p| !matches!(p.target,Target::Reply(r,b,_) if r==*request&&b==*branch),

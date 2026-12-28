@@ -27,6 +27,7 @@ struct Slide {
         strip.scrollOffset.x = strip.clampedScrollOffset(offset ?? target)
         guard strip.isPager else { return }
         strip.pagerOffset = strip.pagerOffset(showing: strip.scrollOffset.x)
+        if offset == nil { strip.pagerKeep = -1 }
     }
 
     private var target: CGFloat {
@@ -36,9 +37,9 @@ struct Slide {
 }
 
 extension Screen {
-    func startSlides(at time: Double) -> Bool {
+    func startSlides(at time: Double, pagers: Bool = false) -> Bool {
         var started = false
-        for strip in painter.strips.compactMap(\.element) {
+        for strip in painter.strips.compactMap(\.element) where !pagers || strip.isPager {
             guard let from = strip.takeRevealAnimation() else { continue }
             let slide = Slide(strip, from: from, at: time)
             slides[ObjectIdentifier(strip)] = slide
@@ -48,9 +49,15 @@ extension Screen {
         return started
     }
 
-    func stepSlides(at time: Double) {
+    func stepSlides(at time: Double, pagers: Bool? = nil) {
+        if pagers == true { steppedPagers = true }
         for (id, slide) in slides {
-            guard let strip = slide.strip, strip.revealAnimationFrom.isNaN else {
+            guard let strip = slide.strip else {
+                slides[id] = nil
+                continue
+            }
+            if let pagers, strip.isPager != pagers { continue }
+            guard strip.revealAnimationFrom.isNaN else {
                 slides[id] = nil
                 continue
             }

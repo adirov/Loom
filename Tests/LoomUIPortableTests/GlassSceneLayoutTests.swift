@@ -39,6 +39,78 @@ final class GlassSceneLayoutTests: XCTestCase {
         XCTAssertEqual(lens.frame.minY, 80 - CGFloat(plan.core.canvas[1]))
     }
 
+    func testAnOutlineBlurMakesOneSurfaceSizedByItsUnion() throws {
+        var look = MetalGlassLook()
+        look.dark = true
+        look.contentLensing = true
+        look.outlineBlur = 20
+        look.lensDepth = 40
+        var layout = GlassSceneLayout(look: look, spacing: 0, single: false)
+        layout.add(CGRect(x: 100, y: 110, width: 80, height: 40))
+        layout.add(CGRect(x: 210, y: 120, width: 110, height: 80))
+        let plan = try XCTUnwrap(layout.plan(size: size, scale: 2, gamma: 2.2, pressScale: 1, members: 2))
+        XCTAssertEqual(plan.core.root.inputs.numbers["InnerRefractionHeight"], 20)
+        XCTAssertEqual(plan.core.root.foreground, .contentDisplacement(depth: 40))
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(plan.group).clamp, 64)
+    }
+
+    func testTheDrawingAreaCoversAnElevatedShadow() throws {
+        for dark in [false, true] {
+            var look = MetalGlassLook()
+            (look.dark, look.elevation, look.outlineBlur) = (dark, 1, 0)
+            let boxes = [CGRect(x: 140, y: 120, width: 54, height: 54), CGRect(x: 150, y: 150, width: 40, height: 40)]
+            for members in 1...2 {
+                var layout = GlassSceneLayout(look: look, spacing: 0, single: false)
+                boxes.prefix(members).forEach { layout.add($0) }
+                let plan = try XCTUnwrap(layout.plan(size: size, scale: 2, gamma: 2.2, pressScale: 1, members: members))
+                let shape = boxes.prefix(members).dropFirst().reduce(boxes[0]) { $0.union($1) }
+                let drawn = CGRect(x: plan.core.canvas[0], y: plan.core.canvas[1], width: plan.core.canvas[2], height: plan.core.canvas[3])
+                let reach = plan.core.root.shadowReach
+                XCTAssertEqual(reach, 56)
+                XCTAssertTrue(drawn.contains(shape.insetBy(dx: -reach, dy: -reach)), "\(drawn) does not cover the shadow of \(shape)")
+                if let group = plan.group {
+                    XCTAssertGreaterThanOrEqual(group.clamp, reach)
+                    let field = CGRect(x: group.rect[0], y: group.rect[1], width: group.rect[2], height: group.rect[3])
+                    XCTAssertTrue(field.contains(shape.insetBy(dx: -reach, dy: -reach)), "\(field) does not cover the shadow of \(shape)")
+                }
+                XCTAssertEqual(plan.group != nil, members == 2)
+            }
+        }
+    }
+
+    func testAClearGlassCapturesItsBackdropAtFullResolution() throws {
+        var look = MetalGlassLook()
+        look.dark = true
+        func root() throws -> MetalGlassScene {
+            var layout = GlassSceneLayout(look: look, spacing: 0, single: false)
+            layout.add(CGRect(x: 100, y: 110, width: 80, height: 40))
+            return try XCTUnwrap(layout.plan(size: size, scale: 2, gamma: 2.2, pressScale: 1, members: 1)).core.root
+        }
+        let blurred = try root()
+        XCTAssertLessThan(blurred.backdropScale, 1)
+        XCTAssertNil(blurred.inputs.numbers["BackdropClarity"])
+        look.clarity = 0.5
+        let clear = try root()
+        XCTAssertEqual(clear.backdropScale, 1)
+        XCTAssertEqual(clear.inputs.numbers["BackdropClarity"], 0.5)
+    }
+
+    func testOneLensingMemberLensesTheContentOfTheWholeGroup() throws {
+        var lensed = MetalGlassLook()
+        lensed.contentLensing = true
+        let shared = try XCTUnwrap(MetalGlassLook.shared([MetalGlassLook(), lensed])?.look)
+        XCTAssertTrue(shared.contentLensing)
+        XCTAssertFalse(try XCTUnwrap(MetalGlassLook.shared([MetalGlassLook(), MetalGlassLook()])?.look).contentLensing)
+        var layout = GlassSceneLayout(look: shared, spacing: 40, single: false)
+        layout.add(CGRect(x: 40, y: 40, width: 80, height: 80), radius: 40)
+        layout.add(CGRect(x: 150, y: 90, width: 120, height: 100), radius: 30)
+        let plan = try XCTUnwrap(layout.plan(size: size, scale: 2, gamma: 2.2, pressScale: 1, members: 0))
+        XCTAssertEqual(plan.core.root.foreground, .contentLensing)
+        XCTAssertEqual(layout.union, CGRect(x: 40, y: 40, width: 230, height: 150))
+        XCTAssertEqual(GlassSceneLayout.local(layout.union, in: CGRect(x: 10, y: 10, width: 200, height: 100), bounds: CGRect(x: 0, y: 0, width: 400, height: 200)),
+                       CGRect(x: 60, y: 60, width: 460, height: 300))
+    }
+
     func testAZoomedSceneKeepsItsRecipeAndTheScaleOfTheDisplayChoosesIt() throws {
         for scale in [1.0, 2, 3] {
             var layout = GlassSceneLayout(look: MetalGlassLook(), spacing: 8, single: true)
@@ -79,7 +151,7 @@ final class GlassSceneLayoutTests: XCTestCase {
         XCTAssertEqual(plan.core.root.elements.map(\.frame), [[100, 110, 220, 90]])
         XCTAssertEqual(plan.core.root.inputs.numbers["InnerRefractionAmount"], -20)
         XCTAssertEqual(plan.core.root.inputs.numbers["InnerRefractionHeight"], 10)
-        XCTAssertNil(plan.core.root.foreground)
+        XCTAssertEqual(plan.core.root.foreground, .contentLensing)
         let group = try XCTUnwrap(plan.group)
         XCTAssertEqual(group.clamp, 52)
         XCTAssertEqual(group.rects, [[52, 62, 176, 136], [162, 72, 206, 176]])
@@ -88,6 +160,15 @@ final class GlassSceneLayoutTests: XCTestCase {
         XCTAssertEqual(rounded.frame, [210 - plan.core.canvas[0], 120 - plan.core.canvas[1], 110, 80])
         XCTAssertEqual(rounded.cornerRadius, 40)
         XCTAssertEqual(rounded.gradientOvalization, plan.core.root.elements[0].gradientOvalization)
+    }
+
+    func testPathsOrAnOutlineBlurMergeTheShapesOfAGroup() {
+        var soft = MetalGlassLook()
+        soft.outlineBlur = 0
+        for (look, paths, single, merged) in [(MetalGlassLook(), false, false, false), (MetalGlassLook(), true, false, true),
+                                              (soft, false, false, true), (soft, false, true, false)] {
+            XCTAssertEqual(GlassSceneLayout(look: look, spacing: 0, single: single).merges(paths: paths), merged)
+        }
     }
 
     func testGroupValidationIncludesRoundedBoxesAndStopsAtTheFirstRejectedPath() {

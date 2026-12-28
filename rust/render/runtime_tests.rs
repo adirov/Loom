@@ -2503,6 +2503,7 @@ fn the_flat_glass_coat_goes_under_the_path_border() {
         lens: true, baked: false, dark: false, follows_system: true, radius: None,
         tint: None, strength: 0.3, border: false, shadow: false, force_blur: false,
         custom_tint: false, clip: false, clear: false,
+        outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
     };
     scene.glass.push((TableRange { start: 1, count: 1 }, glass));
 

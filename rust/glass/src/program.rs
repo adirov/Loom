@@ -49,6 +49,8 @@ pub enum Entry {
     FloodInitCS,
     FloodJumpCS,
     FloodFieldCS,
+    SoftenCS,
+    NormalsCS,
 }
 
 impl Entry {
@@ -79,6 +81,8 @@ impl Entry {
             Self::FloodInitCS => "flood_init_cs",
             Self::FloodJumpCS => "flood_jump_cs",
             Self::FloodFieldCS => "flood_field_cs",
+            Self::SoftenCS => "soften_cs",
+            Self::NormalsCS => "normals_cs",
         }
     }
 }

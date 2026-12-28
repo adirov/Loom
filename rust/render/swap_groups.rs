@@ -1340,6 +1340,7 @@ mod tests {
         let style = loom_render::drawing::GlassStyle {
             lens: true, baked: false, dark: false, follows_system: true, radius: Some(16.), tint: None,
             strength: 0.3, border: true, shadow: true, force_blur: false, custom_tint: false, clip: false, clear: false,
+            outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
         };
         let bounds = super::super::Frame { x: 40., y: 20., width: 80., height: 60. };
         let viewport = super::super::Frame { x: 0., y: 0., width: 256., height: 128. };

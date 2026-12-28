@@ -1,5 +1,6 @@
 use loom_glass::disc_placement::{Ease, Placement, Term, Weighted, noise};
 use loom_glass::frame_grid::FrameGrid;
+use loom_glass::layout::BACKDROP_CLARITY;
 use loom_glass::lens::SegmentedLens;
 use loom_glass::lens_motion::LensSprings;
 use loom_glass::press::{Press, PressState};
@@ -149,6 +150,7 @@ fn scene(t: &mut Tokens) -> String {
         interacting,
         tint,
         smoothness,
+        elevation: None,
     };
     let canvas = Size::new(t.double(), t.double());
     let (scale, layer) = (t.double(), t.double());
@@ -264,8 +266,8 @@ fn scene(t: &mut Tokens) -> String {
         d(PyramidPlan::max_blur_radius_points(i))
     ));
     if !scene.elements.is_empty() {
-        out.push(floats(&pack(&scene, &capture)));
-        out.push(floats(&pack(&scene, &g)));
+        out.push(floats(&pack(&scene, &capture)[..BACKDROP_CLARITY]));
+        out.push(floats(&pack(&scene, &g)[..BACKDROP_CLARITY]));
         let (arg, tr, arg2) = sdf_args(&scene.elements[0]);
         out.push(format!(
             "{} {} {}",

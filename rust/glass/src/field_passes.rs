@@ -116,6 +116,30 @@ impl FieldPasses {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldSoften {
+    pub sigma: f32,
+    pub stride: f32,
+}
+
+impl FieldSoften {
+    pub const REACH: usize = 16;
+    pub const NORMAL_STEP: f32 = 2.0;
+
+    pub fn new(blur: f64, scale: f64) -> Option<Self> {
+        let sigma = (blur * scale) as f32;
+        (sigma >= 0.5).then(|| Self {
+            sigma,
+            stride: (sigma * 3.0 / Self::REACH as f32).max(1.0),
+        })
+    }
+
+    pub fn parameters(&self, horizontal: bool) -> [f32; 5] {
+        let (x, y) = if horizontal { (1.0, 0.0) } else { (0.0, 1.0) };
+        [x, y, self.sigma, self.stride, Self::REACH as f32]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldPart {
     pub width: usize,

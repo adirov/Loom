@@ -1,7 +1,7 @@
 use super::super::displays;
 use super::{Camera, Instant, LoomCameraFrame, REMOVED, WAIT, windows::Pixels};
 use loom_win32_shell::{
-    Picture,
+    Picture, nv12,
     screen_share::{Area, answers, in_physical_pixels, is_open, screen_picture, window_area, window_picture},
 };
 use safer_ffi::prelude::*;
@@ -31,25 +31,6 @@ fn fitted(area: Area, limit: (u32, u32)) -> (i32, i32) {
     let scale = (edge(limit.0) / width).min(edge(limit.1) / height).min(1.);
     let even = |value: f64| ((value * scale).round() as i32 & !1).max(2);
     (even(width), even(height))
-}
-
-fn nv12(picture: &Picture) -> Vec<u8> {
-    let width = picture.width as usize;
-    let pixels = picture.pixels.as_chunks::<4>().0;
-    let part = |pixel: [i32; 3], weights: [i32; 3], base: i32| {
-        ((pixel.iter().zip(weights).map(|(value, weight)| value * weight).sum::<i32>() + 128 >> 8) + base) as u8
-    };
-    let channels = |pixel: &[u8; 4]| [pixel[0], pixel[1], pixel[2]].map(i32::from);
-    let mut planes: Vec<u8> = pixels.iter().map(|pixel| part(channels(pixel), [47, 157, 16], 16)).collect();
-    for rows in pixels.chunks_exact(width * 2) {
-        let (upper, lower) = rows.split_at(width);
-        for (upper, lower) in upper.chunks_exact(2).zip(lower.chunks_exact(2)) {
-            let square = [upper[0], upper[1], lower[0], lower[1]].map(|pixel| channels(&pixel));
-            let mean = [0, 1, 2].map(|channel| (square.iter().map(|pixel| pixel[channel]).sum::<i32>() + 2) / 4);
-            planes.extend([part(mean, [-26, -86, 112], 128), part(mean, [112, -102, -10], 128)]);
-        }
-    }
-    planes
 }
 
 impl LoomScreenShare {

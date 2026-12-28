@@ -93,6 +93,8 @@ fn roles_have_the_names_that_documents_use() {
     assert_eq!(Role::named("none"), None);
     assert!(Role::exposes_children("tabGroup"));
     assert!(!Role::exposes_children("group"));
+    assert_eq!(Role::named("menu"), Some(Role::Group));
+    assert!(Role::exposes_children("menu"));
     assert!(Role::RadioButton.holds_state() && !Role::Slider.holds_state());
 }
 

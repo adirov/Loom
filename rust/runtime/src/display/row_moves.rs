@@ -86,6 +86,17 @@ impl RowMoves {
             None => fill,
         }
     }
+
+    #[inline(always)]
+    pub(super) fn is_lifted(&self, e: u32) -> bool {
+        if self.lifts.is_empty() {
+            false
+        } else if !self.lifted_elements.is_empty() {
+            self.lifted_elements.contains(&e)
+        } else {
+            self.lifts.iter().any(|lift| lift.part.element == e)
+        }
+    }
 }
 
 impl PageLayout {
@@ -261,13 +272,7 @@ impl PageLayout {
 
     #[inline(always)]
     pub(super) fn is_lifted(&self, e: u32) -> bool {
-        if self.row_moves.lifts.is_empty() {
-            false
-        } else if !self.row_moves.lifted_elements.is_empty() {
-            self.row_moves.lifted_elements.contains(&e)
-        } else {
-            self.row_moves.lifts.iter().any(|lift| lift.part.element == e)
-        }
+        self.row_moves.is_lifted(e)
     }
 
     pub(super) fn has_lifts(&self) -> bool {

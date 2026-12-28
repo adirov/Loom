@@ -3,6 +3,31 @@ import Foundation
 import XCTest
 
 final class MetalGlassModelTests: XCTestCase {
+    func testElevationSetsTheDropShadowInsteadOfTheSize() {
+        var recipe = MetalGlassRecipe(dark: false)
+        recipe.elevation = 1
+        XCTAssertEqual(recipe.inputs(m: 40).num("ShadowRadius"), 24)
+        XCTAssertEqual(recipe.inputs(m: 40).num("ShadowOpacity"), 0.4, accuracy: 1e-9)
+        recipe.elevation = 0
+        XCTAssertEqual(recipe.inputs(m: 400).num("ShadowRadius"), 4)
+        XCTAssertEqual(recipe.inputs(m: 400).num("ShadowOpacity"), 0.04, accuracy: 1e-9)
+        XCTAssertEqual(recipe.inputs(m: 400).num("BlurOpacity0"), MetalGlassRecipe().inputs(m: 400).num("BlurOpacity0"))
+    }
+
+    func testTheMarginGrowsOnlyForAShadowThatOutreachesIt() {
+        for dark in [false, true] {
+            for m in stride(from: 20.0, through: 300, by: 4) {
+                var recipe = MetalGlassRecipe(dark: dark)
+                let own = recipe.scene(elements: [([0, 0, m, m], 12)])
+                XCTAssertEqual(own.marginWidth, own.inputs.num("BleedOpacity") > 0 ? own.inputs.num("BleedAmount") : max(16, m / 4), accuracy: 1e-9)
+                recipe.elevation = 1
+                let lifted = recipe.scene(elements: [([0, 0, m, m], 12)])
+                XCTAssertGreaterThanOrEqual(lifted.marginWidth, 56)
+                XCTAssertGreaterThanOrEqual(lifted.marginWidth, own.marginWidth)
+            }
+        }
+    }
+
     func testHalfRoundingMatchesBinary16() {
         XCTAssertEqual(MetalGlassHalf.round(1), 1)
         XCTAssertEqual(MetalGlassHalf.round(0.1), 0.0999755859375)
@@ -131,6 +156,17 @@ final class MetalGlassModelTests: XCTestCase {
         XCTAssertEqual(u[MetalGlassUniforms.elements], 200)
         XCTAssertEqual(u[MetalGlassUniforms.elements + 1], 150)
         XCTAssertEqual(Double(u[MetalGlassUniforms.clamp_limit]), pow(1.06961, 1 / 2.2), accuracy: 1e-6)
+    }
+
+    func testBackdropClarityOccupiesItsOwnUniform() {
+        var scene = MetalGlassRecipe().scene(elements: [([100, 75, 200, 150], 12)])
+        let geometry = MetalGlassPyramidPlan(scene: scene).geometry
+        let plain = MetalGlassPacker.pack(scene: scene, capture: geometry)
+        scene.inputs["BackdropClarity"] = 0.5
+        let clear = MetalGlassPacker.pack(scene: scene, capture: geometry)
+        XCTAssertEqual(plain.indices.filter { plain[$0] != clear[$0] }, [MetalGlassUniforms.backdrop_clarity])
+        XCTAssertEqual(clear[MetalGlassUniforms.backdrop_clarity], 0.5)
+        XCTAssertFalse(MetalGlassPyramidPlan(scene: scene).noBaseMip)
     }
 
     func testPyramidPlanForTheReferenceGeometry() {

@@ -1147,7 +1147,7 @@ impl EffectScheduler {
                         )
                     });
                 }
-                Effect::Emit { .. } => {}
+                Effect::Timer { .. } | Effect::Emit { .. } => {}
             }
         }
     }

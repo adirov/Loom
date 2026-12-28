@@ -1,7 +1,6 @@
 use super::effects::{Effects, MaskKind};
 use super::list::{empty, inset};
 use super::motion::{Paces, Stage, Track};
-use super::paint::Paint;
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
@@ -180,44 +179,6 @@ impl PageLayout {
         [0.; 2]
     }
 
-    pub(crate) fn is_carried(&self, e: u32) -> bool {
-        let tree = &self.layout.tree;
-        let carriers = &self.movers.updates.carriers;
-        let mut at = tree.n(e).parent;
-        while at != NIL && !matches!(tree.n(at).kind, Kind::Scroll | Kind::HScroll) {
-            if carriers.contains(&at) {
-                return true;
-            }
-            at = tree.n(at).parent;
-        }
-        false
-    }
-
-    pub(crate) fn is_hollow(&self, e: u32, kind: Kind, paint: &Paint, effects: &Effects) -> bool {
-        let is_frame = matches!(
-            kind,
-            Kind::VStack
-                | Kind::HStack
-                | Kind::ZStack
-                | Kind::Spacer
-                | Kind::Button
-                | Kind::List
-                | Kind::HList
-                | Kind::Grid
-                | Kind::Wrap
-                | Kind::Fits
-                | Kind::Rect
-                | Kind::Circle
-        );
-        is_frame
-            && effects.only_motions()
-            && paint.opacity == 1.0
-            && !(paint.border > 0.0)
-            && !paint.clips
-            && !self.poses.contains_key(&e)
-            && self.fill_ink(kind, paint).1.is_none()
-    }
-
     pub(crate) fn layer(&self, e: u32, frame: Frame) -> Frame {
         if self.paints[e as usize].insets { inset(frame, self.insets(e)) } else { frame }
     }
@@ -371,9 +332,5 @@ impl PageLayout {
             moves
         });
         self.movers.clocks = clocks;
-    }
-
-    pub(crate) fn is_in_list(&self, e: u32) -> bool {
-        matches!(self.layout.tree.host_kind(e), Some(Kind::List | Kind::HList))
     }
 }

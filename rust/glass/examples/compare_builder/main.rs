@@ -207,6 +207,7 @@ fn recipe_of(t: &mut Tokens) -> Recipe {
         interacting,
         tint,
         smoothness: t.double(),
+        elevation: None,
     }
 }
 

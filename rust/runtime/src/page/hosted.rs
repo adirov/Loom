@@ -33,6 +33,10 @@ impl<T> HostedExit<T> {
         self.id
     }
 
+    pub(crate) fn moving(&self) -> Option<(&loom_motion::element_transition::Moving, &T)> {
+        self.motion.moving(self.id)
+    }
+
     pub fn sample(&mut self, now: f64, mut render: impl FnMut(&T, Pose)) -> bool {
         if !self
             .motion

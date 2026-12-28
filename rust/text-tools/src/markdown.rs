@@ -680,14 +680,21 @@ impl Template {
     }
 
     pub fn substituted(&self, text: &str) -> String {
-        self.substitute(text, Self::LIMIT)
+        if text.contains(&self.prefix) { self.substitute(text, Self::LIMIT) } else { text.to_owned() }
+    }
+
+    fn single_value(&self, text: &str) -> Option<&str> {
+        let digits = text.strip_prefix(&self.prefix)?.strip_prefix('N')?.strip_suffix("END")?;
+        let index = digits.parse::<usize>().ok()?;
+        let value = self.values.get(index)?;
+        (value.marker == text && !value.text.contains(&self.prefix)).then_some(&value.text)
     }
 
     fn substitute(&self, text: &str, limit: usize) -> String {
-        let mut text = text.to_owned();
-        if !text.contains(&self.prefix) {
-            return text;
+        if let Some(value) = self.single_value(text) {
+            return prefix(value, limit).into_owned();
         }
+        let mut text = text.to_owned();
         let mut units = length(&text);
         for Value { marker, text: value } in &self.values {
             let marker_units = length(marker);

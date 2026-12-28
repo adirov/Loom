@@ -491,6 +491,7 @@ impl<'a> Hosts<'a> {
 
 #[derive(Clone, Debug)]
 pub enum Effect {
+    Timer { id: u64, schedule: Option<(u8, f64)> },
     Await {
         request: u64,
         branch: u8,
@@ -596,6 +597,7 @@ impl Effect {
                 #[cfg(feature = "probe")]
                 clock_order,
             },
+            Self::Timer { id, schedule } => Self::Timer { id, schedule },
             Self::CancelAwait { request, branch } => Self::CancelAwait { request, branch },
             Self::Action {
                 function,

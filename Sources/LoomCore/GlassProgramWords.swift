@@ -179,6 +179,7 @@ struct GlassProgramWords {
         integer(g.press.count)
         for p in g.press { press(p) }
         word(UInt64(g.parts.rawValue))
+        number(g.outlineBlur)
         optional(g.lit) {
             $0.integer($1.count)
             $0.integers($1)

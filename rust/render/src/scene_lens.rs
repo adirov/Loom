@@ -1,6 +1,6 @@
 use crate::Frame;
 use loom_glass::{
-    Recipe, Rect, Size, Style,
+    Number, Recipe, Rect, Scene, Size, Style,
     builder::{Builder, Frame as ProgramFrame, Glass},
     plan::Plan,
 };
@@ -72,6 +72,7 @@ pub fn program_with_path(
         key_window: active,
         tint: tint
             .map(|color| loom_glass::tint_rule::tint(&color, style.dark, style.clear, active)),
+        elevation: style.elevation,
         ..Recipe::default()
     };
     let rect = Rect::new(frame.x, frame.y, frame.width, frame.height);
@@ -95,8 +96,8 @@ pub fn program_with_path(
     }
     scene.scale *= zoom;
     scene.render_options.target_gamma = 2.2;
+    shade(&mut scene, style);
     if style.clip && path.is_some() {
-        use loom_glass::Number;
         for key in [Number::ShadowOpacity, Number::RingShadowOpacity] {
             if scene.inputs.numbers.get(key).is_some() {
                 scene.inputs.numbers.set(key, 0.);
@@ -116,6 +117,16 @@ pub fn program_with_path(
     let program = builder.finish()?;
     let mut bytes = Vec::new();
     program.encode_into(&mut bytes).then_some(bytes)
+}
+
+fn shade(scene: &mut Scene, style: GlassStyle) {
+    if let Some(share) = style.flatten.filter(|share| *share > 0.) {
+        scene.flatten(share);
+    }
+    if let Some(share) = style.clarity.filter(|share| *share > 0.) {
+        scene.inputs.numbers.set(Number::BackdropClarity, share);
+        scene.backdrop_scale = 1.;
+    }
 }
 
 #[path = "group_lens.rs"]

@@ -52,8 +52,28 @@ impl Slide {
         }
     }
 
+    fn retarget(&mut self, mut new: RowSlide) {
+        let shown = self.pose(None, new.start);
+        if let (Some(pose), Some(offset)) = (shown, new.offset.as_mut()) {
+            offset[0] += pose.offset.x;
+            offset[1] += pose.offset.y;
+        }
+        let continues = new.fades && self.fade.is_some();
+        self.add(new);
+        if continues && let (Some(pose), Some(fade)) = (shown, self.fade.as_mut()) {
+            fade.from = pose.opacity;
+        }
+    }
+
     pub fn moves(&self, time: f64) -> bool {
         [self.offset.map(|(_, run)| run), self.fade, self.height].into_iter().flatten().any(|run| run.value(0., time).is_some())
+    }
+
+    pub fn interval(&self) -> Option<[f64; 2]> {
+        if self.height.is_some() { return None; }
+        [self.offset.map(|(_, run)| run), self.fade].into_iter().flatten()
+            .map(|run| [run.start, run.start + run.curve.duration])
+            .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
     }
 
     pub fn travels(&self) -> bool {
@@ -77,7 +97,8 @@ impl PageLayout {
         let mut moves = false;
         for (id, slide) in slides {
             let Some(e) = self.live(id) else { continue };
-            self.entrances.slides.entry(e).or_default().add(slide);
+            let row = self.entrances.slides.entry(e).or_default();
+            if self.entrances.hosted { row.retarget(slide); } else { row.add(slide); }
             self.repaint(e);
             moves = true;
         }

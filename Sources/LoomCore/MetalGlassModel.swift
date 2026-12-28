@@ -45,6 +45,7 @@ public struct MetalGlassInputs: Hashable {
         "SDRHoldingToneEnabled": 0, "SDRHoldingToneWhite": 0.97,
         "SDRGradientDistance0": -2.5, "SDRGradientDistance1": -1.5,
         "MaxHeadroom": 1.2, "Clamp": 0, "ClampPreserveHue": 0,
+        "BackdropClarity": 0,
     ]
 
     public func has(_ key: String) -> Bool { numbers[key] != nil }
@@ -128,6 +129,15 @@ public struct MetalGlassForeground: Hashable {
     public var edgeOpacityStart: Double = 0
     public var edgeOpacityEnd: Double = 1
 
+    public static func contentDisplacement(depth: Double) -> MetalGlassForeground {
+        var f = MetalGlassForeground.contentLensing
+        f.refractionAmount = -depth
+        f.refractionHeight = max(depth, 0.001)
+        f.refractionOffset = 0
+        f.aberrationAmount = 0
+        return f
+    }
+
     public static var contentLensing: MetalGlassForeground {
         var f = MetalGlassForeground()
         f.refractionAmount = -16
@@ -197,6 +207,11 @@ public struct MetalGlassScene: Hashable {
     public var shapeTransform: [Double]?
     public var originPx: [Double] = [0, 0]
 
+    public var shadowReach: Double {
+        guard inputs.num(.shadowOpacity) > 0 else { return 0 }
+        return 2 * inputs.num(.shadowRadius) + (inputs.shadowOffset?.map(abs).max() ?? 0)
+    }
+
     public var unionFrame: [Double] {
         var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
         for e in elements {
@@ -229,6 +244,7 @@ public struct MetalGlassRecipe: Equatable {
     public var interacting: Bool = false
     public var tint: MetalGlassTint?
     public var smoothness: Double = 8
+    public var elevation: Double?
 
     static func rimSpread(_ m: Double) -> Double { (80 + 10 * min(1, max(0, (m - 96) / 96))) * Double.pi / 180 }
 
@@ -280,7 +296,8 @@ public struct MetalGlassRecipe: Equatable {
         n[.innerRefractionHeight] = min(20, m / 4)
         n[.outerRefractionAmount] = max(16, m / 4)
         n[.outerRefractionHeight] = max(16, m / 5)
-        n[.shadowRadius] = 4 + 20 * t
+        let lift = elevation.map { min(1, max(0, $0)) } ?? t
+        n[.shadowRadius] = 4 + 20 * lift
         if dark {
             n[.bleedColorMatrixBlack] = 0.125; n[.bleedColorMatrixSaturation] = 1; n[.bleedColorMatrixWhite] = 0.5
             n[.bleedDarkenBlend] = 0
@@ -292,7 +309,7 @@ public struct MetalGlassRecipe: Equatable {
             n[.faceColorMatrixMaxLuma] = ml; n[.faceColorMatrixMaxLumaSDR] = ml
             colors["FaceColorMatrixFillColor"] = [0, 0, 0, 0]
             n[.keyFillHighlightSpread] = 1.309; n[.keyFillHighlightSpreadSDR] = 1.309
-            n[.shadowOpacity] = 0.04 + 0.56 * t
+            n[.shadowOpacity] = 0.04 + 0.56 * lift
         } else {
             n[.bleedColorMatrixBlack] = 0.9; n[.bleedColorMatrixSaturation] = 1.2; n[.bleedColorMatrixWhite] = 1
             n[.bleedDarkenBlend] = 1
@@ -303,7 +320,7 @@ public struct MetalGlassRecipe: Equatable {
             n[.faceColorMatrixMaxLuma] = 1; n[.faceColorMatrixMaxLumaSDR] = 0.94
             colors["FaceColorMatrixFillColor"] = [1, 1, 1, 0.2]
             n[.keyFillHighlightSpread] = 1.67552; n[.keyFillHighlightSpreadSDR] = 1.85005
-            n[.shadowOpacity] = 0.04 + 0.36 * t
+            n[.shadowOpacity] = 0.04 + 0.36 * lift
         }
         n[.bleedBlurRadius] = (n[.bleedOpacity] ?? 0) > 0 ? min(160, 0.35 * m) : 0
 
@@ -372,6 +389,7 @@ public struct MetalGlassRecipe: Equatable {
                                 smoothness: smoothness, elements: elements, inputs: i, rim: rim, tint: tint)
         if let t = s.tint, t.fillOffset < 0 { s.tint?.fillOffset = -Self.edgeHighlight(scale: scale) }
         s.contentFill = interacting ? fill : nil
+        s.marginWidth = max(s.marginWidth, s.shadowReach)
         return s
     }
 }
@@ -457,7 +475,8 @@ public enum MetalGlassUniforms {
     public static let elementStride = 12
     public static let maxElements = 16
     public static let shape_xform = elements + elementStride * maxElements
-    public static let count = shape_xform + 4
+    public static let backdrop_clarity = shape_xform + 4
+    public static let count = backdrop_clarity + 1
 
     public static let fields: [(String, Int)] = [
             ("displacement_mat", displacement_mat), ("inner_refraction_amount", inner_refraction_amount),
@@ -493,7 +512,7 @@ public enum MetalGlassUniforms {
             ("flag_e", flag_e), ("edr_scale", edr_scale), ("shape_center", shape_center), ("capture_origin", capture_origin),
             ("points_to_texels", points_to_texels), ("device_scale", device_scale), ("element_count", element_count),
             ("smoothness", smoothness), ("canvas_size", canvas_size), ("origin_px", origin_px), ("elements", elements),
-            ("element_stride", elementStride), ("shape_xform", shape_xform),
+            ("element_stride", elementStride), ("shape_xform", shape_xform), ("backdrop_clarity", backdrop_clarity),
         ]
 }
 
@@ -720,6 +739,7 @@ public enum MetalGlassPacker {
         set(GU.bleed_darken + 0, darken ? 1 : -1)
         set(GU.bleed_darken + 1, darken ? 0 : 1)
         set(GU.shadow_dist_offset, i.num(.shadowDistanceOffset))
+        set(GU.backdrop_clarity, i.num(.backdropClarity))
         set(GU.shadow_opacity, clamp01(i.num(.shadowOpacity)))
         set(GU.refraction_opacity, i.num(.refractionOpacity))
         set(GU.holding_tone_opacity, i.num(.sdrHoldingToneEnabled) != 0 ? 1 - hdr : 0)
@@ -952,7 +972,7 @@ public struct MetalGlassPyramidPlan: Equatable {
         let interior = min(i.num(.blurOpacity0), i.num(.blurOpacity1), i.num(.blurOpacity2), i.num(.blurOpacity3))
         let shadowVibrancy = i.num(.shadowOpacity) * MetalGlassPacker.shadowVibrancyContribution(i) > 0
         noBaseMip = opts.pyramidNoBaseMip >= 0 ? opts.pyramidNoBaseMip == 1
-            : (!shadowVibrancy && 1.6 * c * i.num(.blurRadius) * interior >= 2)
+            : (!shadowVibrancy && i.num(.backdropClarity) <= 0 && 1.6 * c * i.num(.blurRadius) * interior >= 2)
         switch opts.pyramidCaptureFormat {
         case "8": captureHalf = false
         case "16f": captureHalf = true

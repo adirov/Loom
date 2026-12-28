@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-@_spi(LoomDesktop) import LoomUI
 #if LOOM_PORTABLE && !os(Android)
 import CLoomBridge
 #endif
@@ -15,15 +14,7 @@ extension Screen {
     }
 
     #if LOOM_PORTABLE && !os(Android)
-    var hasUnseenMedia: Bool {
-        hostedPage?.hasNewMedia == true && hostingView?.hostedLayers != nil
-    }
-
     func finishRustPage(at time: Double) {
-        if hasUnseenMedia || hostingView?.followsScroll == true && (runtime.hasDeferredRust || hostedPage?.followedSize != size) {
-            hostedPage?.followedSize = size
-            wakeHostedPage()
-        }
         if hostingView?.slotsLag == true { redraw() }
         answerRustWishes()
         if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
@@ -34,26 +25,22 @@ extension Screen {
 
     func rustNodes(_ focus: Element?, readsSensitive: Bool, in area: CGRect) -> [Access.Node]? {
         guard drawsRustPage, let owner = hostedPage, let page = owner.handle else { return nil }
-        if focus == nil, reorder == nil, let inside = placement.inverse?.bounds(area),
-           let bytes = try? loom_page_told(page, readsSensitive, Double(inside.minX), Double(inside.minY), Double(inside.width), Double(inside.height)).bytes() {
-            var reader = LoomRustReader(bytes, start: 5)
-            if let rows = reader.values() {
-                var nodes: [Access.Node] = []
-                for case let .list(row) in rows {
-                    if row.count == 6 {
-                        guard let name = row[0].asString, let child = nested[name], child.parent === self, child.isReadable(readsSensitive),
-                              let element = child.hostElement, !hostLeavesOut(element) else { continue }
-                        let frame = CGRect(x: row[2].asDouble ?? 0, y: row[3].asDouble ?? 0, width: row[4].asDouble ?? 0, height: row[5].asDouble ?? 0)
-                        var inner = child.accessNodes(readsSensitive: readsSensitive, in: placement.bounds(frame), isEmbedded: true)
-                        if row[1].isTruthy { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
-                        nodes += inner
-                    } else if let node = rustNode(row, owner, page) { nodes.append(node) }
-                }
-                return nodes
-            }
+        guard focus == nil, reorder == nil, let inside = placement.inverse?.bounds(area),
+              let bytes = try? loom_page_told(page, readsSensitive, Double(inside.minX), Double(inside.minY), Double(inside.width), Double(inside.height)).bytes() else { return [] }
+        var reader = LoomRustReader(bytes, start: 5)
+        guard let rows = reader.values() else { return [] }
+        var nodes: [Access.Node] = []
+        for case let .list(row) in rows {
+            if row.count == 6 {
+                guard let name = row[0].asString, let child = nested[name], child.parent === self, child.isReadable(readsSensitive),
+                      let element = child.hostElement, !hostLeavesOut(element) else { continue }
+                let frame = CGRect(x: row[2].asDouble ?? 0, y: row[3].asDouble ?? 0, width: row[4].asDouble ?? 0, height: row[5].asDouble ?? 0)
+                var inner = child.accessNodes(readsSensitive: readsSensitive, in: placement.bounds(frame), isEmbedded: true)
+                if row[1].isTruthy { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
+                nodes += inner
+            } else if let node = rustNode(row, owner, page) { nodes.append(node) }
         }
-        wakeHostedPage()
-        return nil
+        return nodes
     }
 
     private func rustNode(_ row: [Value], _ owner: RustHostedPage, _ page: UInt64) -> Access.Node? {

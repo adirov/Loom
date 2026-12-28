@@ -510,10 +510,19 @@ pub(super) fn call(
             if parts.len() == 1 && parts[0].len() == source.len() {
                 return arena.list(&[a]);
             }
-            let strings: Vec<_> = parts.into_iter().map(str::to_owned).collect();
-            let items = strings
+            let mut joined =
+                std::string::String::with_capacity(parts.iter().map(|part| part.len()).sum());
+            let ranges: Vec<_> = parts
                 .into_iter()
-                .map(|s| arena.string(s))
+                .map(|part| {
+                    let start = joined.len();
+                    joined.push_str(part);
+                    start..joined.len()
+                })
+                .collect();
+            let items = ranges
+                .into_iter()
+                .map(|range| arena.push_text(&joined[range]))
                 .collect::<Result<Vec<_>>>()?;
             return arena.list(&items);
         }
@@ -868,6 +877,30 @@ mod tests {
         assert_eq!(call(&constants, &mut arena, 33, &[source, Value::Int(10), over_val]), Err(GRAPHEMES));
         assert_eq!(call(&constants, &mut arena, 32, &[space, Value::Int(10), over_val]), Err(GRAPHEMES));
         assert_eq!(call(&constants, &mut arena, 32, &[over_val, Value::Int(1), space]), Err(GRAPHEMES));
+    }
+
+    #[test]
+    fn split_preserves_empty_fields_and_multibyte_text() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let source = arena.push_text("::👩‍🔬::::e\u{301}::").unwrap();
+        let separator = arena.push_text("::").unwrap();
+        let Value::List(range) = call(&constants, &mut arena, 44, &[source, separator]).unwrap()
+        else {
+            panic!("expected fields");
+        };
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let fields = values.list(range).unwrap();
+        let texts: Vec<_> = fields
+            .iter()
+            .map(|&field| values.text(field).unwrap())
+            .collect();
+        assert_eq!(texts, ["", "👩‍🔬", "", "e\u{301}", ""]);
+        assert_eq!(fields[0], fields[2]);
+        assert_eq!(fields[0], fields[4]);
     }
 
     #[test]

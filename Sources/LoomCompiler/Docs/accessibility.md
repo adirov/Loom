@@ -44,7 +44,8 @@ Loom reads `LoomAccessibilityDisplay.reduceMotion` and `.reduceTransparency`. Te
 
 `accessibility("label", role:, value:, help:, selected:, unclippedFrame:)` (also `accessibilityLabel`, `label`; `accessibilityRole`, `accessibilityValue`, `accessibilityHelp`, `accessibilitySelected`)
 
-Sets what VoiceOver reads. `role` is `"button"`, `"checkBox"`, `"radioButton"`, `"staticText"`, `"link"`, `"image"`, `"slider"`, `"levelIndicator"`, `"progressIndicator"`, `"group"`, `"groupWithChildren"` (a named group with its children), `"sensitive"` (text shown to accessibility only while VoiceOver runs, for secrets) or `"none"` (hides the view and its subtree).
+Sets what VoiceOver reads. `role` is `"button"`, `"checkBox"`, `"radioButton"`, `"staticText"`, `"link"`, `"image"`, `"slider"`, `"levelIndicator"`, `"progressIndicator"`, `"group"`, `"groupWithChildren"` (a named group with its children), `"menu"`, `"sensitive"` (text shown to accessibility only while VoiceOver runs, for secrets) or `"none"` (hides the view and its subtree).
+A `"menu"` is a named menu with its children. It and its rows (role `"menuItem"`) also take VoiceOver's cancel action on macOS: it sends `escape` to the document's `on key`, so the menu closes the same way as with the Escape key.
 Child queries for named groups reuse the current accessibility tree within the same render. Loom refreshes it after edits, scrolling, or changes to its native accessibility context.
 `selected` exposes the selected state separately from the value.
 A check box or radio button is on when `selected` is true. Without `selected` its `value` decides: `true`, `1` and `"1"` are on, `false`, `0`, `"0"` and no value are off. Any other text is read after the label and counts as on, so give `selected` with it.
