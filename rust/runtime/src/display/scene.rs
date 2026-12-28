@@ -532,13 +532,6 @@ impl Scene {
         !self.reduced_transparency
     }
 
-    pub fn set_glass_tints(&mut self, tints: super::GlassTints) {
-        if self.glass_tints != tints {
-            self.glass_tints = tints;
-            self.shown = None;
-        }
-    }
-
     pub fn set_reduced_transparency(&mut self, reduced: bool) {
         if self.reduced_transparency != reduced {
             self.reduced_transparency = reduced;
@@ -1155,6 +1148,7 @@ impl PageLayout {
         into.shown = shown;
         into.pictures = self.pictures;
         into.theme_gen = self.theme.generation();
+        into.glass_tints = self.theme.glass_tints();
         self.scene_turn += 1;
         into.turn = self.scene_turn;
         into.begin_wallpapers();

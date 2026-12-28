@@ -277,6 +277,11 @@ impl Theme {
         self.palette.get(ink.0 as usize).copied().unwrap_or_default()
     }
 
+    pub(crate) fn glass_tints(&self) -> super::GlassTints {
+        let [system, light, dark] = ["glassBase", "glassBaseLight", "glassBaseDark"].map(|name| self.tokens.get(name).copied());
+        super::GlassTints { system, light, dark }
+    }
+
     pub fn token(&self, name: &str) -> Rgba {
         self.tokens.get(name).copied().unwrap_or([0.0, 0.0, 0.0, 1.0])
     }
