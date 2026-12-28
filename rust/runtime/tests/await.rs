@@ -116,6 +116,13 @@ fn exclusive_groups_preserve_order_cancel_losers_and_ignore_late_replies() {
                 branch: 1
             })
         ));
+        s.set_default_await_timeout(2.0).unwrap();
+        assert!(s.set_default_await_timeout(f64::NAN).is_err());
+        s.step(&[Event::Handler("s", &[])]).unwrap();
+        assert_eq!(s.next_deadline(), Some(62.0));
+        s.step(&[Event::Clock(62.0)]).unwrap();
+        assert_eq!(s.next_deadline(), None);
+        assert!(matches!(s.effects().last(), Some(Effect::CancelAwait { request: 3, branch: 1 })));
     }
 }
 

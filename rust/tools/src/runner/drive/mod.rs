@@ -508,7 +508,7 @@ pub(super) fn drawn_reach(
         clipped(None);
     }
     for parent in screen.ancestors(i).skip(1) {
-        let scroll = scrolls(screen, parent);
+        let scroll = screen.viewport.scrollable(parent);
         if !scroll && !screen.flag(parent, PropKey::Clip) {
             continue;
         }

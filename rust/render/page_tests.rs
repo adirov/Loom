@@ -2944,7 +2944,21 @@ fn a_roll_turns_the_digits_in_and_ends_as_the_plain_text() {
     let mut hosted = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
     hosted.set_native_loops();
     let start = [PageEvent::Set(SlotId(2), StateInput::Double(surface.now))];
-    assert!(!hosted.step(&start, &[], surface, &mut measure).unwrap().moves_on);
+    let mut native = NativePage::default();
+    let mut capture = Capture::open(100., 40., 2.).unwrap();
+    let began = surface.now;
+    let mut hosted_frame = |elapsed: f64, events: &[PageEvent<'_>]| {
+        surface.now = began + elapsed;
+        let snapshot = hosted.step(events, &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        (capture.expose().unwrap(), snapshot.moves_on)
+    };
+    assert!(hosted_frame(0., &start) == (zeros, true));
+    assert!(hosted_frame(1., &[]) == (rolling, true));
+    let (finished, moves_on) = hosted_frame(2., &[]);
+    assert!(!moves_on && finished == plain);
+    assert!(hosted_frame(3., &[]) == (plain, false));
 }
 
 #[test]

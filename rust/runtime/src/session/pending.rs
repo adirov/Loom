@@ -22,6 +22,7 @@ pub(super) struct Pending {
     #[cfg(feature = "probe")]
     clock_order: u64,
     rate: Option<(f64, f64)>,
+    default_timeout: Option<f64>,
     calls: BTreeMap<u64, Await>,
 }
 
@@ -63,6 +64,14 @@ impl FrameState {
 }
 
 impl Session<'_> {
+    pub fn set_default_await_timeout(&mut self, seconds: f64) -> Result<()> {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return Err(Error::Limit("await deadline"));
+        }
+        self.frame.pending.default_timeout = Some(seconds);
+        Ok(())
+    }
+
     pub fn cancel_awaits(&mut self) {
         self.frame.pending.calls.clear();
     }
@@ -148,6 +157,7 @@ impl Pending {
         Ok(Self {
             now: self.now,
             rate: self.rate,
+            default_timeout: self.default_timeout,
             sequence: self.sequence,
             #[cfg(feature = "probe")]
             clock_order: self.clock_order,
@@ -218,12 +228,13 @@ impl Turn<'_, '_> {
             let error = self.state.arena.string("limit".into())?;
             return self.resume(site, false, error, locals.to_vec(), depth);
         }
+        let default_timeout = self.state.pending.default_timeout.unwrap_or(60.0);
         let timeout = match site.timeout {
-            None => Some(60.0),
+            None => Some(default_timeout),
             Some(expr) => {
                 let v = self.eval(expr, locals)?;
                 if v == Value::Null {
-                    Some(60.0)
+                    Some(default_timeout)
                 } else {
                     self.values()
                         .double(v)
@@ -263,7 +274,8 @@ impl Turn<'_, '_> {
         } else {
             60.0
         };
-        let deadline = self.hosts.deadline(pending.now, timeout.unwrap_or(60.0).min(max_timeout));
+        let seconds = timeout.unwrap_or(default_timeout);
+        let deadline = self.hosts.deadline(pending.now, seconds.min(max_timeout));
         if !deadline.is_finite() || deadline <= pending.now {
             return Err(Error::Limit("await deadline"));
         }

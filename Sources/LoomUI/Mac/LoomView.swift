@@ -1619,8 +1619,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let raisedSpace = presentationHost?.layer ?? (raisedParent as? LoomRaisedView)?.space
             guard e.kind == .media || e.kind.isFieldInput || makeNative != nil else { continue }
             guard let (measured, stampSize) = controlFrame(e, in: container, raised: raisedSpace) else { continue }
-            let pressedBy = pressedGlass.isEmpty ? nil : pressedGlass(over: e)
-            var rect = pressedBy.map { unpressedFrame(measured, by: $0, in: container?.content) } ?? measured
+            let pressedBy = pressedGlass[id]
+            var rect = measured
             let scalesNative = nativesFollowAncestorScale && container == nil && raisedSpace == nil && raisedParent == nil && e.kind == .media && hasStaticScale(from: e)
             let turnsWithCube = e.kind == .media && container == nil && raisedSpace == nil && raisedParent == nil && LoomView.cubeFace(of: e) != nil
             if scalesNative || turnsWithCube { rect = unposedFrameInRoot(e) }
@@ -2350,7 +2350,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             LoomLayerTransaction.commit()
         }
         followedOpacity.forget(view)
-        for pressed in pressedGlass.values { pressed.views.remove(view) }
+        if pressedGlass.removeValue(forKey: id) != nil { followPress(view.layer, fallback: nil, nil, spring: nil) }
         if let playback = control as? LoomNativePlaybackControl { renderer.nativePlayback[ObjectIdentifier(playback)] = nil }
         for (key, list) in reusableMedia where list.contains(where: { $0 === control }) {
             reusableMedia[key] = list.filter { $0 !== control }
@@ -2726,7 +2726,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard let pull = glassPull else { return }
         glassPull = nil
         pull.end(animated: animated)
-        if let e = pull.element { pressedGlass[ObjectIdentifier(e)] = nil }
     }
 
     private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {

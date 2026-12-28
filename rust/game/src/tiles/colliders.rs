@@ -277,6 +277,8 @@ impl Tilemap {
             &mut heap_solid
         };
         let mut any_solid = false;
+        let mut all_solid = width > 0 && height > 0;
+        let tail_mask = if width % WORD == 0 { u64::MAX } else { (1u64 << (width % WORD)) - 1 };
         let mut labels: Option<Labels> = None;
         let mut merged = [0u8; WORD];
         let mut codes = [0; WORD];
@@ -306,6 +308,7 @@ impl Tilemap {
                     }
                 }
                 if !filled {
+                    all_solid = false;
                     if let Some(from) = open.take() {
                         result.one_ways.push(region.rect(from, y, word * WORD - from, 1));
                     }
@@ -316,6 +319,8 @@ impl Tilemap {
                 let one_ways = weak & !shaped;
                 solid[y * region.words + word] = solids;
                 any_solid |= solids != 0;
+                let full_mask = if word + 1 == region.words { tail_mask } else { u64::MAX };
+                all_solid &= solids & full_mask == full_mask;
                 result.tile_count += (weak | shaped | solids).count_ones() as usize;
                 region.one_ways(y, word, one_ways, &mut open, &mut result.one_ways);
                 while shaped != 0 {
@@ -332,7 +337,9 @@ impl Tilemap {
                 result.one_ways.push(region.rect(from, y, width - from, 1));
             }
         }
-        if any_solid {
+        if all_solid {
+            result.solids.push(region.rect(0, 0, width, height));
+        } else if any_solid {
             region.solids(solid, &mut result.solids);
         }
         if let Some(mut labels) = labels {

@@ -10,6 +10,9 @@ use loom_render::{
 
 impl Painter<'_> {
     pub(super) fn raises_thumb(&self, range: Range<usize>) -> bool {
+        if self.scene.raised_switches.iter().any(|switch| range.contains(&(switch.command as usize))) {
+            return true;
+        }
         self.frame.resources.raises_thumbs() && self.scene.commands[range].iter().any(|command| {
             matches!(command.step, Step::Control { kind: Kind::StepSlider, .. })
                 && self.frame.resources.raised_thumb(command.instance).is_some()
@@ -33,6 +36,19 @@ impl Painter<'_> {
             return Ok(());
         }
         list(batch, turned, thumb, canvas.alpha)
+    }
+
+    pub(super) fn raised_switch(&self, batch: &Batch<'_>, canvas: Canvas, at: usize) -> Option<f64> {
+        let switches = &self.scene.raised_switches;
+        let found = switches.binary_search_by_key(&(at as u32), |switch| switch.command).ok()?;
+        let glass = switches[found].glass;
+        let upright = if canvas.t.a > 0. {
+            canvas
+        } else {
+            let flip = Affine { a: -1., tx: 2. * glass.frame.x + glass.frame.width, ..Affine::IDENTITY };
+            Canvas { t: flip.then(canvas.t), ..canvas }
+        };
+        self.thumb_glass(batch, upright, glass.frame, glass.lift).then_some(glass.opacity)
     }
 
     fn thumb_glass(&self, batch: &Batch<'_>, canvas: Canvas, frame: Frame, lift: f64) -> bool {

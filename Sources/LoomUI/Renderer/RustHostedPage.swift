@@ -21,6 +21,14 @@ final class RustHostedPage {
 
     private let clock: Clock
     private var session: LoomRustSession?, opening: Opening?, colors = Value.null, wallpaper: (mode: LoomWallpaperMode?, phase: Int) = (nil, 0)
+    private struct ArtworkSlot {
+        let id: UInt32
+        var stamp: UInt32
+        var width: UInt32
+        var height: UInt32
+        var seenAt: UInt
+    }
+    private var artworkSession = loom_image_session(), artworkSlots: [String: ArtworkSlot] = [:], artworkFrame: UInt = 0
     private var sentTextVersion: UInt64?
     private var page: LoomBridgeObject? { session?.handle }
     private var ringed: ElementLink?, knowsRing = true
@@ -54,7 +62,59 @@ final class RustHostedPage {
         swipes.forgetRust()
     }
 
-    deinit { session?.stopPageRows(); runtime?.setRustSync(false) }
+    deinit {
+        session?.stopPageRows()
+        runtime?.setRustSync(false)
+        if artworkSession == loom_image_session() { artworkSlots.values.forEach { loom_image_close($0.id) } }
+    }
+
+    // Rust keeps the host picture handle in its image asset. Keep that handle stable
+    // while the Swift layer replaces the source image for an animated artwork.
+    func stableArtworks(_ raw: [String: UInt32]) -> [String: UInt32]? {
+        artworkFrame &+= 1
+        let session = loom_image_session()
+        if artworkSession != session {
+            artworkSession = session
+            artworkSlots.removeAll()
+        }
+        var stable: [String: UInt32] = [:]
+        for (name, source) in raw {
+            let width = loom_image_width(source), height = loom_image_height(source), stamp = loom_image_stamp(source)
+            guard width > 0, height > 0 else { return nil }
+            if let slot = artworkSlots[name], slot.stamp == stamp, slot.width == width, slot.height == height {
+                artworkSlots[name]?.seenAt = artworkFrame
+                stable[name] = slot.id
+                continue
+            }
+            let target = artworkSlots[name]?.id ?? loom_image_create()
+            guard target > 0, Self.copy(source, to: target) else {
+                if artworkSlots[name] == nil, target > 0 { loom_image_close(target) }
+                return nil
+            }
+            artworkSlots[name] = ArtworkSlot(id: target, stamp: stamp, width: width, height: height, seenAt: artworkFrame)
+            stable[name] = target
+        }
+        return stable
+    }
+
+    // Keep an artwork for two seconds after its last frame so an in-flight Rust
+    // transition cannot observe a closed image. The page owns the remaining slots.
+    func retireArtworkSlots() {
+        let cutoff = artworkFrame > 120 ? artworkFrame - 120 : 0
+        let stale = artworkSlots.filter { $0.value.seenAt <= cutoff }.map { $0.key }
+        for name in stale {
+            if let slot = artworkSlots.removeValue(forKey: name), artworkSession == loom_image_session() { loom_image_close(slot.id) }
+        }
+    }
+
+    private static func copy(_ source: UInt32, to target: UInt32) -> Bool {
+        let width = loom_image_width(source), height = loom_image_height(source), count = Int(width) * Int(height) * 4
+        guard count > 0 else { return false }
+        var pixels = [UInt8](repeating: 0, count: count)
+        guard loom_image_copy(source, &pixels, count) else { return false }
+        for i in stride(from: 0, to: count, by: 4) { pixels.swapAt(i, i + 2) }
+        return loom_image_show(target, width, height, pixels, count)
+    }
 
     static func wheelRefusal(_ document: Document) -> String? {
         if !loomRustControls, document.uses(.reveal, .onSwipe) { return "swipe actions" }
@@ -601,6 +661,7 @@ extension Screen {
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
         let held = hostedPage ?? RustHostedPage(clock, painter.swipes)
+        if let stable = held.stableArtworks(painter.artworks) { painter.artworks = stable }
         if runtime.hasGeometryBindings, session.awaitsRows { session.buildMoreRows() }
         let hear = {
             if held.followRows(self.session, in: size) { return }
@@ -616,6 +677,7 @@ extension Screen {
         let step = { held.update(runtime, palette: self.theme, type: self.type, names: self.hostingView?.registeredTextNames, size: size, scale: scale, time: time, flags: flags, pause: self.hostLoopPause, layout: { self.relayout() }) }
         let places = held.scrolls.map(\.offset)
         guard step() else { return refuse(held.reason ?? "page refused") }
+        held.retireArtworkSlots()
         if needsSwiftLayout, !places.isEmpty, places != held.scrolls.map(\.offset) {
             hear()
             guard step() else { return refuse(held.reason ?? "page refused") }

@@ -61,13 +61,28 @@ public final class LoomRule {
     public func cancelScheduledActions() { session?.control("cancel", nil) }
 }
 
+public enum LoomHeadlessPage {
+    public static func open(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true,
+                            libraries: LoomLibraries? = nil, trust: LoomTrust, defaultAwaitTimeout: Double? = nil) -> LoomRuntime? {
+        guard let session = LoomRustSession(document, trust, libraries, initialState: initialState) else { return nil }
+        if let defaultAwaitTimeout, session.request([.string("awaitTimeout"), .double(defaultAwaitTimeout)]) == nil { return nil }
+        let host = LoomRuntime(document: document, environment: environment, initialState: initialState, lazy: lazy, libraries: libraries, trust: trust, openSession: {
+            session.runtime = $0
+            return session.deliver([.int(2), .int(0)]) == nil ? nil : session
+        })
+        return host.pageSession == nil ? nil : host
+    }
+}
+
 package final class LoomRustSession: LoomPageSession {
     private struct Host { weak var session: LoomRustSession? }
     private static var hosts: [UInt64: Host] = [:], next: UInt64 = 0
     private static let lock = NSRecursiveLock()
     package static var owners: [LoomRustSessionHost] { lock.withLock { hosts.values.compactMap { $0.session?.owner } } }
     private let id: UInt64
-    private weak var runtime: LoomRuntime?, text: TextMeasurer?
+    fileprivate weak var runtime: LoomRuntime?
+    private var awaitingReply = false
+    private weak var text: TextMeasurer?
     private weak var rule: LoomRule?
     package weak var owner: LoomRustSessionHost?
     package private(set) var handle: LoomBridgeObject?
@@ -114,12 +129,12 @@ package final class LoomRustSession: LoomPageSession {
             if !drawsPins, case let .list(items) = value, items.count >= 256 { return .list([.int(slot), .null, .int(items.count), .bool(true)]) }
             return .list([.int(slot), value])
         } ?? initialState.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
-        let mode: [Value] = drawsPins ? [.string("drawsPins"), .bool(document.actions.contains { Self.animates($0.ops) })] : LoomSwiftTrial.rustOnly || rule != nil ? [.bool(!displayOnly), .string("rawInputs")] : displayOnly ? [] : [.bool(true)]
+        let mode: [Value] = drawsPins ? [.string("drawsPins"), .bool(document.actions.contains { Self.animates($0.ops) })] : LoomSwiftTrial.rustOnly || runtime == nil ? [.bool(!displayOnly), .string("rawInputs")] : displayOnly ? [] : [.bool(true)]
         let config = LoomRustPacket(.list([settings, Self.bindings(document, trust, libraries), .list(initial), colors, backdrop] + mode), compact: true)
         handle = try? LoomBridgeObject(loom_page_open_hosted(bytes, bytes.count, UInt32(trust.rawValue), config.bytes, config.bytes.count, id, Self.ask))
         chunks = []; chunkShapes = []
         if handle == nil { return nil }
-        if !displayOnly { _ = send([.int(2), .int(0)]) }
+        if !displayOnly, runtime != nil || rule != nil { _ = send([.int(2), .int(0)]) }
     }
     deinit { wake?.cancel(); Self.lock.withLock { Self.hosts[id] = nil } }
     private static let ask: LoomPageAsk = { host, kind, request, length in
@@ -335,6 +350,11 @@ package final class LoomRustSession: LoomPageSession {
             guard let name = reader.text(), let args = reader.values() else { return nil }
             if kind == 3 { rule?.onEmit?(name, args) }
             runtime?.pageEffect(kind, name, args, slot: slot, request: request, branch: branch)
+        }
+        if owner == nil, let runtime, let delegate = runtime.delegate {
+            let wasWaiting = awaitingReply
+            awaitingReply = runtime.pendingAwaitCount > 0
+            if wasWaiting, !awaitingReply, changed.isEmpty { delegate.loomRuntimeNeedsFlush(runtime) }
         }
         reply?(&reader)
         return changed

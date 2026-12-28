@@ -326,3 +326,45 @@ fn a_path_mask_keeps_its_geometry_and_animates_with_a_conic_gradient() {
         assert_eq!(get(17).path.as_slice()[0][1..3], [9., 2.]);
     });
 }
+
+#[test]
+fn dashed_borders_show_the_outline_and_hand_the_phase_to_the_compositor() {
+    shown(r##"
+        state shown = false
+        ZStack {
+            Rect().frame(width: 40, height: 40).cornerRadius(8).border("#ff0000", 2)
+                .dash(["pattern": [4, 2], "phase": 3]).keyframes(dashPhase: [0, 6], duration: 0.5, repeat: true)
+            Rect().frame(width: 20, height: 10).border("#0000ff", 1).dash(["pattern": [2, 3], "phase": 1])
+        }
+    "##, |nodes| {
+        let paths: Vec<_> = nodes.iter().filter_map(|(_, node)| (node.style.kind == 20).then_some(node)).collect();
+        assert_eq!(paths.len(), 2);
+        for (path, pattern, phase) in [(paths[0], [4., 2.], 3.), (paths[1], [2., 3.], 1.)] {
+            let dashes = path.path.as_slice().iter().filter(|row| row[0] == 5.).map(|row| row[1]).collect::<Vec<_>>();
+            assert_eq!(dashes, pattern);
+            assert_eq!(path.style.args[3], phase);
+        }
+        let track = paths[0].looped.as_ref().unwrap();
+        let rows = track.0.rows(track.1);
+        assert_eq!(rows[0][1], 13.);
+        assert_eq!(rows[0][4], 0.5);
+        assert_eq!(rows[2][2], 6.);
+        assert!(paths[1].looped.is_none());
+    });
+}
+
+#[test]
+fn square_hard_edges_only_disable_antialiasing_on_the_marked_fill() {
+    shown(
+        r##"state shown = false
+        ZStack {
+            Rect().fill("#ff0000").frame(width: 40, height: 20).hardEdges()
+            Rect().fill("#00ff00").frame(width: 40, height: 20)
+        }"##,
+        |nodes| {
+            let edges = |color| nodes.iter().find(|(_, n)| n.style.color == color).unwrap().1.style.flags & 2;
+            assert_eq!(edges([1., 0., 0., 1.]), 2);
+            assert_eq!(edges([0., 1., 0., 1.]), 0);
+        },
+    );
+}

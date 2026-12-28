@@ -112,7 +112,7 @@ mod tab_group;
 mod thumb_lens;
 pub use tab_group::TabLook;
 pub(crate) use thumb_lens::ThumbLens;
-pub use thumb_lens::{ThumbGlass, ThumbLook};
+pub use thumb_lens::{SwitchLook, ThumbGlass, ThumbLook};
 pub(crate) use tab_group::Tabs;
 mod toggle;
 mod infinite;

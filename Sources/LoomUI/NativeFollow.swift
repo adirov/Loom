@@ -145,7 +145,7 @@ extension LoomView {
             let motion = control.followsAncestorMotion
             let framed = control is LoomHostFramedControl
             guard motion || opacity || !framed else { continue }
-            let pressed = !pressedGlass.isEmpty && pressedGlass(over: e) != nil
+            let pressed = pressedGlass[id] != nil
             var transforms = motion && !pressed
             var moves = !framed && !pressed
             var ownOnly = false

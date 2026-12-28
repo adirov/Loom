@@ -287,6 +287,16 @@ test "tap" {{ tap("btn") expect(n == 1) }}
             "it is outside the 200×200 viewport (x -300, y 0, 40×20); scroll to it with scroll(…) or set width and height in the mock file",
         ),
     );
+    let matrix = ".transform([1,0,0,1,300,0])";
+    for (child, parent) in [(matrix, ""), ("", matrix)] {
+        check(
+            child,
+            parent,
+            Some(
+                "it is outside the 200×200 viewport (x 300, y 0, 40×20); scroll to it with scroll(…) or set width and height in the mock file",
+            ),
+        );
+    }
     check("", ".scale(0)", Some("it has no size (x 20, y 10, 0×0)"));
     check(
         ".offset(x: 65)",
@@ -301,6 +311,44 @@ test "tap" {{ tap("btn") expect(n == 1) }}
         ".clip().offset(x: 210)",
         Some("it is not visible (x 180, y 0, 40×20)"),
     );
+}
+
+#[test]
+fn a_shifted_button_is_clipped_by_a_horizontal_scroll_but_not_a_plain_list() {
+    for (container, x, visible) in [
+        ("List", 60, true),
+        ("ScrollView(.horizontal)", 60, false),
+        ("ScrollView(.horizontal)", 40, false),
+        ("ScrollView(.horizontal)", 39, true),
+    ] {
+        let source = format!(
+            r#"meta width = 200
+meta height = 200
+state n = 0
+VStack(spacing: 0, alignment: .leading) {{
+    {container} {{
+        Button("Tap") {{ n = 1 }}.frame(width: 40, height: 20).offset(x: {x}).id("btn")
+    }}.frame(width: 40, height: 20).id("box")
+    Spacer()
+}}
+"#
+        );
+        let tests = format!(
+            r#"test "inspect" {{ expect(element("btn").visible == {visible}) }}
+test "tap" {{ tap("btn") expect(n == 1) }}
+"#
+        );
+        let summary = run_case("scroll-clip", &source, &tests, None);
+        if visible {
+            assert_eq!(summary, "2 passed, 0 failed", "{container} at {x}");
+        } else {
+            assert!(summary.starts_with("1 passed, 1 failed"), "{summary}");
+            assert!(
+                summary.ends_with(&format!("tap: cannot tap #btn: it is clipped by #box (x {x}, y 0, 40×20); scroll to it with scroll(…, id:)")),
+                "{summary}"
+            );
+        }
+    }
 }
 
 #[test]

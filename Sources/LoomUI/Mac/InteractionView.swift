@@ -52,7 +52,8 @@ extension LoomView {
     }()
 
     @discardableResult
-    func pressRustGlass(_ layers: [CALayer], frame: CGRect, press: CATransform3D?, spring: LoomSpring?) -> Bool {
+    func pressRustGlass(_ layers: [CALayer], target: Value?, frame: CGRect, press: CATransform3D?, spring: LoomSpring?) -> Bool {
+        if let pane = layers.lazy.compactMap(\.rustGlassLayer).first { followMedia(in: target, on: pane, press: press, spring: spring) }
         let rest = CATransform3DIdentity
         return pressRustLayers(layers, frame: frame, press ?? rest, by: spring?.press(from: rest, to: rest), forKey: LoomGlassTouch.key, spring: spring)
     }
@@ -100,15 +101,17 @@ extension LoomView {
     }
 
     func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
-        if let shown = rustPage?.layers(of: [glass])[ObjectIdentifier(glass)] {
-            pressRustGlass(shown, frame: rect(of: glass), press: press, spring: spring)
+        guard let page = rustPage, let shown = page.layers(of: [glass])[ObjectIdentifier(glass)] else { return }
+        pressRustGlass(shown, target: page.mediaTarget(glass), frame: rect(of: glass), press: press, spring: spring)
+    }
+
+    func followMedia(in target: Value?, on pane: CALayer, press: CATransform3D?, spring: LoomSpring?) {
+        let held = press.flatMap { CATransform3DIsIdentity($0) ? nil : $0 }
+        rustPage?.visitMedia(in: target) { slot in
+            guard let native = nativeView(for: slot), let layer = native.layer, !layer.isDescendant(of: pane) else { return }
+            guard let change = LoomPressedGlass.update(&pressedGlass, element: slot, layer: pane, press: held, collect: { $0.views.insert(native) }) else { return }
+            followPress(layer, fallback: native.superview?.layer, change.entry, spring: spring)
         }
-        guard let change = LoomPressedGlass.update(&pressedGlass, element: glass, layer: glass.renderObject as? CALayer, press: press, collect: { entry in
-            for e in controlElements.values where e.isDescendant(of: glass) {
-                if let view = nativeView(for: e) { entry.views.insert(view) }
-            }
-        }) else { return }
-        for view in change.views { followPress(view.layer, fallback: view.superview?.layer, change.entry, spring: spring) }
     }
 
     func dropReleasedGlass() {

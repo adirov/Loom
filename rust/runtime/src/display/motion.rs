@@ -1667,18 +1667,13 @@ impl PageLayout {
     }
 
     pub(crate) fn moving(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
-        let owns = self.effects.get(&e).is_some_and(|effects| effects.motions.is_some());
+        let motions = self.effects.get(&e).and_then(|effects| effects.motions.as_ref());
+        let owns = motions.is_some();
         if !owns && !self.movers.covers(e) {
             return None;
         }
-        if stage.rests {
-            let effects = self.effects.get(&e);
-            let motions = effects.and_then(|effects| effects.motions.as_ref());
-            let scales_path = effects.is_some_and(|effects| effects.path().is_some())
-                && motions.and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.scales());
-            if motions.and_then(|motions| motions.scrub).is_none() && !scales_path {
-                return None;
-            }
+        if stage.rests && motions.and_then(|motions| motions.scrub).is_none() {
+            return None;
         }
         let mut moving = self.advance(e, kind, model, stage);
         if self.movers.is_timed && let Some((_, wake)) = &mut moving {
@@ -1929,13 +1924,14 @@ impl PageLayout {
         let mut keeps_shown = false;
         if let Some(playing) = &mut motion.playing {
             if movers.hands_loops && motions.scrub.is_none() && motion.settling.is_none() {
-                let has_line = (traits.is_path && is_plain(kind) || motion.moves_mask) && effects.glass().is_none();
+                let border = traits.is_line && !traits.is_svg && effects.strokes_border(kind) && playing.source.path.is_none();
+                let has_line = (traits.is_path && is_plain(kind) || motion.moves_mask || border) && effects.glass().is_none();
                 let begins = movers.begins_loops || movers.updates.scrolled.inside
                     || playing.source.shades() || playing.source.shades_angle() || playing.source.moves_shape()
                     || !is_same && !self.entrances.moves() && playing.has(|c| c == Channel::Rotation);
                 motion.looped = super::Loop::of(playing, shown.turn, has_line, traits.is_mirrored, lag, looped, played, begins).filter(|_| !traits.flips);
                 keeps_shown = motion.looped.is_some();
-                if motion.trim.runs() && has_line && !motion.moves_mask && lag == 0. && tail == 0.
+                if motion.trim.runs() && has_line && traits.is_path && !motion.moves_mask && lag == 0. && tail == 0.
                     && motion.looped.as_ref().is_some_and(|track| !track.has(super::LoopPart::Line))
                     && let Some(stroke) = motion.trim.stroke_loop()
                 {

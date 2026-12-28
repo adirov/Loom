@@ -148,9 +148,50 @@ impl CodeBuffer {
 
     /// The selection counted in characters (grapheme clusters) of the whole text.
     pub fn selected_characters(&self) -> Range<usize> {
-        let from = self.characters_before(self.selection.location).unwrap_or(0);
-        let to = self.characters_before(self.selection.max()).unwrap_or(self.characters[self.lines.line_count()]);
+        let low = self.selection.location;
+        let high = self.selection.max();
+        let total = self.characters[self.lines.line_count()];
+        let (from, to) = if low == high {
+            let found = self.characters_before(low);
+            (found.unwrap_or(0), found.unwrap_or(total))
+        } else {
+            let low_line = self.lines.line(low);
+            let high_line = self.lines.line(high);
+            if low_line == high_line {
+                let (from, to) = self.characters_before_pair(low_line, low, high);
+                (from.unwrap_or(0), to.unwrap_or(total))
+            } else {
+                (self.characters_before(low).unwrap_or(0), self.characters_before(high).unwrap_or(total))
+            }
+        };
         from..from.max(to)
+    }
+
+    fn characters_before_pair(&self, line: usize, low: usize, high: usize) -> (Option<usize>, Option<usize>) {
+        let start = self.lines.offset(line);
+        let low = low.min(self.text.len());
+        let high = high.min(self.text.len());
+        let end = if line < self.lines.line_count() { self.lines.offset(line + 1) } else { self.text.len() };
+        let whole = string(&self.text[start..end]);
+        let base = self.characters[line - 1];
+        let mut reached = start;
+        let mut count = 0;
+        let mut first = (reached == low).then_some(base);
+        let mut second = (reached == high).then_some(base);
+        for letter in loom_strings::characters(&whole) {
+            if reached >= high {
+                break;
+            }
+            reached += letter.encode_utf16().count();
+            count += 1;
+            if first.is_none() && reached == low {
+                first = Some(base + count);
+            }
+            if second.is_none() && reached == high {
+                second = Some(base + count);
+            }
+        }
+        (first, second)
     }
 
     /// The characters before an offset, or none when the offset is inside a character.

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::HashSet, ops::Range};
+use std::{borrow::Cow, ops::Range};
 
 use crate::{
     dictionary::Dictionary,
@@ -69,6 +69,25 @@ impl WordPool {
 
     pub(crate) fn get(&self, id: usize) -> &[u16] {
         &self.units[self.ends[id] as usize..self.ends[id + 1] as usize]
+    }
+
+    pub(crate) fn contains(&self, word: &[u16], hash: Hash) -> bool {
+        if self.marks.is_empty() {
+            return false;
+        }
+        let mark = hash.mark();
+        let mask = self.marks.len() - 1;
+        let mut slot = hash.slot() & mask;
+        while self.marks[slot] != 0 {
+            if self.marks[slot] == mark {
+                let id = self.table[slot] as usize;
+                if self.hashes[id] == hash.0 && self.get(id) == word {
+                    return true;
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+        false
     }
 
     pub(crate) fn insert(&mut self, word: &[u16], hash: Hash) -> bool {
@@ -228,10 +247,7 @@ impl<'a, 'b> Suggester<'a, 'b> {
             && (result.is_empty() || word.len() > 4 && result.len() < 3)
         {
             self.left = self.left.max(self.reserve);
-            let unlike: HashSet<Vec<u16>> = (0..self.found.len())
-                .map(|id| self.found.get(id).to_vec())
-                .collect();
-            let mut similar = similarity::nearest(dict, &low, dict.rules.similar, &unlike);
+            let mut similar = similarity::nearest(dict, &low, dict.rules.similar, &self.found);
             similar.retain(|item| self.suits(item, Hash::of(item), false));
             for item in &similar {
                 if result.len() >= limit {

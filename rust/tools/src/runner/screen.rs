@@ -1414,6 +1414,7 @@ impl Screen<'_> {
         if !self.ancestors(index).any(|i| {
             page.element(i)
                 .is_some_and(|e| page.pose(e) != Default::default())
+                || self.prop(i, PropKey::Transform).is_some()
         }) {
             return Ok(None);
         }

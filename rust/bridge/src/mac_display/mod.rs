@@ -1318,13 +1318,14 @@ impl Presenter {
                     .find(|p| p.action.is_none() && p.key == key)
                     .map_or(Value::Null, |p| p.value)
             };
-            let [mut corners_prop, mut radius_prop, mut shadow_prop, mut shimmer_prop, mut snap_prop] = [Value::Null; 5];
+            let [mut corners_prop, mut radius_prop, mut shadow_prop, mut shimmer_prop, mut snap_prop, mut hard_prop] = [Value::Null; 6];
             for prop in props.iter().filter(|p| p.action.is_none()) {
                 match prop.key {
                     19 => radius_prop = prop.value,
                     23 => shadow_prop = prop.value,
                     75 => shimmer_prop = prop.value,
                     109 => corners_prop = prop.value,
+                    150 => hard_prop = prop.value,
                     loom_runtime::layout::style::key::PIXEL_SNAP => snap_prop = prop.value,
                     _ => {}
                 }
@@ -1386,16 +1387,11 @@ impl Presenter {
                 .values()
                 .double(shadow_prop)
                 .is_some_and(|v| v.is_finite() && v > 0.);
+            let hard_edges = || s.session.values().truth(hard_prop).ok();
             let box_edges = || -> Option<(bool, bool)> {
-                let props = item.properties.slice(s.session.properties())?;
-                let last = |key| {
-                    props.iter().rev().find(|p| p.action.is_none() && p.key == key)
-                        .map_or(Value::Null, |p| p.value)
-                };
-                let press = s.session.values().double(last(81));
-                let hard = s.session.values().truth(last(150)).ok()?
-                    || press.is_some_and(|v| v.is_finite() && v != 1.);
-                let clip = s.session.values().truth(last(42)).ok()? && !has_shadow;
+                let press = s.session.values().double(prop_value(81));
+                let hard = hard_edges()? || press.is_some_and(|v| v.is_finite() && v != 1.);
+                let clip = s.session.values().truth(prop_value(42)).ok()? && !has_shadow;
                 Some((hard, clip))
             };
             let mut clipped_fill = |style: &mut Style, shell: Shell, color, hard: bool, edge: usize| {
@@ -1929,7 +1925,7 @@ impl Presenter {
                         let (hard, clip) = if native.is_some_and(|r| r > 0.) {
                             box_edges()?
                         } else {
-                            (false, false)
+                            (hard_edges()?, false)
                         };
                         if scene.commands.get(i + 1).is_some_and(|next| {
                             next.instance == cmd.instance

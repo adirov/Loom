@@ -13,6 +13,12 @@ pub struct ThumbGlass {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwitchLook {
+    pub command: u32,
+    pub glass: ThumbGlass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThumbLook {
     pub position: f64,
     pub glass: Option<ThumbGlass>,
@@ -21,6 +27,7 @@ pub struct ThumbLook {
 pub(crate) struct ThumbLens {
     glass: Option<Slide>,
     opacity: Track<f64>,
+    pub moves: bool,
 }
 
 impl Default for ThumbLens {
@@ -28,6 +35,7 @@ impl Default for ThumbLens {
         Self {
             glass: None,
             opacity: Track::new(1.),
+            moves: false,
         }
     }
 }
@@ -38,6 +46,10 @@ impl ThumbLens {
     }
 
     pub fn aim(&mut self, pose: LensPose, is_animated: bool, now: f64) {
+        self.aim_fading(pose, is_animated, "easeOut", now);
+    }
+
+    pub fn aim_fading(&mut self, pose: LensPose, is_animated: bool, fade: &str, now: f64) {
         if self.glass.is_none() && !pose.lifted {
             return;
         }
@@ -49,14 +61,15 @@ impl ThumbLens {
                 glass
             })
             .aim(pose.frame, lift, is_animated, now);
-        let fade = Curve::named("easeOut", 0.2, 0.);
+        let fade = Curve::named(fade, 0.2, 0.);
         self.opacity
             .aim(1. - lift, Paces::of(Some(fade), now), false, now);
     }
 
     pub fn look(&mut self, now: f64) -> Option<ThumbGlass> {
         let (shown, moves) = self.glass.as_mut()?.look(now);
-        if !(moves | self.opacity.settle(now) || shown.optics > 0.001) {
+        self.moves = moves | self.opacity.settle(now);
+        if !(self.moves || shown.optics > 0.001) {
             *self = Self::default();
             return None;
         }

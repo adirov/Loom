@@ -46,6 +46,37 @@ final class RustHostedPageTests: XCTestCase {
         """
     }
 
+    func testRustArtworkKeepsItsHandleWhenTheSourceChanges() throws {
+        let images = try Images(icons: nil, media: nil), clock = Clock()
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: images)
+        let page = RustHostedPage(clock, RowSwipes(type: type, images: images, clock: clock))
+        let first = loom_image_create(), second = loom_image_create()
+        defer {
+            loom_image_close(first)
+            loom_image_close(second)
+        }
+        XCTAssertTrue(loom_image_show(first, 1, 2, [255, 0, 0, 255, 0, 0, 255, 255], 8))
+        XCTAssertTrue(loom_image_show(second, 2, 1, [0, 255, 0, 255, 255, 255, 0, 255], 8))
+
+        let firstStable = try XCTUnwrap(page.stableArtworks(["film": first])?["film"])
+        let secondStable = try XCTUnwrap(page.stableArtworks(["film": second])?["film"])
+        XCTAssertEqual(firstStable, secondStable)
+        XCTAssertNotEqual(firstStable, second)
+        XCTAssertEqual((loom_image_width(firstStable), loom_image_height(firstStable)), (2, 1))
+        var pixels = [UInt8](repeating: 0, count: 8)
+        XCTAssertTrue(loom_image_copy(firstStable, &pixels, pixels.count))
+        XCTAssertEqual(pixels, [0, 255, 0, 255, 255, 255, 0, 255])
+
+        for index in 0..<121 {
+            let source = loom_image_create()
+            XCTAssertTrue(loom_image_show(source, 1, 1, [UInt8(index), 0, 0, 255], 4))
+            _ = page.stableArtworks(["frame\(index)": source])
+            page.retireArtworkSlots()
+            loom_image_close(source)
+        }
+        XCTAssertEqual(loom_image_width(firstStable), 0)
+    }
+
     func testTheRustPageDrawsAsSwiftAfterPressesThatChangeItsState() throws {
         let source = """
         state count = 0

@@ -649,6 +649,52 @@ fn a_tab_marker_is_drawn_by_the_lens_program_and_flat_without_transparency() {
 }
 
 #[test]
+fn a_raised_switch_is_drawn_by_the_lens_program_and_its_knob_fades() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, Scene, Shell, Step, SwitchLook, ThumbGlass};
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageSurface, Size};
+    let hex = include_str!("../runtime/tests/fixtures/tab-group.txt").trim();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut measure = DesktopMeasurer::new(1.);
+    let surface = PageSurface { viewport: Size { width: 100., height: 40. }, now: 0., ..PageSurface::default() };
+    let page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let frame = Frame { x: 40., y: 8., width: 40., height: 24. };
+    let shell = Shell { frame, radii: [12.; 4], smooth: false };
+    let command = |step| SceneCommand { element: 0, instance: 0, step };
+    let mirror = loom_render::drawing::Affine { a: -1., b: 0., c: 0., d: 1., tx: 100., ty: 0. };
+    let mut drawn = |raised: Option<f64>, alpha, reduced, mirrored: bool| {
+        let mut scene = Scene::default();
+        if mirrored {
+            scene.commands.push(command(Step::Group { effect: Effect::Transform(mirror), end: 3 }));
+        }
+        let first = scene.commands.len() as u32;
+        scene.commands.push(command(Step::Shadow { shell, offset: [0., 0.5], radius: 0.5, color: [0., 0., 0., 0.12] }));
+        scene.commands.push(command(Step::Fill { shell, color: [1.; 4] }));
+        scene.raised_switches.extend(raised.map(|opacity| SwitchLook { command: first, glass: ThumbGlass { frame, lift: 1., opacity } }));
+        scene.set_reduced_transparency(reduced);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 100., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), true);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &Fixture::default() };
+        scene_batch::page(&mut batch, frame, &scene, Affine::IDENTITY, alpha).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let is_glass: Vec<_> = built.items().iter().map(|item| matches!(item.shape, Shape::Glass(_))).collect();
+        is_glass
+    };
+    for mirrored in [false, true] {
+        assert_eq!(drawn(Some(0.), 1., false, mirrored), [true], "{mirrored}");
+        assert_eq!(drawn(Some(0.5), 1., false, mirrored), [true, false, false], "{mirrored}");
+        assert_eq!(drawn(Some(0.), 1., true, mirrored), [false, false], "{mirrored}");
+        assert_eq!(drawn(Some(0.), 0.5, false, mirrored), [false, false], "{mirrored}");
+    }
+    assert_eq!(drawn(None, 1., false, false), [false, false]);
+}
+
+#[test]
 fn flat_glass_respects_the_view_corners_and_force_blur_tint() {
     use loom_render::{glass::Panel, runtime::Theme};
     let _guard = media::tests::exclusive();

@@ -519,20 +519,6 @@ extension LoomGlassHost {
 }
 
 extension LoomView {
-    func pressedGlass(over e: Element) -> LoomPressedGlass? {
-        GlassInteractionPlan.pressedAncestor(over: e, parent: { $0.parent }) { x in
-            guard let entry = pressedGlass[ObjectIdentifier(x)], entry.element === x, entry.layer != nil else { return nil }
-            return entry
-        }
-    }
-
-    func unpressedFrame(_ r: CGRect, by glass: LoomPressedGlass, in content: CALayer?) -> CGRect {
-        let p = glass.press
-        guard let l = glass.layer, let parent = l.superlayer, p.m11 != 0, p.m22 != 0 else { return r }
-        let (c, t) = LoomView.pressGeometry(l, parent, p, in: content ?? self.content)
-        return LoomGlassPressGeometry.unpressedFrame(r, center: c, translation: t, scaleX: p.m11, scaleY: p.m22)
-    }
-
     static func pressGeometry(_ l: CALayer, _ parent: CALayer, _ p: CATransform3D, in space: CALayer) -> (center: CGPoint, translation: CGPoint) {
         let c = space.convert(l.position, from: parent)
         let o = space.convert(CGPoint.zero, from: parent)

@@ -284,10 +284,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
         return returned
     }
-    private func visitMedia(in element: Element, _ visit: (Element) -> Void) {
-        guard !mediaElements.isEmpty || !fieldLayers.isEmpty else { return }
-        let target = element.style.id.isEmpty ? address(element).map(Value.list) : .string(element.style.id)
-        guard let target, var reply = observe([.string("mediaInside"), target]) else { return }
+    func mediaTarget(_ element: Element) -> Value? {
+        element.style.id.isEmpty ? address(element).map(Value.list) : .string(element.style.id)
+    }
+    func visitMedia(in target: Value?, _ visit: (Element) -> Void) {
+        guard !mediaElements.isEmpty || !fieldLayers.isEmpty, let target, var reply = observe([.string("mediaInside"), target]) else { return }
         while let key = reply.integer(8) { if let slot = mediaSlot(key) { visit(slot) } }
     }
     private func mediaSlot(_ key: UInt64) -> Element? {
@@ -295,7 +296,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
     func mediaLayers(in element: Element, outside layers: [CALayer]) -> [CALayer] {
         var result: [CALayer] = []
-        visitMedia(in: element) { slot in
+        visitMedia(in: mediaTarget(element)) { slot in
             if let layer = view.nativeView(for: slot)?.layer, layer.superlayer != nil, !layers.contains(where: { layer.isDescendant(of: $0) }) { result.append(layer) }
         }
         return result
@@ -369,7 +370,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         mediaElements = next; mediaRaised = raised; mediaScrolls = scrolls; mediaAncestors = ancestors; mediaPins = pins; mediaBytes = bytes; mediaOrder = next.isEmpty ? nil : order
         mediaHosts.removeAll(keepingCapacity: true)
         for route in hosted.reversed() {
-            if let element = route.host?.element { visitMedia(in: element) { mediaHosts[ObjectIdentifier($0)] = route } }
+            if let element = route.host?.element { visitMedia(in: mediaTarget(element)) { mediaHosts[ObjectIdentifier($0)] = route } }
         }
         if !raised.isEmpty, view.raisedView == nil { raisePlane() }
         view.syncFields()
@@ -2439,7 +2440,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             flushPendingSync()
             let layers = display.layers(page: page.id, node: UInt32(node), ordinal: UInt32(name))
             return LoomGlassPull(at: start, size: { frame.size }) { [weak view] press, motion in
-                view?.pressRustGlass(layers, frame: frame, press: press.map { CATransform3D($0) }, spring: motion.spring) == true
+                view?.pressRustGlass(layers, target: .list([.int(Int(node)), .int(Int(name))]), frame: frame, press: press.map { CATransform3D($0) }, spring: motion.spring) == true
             }
         }
         guard kind == 2, let external = view.externalGlassPress, let rows = reply.rows(),

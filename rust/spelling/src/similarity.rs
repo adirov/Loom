@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::collections::HashSet;
 
 use crate::{
@@ -15,11 +16,37 @@ pub(crate) const LONGEST: usize = 48;
 const STACK_WIDTH: usize = 64;
 const DELTAS: [isize; 12] = [0, -1, 1, -2, -3, 2, -4, -5, 3, -6, -7, -8];
 
-pub(crate) fn nearest(
+pub(crate) trait Excluded {
+    fn is_empty(&self) -> bool;
+    fn contains_word(&self, word: &[u16], hash: Hash) -> bool;
+}
+
+impl Excluded for WordPool {
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn contains_word(&self, word: &[u16], hash: Hash) -> bool {
+        self.contains(word, hash)
+    }
+}
+
+#[cfg(test)]
+impl Excluded for HashSet<Vec<u16>> {
+    fn is_empty(&self) -> bool {
+        HashSet::is_empty(self)
+    }
+
+    fn contains_word(&self, word: &[u16], _hash: Hash) -> bool {
+        self.contains(word)
+    }
+}
+
+pub(crate) fn nearest<U: Excluded>(
     dictionary: &Dictionary,
     wanted: &[u16],
     limit: usize,
-    unlike: &HashSet<Vec<u16>>,
+    unlike: &U,
 ) -> Vec<Vec<u16>> {
     if limit == 0 || wanted.is_empty() {
         return Vec::new();
@@ -49,13 +76,13 @@ pub(crate) fn nearest(
     search.run()
 }
 
-struct Search<'a> {
+struct Search<'a, U> {
     dictionary: &'a Dictionary,
     wanted: &'a [u16],
     wanted_mask: u64,
     limit: usize,
     reach: usize,
-    unlike: &'a HashSet<Vec<u16>>,
+    unlike: &'a U,
     best: Vec<(u32, i32)>,
     seen: WordPool,
     left: i32,
@@ -67,7 +94,7 @@ struct Search<'a> {
     row_c: [i32; STACK_WIDTH + 1],
 }
 
-impl Search<'_> {
+impl<U: Excluded> Search<'_, U> {
     fn fits(&self, length: usize) -> bool {
         length.abs_diff(self.wanted.len()) <= self.reach
     }
@@ -148,10 +175,14 @@ impl Search<'_> {
             .iter()
             .position(|&(_, current)| current > cost)
             .unwrap_or(self.best.len());
-        if place >= self.limit || (!self.unlike.is_empty() && self.unlike.contains(word)) {
+        if place >= self.limit {
             return;
         }
-        let Some(id) = self.seen.insert_id(word, Hash::of(word)) else {
+        let hash = Hash::of(word);
+        if !self.unlike.is_empty() && self.unlike.contains_word(word, hash) {
+            return;
+        }
+        let Some(id) = self.seen.insert_id(word, hash) else {
             return;
         };
         self.best.insert(place, (id, cost));

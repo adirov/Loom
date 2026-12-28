@@ -3431,3 +3431,398 @@ ZStack {
     let list = drawing.list();
     assert_eq!(list.programs, expected_anchored.as_slice());
 }
+
+#[test]
+fn inline_vectors_match_vector_pixels_for_shades_clips_filters_and_scaled_strokes() {
+    use loom_render::{
+        TableRange,
+        picture_layer::PictureLayer,
+        runtime::{Bindings, DisplayLayer, Op, Rgba},
+        software::vector_pixels_stroked,
+        vector::{VectorPicture, VectorStroke},
+    };
+
+    struct Sources<'a>(&'a [VectorPicture<'a>]);
+    impl Bindings for Sources<'_> {
+        fn vector_source(&self, _: &DisplayLayer) -> Option<(&[VectorPicture<'_>], Trust)> {
+            Some((self.0, Trust::App))
+        }
+    }
+
+    let compile_svg = |svg: &str| {
+        let source = format!("Svg(\"\"\"{svg}\"\"\")");
+        let options = Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        loom_compiler::compile(&source, &options)
+            .unwrap()
+            .document
+            .encoded()
+            .unwrap()
+    };
+
+    let paint_inline = |sources: &[VectorPicture<'_>],
+                        surf: Surface,
+                        frame: Frame,
+                        clip: Frame,
+                        opacity: f64,
+                        color: Rgba,
+                        tint: Option<Rgba>| {
+        let mut display = Display::default();
+        display.layers.push(DisplayLayer {
+            element: 0,
+            instance: 0,
+            frame,
+            clip,
+            opacity,
+            ops: 0,
+        });
+        display.ops.push(Op::Vector {
+            frame,
+            picture: 0,
+            color,
+            tint,
+        });
+        let list = DisplayList {
+            commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+            ..Default::default()
+        };
+        let resources = Sources(sources);
+        paint_with_text(
+            surf,
+            list,
+            RuntimeFrame {
+                display: &display,
+                resources: &resources,
+            },
+            &Letters,
+        )
+        .unwrap()
+    };
+
+    let cases: [(&str, &str, [f32; 2], Frame, Option<Rgba>); 8] = [
+        (
+            "radial-repeat",
+            r##"<svg viewBox="0 0 32 24"><defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="8" cy="12" r="10" spreadMethod="repeat"><stop offset="0.2" stop-color="#ff0000"/><stop offset="0.8" stop-color="#0000ff"/></radialGradient></defs><rect width="32" height="24" fill="url(#g)"/></svg>"##,
+            [44., 34.],
+            Frame { x: 6., y: 4., width: 32., height: 24. },
+            None,
+        ),
+        (
+            "linear-reflect",
+            r##"<svg viewBox="0 0 32 24"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="10" y2="0" spreadMethod="reflect"><stop offset="0.25" stop-color="#ff0000"/><stop offset="0.75" stop-color="#00ff00"/></linearGradient></defs><rect width="32" height="24" fill="url(#g)"/></svg>"##,
+            [44., 34.],
+            Frame { x: 6., y: 4., width: 32., height: 24. },
+            None,
+        ),
+        (
+            "skewed-linear",
+            r##"<svg viewBox="0 0 32 24"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="20" y2="0" gradientTransform="skewX(30)"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs><rect width="32" height="24" fill="url(#g)"/></svg>"##,
+            [44., 34.],
+            Frame { x: 6., y: 4., width: 32., height: 24. },
+            None,
+        ),
+        (
+            "tinted-alpha-gradient",
+            r##"<svg viewBox="0 0 32 24"><defs><linearGradient id="g"><stop offset="0" stop-color="#ff0000" stop-opacity="0.25"/><stop offset="1" stop-color="#0000ff" stop-opacity="0.75"/></linearGradient></defs><rect width="32" height="24" fill="url(#g)"/></svg>"##,
+            [44., 34.],
+            Frame { x: 6., y: 4., width: 32., height: 24. },
+            Some([0., 1., 0., 0.8]),
+        ),
+        (
+            "non-rect-clip-path",
+            r##"<svg viewBox="0 0 32 24"><defs><clipPath id="c"><path clip-rule="evenodd" d="M2 2H18V22H2Z M7 7H13V17H7Z"/><circle cx="24" cy="12" r="6"/></clipPath></defs><g clip-path="url(#c)" opacity="0.75"><rect width="32" height="24" fill="#ff0000"/><rect x="16" width="16" height="24" fill="#0000ff"/></g></svg>"##,
+            [44., 34.],
+            Frame { x: 6., y: 4., width: 32., height: 24. },
+            None,
+        ),
+        (
+            "filter-blur",
+            r##"<svg viewBox="0 0 32 24"><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><g filter="url(#f)"><rect x="10" y="8" width="12" height="8" fill="#ff0000"/></g></svg>"##,
+            [44., 34.],
+            Frame { x: 6., y: 4., width: 32., height: 24. },
+            None,
+        ),
+        (
+            "filter-drop-shadow",
+            r##"<svg viewBox="0 0 32 24"><defs><filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="24"><feDropShadow dx="6" dy="4" stdDeviation="0" flood-color="#0000ff"/></filter></defs><g opacity="0.5" filter="url(#f)"><rect x="4" y="4" width="10" height="8" fill="#ff0000"/></g></svg>"##,
+            [44., 34.],
+            Frame { x: 6., y: 4., width: 32., height: 24. },
+            None,
+        ),
+        (
+            "scaled-stroked-dashed",
+            r##"<svg viewBox="0 0 16 12"><path d="M1 4H15" fill="none" stroke="#ff0000" stroke-width="2" stroke-dasharray="3 2" stroke-dashoffset="1"/><path d="M1 9H15" fill="none" stroke="#00ff00" stroke-width="1" stroke-dasharray="2 2"/></svg>"##,
+            [60., 46.],
+            Frame { x: 6., y: 5., width: 48., height: 36. },
+            None,
+        ),
+    ];
+
+    for (name, svg, [w, h], vec_frame, tint) in cases {
+        let bytes = compile_svg(svg);
+        let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let sources = doc.vectors();
+        let full = Frame { x: 0., y: 0., width: f64::from(w), height: f64::from(h) };
+        for scale in [1usize, 2] {
+            let surf = Surface { width: w, height: h, scale: scale as f32, effects: true };
+            let inline = paint_inline(sources, surf, vec_frame, full, 1., [1.; 4], tint);
+            let reference = vector_pixels_stroked(
+                surf,
+                &sources[0],
+                vec_frame,
+                [1.; 4],
+                tint,
+                Trust::App,
+                VectorStroke::default(),
+            )
+            .unwrap();
+            assert_eq!(inline.bgra(), reference.as_slice(), "{name} at {scale}x");
+            assert!(inline.bgra().iter().any(|&b| b != 0), "{name} drew nothing at {scale}x");
+
+            if name == "scaled-stroked-dashed" {
+                let stride = (w as usize) * scale;
+                let px = |x: usize, y: usize| inline.bgra().as_chunks::<4>().0[y * stride + x];
+                assert_eq!(px(12 * scale, 17 * scale), [0, 0, 255, 255], "stroke center at {scale}x");
+                assert_eq!(px(12 * scale, 12 * scale), [0; 4], "stroke not double-scaled at {scale}x");
+                assert_eq!(px(12 * scale, 22 * scale), [0; 4], "stroke not double-scaled below at {scale}x");
+            }
+
+            let faded = paint_inline(sources, surf, vec_frame, full, 0.5, [1.; 4], tint);
+            let mut expected_faded = PictureLayer::covering(Frame {
+                width: f64::from(w * scale as f32),
+                height: f64::from(h * scale as f32),
+                ..Default::default()
+            })
+            .unwrap();
+            expected_faded.composite(&inline, 0.5).unwrap();
+            assert_eq!(faded.bgra(), expected_faded.bgra(), "{name} opacity 0.5 at {scale}x");
+
+            let sub_clip = Frame {
+                x: vec_frame.x + 4.,
+                y: vec_frame.y + 3.,
+                width: vec_frame.width - 10.,
+                height: vec_frame.height - 8.,
+            };
+            let clipped = paint_inline(sources, surf, vec_frame, sub_clip, 1., [1.; 4], tint);
+            let stride = (w as usize) * scale;
+            let left = (sub_clip.x as usize) * scale;
+            let right = ((sub_clip.x + sub_clip.width) as usize) * scale;
+            let top = (sub_clip.y as usize) * scale;
+            let bottom = ((sub_clip.y + sub_clip.height) as usize) * scale;
+            for y in 0..(h as usize) * scale {
+                for x in 0..stride {
+                    let i = (y * stride + x) * 4;
+                    let inside = x >= left && x < right && y >= top && y < bottom;
+                    let expected = if inside { &reference[i..i + 4] } else { &[0; 4] };
+                    assert_eq!(&clipped.bgra()[i..i + 4], expected, "{name} clip ({x},{y}) at {scale}x");
+                }
+            }
+        }
+    }
+
+    let filter_bytes = compile_svg(cases[6].1);
+    let filter_doc = decode(&filter_bytes, DecodeProfile::Bundled).unwrap();
+    let filter_sources = filter_doc.vectors();
+    let vec_frame = Frame { x: 10., y: 8., width: 32., height: 24. };
+    let surf = Surface { width: 52., height: 40., scale: 2., effects: false };
+    let no_fx_inline = paint_inline(
+        filter_sources,
+        surf,
+        vec_frame,
+        Frame { x: 0., y: 0., width: 52., height: 40. },
+        1.,
+        [1.; 4],
+        None,
+    );
+    let no_fx_ref = vector_pixels_stroked(
+        surf,
+        &filter_sources[0],
+        vec_frame,
+        [1.; 4],
+        None,
+        Trust::App,
+        VectorStroke::default(),
+    )
+    .unwrap();
+    assert_eq!(no_fx_inline.bgra(), no_fx_ref.as_slice());
+
+    for &(name, svg) in &[
+        ("offset-area-filter", cases[6].1),
+        ("offset-area-blur", cases[5].1),
+        ("offset-area-clip", cases[4].1),
+        ("offset-area-radial", cases[0].1),
+    ] {
+        let bytes = compile_svg(svg);
+        let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let sources = doc.vectors();
+        let mut display = Display::default();
+        display.layers.push(DisplayLayer {
+            element: 0,
+            instance: 0,
+            frame: vec_frame,
+            clip: vec_frame,
+            opacity: 1.,
+            ops: 0,
+        });
+        display.ops.push(Op::Vector {
+            frame: vec_frame,
+            picture: 0,
+            color: [1.; 4],
+            tint: None,
+        });
+        let grouped = DisplayList {
+            commands: &[
+                Command::Group { layer: 0, children: 2 },
+                Command::Group { layer: 1, children: 1 },
+                Command::Layers(TableRange { start: 0, count: 1 }),
+            ],
+            layers: &[Layer::Clip(vec_frame), Layer::Opacity(0.5)],
+            ..Default::default()
+        };
+        let flat = DisplayList {
+            commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+            ..Default::default()
+        };
+        let resources = Sources(sources);
+        for scale in [1usize, 2] {
+            let surf = Surface { width: 52., height: 40., scale: scale as f32, effects: true };
+            let nested_img = paint_with_text(
+                surf,
+                grouped,
+                RuntimeFrame { display: &display, resources: &resources },
+                &Letters,
+            )
+            .unwrap();
+            let base = paint_with_text(
+                surf,
+                flat,
+                RuntimeFrame { display: &display, resources: &resources },
+                &Letters,
+            )
+            .unwrap();
+            let mut expected = PictureLayer::covering(Frame {
+                width: 52. * scale as f64,
+                height: 40. * scale as f64,
+                ..Default::default()
+            })
+            .unwrap();
+            expected.composite(&base, 0.5).unwrap();
+            assert_eq!(nested_img.bgra(), expected.bgra(), "{name} at {scale}x");
+            assert!(nested_img.bgra().iter().any(|&b| b != 0), "{name} empty at {scale}x");
+        }
+    }
+
+    let radial_bytes = compile_svg(cases[0].1);
+    let radial_doc = decode(&radial_bytes, DecodeProfile::Bundled).unwrap();
+    let radial_sources = radial_doc.vectors();
+    let base_frame = Frame { x: 4., y: 4., width: 24., height: 18. };
+    let moved_frame = Frame { x: 10., y: 8., width: 24., height: 18. };
+    let mut base_display = Display::default();
+    base_display.layers.push(DisplayLayer {
+        element: 0,
+        instance: 0,
+        frame: base_frame,
+        clip: Frame { x: 0., y: 0., width: 44., height: 34. },
+        opacity: 1.,
+        ops: 0,
+    });
+    base_display.ops.push(Op::Vector {
+        frame: base_frame,
+        picture: 0,
+        color: [1.; 4],
+        tint: None,
+    });
+    let transformed_list = DisplayList {
+        commands: &[
+            Command::Group { layer: 0, children: 1 },
+            Command::Layers(TableRange { start: 0, count: 1 }),
+        ],
+        layers: &[Layer::Transform(loom_render::geometry::Affine {
+            tx: 6.,
+            ty: 4.,
+            ..loom_render::geometry::Affine::IDENTITY
+        })],
+        ..Default::default()
+    };
+    let radial_res = Sources(radial_sources);
+    let surf = Surface { width: 44., height: 34., scale: 1., effects: true };
+    let shifted = paint_with_text(
+        surf,
+        transformed_list,
+        RuntimeFrame { display: &base_display, resources: &radial_res },
+        &Letters,
+    )
+    .unwrap();
+    let direct = vector_pixels_stroked(
+        surf,
+        &radial_sources[0],
+        moved_frame,
+        [1.; 4],
+        None,
+        Trust::App,
+        VectorStroke::default(),
+    )
+    .unwrap();
+    assert_eq!(shifted.bgra(), direct.as_slice());
+
+    struct Fallback<'a>(DisplayList<'a>);
+    impl Bindings for Fallback<'_> {
+        fn vector(
+            &self,
+            _: &DisplayLayer,
+            _: Frame,
+            _: u32,
+            _: Rgba,
+            _: Option<Rgba>,
+        ) -> Result<DisplayList<'_>, Error> {
+            Ok(self.0)
+        }
+    }
+    let fallback_list = DisplayList {
+        commands: &[Command::Quad(0)],
+        quads: &[Quad {
+            shape: BoxShape {
+                frame: Frame { x: 2., y: 2., width: 4., height: 4. },
+                ..Default::default()
+            },
+            color: 0x00ff00ff,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let fallback = Fallback(fallback_list);
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer {
+        element: 0,
+        instance: 0,
+        frame: frame(),
+        clip: frame(),
+        opacity: 1.,
+        ops: 0,
+    });
+    display.ops.push(Op::Vector {
+        frame: frame(),
+        picture: 0,
+        color: [1.; 4],
+        tint: None,
+    });
+    let list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    let img = paint_with_text(
+        surface(1.),
+        list,
+        RuntimeFrame { display: &display, resources: &fallback },
+        &Letters,
+    )
+    .unwrap();
+    assert_eq!(img.bgra().as_chunks::<4>().0[2 * 8 + 2], [0, 255, 0, 255]);
+}

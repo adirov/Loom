@@ -421,6 +421,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     return Some(vec![1]);
                 }
                 [Input::Text("resume")] => live.page.with_session(|s| s.activate_sources()).ok()?,
+                [Input::Text("awaitTimeout"), seconds] => {
+                    let seconds = number(seconds)?;
+                    live.page.with_session(|s| s.set_default_await_timeout(seconds)).ok()?;
+                    return Some(vec![1]);
+                }
                 [Input::Text("waive"), id] => {
                     let id = integer(id)?;
                     live.page

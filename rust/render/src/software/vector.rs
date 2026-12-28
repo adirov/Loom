@@ -24,29 +24,60 @@ impl Painter<'_> {
         };
         let resources = self.runtime.resources;
         let plan;
-        let list = if let Some((sources, trust)) = resources.vector_source(layer) {
-            let stroke = resources.layout().map(|layout| layout.vector_stroke(layer.element)).unwrap_or_default();
-            plan = VectorDrawing::stroked(sources, op, trust, stroke)?;
-            plan.list()
+        let shades;
+        let (list, vector_shades) = if let Some((sources, trust)) = resources.vector_source(layer) {
+            let source = sources.get(picture as usize).ok_or(Error::Index)?;
+            let stroke = resources
+                .layout()
+                .map(|layout| layout.vector_stroke(layer.element))
+                .unwrap_or_default();
+            let area = image.area();
+            let bounds = Edges {
+                left: area.columns.start as f64,
+                top: area.rows.start as f64,
+                right: area.columns.end as f64,
+                bottom: area.rows.end as f64,
+            };
+            let mut planned_shades = crate::vector::Shades::in_bounds(bounds, self.scale, self.effects);
+            let mut drawing = VectorDrawing::plan(
+                source,
+                frame,
+                color,
+                tint,
+                trust,
+                stroke,
+                Some(&mut planned_shades),
+            )?;
+            drawing.trim_strokes(stroke.trim.unwrap_or([0., 1.]))?;
+            plan = drawing;
+            shades = planned_shades;
+            (plan.list(), Some(&shades))
         } else {
-            resources.vector(layer, frame, picture, color, tint)?
+            (resources.vector(layer, frame, picture, color, tint)?, None)
         };
         let part = clip.intersect(Edges::frame(frame).device(self.scale, !self.rounded_clip));
         if !part.positive() || layer.opacity <= 0. {
             return Ok(());
         }
         list.validate()?;
-        self.listed(image, list, part, layer.opacity as f32)
+        self.listed(image, list, part, layer.opacity as f32, vector_shades)
     }
 
     /// A list drawn inside `part` with an opacity of its own.
-    fn listed(&self, image: &mut PictureLayer, list: DisplayList<'_>, part: Edges, opacity: f32) -> Result<(), PaintError> {
+    fn listed(
+        &self,
+        image: &mut PictureLayer,
+        list: DisplayList<'_>,
+        part: Edges,
+        opacity: f32,
+        shades: Option<&crate::vector::Shades<'_>>,
+    ) -> Result<(), PaintError> {
         let nested = Painter {
             list,
             runtime: self.runtime,
             glyphs: self.glyphs,
             pictures: self.pictures,
-            shades: None,
+            shades,
             scale: self.scale,
             fade: self.fade,
             rounded_clip: self.rounded_clip,

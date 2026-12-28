@@ -823,12 +823,19 @@ final class LayerStageTests: LayerWindowTestCase {
                     if isRound { (film.layer.cornerRadius, film.layer.masksToBounds) = (12, true) }
                 }
                 try show(page)
+                let initialArtwork: Set<UInt32>
+                if inRust, let screen = page.surface as? Screen { initialArtwork = Set(screen.painter.artworks.values) } else { initialArtwork = [] }
                 let red = try redPicture()
-                return try captureData(size, 1) { step in
+                let data = try captureData(size, 1) { step in
                     XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust && inRust, "\(second) \(isRound) \(step)")
                     if step == 1 { films.forEach { $0.layer.contents = red } }
                     return step < 3
                 }
+                if inRust {
+                    XCTAssertFalse(initialArtwork.isEmpty, "\(second) \(isRound)")
+                    if let screen = page.surface as? Screen { XCTAssertEqual(initialArtwork, Set(screen.painter.artworks.values), "\(second) \(isRound)") }
+                }
+                return data
             }
             XCTAssertEqual(shown[0], shown[1], "\(second) \(isRound)")
             let picture = try XCTUnwrap(TestPNG.decode(shown[1]))

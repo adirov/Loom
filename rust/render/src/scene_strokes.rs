@@ -549,8 +549,8 @@ impl PathAnchors {
                     if element != command.element {
                         x += t.tx;
                         y += t.ty;
-                        translated_parent |= element == parent
-                            && ((t.tx, t.ty) != (0., 0.) || !tree.style(parent).has(flag::FRACTIONAL));
+                        // A fractional parent carries its subpixel offset into the child path.
+                        translated_parent |= element == parent && !tree.style(parent).has(flag::FRACTIONAL);
                     }
                 }
                 if translated_parent {

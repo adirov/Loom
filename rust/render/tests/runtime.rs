@@ -10450,6 +10450,75 @@ Button("Tap") { }
 }
 
 #[test]
+fn a_held_switch_raises_a_lens_that_fades_its_knob_and_settles_back_after_the_release() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Input, TimedInput},
+        },
+        display::{Step, SwitchLook},
+        page::{Page, Surface},
+    };
+    let bytes = compiled("state on = true\nToggle(isOn: $on).frame(width: 44, height: 24)");
+    let base = Surface { viewport: Size { width: 44., height: 24. }, ..Surface::default() };
+    let tap = |_, _, _| Tap { local: Point { x: 0., y: 0. }, window: Point { x: 0., y: 0. }, modifiers: 0 };
+    let raised = |page: &Page| -> Option<SwitchLook> {
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert!(scene.raised_switches.len() < 2);
+        let switch = scene.raised_switches.first().copied()?;
+        let [shadow, knob] = [0, 1].map(|next| scene.commands[switch.command as usize + next].step);
+        let (Step::Shadow { shell: shade, .. }, Step::Fill { shell, .. }) = (shadow, knob) else { panic!("the knob") };
+        assert_eq!(shade, shell);
+        let center = |frame: Frame| [frame.x + frame.width / 2., frame.y + frame.height / 2.];
+        let (lens, knob) = (center(switch.glass.frame), center(shell.frame));
+        assert!((lens[0] - knob[0]).abs() < 0.01 && (lens[1] - knob[1]).abs() < 0.01, "{lens:?} {knob:?}");
+        Some(switch)
+    };
+    let press = || [TimedInput { time: 0.1, event: Input::ClickPress { point: Point { x: 22., y: 12. }, clicks: 1 } }];
+    let release = [TimedInput {
+        time: 1.,
+        event: Input::Release { point: Point { x: 22., y: 12. }, window_local: None, cancelled: false },
+    }];
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let step = |page: &mut Page, input: &[TimedInput], surface: Surface| {
+        page.step_inputs(&[], input, surface, &mut Room, tap).unwrap();
+        raised(page)
+    };
+    assert_eq!(step(&mut page, &[], base), None);
+    step(&mut page, &press(), Surface { now: 0.1, ..base });
+    let rising = step(&mut page, &[], Surface { now: 0.2, ..base }).unwrap().glass;
+    assert!((rising.opacity - 0.5).abs() < 0.01, "{rising:?}");
+    assert!(rising.lift > 0. && rising.frame.width > 26.);
+    let held = step(&mut page, &[], Surface { now: 0.95, ..base }).unwrap().glass;
+    assert_eq!(held.opacity, 0.);
+    assert!((held.lift - 1.).abs() < 0.01 && (held.frame.width - 40.).abs() < 0.2 && (held.frame.height - 24.).abs() < 0.2, "{held:?}");
+    step(&mut page, &release, Surface { now: 1., ..base });
+    let falling = step(&mut page, &[], Surface { now: 1.1, ..base }).unwrap().glass;
+    assert!((falling.opacity - 0.5).abs() < 0.01 && falling.frame.width < 40., "{falling:?}");
+    for tick in 1..40 {
+        step(&mut page, &[], Surface { now: 1.1 + f64::from(tick) * 0.05, ..base });
+    }
+    assert_eq!(raised(&page), None);
+
+    let plain = [
+        Surface { reduces_transparency: true, ..base },
+        Surface { reduces_motion: true, ..base },
+    ];
+    for surface in plain {
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        step(&mut page, &press(), Surface { now: 0.1, ..surface });
+        assert_eq!(step(&mut page, &[], Surface { now: 0.4, ..surface }), None);
+    }
+
+    let off = compiled("state on = true\nToggle(isOn: $on).disabled(true).frame(width: 44, height: 24)");
+    let mut page = Page::open_bytes(&off, Trust::App, &[], &[], base, &mut Room).unwrap();
+    step(&mut page, &press(), Surface { now: 0.1, ..base });
+    assert_eq!(step(&mut page, &[], Surface { now: 0.4, ..base }), None);
+}
+
+#[test]
 fn ripple_ends_on_drag_out_without_restarting_on_return_and_skips_disabled_and_toggle() {
     use loom_runtime::{
         controls::{
@@ -11543,5 +11612,34 @@ fn single_side_borders_have_whole_pixel_thickness_across_scales() {
         let sides = red_fills(&corner_bytes, Size { width: 30., height: 30. }, grid);
         assert_eq!(sides.len(), 2);
         assert!((sides[0].height * scale - expected).abs() < 1e-9 && (sides[1].width * scale - expected).abs() < 1e-9 && (sides[1].y - sides[0].height).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn fractional_path_follows_its_fractionally_shifted_parent() {
+    use loom_render::scene_strokes::AnchoredPaths;
+    use loom_runtime::{display::{Grid, Step}, page::{Page, Surface}};
+    let bytes = compiled(r#"
+ZStack(alignment: .topLeading) {
+    ZStack {
+        Path("M0 0 L12 6 L0 12 Z").fill("red").frame(width: 6.5, height: 6.5).pixelSnap(false)
+    }.frame(width: 6.5, height: 6.5).pixelSnap(false).offset(x: 0.75, y: 0.75)
+}.frame(width: 8, height: 8)
+"#);
+    for backing in [1., 2.] {
+        let surface = Surface {
+            viewport: Size { width: 8., height: 8. },
+            grid: Grid { factor: 1., backing },
+            ..Surface::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let scene = snap.display.drawing().unwrap();
+        let paths = AnchoredPaths::new(scene, RuntimeFrame { display: snap.display, resources: snap.layout });
+        let (at, frame) = scene.commands.iter().enumerate().find_map(|(at, c)| match c.step {
+            Step::Path { frame, .. } => Some((at, frame)),
+            _ => None,
+        }).unwrap();
+        assert_eq!(paths.frame(at, frame), frame);
     }
 }

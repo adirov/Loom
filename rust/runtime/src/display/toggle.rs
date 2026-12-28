@@ -1,5 +1,6 @@
 use super::scene::Pen;
-use super::{Ink, Paint, Rgba, Shell, Step, Theme};
+use super::{Ink, Paint, Rgba, Shell, Step, Theme, ThumbGlass, ThumbLens};
+use crate::controls::step_slider::LensPose;
 use crate::layout::style::Input;
 use crate::model::Frame;
 use loom_glass::spring::{Spring, SpringValue};
@@ -38,12 +39,13 @@ impl Toggle {
     pub(super) fn draw(
         self,
         bounds: Frame,
-        (place, lift, offset): (f64, f64, f64),
+        shown: Shown,
         paint: &Paint,
         theme: &Theme,
         pen: &mut Pen<'_>,
     ) {
-        let unit = (bounds.width / 44.).min(bounds.height / 24.).max(0.);
+        let Shown { place, lift, offset, glass } = shown;
+        let unit = unit(bounds);
         if unit == 0. {
             return;
         }
@@ -79,6 +81,14 @@ impl Toggle {
             (16. + 8. * lift) * unit,
         );
         let alpha = if self.disabled { 0.6 } else { 1. };
+        if let Some(glass) = glass {
+            let frame = Frame {
+                x: glass.frame.x + knob.frame.x + knob.frame.width / 2.,
+                y: glass.frame.y + knob.frame.y + knob.frame.height / 2.,
+                ..glass.frame
+            };
+            pen.raise_switch(ThumbGlass { frame, ..glass });
+        }
         pen.put(Step::Shadow {
             shell: knob,
             offset: [0., 0.5],
@@ -92,6 +102,26 @@ impl Toggle {
     }
 }
 
+pub(super) fn unit(bounds: Frame) -> f64 {
+    (bounds.width / 44.).min(bounds.height / 24.).max(0.)
+}
+
+fn lens_pose(lifted: bool, unit: f64) -> LensPose {
+    let thumb = |lift: f64| {
+        let (width, height) = ((26. + 14. * lift) * unit, (16. + 8. * lift) * unit);
+        Frame { x: -width / 2., y: -height / 2., width, height }
+    };
+    LensPose { start: thumb(0.), frame: thumb(f64::from(u8::from(lifted))), lifted }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Shown {
+    pub place: f64,
+    pub lift: f64,
+    pub offset: f64,
+    pub glass: Option<ThumbGlass>,
+}
+
 fn track_ink(color: Rgba) -> Rgba {
     let [r, g, b, alpha] = color;
     let high = r.max(g).max(b);
@@ -103,11 +133,11 @@ fn track_ink(color: Rgba) -> Rgba {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
 pub(super) struct Position {
     spring: SpringValue,
     lift: Eased,
     pull: Eased,
+    lens: Option<Box<ThumbLens>>,
     pub drawn: bool,
 }
 
@@ -142,6 +172,7 @@ impl Position {
             spring: SpringValue::new(f64::from(on), Spring::DROP),
             lift: Eased::default(),
             pull: Eased::default(),
+            lens: None,
             drawn: true,
         }
     }
@@ -154,6 +185,24 @@ impl Position {
         let lift = self.lift.aim(f64::from(held), true, time);
         let pull = self.pull.aim(offset, !held, time);
         (lift, pull, self.lift.start.is_some() || self.pull.start.is_some())
+    }
+
+    pub fn glass(&mut self, held: bool, unit: f64, now: Option<f64>) -> (Option<ThumbGlass>, bool) {
+        let Some(time) = now else {
+            self.lens = None;
+            return (None, false);
+        };
+        if held && self.lens.is_none() {
+            self.lens = Some(Box::default());
+        }
+        if let Some(lens) = self.lens.as_mut() {
+            lens.aim_fading(lens_pose(held, unit), true, "easeInOut", time);
+            if let Some(glass) = lens.look(time) {
+                return (Some(glass), lens.moves);
+            }
+            self.lens = None;
+        }
+        (None, false)
     }
 
     pub fn update(&mut self, on: bool, now: Option<f64>) -> (f64, bool) {

@@ -227,11 +227,12 @@ extension LoomView {
         page.flushPendingSync()
         let shown = page.layers(id: id)
         if let pane = page.pane(id), let tier = pane.surface?.hostedGlass?.group, !shown.contains(where: { $0.rustGlassLayer === pane }) {
+            followMedia(in: .string(id), on: pane, press: transform, spring: spring)
             LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform ?? CATransform3DIdentity, spring: spring)
             return true
         }
         guard let frame = page.rect(of: id, skipHidden: true, awake: true) else { return false }
-        return pressRustGlass(shown, frame: viewRect(fromProjection: frame), press: transform, spring: spring)
+        return pressRustGlass(shown, target: .string(id), frame: viewRect(fromProjection: frame), press: transform, spring: spring)
     }
 
     @discardableResult

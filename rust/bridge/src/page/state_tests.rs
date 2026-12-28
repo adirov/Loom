@@ -1474,3 +1474,33 @@ fn flight_follows_the_bottom_after_a_held_scroll_position_is_released() {
     }
     assert!(crate::free(page));
 }
+
+#[test]
+fn a_vector_path_at_rest_only_scales_when_scrubbed() {
+    use loom_runtime::display::{Effect, Step};
+
+    let scale = |flags, scrub: &str| {
+        let document = motion_tests::test_document(&format!(r#"
+            Path("M0 4 L1 1 L4 0 L1 -1 L0 -4 L-1 -1 L-4 0 L-1 1 Z")
+                .fill(.red).frame(width: 8, height: 8).pixelSnap(false)
+                .keyframes(scale: [0.92, 1.08], duration: 2, repeat: true, autoreverse: true){scrub}
+        "#));
+        let surface = list(&[int(400), int(260), num(0.), int(1), int(1), int(flags), int(0), int(0)]);
+        let config = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&[]), list(&[])])].concat();
+        let page = open(Some(&document), 2, Some(&config));
+        assert_eq!(page.state, crate::DONE);
+        let scale = crate::with_page_snapshot(page.id, |s| {
+            let scene = s.display.drawing().unwrap();
+            let path = scene.commands.iter().position(|c| matches!(c.step, Step::Path { .. })).unwrap();
+            scene.commands[..path].iter().find_map(|c| match c.step {
+                Step::Group { effect: Effect::Transform(t), end } if end as usize > path => Some(t.a),
+                _ => None,
+            }).unwrap_or(1.)
+        }).unwrap();
+        assert!(crate::free(page.id));
+        scale
+    };
+    assert_eq!(scale(0, ""), 0.92);
+    assert_eq!(scale(256, ".scrub(0)"), 0.92);
+    assert_eq!(scale(256, ""), 1.);
+}

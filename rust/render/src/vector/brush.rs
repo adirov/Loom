@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 pub(crate) struct Shades<'a> {
     pub paths: BTreeMap<usize, Shade<'a>>,
     pub effects: BTreeMap<u32, Effect<'a>>,
-    surface: Surface,
+    bounds: Edges,
+    scale: f64,
+    allow_effects: bool,
     budget: VectorEffectBudget,
     mask_pixels: usize,
 }
@@ -26,22 +28,39 @@ pub(crate) struct Effect<'a> {
 
 impl<'a> Shades<'a> {
     pub fn new(surface: Surface) -> Self {
+        let bounds = Edges {
+            left: 0.,
+            top: 0.,
+            right: f64::from((surface.width * surface.scale).ceil()),
+            bottom: f64::from((surface.height * surface.scale).ceil()),
+        };
+        Self::in_bounds(bounds, f64::from(surface.scale), surface.effects)
+    }
+
+    pub fn in_bounds(bounds: Edges, scale: f64, allow_effects: bool) -> Self {
         Self {
             paths: BTreeMap::new(),
             effects: BTreeMap::new(),
-            surface,
+            bounds,
+            scale,
+            allow_effects,
             budget: VectorEffectBudget::new(VectorEffectBudget::WHOLE),
             mask_pixels: 1 << 24,
         }
     }
 
     pub(super) fn reserve_mask(&mut self, frame: Frame) -> Result<(), Error> {
-        let bounds = Edges::frame(frame).device(f64::from(self.surface.scale), true);
-        let w = f64::from((self.surface.width * self.surface.scale).ceil());
-        let h = f64::from((self.surface.height * self.surface.scale).ceil());
-        let width = (bounds.right.ceil().min(w) - bounds.left.floor().max(0.)) as usize;
-        let height = (bounds.bottom.ceil().min(h) - bounds.top.floor().max(0.)) as usize;
-        self.mask_pixels = self.mask_pixels.checked_sub(width * height).ok_or(Error::Limit)?;
+        let bounds = Edges::frame(frame).device(self.scale, true);
+        let width = (bounds.right.ceil().min(self.bounds.right)
+            - bounds.left.floor().max(self.bounds.left))
+            .max(0.) as usize;
+        let height = (bounds.bottom.ceil().min(self.bounds.bottom)
+            - bounds.top.floor().max(self.bounds.top))
+            .max(0.) as usize;
+        self.mask_pixels = width
+            .checked_mul(height)
+            .and_then(|pixels| self.mask_pixels.checked_sub(pixels))
+            .ok_or(Error::Limit)?;
         Ok(())
     }
 
@@ -54,26 +73,25 @@ impl<'a> Shades<'a> {
         transform: Affine,
         stroke: VectorStroke<'_>,
     ) -> Result<bool, Error> {
-        if !self.surface.effects {
+        if !self.allow_effects {
             return Ok(false);
         }
         let filter = source.effects.get(source.nodes[index].effect as usize).ok_or(Error::Index)?;
-        let scale = f64::from(self.surface.scale);
-        let placed = transform.then(Affine { a: scale, d: scale, ..Affine::IDENTITY });
-        let Some(frame) = painted_area(source, points, index, placed, Some(stroke), scale, 0)? else {
+        let placed = transform.then(Affine { a: self.scale, d: self.scale, ..Affine::IDENTITY });
+        let Some(frame) = painted_area(source, points, index, placed, Some(stroke), self.scale, 0)? else {
             return Ok(false);
         };
-        let w = f64::from((self.surface.width * self.surface.scale).ceil());
-        let h = f64::from((self.surface.height * self.surface.scale).ceil());
         let bounds = Edges {
-            left: (frame.x - 1.).floor().max(0.),
-            top: (frame.y - 1.).floor().max(0.),
-            right: (frame.x + frame.width + 1.).ceil().min(w),
-            bottom: (frame.y + frame.height + 1.).ceil().min(h),
+            left: (frame.x - 1.).floor().max(self.bounds.left),
+            top: (frame.y - 1.).floor().max(self.bounds.top),
+            right: (frame.x + frame.width + 1.).ceil().min(self.bounds.right),
+            bottom: (frame.y + frame.height + 1.).ceil().min(self.bounds.bottom),
         };
         let width = (bounds.right - bounds.left) as i64;
         let height = (bounds.bottom - bounds.top) as i64;
-        if !self.budget.spend(filter, width, height, (w * h) as i64) {
+        let picture = ((self.bounds.right - self.bounds.left).max(0.)
+            * (self.bounds.bottom - self.bounds.top).max(0.)) as i64;
+        if !self.budget.spend(filter, width, height, picture) {
             return Ok(false);
         }
         self.effects.insert(layer, Effect { filter, place: effect_transform(placed), bounds });
