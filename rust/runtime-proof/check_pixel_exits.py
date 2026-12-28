@@ -66,6 +66,16 @@ ZStack {
     }.fillHeight()
 }.fillWidth().fillHeight()''', [{"handle": {"name": "change", "args": []}}])
     replay_exit(swift, native, "explicit exit", group("", '.transition("fade/0.2/linear|fade/0.2/linear")'))
+    replay_exit(swift, native, "a rounded clip that shrinks away at a fractional scale", '''state visible = true
+on hide() { visible = false }
+
+ZStack {
+    Rect().fill("#6c4591").frame(width: 120, height: 90)
+    if visible {
+        ZStack { Rect().fill("#ffffff").frame(width: 50, height: 50) }
+            .frame(width: 50, height: 50).cornerRadius(25).clip().transition("|shrink@0.01/0.2/easeOut")
+    }
+}''', scales=(1, 1.25, 2))
     replay_exit(swift, native, "timed exit", group("meta structuralAnimation = 0.2", ""))
     replay_exit(swift, native, "resize before the parent first appears", '''state phase = 0
 on show() { withAnimation(0.25) { phase += 1 } }
@@ -385,7 +395,7 @@ ZStack {
 '''
 
 
-def replay_exit(swift, native, name, body, first=(), slots=()):
+def replay_exit(swift, native, name, body, first=(), slots=(), scales=(1, 2)):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "exit.loom"
@@ -400,8 +410,8 @@ def replay_exit(swift, native, name, body, first=(), slots=()):
         folder = root / "projection/0"
         folder.mkdir(parents=True)
         prepare(swift, row, folder, root / "telegram/profile")
-        results = page(row, swift, native, 60, root)
-        for scale in ("1", "2"):
+        results = page(row, swift, native, 60, root, scales=scales)
+        for scale in map(str, scales):
             frame = results[scale]
             if (frame["status"] != "equal" or tuple(frame.get("unboundMedia", [])) != slots
                     or frame["nonuniformFrames"] != frame["steps"] or frame["steps"] < 7):

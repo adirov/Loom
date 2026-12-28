@@ -270,6 +270,12 @@ impl super::Scene {
         sims.pending_tick.take()
     }
 
+    pub fn physics_paused(&self) -> bool {
+        self.simulations.lock().is_ok_and(|sims| {
+            sims.primary.and_then(|id| sims.worlds.get(&id)).is_some_and(|sim| sim.config.paused)
+        })
+    }
+
     pub(crate) fn host_physics_moving(&self) -> bool {
         self.simulations.lock().is_ok_and(|sims| {
             sims.host_tick && sims.primary.and_then(|id| sims.worlds.get(&id))

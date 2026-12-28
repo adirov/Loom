@@ -97,6 +97,22 @@ fn portable_tools_publish_requirements() {
             .field("required"),
         &list(["source"].into_iter())
     );
+    assert_eq!(
+        get("loom_previews").field("input_schema").field("required"),
+        &list(["variants"].into_iter())
+    );
+}
+
+#[test]
+fn previews_are_routed_to_the_desktop_renderer() {
+    let repo = Repo::new("previews-route");
+    let result = repo.tool(
+        "previews",
+        r#"{"screen":"shop.home","variants":[{"label":"Day","theme":"light"}]}"#,
+    );
+    let error = result.string("error").unwrap();
+    assert!(error.contains("desktop-tools"), "{error}");
+    assert!(!error.contains("unavailable on this host"), "{error}");
 }
 
 #[test]

@@ -1846,6 +1846,111 @@ fn the_last_decode_replaces_the_old_frame_without_restarting_playback() {
     media::loom_image_close(id);
 }
 
+#[test]
+fn an_inactive_window_holds_a_media_player_until_it_is_active_again() {
+    use loom_render::runtime::Snapshot;
+
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample.gif"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let mut bytes = b"LOOM\x04\0\x02\0\x0aart:a:loop\0\0\0\0\0\x01".to_vec();
+    bytes.extend([loom_render::Kind::Media as u8, 0, 1, 29, 0, 5, 1, 0, 0, 0, 0, 7, 0]);
+    let viewport = Size { width: 64., height: 48. };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        PageSurface { viewport, ..Default::default() },
+        &mut host,
+    )
+    .unwrap();
+    page.set_scene_only(true);
+    let mut native = NativePage::default();
+    let mut step = |now, inactive| {
+        let stepped = page
+            .step(&[], &[], PageSurface { viewport, now, inactive, ..Default::default() }, &mut host)
+            .unwrap();
+        let snapshot = Snapshot { seconds: now, ..stepped };
+        let scene = native.proof_scene(&snapshot).unwrap();
+        (scene.frame().resources.hosted_pictures()[0].1.time, native.plays())
+    };
+    let (start, played, held, still_held, resumed, advanced) = with_host_picture(id, [64., 48.], || {
+        (step(0., false), step(0.4, false), step(0.41, true), step(10., true), step(10.5, false), step(10.8, false))
+    });
+    media::loom_image_close(id);
+    assert!(start.1 && played.1 && start.0 != played.0);
+    assert!(!held.1 && !still_held.1 && held.0 == played.0 && still_held.0 == played.0);
+    assert!(resumed.1 && resumed.0 == still_held.0);
+    assert!(advanced.1 && advanced.0 != still_held.0);
+}
+
+#[test]
+fn closing_a_registered_lottie_invalidates_its_media_player_and_replaces_it() {
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let lottie = |color: &str| {
+        format!(
+            r#"{{"v":"5.7.4","fr":24,"ip":0,"op":1,"w":8,"h":8,"layers":[{{"ty":1,"ind":1,"sw":8,"sh":8,"sc":"{color}","ip":0,"op":1,"st":0,"sr":1,"ks":{{"o":{{"k":100}},"r":{{"k":0}},"p":{{"k":[0,0,0]}},"a":{{"k":[0,0,0]}},"s":{{"k":[100,100,100]}}}}}}]}}"#
+        )
+        .into_bytes()
+    };
+    let red_bytes = lottie("#FF0000");
+    let first = media::loom_image_open_lottie(Some(red_bytes.as_slice().into()));
+    media::tests::wait_until(|| media::loom_image_state(first.id) == 1);
+    let mut players = resources::MediaPlayers::default();
+    players.begin(0., true, [7].into_iter());
+    let _ = players.time(7, "lottie:data:icon:still", first.id);
+    let before = players.generation();
+    assert!(players.waits(true));
+
+    media::loom_image_close_lottie(first);
+    assert!(!players.waits(true));
+
+    let blue_bytes = lottie("#0000FF");
+    let second = media::loom_image_open_lottie(Some(blue_bytes.as_slice().into()));
+    media::tests::wait_until(|| media::loom_image_state(second.id) == 1);
+    assert_eq!(second.id, first.id);
+    assert_ne!(second.ticket, first.ticket);
+    players.begin(0.1, true, [7].into_iter());
+    let _ = players.time(7, "lottie:data:icon:still", second.id);
+    assert!(players.generation() > before);
+    assert!(players.waits(true));
+    media::loom_image_close_lottie(second);
+}
+
+#[test]
+fn a_media_slot_checks_parsed_tint_flags_on_data_sources() {
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample.gif"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let tint_of = |source: &str| {
+        let mut bytes = b"LOOM\x04\0\x03\0".to_vec();
+        bytes.push(source.len() as u8);
+        bytes.extend_from_slice(source.as_bytes());
+        bytes.push(7);
+        bytes.extend_from_slice(b"#FF0000");
+        bytes.extend([0, 0, 0, 0, 0, 1, loom_render::Kind::Media as u8, 0, 2, 29, 0, 5, 1, 18, 0, 5, 2, 0, 0, 0, 0, 7, 0]);
+        let surface = PageSurface { viewport: Size { width: 64., height: 48. }, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut NativeHost::default()).unwrap();
+        let mut native = NativePage::default();
+        with_host_picture(id, [64., 48.], || {
+            let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
+            scene.frame().resources.hosted_pictures()[0].1.tint
+        })
+    };
+    let data_id = tint_of("lottie:data:tint:still");
+    let flag = tint_of("lottie:data:icon:still:tint");
+    media::loom_image_close(id);
+    assert_eq!(data_id, None);
+    assert_eq!(flag, Some(0xff0000ff));
+}
+
 fn picture_place(draw: &media::Draw) -> [f32; 4] {
     let (origin, size) = (draw.image.origin, draw.image.size);
     [origin.x, origin.y, size.width, size.height].map(f32::from)

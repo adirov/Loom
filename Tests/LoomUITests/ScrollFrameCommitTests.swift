@@ -27,15 +27,9 @@ private final class CommitProbe {
     var committedMarks: Int { marks - pendingMarks }
 }
 
-private final class ProbeRow: LoomNativeControl {
-    let view = NSView()
-    var onUpdate: (() -> Void)?
-    var onRelease: (() -> Void)?
-
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        onUpdate?()
-    }
-
+private final class ProbeRow: EmptyControl {
+    var onUpdate: (() -> Void)?, onRelease: (() -> Void)?
+    override func update(_ element: Element, theme: LoomTheme, animated: Bool) { onUpdate?() }
     deinit { onRelease?() }
 }
 

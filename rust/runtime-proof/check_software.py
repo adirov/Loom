@@ -108,6 +108,7 @@ def measure(swift, native, source, bundle, bench=False, scenario="default"):
     try:
         prepare(swift, source, bundle)
         env = host_environment(swift, bundle, bundle)
+        env["LOOM_HOST_EFFECTS"] = "0"
     except subprocess.SubprocessError as error:
         return [failure(error, "prepare", bundle)] * len(COLUMNS)
     if bench:
@@ -228,7 +229,8 @@ def report(rows):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Compare opening frames with the desktop Swift recorder.")
+    parser = argparse.ArgumentParser(description="Compare opening frames with the desktop Swift recorder. "
+                                     "Both sides draw without backdrop effects.")
     parser.add_argument("swift", type=Path, help="loom-runtime-record built with LOOM_PIXEL_PROOF=1")
     parser.add_argument("native", type=Path, help="loom-proof-software built by native/build.py")
     args = parser.parse_args()

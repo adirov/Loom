@@ -1,0 +1,14 @@
+state count = 300
+state selected = -1
+ScrollView {
+    List {
+        for i in range(count) {
+            HStack(spacing: 10) {
+                ZStack { Circle().frame(width: 36, height: 36).fill(.accent); Text("U").color(.white) }
+                VStack(spacing: 2, alignment: .leading) { Text("Row \(i)").font(.headline); Text(i % 2 == 0 ? "online" : "offline").color(.secondary) }
+                Spacer()
+                if selected == i { Image("checkmark") }
+            }.padding(8).onTap { selected = i }
+        }
+    }
+}

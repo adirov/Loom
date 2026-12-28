@@ -212,6 +212,7 @@ pub enum Command {
     Pixels(u32),
     ShaderFill(u32),
     Glass(u32),
+    SegmentPlate(Option<u32>),
     Backdrop(u32),
     GradientPicture(u32),
     Group { layer: u32, children: u32 },
@@ -251,6 +252,7 @@ pub enum Error {
     Group,
     Geometry,
     Effect,
+    SegmentsGlass,
     Resource,
 }
 
@@ -292,6 +294,14 @@ fn shape_ok(shape: BoxShape) -> bool {
 }
 
 impl BoxShape {
+    pub(crate) fn segment(frame: Frame) -> Self {
+        Self {
+            frame,
+            radii: [(frame.height / 2.) as f32; 4],
+            smooth: false,
+        }
+    }
+
     pub fn valid(self) -> bool {
         shape_ok(self)
     }
@@ -410,7 +420,8 @@ impl DisplayList<'_> {
                     path.validate(self, &mut path_work)?
                         && self.brush_ok(path.gradient, &mut stop_work)?
                 }
-                Command::Quad(i) => self.quad_ok(
+                Command::SegmentPlate(None) => true,
+                Command::Quad(i) | Command::SegmentPlate(Some(i)) => self.quad_ok(
                     *self.quads.get(i as usize).ok_or(Error::Index)?,
                     &mut stop_work,
                 )?,

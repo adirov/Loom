@@ -106,11 +106,11 @@ zed::register_extension!(Loom);
 
 ## How the server works
 
-The server is written in Rust: `rust/tools/src/lsp`, with the compiler from `rust/compiler`. `loomc lsp` hands it the arguments and the host profile through `loom_language_server_run` in `rust/bridge`. The target `LoomLanguageServer`, which only the command line programs link, makes that call and still holds the Swift server: `LOOM_SWIFT_LSP=1 loomc lsp` starts it. Both give the same answers, and `rust/tools/proof/lsp_documents.py <one server> <other server> <folder>...` compares them on real documents.
+The server in `rust/tools/src/lsp` uses the compiler in `rust/compiler`. Only the command line programs link `LoomLanguageServer`, which passes arguments and the host profile to `loom_cli_run` in `rust/bridge`. `LanguageServerProgramTests` compares the answers with the Swift recording in `Tests/Fixtures/language-server.json.zst`. Run `python3 rust/tools/proof/lsp.py <path-to-loomc>` to check the decoded messages, exit status and standard error of 76 recorded protocol sessions, including malformed frames. Use `rust/tools/proof/lsp_documents.py <one server> <other server> <folder>...` to compare two binaries on real documents.
 
-The Rust library contains the server only with the feature `language-server` of `loom-bridge`, which `Scripts/build-rust.sh` and `Scripts/build-rust.ps1` turn on. A program with Rust of its own names the feature in its `rust/app/Cargo.toml`; without it, its `loomc` keeps the Swift server.
+Build the library for a command line program with the `language-server` feature of `loom-bridge`. Both `Scripts/build-rust.sh` and `Scripts/build-rust.ps1` enable it. A host can leave the feature off when building its app library.
 
-`Names` in `lsp/names.rs` (`LoomDocumentNames` in Swift) finds where a name is declared. The Mac editor's `sourceLocation` does this inside one document that parses, and `loomc graph` finds uses by name only. An editor also needs imported modules, the scope of a name, and text that is broken because someone is typing.
+`Names` in `lsp/names.rs` finds where a name is declared. The Mac editor’s `sourceLocation` does this inside one document that parses, and `loomc graph` finds uses by name only. An editor also needs imported modules, the scope of a name, and text that is broken because someone is typing.
 
 - One thread reads messages, one answers them in order. Errors are looked for only while no message waits, so completion waits for one running check at most. A request that is cancelled while it waits is answered with "Cancelled".
 - Edits arrive as ranges or as the whole text. Positions count UTF-16 units, as the protocol says.

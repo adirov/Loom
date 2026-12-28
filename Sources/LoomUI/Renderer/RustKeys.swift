@@ -70,6 +70,7 @@ extension Screen {
     func pressRustField(_ p: CGPoint, clicks: Int, modifiers: UInt32) -> Bool {
         Self.pressesRustField = false
         guard Self.rustKeys, painter.bar.target(at: p, in: self) == nil, !hostKeepsFocus(at: p) else { return false }
+        if Self.rustTypist != nil, Self.rustTypist !== self, child(p) != nil { return false }
         takeRustKeys(except: self)
         guard drawsRustPage, hostedPage?.takesKeys == true, painter.field == nil, painter.timeEntry == nil else { return false }
         Self.rustTypingScreen = self
@@ -129,8 +130,12 @@ extension Screen {
     private func sendRust(_ events: [[Value]], modifiers: UInt32 = 0) -> Bool {
         defer { redraw() }
         guard let data = hostedPage?.send(events, at: .zero, modifiers: modifiers), data.count > 4, events.first?.first != .int(5) else { return false }
-        let flags = data[4]
-        var answer = LoomRustReader(data, start: 5)
+        return receiveRust(data, at: 4)
+    }
+
+    func receiveRust(_ data: [UInt8], at offset: Int) -> Bool {
+        var answer = LoomRustReader(data, start: offset)
+        guard let flags = answer.byte() else { return false }
         if flags & 2 != 0, let text = answer.text() { _ = Self.copyVisible(text) }
         if flags & 4 != 0, let slot = answer.count(), let text = answer.text() { _ = runtime.set(slot: slot, .string(text)) }
         var kept: (name: String, text: String)?

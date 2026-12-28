@@ -30,7 +30,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic, copy, nullable) void (^sceneChanged)(void);
 @property (nonatomic, copy, nullable) void (^maskImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
 @property (nonatomic, copy, nullable) void (^gradientSpace)(CAGradientLayer *layer, NSString *_Nullable name, NSInteger samples, NSNumber *_Nullable sampleAt);
-@property (nonatomic, copy, nullable) void (^wallpaperImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
+@property (nonatomic, copy, nullable) id _Nullable (^wallpaperImage)(NSString *name, id _Nullable kept, CGSize size, void (NS_NOESCAPE ^use)(CGImageRef image));
 @property (nonatomic, copy, nullable) CALayer *_Nonnull (^blurLayer)(CGSize radius, CGSize scale, CGRect within, uint32_t flags, CGFloat contentsScale);
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;

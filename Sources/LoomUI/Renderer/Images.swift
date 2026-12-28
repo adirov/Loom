@@ -471,6 +471,12 @@ public final class Images {
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
         if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
+        if let source = painter.mediaPlayers.source(name) {
+            if source.isData, source.kind == "lottie" {
+                return registeredPicture(source).map { borrowed(HostPicture(id: $0.image.id), template: false, isHosted: true) } ?? LoomPageImage()
+            }
+            if let id = picture(name) ?? picture(source.identity) { return borrowed(HostPicture(id: id), template: false) }
+        }
         switch art(name) {
         case let .bitmap(id, scale)?: return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
         case let .vector(vector, icon)?:

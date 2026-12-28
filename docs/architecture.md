@@ -50,13 +50,13 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | Module | Role |
 |---|---|
 | `LoomCore` | Values, bytecode, the binary codec and its limits, the reactive runtime, layout. No AppKit. |
-| `LoomCompiler` | Lexer, parser and code generator; library declarations and profiles; the embedded docs (`Sources/LoomCompiler/Docs`). |
+| `LoomCompiler` | Swift interface to the Rust compiler in `rust/compiler`, library declarations and profiles, and the embedded docs (`Sources/LoomCompiler/Docs`). |
 | `LoomUI` | `LoomView`, the renderer of macOS, the text system, themes, images, native controls, accessibility, `LoomSections`. |
 | `LoomRenderer` | Draws documents and views through the C display list of `CLoomHost`, on Linux and Windows and in LoomDesktop on the Mac (`Sources/LoomUI/Renderer`). `LoomUI` does not depend on it. A program gives it one `LoomRenderWindow` per window. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
 | `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
-| `LoomLanguageServer` | Starts the Rust language server for `loomc lsp` and keeps the Swift one behind `LOOM_SWIFT_LSP=1` ([tools/lsp.md](tools/lsp.md)). Only the command line programs link it, so an app doesn't carry it. |
+| `LoomLanguageServer` | Passes the command and host profile to the Rust [language server](tools/lsp.md) and fuzz runner. Only command line programs link this target. |
 | `Loom2D`, `LoomDeformables` | 2D rigid bodies and deformable bodies for `Physics { }` ([physics.md](physics.md), [loom2d.md](loom2d.md)). |
 | `Loom3D`, `Loom3DPhysics`, `LoomGLTF`, `LoomModelPayload` | Metal 3D scenes, 3D rigid bodies, glTF import and the model payload ([loom3d.md](loom3d.md), [loom3d-physics.md](loom3d-physics.md), [3d-models.md](3d-models.md)). |
 | `LoomSpelling` | Checks words and suggests corrections with Hunspell dictionaries or through a `LoomSpellingService`, such as the spell checker of Windows in LoomDesktop; the dictionaries are read by the Rust crate `loom-spelling` |

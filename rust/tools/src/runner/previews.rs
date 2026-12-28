@@ -40,7 +40,9 @@ pub fn command_with_host(
     args: &[String],
     mut capture: impl FnMut(HostedShot<'_>) -> Result<PreviewRaster, String>,
 ) -> Result<String, String> {
-    let parsed = Arguments::parse("previews", args, OPTIONS, &[])?;
+    let mut options = OPTIONS.to_vec();
+    options.push("--overrides");
+    let parsed = Arguments::parse("previews", args, &options, &[])?;
     parsed.require("previews", 3..=3)?;
     let screen = parsed.words[0];
     let variant_input = parsed.words[1];
@@ -61,11 +63,23 @@ pub fn command_with_host(
     } else {
         let file = files::screen(configured.root.as_deref(), screen)
             .ok_or_else(|| format!("screen or path not found: {screen}"))?;
-        source = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+        let override_file = parsed
+            .values
+            .get("--overrides")
+            .map(|folder| Path::new(folder).join(format!("{screen}.loom")))
+            .filter(|path| path.is_file());
+        source = fs::read_to_string(override_file.as_ref().unwrap_or(&file))
+            .map_err(|error| error.to_string())?;
         scenarios = Some(Scenarios::load(&file)?);
         target = Some(file);
     }
     let mut inputs = protected_inputs(target.as_deref(), &parsed, &configured);
+    if let Some(folder) = parsed.values.get("--overrides") {
+        let path = Path::new(folder).join(format!("{screen}.loom"));
+        if let Ok(path) = path.canonicalize() {
+            inputs.push(path);
+        }
+    }
     inputs.extend(variant_file(variant_input).and_then(|file| file.canonicalize().ok()));
     check_output(&output, &inputs)?;
     let candidates = candidates(&variants, &source, scenarios.as_ref(), &[], input::edit)?;

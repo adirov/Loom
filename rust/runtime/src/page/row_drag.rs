@@ -213,8 +213,12 @@ fn earlier(index: usize, from: usize, to: usize) -> usize {
 }
 
 impl Page<'_> {
-    pub(super) fn takes_rows(&self, inputs: &[TimedInput<'_>]) -> bool {
+    pub fn is_reordering(&self) -> bool {
         self.layout.row_drag.is_some()
+    }
+
+    pub(super) fn takes_rows(&self, inputs: &[TimedInput<'_>]) -> bool {
+        self.is_reordering()
             || inputs.iter().any(|input| matches!(input.event, Input::Press { .. } | Input::ClickPress { .. }))
                 && self.session.properties().iter().any(|property| property.key == key::ON_MOVE)
     }

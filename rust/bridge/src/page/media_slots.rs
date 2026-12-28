@@ -8,6 +8,7 @@ struct Ancestry {
     unsupported: bool,
     tracks: Vec<u32>,
     raised: bool,
+    own: [f64; 2],
     opacity: f64,
     shift: [f64; 2],
     scrolls: Vec<u32>,
@@ -130,16 +131,16 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                 _ => {}
             }
         }
-        let inside = found.shift;
+        let (inside, mut shown) = (found.shift, opacity);
         if let Some(e) = page.layout.element(i) {
-            opacity = page.layout.moving_opacity(e).unwrap_or(opacity);
+            shown = page.layout.moving_opacity(e).unwrap_or(opacity);
             if found.tracks.last() != Some(&(i as u32)) {
                 let [dx, dy] = page.layout.moving_offset_delta(e);
                 found.shift[0] += dx;
                 found.shift[1] += dy;
             }
         }
-        found.opacity *= opacity;
+        if i == at { found.own = [opacity, shown]; } else { found.opacity *= shown; }
         let kind = Kind::from_code(parent.kind);
         if kind == Some(Kind::Fits) { return None }
         if clips && i != at { found.clips.push(Clip { inside, depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
@@ -216,6 +217,7 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
             w.value(session.values(), clip.path, 0)?;
         }
         if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
+        w.floats(&found.own)?;
         let locals = session.instance_locals(at as u32)?;
         w.count(locals.len())?;
         for &v in locals { w.value(session.values(), v, 0)?; }
@@ -243,6 +245,43 @@ fn hidden_controls_leave_the_other_platform_slots_live() {
             assert_eq!(native, Some(vec![if count == 0 { 0 } else { 3 }]));
             let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
             assert_eq!(u32::from_le_bytes(slots[..4].try_into().unwrap()), count);
+        }
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn a_slot_tells_its_own_opacity_apart_from_the_one_of_its_parents() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    for (fade, middle) in [("", 0.), (r#".animation(duration: 1, curve: "linear")"#, 0.5)] {
+        let id = test_page(&format!(r#"state silent = false
+            ZStack {{ ZStack {{
+                Media("on").opacity(silent ? 0 : 1){fade}.id("on")
+                Media("off").opacity(silent ? 1 : 0).id("off")
+            }}.opacity(0.5) }}.opacity(0.4)"#));
+        let opacities = || {
+            let handle = super::find::<super::PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            ["on", "off"].map(|name| {
+                let at = page.named_instance(name).unwrap();
+                let found = ancestry(&page.snapshot().unwrap(), at as usize).unwrap();
+                assert!((found.opacity - 0.2).abs() < 1e-9);
+                found.own
+            })
+        };
+        let sent = || {
+            let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+            opacities().iter().all(|own| slots.windows(16).any(|bytes| bytes == own.map(f64::to_le_bytes).concat()))
+        };
+        assert_eq!(opacities(), [[1., 1.], [0., 0.]]);
+        assert!(sent());
+        assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+        for (time, level) in [(0., if fade.is_empty() { 0. } else { 1. }), (0.5, middle), (1.5, 0.)] {
+            let time = [b"LPI0".as_slice(), &f64::to_le_bytes(time)].concat();
+            assert_eq!(step(id, Some(&time), Output::Advance).state, crate::DONE);
+            assert_eq!(opacities(), [[0., level], [1., 1.]], "{fade}");
+            assert!(sent());
         }
         assert!(crate::free(id));
     }

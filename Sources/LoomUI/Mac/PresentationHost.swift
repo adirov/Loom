@@ -213,7 +213,7 @@ extension LoomView {
         set { renderer.presentations = newValue }
     }
 
-    func renders(_ element: Element, in host: LoomPresentationHost) -> Bool { element.rendered }
+    func renders(_ element: Element, in host: LoomPresentationHost) -> Bool { rustDeferredLayout ? rustPage?.presents(host) == true : element.rendered }
 
     func showPresentationRoutes() {
         renderer.presentationRoutesChanged = true

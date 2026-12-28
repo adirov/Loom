@@ -114,6 +114,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let before = session.revision();
             let mut drop_result = None;
             let mut pointer_result = None;
+            let mut flights = frame::Writer(Vec::new());
             let mut prefix = frame::Writer(Vec::new());
             let mut revision_result = None;
             match *request {
@@ -418,8 +419,16 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         .ok()?;
                     return Some(vec![1]);
                 }
+                [Input::Text("flight"), ref args @ ..] => flights::deliver(live, args, &mut flights)?,
                 [Input::Text("send"), time, input] => {
                     let now = number(time)?;
+                    let (input, asked) = match list(input)? {
+                        [event @ .., Input::Int(11), _, _, Input::Text(_), Input::List(_)] if !event.is_empty() => {
+                            let (event, curve) = list(input)?.split_at(event.len());
+                            (Input::List(event), Some(super::event(Input::List(curve), &mut std::iter::empty())?))
+                        }
+                        _ => (input, None),
+                    };
                     let ops = match *list(input)? {
                         [Input::Int(7), _, _, _, entries] => list(entries)?
                             .iter()
@@ -456,10 +465,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                                 revision_result = Some(0);
                                 return Ok(());
                             }
+                            let events: Vec<_> = asked.into_iter().chain([command]).collect();
                             if s.effects().is_empty() {
-                                s.step(&[command])?;
+                                s.step(&events)?;
                             } else {
-                                s.project(|s| s.step(&[command]))?;
+                                s.project(|s| s.step(&events))?;
                             }
                             revision_result = written.map(|(slot, known)| s.slot_revision(slot).filter(|_| known.is_some() || s.slot_revision(slot) != was).unwrap_or(0));
                             Ok(())
@@ -469,6 +479,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 _ => return None,
             }
             let mut reply = outcome(live.page.snapshot().ok()?.session, before, prefix)?;
+            reply.extend(flights.0);
             reply.extend(drop_result.map(u8::from));
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
             if let Some((changed, flags, cursor, hold, glass)) = pointer_result {

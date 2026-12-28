@@ -52,7 +52,7 @@ final class LoomReorder: RowDrag {
 }
 
 extension LoomView {
-    public var isReordering: Bool { reorder != nil }
+    public var isReordering: Bool { reorder != nil || rustPage?.observe([.string("reordering")])?.firstFlag == true }
 
     func reorderItem(at p: CGPoint) -> (loop: Element, row: Element)? {
         RowDrag.row(isInteractive: isInteractive) { hit(runtime.root, p, $0)?.0 }

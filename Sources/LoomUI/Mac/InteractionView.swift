@@ -21,8 +21,8 @@ extension LoomView: LoomInteractionHost {
     func interactionDidChange() { invalidateRenderedText() }
 
     func concealElement(_ element: Element, _ hidden: Bool) {
-        guard let layer = element.renderObject as? CALayer, layer.isHidden != hidden else { return }
-        LoomLayerTransaction.still { layer.isHidden = hidden }
+        let layers = showsRustRows ? attachmentLayers(id: element.style.id) : [element.renderObject as? CALayer].compactMap { $0 }
+        LoomLayerTransaction.still { for layer in layers where layer.isHidden != hidden { layer.isHidden = hidden } }
     }
 
     func interactionPicture(of element: Element) -> LoomInteractionPicture<LoomPixelImage> {

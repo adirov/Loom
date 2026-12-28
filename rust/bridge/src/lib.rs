@@ -7,7 +7,6 @@ mod border;
 mod charts;
 mod compiler;
 mod grid_path;
-#[cfg(feature = "language-server")]
 mod language_server;
 mod mac_display;
 mod nav_grid;

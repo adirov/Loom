@@ -1,6 +1,4 @@
-import pathlib
 import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -18,29 +16,18 @@ class PackageCountsTests(unittest.TestCase):
                 return range(start, start + count + 1)
             return range(start, start + count)
 
-        with tempfile.TemporaryDirectory() as temp:
-            root = pathlib.Path(temp)
-            (root / "Tests/LoomFuzzTests").mkdir(parents=True)
+        recorded = {f"json:{seed}:{start}:{count}": fuzz.digest([f"{i}\t61" for i in offsets(start, count, swift_mode)])
+                    for seed in fuzz.SEEDS for start, count in fuzz.BATCHES}
 
-            def run(args, **kwargs):
-                if args[0] == "swift":
-                    env = kwargs["env"]
-                    lines = []
-                    for job in env["LOOM_FUZZ_JOBS"].split(","):
-                        if not job:
-                            continue
-                        target, seed, start, count = job.split(":")
-                        lines += [f"{target}\t{seed}\t{i}\t61\n" for i in offsets(int(start), int(count), swift_mode)]
-                    pathlib.Path(env["LOOM_FUZZ_DUMP"]).write_text("".join(lines), encoding="utf-8")
-                    return subprocess.CompletedProcess(args, 0, b"", b"")
-                target, seed, start, count = args[2:]
-                lines = [f"{i}\t61\n" for i in offsets(int(start), int(count), rust_mode)]
-                if rust_mode == "different":
-                    lines = [line.replace("\t61", "\t62") for line in lines]
-                return subprocess.CompletedProcess(args, 0, "".join(lines).encode("utf-8"), b"")
+        def run(args, **kwargs):
+            target, seed, start, count = args[2:]
+            lines = [f"{i}\t61\n" for i in offsets(int(start), int(count), rust_mode)]
+            if rust_mode == "different":
+                lines = [line.replace("\t61", "\t62") for line in lines]
+            return subprocess.CompletedProcess(args, 0, "".join(lines).encode("utf-8"), b"")
 
-            with patch.object(fuzz.subprocess, "run", side_effect=run):
-                return fuzz.compare_package("rust", root, root / "scratch", 2, list(only))
+        with patch.object(fuzz.subprocess, "run", side_effect=run):
+            return fuzz.compare("rust", recorded, only)
 
     def test_complete_equal_inputs_pass(self):
         self.assertTrue(self.check_case())

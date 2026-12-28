@@ -102,13 +102,20 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) {
-        guard drawsRustPage, !swipePress, let hostedPage else { return }
-        let answer = hostedPage.point(events, at: p, modifiers: modifiers)
-        if answer.redraws { redraw() }
-        guard let cursor = answer.cursor, !hearsSwiftPointer else { return }
-        shownCursor = .some(cursor)
-        RenderWindows.current.show(cursor: pointerCursorKind)
+    @discardableResult
+    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool {
+        guard drawsRustPage, !swipePress, let data = hostedPage?.send(events, at: p, modifiers: modifiers), data.count > 9 else { return false }
+        let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
+        let end = 9 + 5 * Int(number(5))
+        guard end <= data.count else { return false }
+        for index in stride(from: 9, to: end, by: 5) where data[index] == 4 && !hearsSwiftPointer {
+            let kind = number(index + 1)
+            shownCursor = .some(kind == .max ? nil : kind)
+            RenderWindows.current.show(cursor: pointerCursorKind)
+        }
+        guard end < data.count else { return false }
+        redraw()
+        return data[end] == 2 && receiveRust(data, at: end + 1)
     }
 
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool {
@@ -220,7 +227,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func wakeForReading() {}
     private var holdsRustSwipe: Bool { false }
     private func dropRustSwipe() {}
-    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) {}
+    @discardableResult func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool { false }
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool { false }
     func stopRustWheel() {}
     func endRustWheel(_ phase: Int) {}
@@ -2055,11 +2062,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if drawsRustPage { painter.scrollPaths?.follow(self) }
         if button == 0 {
             let picks = painter.tabs?.isHeld == true || drag?.kind == .stepSlider || painter.pressed?.kind == .segments
-            hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(!picks)]], at: p, modifiers: modifiers)
+            if hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(!picks)]], at: p, modifiers: modifiers) { return }
         }
         wakeHostedPage()
         #if os(Linux) || os(Windows)
-        if button == 0, Self.pressesRustField { Self.rustTypist?.offerRustSelection(); return }
+        if button == 0, Self.pressesRustField, pressedChild == nil { offerRustSelection(); return }
         #endif
         let actionOnPress = pressedTextAction
         if button == 0 { (pressedTextAction, heldCursor) = (nil, nil) }

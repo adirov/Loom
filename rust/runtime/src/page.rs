@@ -199,7 +199,7 @@ pub struct Page<'doc> {
     retries: bool,
     host_changed: bool,
     pending_environment: bool,
-    host_animation_ms: u32,
+    host_animation: Option<loom_motion::Curve>,
     host_timers: bool,
     looks_ahead: bool,
     media: Option<MediaTime>,
@@ -551,7 +551,7 @@ impl<'doc> Page<'doc> {
             retries: false,
             host_changed: config.deferred,
             pending_environment: false,
-            host_animation_ms: 0,
+            host_animation: None,
             host_timers: config.deferred,
             looks_ahead: false,
         };
@@ -577,7 +577,10 @@ impl<'doc> Page<'doc> {
         let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
         if self.session.revision() != before {
             self.host_changed = true;
-            self.host_animation_ms = self.host_animation_ms.max(self.session.animation_ms());
+            let asked = self.session.animation();
+            if asked.is_some_and(|asked| self.host_animation.is_none_or(|kept| asked.duration > kept.duration)) {
+                self.host_animation = asked;
+            }
             if let Some((captured, state)) = held {
                 state.controls.rebind(captured, &mut self.session);
             }
@@ -3190,7 +3193,9 @@ impl<'doc> Page<'doc> {
         let prior = self.session.revision();
         self.layout.hear_typing(&self.session, events);
         self.session.step_with_more(&mut self.layout, events)?;
-        self.session.keep_animation(std::mem::take(&mut self.host_animation_ms));
+        if let Some(curve) = self.host_animation.take() {
+            self.session.keep_animation(curve);
+        }
         let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
             self.session.advance_scene(surface.now)?;

@@ -97,7 +97,7 @@ loomc fuzz --seconds 600 --seed 42 --targets compiler,runtime,json,regex,date --
 loomc fuzz-run runtime 42 1234 1
 ```
 
-Targets: `decoder`, `compiler`, `vm`, `runtime`, `json`, `regex`, `date`, `modelPayload`, `audioPayload`, `gltf`, `shader`, `spelling`, `zstandard`, `soundFile`, `aseprite` (`LoomFuzz.Target` in `Sources/LoomFuzz/Fuzz.swift`). Each runs in child processes; a case that makes no progress for 10 s is killed, and the input of every crash or hang is saved under `--out`. Compiler and runtime cases run at user trust; the runtime target compiles generated programs, decodes the output and drives slot writes, actions, taps, scrolling and resizes in a real `LoomView`. `swift test` runs a fixed slice of the decoder, compiler, VM, runtime, JSON, regex and date targets plus the saved regressions (`FuzzTests`); keep a new regression there with its input and seed. `ModelWireTests`, `AudioPayloadTests` and `GLTFImportTests` mutation-fuzz the payload and glTF decoders.
+The Rust fuzzer in `rust/tools/src/fuzz` supports `decoder`, `compiler`, `vm`, `runtime`, `json`, `regex`, `date`, `modelPayload`, `audioPayload`, `gltf`, `shader`, `spelling`, `zstandard`, `soundFile` and `aseprite`. Each runs in a child process. The driver stops a child after 10 seconds without progress and saves inputs for crashes and hangs under `--out`. Run `cargo test -p loom-tools --lib fuzz::` in `rust` for regression cases. Run `python3 rust/tools/proof/fuzz.py <path-to-loomc>` from the package root to check generated inputs and VM descriptions against the recorded Swift batch digests. `ModelWireTests`, `AudioPayloadTests` and `GLTFImportTests` also test mutations of payloads and glTF files.
 
 ## Rules and pitfalls
 

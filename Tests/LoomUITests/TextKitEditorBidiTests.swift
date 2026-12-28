@@ -4,8 +4,6 @@ import LoomUI
 import XCTest
 
 final class TextKitEditorBidiTests: XCTestCase {
-    private let notFound = NSRange(location: NSNotFound, length: 0)
-
     private func makeEditor(width: CGFloat = 300) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) { textKitEditor(CGSize(width: width, height: 160), inset: CGSize(width: 6, height: 4)) }
 
     private func set(_ text: String, in editor: LoomTextKitEditor) {

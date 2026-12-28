@@ -4,12 +4,11 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class CountingMedia: LoomNativeControl {
-    let view = NSView()
+private final class CountingMedia: EmptyControl {
     var updates = 0
     var lastName = ""
-    init() { view.wantsLayer = true }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+    init() { super.init(layerBacked: true) }
+    override func update(_ element: Element, theme: LoomTheme, animated: Bool) {
         updates += 1
         lastName = element.style.image
     }

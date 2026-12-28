@@ -94,7 +94,7 @@ fn run() -> Result<(), String> {
                     width: size.width as f32,
                     height: size.height as f32,
                     scale: scale as f32,
-                    effects: true,
+                    effects: false,
                 };
                 let background = Some([0., 0., 0., 1.]);
                 let image = if let Some(scene) = snapshot.display.drawing() {

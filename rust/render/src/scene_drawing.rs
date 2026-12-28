@@ -169,6 +169,26 @@ impl SceneDrawing {
             {
                 glass_index += 1;
                 let end = at + range.count as usize;
+                if style.lens
+                    && let Some(control) = scene.commands.get(end)
+                    && control.element == item.element
+                    && let Step::Control { kind: Kind::Segments, frame } = control.step
+                    && let Some(page) = resources.layout()
+                    && let Some(color) = page.segment_plate(control.element)
+                {
+                    let plate = page.paint(control.element).background.shown().is_none().then(|| {
+                        let index = drawing.quads.len() as u32;
+                        drawing.quads.push(Quad {
+                            shape: BoxShape::segment(frame),
+                            color: packed(color, 1.),
+                            ..Quad::default()
+                        });
+                        index
+                    });
+                    drawing.commands.push(Command::SegmentPlate(plate));
+                    skip_glass_until = end;
+                    continue;
+                }
                 let lens = style.lens && scene.allows_lenses();
                 let baked = style.baked && scene.allows_lenses();
                 if baked && end <= scene.commands.len() && style.border
@@ -728,6 +748,33 @@ impl SceneDrawing {
                         following.push((at, pixels));
                         Command::Group { layer, children: 1 }
                     }
+                }
+                Step::Control { kind: Kind::Segments, frame } => {
+                    let page = resources.layout().ok_or(Error::Resource)?;
+                    let (titles, _) = page.segment_titles(item.element).ok_or(Error::Resource)?;
+                    if crate::scene_lens::has_segment_size(titles) {
+                        return Err(Error::SegmentsGlass);
+                    }
+                    let list = if titles.labels.is_empty() {
+                        DisplayList::default()
+                    } else {
+                        resources.step_fills(item.instance).ok_or(Error::Resource)?
+                    };
+                    if drawing.commands.len() + following.len() + list.commands.len() > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let mut commands = drawing.embed(list)?.into_iter();
+                    let first = if let Some(back) = page.paint(item.element).background.shown() {
+                        drawing.quad(Quad {
+                            shape: BoxShape::segment(frame),
+                            color: packed(page.theme.rgba(back), 1.),
+                            ..Quad::default()
+                        })
+                    } else {
+                        commands.next().unwrap_or_else(|| drawing.quad(Quad::default()))
+                    };
+                    following.extend(commands.map(|command| (at, command)));
+                    first
                 }
                 Step::Control {
                     kind: Kind::Scene3D,

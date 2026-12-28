@@ -678,6 +678,7 @@ impl<'a> Batch<'a> {
                 Command::GradientPicture(i) => {
                     self.gradient_picture(i, loom_render::geometry::Affine::IDENTITY, opacity)?;
                 }
+                Command::SegmentPlate(_) => return Err(Error::SegmentsGlass),
                 Command::Glass(i) => {
                     let g = self.list.glass[i as usize];
                     if self.effects && g.program.count > 0 {

@@ -62,7 +62,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 pub fn run_with_shot(
     args: &[String],
-    shot: impl FnOnce(&[String]) -> Result<String, String>,
+    shot: impl Fn(&[String]) -> Result<String, String>,
 ) -> ExitCode {
     run_with_captures(
         args,
@@ -75,8 +75,8 @@ pub fn run_with_shot(
 pub fn run_with_captures(
     args: &[String],
     measured: impl FnOnce(&dyn Fn(Fonts) -> ExitCode) -> ExitCode,
-    shot: impl FnOnce(&[String]) -> Result<String, String>,
-    previews: impl FnOnce(&[String]) -> Result<String, String>,
+    shot: impl Fn(&[String]) -> Result<String, String>,
+    previews: impl Fn(&[String]) -> Result<String, String>,
 ) -> ExitCode {
     if args.first().is_some_and(|s| s == "drive") && args.iter().any(|a| a == "--mcp") {
         let result = (|| {
@@ -142,7 +142,7 @@ pub fn run_with_captures(
             let result = if cmd == "task" {
                 crate::agent::task::command(args)
             } else {
-                crate::agent::command(cmd, args)
+                crate::agent::command_with_preview(cmd, args, previews)
             };
             match result {
                 Ok((text, ok)) => {

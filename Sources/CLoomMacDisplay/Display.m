@@ -26,6 +26,9 @@ extern uint64_t loom_ca_hold(uint64_t,uint64_t,bool) __attribute__((weak_import)
 extern uint64_t loom_ca_letters(uint64_t,uint64_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
+typedef struct { size_t count; double first[4]; } PatternFit;
+extern PatternFit loom_ca_pattern_fit(double,double,size_t,size_t,uint32_t) __attribute__((weak_import));
+
 typedef struct { double scale, x, y; } Placement;
 extern Placement loom_ca_path_fit(double,double,double,double,double,double) __attribute__((weak_import));
 
@@ -1660,17 +1663,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             if (s->kind == wallpaperPattern) {
                 NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-                if (name && display.wallpaperImage && loom_ca_bitmap_info) {
-                    uint64_t page = display->_presentingPage;
-                    uint32_t element = (uint32_t)s->args[2];
-                    display.wallpaperImage(name, ^(CGImageRef image) {
-                        BitmapInfo info = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
-                        if (info.width && info.height) setObj(display->_prepared, identifier, (__bridge id)image);
-                    });
-                }
-                if (getObj(display->_prepared, identifier)) return true;
-                display->_fallbackReason = [NSString stringWithFormat:@"Missing wallpaper image for instance %u",instance];
-                return false;
+                if (!name || !display.wallpaperImage) return false;
+                setObj(display->_prepared, identifier, name);
+                return true;
             }
             BOOL mask = s->kind == 18;
             uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
@@ -2262,14 +2257,40 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             clipSurface(layer,bounds,s);
             if (!layer.mask) layer.masksToBounds = YES;
-            id image = getObj(display->_prepared, identifier);
+            __block id image = nil;
+            NSString *name = getObj(display->_prepared, identifier);
+            if (!dl || !name || !display.wallpaperImage) return false;
+            @autoreleasepool {
+                dl->_kept = display.wallpaperImage(name, dl->_kept, bounds.size, ^(CGImageRef picture) {
+                    image = (__bridge id)picture;
+                });
+            }
             NSString *filter = s->args[1] ? @"softLightBlendMode" : nil;
-            NSUInteger count = length / (4 * sizeof(double));
+            BOOL dynamic = (s->flags & 128) != 0;
+            PatternFit fit = {0};
+            NSUInteger count = 0;
+            if (image) {
+                CGImageRef picture = (__bridge CGImageRef)image;
+                size_t width = CGImageGetWidth(picture), height = CGImageGetHeight(picture);
+                if (dynamic && loom_ca_pattern_fit) {
+                    fit = loom_ca_pattern_fit(s->args[4], s->args[5], width, height, s->flags);
+                    count = fit.count;
+                } else if (!dynamic && loom_ca_bitmap_info && loom_ca_bitmap_info(0,display->_presentingPage,(uint32_t)s->args[2],width,height).width) {
+                    count = length / (4 * sizeof(double));
+                }
+            }
             NSArray<CALayer *> *kept = wallpaperTiles(layer,YES);
             NSMutableArray<CALayer *> *tiles = [NSMutableArray arrayWithArray:wallpaperTiles(layer,NO)];
             for (NSUInteger i = 0; i < count; i++) {
                 double rect[4];
-                memcpy(rect,bytes + i * sizeof(rect),sizeof(rect));
+                if (dynamic) {
+                    rect[0] = s->args[2] + fit.first[0] + i * fit.first[2];
+                    rect[1] = s->args[3] + fit.first[1];
+                    rect[2] = fit.first[2];
+                    rect[3] = fit.first[3];
+                } else {
+                    memcpy(rect,bytes + i * sizeof(rect),sizeof(rect));
+                }
                 CALayer *tile = i < kept.count ? kept[i] : CALayer.layer;
                 if (i >= kept.count) tile.name = @"tile";
                 tile.frame = CGRectMake(bounds.origin.x + rect[0],bounds.origin.y + rect[1],rect[2],rect[3]);

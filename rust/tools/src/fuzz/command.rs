@@ -25,15 +25,32 @@ pub fn handles(args: &[String]) -> bool {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    ExitCode::from(run_host(args, None, None))
+}
+
+pub fn run_host(args: &[String], directory: Option<&str>, prelude: Option<&str>) -> u8 {
+    let targets = if args.first().is_some_and(|arg| arg == "fuzz") {
+        option("--targets", args).and_then(Target::list).unwrap_or_else(|| Target::ALL.to_vec())
+    } else {
+        args.get(1).and_then(|name| Target::named(name)).into_iter().collect()
+    };
+    let corpus = super::HostCorpus::load(&targets, option("--repo", args), directory, prelude);
+    let previous = super::HOST.replace(corpus);
+    let result = run_code(args);
+    super::HOST.set(previous);
+    result
+}
+
+fn run_code(args: &[String]) -> u8 {
     match args.first().map(String::as_str) {
         Some("fuzz") => {
             let executable = env::current_exe().unwrap_or_else(|_| PathBuf::from(&args[0]));
             let result = run_fuzz(args, &executable, &mut |line| println!("{line}"));
             eprint!("{}", result.stderr);
-            ExitCode::from(result.exit_code)
+            result.exit_code
         }
-        Some("fuzz-input") => ExitCode::from(print_inputs(args)),
-        _ => ExitCode::from(run_child(args)),
+        Some("fuzz-input") => print_inputs(args),
+        _ => run_child(args),
     }
 }
 
@@ -63,7 +80,8 @@ pub fn run_fuzz(args: &[String], executable: &std::path::Path, log: &mut dyn FnM
     let out = option("--out", args).map(PathBuf::from).unwrap_or_else(|| env::temp_dir().join("loom-fuzz"));
     let names = targets.iter().map(|target| target.name()).collect::<Vec<_>>().join(", ");
     log(&format!("fuzzing {names} with seed {seed}; failures go to {}", out.display()));
-    let failures = driver::run(executable, &[], &targets, seconds, seed, &out, 10.0, 400, log);
+    let extra = option("--repo", args).map(|root| vec!["--repo".into(), root.to_owned()]).unwrap_or_default();
+    let failures = driver::run(executable, &extra, &targets, seconds, seed, &out, 10.0, 400, log);
     RunResult { exit_code: u8::from(!failures.is_empty()), stderr: String::new() }
 }
 

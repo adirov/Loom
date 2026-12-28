@@ -86,9 +86,7 @@ extension LoomInteractionHost {
         }
     }
 
-    func applyInteractionHidden() {
-        for id in interactionHidden { concealElement(true, id: id) }
-    }
+    func applyInteractionHidden() { for id in interactionHidden { concealElement(true, id: id) } }
 
     private func forgetInteractionProxy(_ proxy: Proxy, id: String) {
         proxy.detach()
@@ -96,10 +94,7 @@ extension LoomInteractionHost {
     }
 
     private func conceal(_ hidden: Bool, id: String) {
-        var ids: Set<String> = []
-        swap(&ids, &interactionHidden)
-        LoomInteractionRules.conceal(id, hidden, in: &ids)
-        swap(&ids, &interactionHidden)
+        LoomInteractionRules.conceal(id, hidden, in: &interactionHidden)
     }
 
     private func concealElement(_ hidden: Bool, id: String) {
@@ -113,7 +108,10 @@ public extension LoomView {
         if showsRustRows {
             let scale = scale ?? max(1, window?.backingScaleFactor ?? themeScale)
             guard let frame = displayedPart(id: id)?.frame, let root = layer, LoomElementPicturePlan.fits(frame.size, scale: scale) else { return nil }
-            return LoomLayerSnapshot.image(of: attachmentLayers(id: id), in: frame, relativeTo: root, scale: scale)
+            let layers = attachmentLayers(id: id), held = interactionHidden.contains(id) ? layers.filter(\.isHidden) : []
+            return LoomInteractionRules.whileShown(!held.isEmpty, { hidden in LoomLayerTransaction.still { held.forEach { $0.isHidden = hidden } } }) {
+                LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: root, scale: scale)
+            }
         }
         #endif
         prepareRenderedImage()

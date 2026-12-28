@@ -1,0 +1,15 @@
+title "Settings"
+state notifications = true
+state items = [["id": 1, "title": "One"]]
+state query = ""
+component Row(title, value = "") {
+    HStack { Text(title); Spacer(); Text(value).color(.secondary) }.padding(h: 12, v: 8)
+}
+VStack(spacing: 12, alignment: .leading) {
+    Text("Hello \(count(items))").font(.title)
+    Toggle(isOn: $notifications)
+    TextField("Search", text: $query).limit(20)
+    Button("Add") { withAnimation { items.append(["id": count(items) + 1, "title": "Two"]) } }
+    if notifications { Text("On").transition(.fade) } else { Text("Off") }
+    for item, i in items key item.id { Row(title: item.title, value: "#\(i)").onTap { items.remove(at: i) } }
+}.padding(16).background(.surface)

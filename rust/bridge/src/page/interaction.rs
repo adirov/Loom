@@ -164,8 +164,9 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     };
     let host = TYPING.get();
     let rules = Segmented(host.map_or(character_ends, |host| host.clusters));
+    let selected = press.is_some_and(|p| p.clicks == 1 && !p.extends) && live.page.field_edit().is_some_and(|edit| !edit.selection().is_empty() && edit.marked().is_none());
     let rows = host
-        .filter(|_| matches!(input, Typed::Key { .. }))
+        .filter(|_| selected || matches!(input, Typed::Key { .. }))
         .zip(live.page.snapshot().ok())
         .map(|(host, snap)| (host.rows)(snap.layout))
         .unwrap_or_default();
@@ -179,14 +180,16 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     if live.metrics.missing {
         return None;
     }
-    if let Some(Press { point, clicks, extends }) = press.filter(|_| outcome.handled && live.page.entry_frame().is_none() && live.page.code_caret(None).is_none()) {
+    if let Some(press @ Press { point, clicks, extends }) = press.filter(|_| outcome.handled && live.page.entry_frame().is_none() && live.page.code_caret(None).is_none()) {
         let single = clicks <= 1;
         live.page.press_field(room, focused, true, surface.now);
         if let Some(offset) = host.and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, !single)) {
-            let input = if extends && single { Typed::Reach(offset) } else { Typed::Caret { offset, clicks } };
-            live.page
-                .type_into(input, &rules, &rows, system, surface, &mut live.metrics)
-                .ok()?;
+            let moving = selected && focused == live.page.focused_identity()
+                && live.page.typing().is_some_and(|field| field.hold_selection(press, offset, &rows));
+            if !moving {
+                let input = if extends && single { Typed::Reach(offset) } else { Typed::Caret { offset, clicks } };
+                live.page.type_into(input, &rules, &rows, system, surface, &mut live.metrics).ok()?;
+            }
         }
     }
     live.surface = surface;
@@ -250,18 +253,30 @@ pub(super) fn select_to(live: &mut super::LivePage, point: Point, surface: Surfa
     type_into(live, Typed::Reach(offset), surface).map(|_| ())
 }
 
-fn follow_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface) {
+fn follow_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface, modifiers: u32) -> Option<Vec<u8>> {
     match *event {
         Control::MovePress { point, .. } => {
-            select_to(live, point, surface);
+            if !live.page.typing().is_some_and(|field| field.lift_text(point)) {
+                select_to(live, point, surface);
+            }
+        }
+        Control::Release { point, .. } if live.page.typing().is_some_and(|field| field.holds_text()) => {
+            let offset = live.page.text_drop_at(point).ok().flatten().and_then(|hit| {
+                let layout = live.page.snapshot().ok()?.layout;
+                if layout.focused_field()?.0 != hit.instance { return None }
+                (TYPING.get()?.spot)(layout, point, false)
+            });
+            let flags = ((modifiers & 4) << 17) | ((modifiers & 16) << 16);
+            return type_into(live, Typed::Drop { point, offset, flags }, surface);
         }
         Control::Release { .. } | Control::CancelPress => {
             if let Some(typing) = live.page.typing() {
-                typing.drag.release();
+                typing.release_press();
             }
         }
         _ => {}
     }
+    None
 }
 
 pub(super) fn slide(scroll: Input<'_>, distance: Input<'_>) -> Option<Option<(u32, f64)>> {
@@ -473,7 +488,12 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let total = live.metrics.size_with(&updates, reset)?;
             live.library.replace(library::Replies::read(replies)?)?;
             live.metrics.install(updates, reset, total);
-            events.iter().for_each(|input| follow_press(live, &input.event, surface));
+            let mut moved = None;
+            for input in &events {
+                if let Some(edit) = follow_press(live, &input.event, surface, modifiers) {
+                    moved = Some(edit);
+                }
+            }
             let result =
                 live.page
                     .step_inputs(&[], &events, surface, &mut live.metrics, |_, local, _| {
@@ -521,6 +541,10 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             for (tag, instance) in looks {
                 w.byte(tag)?;
                 w.u32(instance.unwrap_or(u32::MAX))?;
+            }
+            if let Some(answer) = moved {
+                w.byte(2)?;
+                w.put(&answer[4..])?;
             }
             live.select_text(&events, modifiers, &mut w)?;
             if changed && live.metrics.hosted.is_some() {

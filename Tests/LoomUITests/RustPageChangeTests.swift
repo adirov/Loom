@@ -787,6 +787,21 @@ final class RustPageChangeTests: XCTestCase {
         for (index, pair) in zip(pictures[0], pictures[1]).enumerated() { XCTAssertLessThan(try differing(pair.0, pair.1), 12, "\(index)"); XCTAssertGreaterThan(try differing(pair.0, pictures[0][(index + 1) % 3]), 100) }
     }
 
+    func testAViewOfTheAppTakesItsOwnOpacityOnceAsInSwift() throws {
+        final class Icon: EmptyControl { override func update(_ element: Element, theme: LoomTheme, animated: Bool) { view.alphaValue = element.style.opacity } }
+        let source = "state volume = 1.0\nZStack { ZStack { Media(\"on\").opacity(volume > 0 ? 1 : 0)\nMedia(\"off\").opacity(volume > 0 ? 0 : 1) }.opacity(0.5) }.frame(width: 60, height: 60)"
+        try inBothDisplays(trial: true) { rust in
+            for follows in [false, true] {
+                let icons = ["on", "off"].map { ($0, Icon(layerBacked: true, followsOpacity: follows)) }
+                let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 60, height: 60), media: { e, _ in icons.first { $0.0 == e.style.image }?.1 })
+                for volume in [1.0, 0, 1] {
+                    view.publish("volume", .double(volume)); view.updateNow(); flush(view); XCTAssertEqual(view.rustDeferredLayout, rust)
+                    XCTAssertEqual(icons.map { $0.1.view.layer?.opacity }, [volume, 1 - volume].map { Float($0 * (follows ? 0.5 : 1)) }, "rust \(rust) \(follows) \(volume)")
+                }
+            }
+        }
+    }
+
     func testSlotsInAPagerMoveWithItsPages() throws {
         try inBothDisplays(trial: true) { rust in
             let slots = try ["one", "two"].map { ($0, LoomViewSlot(LoomView(document: try LoomCompiler.compile("Rect().fill(\"#ff0000\").fillWidth().fillHeight()"), frame: .zero, trust: .app))) }

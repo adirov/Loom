@@ -145,7 +145,7 @@ impl Painter<'_> {
         let [tl, tr, br, bl] = shape.radii;
         let radii = [tl, tr, bl, br];
         let radius = radii.into_iter().fold(0., f64::max);
-        let masked = bounds.needs_contour() || radii.iter().any(|&r| r != radius && r != 0.);
+        let masked = bounds.needs_contour() || radii.iter().any(|&r| r != radius && r != 0.) || (fractional && radius > 0.);
         let clip = CornerClip {
             frame,
             radius,

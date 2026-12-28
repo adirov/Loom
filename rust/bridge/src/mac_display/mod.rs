@@ -597,7 +597,7 @@ fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
 const LOWER_ROOT: u64 = u64::MAX;
 const UPPER_ROOT: u64 = u64::MAX - 1;
 const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
-const MOST_ROUTES: usize = 64;
+pub(crate) const MOST_ROUTES: usize = 64;
 const LAYER_BLUR: u32 = 2;
 const PINNED: u32 = 43;
 const DISPLACEMENT: u32 = 44;
@@ -2772,15 +2772,6 @@ impl Presenter {
                 }
                 Step::Pattern { shell, pattern, frame } => {
                     let pattern = scene.patterns.get(pattern as usize)?;
-                    let Some(size) = pattern.size else {
-                        self.reason = format!("Missing wallpaper image size at element {}", cmd.element);
-                        return None;
-                    };
-                    let tiles = pattern.tiles(size, frame);
-                    if tiles.is_empty() {
-                        self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
-                        return None;
-                    }
                     let shell = snap_shell(shell);
                     style.kind = 42;
                     style.shell(shell);
@@ -2795,16 +2786,21 @@ impl Presenter {
                     if let Some(name) = &pattern.name {
                         node.name = name.to_string();
                     }
-                    if node.operands.capacity() == 0 {
-                        node.operands = tree.take_operands();
-                    }
-                    for tile in tiles {
-                        node.operands.extend([
-                            tile.x - shell.frame.x,
-                            tile.y - shell.frame.y,
-                            tile.width,
-                            tile.height,
-                        ]);
+                    if let Some(size) = pattern.size {
+                        let tiles = pattern.tiles(size, frame);
+                        if tiles.is_empty() {
+                            self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
+                            return None;
+                        }
+                        if node.operands.capacity() == 0 {
+                            node.operands = tree.take_operands();
+                        }
+                        for tile in tiles {
+                            node.operands.extend([tile.x - shell.frame.x, tile.y - shell.frame.y, tile.width, tile.height]);
+                        }
+                    } else {
+                        style.flags |= 128 | u32::from(pattern.tiled) << 8 | u32::from(pattern.from_bottom) << 9;
+                        style.args[2..].copy_from_slice(&[frame.x - shell.frame.x, frame.y - shell.frame.y, frame.width, frame.height]);
                     }
                 }
             }
@@ -3049,7 +3045,7 @@ pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option
     nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
 }
 
-fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u32) -> Frame {
+pub(crate) fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u32) -> Frame {
     let mut frame = tree.n(element).frame;
     let mut at = tree.n(element).parent;
     while at != loom_runtime::layout::tree::NIL {

@@ -84,7 +84,7 @@ final class Documents {
         guard reader != nil else { return }
         for layer in layers { layer.document.acceptsFocus = layer.hasKeys }
         followKeys()
-        window.title = layers.last?.screen.title ?? ""
+        window.title = (layers.last { $0 is DocumentPage } ?? layers.first)?.screen.title ?? ""
         loom_host_redraw()
     }
 

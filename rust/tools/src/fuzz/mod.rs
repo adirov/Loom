@@ -5,6 +5,7 @@ mod corpora;
 mod files;
 mod grammar;
 mod models;
+mod page;
 mod rng;
 mod samples;
 mod vm;
@@ -16,7 +17,7 @@ pub use rng::Rng;
 
 use loom_compiler::libraries::Libraries;
 use loom_compiler::{Options, Trust, formatter};
-use loom_runtime::binary::DecodeProfile;
+use loom_runtime::model::Trust as PageTrust;
 use std::sync::{LazyLock, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +216,45 @@ fn options(trust: Trust) -> Options<'static> {
     Options { trust, prelude: None, libraries: libraries(), resolver: None, source_id: None, lints: true, pixels: false }
 }
 
+#[derive(Default)]
+struct HostCorpus {
+    documents: Vec<Vec<u8>>,
+    regressions: Vec<String>,
+    prelude: Option<loom_compiler::Prelude>,
+}
+
+thread_local! {
+    static HOST: std::cell::RefCell<HostCorpus> = Default::default();
+}
+
+impl HostCorpus {
+    fn load(targets: &[Target], root: Option<&str>, directory: Option<&str>, prelude: Option<&str>) -> Self {
+        let mut host = Self::default();
+        let sources = targets.contains(&Target::Compiler) || targets.contains(&Target::Runtime);
+        if !sources && !targets.contains(&Target::Decoder) {
+            return host;
+        }
+        host.prelude = prelude.and_then(|text| loom_compiler::Prelude::parse(text).ok());
+        let Some(root) = root.map(std::path::Path::new) else { return host };
+        let read = |path: std::path::PathBuf| String::from_utf8(crate::files::bytes(&path, 1 << 20, true).ok()?).ok();
+        if sources && let Some(directory) = directory && let Ok(entries) = std::fs::read_dir(root.join(directory)) {
+            let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|s| s == "loom")).collect();
+            paths.sort();
+            host.regressions = paths.into_iter().filter_map(read).collect();
+        }
+        if targets.contains(&Target::Decoder) {
+            let mut paths: Vec<_> = crate::files::screens(root, true).into_values().collect();
+            paths.sort();
+            let config = Options { prelude: host.prelude.as_ref(), ..options(Trust::App) };
+            host.documents = paths.into_iter().filter_map(read)
+                .filter_map(|source| loom_compiler::compile(&source, &config).ok())
+                .filter_map(|compiled| compiled.document.encoded().ok())
+                .collect();
+        }
+        host
+    }
+}
+
 fn corpus() -> &'static [Vec<u8>] {
     static CORPUS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
     CORPUS.get_or_init(|| {
@@ -235,22 +275,30 @@ pub fn input(target: Target, seed: u64, iteration: i64) -> Option<Vec<u8>> {
     Some(match target {
         Target::Decoder => {
             let corpus = corpus();
-            let valid = if corpus.is_empty() { Vec::new() } else { corpus[rng.below(corpus.len())].clone() };
-            mutate(&valid, &mut rng)
+            HOST.with_borrow(|host| {
+                let count = corpus.len() + host.documents.len();
+                let valid = (count > 0).then(|| corpus.iter().chain(&host.documents).nth(rng.below(count))).flatten();
+                mutate(valid.map_or(&[], Vec::as_slice), &mut rng)
+            })
         }
         Target::Compiler => {
             if is_multiple(iteration, 2) {
                 return Some(token_soup(&mut rng).into_bytes());
             }
-            let mut sources: Vec<&str> = samples::SAMPLES.to_vec();
-            sources.push(samples::PLUGIN);
-            let source = sources[rng.below(sources.len())];
-            mutate(source.as_bytes(), &mut rng)
+            HOST.with_borrow(|host| {
+                let index = rng.below(samples::SAMPLES.len() + 1 + host.regressions.len());
+                let source = samples::SAMPLES.iter().copied().chain([samples::PLUGIN])
+                    .chain(host.regressions.iter().map(String::as_str)).nth(index).unwrap();
+                mutate(source.as_bytes(), &mut rng)
+            })
         }
         Target::Runtime => {
             if is_multiple(iteration, 10) {
-                let sources = [samples::PLUGIN];
-                return Some(sources[rng.below(sources.len())].as_bytes().to_vec());
+                return HOST.with_borrow(|host| {
+                    let index = rng.below(1 + host.regressions.len());
+                    let source = if index == 0 { samples::PLUGIN } else { &host.regressions[index - 1] };
+                    Some(source.as_bytes().to_vec())
+                });
             }
             let mut grammar = grammar::Grammar::new(rng);
             let program = grammar.program().into_bytes();
@@ -299,7 +347,7 @@ pub fn run_case(target: Target, seed: u64, iteration: i64) {
 fn execute(target: Target, data: &[u8], rng: &mut Rng) {
     match target {
         Target::Decoder => {
-            let _ = loom_runtime::document::decode(data, DecodeProfile::Standard);
+            page::exercise(data, PageTrust::Untrusted, rng);
         }
         Target::Compiler | Target::Runtime => {
             let source = String::from_utf8_lossy(data);
@@ -308,11 +356,15 @@ fn execute(target: Target, data: &[u8], rng: &mut Rng) {
                 let _ = formatter::format(&source, "    ", 0);
                 rng.below(source.encode_utf16().count() + 1);
             }
-            let _prelude = target == Target::Runtime || rng.chance(25);
-            if let Ok(compiled) = loom_compiler::compile(&source, &options(Trust::User))
+            let with_prelude = target == Target::Runtime || rng.chance(25);
+            let result = HOST.with_borrow(|host| {
+                let prelude = if with_prelude { host.prelude.as_ref() } else { None };
+                loom_compiler::compile(&source, &Options { prelude, ..options(Trust::User) })
+            });
+            if let Ok(compiled) = result
                 && let Ok(bytes) = compiled.document.encoded()
             {
-                let _ = loom_runtime::document::decode(&bytes, DecodeProfile::Standard);
+                page::exercise(&bytes, PageTrust::User, rng);
             }
         }
         Target::Json => {

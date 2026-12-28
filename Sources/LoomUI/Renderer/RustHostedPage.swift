@@ -129,18 +129,6 @@ final class RustHostedPage {
         return data
     }
 
-    func point(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> (redraws: Bool, cursor: UInt32??) {
-        guard let data = send(events, at: p, modifiers: modifiers), data.count >= 9 else { return (false, nil) }
-        let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
-        let looks = Int(number(5))
-        var cursor: UInt32??
-        for start in stride(from: 9, to: 9 + 5 * looks, by: 5) where data[start] == 4 {
-            let kind = number(start + 1)
-            cursor = .some(kind == .max ? nil : kind)
-        }
-        return (data.count > 9 + 5 * looks, cursor)
-    }
-
     private func places(_ runtime: LoomRuntime) -> [(element: Element, place: LoomRustPlace)] {
         var known: [Int32: [Element]] = [:]
         runtime.root.forEachInSubtree { if $0.kind.isScroll { known[$0.node, default: []].append($0) } }

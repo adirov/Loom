@@ -2976,7 +2976,7 @@ public final class LoomRuntime {
     @discardableResult
     public func set(slot: Int, _ value: Value) -> Bool {
         guard !isPreparingLazyRowResource, document.state.indices.contains(slot) else { return false }
-        if let pageSession { return pageSession.send([.int(0), .int(slot), value]).contains(slot) }
+        if let pageSession { return pageSession.send([.int(0), .int(slot), value] + (askedCurve?.event ?? [])).contains(slot) }
         var size: Int?
         if trust < .app {
             guard !running || lastActionError == nil else { return false }
@@ -3118,7 +3118,7 @@ public final class LoomRuntime {
                 case let .move(key, to, from): return .list([.int(4), key, .int(to), from.map(Value.int) ?? .null])
                 }
             }
-            return pageSession.send([.int(7), .int(slot), field.map(Value.string) ?? .null, .null, .list(changes)]).contains(slot)
+            return pageSession.send([.int(7), .int(slot), field.map(Value.string) ?? .null, .null, .list(changes)] + (askedCurve?.event ?? [])).contains(slot)
         }
         let target = ListTarget(slot: slot, field: field)
         let needsFullReconcile = changedSlots.contains(slot) && pendingListOps[target] == nil
@@ -3801,7 +3801,7 @@ public final class LoomRuntime {
     }
 
     private func dispatchAction(_ action: Int32, on element: Element?, locals: [Value]) {
-        if let pageSession { pageSession.send([.int(9), .int(Int(action)), .list(locals)]); return }
+        if let pageSession { pageSession.send([.int(9), .int(Int(action)), .list(locals)] + (askedCurve?.event ?? [])); return }
         let act = document.actions[Int(action)]
         if act.isAsync { performAsync(action: action, on: element, initialLocals: locals) }
         else { runTurn(act.ops, locals: locals) }
@@ -4538,7 +4538,7 @@ public final class LoomRuntime {
     package func takeRustEvents() -> [Value] {
         defer { setRustSync(rustSyncing) }
         guard rustRefreshes || !rustDirtySlots.isEmpty else { return [] }
-        let time: [Value] = rustCurve.map { [.list([.int(11), .double($0.duration), .double($0.delay)] + $0.kind.values)] } ?? []
+        let time: [Value] = rustCurve.map { [.list($0.event)] } ?? []
         let edits = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
         return time + edits + rustFullSlots.slots.filter(slots.indices.contains).map { .list([.int(0), .int($0), slots[$0]]) } + (rustRefreshes ? [.list([.int(10)])] : [])
     }
@@ -4650,12 +4650,18 @@ public final class LoomRuntime {
         return result
     }
 
+    private var askedCurve: LoomCurve? {
+        guard pendingAnimation > 0 else { return nil }
+        var curve = LoomUpdateChange.curve(pendingAnimationCurve, duration: pendingAnimation)
+        curve.duration = pendingAnimation
+        return curve
+    }
+
     private func takeAnimation() -> (duration: Double, curve: LoomCurve?) {
         defer { (pendingAnimation, pendingAnimationCurve) = (0, nil) }
-        guard pendingAnimation > 0 else { return (0, nil) }
-        pendingAnimationCurve?.duration = pendingAnimation
-        if rustSyncing || pageSession != nil, pendingAnimation > rustCurve?.duration ?? 0 { rustCurve = LoomUpdateChange.curve(pendingAnimationCurve, duration: pendingAnimation) }
-        return (pendingAnimation, pendingAnimationCurve)
+        guard let curve = askedCurve else { return (0, nil) }
+        if rustSyncing || pageSession != nil, curve.duration > rustCurve?.duration ?? 0 { rustCurve = curve }
+        return (curve.duration, pendingAnimationCurve == nil ? nil : curve)
     }
 
     private func beginMarks() -> UInt32 {

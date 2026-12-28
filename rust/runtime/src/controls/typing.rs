@@ -6,7 +6,9 @@ use super::{
     clipboard::Permissions,
     editing::{Answer, Caret, Context, Editing, PageMetrics, TextGeometry},
     field::{EditKind, FieldEditor, FieldError, Grapheme},
-    field_display::ActiveField,
+    field_display::{ActiveField, FieldSpot},
+    field_spot::contains,
+    text_drag::{Landing, TextDrag, dropped},
     field_drag::FieldDrag,
     input_keys::{System, editor_command, navigation},
     key_entry::Action,
@@ -260,6 +262,7 @@ pub enum Typed<'a> {
     Drag(Press),
     Caret { offset: usize, clicks: i64 },
     Reach(usize),
+    Drop { point: Point, offset: Option<usize>, flags: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -287,10 +290,16 @@ pub struct Outcome<'a> {
     pub reports: Vec<(usize, Report<'a>)>,
 }
 
+enum HeldText {
+    Moving(Box<TextDrag>),
+    Cancelled,
+}
+
 pub struct Typing {
     pub identity: InstanceId,
     pub editor: FieldEditor,
     pub drag: FieldDrag,
+    held_text: Option<HeldText>,
     pub synced: SyncedText,
     editing: Editing,
 }
@@ -316,6 +325,7 @@ impl Typing {
             identity,
             editor: FieldEditor::new(text, multiline, limit, 1),
             drag: FieldDrag::default(),
+            held_text: None,
             synced: SyncedText { text: if secure { String::new() } else { text.to_owned() } },
             editing,
         }
@@ -362,11 +372,44 @@ impl Typing {
             self.editor.edit.reset(text);
         }
         self.drag = FieldDrag::default();
+        self.held_text = None;
         if secure { self.synced.text.clear() } else { text.clone_into(&mut self.synced.text) }
         let edit = &mut self.editor.edit;
         edit.select(0, edit.length());
         self.editing.reset_selection();
         self.keep_side();
+    }
+
+    pub fn hold_selection(&mut self, press: Press, offset: usize, rows: &Rows) -> bool {
+        let edit = &self.editor.edit;
+        if press.clicks != 1 || press.extends || self.secure() || edit.marked().is_some() || edit.selection().is_empty() {
+            return false;
+        }
+        let Some((line, row)) = rows.rows.iter().enumerate().find(|(_, row)| (row.y..row.y + row.height).contains(&press.point.y)) else { return false };
+        let selection = edit.selection();
+        let units = selection.start.max(row.units.start)..selection.end.min(row.units.end);
+        if units.is_empty() || !contains(rows.frame(units, false), press.point) {
+            return false;
+        }
+        let spot = FieldSpot { offset, line, at_glyph: true };
+        self.held_text = Some(HeldText::Moving(Box::new(TextDrag::new(self.identity, spot, press.point, edit))));
+        true
+    }
+
+    pub fn holds_text(&self) -> bool {
+        self.held_text.is_some()
+    }
+
+    pub fn lift_text(&mut self, point: Point) -> bool {
+        if let Some(HeldText::Moving(drag)) = &mut self.held_text {
+            drag.lift(point);
+        }
+        self.holds_text()
+    }
+
+    pub fn release_press(&mut self) {
+        self.held_text = None;
+        self.drag.release();
     }
 
     pub fn apply<'t>(
@@ -380,10 +423,17 @@ impl Typing {
             handled: true,
             ..Outcome::default()
         };
+        if self.holds_text() && !matches!(input, Typed::Drop { .. }) {
+            self.release_press();
+            if matches!(input, Typed::Key { code, .. } if navigation(code) == Some("escape")) {
+                self.held_text = Some(HeldText::Cancelled);
+                return Ok(out);
+            }
+        }
         let keeps_view = match input {
             Typed::Focus(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
-            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark => false,
+            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark | Typed::Drop { .. } => false,
         };
         if !keeps_view {
             self.drag.show_caret();
@@ -436,6 +486,24 @@ impl Typing {
                 edit.select(range.start, range.end);
                 self.editing.reset_selection();
                 self.drag.unit = (clicks > 1 && self.drag.is_held()).then_some((clicks, range));
+            }
+            Typed::Drop { point, offset, flags } => {
+                let held = self.held_text.take();
+                self.drag.release();
+                let edit = &mut self.editor.edit;
+                if let Some(HeldText::Moving(mut drag)) = held && !secure && drag.is_current(Some((self.identity, edit))) {
+                    if !drag.is_active() {
+                        let at = drag.pressed().offset;
+                        edit.select(at, at);
+                    } else if let Some(offset) = offset {
+                        drag.leave(point, flags);
+                        drag.aim(Landing { field: self.identity, spot: FieldSpot { offset, ..drag.pressed() } });
+                        if drag.landing().is_some() && let Some(next) = dropped(edit, rules, drag.text(), offset, drag.moved(), false)? {
+                            *edit = next;
+                        }
+                    }
+                    self.editing.reset_selection();
+                }
             }
             Typed::Drag(_) => {}
             Typed::Reach(offset) => {
@@ -925,6 +993,69 @@ mod tests {
             field.apply(&AsciiCharacters, &rows, System::Linux, input).unwrap();
             let edit = &field.editor.edit;
             assert_eq!((edit.text(), edit.selection(), edit.marked()), (text, selection, marked), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn dragging_the_selection_moves_the_text_once_and_can_be_undone() {
+        use super::Press;
+        for system in [System::Linux, System::Windows] {
+            let area = Frame { x: 0., y: 0., width: 130., height: 24. };
+            let rows = Rows { rows: vec![row(0..10, 0.)], area };
+            for (selected, first, to, flags, expected) in [
+                ([0, 5], 1, 10, 0, " betaalpha"),
+                ([6, 10], 7, 0, 0, "betaalpha "),
+                ([0, 5], 1, 8, 0, " bealphata"),
+                ([5, 0], 1, 10, COMMAND, "alpha betaalpha"),
+            ] {
+                let mut field = Typing::new(InstanceId(1), "alpha beta", false, 0, system);
+                let start = Point { x: first as f64 * 10., y: 10. };
+                let press = Press { point: start, clicks: 1, extends: false };
+                let point = Point { x: to as f64 * 10., y: 10. };
+                field.apply(&AsciiCharacters, &rows, system, Typed::Select(selected)).unwrap();
+                assert!(field.hold_selection(press, first, &rows));
+                assert!(field.lift_text(point));
+                assert_eq!(field.editor.edit.text(), "alpha beta");
+                field.apply(&AsciiCharacters, &rows, system, Typed::Drop { point, offset: Some(to), flags }).unwrap();
+                assert_eq!(field.editor.edit.text(), expected);
+                assert_eq!(field.editor.edit.undo_depth(), 1);
+                field.apply(&AsciiCharacters, &rows, system, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND }).unwrap();
+                assert_eq!(field.editor.edit.text(), "alpha beta");
+            }
+        }
+    }
+
+    #[test]
+    fn a_field_move_leaves_selection_gestures_and_secret_text_alone() {
+        use super::Press;
+        for system in [System::Linux, System::Windows] {
+            let area = Frame { x: 0., y: 0., width: 130., height: 24. };
+            let rows = Rows { rows: vec![row(0..10, 0.)], area };
+            let press = Press { point: Point { x: 12., y: 10. }, clicks: 1, extends: false };
+            let mut field = Typing::new(InstanceId(1), "alpha beta", false, 0, system);
+            let select = Typed::Select([0, 5]);
+            let mut secret = Typing::field(InstanceId(2), "alpha beta", false, 0, system, true);
+            secret.apply(&AsciiCharacters, &rows, system, select).unwrap();
+            assert!(!secret.hold_selection(press, 1, &rows));
+            assert!(!field.hold_selection(press, 1, &rows));
+            field.apply(&AsciiCharacters, &rows, system, select).unwrap();
+            assert!(!field.hold_selection(Press { extends: true, ..press }, 1, &rows));
+            assert!(!field.hold_selection(Press { clicks: 2, ..press }, 1, &rows));
+            assert!(!field.hold_selection(Press { point: Point { x: 99., y: 10. }, ..press }, 10, &rows));
+            assert!(field.hold_selection(press, 1, &rows));
+            let point = Point { x: 13., y: 10. };
+            assert!(field.lift_text(point));
+            field.apply(&AsciiCharacters, &rows, system, Typed::Drop { point, offset: Some(2), flags: 0 }).unwrap();
+            assert_eq!(field.editor.edit.selection(), 1..1);
+            field.apply(&AsciiCharacters, &rows, system, select).unwrap();
+            assert!(field.hold_selection(press, 1, &rows));
+            assert!(field.lift_text(Point { x: 99., y: 10. }));
+            let escape = Typed::Key { code: 53, letter: None, flags: 0 };
+            assert!(!field.apply(&AsciiCharacters, &rows, system, escape).unwrap().left);
+            field.apply(&AsciiCharacters, &rows, system, Typed::Drop { point, offset: Some(10), flags: 0 }).unwrap();
+            assert!(!field.holds_text());
+            assert_eq!(field.editor.edit.selected(), "alpha");
+            assert_eq!(field.editor.edit.undo_depth(), 0);
         }
     }
 }

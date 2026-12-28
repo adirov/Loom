@@ -82,7 +82,7 @@ final class DocumentQuestion: DocumentCard {
             return false
         }
         func word(_ index: Int, _ usual: String) -> Value { .string(arguments.count > index && !arguments[index].text.isEmpty ? arguments[index].text : usual) }
-        let title = documents.window.title, destructive = arguments.count > 3 && arguments[3].isTruthy
+        let title = documents.top?.screen.title ?? "", destructive = arguments.count > 3 && arguments[3].isTruthy
         let state: [String: Value] = ["title": .string(arguments[0] == .null ? title : arguments[0].text), "text": .string(arguments[1].text), "ok": word(2, "OK"), "cancel": word(4, "Cancel"), "destructive": .bool(destructive)]
         do { try documents.ask(DocumentQuestion(state, title: title, from: screen, answered: answered)) } catch {
             Log.warn("\(error)")

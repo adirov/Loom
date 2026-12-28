@@ -63,9 +63,7 @@ final class GLTFDDSTests: XCTestCase {
         XCTAssertEqual(Array(try GLTFImporter.payload(from: writer.glb()).textures[0].pixels.prefix(4)), [204, 128, 0, 255])
     }
 
-    private let red: [UInt8] = [0, 248, 0, 0, 0, 0, 0, 0]
     private let blue: [UInt8] = [31, 0, 0, 0, 0, 0, 0, 0]
-    private let green: [UInt8] = [224, 7, 0, 0, 0, 0, 0, 0]
 
     func testPNGSourceStillWinsAndDataURIsCanSupplyMetalAndRoughness() throws {
         let dds = file(blue)

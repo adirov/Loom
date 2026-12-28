@@ -67,6 +67,18 @@ final class CardTests: DocumentsCase {
         XCTAssertEqual(Desktop.card?.box, frame)
     }
 
+    func testACardLeavesTheWindowItsName() throws {
+        _ = try openModal("title \"Rows\"\nRect().frame(width: 60, height: 30)")
+        XCTAssertEqual(Desktop.documents?.window.title, "page")
+        XCTAssertTrue(Desktop.close())
+        XCTAssertEqual(Desktop.documents?.window.title, "page")
+    }
+
+    func testAPopoverLeavesTheWindowItsName() throws {
+        _ = try openPopover()
+        XCTAssertEqual(Desktop.documents?.window.title, "page")
+    }
+
     func testAModalFollowsTheHeightOfItsContent() throws {
         let frame = try openModal("""
         title "Rows"

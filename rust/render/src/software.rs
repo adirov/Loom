@@ -210,6 +210,14 @@ impl<'a> Painter<'a> {
                 }
                 Command::Path(i) => self.path(image, i as usize, clip)?,
                 Command::Glass(i) => self.glass(image, self.list.glass[i as usize], clip)?,
+                Command::SegmentPlate(plate) => {
+                    if self.effects {
+                        return Err(PaintError::Unsupported("SegmentsGlass"));
+                    }
+                    if let Some(i) = plate {
+                        self.quad(image, self.list.quads[i as usize], clip)?;
+                    }
+                }
                 Command::Backdrop(i) => {
                     let Backdrop { shape, frost, plate } = self.list.backdrops[i as usize];
                     if !self.effects || !self.frost(image, shape, frost, clip)? {

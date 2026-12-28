@@ -6,7 +6,7 @@ import LoomCoreAnimationCA
 class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, LoomShaderHost, LoomGlassHost {
     weak var hostView: LoomHost?, mediaVisibilityView: LoomHost?
     var mediaOwnerView: LoomHost? { mediaVisibilityView ?? hostView }
-    var theme: LoomTheme { didSet { themeGeneration &+= 1 } }
+    var theme: LoomTheme { didSet { themeGeneration &+= 1; suppliedWallpaper = nil } }
     var isPiece = false
     weak var pieceDriver: LoomFrameDriver?
     var frameDriver: LoomFrameDriver? { pieceDriver ?? hostView as? LoomFrameDriver }
@@ -16,6 +16,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     let boundLayers = LoomThemeBindings<LoomLayer>()
     var themeBindings: [LoomLayer?] { boundLayers.slots }
     var readsThemeWallpaper = false
+    var suppliedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
     var detaches = 0, renders = 0, placements = 0
     var imagesReleased = false
     let root: CALayer

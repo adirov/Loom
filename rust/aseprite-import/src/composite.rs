@@ -162,6 +162,44 @@ impl<'a> Compositor<'a> {
             }
         }
     }
+    fn group_bounds(&self, siblings: &[usize]) -> Option<[usize; 4]> {
+        let mut bounds: Option<[usize; 4]> = None;
+        for &index in siblings {
+            if !self.active[index] {
+                continue;
+            }
+            let node = &self.tree.nodes[index];
+            let child = if node.children.is_empty() {
+                let mut draw_bounds: Option<[usize; 4]> = None;
+                for &draw in &self.layers[index] {
+                    let ox = i64::from(draw.cel.x);
+                    let oy = i64::from(draw.cel.y);
+                    let left = ox.max(0);
+                    let right = (ox + draw.source.width as i64).min(self.doc.width as i64);
+                    let top = oy.max(0);
+                    let bottom = (oy + draw.source.height as i64).min(self.doc.height as i64);
+                    if left >= right || top >= bottom {
+                        continue;
+                    }
+                    let b = [left as usize, top as usize, right as usize, bottom as usize];
+                    draw_bounds = Some(match draw_bounds {
+                        Some([l, t, r, bt]) => [l.min(b[0]), t.min(b[1]), r.max(b[2]), bt.max(b[3])],
+                        None => b,
+                    });
+                }
+                draw_bounds
+            } else {
+                self.group_bounds(&node.children)
+            };
+            if let Some(b) = child {
+                bounds = Some(match bounds {
+                    Some([l, t, r, bt]) => [l.min(b[0]), t.min(b[1]), r.max(b[2]), bt.max(b[3])],
+                    None => b,
+                });
+            }
+        }
+        bounds
+    }
     fn compose(
         &self,
         siblings: &[usize],
@@ -208,14 +246,26 @@ impl<'a> Compositor<'a> {
                 let node = &self.tree.nodes[index];
                 if !node.picture {
                     self.compose(&node.children, canvas, spare)?;
-                } else {
+                } else if let Some([left, top, right, bottom]) = self.group_bounds(&node.children) {
                     let mut picture = spare.pop().unwrap_or_default();
-                    picture.clear();
-                    picture.resize(canvas.len(), 0);
+                    if picture.len() != canvas.len() {
+                        picture.resize(canvas.len(), 0);
+                    }
+                    let w = self.doc.width;
+                    for y in top..bottom {
+                        let start = y * w + left;
+                        picture[start..y * w + right].fill(0);
+                    }
                     self.compose(&node.children, &mut picture, spare)?;
                     let opacity = layer.opacity as f32 / 255.0;
-                    lay(canvas, &picture, opacity, mode);
+                    for y in top..bottom {
+                        let start = y * w + left;
+                        let end = y * w + right;
+                        lay(&mut canvas[start..end], &picture[start..end], opacity, mode);
+                    }
                     spare.push(picture);
+                } else {
+                    self.compose(&node.children, canvas, spare)?;
                 }
             }
         }
@@ -272,16 +322,20 @@ impl Document<'_> {
             layers: vec![Vec::new(); self.layers.len()],
             active: vec![false; self.layers.len()],
         };
+        let same_draw = |a: &Draw<'_>, b: &Draw<'_>| {
+            std::ptr::eq(a.source, b.source)
+                && a.cel.layer == b.cel.layer
+                && a.cel.x == b.cel.x
+                && a.cel.y == b.cel.y
+                && a.cel.opacity == b.cel.opacity
+                && a.cel.z == b.cel.z
+        };
         let mut canvas = vec![0; cells];
         let mut spare = Vec::new();
+        let mut previous: Vec<Draw<'_>> = Vec::new();
+        let mut current: Vec<Draw<'_>> = Vec::new();
         for (i, frame) in self.frames.iter().enumerate() {
-            if i > 0 {
-                canvas.fill(0);
-                state.active.fill(false);
-                for layer in &mut state.layers {
-                    layer.clear()
-                }
-            }
+            current.clear();
             for cel in &frame.cels {
                 if !state.tree.nodes[cel.layer].shown {
                     continue;
@@ -289,17 +343,36 @@ impl Document<'_> {
                 let Some(source) = self.source(cel) else {
                     continue;
                 };
-                state.layers[cel.layer].push(Draw { cel, source });
-                let mut node = Some(cel.layer);
-                while let Some(n) = node {
-                    if state.active[n] {
-                        break;
-                    }
-                    state.active[n] = true;
-                    node = state.tree.nodes[n].parent;
-                }
+                current.push(Draw { cel, source });
             }
-            state.compose(&state.tree.roots, &mut canvas, &mut spare)?;
+            let unchanged = i > 0
+                && previous.len() == current.len()
+                && previous
+                    .iter()
+                    .zip(&current)
+                    .all(|(a, b)| same_draw(a, b));
+            if !unchanged {
+                if i > 0 {
+                    canvas.fill(0);
+                    state.active.fill(false);
+                    for layer in &mut state.layers {
+                        layer.clear()
+                    }
+                }
+                for &draw in &current {
+                    state.layers[draw.cel.layer].push(draw);
+                    let mut node = Some(draw.cel.layer);
+                    while let Some(n) = node {
+                        if state.active[n] {
+                            break;
+                        }
+                        state.active[n] = true;
+                        node = state.tree.nodes[n].parent;
+                    }
+                }
+                state.compose(&state.tree.roots, &mut canvas, &mut spare)?;
+                std::mem::swap(&mut previous, &mut current);
+            }
             visit(i, &canvas);
         }
         Ok(())

@@ -3198,16 +3198,18 @@ impl Painter<'_> {
         if !flat && self.lens(batch, canvas, range.clone(), style) {
             return Ok(());
         }
-        if style.lens && (!batch.effects || flat || !self.scene.allows_lenses())
+        let plain = !batch.effects || flat || !self.scene.allows_lenses();
+        if style.lens && (plain || canvas.flat || !canvas.t.straight())
             && let Some(control) = self.scene.commands.get(range.end)
             && let Step::Control { kind: Kind::Segments, frame } = control.step
             && control.element == self.scene.commands[range.start].element
             && let Some(page) = self.layout
             && let Some(color) = page.segment_plate(control.element)
         {
-            if page.paint(control.element).background.shown().is_some() {
+            if plain && page.paint(control.element).background.shown().is_some() {
                 return Ok(());
             }
+            let color = if plain { color } else { page.theme.token("surface") };
             return fill(batch, canvas, BoxShape { frame, radii: [(frame.height / 2.) as f32; 4], smooth: false }, color);
         }
         let mut panel = Quad::default();
@@ -3503,6 +3505,32 @@ fn segments_without_a_backdrop_use_the_surface_when_effects_are_off() {
     let host::Shape::Quad(bounds, radii, host::Fill::Solid(ink), ..) = &item.shape else { panic!("expected a solid plate") };
     assert_eq!(radii.top_left, bounds.size.height / 2.);
     assert_eq!(u32::from(gpui::Rgba::from(*ink)), packed(snapshot.layout.theme.token("surface"), 1.));
+}
+
+#[cfg(feature = "capture")]
+#[test]
+fn rotated_segments_use_the_surface_when_the_lens_cannot_be_drawn() {
+    let _guard = crate::desktop::media::tests::exclusive();
+    desktop_lens::tests::with_page(include_str!("../runtime/tests/fixtures/choices.txt"), 180., 300., |page| {
+        let snapshot = page.snapshot().unwrap();
+        let mut drawing = Scene::default();
+        let scene = snapshot.layout.native_display_scene(snapshot.display, &mut drawing).unwrap();
+        let (range, style) = scene.glass[0];
+        let start = range.start as usize;
+        let input = RuntimeFrame { display: snapshot.display, resources: snapshot.layout };
+        let turn = Affine { a: 0., b: 1., c: -1., d: 0., tx: 180., ty: 0. };
+        let (mut painter, canvas) = Painter::new(input, scene, turn, 1.).unwrap();
+        let mut local = host::Stage::default();
+        host::swap(&mut local);
+        host::begin(host::rect(0., 0., 180., 300.), 1.);
+        painter.glass(&mut Batch::new(DisplayList::default(), true), canvas, start..start + range.count as usize, style).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let [item] = built.items() else { panic!("expected a single rotated plate") };
+        let host::Shape::Path(_, host::Fill::Solid(ink)) = &item.shape else { panic!("expected a solid path") };
+        assert_eq!(u32::from(gpui::Rgba::from(*ink)), packed(snapshot.layout.theme.token("surface"), 1.));
+        Some(())
+    }).unwrap();
 }
 
 #[cfg(feature = "capture")]
