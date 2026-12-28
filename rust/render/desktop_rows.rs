@@ -1287,13 +1287,20 @@ pub(super) fn shape<'a>(
             let id = block.handle();
             for (line, row) in rows.iter().enumerate() {
                 let baseline = laid.grid.baseline(line);
+                let width = block.measured_line(line as u32, false)?.width;
+                let left = match alignment {
+                    loom_render::runtime::Align::Center => origin[0] + (measured.answer(true).size.width - width).max(0.) / 2.,
+                    loom_render::runtime::Align::End => request.inner.x + (request.inner.width - width).max(0.),
+                    _ => origin[0],
+                };
+                let origin = [left, origin[1]];
                 output.line(loom_render::list::TextLine {
                     opacity: 0.,
                     ..loom_render::list::TextLine::placed(id, loom_render::text::PlacedLine { line, x: 0., baseline }, origin)?
                 })?;
                 let y = origin[1] + baseline - dots.rise - radius;
                 let x = |byte| f64::from(crate::desktop::text::loom_text_x(id, line as u32, byte));
-                for byte in (0..row.bytes.count).step_by("•".len()) {
+                for byte in (row.bytes.start..row.bytes.start + row.bytes.count).step_by("•".len()) {
                     let left = origin[0] + (x(byte) + x(byte + "•".len() as u32)) / 2. - radius;
                     if left >= request.inner.x + request.inner.width {
                         break;

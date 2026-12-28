@@ -77,6 +77,17 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
+    func testEveryLineOfAHiddenTextHasItsDots() throws {
+        for note in ["hello wonderful world of things and more", "שלום עולם שלום עולם שלום עולם"] {
+            let fields = ["", ".textAlign(\"center\")", ".textAlign(\"end\")"].map { "TextField(\"Note\", text: $note).secure().lineLimit(4)\($0).frame(width: 123)" }
+            let source = "state count = 0\nstate note = \"\(note)\"\nHStack { \(fields.joined(separator: "; ")) }"
+            try compare(note) { _ in
+                let screen = try open(source, CGSize(width: 440, height: 100))
+                return (try pictureData(screen), [screen], 0)
+            }
+        }
+    }
+
     func testARustPageInAPartOfAnotherPageDrawsAsSwiftAndTakesPresses() throws {
         try compare { _ in
             let part = try open(counter(200), CGSize(width: 240, height: 160))
