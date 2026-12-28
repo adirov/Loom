@@ -1,0 +1,9 @@
+state name = ""
+state about = ""
+ScrollView {
+    VStack(spacing: 8) {
+        TextField("Name", text: $name).id("name").frame(height: 32)
+        if name != "" { Text("Hello, \(name)") }
+        TextField("About", text: $about).id("about").frame(height: 32)
+    }.padding(20)
+}.fillWidth().fillHeight()

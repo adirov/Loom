@@ -20,8 +20,19 @@ pub struct Host;
 impl AccessHost for Host {}
 impl TextHost for Host {
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
-        let width = item.text.chars().count() as f64 * 8.;
-        let lines = (width / max_width.max(8.)).ceil().max(1.);
+        let widths = item
+            .text
+            .split('\n')
+            .map(|line| line.chars().count() as f64 * 8.);
+        let (width, mut lines) = widths.fold((0_f64, 0.), |(widest, lines), width| {
+            (
+                widest.max(width),
+                lines + (width / max_width.max(8.)).ceil().max(1.),
+            )
+        });
+        if item.line_limit > 0 {
+            lines = lines.min(item.line_limit as f64);
+        }
         TextAnswer {
             size: Size {
                 width: width.min(max_width),
@@ -29,6 +40,15 @@ impl TextHost for Host {
             },
             reusable: true,
         }
+    }
+    fn field_prompt(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        _: &Session<'_>,
+        _: &[EvaluatedProperty],
+    ) -> Option<TextAnswer> {
+        Some(self.text(item, width))
     }
     fn image(&mut self, _: &str) -> Size {
         Size::default()

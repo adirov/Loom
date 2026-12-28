@@ -4,11 +4,12 @@ use crate::{
 };
 pub use loom_runtime::controls::field_capture::empty_host_slot;
 pub use loom_runtime::{
-    access::AccessHost,
+    access::{AccessHost, SpokenField},
     controls::{
         Point,
         actions::Tap,
         batch::{Input as PageInput, TimedInput},
+        wheel::Phase as WheelPhase,
     },
     display::{Display, DisplayLayer, FlightGroup, Grid, KeptRange, Op, Pose, Rgba, Speck, Theme},
     layout::page::PageLayout,
@@ -128,8 +129,8 @@ pub trait Bindings {
     fn search_shift(&self, _layer: &DisplayLayer) -> Result<f64, Error> {
         Ok(0.)
     }
-    fn text_fade(&self, _layer: &DisplayLayer) -> Result<Option<crate::page_text::TextFade>, Error> {
-        Ok(None)
+    fn text_parts(&self, _layer: &DisplayLayer) -> Result<crate::page_text::TextParts<'_>, Error> {
+        Ok(Default::default())
     }
     fn text_icons(&self, _layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         Ok(&[])

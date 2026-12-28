@@ -1,32 +1,72 @@
 use super::{frame::Writer, host};
 use loom_runtime::{layout::tree::Kind, model::Value, page::Page, session::Session};
 
-pub(super) fn is_slot(session: &Session<'_>, at: usize) -> bool {
+#[derive(Default)]
+struct Ancestry {
+    moves: bool,
+    opacity: f64,
+    scrolls: Vec<u32>,
+    clips: Vec<Clip>,
+}
+
+struct Clip {
+    depth: u32,
+    kind: u8,
+    owner: u32,
+    corners: Value,
+    radius: f64,
+}
+
+fn text<'a>(session: &'a Session<'_>, at: usize, key: u16) -> Option<&'a str> {
+    session.instances().get(at)?.properties.slice(session.properties())?.iter().rev()
+        .find(|p| p.key == key).and_then(|p| match p.value { Value::String(id) => session.values().string(id).ok(), _ => None })
+}
+
+pub(super) fn is_slot(session: &Session<'_>, at: usize) -> bool { ancestry(session, at).is_some() }
+
+fn ancestry(session: &Session<'_>, at: usize) -> Option<Ancestry> {
     let instances = session.instances();
-    let Some(item) = instances.get(at) else { return false };
-    if item.kind != Kind::Media as u8 { return false }
+    if instances.get(at)?.kind != Kind::Media as u8 { return None }
     let values = session.values();
-    let name = |key| item.properties.slice(session.properties())?.iter().rev()
-        .find(|p| p.key == key).and_then(|p| match p.value { Value::String(id) => values.string(id).ok(), _ => None });
-    let Some(key) = name(29).filter(|key| !key.is_empty()) else { return false };
-    let stays = name(48) == Some(key);
+    let key = text(session, at, 29).filter(|key| !key.is_empty())?;
+    let stays = text(session, at, 48) == Some(key);
+    let mut found = Ancestry { opacity: 1., ..Default::default() };
     let mut next = Some(at);
     while let Some(i) = next {
-        let Some(parent) = instances.get(i) else { return false };
-        if matches!(Kind::from_code(parent.kind), Some(Kind::Scroll | Kind::HScroll | Kind::Fits)) { return false }
-        let Some(props) = parent.properties.slice(session.properties()) else { return false };
-        if props.iter().any(|p| match p.key {
-            22 | 46 | 146 | 147 => !matches!(p.value, Value::Int(1) | Value::Double(1.0)),
-            41 | 42 | 58 | 97 | 192 | 201 | 237 | 259 => values.truth(p.value).unwrap_or(true),
-            47 | 77 => !matches!(p.value, Value::Int(0) | Value::Double(0.0)),
-            72 | 78 | 79 | 84 => p.value != Value::Null,
-            73 | 81 | 116 if !stays && i != at => p.value != Value::Null,
-            51 if !stays && i != at => matches!(p.value, Value::String(id) if values.string(id).map_or(true, |t| t.contains('|'))),
-            _ => false,
-        }) { return false }
+        let parent = instances.get(i)?;
+        let props = parent.properties.slice(session.properties())?;
+        let (mut clips, mut pages, mut corners, mut radius) = (false, false, Value::Null, 0.);
+        for p in props {
+            let number = || values.double(p.value);
+            match p.key {
+                22 if i != at => found.opacity *= number()?,
+                19 => radius = number().unwrap_or(0.),
+                109 => corners = p.value,
+                42 => clips = values.truth(p.value).ok()?,
+                192 => pages = values.truth(p.value).ok()?,
+                41 | 58 | 97 | 201 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
+                79 if values.lookup(p.value, "path").is_ok_and(|path| path != Value::Null) => return None,
+                78 if p.value != Value::Null => return None,
+                46 | 146 | 147 => found.moves |= number() != Some(1.),
+                47 | 77 => found.moves |= number() != Some(0.),
+                72 | 84 => found.moves |= p.value != Value::Null,
+                81 | 116 if !stays && i != at => found.moves |= p.value != Value::Null && number() != Some(1.),
+                73 if !stays && i != at && p.value != Value::Null => return None,
+                51 if !stays && i != at && matches!(p.value, Value::String(id) if values.string(id).map_or(true, |t| t.contains('|'))) => return None,
+                _ => {}
+            }
+        }
+        if pages { return None }
+        let kind = Kind::from_code(parent.kind);
+        if kind == Some(Kind::Fits) { return None }
+        if clips && i != at { found.clips.push(Clip { depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, radius }) }
+        if let Some(scroll @ (Kind::Scroll | Kind::HScroll)) = kind {
+            found.scrolls.push(i as u32);
+            found.clips.push(Clip { depth: found.scrolls.len() as u32, kind: 1 + u8::from(scroll == Kind::Scroll), owner: i as u32, corners: Value::Null, radius: 0. });
+        }
         next = parent.parent.map(|n| n as usize);
     }
-    true
+    Some(found)
 }
 
 fn pin(session: &Session<'_>, at: usize) -> u64 {
@@ -54,13 +94,23 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
         let item = page.snapshot().ok()?.session.instances().get(at)?;
         w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
         if item.kind != Kind::Media as u8 { continue }
-        let frame = page.control_frame(at as u32).ok()?;
+        let found = ancestry(page.snapshot().ok()?.session, at)?;
+        let frame = page.inspected_frame(at as u32).ok()?;
+        let clips = found.clips.iter().map(|clip| page.inspected_frame(clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
         let session = page.snapshot().ok()?.session;
         let item = &session.instances()[at];
-        if !is_slot(session, at) { return None }
         w.u32(item.node.0)?;
         w.put(&pin(session, at).to_le_bytes())?;
-        w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+        w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
+        w.byte(found.moves.into())?;
+        w.count(found.scrolls.len())?;
+        for scroll in found.scrolls { w.u32(scroll)?; }
+        w.count(clips.len())?;
+        for (clip, frame) in found.clips.iter().zip(clips) {
+            w.byte(clip.kind)?; w.u32(clip.depth)?;
+            w.floats(&[frame.x, frame.y, frame.width, frame.height, clip.radius])?;
+            w.value(session.values(), clip.corners, 0)?;
+        }
         let locals = session.instance_locals(at as u32)?;
         w.count(locals.len())?;
         for &v in locals { w.value(session.values(), v, 0)?; }

@@ -73,9 +73,6 @@ impl Painter<'_> {
         if shape.radii != [radius; 4] || radius != 0. && shape.smooth {
             return Err(Unsupported("picture corners"));
         }
-        if picture.tint.is_some() {
-            return Err(Unsupported("tinted picture"));
-        }
         let bounds = Edges::frame(shape.frame).device(self.scale, true);
         let rect = Edges::frame(picture.image).device(self.scale, true);
         if !frame_ok(bounds.points(1.)) || !frame_ok(rect.points(1.)) {
@@ -101,17 +98,43 @@ impl Painter<'_> {
                 rows: visible.top as i64..visible.bottom as i64,
             };
             let place = [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32);
+            let tint = picture.tint.map(|rgba| {
+                let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
+                [
+                    b * a * picture.opacity,
+                    g * a * picture.opacity,
+                    r * a * picture.opacity,
+                    a * picture.opacity,
+                ]
+            });
             let draw = |layer: &mut PictureLayer| {
-                layer
-                    .ink()
-                    .canvas_mut()
-                    .draw_bilinear(pixels, &area, place, picture.opacity)
+                if let Some(tint) = tint {
+                    layer.draw_pixels(
+                        pixels,
+                        Frame {
+                            x: f64::from(place[0]),
+                            y: f64::from(place[1]),
+                            width: f64::from(place[2] - place[0]),
+                            height: f64::from(place[3] - place[1]),
+                        },
+                        Affine::IDENTITY,
+                        false,
+                        Some(tint),
+                        None,
+                    )
+                } else {
+                    layer
+                        .ink()
+                        .canvas_mut()
+                        .draw_bilinear(pixels, &area, place, picture.opacity);
+                    Ok(())
+                }
             };
             if radius == 0. {
-                draw(image);
+                draw(image)?;
             } else {
                 let mut rounded = PictureLayer::covering(visible.points(1.))?;
-                draw(&mut rounded);
+                draw(&mut rounded)?;
                 rounded.keep_corners(
                     CornerClip {
                         frame: bounds.intersect(rect).points(1.),

@@ -21,7 +21,7 @@ extension LoomRenderedTextState { var overlays: [CAShapeLayer] { highlights.over
 extension LoomView {
     typealias FindHighlightTarget = CALayer
     func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot {
-        if loomRustControls, let page = rustPage, page.isLive { return page.findText(state, &budget) }
+        if let page = rustPage, page.isLive { return page.findText(state, &budget) }
         let laid = rustPage?.findLayers()
         if laid == nil { wakeSwiftLayout() }
         return Self.collectRenderedText(runtime.root, rootLayer: layer, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor, theme: theme, letters: laid ?? (loomRustControls ? rustPage?.displayedText() : nil))
@@ -107,18 +107,20 @@ extension LoomView {
         }
     }
     func validateFindEntry(_ entry: LoomRenderedTextEntry, element: Element) -> Bool {
-        guard let layer = entry.layer else { return false }
-        if entry.rust { return rustPage?.isLive == true && findClip(in: layer, viewport: false) != nil }
-        guard let box = entry.box, element.textLayout as? TextBox === box else { return false }
-        if let text = layer as? TextLayer {
-            guard text.owner === element, text.displayedBox === box, text.revealed == entry.revealed else { return false }
-        } else if let flat = layer as? FlatLayer {
-            guard flat.generation == entry.flatGeneration, flat.displayedGeneration == flat.generation else { return false }
-        } else { return false }
+        if entry.rust {
+            guard rustPage?.isLive == true else { return false }
+            return entry.layer.map { findClip(in: $0, viewport: false) != nil } ?? true
+        }
+        guard let layer = entry.layer, let box = entry.box, element.textLayout as? TextBox === box else { return false }
+        if let text = layer as? TextLayer { guard text.owner === element, text.displayedBox === box, text.revealed == entry.revealed else { return false } }
+        else if let flat = layer as? FlatLayer { guard flat.generation == entry.flatGeneration, flat.displayedGeneration == flat.generation else { return false } }
+        else { return false }
         return findClip(in: layer, viewport: false) != nil
     }
-    func findClip(in source: CALayer, viewport: Bool) -> CGRect? { Self.findClip(in: source, root: layer, viewport: viewport) }
-    private static func findClip(in source: CALayer, root: CALayer?, viewport: Bool) -> CGRect? {
+    func findClip(in source: CALayer, viewport: Bool, scrolls: Set<ObjectIdentifier>? = nil) -> CGRect? {
+        Self.findClip(in: source, root: layer, viewport: viewport, scrolls: scrolls ?? (rustPage?.isLive == true ? rustPage?.scrollClipLayers() ?? [] : []))
+    }
+    private static func findClip(in source: CALayer, root: CALayer?, viewport: Bool, scrolls: Set<ObjectIdentifier> = []) -> CGRect? {
         guard let root else { return nil }
         let bounds = (source as? TextLayer).map { $0.bounds.insetBy(dx: -$0.rasterOutset.width, dy: -$0.rasterOutset.height) } ?? source.bounds
         let layers = sequence(first: source, next: \.superlayer).lazy.map { ancestor -> FindClipLayer in
@@ -126,7 +128,7 @@ extension LoomView {
             let affine = CATransform3DIsAffine(ancestor.transform), identity = CATransform3DIsIdentity(ancestor.sublayerTransform)
             let isPlain = loomRustControls ? loom_find_plane(ancestor.isHidden, Double(ancestor.opacity), ancestor.mask != nil, shader, filters, affine, identity)
                 : !ancestor.isHidden && ancestor.opacity > 0 && ancestor.mask == nil && !shader && !filters && affine && identity
-            return FindClipLayer(isRoot: ancestor === root, isPlain: isPlain, clips: ancestor.masksToBounds, scrolls: ancestor is ScrollLayer, cornerRadius: ancestor.cornerRadius) {
+            return FindClipLayer(isRoot: ancestor === root, isPlain: isPlain, clips: ancestor.masksToBounds, scrolls: ancestor is ScrollLayer || scrolls.contains(ObjectIdentifier(ancestor)), cornerRadius: ancestor.cornerRadius) {
                 let from = viewport ? (ancestor.presentation() ?? ancestor) : ancestor, to = viewport ? (source.presentation() ?? source) : source
                 return FindClipLayer.Placement(zero: from.convert(CGPoint.zero, to: to), x: from.convert(CGPoint(x: 1, y: 0), to: to),
                                                y: from.convert(CGPoint(x: 0, y: 1), to: to), bounds: from.convert(ancestor.bounds, to: to))

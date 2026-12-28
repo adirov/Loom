@@ -38,17 +38,52 @@ impl Painter<'_> {
         }
         let pen = pen.unwrap_or(Pen { width: 0., cap: Cap::Butt, join: Join::Miter, miter_limit: 4. });
         let device = path.transform.then(Affine { a: self.scale, d: self.scale, ..Affine::IDENTITY });
-        let mut layer = image.empty();
+        if !device.is_finite() {
+            return Err(Error::Geometry.into());
+        }
+        let Some(bounds) = path_bounds(&elements, device) else {
+            return Ok(());
+        };
+        let is_fill = matches!(path.style, PathStyle::Fill { .. });
+        let half = if is_fill { 0. } else { pen.width / 2. * pen.miter_limit.max(1.5) };
+        let pad_x = half * device.a.hypot(device.c) + 1.;
+        let pad_y = half * device.b.hypot(device.d) + 1.;
+        let image_area = image.area();
+        let whole = Edges {
+            left: image_area.columns.start as f64,
+            top: image_area.rows.start as f64,
+            right: image_area.columns.end as f64,
+            bottom: image_area.rows.end as f64,
+        };
+        let limit = clip.intersect(whole);
+        let region = Edges {
+            left: (bounds[0] - pad_x).floor(),
+            top: (bounds[1] - pad_y).floor(),
+            right: (bounds[2] + pad_x).ceil(),
+            bottom: (bounds[3] + pad_y).ceil(),
+        }
+        .intersect(Edges {
+            left: limit.left.floor(),
+            top: limit.top.floor(),
+            right: limit.right.ceil(),
+            bottom: limit.bottom.ceil(),
+        })
+        .intersect(whole);
+        if !region.positive() {
+            return Ok(());
+        }
+        let mut layer = PictureLayer::covering(region.points(1.))?;
         match path.gradient {
             None => layer.draw_path(&elements, device, fill, even_odd, stroke, &pen, 0.0..1.0, &lengths)?,
             Some(gradient) => {
                 // The shape is drawn opaque to say where the colours show.
                 let white = [1.; 4];
-                let (fill, stroke) = if matches!(path.style, PathStyle::Fill { .. }) { (white, [0.; 4]) } else { ([0.; 4], white) };
+                let (fill, stroke) = if is_fill { (white, [0.; 4]) } else { ([0.; 4], white) };
                 layer.draw_path(&elements, device, fill, even_odd, stroke, &pen, 0.0..1.0, &lengths)?;
                 let stops = gradient.stops.slice(self.list.stops).ok_or(Error::Index)?;
+                let stroke_half = if is_fill { 0. } else { pen.width * self.scale / 2. };
                 let reach = pen.width * self.scale / 2. * pen.miter_limit.max(1.) + 1.;
-                let Some(mut shown) = self.gradient(image, &elements, device, gradient.angle, stops, reach)? else {
+                let Some(mut shown) = self.gradient(&layer, bounds, gradient.angle, stops, stroke_half, reach)? else {
                     return Ok(());
                 };
                 shown.keep_alpha(&layer)?;
@@ -125,27 +160,20 @@ impl Painter<'_> {
     /// projects on it. `None` when nothing shows.
     fn gradient(
         &self,
-        image: &PictureLayer,
-        elements: &[Element],
-        device: Affine,
+        target: &PictureLayer,
+        bounds: [f64; 4],
         angle: f32,
         stops: &[ColorStop],
+        stroke_half: f64,
         reach: f64,
     ) -> Result<Option<PictureLayer>, PaintError> {
         let (Some(first), Some(last)) = (stops.first(), stops.last()) else { return Ok(None) };
-        let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-        for element in elements {
-            let points: &[[f64; 2]] = match element {
-                Element::Move(p) | Element::Line(p) => std::slice::from_ref(p),
-                Element::Curve(a, b, c) => &[*a, *b, *c],
-                Element::Close => &[],
-            };
-            for &[x, y] in points {
-                let (x, y) = device.apply(x, y);
-                bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x), bounds[3].max(y)];
-            }
-        }
-        let [left, top, right, bottom] = bounds;
+        let [left, top, right, bottom] = [
+            bounds[0] - stroke_half,
+            bounds[1] - stroke_half,
+            bounds[2] + stroke_half,
+            bounds[3] + stroke_half,
+        ];
         let (width, height) = (right - left, bottom - top);
         let bgra = |color: u32| {
             let [r, g, b, a] = color.to_be_bytes().map(|v| f32::from(v) / 255.);
@@ -154,7 +182,7 @@ impl Painter<'_> {
         let (sin, cos) = f64::from(angle).to_radians().sin_cos();
         let length = (width * sin).abs() + (height * cos).abs();
         let span = f64::from(last.at) - f64::from(first.at);
-        let mut layer = image.empty();
+        let mut layer = target.empty();
         // Without a span or a length the window paints the last colour.
         let flat = !(span > 0. && length > 0.);
         let colors: Vec<[f32; 4]> = if flat { vec![bgra(last.color)] } else { stops.iter().map(|s| bgra(s.color)).collect() };
@@ -183,6 +211,22 @@ impl Painter<'_> {
         layer.draw_gradient(&gradient, frame, place)?;
         Ok(Some(layer))
     }
+}
+
+fn path_bounds(elements: &[Element], device: Affine) -> Option<[f64; 4]> {
+    let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for element in elements {
+        let points: &[[f64; 2]] = match element {
+            Element::Move(p) | Element::Line(p) => std::slice::from_ref(p),
+            Element::Curve(a, b, c) => &[*a, *b, *c],
+            Element::Close => &[],
+        };
+        for &[x, y] in points {
+            let (x, y) = device.apply(x, y);
+            bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x), bounds[3].max(y)];
+        }
+    }
+    (bounds[0] <= bounds[2] && bounds[1] <= bounds[3]).then_some(bounds)
 }
 
 fn elements(verbs: &[u8], points: &[f32]) -> Option<Vec<Element>> {

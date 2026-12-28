@@ -45,7 +45,7 @@ public extension LoomView {
 
     func pageRect(id: String) -> CGRect? {
         #if os(macOS) && !LOOM_PORTABLE
-        if let page = rustPage, page.isLive {
+        if let page = rustPage, page.isLive, rustDeferredLayout {
             return page.frame(of: id).map(viewRect(fromProjection:)) ?? page.inputField(id: id).map(rect(of:))
         }
         #endif

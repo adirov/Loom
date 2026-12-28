@@ -239,35 +239,20 @@ final class RadialProgressLayer: LoomLayer {
 
     override func commonInit() {
         super.commonInit()
-        for l in [body, arc, cut] {
-            l.actions = RadialProgressLayer.noActions
-            l.owner = self
-        }
-        addSublayer(body)
-        addSublayer(arc)
+        for l in [body, arc, cut] { l.actions = RadialProgressLayer.noActions; l.owner = self }
+        addSublayer(body); addSublayer(arc)
     }
 
-    deinit {
-        ticker?.remove(self)
-    }
+    deinit { ticker?.remove(self) }
 
     var isTicking: Bool { ticker != nil }
 
     func reset() {
         stopTicking()
-        requests = RadialRequests()
-        model = RadialProgressModel()
-        spin = RadialSpinState()
-        horizon = 0
-        box = .zero
-        for l in [body, arc, cut] {
-            l.removeAllAnimations()
-            l.contents = nil
-            l.part = nil
-        }
-        arc.opacity = 1
-        body.mask = nil
-        images = nil
+        requests = RadialRequests(); model = RadialProgressModel(); spin = RadialSpinState()
+        horizon = 0; box = .zero
+        for l in [body, arc, cut] { l.removeAllAnimations(); l.contents = nil; l.part = nil }
+        arc.opacity = 1; body.mask = nil; images = nil
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -359,42 +344,42 @@ final class RadialProgressLayer: LoomLayer {
 
     func draw(at time: CFTimeInterval) {
         guard let p = paint else { return }
-        let f = model.frame(at: time)
-        let resting = RadialProgressPresentationPolicy.isResting(time: time, horizon: horizon)
+        let f = model.frame(at: time), resting = RadialProgressPresentationPolicy.isResting(time: time, horizon: horizon)
+        let step = 0.5 / max(1, .pi * RadialProgressGlyphGeometry.ringPathDiameter(diameter: p.diameter, lineWidth: p.lineWidth, twist: p.twist) * p.scale)
+        func same(_ a: RadialRaster.Part?, _ b: RadialRaster.Part) -> Bool {
+            if a == b { return true }
+            guard !resting else { return false }
+            switch (a, b) {
+            case let (.ring(x)?, .ring(y)), let (.cut(x)?, .cut(y)): return x.alpha == y.alpha && abs(x.progress - y.progress) < step
+            default: return false
+            }
+        }
         func show(_ layer: RadialPartLayer, _ part: RadialRaster.Part) {
-            switch RadialProgressPresentationPolicy.partDisplayDecision(isSamePart: layer.part == part, isFirst: layer.part == nil,
-                                                                       resting: resting, wasDrawn: layer.drawn) {
+            switch RadialProgressPresentationPolicy.partDisplayDecision(isSamePart: same(layer.part, part), isFirst: layer.part == nil, resting: resting, wasDrawn: layer.drawn) {
             case .skip: return
             case let .renderImmediate(cached, nextDrawn):
-                layer.part = part
-                layer.drawn = nextDrawn
+                layer.part = part; layer.drawn = nextDrawn
                 layer.contents = RadialRaster.image(p, part, cached: cached, icon: { [images] in images?($0) })
             case .setNeedsDisplay:
-                layer.part = part
-                layer.setNeedsDisplay()
+                layer.part = part; layer.setNeedsDisplay()
             }
         }
         show(body, .body(f.body, iconID(f.content), iconID(f.old)))
         switch RadialRingPicture(f.ring, cutout: p.cutout, masked: body.mask != nil, resting: resting) {
         case let .arc(ring, opacity):
             show(arc, .ring(ring))
-            arc.opacity = Float(opacity)
+            if arc.opacity != Float(opacity) { arc.opacity = Float(opacity) }
         case let .cut(ring):
             show(cut, .cut(ring))
-            body.mask = cut
+            if body.mask !== cut { body.mask = cut }
         case .uncut:
-            body.mask = nil
-            cut.part = nil
-            cut.contents = nil
+            body.mask = nil; cut.part = nil; cut.contents = nil
         case .unchanged: break
         }
     }
 
     private func displayFrame(at time: CFTimeInterval) {
-        draw(at: time)
-        body.displayIfNeeded()
-        arc.displayIfNeeded()
-        cut.displayIfNeeded()
+        draw(at: time); body.displayIfNeeded(); arc.displayIfNeeded(); cut.displayIfNeeded()
     }
 
     func tick(at time: CFTimeInterval? = nil) {

@@ -91,6 +91,7 @@ impl Measured<'_> {
     pub fn paint(
         &self,
         request: &loom_render::page_text::TextRequest<'_>,
+        metrics: impl Fn(usize) -> Option<(f64, f64)>,
         output: &mut loom_render::page_text::TextOutput<'_>,
     ) -> Result<(), Error> {
         let [x, y] = self.origin(request);
@@ -107,7 +108,8 @@ impl Measured<'_> {
                 .place(alignment(request.alignment), request.natural)
                 .map(|line| {
                     let baseline = line.baseline + y;
-                    (baseline - self.ascent, baseline + self.descent)
+                    let (ascent, descent) = metrics(line.line).unwrap_or((self.ascent, self.descent));
+                    (baseline - ascent, baseline + descent)
                 }),
         );
         self.paint_at([x, y], request.alignment, request.natural, output)

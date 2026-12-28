@@ -105,6 +105,7 @@ impl SceneDrawing {
         let mut anchors = super::scene_strokes::PathAnchors::default();
         let mut glass_index = 0usize;
         let mut skip_glass_until = 0usize;
+        let mut baked_rim: Option<(usize, BoxShape, f64, bool)> = None;
         for (at, item) in scene.commands.iter().enumerate() {
             let step = anchors.place(at, item, resources.layout(), display);
             if at < skip_glass_until {
@@ -128,7 +129,22 @@ impl SceneDrawing {
                 let end = at + range.count as usize;
                 let lens = style.lens && scene.allows_lenses();
                 let baked = style.baked && scene.allows_lenses();
-                if !baked && end <= scene.commands.len() && (lens || !matches!(step, Step::Path { .. })) {
+                if baked && end <= scene.commands.len() && style.border
+                    && let Some(radius) = style.radius
+                {
+                    let mut panel = None;
+                    let mut border_at = None;
+                    for (offset, command) in scene.commands[at..end].iter().enumerate() {
+                        match command.step {
+                            Step::Fill { shell, .. } => panel = Some(shape(shell)),
+                            Step::Border { .. } => border_at = Some(at + offset),
+                            _ => {}
+                        }
+                    }
+                    if let (Some(panel), Some(border_at)) = (panel, border_at) {
+                        baked_rim = Some((border_at, panel, radius, style.dark));
+                    }
+                } else if !baked && end <= scene.commands.len() && (lens || !matches!(step, Step::Path { .. })) {
                     let mut shadow = false;
                     let mut panel = Quad::default();
                     for command in &scene.commands[at..end] {
@@ -163,6 +179,26 @@ impl SceneDrawing {
                     drawing.commands.push(Command::Glass(index));
                     skip_glass_until = end;
                     continue;
+                }
+            }
+            if let Some((border_at, panel, radius, dark)) = baked_rim
+                && at == border_at
+            {
+                baked_rim = None;
+                if let Some(stops) = crate::glass::baked_rim_stops(panel, radius, dark) {
+                    if drawing.stops.len() + stops.len() > 1 << 20 {
+                        return Err(Error::Limit);
+                    }
+                    let range = TableRange {
+                        start: drawing.stops.len() as u32,
+                        count: stops.len() as u32,
+                    };
+                    drawing.stops.extend(stops.into_iter().map(|(at, color)| ColorStop {
+                        at,
+                        color: packed(color, 1.),
+                    }));
+                    let rim = drawing.paths.baked_rim(panel, range)?;
+                    following.push((at, rim));
                 }
             }
             let cmd = match step {

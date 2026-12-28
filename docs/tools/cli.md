@@ -79,6 +79,8 @@ cargo run --manifest-path Devkit/gpui/Cargo.toml --features desktop-tools --bin 
 
 This build uses the same scenario and output arguments as the standalone Rust command. It draws boxes, text and static images up to 512×512 pixels supplied by the proof picture catalog (`LOOM_PROOF_PICTURE_CATALOG`). The command reports an error for unsupported drawing operations. See the [proof picture catalog format](../../rust/runtime-proof/PIXELS.md).
 
+In this build `tree`, `query`, `validate`, `inspect`, `run` and `budget` measure text with the same fonts. A page that calls `text.measure`, `text.size`, `text.drawingSize`, `text.lines` or `text.clusters` keeps the letters of the standalone command, 7×16 points each, and a line on stderr says so.
+
 Set `LOOM_SHOT_TREE=1` to write the captured element tree to `<output>.json` and its layout findings to `<output>.layout`. This also works with `--all`, with two reports beside each PNG.
 
 A desktop-tools build of `loom-tools` can put several variants on one labeled PNG sheet. Pass a screen path, or a component like `@Badge` from the catalog in `--profile`, followed by a variant array or JSON file and a PNG destination.

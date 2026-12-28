@@ -51,6 +51,44 @@ impl ScenePaths {
         )
     }
 
+    pub fn baked_rim(
+        &mut self,
+        panel: crate::list::BoxShape,
+        stops: TableRange,
+    ) -> Result<Command, Error> {
+        let verb_start = self.verbs.len();
+        let coord_start = self.coordinates.len();
+        crate::glass::rounded_contour(panel, 0.5, |verb, coords| {
+            self.verbs.push(verb);
+            self.coordinates.extend(coords.iter().map(|&v| v as f32));
+        });
+        if self.verbs.len() > 1 << 20 || self.coordinates.len() > 6 << 20 {
+            return Err(Error::Limit);
+        }
+        let index = self.paths.len() as u32;
+        self.paths.push(Path {
+            verbs: TableRange {
+                start: verb_start as u32,
+                count: (self.verbs.len() - verb_start) as u32,
+            },
+            coordinates: TableRange {
+                start: coord_start as u32,
+                count: (self.coordinates.len() - coord_start) as u32,
+            },
+            transform: Affine::IDENTITY,
+            style: PathStyle::Stroke {
+                width: 1.,
+                miter: 4.,
+                cap: 0,
+                join: 0,
+                dash: TableRange::default(),
+            },
+            color: 0,
+            gradient: Some(crate::list::Gradient { angle: 180., stops }),
+        });
+        Ok(Command::Path(index))
+    }
+
     pub fn path(
         &mut self,
         data: Outline<'_>,

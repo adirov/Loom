@@ -68,21 +68,8 @@ final class HitOffsetTests: LoomUITestCase {
         view.hit(view.runtime.root, p) { $0.style.onTap != nil }?.0
     }
 
-    private static let pill = """
-    state taps = 0
-    state under = 0
-    state holds = 0
-    state menus = 0
-    ZStack(alignment: .topLeading) {
-        Rect().frame(width: 300, height: 400).background("#ffffff").onTap { under += 1 }
-        Rect().frame(width: 60, height: 30).background("#ff0000").offset(x: 150, y: 200)
-            .onTap { taps += 1 }.onLongPress { holds += 1 }.onMenu { menus += 1 }.tooltip("pill").id("pill")
-        Rect().frame(width: 40, height: 20).background("#00ff00").margin(leading: 70).id("sibling")
-    }.fillWidth().fillHeight()
-    """
-
     func testTapsLandWhereTheViewIsDrawn() throws {
-        let view = try makeView(Self.pill)
+        let view = try makeView(Self.fixture("hit-offset-pill"))
         let pill = try XCTUnwrap(view.element(id: "pill"))
         XCTAssertTrue(tapped(view, at: CGPoint(x: 160, y: 210)) === pill, Self.behaviors[0])
         XCTAssertFalse(tapped(view, at: CGPoint(x: 10, y: 10)) === pill, Self.behaviors[0])
@@ -97,13 +84,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testHoverFollowsTheDrawnPosition() throws {
-        let view = try makeView("""
-        state over = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 60, height: 30).background("#ff0000").offset(x: 150, y: 200).onHover { over = hovering ? 1 : 0 }.id("a")
-            Rect().frame(width: 60, height: 30).background("#0000ff").hoverColor("#00ff00").offset(x: 20, y: 300).id("b")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-hover-follows-the-drawn-position"))
         view.mouseMoved(with: try event(.mouseMoved, view, CGPoint(x: 10, y: 10)))
         XCTAssertEqual(int(view, "over"), 0, Self.behaviors[1])
         view.mouseMoved(with: try event(.mouseMoved, view, CGPoint(x: 170, y: 215)))
@@ -116,17 +97,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testThemeSwitchKeepsPointerBackgroundsInTheNewPalette() throws {
-        let view = try makeView("""
-        state taps = 0
-        ZStack(alignment: .topLeading) {
-            HStack { Text("Send") }.frame(width: 80, height: 36).background("#663399")
-                .hoverColor(.accent).pressColor(.red).onTap { taps += 1 }.id("themed")
-            HStack { Text("Cancel") }.frame(width: 80, height: 36).offset(x: 90)
-                .background(.surface).hoverColor("#008844").id("literal")
-            HStack { Text("Help") }.frame(width: 80, height: 36).offset(x: 180)
-                .background(.surface).pressColor(.green).onTap { taps += 1 }.id("pressOnly")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-theme-switch-keeps-pointer-backgrounds-in-the-new-palette"))
         func color(_ id: String) throws -> CGColor? {
             let item = try XCTUnwrap(view.element(id: id))
             return try XCTUnwrap(item.renderObject as? CALayer).backgroundColor
@@ -169,7 +140,7 @@ final class HitOffsetTests: LoomUITestCase {
     func testHoldAndMenuStartWhereTheViewIsDrawn() throws {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
         let window = PointerWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        let view = try makeView(Self.pill, window: window)
+        let view = try makeView(Self.fixture("hit-offset-pill"), window: window)
         let savedSchedule = LoomView.scheduleLongPressWork
         var pendingLongPress: DispatchWorkItem?
         LoomView.scheduleLongPressWork = { _, item in pendingLongPress = item }
@@ -193,14 +164,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testAccessibilityTooltipAndTreeFramesAreDrawn() throws {
-        let view = try makeView("""
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 60, height: 30).background("#ff0000").offset(x: 150, y: 200).tooltip("pill").accessibility("Pill", role: "button").id("pill")
-            VStack(spacing: 0) {
-                Text("Inner").id("inner")
-            }.padding(4).offset(x: 40, y: 100).id("group")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-accessibility-tooltip-and-tree-frames-are-drawn"))
         let pill = try XCTUnwrap(view.element(id: "pill"))
         let drawn = CGRect(x: 150, y: 200, width: 60, height: 30)
         XCTAssertEqual(view.rect(of: pill), drawn, Self.behaviors[3])
@@ -218,17 +182,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testNestedOffsetsAddUpAndLocalPointsAreOwn() throws {
-        let view = try makeView("""
-        state lx = -1
-        state ly = -1
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    Rect().frame(width: 50, height: 50).background("#ff0000").offset(x: 10, y: 20).onDoubleTap { lx = x; ly = y }.onTap {}.id("leaf")
-                }.frame(width: 120, height: 120).offset(x: 30, y: 40)
-            }.frame(width: 200, height: 200).offset(x: 50, y: 60).id("outer")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-nested-offsets-add-up-and-local-points-are-own"))
         let leaf = try XCTUnwrap(view.element(id: "leaf"))
         let r = try XCTUnwrap(view.hit(view.runtime.root, CGPoint(x: 95, y: 125)) { $0.style.onTap != nil })
         XCTAssertTrue(r.0 === leaf, Self.behaviors[4])
@@ -275,27 +229,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testChildrenOutsideTheParentFrameHitUnlessTheParentClips() throws {
-        let view = try makeView("""
-        state taps = 0
-        state clipped = 0
-        state kept = 0
-        ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    Rect().frame(width: 40, height: 40).background("#ff0000").offset(x: 150, y: 10).onTap { taps += 1 }.id("out")
-                }.frame(width: 50, height: 50).id("box")
-                ZStack(alignment: .topLeading) {
-                    Rect().frame(width: 40, height: 40).background("#ff0000").offset(x: 150, y: 10).onTap { clipped += 1 }
-                }.frame(width: 50, height: 50).clip()
-                ZStack(alignment: .topLeading) {
-                    Rect().frame(width: 40, height: 40).background("#00ff00").onTap { kept += 1 }
-                    ZStack(alignment: .topLeading) {
-                        Rect().frame(width: 20, height: 20).background("#0000ff")
-                    }.frame(width: 20, height: 20).offset(x: 100)
-                }.frame(width: 50, height: 50)
-            }
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-children-outside-the-parent-frame-hit-unless-the-parent-clips"))
         let out = try XCTUnwrap(view.element(id: "out"))
         XCTAssertTrue(tapped(view, at: CGPoint(x: 170, y: 30)) === out, Self.behaviors[6])
         try click(view, CGPoint(x: 170, y: 30))
@@ -308,14 +242,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testAnAboveNativesViewMovedWithOffsetTakesItsDrawnClicks() throws {
-        let view = try makeView("""
-        state taps = 0
-        ZStack(alignment: .topLeading) {
-            Media("under").frame(width: 300, height: 400)
-            Rect().frame(width: 40, height: 24).background("#000000").cornerRadius(12)
-                .offset(x: 120, y: 200).onTap { taps += 1 }.aboveNatives().id("edit")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-an-above-natives-view-moved-with-offset-takes-its-drawn-clicks"))
         let native = try XCTUnwrap(boxes["under"])
         let container = try XCTUnwrap(view.superview)
         func hit(_ p: CGPoint) -> NSView? { container.hitTest(container.convert(p, to: container.superview)) }
@@ -327,19 +254,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testAnAboveNativesViewInsideAScrollMovedWithOffset() throws {
-        let view = try makeView("""
-        state taps = 0
-        ScrollView {
-            VStack(spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    Media("avatar").frame(width: 100, height: 100).margin(leading: 20, top: 10)
-                    Rect().frame(width: 40, height: 24).background("#000000").cornerRadius(12)
-                        .offset(x: 50, y: 80).onTap { taps += 1 }.aboveNatives().id("edit")
-                }.frame(width: 300, height: 140)
-                Rect().frame(width: 300, height: 800).background("#eeeeee")
-            }
-        }
-        """) {
+        let view = try makeView(Self.fixture("hit-offset-an-above-natives-view-inside-a-scroll-moved-with-offset")) {
             $0.hostedViewsFollowScroll = true
             $0.aboveNativesInScrolls = true
         }
@@ -353,13 +268,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testScaleAndRotationMapHits() throws {
-        let view = try makeView("""
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 40, height: 40).background("#ff0000").scale(2).margin(leading: 100, top: 100).onTap {}.id("big")
-            Rect().frame(width: 100, height: 20).background("#00ff00").rotation(90).margin(leading: 100, top: 250).onTap {}.id("turned")
-            Rect().frame(width: 40, height: 40).background("#0000ff").scale(0).margin(leading: 10, top: 10).onTap {}.id("gone")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-scale-and-rotation-map-hits"))
         let big = try XCTUnwrap(view.element(id: "big"))
         let turned = try XCTUnwrap(view.element(id: "turned"))
         XCTAssertTrue(tapped(view, at: CGPoint(x: 85, y: 85)) === big, Self.behaviors[8])
@@ -372,34 +281,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testDrawnCardLayersUnderAZeroSizeGroupHitWhereDrawn() throws {
-        let view = try makeView("""
-        state taps = ""
-        state g = ["id": "row", "w": 0, "h": 0, "x": 0, "y": 0, "clip": false, "layers": [
-            ["t": "fill", "x": 60, "y": 8, "w": 200, "h": 120, "c": "#dddddd"],
-            ["t": "tap", "x": 70, "y": 20, "w": 120, "h": 40, "s": "open"],
-            ["t": "hover", "x": 70, "y": 80, "w": 120, "h": 30, "c": "#00000010", "tip": "Details"]
-        ]]
-        component Leaf(l) {
-            if l.t == "fill" {
-                Rect().background(l.c).frame(width: l.w, height: l.h).offset(x: l.x, y: l.y)
-            }
-            if l.t == "tap" {
-                Rect().background("clear").frame(width: l.w, height: l.h).offset(x: l.x, y: l.y).onTap { taps = l.s }
-            }
-            if l.t == "hover" {
-                Rect().background("clear").hoverColor(l.c).tooltip(l.tip).frame(width: l.w, height: l.h).offset(x: l.x, y: l.y)
-            }
-        }
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    for l in g.layers {
-                        Leaf(l: l)
-                    }
-                }.frame(width: g.w, height: g.h).clip(g.clip).offset(x: g.x, y: g.y)
-            }
-        }.frame(height: 140).fillWidth()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-drawn-card-layers-under-a-zero-size-group-hit-where-drawn"))
         try click(view, CGPoint(x: 20, y: 30))
         XCTAssertEqual(view.runtime.value(of: "taps"), .string(""), Self.behaviors[6])
         try click(view, CGPoint(x: 100, y: 40))
@@ -409,13 +291,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testDragGrabIsInTheDrawnViewsCoordinates() throws {
-        let view = try makeView("""
-        state gx = -1
-        state gy = -1
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 80, height: 60).background("#ff0000").offset(x: 100, y: 50).onDrag { gx = x; gy = y }.id("tile")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-drag-grab-is-in-the-drawn-views-coordinates"))
         view.mouseDown(with: try event(.leftMouseDown, view, CGPoint(x: 110, y: 70)))
         view.mouseDragged(with: try event(.leftMouseDragged, view, CGPoint(x: 130, y: 90)))
         view.mouseUp(with: try event(.leftMouseUp, view, CGPoint(x: 130, y: 90)))
@@ -424,18 +300,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testASpacerTakesThePointerWhereItsOffsetPutsIt() throws {
-        let view = try makeView("""
-        state taps = 0
-        state menus = 0
-        state over = 0
-        state gx = -1
-        state gy = -1
-        ZStack(alignment: .topLeading) {
-            Spacer().frame(width: 60, height: 30).offset(x: 150, y: 200).onTap { taps += 1 }.onMenu { menus += 1 }.onHover { over = hovering ? 1 : 0 }.id("moved")
-            Spacer().frame(width: 40, height: 40).offset(x: 20, y: 300).onDrag { gx = x; gy = y }.id("dragged")
-            Spacer().frame(width: 40, height: 40).margin(leading: 220, top: 100).scale(2).onTap {}.id("scaled")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-a-spacer-takes-the-pointer-where-its-offset-puts-it"))
         let moved = try XCTUnwrap(view.element(id: "moved")), scaled = try XCTUnwrap(view.element(id: "scaled"))
         XCTAssertTrue(tapped(view, at: CGPoint(x: 160, y: 210)) === moved, Self.behaviors[11])
         XCTAssertNil(tapped(view, at: CGPoint(x: 10, y: 10)), Self.behaviors[11])
@@ -462,17 +327,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testAMovedSpacerInsideMovedAndScaledParents() throws {
-        let view = try makeView("""
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                Spacer().frame(width: 20, height: 20).onTap {}.id("still")
-                Spacer().frame(width: 20, height: 20).offset(x: 60, y: 10).onTap {}.id("moved")
-            }.frame(width: 50, height: 50).offset(x: 40, y: 100)
-            ZStack(alignment: .topLeading) {
-                Spacer().frame(width: 20, height: 20).offset(x: 10, y: 20).onTap {}.id("doubled")
-            }.frame(width: 50, height: 50).margin(leading: 100, top: 250).scale(2)
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-a-moved-spacer-inside-moved-and-scaled-parents"))
         for (id, frame) in [("still", CGRect(x: 40, y: 100, width: 20, height: 20)), ("moved", CGRect(x: 100, y: 110, width: 20, height: 20)),
                             ("doubled", CGRect(x: 95, y: 265, width: 40, height: 40))] {
             let spacer = try XCTUnwrap(view.element(id: id))
@@ -546,16 +401,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testASpacerPushedOutOfItsParentByATextTakesClicksThere() throws {
-        let view = try makeView("""
-        state label = "a"
-        ZStack(alignment: .topLeading) {
-            HStack(spacing: 0) {
-                Text(label).id("label")
-                Spacer().frame(width: 20, height: 20).offset(x: 60).onTap {}.id("spot")
-                Spacer()
-            }.frame(width: 100, height: 20)
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-a-spacer-pushed-out-of-its-parent-by-a-text-takes-clicks-there"))
         let spot = try XCTUnwrap(view.element(id: "spot")), motions = view.renderer.motionRenders
         XCTAssertLessThan(spot.frame.maxX + 60, 100)
         view.runtime.set("label", .string("aaaaaa"))
@@ -594,11 +440,7 @@ final class HitOffsetTests: LoomUITestCase {
     }
 
     func testAPressedBadgeWithDrawnCornersKeepsItsText() throws {
-        let view = try makeView("""
-        ZStack(alignment: .topLeading) {
-            HStack { Text("12").id("count") }.frame(width: 40, height: 20).background("#0000ff").cornerRadius(9, curve: "drawn").pressColor("#ff0000").onTap { }.id("badge")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("hit-offset-a-pressed-badge-with-drawn-corners-keeps-its-text"))
         let badge = try XCTUnwrap(view.element(id: "badge")?.renderObject as? LoomLayer), point = CGPoint(x: 20, y: 10)
         for (press, colour) in [(true, 0xff0000), (false, 0x0000ff)] as [(Bool, UInt32)] {
             if press { view.mouseDown(with: try event(.leftMouseDown, view, point)) } else { view.mouseUp(with: try event(.leftMouseUp, view, point)) }

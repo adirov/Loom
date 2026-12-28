@@ -1,4 +1,4 @@
-use crate::{cost::Cost, docs::quote, fixture};
+use crate::{cost::Cost, docs::quote, fixture, runner::Fonts};
 use loom_compiler::{CompileError, Options, Prelude, Trust, libraries::Libraries};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -361,6 +361,7 @@ pub struct Environment {
     pub libraries: Libraries,
     pub prelude: Option<Prelude>,
     pub trust: Trust,
+    pub fonts: Fonts,
 }
 
 impl Default for Environment {
@@ -371,6 +372,7 @@ impl Default for Environment {
             modules: BTreeMap::new(),
             strings: Default::default(),
             trust: Trust::App,
+            fonts: Fonts::Fixed,
         }
     }
 }

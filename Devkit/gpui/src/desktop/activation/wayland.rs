@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     protocol::{
         wl_callback::{self, WlCallback},
         wl_keyboard::{self, KeyState, WlKeyboard},
@@ -17,6 +17,9 @@ use wayland_client::{
         wl_seat::{self, Capability, WlSeat},
         wl_surface::WlSurface,
     },
+};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
     zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
@@ -61,6 +64,9 @@ struct State {
     question: u32,
     answer: Option<String>,
     gestures: Option<ZwpPointerGesturesV1>,
+    idle: Option<ZwpIdleInhibitManagerV1>,
+    awake: bool,
+    inhibitor: Option<ZwpIdleInhibitorV1>,
     turns: Turns,
 }
 
@@ -136,6 +142,16 @@ impl State {
         self.press = self.seat.as_ref().and_then(surface).map(|surface| Press { serial, surface, received: Instant::now() });
     }
 
+    fn hold_screen(&mut self, queue: &QueueHandle<Self>) {
+        let focused = self.seat.as_ref().and_then(|seat| seat.focused.as_ref());
+        let pressed = self.press.as_ref().map(|press| &press.surface);
+        let surface = focused.into_iter().chain(pressed).find(|surface| self.awake && surface.is_alive());
+        let inhibitor = self.idle.as_ref().zip(surface).map(|(idle, surface)| idle.create_inhibitor(surface, queue, ()));
+        if let Some(old) = std::mem::replace(&mut self.inhibitor, inhibitor) {
+            old.destroy();
+        }
+    }
+
     fn ask(&mut self) -> u32 {
         self.answer = None;
         self.question = self.question.wrapping_add(1);
@@ -154,6 +170,9 @@ impl Dispatch<WlRegistry, ()> for State {
         match event {
             wl_registry::Event::Global { name, interface, .. } if interface == XdgActivationV1::interface().name => {
                 state.activation = Some(registry.bind(name, 1, queue, ()));
+            }
+            wl_registry::Event::Global { name, interface, .. } if interface == ZwpIdleInhibitManagerV1::interface().name => {
+                state.idle = Some(registry.bind(name, 1, queue, ()));
             }
             wl_registry::Event::Global { name, interface, version } if interface == ZwpPointerGesturesV1::interface().name => {
                 state.gestures = Some(registry.bind(name, version.min(3), queue, ()));
@@ -208,9 +227,14 @@ impl Dispatch<WlPointer, ()> for State {
 }
 
 impl Dispatch<WlKeyboard, ()> for State {
-    fn event(state: &mut Self, _: &WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(state: &mut Self, _: &WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
         match (event, &mut state.seat) {
-            (wl_keyboard::Event::Enter { surface, .. }, Some(seat)) => seat.focused = Some(surface),
+            (wl_keyboard::Event::Enter { surface, .. }, Some(seat)) => {
+                seat.focused = Some(surface);
+                if state.awake {
+                    state.hold_screen(queue);
+                }
+            }
             (wl_keyboard::Event::Leave { .. }, Some(seat)) => seat.focused = None,
             (wl_keyboard::Event::Key { serial, state: WEnum::Value(KeyState::Pressed), .. }, _) => {
                 state.pressed(serial, |seat| seat.focused.clone());
@@ -233,6 +257,9 @@ impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
         }
     }
 }
+
+delegate_noop!(State: ZwpIdleInhibitManagerV1);
+delegate_noop!(State: ZwpIdleInhibitorV1);
 
 impl Dispatch<XdgActivationV1, ()> for State {
     fn event(_: &mut Self, _: &XdgActivationV1, _: xdg_activation_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
@@ -287,6 +314,14 @@ impl Shell {
         self.wait().filter(|token| !token.is_empty())
     }
 
+    fn keep_awake(&mut self, awake: bool) -> bool {
+        if self.catch_up().is_some() && std::mem::replace(&mut self.state.awake, awake) != awake {
+            self.state.hold_screen(&self.queue.handle());
+            _ = self.connection.flush();
+        }
+        self.state.idle.is_some()
+    }
+
     fn activate(&mut self, surface: &WlSurface, token: &str) {
         if self.catch_up().is_some()
             && let Some(activation) = &self.state.activation
@@ -326,6 +361,10 @@ pub fn token() -> Option<String> {
     lock().as_mut()?.token()
 }
 
+pub fn keep_awake(awake: bool) -> Option<bool> {
+    Some(lock().as_mut()?.keep_awake(awake))
+}
+
 pub fn activate(window: WindowHandle<'_>, token: &str) {
     if let Some(shell) = lock().as_mut()
         && let Some(surface) = loom_wayland_window::surface(&shell.connection, window)
@@ -352,12 +391,14 @@ mod tests {
         delegate_noop,
         protocol::{wl_compositor::WlCompositor, wl_display},
     };
+    use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1;
 
     const DISPLAY: u32 = 1;
     const COMPOSITOR: u32 = 5;
     const SEAT: u32 = 6;
     const ACTIVATION: u32 = 7;
     const GESTURES: u32 = 8;
+    const IDLE: u32 = 9;
 
     struct Client;
 
@@ -370,6 +411,8 @@ mod tests {
         requests: Receiver<Request>,
         silent: Arc<AtomicBool>,
         shell: Shell,
+        windows: EventQueue<Client>,
+        compositor: WlCompositor,
         surface: WlSurface,
         registry: u32,
         seat: u32,
@@ -392,6 +435,7 @@ mod tests {
                     announce(&socket, last, SEAT, "wl_seat", 7);
                     announce(&socket, last, ACTIVATION, "xdg_activation_v1", 1);
                     announce(&socket, last, GESTURES, "zwp_pointer_gestures_v1", 3);
+                    announce(&socket, last, IDLE, "zwp_idle_inhibit_manager_v1", 1);
                 }
                 (registry, wl_registry::REQ_BIND_OPCODE) if registries.contains(&registry) => match arguments[1..].starts_with(&text("wl_seat")) {
                     true => emit(&socket, last, wl_seat::EVT_CAPABILITIES_OPCODE, &[3]),
@@ -428,7 +472,7 @@ mod tests {
             let globals = connection.display().get_registry(&queue.handle(), ());
             let compositor: WlCompositor = globals.bind(COMPOSITOR, 6, &queue.handle(), ());
             let surface = compositor.create_surface(&queue.handle(), ());
-            Self { socket, requests, silent, shell, surface, registry: 0, seat: 0, pointer: 0, keyboard: 0, pinch: 0 }
+            Self { socket, requests, silent, shell, windows: queue, compositor, surface, registry: 0, seat: 0, pointer: 0, keyboard: 0, pinch: 0 }
         }
 
         fn sync(&mut self) {
@@ -475,6 +519,15 @@ mod tests {
             self.sync();
             let arguments = [text(token), vec![self.window()]].concat();
             self.requests.try_iter().any(|request| request.1 == xdg_activation_v1::REQ_ACTIVATE_OPCODE && request.2 == arguments)
+        }
+
+        fn inhibitor(&self) -> u32 {
+            self.shell.state.inhibitor.as_ref().unwrap().id().protocol_id()
+        }
+
+        fn sent(&mut self, opcode: u16, arguments: &[u32]) -> bool {
+            self.sync();
+            self.requests.try_iter().any(|request| request.1 == opcode && request.2 == arguments)
         }
 
         fn asked(&mut self) -> Vec<Vec<u32>> {
@@ -558,6 +611,26 @@ mod tests {
         let mut desktop = Desktop::start();
         desktop.shell.activate(&desktop.surface, "kwin-7");
         assert!(desktop.raised("kwin-7"));
+    }
+
+    #[test]
+    fn the_window_in_use_keeps_the_screen_on() {
+        let mut desktop = Desktop::start();
+        assert!(desktop.shell.keep_awake(true));
+        assert!(desktop.shell.state.inhibitor.is_none());
+        desktop.enter();
+        let (main, first) = (desktop.window(), desktop.inhibitor());
+        assert!(desktop.sent(zwp_idle_inhibit_manager_v1::REQ_CREATE_INHIBITOR_OPCODE, &[first, main]));
+        let film = desktop.compositor.create_surface(&desktop.windows.handle(), ());
+        desktop.emit(desktop.keyboard, wl_keyboard::EVT_LEAVE_OPCODE, &[3, main]);
+        assert_eq!(desktop.inhibitor(), first);
+        desktop.emit(desktop.keyboard, wl_keyboard::EVT_ENTER_OPCODE, &[4, film.id().protocol_id(), 0]);
+        let second = desktop.inhibitor();
+        assert!(desktop.sent(zwp_idle_inhibit_manager_v1::REQ_CREATE_INHIBITOR_OPCODE, &[second, film.id().protocol_id()]));
+        assert!(desktop.shell.keep_awake(true));
+        assert_eq!(desktop.inhibitor(), second);
+        assert!(desktop.shell.keep_awake(false));
+        assert!(desktop.shell.state.inhibitor.is_none());
     }
 
     #[test]

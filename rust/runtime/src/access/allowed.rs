@@ -1,4 +1,5 @@
 use super::actions::{acts, holds, last, properties, waits};
+use super::fields::is_secret;
 use super::{AccessNode, key};
 use crate::layout::tree::Kind;
 use crate::model::Trust;
@@ -90,14 +91,11 @@ impl Allowed {
             if disabled {
                 return Ok(found);
             }
-            let field = last(properties(session, instance)?, key::SECRET_FIELD);
-            let named = field.map_or(Ok(String::new()), |p| session.values().text(p.value))?;
-            let secret = holds(session, instance, key::SECURE)? || !named.is_empty();
             return Ok(found
                 .with(Allowed::MENU, opens_menu(session, instance)?)
                 .with(Allowed::PRESS, kind == Kind::SearchField && !focused)
                 .with(Allowed::FOCUS, true)
-                .with(Allowed::EDIT, !secret));
+                .with(Allowed::EDIT, !is_secret(session, instance)?));
         }
         let interactive = takes_press(session, instance, kind, disabled)?;
         let pressed = session.trust() == Trust::App && acts(session, instance, key::ON_PRESS)?;

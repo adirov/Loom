@@ -74,7 +74,7 @@ fn spot(sample: &ExitSample, scene: &Scene, spaces: &[Space]) -> (usize, Spot, A
             Step::Group { effect: Effect::Mask { kind: MaskKind::Content, stencil, .. }, end } if command.element == host => {
                 Some((at, end as usize, command.instance, (stencil < end).then_some(stencil as usize)))
             }
-            Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Transform(_) | Effect::Mask { .. }, end } if command.element == host => {
+            Step::Group { effect, end } if command.element == host && (effect.is_look() || matches!(effect, Effect::Clip(_) | Effect::Transform(_))) => {
                 Some((at, end as usize, command.instance, None))
             }
             _ => None,

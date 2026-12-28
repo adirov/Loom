@@ -8,7 +8,7 @@ use super::{
 use crate::{
     arguments::Arguments,
     protocol::{encode, object},
-    runner::viewport::measure,
+    runner::Fonts,
 };
 use loom_compiler::{NodeKind, PropKey};
 use loom_runtime::model::Frame;
@@ -83,8 +83,9 @@ pub(super) fn measured(screen: &Screen, index: usize) -> Option<Measured> {
     let element = page.element(index)?;
     let available =
         (page.layout.tree.n(element).frame.width - page.insets(element).horizontal()).max(0.);
-    let (full, _) = measure(&text, 1e6);
-    let (_, lines) = measure(&text, available.max(1.));
+    let lines = |width| screen.viewport.lines(&screen.runtime, index, &text, width);
+    let (full, _) = lines(1e6)?;
+    let (_, lines) = lines(available.max(1.))?;
     Some(Measured {
         full,
         available,
@@ -254,7 +255,7 @@ pub fn validate(screen: &Screen, rows: &[Row], safe: Frame) -> Vec<Finding> {
     issues
 }
 
-pub fn command(args: &[String]) -> Result<String, String> {
+pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     let options = [
         "--repo",
         "--inset",
@@ -265,7 +266,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
         "--library",
     ];
     let parsed = Arguments::parse("validate", args, &options, &[])?;
-    let configured = parsed.runtime_environment()?;
+    let configured = parsed.runtime_environment()?.measured_with(fonts);
     parsed.require("validate", 1..=1)?;
     let file = crate::files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;

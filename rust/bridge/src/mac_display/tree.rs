@@ -49,6 +49,12 @@ impl Tree {
     }
 
     pub(super) fn add(&mut self, id: u64, node: Node, place: Place) {
+        if self.nodes.len() == self.nodes.capacity() && self.nodes.len() >= 256 {
+            self.nodes.reserve_exact(self.nodes.len() / 4);
+        }
+        if self.places.len() == self.places.capacity() && self.places.len() >= 256 {
+            self.places.reserve_exact(self.places.len() / 4);
+        }
         self.places.push(place);
         self.nodes.push((id, node));
     }

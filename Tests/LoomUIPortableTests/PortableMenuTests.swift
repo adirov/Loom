@@ -448,8 +448,8 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         super.tearDown()
     }
 
-    private func present(animated: Bool = true) -> LoomDocumentModal {
-        let modal = LoomDocumentModal(content: content, window: window, animated: animated)
+    private func present(animated: Bool = true, isOverlay: Bool = false) -> LoomDocumentModal {
+        let modal = LoomDocumentModal(content: content, window: window, animated: animated, isOverlay: isOverlay)
         modal.show()
         return modal
     }
@@ -688,8 +688,7 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         let first = present(animated: false)
         content = TestModalContent(content.chrome)
         let second = present(animated: false)
-        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
-        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
+        for _ in 1...2 { XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53))) }
         XCTAssertTrue(second.isClosing && first.isClosing)
         pass(1)
         XCTAssertTrue(window.focusTarget === field)
@@ -734,8 +733,7 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
 
     func testDismissalRespectsFocusChosenDuringTheAnimation() {
         let field = LoomHostView(frame: window.root.bounds), next = LoomHostView(frame: window.root.bounds)
-        window.root.addSubview(field)
-        window.root.addSubview(next)
+        [field, next].forEach(window.root.addSubview)
         window.makeFirstResponder(field)
         let modal = present(animated: false)
         modal.dismiss()
@@ -772,8 +770,7 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         for all in [true, false] {
             window.makeFirstResponder(field)
             content = TestModalContent(content.chrome)
-            content.modalTraits.focus = nil
-            content.modalTraits.handlesAllEvents = all
+            (content.modalTraits.focus, content.modalTraits.handlesAllEvents) = (nil, all)
             let modal = present(animated: false)
             XCTAssertTrue(window.focusTarget === field)
             window.makeFirstResponder(nil)
@@ -783,18 +780,21 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         }
     }
 
-    func testAReplacementModalCanLeaveFocusEmptyWhileThePreviousOneCloses() {
+    func testAClosingModalReturnsTheFocusUnderANoticeButNotUnderAReplacementModal() {
         let field = LoomHostView(frame: window.root.bounds)
         window.root.addSubview(field)
-        window.makeFirstResponder(field)
-        let closing = present(animated: false)
-        closing.dismiss()
-        content = TestModalContent(content.chrome)
-        content.modalTraits.focus = false
-        let replacement = present(animated: false)
-        pass(1)
-        XCTAssertFalse(replacement.isClosing)
-        XCTAssertNil(window.focusTarget)
+        for (isNotice, comesFirst) in [(true, false), (true, true), (false, false)] {
+            window.makeFirstResponder(field)
+            let closing = present(animated: false)
+            if !comesFirst { closing.dismiss() }
+            content = TestModalContent(content.chrome)
+            (content.modalTraits.focus, content.modalTraits.redirectsMouse) = (isNotice ? nil : false, isNotice)
+            let next = present(animated: false, isOverlay: isNotice)
+            closing.dismiss()
+            pass(1)
+            XCTAssertTrue(!next.isClosing && window.focusTarget === (isNotice ? field : nil))
+            content = TestModalContent(content.chrome)
+        }
     }
 
     func testAModalResizesAndFollowsItsWindow() {

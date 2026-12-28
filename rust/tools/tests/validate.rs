@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
-use loom_tools::{json, protocol::Fields, runner::drive::validate};
+use loom_tools::{
+    json,
+    protocol::Fields,
+    runner::{Fonts, drive::validate},
+};
 use std::{fs, path::PathBuf};
 
 const PLACES: &str = r#"import "./parts.loom"
@@ -62,7 +66,7 @@ impl Folder {
     fn run(&self, words: &str) -> Result<String, String> {
         let mut words = words.split(' ').map(str::to_owned).collect::<Vec<_>>();
         words[0] = self.0.join(&words[0]).to_str().unwrap().to_owned();
-        validate(&words)
+        validate(&words, Fonts::Fixed)
     }
     fn findings(&self, words: &str) -> Vec<String> {
         let found = json::parse(&self.run(words).unwrap()).unwrap();

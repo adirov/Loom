@@ -14,6 +14,7 @@ open class LoomNavigationHost: LoomScreenHost {
     public var isMainStack: Bool { isPrimary != nil }
     private let isPrimary: ((LoomScreenHost) -> Bool)?
     private var cancelPendingPush: (() -> Void)?
+    private var typingHold: LoomTypingHold?
     public static let readinessGrace: TimeInterval = 0.15
     public var applyAppearOnLoad = true
     public var alwaysAnimate = false
@@ -397,7 +398,6 @@ open class LoomNavigationHost: LoomScreenHost {
             previous.viewDidDisappear(false)
             controller.viewWillAppear(false)
             controller.viewDidAppear(false)
-            _ = controller.becomeFirstResponder()
             navigation.locked = false
             return
         }
@@ -416,6 +416,7 @@ open class LoomNavigationHost: LoomScreenHost {
         if !animated { outgoing?.view.removeFromSuperview() }
         if transition.removesPrevious { navigation.remove(previous) }
         if animated { controller.viewWillAppear(true) }
+        typingHold = animated && controller.becomeFirstResponder() == true ? LoomTypingHold(replacing: typingHold) : nil
         navigation.display(controller, page: incoming, replacing: animated ? outgoing : nil,
             push: style == .push, geometry: stageGeometry, duration: ContainerLayout.metric("motion"), interactiveX: popInteractiveInset,
             updateHeaders: { [weak self] in
@@ -435,9 +436,9 @@ open class LoomNavigationHost: LoomScreenHost {
                 previous.viewDidDisappear(animated)
             }, arrived: { [weak self, weak incoming = incoming.view] in
                 guard let self else { return }
+                defer { self.typingHold?.end(opened: false) }
                 controller.viewDidAppear(animated)
                 guard let incoming, let window = self.hostWindow, !self.navigationIsCovered(in: window) else { return }
-                _ = controller.becomeFirstResponder()
                 self.navigation.restoreFocus(for: controller, in: incoming, window: window, over: controller.firstResponder())
             }, cleanup: { lock?(false) })
         if !animated { LoomLayerTransaction.commit() }

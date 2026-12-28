@@ -5,7 +5,6 @@ import LoomCoreAnimationCA
 #endif
 
 public protocol ContextMenuSource: AnyObject {
-    var presentationPalette: AnyObject { get }
     var items: [ContextMenuItem] { get set }
     var parentItem: ContextMenuItem? { get }
     func refresh()

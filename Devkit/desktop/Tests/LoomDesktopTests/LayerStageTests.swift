@@ -249,10 +249,7 @@ final class LayerStageTests: LayerWindowTestCase {
 
     func testAnOpenMenuKeepsTheWheelFromAPicture() throws {
         let (zoom, _) = try picture()
-        let rows = try LoomCompiler.compile("state items = []\nstate scrolls = false\nVStack { for item, i in items { Text(\"One\").id(\"menu.\\(i)\") } }")
-        let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "One")], style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
-            LoomView(document: rows, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app)
-        }
+        let menu = try makeMenu([LoomMenuEntry(title: "One")])
         defer { menu.close() }
         menu.show(event: stage.pointerEvent(at: CGPoint(x: 10, y: 10), like: nil), from: zoom)
         XCTAssertFalse(menu.isClosed)

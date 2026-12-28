@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct PieChartCount: Equatable {
@@ -82,20 +83,15 @@ public struct PieChartModel<Color: Equatable, Badge: Equatable, Particle: Equata
         return updated.filter { valid.contains($0.key) }
     }
 
-    public func stepCount(_ counting: inout [String: Count]) {
+    public func stepCount(_ counting: inout [String: Count]) { _ = stepCount(&counting, times: 1) }
+
+    fileprivate func stepCount(_ counting: inout [String: Count], times: Int) -> Int {
         let targets = Dictionary(items.map { ($0.id, $0.count) }, uniquingKeysWith: { a, _ in a })
-        for (key, value) in counting {
-            guard let target = targets[key] else { continue }
-            let d = CGFloat(target - value.value)
-            let time = value.time + 0.016 / 3
-            let result = d * CGFloat(LoomPieChartSimulation.easeInOut(Double(time)))
-            let current = Int(result < 0 ? floor(result) : ceil(result))
-            if current == 0 {
-                counting[key] = nil
-            } else {
-                counting[key] = Count(value: value.value + current, time: time)
-            }
-        }
+        let known = counting.compactMap { id, count in targets[id].map { (id, LoomPieCount(value: Int64(count.value), target: Int64($0), time: count.time, landed: 0)) } }
+        var rows = known.map { $0.1 }
+        precondition(loom_charts_pie_counts(&rows, rows.count, Int64(times)) == LOOM_BRIDGE_DONE, "a count left the numbers")
+        for ((id, _), row) in zip(known, rows) { counting[id] = row.landed > 0 ? nil : Count(value: Int(row.value), time: row.time) }
+        return rows.reduce(0) { max($0, Int($1.landed)) }
     }
 }
 
@@ -134,10 +130,8 @@ public struct PieChartCountUp {
         guard raw.isFinite else { return false }
         let due = 1 + Int(max(0, min(Double(Int.max - 2), raw)))
         guard due > steps else { return false }
-        while steps < due, isRunning {
-            model.stepCount(&counts)
-            steps += 1
-        }
+        let landed = model.stepCount(&counts, times: due - steps)
+        steps = isRunning ? due : steps + landed
         return true
     }
 }
@@ -179,29 +173,30 @@ public struct PieChartLayout {
     public let size: CGSize
     public let strokeWidth: CGFloat
 
-    public static let initialAngle: CGFloat = .pi / 3
     public static let side: CGFloat = 200
     public let center = CGPoint(x: 100, y: 100)
     public var chartFrame: CGRect { CGRect(x: size.width / 2 - 100, y: size.height / 2 - 100, width: Self.side, height: Self.side) }
     public var innerRadius: CGFloat { min(size.width, size.height) / 5 }
     public var baseRadius: CGFloat { min(size.width, size.height) / 2 - strokeWidth - 8 }
-    private let fontFraction = CGFloat.pi / 4
+    private var frame: LoomPieFrame { LoomPieFrame(width: size.width, height: size.height, stroke: strokeWidth) }
 
     public func radius(shrink: CGFloat, visibleCount: Int) -> CGFloat {
-        max(innerRadius, visibleCount > 1 ? baseRadius - 5 * shrink : baseRadius)
+        var sectors = (0..<max(1, visibleCount)).map { PieChartSector(index: $0, count: 1, start: 0, end: 0, radius: shrink) }
+        _ = lay(&sectors)
+        return sectors[0].radius
     }
 
     public func sectors<Color, Badge, Particle>(_ model: PieChartModel<Color, Badge, Particle>, counting: [String: PieChartCount], shrink: (Int) -> CGFloat) -> (sectors: [PieChartSector], total: CGFloat) {
         let counts = model.items.map { model.shown($0, counting: counting) }
-        let visible = counts.reduce(0) { $1 > 0 ? $0 + 1 : $0 }, total = counts.reduce(CGFloat(0)) { $1 > 0 ? $0 + CGFloat($1) : $0 }
-        var sectors: [PieChartSector] = []
-        var start = Self.initialAngle
-        for (index, count) in counts.enumerated() where count > 0 {
-            let end = start + 2 * .pi * (CGFloat(count) / total)
-            sectors.append(PieChartSector(index: index, count: count, start: start, end: end, radius: radius(shrink: shrink(index), visibleCount: visible)))
-            start = end
-        }
+        var sectors = counts.indices.map { PieChartSector(index: $0, count: counts[$0], start: 0, end: 0, radius: shrink($0)) }
+        let total = lay(&sectors)
         return (sectors, total)
+    }
+
+    private func lay(_ sectors: inout [PieChartSector]) -> CGFloat {
+        let shown = loom_charts_pie_sectors(frame, &sectors, sectors.count)
+        sectors.removeLast(sectors.count - shown.count)
+        return shown.total
     }
 
     public var totalLimit: CGFloat { innerRadius * 2 }
@@ -210,34 +205,24 @@ public struct PieChartLayout {
         CGRect(x: ((size.width - total.width) / 2).rounded(), y: ((size.height - total.height) / 2).rounded(), width: total.width, height: total.height)
     }
 
-    private func offset(_ radius: CGFloat) -> CGFloat {
-        let diagramRadius = radius - 5
-        return diagramRadius / 2 + diagramRadius / 2 * (1 - fontFraction) + 15
-    }
-
     public func percentage(_ count: Int, total: CGFloat) -> String? {
         let fraction = CGFloat(count) / total
         return fraction >= 0.04 && fraction != 1 ? "\(Int(CGFloat(count) * 100 / total))%" : nil
     }
 
     public func label(_ middle: CGFloat, _ r: CGFloat) -> (CGFloat, CGPoint) {
-        let fontSize = (4 + (r / 7 - 4) * fontFraction).rounded(.down)
-        let offset = offset(r)
-        return (fontSize, CGPoint(x: center.x + cos(middle) * offset, y: center.y + sin(middle) * offset))
+        let label = loom_charts_pie_label(middle, r)
+        return (label.size, CGPoint(x: label.x, y: label.y))
     }
 
     public func sector(at point: CGPoint, in sectors: [PieChartSector]) -> PieChartSector? {
-        let dx = size.width / 2 - point.x, dy = size.height / 2 - point.y, distance = hypot(dx, dy)
-        guard distance >= innerRadius, distance <= baseRadius else { return nil }
-        let angle = atan2(dy, dx) + .pi, next = angle + 2 * .pi
-        return sectors.first { angle >= $0.start && angle <= $0.end || next >= $0.start && next <= $0.end }
+        let index = loom_charts_pie_hit(frame, point.x, point.y, sectors, sectors.count)
+        return index < 0 ? nil : sectors[index]
     }
 
     public func tooltipOrigin(_ sector: PieChartSector) -> CGPoint {
-        let offset = offset(baseRadius)
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let vector = CGPoint(x: cos(sector.middle), y: sin(sector.middle))
-        return CGPoint(x: floor(vector.x * offset + center.x + vector.x * 5), y: floor(vector.y * offset + center.y + vector.y * 5))
+        let origin = loom_charts_pie_tooltip(frame, sector.middle)
+        return CGPoint(x: origin.x, y: origin.y)
     }
 }
 
@@ -302,25 +287,12 @@ public enum PieChartParticles {
     public static let delay: TimeInterval = 0.37
     public static let lead: TimeInterval = 997
 
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9e3779b97f4a7c15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
-            z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
-            return z ^ (z >> 31)
-        }
-    }
-
     public static let tracks: [Track] = {
-        var g = Seeded(state: 0x5049_4543_4841_5254)
+        var cycles = [Life](repeating: Life(velocity: 1, alpha: 0, scale: 0), count: count / instances * lives)
+        _ = loom_charts_pie_lives(&cycles, cycles.count)
         return (0..<count / instances).map { i in
             let angle = CGFloat(i) / CGFloat(count) * .pi * 2
-            let cycle = (0..<lives).map { _ in
-                Life(velocity: CGFloat.random(in: 20.0 ..< 40.0, using: &g), alpha: Float(CGFloat.random(in: 0.1 ..< 0.4, using: &g)), scale: CGFloat.random(in: 0.5 ... 1.0, using: &g) * 0.22)
-            }
-            return Track(direction: CGPoint(x: cos(angle), y: sin(angle)), cycle: cycle)
+            return Track(direction: CGPoint(x: cos(angle), y: sin(angle)), cycle: Array(cycles[(i * lives)..<((i + 1) * lives)]))
         }
     }()
 }

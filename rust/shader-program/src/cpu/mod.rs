@@ -64,7 +64,7 @@ enum Op {
     Store(usize, usize, usize),
     Scatter(Box<Assignment>),
     Branch { cond: usize, no: usize, end: usize },
-    Loop { at: usize, start: i32, count: usize, step: i32, end: usize },
+    Loop { at: usize, start: i32, count: usize, step: i32, end: usize, price: u64 },
     Gate { cond: usize, yes: bool, skip: usize },
     Call { function: usize, dst: usize },
     Result,
@@ -97,6 +97,9 @@ pub struct Machine<const N: usize = 8> {
     prepared_mask: u32,
     settled: bool,
     slopes: bool,
+    settled_spared: u64,
+    prepared_spared: u64,
+    spared: u64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -105,6 +108,7 @@ struct Flow {
     active: u32,
     skipped: u32,
     left: u32,
+    spared: u64,
 }
 
 impl Flow {
@@ -126,11 +130,14 @@ impl<const N: usize> Machine<N> {
     pub const MAX_LEVELS: usize = 256;
 
     pub fn new(program: &Program) -> Result<Self> {
+        Self::compiled(program, &[])
+    }
+    fn compiled(program: &Program, prices: &[u64]) -> Result<Self> {
         if !(1..=32).contains(&N) {
             return Err("expected 1 to 32 shader lanes".into());
         }
         program.validate()?;
-        build::compile(program)
+        build::compile(program, prices)
     }
     pub fn without_steps(program: &Program) -> Result<Self> {
         let mut machine = Self::new(program)?;
@@ -138,10 +145,13 @@ impl<const N: usize> Machine<N> {
         Ok(machine)
     }
     pub fn with_slopes(program: &Program) -> Result<Self> {
+        Self::with_priced_loops(program, &[])
+    }
+    pub fn with_priced_loops(program: &Program, prices: &[u64]) -> Result<Self> {
         if N % 4 != 0 {
             return Err("expected two rows of an even number of shader lanes".into());
         }
-        let mut machine = Self::new(program)?;
+        let mut machine = Self::compiled(program, prices)?;
         for code in [&mut machine.code, &mut machine.prepare] {
             for op in Arc::make_mut(code) {
                 if let Op::Eval(kernel, ..) = op
@@ -153,6 +163,9 @@ impl<const N: usize> Machine<N> {
             }
         }
         Ok(machine)
+    }
+    pub fn spared(&self) -> u64 {
+        self.spared
     }
     pub fn has_slopes(&self) -> bool {
         self.slopes
@@ -217,21 +230,21 @@ impl<const N: usize> Machine<N> {
         }
         let lanes = if self.settled { full } else { active };
         if self.dirty || self.prepared_mask != lanes {
-            let mut flow = Flow::new(lanes);
+            let mut flow = Flow { spared: self.settled_spared, ..Flow::new(lanes) };
             run(&self.prepare, &self.code, 0..self.prepare.len(), &self.frames, &mut self.registers, &mut flow, sampler);
             self.dirty = false;
             self.prepared_mask = lanes;
-        }
-        if lanes == full {
-            if let Some(ref fast) = self.fast {
-                let entry_end = self.entry().body.end;
-                fast::run_fast(fast, &self.code, entry_end, &self.frames, &mut self.registers, active, sampler);
-                return;
-            }
+            self.prepared_spared = flow.spared;
         }
         let body = self.entry().body.clone();
         let mut flow = Flow::new(active);
-        run(&self.code, &self.code, body, &self.frames, &mut self.registers, &mut flow, sampler);
+        match &self.fast {
+            Some(fast) if lanes == full => {
+                fast::run_fast(fast, &self.code, body.end, &self.frames, &mut self.registers, &mut flow, sampler)
+            }
+            _ => run(&self.code, &self.code, body, &self.frames, &mut self.registers, &mut flow, sampler),
+        }
+        self.spared += self.prepared_spared + flow.spared;
     }
     pub fn run_with(&mut self, mask: u32, sampler: &mut Sampler<'_>) -> [Lanes<N>; 4] {
         self.execute(mask, sampler);
@@ -398,7 +411,7 @@ fn run<const N: usize>(
                 flow.active |= after;
                 pc = end;
             }
-            Op::Loop { at, start, count, step, end } => {
+            Op::Loop { at, start, count, step, end, price } => {
                 let mut inner = flow.nested();
                 for k in 0..count {
                     let value = f32::from_bits(start.wrapping_add((k as i32).wrapping_mul(step)) as u32);
@@ -415,9 +428,11 @@ fn run<const N: usize>(
                     run(code, functions, pc..end, frames, r, &mut inner, sample);
                     inner.active |= inner.skipped;
                     if inner.active == 0 {
+                        inner.spared += (count - k - 1) as u64 * price;
                         break;
                     }
                 }
+                flow.spared += inner.spared;
                 flow.active = inner.active | inner.left;
                 pc = end;
             }
@@ -432,6 +447,7 @@ fn run<const N: usize>(
                 r[f.clear..f.result + f.width].fill([0.; N]);
                 let mut called = flow.nested();
                 run(functions, functions, f.body.clone(), frames, r, &mut called, sample);
+                flow.spared += called.spared;
                 r.copy_within(f.result..f.result + f.width, dst);
             }
             Op::Result => flow.active = 0,

@@ -6,6 +6,7 @@ pub const SELECTED: &str = "(() => { const field = document.activeElement; if (f
     return getSelection().toString(); })()";
 pub const CARET: &str = "loom-caret";
 pub const COPY: &str = "loom-copy";
+pub const ASKS: &str = "loom-asks";
 const EVENT: &str = "loom-message";
 
 pub fn page_side(name: &str) -> String {
@@ -37,6 +38,14 @@ pub fn copying_page_side() -> String {
 
 pub fn copying_engine_side() -> String {
     include_str!("copy_engine.js").replace("NAME", &json!(COPY).to_string()).replace("SELECTED", SELECTED)
+}
+
+pub fn asking_page_side() -> String {
+    include_str!("asks_page.js").replace("NAME", &json!(ASKS).to_string())
+}
+
+pub fn asking_engine_side() -> String {
+    include_str!("asks_engine.js").replace("NAME", &json!(ASKS).to_string())
 }
 
 pub fn called(function: &str, arguments: &Value) -> String {

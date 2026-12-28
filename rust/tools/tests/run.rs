@@ -2,7 +2,7 @@
 use loom_tools::{
     Value, json,
     protocol::{Fields, encode},
-    runner::run::command,
+    runner::{Fonts, run::command},
 };
 use std::{fs, path::Path};
 
@@ -89,7 +89,7 @@ fn run_records_what_a_scenario_does() {
     }
     let output = root.join("journal.json");
     let run = |scenario: &str| {
-        command(&[
+        let args = [
             file("page.loom"),
             "--library".into(),
             file("shop.json"),
@@ -97,7 +97,8 @@ fn run_records_what_a_scenario_does() {
             scenario.into(),
             "--journal".into(),
             file("journal.json"),
-        ])
+        ];
+        command(&args, Fonts::Fixed)
     };
     let ticks = (0..6)
         .map(|n| format!("state count {} {n}", n + 1))
@@ -145,7 +146,7 @@ fn run_records_what_a_scenario_does() {
     assert_eq!(run("wrong").unwrap_err(), message);
     assert_eq!(lines(&output).last().unwrap(), &format!("error {message}"));
     assert_eq!(
-        command(&[file("page.loom")]).unwrap_err(),
+        command(&[file("page.loom")], Fonts::Fixed).unwrap_err(),
         "loomc run requires --journal <out.json>"
     );
     fs::remove_dir_all(root).unwrap();
@@ -165,7 +166,7 @@ fn run_keeps_the_input_when_the_journal_path_names_it() {
     for source in ["Spacer()\n", "Spacer(\n"] {
         fs::write(&page, source).unwrap();
         assert_eq!(
-            command(&args).unwrap_err(),
+            command(&args, Fonts::Fixed).unwrap_err(),
             "the journal path would overwrite the input source"
         );
         assert_eq!(fs::read_to_string(&page).unwrap(), source);
@@ -195,11 +196,11 @@ fn run_keeps_both_scenario_file_formats_when_journal_path_names_them() {
         };
 
         let ordinary = root.join(format!("{extension}.journal.json"));
-        command(&args(&ordinary)).unwrap();
+        command(&args(&ordinary), Fonts::Fixed).unwrap();
         assert!(ordinary.is_file());
 
         assert_eq!(
-            command(&args(&scenario)).unwrap_err(),
+            command(&args(&scenario), Fonts::Fixed).unwrap_err(),
             "the journal path would overwrite an input file"
         );
         assert_eq!(fs::read_to_string(&scenario).unwrap(), fixture);

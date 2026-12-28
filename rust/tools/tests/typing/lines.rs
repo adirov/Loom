@@ -10,12 +10,15 @@ use std::{collections::BTreeMap, ops::Range};
 
 const HEIGHT: f64 = 10.;
 
+#[derive(Clone)]
 struct Line {
     units: Range<usize>,
     right_to_left: bool,
+    letters: Vec<Letter>,
     places: Option<CaretPlaces>,
 }
 
+#[derive(Clone)]
 pub struct Lines {
     lines: Vec<Line>,
     characters: Vec<usize>,
@@ -61,6 +64,7 @@ impl Line {
             units: units.start.min(end)..units.end.min(end),
             right_to_left,
             places: two_way.then(|| CaretPlaces::new(&letters, right_to_left, false)),
+            letters,
         }
     }
 }
@@ -76,13 +80,31 @@ impl Lines {
             .map(|line| Line::read(line, &characters))
             .collect();
         if lines.is_empty() {
-            lines.push(Line {
-                units: 0..characters[characters.len() - 1],
-                right_to_left: false,
-                places: None,
-            });
+            let end = characters[characters.len() - 1];
+            lines.push(Line::read(&format!("0>{end}"), &characters));
         }
         Self { lines, characters }
+    }
+
+    pub fn unwrapped(text: &str) -> Self {
+        let mut start = 0;
+        let mut measured = BTreeMap::new();
+        for (row, line) in text.split('\n').enumerate() {
+            let end = start + line.encode_utf16().count();
+            measured.insert(format!("line.{row}"), format!("{start}>{end}"));
+            start = end + 1;
+        }
+        Self::new(text, &measured)
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = (Range<usize>, &[Letter], bool)> {
+        self.lines
+            .iter()
+            .map(|line| (line.units.clone(), &*line.letters, line.right_to_left))
+    }
+
+    pub fn is_two_way(&self) -> bool {
+        self.lines.iter().any(|line| line.places.is_some())
     }
 
     fn column(&self, unit: usize) -> usize {

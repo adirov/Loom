@@ -1,4 +1,4 @@
-use super::{super::{activation, notifications, portal, tray}, *};
+use super::{super::{activation, awake, notifications, portal, tray}, *};
 use std::{
     collections::HashMap,
     env,
@@ -13,7 +13,11 @@ use std::{
 use wayland_client::{
     Connection, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_pointer::ButtonState, wl_registry::WlRegistry},
+    protocol::{wl_pointer::ButtonState, wl_registry::WlRegistry, wl_seat::WlSeat},
+};
+use wayland_protocols::ext::idle_notify::v1::client::{
+    ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+    ext_idle_notifier_v1::ExtIdleNotifierV1,
 };
 use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1, zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
@@ -37,6 +41,23 @@ delegate_noop!(Mouse: ZwlrVirtualPointerV1);
 
 impl wayland_client::Dispatch<WlRegistry, GlobalListContents> for Mouse {
     fn event(_: &mut Self, _: &WlRegistry, _: wayland_client::protocol::wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &wayland_client::QueueHandle<Self>) {}
+}
+
+struct Screen {
+    is_dark: bool,
+}
+
+delegate_noop!(Screen: ignore WlSeat);
+delegate_noop!(Screen: ExtIdleNotifierV1);
+
+impl wayland_client::Dispatch<WlRegistry, GlobalListContents> for Screen {
+    fn event(_: &mut Self, _: &WlRegistry, _: wayland_client::protocol::wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &wayland_client::QueueHandle<Self>) {}
+}
+
+impl wayland_client::Dispatch<ExtIdleNotificationV1, ()> for Screen {
+    fn event(screen: &mut Self, _: &ExtIdleNotificationV1, event: ext_idle_notification_v1::Event, _: &(), _: &Connection, _: &wayland_client::QueueHandle<Self>) {
+        screen.is_dark = matches!(event, ext_idle_notification_v1::Event::Idled);
+    }
 }
 
 struct Server;
@@ -223,6 +244,11 @@ fn check() {
 #[ignore = "requires a session bus and a private headless sway with focus_on_window_activation focus, and GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY"]
 fn tokens_raise_this_window_and_go_along_with_links() {
     assert_eq!(env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), env::var("WAYLAND_DISPLAY").unwrap());
+    let _guard = media::tests::exclusive();
+    run(check);
+}
+
+fn run(check: fn()) {
     sway("workspace 1");
     loom_host_attend(attend);
     thread::scope(|scope| {
@@ -234,4 +260,43 @@ fn tokens_raise_this_window_and_go_along_with_links() {
         assert!(loom_host_run(c"Activation".into(), 480., 320., frame, mouse, scroll, key));
         checked.join().unwrap().unwrap();
     });
+}
+
+fn is_dark() -> bool {
+    thread::sleep(MOMENT);
+    let connection = Connection::connect_to_env().unwrap();
+    let (globals, mut queue) = registry_queue_init::<Screen>(&connection).unwrap();
+    let seat: WlSeat = globals.bind(&queue.handle(), 1..=1, ()).unwrap();
+    let notifier: ExtIdleNotifierV1 = globals.bind(&queue.handle(), 1..=1, ()).unwrap();
+    notifier.get_idle_notification(500, &seat, &queue.handle(), ());
+    let mut screen = Screen { is_dark: false };
+    queue.roundtrip(&mut screen).unwrap();
+    thread::sleep(Duration::from_secs(2));
+    queue.roundtrip(&mut screen).unwrap();
+    screen.is_dark
+}
+
+fn check_screen() {
+    let is_open = || Command::new("swaymsg").args(["-q", "[title=^Film$] focus"]).status().unwrap().success();
+    assert!(within(PATIENCE, is_open));
+    sway("[title=^Activation$] focus");
+    assert!(is_dark());
+    let (code, call) = awake::hold(String::new());
+    assert!(code == 1 && !is_dark());
+    sway("[title=^Film$] focus, fullscreen enable");
+    assert!(!is_dark());
+    awake::release(&call);
+    assert!(is_dark());
+}
+
+#[test]
+#[ignore = "requires wtype and a private headless sway, and GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY"]
+fn a_film_in_its_own_window_keeps_the_screen_on() {
+    assert_eq!(env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), env::var("WAYLAND_DISPLAY").unwrap());
+    let _guard = media::tests::exclusive();
+    let mut keyboard = Command::new("wtype").args(["-s", "120000"]).spawn().unwrap();
+    panes::loom_host_open_window(1, c"Film".into(), 200., 200.);
+    run(check_screen);
+    keyboard.kill().unwrap();
+    keyboard.wait().unwrap();
 }

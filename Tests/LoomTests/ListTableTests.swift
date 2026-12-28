@@ -58,7 +58,6 @@ extension ListTableTests {
         let precise = LoomTableRow.compact(height: 35.5, key: 1, revision: 4)
         XCTAssertEqual(LoomTableRow.identity(precise)?.revision, 4)
         XCTAssertEqual(LoomTableRow.height(precise), 35.5)
-        XCTAssertNil(LoomTableRow.hostedHeight(precise))
         let spacer = LoomTableRow.spacer(height: 14, key: 8)
         XCTAssertEqual(LoomTableRow.height(spacer), 14)
         XCTAssertNil(LoomTableRow.identity(spacer))

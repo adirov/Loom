@@ -321,7 +321,7 @@ impl PageLayout {
         }));
         let mut center = Affine::moved(x, y).then(t);
         for outer in before.iter().rev() {
-            let Step::Group { effect: Effect::Transform(t), end } = outer.step else { continue };
+            let Step::Group { effect: effect @ (Effect::Transform(_) | Effect::Project { .. }), end } = outer.step else { continue };
             if end as usize <= before.len() {
                 continue;
             }
@@ -329,7 +329,9 @@ impl PageLayout {
                 center = center.then(Affine::moved(x, y));
                 break;
             }
-            center = center.then(t);
+            if let Effect::Transform(t) = effect {
+                center = center.then(t);
+            }
         }
         ExitScale::capture(track, time, [center.tx, center.ty])
     }
@@ -779,6 +781,7 @@ impl ExitGroups {
                 || page.present(source.element, source.id)
                 || source.row.is_some_and(|row| page.only_out_of_sight(&row))
                 || self.active.iter().any(|entry| entry.exit.id() == source.id)
+                || source.parent.is_some_and(|(parent, id)| page.present(parent, id) && !page.is_in_shown_rows(parent, size))
             {
                 continue;
             }
@@ -1337,9 +1340,10 @@ fn dressed(steps: &[Command]) -> Option<Look> {
                 is_turned = (by.a, by.b, by.c, by.d) != (1., 0., 0., 1.);
                 (is_dressed, is_clear) = (is_turned, !is_turned);
             }
-            Effect::Mix(_) | Effect::Project { .. } if is_turned => return None,
+            Effect::Mix(_) if is_turned => return None,
+            Effect::Project { .. } => (is_dressed, is_turned, is_clear) = (true, true, false),
             Effect::Opacity(by) => (is_dressed, is_clear) = (true, is_clear && *by == 1.),
-            Effect::Blur(_) => (is_dressed, is_clear) = (true, false),
+            Effect::Blur(_) | Effect::Shadow { .. } | Effect::AlphaFilter(_) | Effect::Shader { .. } => (is_dressed, is_clear) = (true, false),
             Effect::Mask { kind, stencil, .. } => {
                 (is_dressed, is_clear) = (true, false);
                 if *kind == MaskKind::Content {
@@ -1382,7 +1386,7 @@ fn own_clip(steps: &[Command], own: u32, start: usize, mut at: usize) -> Option<
 
 fn only_shifts(steps: &[Command]) -> bool {
     let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
-    let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Mask { .. }, .. });
+    let dresses = matches!(next.step, Step::Group { effect, .. } if effect.is_look() || matches!(effect, Effect::Mix(_)));
     (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
 }
 

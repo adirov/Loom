@@ -3351,6 +3351,7 @@ dependencies = [
  "loom-raster-3d",
  "loom-runtime",
  "loom-scene-3d",
+ "loom-text-tools",
  "loom-vectors",
 ]
 
@@ -3393,6 +3394,7 @@ dependencies = [
  "loom-model-payload",
  "loom-motion",
  "loom-physics",
+ "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",
  "loom-shader-program",

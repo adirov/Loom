@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
-use loom_tools::{Value, json, protocol::Fields, runner::drive::tree};
+use loom_tools::{
+    Value, json,
+    protocol::Fields,
+    runner::{Fonts, drive::tree},
+};
 use std::{fs, path::Path};
 
 const SWIFT: &str = include_str!("swift.txt");
@@ -13,7 +17,7 @@ fn every_answer_is_the_one_of_swift() {
         let (words, expected) = case.split_once('\n').unwrap();
         let mut words: Vec<_> = words.trim_end().split('|').map(str::to_owned).collect();
         words[0] = pages.join(&words[0]).to_str().unwrap().to_owned();
-        let answer = tree(&words).unwrap_or_else(|reason| format!("error: {reason}"));
+        let answer = tree(&words, Fonts::Fixed).unwrap_or_else(|reason| format!("error: {reason}"));
         assert!(
             answer.lines().eq(expected.lines()),
             "{words:?}\n{answer}\n{expected}"
@@ -29,7 +33,7 @@ fn a_long_text_is_cut_after_256_characters() {
     let family = "👩‍👩‍👧";
     fs::write(&file, format!("Text(\"{}\")", family.repeat(300))).unwrap();
     let words = [file.to_str().unwrap(), "--json", "--tokens", "64000"].map(str::to_owned);
-    let answer = json::parse(&tree(&words).unwrap()).unwrap();
+    let answer = json::parse(&tree(&words, Fonts::Fixed).unwrap()).unwrap();
     fs::remove_dir_all(folder).unwrap();
     let rows = answer.field("elements").as_list().unwrap();
     let texts: Vec<_> = rows

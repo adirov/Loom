@@ -39,6 +39,7 @@ pub struct Query<'a> {
     pub arguments: &'a [Value],
 }
 
+pub use crate::builtins::color::cube_root_inputs;
 pub use crate::builtins::format_batch::FormatBatch;
 pub use crate::builtins::locale_integer::LocaleInteger;
 
@@ -437,6 +438,10 @@ fn exact(side: f64) -> Value {
     } else {
         Value::Double(side)
     }
+}
+
+pub fn asks_letters(name: &str) -> bool {
+    measures(name) || text_rows::answers(name)
 }
 
 fn measures(name: &str) -> bool {

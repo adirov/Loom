@@ -9,19 +9,10 @@ protocol ModalOverlayHost: AnyObject {
 final class ModalOverlayRegistry<Overlay: ModalOverlayHost> {
     typealias Window = Overlay.Window
 
-    private struct Weak {
-        weak var presentation: Overlay?
-    }
-
-    private var active: [Weak] = []
-
-    private func liveOverlays() -> [Overlay] {
-        active.removeAll { $0.presentation == nil }
-        return active.compactMap(\.presentation)
-    }
+    private var active = ModalStack<Overlay>()
 
     private func register(_ presentation: Overlay) -> Overlay {
-        active.append(Weak(presentation: presentation))
+        active.push(presentation)
         return presentation
     }
 
@@ -32,7 +23,7 @@ final class ModalOverlayRegistry<Overlay: ModalOverlayHost> {
         isVisible: (Window) -> Bool,
         create: (Window, Window) -> Overlay
     ) -> Overlay? {
-        let live = liveOverlays()
+        let live = active.presented
         if let existing = live.first(where: { $0.window === requested }) { return existing }
         let source: Window?
         let main: Window
@@ -52,7 +43,7 @@ final class ModalOverlayRegistry<Overlay: ModalOverlayHost> {
     }
 
     func adopt(window: Window, host: AnyObject, create: () -> Overlay) -> Overlay {
-        if let existing = liveOverlays().first(where: { $0.hostedPresentation === host && $0.window === window }) {
+        if let existing = active.presented.first(where: { $0.hostedPresentation === host && $0.window === window }) {
             return existing
         }
         return register(create())

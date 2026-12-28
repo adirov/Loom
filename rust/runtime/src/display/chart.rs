@@ -14,6 +14,7 @@ pub struct ChartSource<'a> {
     picked: Option<Vec<String>>,
     hovered: Option<[f64; 2]>,
     chip_shake: Option<(usize, f64)>,
+    pie_zoom: Option<(std::ops::Range<usize>, loom_charts::Span)>,
     values: Values<'a>,
     pub kind: ChartKind,
     pub axis: &'a [Value],
@@ -95,6 +96,7 @@ impl<'a> ChartSource<'a> {
         self.picked = charts.picked(element).map(<[String]>::to_vec);
         self.hovered = charts.hovered(element);
         self.chip_shake = charts.chip_shake(element);
+        self.pie_zoom = charts.pie_zoom(element).map(|zoom| (zoom.window.clone(), zoom.range));
     }
 
     pub(crate) fn read(values: Values<'a>, properties: &[crate::session::EvaluatedProperty]) -> Result<Self> {
@@ -112,6 +114,7 @@ impl<'a> ChartSource<'a> {
             picked: None,
             hovered: None,
             chip_shake: None,
+            pie_zoom: None,
             values,
             kind: ChartKind::parse(text(values, get(206))?.unwrap_or("line")),
             axis: list(values, get(208))?,

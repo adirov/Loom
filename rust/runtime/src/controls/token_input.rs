@@ -10,6 +10,7 @@ use crate::{
     builtins::text::is_right_to_left,
     identity::InstanceId,
     layout::{
+        box_model::Size,
         page::{PageLayout, TextHost},
         tree::{Kind, bit},
     },
@@ -50,9 +51,11 @@ pub(crate) struct TokenInput {
     removed: Vec<(InstanceId, TokenKey)>,
     held: Option<Held>,
     pub waiting: Option<(InstanceId, TokenKey)>,
+    pub pressed: Option<InstanceId>,
     lists: HashMap<InstanceId, List>,
     typed: HashMap<InstanceId, String>,
     revision: Option<u64>,
+    measured: Option<[u64; 5]>,
 }
 
 struct List {
@@ -94,8 +97,12 @@ pub(crate) fn follows(input: Input<'_>) -> bool {
 impl PageLayout {
     pub(crate) fn measure_tokens(&mut self, session: &Session<'_>, host: &mut impl TextHost) -> Result<()> {
         self.tokens.removed.clear();
-        self.tokens.places.clear();
         self.tokens.waiting = None;
+        self.place_tokens(session, host)
+    }
+
+    fn place_tokens(&mut self, session: &Session<'_>, host: &mut impl TextHost) -> Result<()> {
+        self.tokens.places.clear();
         for (instance, node) in session.instances().iter().enumerate() {
             if Kind::from_code(node.kind) != Some(Kind::TokenField) {
                 continue;
@@ -133,7 +140,22 @@ impl PageLayout {
                 height: flow.height,
                 mirrored,
             };
+            let height = places.height + self.layout.tree.style(e).padding.vertical();
+            self.layout.tree.own_scroll(e).content = Size { width: frame.width, height };
             self.tokens.places.insert(node.identity, places);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn follow_token_rooms(&mut self, session: &Session<'_>, resources: u64, host: &mut impl TextHost) -> Result<()> {
+        if self.native_loops || !session.document().facts().has_token_fields {
+            return Ok(());
+        }
+        let [serial, revision, tree] = self.shape();
+        let measured = Some([session.revision(), resources, serial, revision, tree]);
+        if self.tokens.measured != measured {
+            self.place_tokens(session, host)?;
+            self.tokens.measured = measured;
         }
         Ok(())
     }
@@ -372,6 +394,7 @@ pub(super) fn route(
     match input.event {
         Input::Press { point } | Input::ClickPress { point, .. } => {
             page.tokens.held = None;
+            page.tokens.pressed = None;
             if scene.bar_at(walk, point).is_some() {
                 return Ok(false);
             }
@@ -388,6 +411,11 @@ pub(super) fn route(
             }
             if page.chosen_token(hit.instance).is_some() {
                 page.drop_token(hit.instance);
+            }
+            if page.active_field(hit.instance).is_some() {
+                page.reveal_token(session, hit.instance, None);
+            } else {
+                page.tokens.pressed = Some(target.identity);
             }
             Ok(false)
         }

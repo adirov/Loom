@@ -2,7 +2,10 @@ use super::super as host;
 use super::{
     Batch, BoxShape, Command, DisplayList, Error, MAX_COMMANDS, Quad, layer, placement, stage,
 };
+use loom_render::clip::RoundedRect;
+use loom_render::drawing::SwapPose;
 use loom_render::geometry::Affine;
+use loom_render::page_text::{QuoteBox, TextBackground, TextPart};
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 use std::ops::Range;
 
@@ -326,13 +329,13 @@ pub(super) fn draw(
                 } else {
                     resources.text_quotes(layer)?
                 };
-                for quote in quotes {
+                let boxed = |batch: &mut Batch<'_>, quotes: &[QuoteBox], opacity| quotes.iter().try_for_each(|quote| {
                     batch.spend(3)?;
                     let whole = quote.bar.color;
                     let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
                         quad(batch, Quad {
                             shape: BoxShape { frame, radii, smooth: false },
-                            color: super::faded(ink, opacity),
+                            color: packed(ink, opacity),
                             ..Default::default()
                         })
                     };
@@ -364,9 +367,13 @@ pub(super) fn draw(
                             }
                         }
                         host::loom_path_close();
-                        host::loom_path_fill(super::faded(ink, opacity), false);
+                        host::loom_path_fill(packed(ink, opacity), false);
                         Ok(())
-                    })?;
+                    })
+                });
+                let change = resources.text_parts(layer)?;
+                if change.parts.is_empty() {
+                    boxed(batch, quotes, opacity)?;
                 }
                 let (backgrounds, lines, images, emoji, icons, spoilers) = if let Some(entry) = cached {
                     (entry.backgrounds, entry.lines, entry.attachments, entry.emoji, entry.icons, entry.spoilers)
@@ -384,12 +391,7 @@ pub(super) fn draw(
                 let turns = cached.map_or(&[][..], |entry| entry.turns);
                 batch.spend(lines.len())?;
                 let shift = resources.search_shift(layer)?;
-                let clip = tokens
-                    .map(|layer| layer.editor)
-                    .or_else(|| {
-                        loom_render::page_text::field_clip(resources.layout()?, layer, frame, images, icons)
-                    })
-                    .map(|clip| super::Frame { x: clip.x + shift, ..clip });
+                let clip = desktop_field::typed_area(resources, layer, frame, images, icons, shift);
                 let field = resources.layout().and_then(|layout| {
                     desktop_field::paint(layout, layer, clip?, op, lines)
                 });
@@ -407,46 +409,190 @@ pub(super) fn draw(
                     let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
                     host::loom_clip_push(x, y, width, height);
                 }
-                let marks = |batch: &mut Batch<'_>, covers_text| backgrounds.iter().filter(|mark| mark.covers_text == covers_text).try_for_each(|background| {
-                    if !background.valid() { return Err(Error::Geometry); }
-                    quad(batch, Quad {
-                        shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
-                        color: super::faded(background.color, opacity), ..Default::default()
-                    })
-                });
-                let painted = fills(batch, under).and_then(|_| marks(batch, false)).and_then(|_| {
-                    if let Some(fade) = resources.text_fade(layer)? {
-                        let (old, new) = lines.split_at_checked(fade.before).ok_or(Error::Index)?;
-                        return super::swap_groups::dissolved(batch, fade.progress, opacity, |batch, leaving, opacity| {
-                            let clip = fade.clips[usize::from(!leaving)];
-                            if clip.as_ref().is_some_and(is_empty) {
-                                return Ok(());
+                let marks = |batch: &mut Batch<'_>, backgrounds: &[TextBackground], covers_text, opacity| {
+                    use loom_render::page_text::BlockPart;
+                    const ARC: f64 = 0.5522847498;
+                    let pt = |x: f64, y: f64| {
+                        let (tx, ty) = exact.map_or((x, y), |t| t.apply(x, y));
+                        (tx as f32, ty as f32)
+                    };
+                    let mut i = 0;
+                    while i < backgrounds.len() {
+                        let background = backgrounds[i];
+                        i += 1;
+                        if background.covers_text != covers_text {
+                            continue;
+                        }
+                        if !background.valid() {
+                            return Err(Error::Geometry);
+                        }
+                        let Some(part) = background.block else {
+                            quad(batch, Quad {
+                                shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
+                                color: super::faded(background.color, opacity), ..Default::default()
+                            })?;
+                            continue;
+                        };
+                        let group = match part {
+                            BlockPart::Rect { group, .. } | BlockPart::Fillet { group, .. } => group,
+                        };
+                        let color = super::faded(background.color, opacity);
+                        let mut end = i;
+                        while end < backgrounds.len() {
+                            let next = backgrounds[end];
+                            if next.covers_text != covers_text || next.color != background.color {
+                                break;
                             }
-                            let _clip = clip.map(cut);
-                            batch.text_lines(if leaving { old } else { new }, exact, opacity)
+                            let same = matches!(
+                                next.block,
+                                Some(BlockPart::Rect { group: g, .. } | BlockPart::Fillet { group: g, .. }) if g == group
+                            );
+                            if !same {
+                                break;
+                            }
+                            if !next.valid() {
+                                return Err(Error::Geometry);
+                            }
+                            end += 1;
+                        }
+                        if color & 255 != 0 {
+                            host::loom_path_begin();
+                            for item in &backgrounds[i - 1..end] {
+                                let f = item.frame;
+                                match item.block {
+                                    Some(BlockPart::Fillet { left, top, .. }) => {
+                                        let (px, cx) = if left { (f.x + f.width, f.x) } else { (f.x, f.x + f.width) };
+                                        let (py, cy) = if top { (f.y, f.y + f.height) } else { (f.y + f.height, f.y) };
+                                        let mut bend = [
+                                            (px, cy),
+                                            (px, cy + (py - cy) * ARC),
+                                            (cx + (px - cx) * ARC, py),
+                                            (cx, py),
+                                        ];
+                                        if left != top {
+                                            bend.reverse();
+                                        }
+                                        let (mx, my) = pt(px, py);
+                                        let (l0, l1) = pt(bend[0].0, bend[0].1);
+                                        let (c1x, c1y) = pt(bend[1].0, bend[1].1);
+                                        let (c2x, c2y) = pt(bend[2].0, bend[2].1);
+                                        let (ex, ey) = pt(bend[3].0, bend[3].1);
+                                        host::loom_path_move(mx, my);
+                                        host::loom_path_line(l0, l1);
+                                        host::loom_path_cubic(c1x, c1y, c2x, c2y, ex, ey);
+                                        host::loom_path_close();
+                                    }
+                                    Some(BlockPart::Rect { radii, .. }) => {
+                                        let [tl, tr, br, bl] = radii.map(f64::from);
+                                        let (x0, y0, x1, y1) = (f.x, f.y, f.x + f.width, f.y + f.height);
+                                        let (mx, my) = pt(x0 + tl, y0);
+                                        host::loom_path_move(mx, my);
+                                        let (lx, ly) = pt(x1 - tr, y0);
+                                        host::loom_path_line(lx, ly);
+                                        if tr > 0. {
+                                            let (a, b) = pt(x1 - tr * (1. - ARC), y0);
+                                            let (c, d) = pt(x1, y0 + tr * (1. - ARC));
+                                            let (e, g) = pt(x1, y0 + tr);
+                                            host::loom_path_cubic(a, b, c, d, e, g);
+                                        }
+                                        let (lx, ly) = pt(x1, y1 - br);
+                                        host::loom_path_line(lx, ly);
+                                        if br > 0. {
+                                            let (a, b) = pt(x1, y1 - br * (1. - ARC));
+                                            let (c, d) = pt(x1 - br * (1. - ARC), y1);
+                                            let (e, g) = pt(x1 - br, y1);
+                                            host::loom_path_cubic(a, b, c, d, e, g);
+                                        }
+                                        let (lx, ly) = pt(x0 + bl, y1);
+                                        host::loom_path_line(lx, ly);
+                                        if bl > 0. {
+                                            let (a, b) = pt(x0 + bl * (1. - ARC), y1);
+                                            let (c, d) = pt(x0, y1 - bl * (1. - ARC));
+                                            let (e, g) = pt(x0, y1 - bl);
+                                            host::loom_path_cubic(a, b, c, d, e, g);
+                                        }
+                                        let (lx, ly) = pt(x0, y0 + tl);
+                                        host::loom_path_line(lx, ly);
+                                        if tl > 0. {
+                                            let (a, b) = pt(x0, y0 + tl * (1. - ARC));
+                                            let (c, d) = pt(x0 + tl * (1. - ARC), y0);
+                                            let (e, g) = pt(x0 + tl, y0);
+                                            host::loom_path_cubic(a, b, c, d, e, g);
+                                        }
+                                        host::loom_path_close();
+                                    }
+                                    None => {}
+                                }
+                            }
+                            host::loom_path_fill(color, false);
+                        }
+                        i = end;
+                    }
+                    Ok(())
+                };
+                let dust = |batch: &mut Batch<'_>, spoilers: &[super::Frame], opacity| {
+                    super::desktop_dust::paint(batch, input.display, spoilers, exact.unwrap_or(Affine::IDENTITY), color, opacity)
+                };
+                let part = |batch: &mut Batch<'_>, part: &TextPart, opacity: f64| {
+                    let backgrounds = part.backgrounds.slice(backgrounds).ok_or(Error::Index)?;
+                    boxed(batch, part.quotes.slice(quotes).ok_or(Error::Index)?, opacity)?;
+                    marks(batch, backgrounds, false, opacity)?;
+                    batch.text_lines(part.lines.slice(lines).ok_or(Error::Index)?, exact, opacity)?;
+                    marks(batch, backgrounds, true, opacity)?;
+                    dust(batch, part.spoilers.slice(spoilers).ok_or(Error::Index)?, opacity * (1. - part.uncovered))
+                };
+                let clipped = |batch: &mut Batch<'_>, look: &TextPart, draw: &dyn Fn(&mut Batch<'_>) -> Result<(), Error>| {
+                    if look.clip.as_ref().is_some_and(is_empty) {
+                        return Ok(());
+                    }
+                    let _band = look.band.map(|band| {
+                        let shape = BoxShape { frame: exact.map_or(band, |t| t.bounds(band)), ..Default::default() };
+                        let scale = stage(|s| f64::from(s.scale));
+                        let [x, y, w, h] = placement(RoundedRect::pixels(shape, scale).points(scale).frame);
+                        host::loom_clip_push(x, y, w, h);
+                        TextClip
+                    });
+                    let _clip = look.clip.map(cut);
+                    draw(batch)
+                };
+                let painted = fills(batch, under).and_then(|_| {
+                    if let Some(progress) = change.dissolved {
+                        let [old, new] = change.parts else { return Err(Error::Index) };
+                        return super::swap_groups::dissolved(batch, progress, 1., |batch, leaving, strength| {
+                            let (look, opacity) = (if leaving { old } else { new }, opacity * strength);
+                            clipped(batch, look, &|batch| {
+                                if !leaving {
+                                    return part(batch, look, opacity);
+                                }
+                                let pose = SwapPose { offset: [0.; 2], opacity };
+                                super::swap_groups::faded(batch, pose, |batch, _, opacity| part(batch, look, opacity))
+                            })
                         });
                     }
-                    if turns.is_empty() {
-                        return batch.text_lines(lines, exact, opacity);
+                    if !change.parts.is_empty() {
+                        return change.parts.iter().try_for_each(|look| {
+                            clipped(batch, look, &|batch| part(batch, look, opacity * look.opacity))
+                        });
                     }
-                    let outer = exact.unwrap_or(Affine::IDENTITY);
-                    lines.iter().zip(turns).try_for_each(|(line, turned)| {
-                        super::scene_batch::letter(batch, [frame.x, frame.y], *turned, outer, opacity, *line)
-                    })
-                }).and_then(|_| marks(batch, true)).and_then(|_| fills(batch, over));
+                    marks(batch, backgrounds, false, opacity)?;
+                    if turns.is_empty() {
+                        batch.text_lines(lines, exact, opacity)?;
+                    } else {
+                        let outer = exact.unwrap_or(Affine::IDENTITY);
+                        lines.iter().zip(turns).try_for_each(|(line, turned)| {
+                            super::scene_batch::letter(batch, [frame.x, frame.y], *turned, outer, opacity, *line)
+                        })?;
+                    }
+                    marks(batch, backgrounds, true, opacity)
+                }).and_then(|_| fills(batch, over));
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }
                 painted?;
-                let uncovered = resources.layout().map_or(0., |layout| layout.uncovered(layer.element));
-                super::desktop_dust::paint(
-                    batch,
-                    input.display,
-                    spoilers,
-                    exact.unwrap_or(Affine::IDENTITY),
-                    color,
-                    opacity * (1. - uncovered),
-                )?;
+                if change.parts.is_empty() {
+                    let uncovered = resources.layout().map_or(0., |layout| layout.uncovered(layer.element));
+                    dust(batch, spoilers, opacity * (1. - uncovered))?;
+                }
                 batch.spend(images.len())?;
                 let icon_clip = resources.layout().and_then(|layout| {
                     loom_render::page_text::icon_clip(layout, layer, images, icons)

@@ -8,7 +8,7 @@ mod date;
 mod document;
 mod expr;
 pub mod host;
-mod json;
+pub mod json;
 mod limits;
 mod number;
 mod ops;

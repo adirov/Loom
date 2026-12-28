@@ -119,7 +119,7 @@ const EMPTY_FIELD_SLOT: FieldSlot = FieldSlot {
 
 const FIELD_CACHE_WAYS: usize = 4;
 
-fn room<T>(table: &mut Vec<T>, more: usize) {
+pub(crate) fn room<T>(table: &mut Vec<T>, more: usize) {
     if table.capacity() - table.len() < more {
         table.reserve_exact(more.max(table.len() / 8).max(64));
     }
@@ -184,6 +184,7 @@ pub(crate) struct Arena {
     pub(crate) spans: crate::span_storage::SpanStorage,
     chunks: Vec<LazyChunk>,
     list_slack: Option<(u32, u32)>,
+    mutated_old_lists: Vec<u32>,
     text: String,
     ends: Vec<u32>,
     items: Vec<Value>,
@@ -961,15 +962,21 @@ impl Arena {
                     .push(LazyChunk::new(backing.clone(), first_row, row_count));
             }
             let list_start = self.items.len();
-            room(&mut self.items, count + (count / 8).min(256));
+            let slack = if count >= 64 { 128 } else { 16 }.min(COLLECTION_LIMIT - count);
+            room(&mut self.items, count + slack);
             for (i, &(_, row_count)) in chunks.iter().enumerate() {
                 let chunk_idx = first_chunk + i;
                 for r in 0..row_count as usize {
                     self.items.push(Value::Record(lazy_id(chunk_idx, r)));
                 }
             }
+            let start = DYNAMIC | list_start as u32;
+            if slack > 0 {
+                self.items.resize(list_start + count + slack, Value::Null);
+                self.list_slack = Some((start, (count + slack) as u32));
+            }
             Ok(Value::List(TableRange {
-                start: DYNAMIC | list_start as u32,
+                start,
                 count: count as u32,
             }))
         })();
@@ -1421,13 +1428,23 @@ impl Arena {
     }
 
     pub(crate) fn sweep_threshold(&self) -> usize {
-        self.bytes + ((self.limit() - self.bytes) / 8).min(STATE_BYTES / 16)
+        self.bytes + ((self.limit() - self.bytes) / 8).min(STATE_BYTES / 128)
     }
 
-    pub(crate) fn is_young_list(&self, range: TableRange, mark: ArenaMark) -> bool {
+    pub(crate) fn is_in_place_list(&self, range: TableRange, mark: ArenaMark) -> bool {
         range.start >= DYNAMIC
             && range.start < LAZY_BASE
-            && (range.start - DYNAMIC) as usize >= mark.items
+            && ((range.start - DYNAMIC) as usize >= mark.items
+                || self.list_slack.is_some_and(|(start, _)| start == range.start))
+    }
+
+    pub(crate) fn note_old_list_mutated(&mut self, range: TableRange, mark: ArenaMark) {
+        if range.start >= DYNAMIC && range.start < LAZY_BASE {
+            let first = range.start - DYNAMIC;
+            if (first as usize) < mark.items && !self.mutated_old_lists.contains(&first) {
+                self.mutated_old_lists.push(first);
+            }
+        }
     }
 
     pub(crate) fn list_mut(&mut self, range: TableRange) -> Option<&mut [Value]> {
@@ -2003,6 +2020,7 @@ impl Arena {
         {
             self.list_slack = None;
         }
+        self.mutated_old_lists.retain(|&first| (first as usize) < m.items);
         if self.keys.len() > m.keys && !self.field_cache.is_empty() {
             self.field_cache.clear();
         }

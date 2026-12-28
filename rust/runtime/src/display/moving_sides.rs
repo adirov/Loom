@@ -8,16 +8,20 @@ pub(crate) struct Sides {
 }
 
 impl Sides {
-    fn new([top, trailing, bottom, leading]: [f64; 4], [width, height]: [f64; 2]) -> Self {
+    fn new(insets: [f64; 4], size: [f64; 2]) -> Self {
+        Self::placed(insets, insets, size)
+    }
+
+    fn placed(insets: [f64; 4], [top, trailing, bottom, leading]: [f64; 4], [width, height]: [f64; 2]) -> Self {
         let middle = (height - top - bottom).max(0.);
         let mut sides = Self::default();
-        for (size, rect) in [
-            (top, [0., 0., width, top]),
-            (bottom, [0., height - bottom, width, bottom]),
-            (leading, [0., top, leading, middle]),
-            (trailing, [width - trailing, top, trailing, middle]),
+        for (side, rect) in [
+            (0, [0., 0., width, top]),
+            (2, [0., height - bottom, width, bottom]),
+            (3, [0., top, leading, middle]),
+            (1, [width - trailing, top, trailing, middle]),
         ] {
-            if size > 0. {
+            if insets[side] > 0. {
                 sides.rects[sides.count] = rect;
                 sides.count += 1;
             }
@@ -25,13 +29,56 @@ impl Sides {
         sides
     }
 
+    fn resting(insets: [f64; 4], size: [f64; 2]) -> Self {
+        let ([top, trailing, bottom, leading], [width, height]) = (insets, size);
+        let (top, leading) = (top.min(height), leading.min(width));
+        Self::placed(insets, [top, trailing.min(width - leading), bottom.min(height - top), leading], size)
+    }
+
     pub fn inside(&self, bounds: Frame) -> impl Iterator<Item = Frame> + '_ {
-        self.rects[..self.count].iter().filter_map(move |&[x, y, width, height]| {
+        let cut = self.cut([bounds.width, bounds.height]).filter(|&side| is_seen(side));
+        cut.map(move |[x, y, width, height]| Frame { x: bounds.x + x, y: bounds.y + y, width, height })
+    }
+
+    fn cut(&self, [width, height]: [f64; 2]) -> impl Iterator<Item = [f64; 4]> + '_ {
+        self.rects[..self.count].iter().map(move |&[x, y, w, h]| {
             let (left, top) = (x.max(0.), y.max(0.));
-            let (right, bottom) = ((x + width).min(bounds.width), (y + height).min(bounds.height));
-            (right > left && bottom > top)
-                .then(|| Frame { x: bounds.x + left, y: bounds.y + top, width: right - left, height: bottom - top })
+            [left, top, ((x + w).min(width) - left).max(0.), ((y + h).min(height) - top).max(0.)]
         })
+    }
+}
+
+fn is_seen([_, _, width, height]: [f64; 4]) -> bool {
+    width > 0. && height > 0.
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SlidSides {
+    changes: [[f64; 4]; 4],
+    count: usize,
+    rests: bool,
+}
+
+impl SlidSides {
+    fn between(before: Sides, old: [f64; 2], after: Sides, new: [f64; 2]) -> Self {
+        let mut slid = Self::default();
+        for (from, to) in before.cut(old).zip(after.cut(new)).filter(|&(from, _)| is_seen(from)) {
+            slid.changes[slid.count] = std::array::from_fn(|at| to[at] - from[at]);
+            slid.count += 1;
+        }
+        slid
+    }
+
+    pub fn rests(&self) -> bool {
+        self.rests
+    }
+
+    pub fn scaled(self, by: f64) -> Self {
+        Self { changes: self.changes.map(|side| side.map(|change| change * by)), ..self }
+    }
+
+    pub fn get(&self, side: usize) -> Option<[f64; 4]> {
+        self.changes[..self.count].get(side).copied()
     }
 }
 
@@ -45,16 +92,33 @@ impl Blended for Sides {
 #[derive(Clone, Debug)]
 pub(super) struct MovingSides {
     track: Track<Sides>,
+    insets: [f64; 4],
     pub shown: Option<Sides>,
 }
 
 impl MovingSides {
     pub fn new(sides: [f64; 4], size: [f64; 2]) -> Self {
-        Self { track: Track::new(Sides::new(sides, size)), shown: None }
+        Self { track: Track::new(Sides::new(sides, size)), insets: sides, shown: None }
     }
 
     pub fn runs(&self) -> bool {
         self.track.runs()
+    }
+
+    pub fn starts(&self, now: f64) -> bool {
+        self.track.start.is_some_and(|(_, pace)| pace.start == now)
+    }
+
+    pub fn change(&self, start: f64, old: [f64; 2], now: f64, new: [f64; 2]) -> SlidSides {
+        let rests = |time| self.track.start.is_none_or(|(_, pace)| pace.is_over(time, 0.));
+        let [before, after] = [(start, old), (now, new)].map(|(time, size)| {
+            if rests(time) { Sides::resting(self.insets, size) } else { self.track.value(time) }
+        });
+        SlidSides { rests: rests(now), ..SlidSides::between(before, old, after, new) }
+    }
+
+    pub fn drawn(&self, size: [f64; 2]) -> Sides {
+        self.shown.unwrap_or_else(|| Sides::resting(self.insets, size))
     }
 
     pub fn move_on(&mut self, by: f64) {
@@ -66,6 +130,7 @@ impl MovingSides {
     }
 
     pub fn aim(&mut self, sides: [f64; 4], size: [f64; 2], pace: Option<Pace>, keeps: bool, now: f64, tail: f64) {
+        self.insets = sides;
         let next = Sides::new(sides, size);
         let morphs = next.count == self.track.target.count;
         let shown = self.track.aim_after(next, pace.filter(|_| morphs), keeps && morphs, now, tail);

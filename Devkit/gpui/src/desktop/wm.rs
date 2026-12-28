@@ -27,6 +27,7 @@ pub struct LoomHostLimits {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Wish {
     bare: bool,
+    keyboard: bool,
     on_top: bool,
     limits: LoomHostLimits,
     scale: f32,
@@ -65,6 +66,14 @@ fn ask(id: u32, change: impl FnOnce(&mut Wish)) {
 
 pub fn is_bare(id: u32) -> bool {
     wish(id).is_some_and(|wish| wish.bare)
+}
+
+pub fn takes_keyboard(id: u32) -> bool {
+    wish(id).is_some_and(|wish| wish.keyboard)
+}
+
+pub fn take_keyboard(id: u32) {
+    ask(id, |wish| wish.keyboard = true);
 }
 
 pub fn settles(id: u32) -> bool {

@@ -12,7 +12,7 @@ final class NavigationHostTests: HeldMotionTestCase {
         var events: [String] = []
         var allowsBack = true
         var kept = (left: CGFloat(0), top: CGFloat(0))
-        var usualField: String?
+        var usualField: String?, takesFocus = false
 
         override var stake: (keepLeft: CGFloat, keepTop: () -> CGFloat) { (kept.left, { [kept] in kept.top }) }
 
@@ -28,6 +28,7 @@ final class NavigationHostTests: HeldMotionTestCase {
         }
 
         override var enableBack: Bool { true }
+        override func becomeFirstResponder() -> Bool? { takesFocus }
         override func firstResponder() -> LoomFocusTarget? { usualField.flatMap(document.textInputResponder) }
         override func invokeNavigationBack() -> Bool { allowsBack }
         override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); events.append("willAppear") }
@@ -363,6 +364,41 @@ final class NavigationHostTests: HeldMotionTestCase {
             XCTAssertTrue(navigation.controller === form)
             XCTAssertEqual(form.document.focusedFieldId, kept)
         }
+    }
+
+    func testLettersTypedWhileAPageSlidesInWaitForItsField() throws {
+        var typed: [String] = []
+        func type(_ letters: String) {
+            for letter in letters {
+                let press = { typed.append(letter.uppercased() + " " + ((self.navigation.controller as? Screen)?.document.focusedFieldId ?? "nowhere")) }
+                if !LoomTypingHold.keeps(isReturn: letter == "\n", press) { press() }
+            }
+        }
+        func form(_ field: String) throws {
+            let page = try Screen(field, "state text = \"\"\nTextField(text: $text).frame(width: 200, height: 30).id(\"\(field)\")")
+            (page.didSetReady, page.usualField, page.takesFocus) = (true, field, true)
+            navigation.push(page)
+        }
+        try form("name")
+        type("a\nb")
+        navigation.back()
+        settle()
+        _ = try open("plain", settles: false)
+        type("c")
+        settle()
+        try form("first")
+        type("d")
+        try form("second")
+        type("e")
+        settle()
+        XCTAssertEqual(typed, ["A name", "B name", "C nowhere", "D second", "E second"])
+        let chat = LoomTypingHold()
+        try form("chat")
+        type("f\n")
+        settle()
+        XCTAssertEqual(typed.count, 5)
+        chat.end(opened: true)
+        XCTAssertEqual(typed.suffix(2), ["F chat", "\n chat"])
     }
 
     func testAResizedWindowLaysOutTheVisiblePage() throws {

@@ -142,6 +142,83 @@ impl PageLayout {
         rect
     }
 
+    pub fn text_frame_in_page(&self, e: u32) -> Frame {
+        let frame = self.frame_in_page(e);
+        let padding = self.insets(e);
+        Frame {
+            x: frame.x + padding.leading,
+            y: frame.y + padding.top,
+            width: (frame.width - padding.horizontal()).max(0.),
+            height: (frame.height - padding.vertical()).max(0.),
+        }
+    }
+
+    pub fn text_document_clip(&self, e: u32) -> (u8, Frame, Frame) {
+        let origin = self.text_frame_in_page(e);
+        let content = Frame { x: 0., y: 0., width: origin.width, height: origin.height };
+        if content.width <= 0. || content.height <= 0. {
+            return (0, content, Frame::default());
+        }
+        let tree = &self.layout.tree;
+        let mut clip = content;
+        let mut scrolled = false;
+        let mut current = Some(e);
+        while let Some(a) = current {
+            let paint = self.paint(a);
+            if paint.opacity <= 0. || tree.style(a).has(super::style::flag::HIDDEN) {
+                return (0, content, Frame::default());
+            }
+            if let Some(p) = self.poses.get(&a)
+                && (p.rotation != 0. || p.scale != [1., 1., 1.] || p.offset != [0., 0.] || p.flips)
+            {
+                return (1, content, Frame::default());
+            }
+            if let Some(fx) = self.effects.get(&a) {
+                let extra = fx.extra.as_deref();
+                if fx.blur > 0.
+                    || fx.is_mask
+                    || extra.is_some_and(|x| {
+                        x.shader.is_some()
+                            || x.mask.is_some()
+                            || x.morphology.is_some()
+                            || x.matrix.is_some()
+                            || x.cube.is_some()
+                            || x.tilt.is_some()
+                            || x.scroll_path.is_some()
+                            || x.replicas.is_some()
+                            || (a == e && (x.text_roll.is_some() || x.text_path.is_some()))
+                    })
+                {
+                    return (1, content, Frame::default());
+                }
+            }
+            let kind = tree.n(a).kind;
+            let is_scroll = matches!(kind, Kind::Scroll | Kind::HScroll);
+            let next = tree.host(a);
+            let is_root = next.is_none();
+            scrolled |= is_scroll;
+            let cut = (paint.clips || is_scroll) && !is_scroll && !(is_root && scrolled);
+            if cut {
+                if paint.radius > 0. || paint.corners {
+                    return (1, content, Frame::default());
+                }
+                let af = self.frame_in_page(a);
+                let ax = af.x - origin.x;
+                let ay = af.y - origin.y;
+                let x = clip.x.max(ax);
+                let y = clip.y.max(ay);
+                let r = (clip.x + clip.width).min(ax + af.width);
+                let b = (clip.y + clip.height).min(ay + af.height);
+                if r <= x || b <= y {
+                    return (0, content, Frame::default());
+                }
+                clip = Frame { x, y, width: r - x, height: b - y };
+            }
+            current = next;
+        }
+        (2, content, clip)
+    }
+
     pub fn reveal_text(&self, instance: usize, mut first: Frame, mut span: Frame, scale: f64) -> Option<Vec<(u32, bool, f64)>> {
         if !scale.is_finite() || scale <= 0. { return None; }
         let mut targets = Vec::new();

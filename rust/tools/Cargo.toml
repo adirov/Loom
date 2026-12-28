@@ -22,6 +22,7 @@ loom-text-tools = { path = "../text-tools" }
 loom-vectors = { path = "../vectors" }
 loom-wire-bytes = { path = "../wire-bytes" }
 loom-render = { path = "../render" }
+loom-code-editor = { path = "../code-editor" }
 
 [dev-dependencies]
 loom-motion = { path = "../motion" }

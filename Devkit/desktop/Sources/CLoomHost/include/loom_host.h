@@ -24,6 +24,9 @@ void loom_android_chrome(uint32_t color);
 void loom_android_observe_system(void (*_Nonnull changed)(void));
 void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
+void loom_host_keyboard(uint32_t session, bool waits, bool asked);
+#else
+static inline void loom_host_keyboard(uint32_t session, bool waits, bool asked) {}
 #endif
 
 typedef struct {
@@ -535,6 +538,7 @@ bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_low_memory(void (*_Nonnull low)(void));
 void loom_host_activate(void);
+void loom_host_activate_window(uint32_t id);
 void loom_host_activate_main(void);
 void loom_host_hide(void);
 void loom_host_stay_in_tray(bool wanted);

@@ -247,6 +247,7 @@ pub trait TextHost {
         self.text(item, width)
     }
     fn image(&mut self, name: &str) -> Size;
+    fn text_lines(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>) -> Option<(f64, usize)> { None }
     fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _spans: Value) -> TextAnswer {
         self.styled_text(item, width, session.values(), props)
     }
@@ -437,6 +438,10 @@ thread_local! {
 }
 
 impl PageLayout {
+    pub(crate) fn invalidate_layout(&mut self) {
+        self.laid = None;
+    }
+
     pub(crate) fn reuse_row_buffers(&mut self) {
         if let Ok(Some(mut buffers)) = ROW_LAYOUT.try_with(std::cell::Cell::take) {
             self.layout.tree.nodes = std::mem::take(&mut buffers.nodes);
@@ -2230,6 +2235,9 @@ impl PageLayout {
         let tree = &mut self.layout.tree;
         if changed {
             known.clear();
+            if keys.len() > known.capacity() {
+                known.reserve_exact(keys.len() + (keys.len() / 8).max(64));
+            }
             known.extend_from_slice(keys);
         }
         *laid = version;

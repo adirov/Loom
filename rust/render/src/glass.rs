@@ -55,6 +55,33 @@ impl Frost {
     }
 }
 
+pub fn baked_rim_stops(panel: BoxShape, radius: f64, dark: bool) -> Option<[(f32, Rgba); 4]> {
+    let height = panel.frame.height;
+    if panel.frame.width <= 1. || height <= 1. {
+        return None;
+    }
+    let edge = (radius / height).min(0.5);
+    let share = radius / (2. * radius + 1.);
+    let (top, bottom) = if dark { (0.22, 0.06) } else { (0.9, 0.35) };
+    Some(
+        [(0., 0.), (edge, share), (1. - edge, 1. - share), (1., 1.)].map(|(at, progress)| {
+            (at as f32, [1., 1., 1., top + (bottom - top) * progress])
+        }),
+    )
+}
+
+pub fn rounded_contour(shape: BoxShape, inset: f64, emit: impl FnMut(u8, &[f64])) {
+    let frame = shape.frame;
+    let bounds = loom_vectors::geometry::Rect {
+        x: frame.x + inset,
+        y: frame.y + inset,
+        width: frame.width - 2. * inset,
+        height: frame.height - 2. * inset,
+    };
+    let radii = shape.radii.map(|r| (f64::from(r) - inset).max(0.));
+    loom_vectors::geometry::contour(bounds, radii, 0.5522847498, emit);
+}
+
 pub fn frost_tone(force_blur: bool, dark: bool) -> (f64, f64, f64, Rgba) {
     if force_blur {
         if dark {
@@ -175,5 +202,32 @@ impl Glass {
             inset: false,
             color: packed([0., 0., 0., 0.12], 1.),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::baked_rim_stops;
+    use crate::{Frame, list::BoxShape};
+
+    #[test]
+    fn baked_rim_stops_match_radius_and_favor_top_highlight() {
+        let narrow = BoxShape {
+            frame: Frame { width: 15., height: 88., ..Default::default() },
+            radii: [7.5; 4],
+            smooth: false,
+        };
+        let light = baked_rim_stops(narrow, 8., false).unwrap();
+        assert_eq!(light[1].0, (8.0_f64 / 88.) as f32);
+        assert_eq!(light[2].0, (1.0_f64 - 8. / 88.) as f32);
+        assert!(light[0].1[3] > light[3].1[3]);
+        let dark = baked_rim_stops(narrow, 8., true).unwrap();
+        assert!(dark[0].1[3] > dark[3].1[3] && dark[0].1[3] < light[0].1[3]);
+        let tiny = BoxShape {
+            frame: Frame { width: 1., height: 64., ..Default::default() },
+            radii: [0.; 4],
+            smooth: false,
+        };
+        assert!(baked_rim_stops(tiny, 8., false).is_none());
     }
 }

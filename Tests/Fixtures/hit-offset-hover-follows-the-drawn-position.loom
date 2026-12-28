@@ -1,0 +1,5 @@
+state over = 0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 60, height: 30).background("#ff0000").offset(x: 150, y: 200).onHover { over = hovering ? 1 : 0 }.id("a")
+    Rect().frame(width: 60, height: 30).background("#0000ff").hoverColor("#00ff00").offset(x: 20, y: 300).id("b")
+}.fillWidth().fillHeight()

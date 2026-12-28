@@ -248,7 +248,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             inner.append(&mut self.held);
             inner.push(S::Branch(test, Vec::new(), vec![S::Exit]));
         }
-        inner.extend(self.block(&[body])?);
+        self.level += 1;
+        self.measure(&inner, loc);
+        self.level -= 1;
+        inner.extend(self.nested(body)?);
         self.iterations /= count.max(1);
         self.loop_slots.remove(&slot);
         self.scopes.pop();

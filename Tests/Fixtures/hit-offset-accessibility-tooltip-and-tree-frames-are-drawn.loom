@@ -1,0 +1,6 @@
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 60, height: 30).background("#ff0000").offset(x: 150, y: 200).tooltip("pill").accessibility("Pill", role: "button").id("pill")
+    VStack(spacing: 0) {
+        Text("Inner").id("inner")
+    }.padding(4).offset(x: 40, y: 100).id("group")
+}.fillWidth().fillHeight()

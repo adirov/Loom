@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 loom-ascii-3d = { path = "../ascii-3d" }
 loom-physics = { path = "../physics" }
+loom-pixels = { path = "../pixels" }
 loom-shader-program = { path = "../shader-program" }
 loom-wire-bytes = { path = "../wire-bytes" }
 loom-raster-3d = { path = "../raster-3d" }

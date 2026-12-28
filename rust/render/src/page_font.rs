@@ -84,7 +84,7 @@ pub struct PageFont<'a> {
 }
 
 impl<'a> PageFont<'a> {
-    fn local(props: &[EvaluatedProperty], values: Values<'a>) -> Result<Self, Error> {
+    pub fn local(props: &[EvaluatedProperty], values: Values<'a>) -> Result<Self, Error> {
         let mut font = Self::default();
         for p in props.iter().filter(|p| p.action.is_none()) {
             let string = || match p.value {

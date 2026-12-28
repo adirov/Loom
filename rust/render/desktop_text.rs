@@ -317,11 +317,11 @@ pub(super) fn spans<'a>(
         if !background.is_empty() {
             let token = theme.ink(background, false);
             let color = loom_render::runtime::packed(theme.color(token, "surface"), 1.);
-            if color & 255 != 0 && block && !pill {
-                missing("span", "block")?;
-            } else if color & 255 != 0 {
+            if color & 255 != 0 {
                 let shape = if pill {
                     Shape::Pill
+                } else if block {
+                    Shape::Block
                 } else if badge {
                     Shape::Badge
                 } else {

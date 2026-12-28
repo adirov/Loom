@@ -26,6 +26,7 @@ const INSETS: usize = 2;
 const SHORT: usize = 3;
 const ACROSS: usize = 4;
 const TWO: usize = 5;
+const OVERLAPPING: usize = 6;
 
 struct Host;
 
@@ -155,6 +156,21 @@ fn a_scroll_shows_the_bar_for_a_second_and_it_fades() {
     window.wait(0.2);
     assert_eq!(window.bars(), []);
     assert_eq!(window.page.motion_schedule(), (false, f64::INFINITY));
+}
+
+#[test]
+fn a_page_whose_host_draws_its_own_bars_has_none_and_rests() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.page.set_native_loops();
+    window.wheel(100., -80.);
+    assert_eq!(window.offset(), 80.);
+    for x in [100., 195.] {
+        window.hover(x, 100.);
+        assert_eq!(window.bars(), []);
+        assert_eq!(window.page.motion_schedule(), (false, f64::INFINITY));
+        assert!(!window.page.snapshot().unwrap().moves_on);
+    }
 }
 
 #[test]
@@ -300,4 +316,37 @@ fn only_the_list_that_moved_last_shows_a_fading_bar() {
     assert_eq!(frames, [[95., 8., 3., 40.], [191., 0., 7., 40.]]);
     window.hover(150., 100.);
     assert_eq!(window.bar().0, [195., 0., 3., 40.]);
+}
+
+#[test]
+fn hiding_the_front_list_releases_the_next_precise_wheel_event() {
+    use loom_runtime::{
+        model::SlotId,
+        session::{Event, Input},
+    };
+
+    let data = bytes(OVERLAPPING);
+    for hidden in [false, true] {
+        let mut window = Window::open(&data, false);
+        let front = window.page.named_instance("front").unwrap() as usize;
+        let front_offset = |window: &Window<'_>| {
+            let snap = window.page.snapshot().unwrap();
+            snap.layout
+                .layout
+                .tree
+                .offset(snap.layout.element(front).unwrap())
+                .y
+        };
+        window.wheel(100., -40.);
+        assert_eq!((front_offset(&window), window.offset()), (40., 0.));
+        window.surface.now += 0.05;
+        let hide = Event::Set(SlotId(0), Input::Bool(hidden));
+        window
+            .page
+            .step(&[hide], &[], window.surface, &mut Host)
+            .unwrap();
+        window.wheel(100., -30.);
+        let expected = if hidden { (40., 30.) } else { (70., 0.) };
+        assert_eq!((front_offset(&window), window.offset()), expected);
+    }
 }

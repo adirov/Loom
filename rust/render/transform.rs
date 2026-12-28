@@ -3,76 +3,32 @@ use super::{Batch, Command, Error, Layer, PathStyle, Quad, faded, stage};
 use loom_render::geometry::Affine;
 
 pub(super) fn contour(q: Quad, inset: f64, transform: Affine) {
-    let frame = q.shape.frame;
-    let left = frame.x + inset;
-    let top = frame.y + inset;
-    let right = left + (frame.width - 2. * inset);
-    let bottom = top + (frame.height - 2. * inset);
-    let [tl, tr, br, bl] = q.shape.radii.map(|r| (f64::from(r) - inset).max(0.));
-    let edge = 1. - 0.5522847498;
     let point = |x, y| {
         let (x, y) = transform.apply(x, y);
         [host::finite(x as f32), host::finite(y as f32)]
     };
-    let line = |x, y| {
-        let [x, y] = point(x, y);
-        Step::Line(x, y)
-    };
-    let curve = |ax, ay, bx, by, x, y| {
-        let [ax, ay] = point(ax, ay);
-        let [bx, by] = point(bx, by);
-        let [x, y] = point(x, y);
-        Step::Cubic([ax, ay, bx, by, x, y])
-    };
     host::loom_path_begin();
     stage(|s| {
-        let [x, y] = point(left + tl, top);
-        s.steps.push(Step::Move(x, y));
-        s.steps.push(line(right - tr, top));
-        if tr > 0. {
-            s.steps.push(curve(
-                right - tr * edge,
-                top,
-                right,
-                top + tr * edge,
-                right,
-                top + tr,
-            ));
-        }
-        s.steps.push(line(right, bottom - br));
-        if br > 0. {
-            s.steps.push(curve(
-                right,
-                bottom - br * edge,
-                right - br * edge,
-                bottom,
-                right - br,
-                bottom,
-            ));
-        }
-        s.steps.push(line(left + bl, bottom));
-        if bl > 0. {
-            s.steps.push(curve(
-                left + bl * edge,
-                bottom,
-                left,
-                bottom - bl * edge,
-                left,
-                bottom - bl,
-            ));
-        }
-        s.steps.push(line(left, top + tl));
-        if tl > 0. {
-            s.steps.push(curve(
-                left,
-                top + tl * edge,
-                left + tl * edge,
-                top,
-                left + tl,
-                top,
-            ));
-        }
-        s.steps.push(Step::Close);
+        loom_render::glass::rounded_contour(q.shape, inset, |verb, points| {
+            let step = match verb {
+                0 => {
+                    let [x, y] = point(points[0], points[1]);
+                    Step::Move(x, y)
+                }
+                1 => {
+                    let [x, y] = point(points[0], points[1]);
+                    Step::Line(x, y)
+                }
+                3 => {
+                    let [ax, ay] = point(points[0], points[1]);
+                    let [bx, by] = point(points[2], points[3]);
+                    let [x, y] = point(points[4], points[5]);
+                    Step::Cubic([ax, ay, bx, by, x, y])
+                }
+                _ => Step::Close,
+            };
+            s.steps.push(step);
+        });
     });
 }
 

@@ -222,7 +222,7 @@ pub(crate) struct ExtraEffects {
     pub(crate) glass: Option<Box<super::GlassStyle>>,
     pub(crate) text_path: Option<Box<super::TextPath>>,
     pub(crate) text_roll: Option<Box<super::text_roll::Spec>>,
-    pub(super) cube: Option<Box<super::cube::Cube>>,
+    pub(crate) cube: Option<Box<super::cube::Cube>>,
     pub(crate) scroll_path: Option<Arc<super::scroll_path::ScrollPath>>,
     pub(crate) timing: Option<super::view_clock::ViewTiming>,
 }
@@ -425,7 +425,7 @@ fn shadow(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shadow>> {
     }))
 }
 
-fn turned(angle: f64) -> f64 {
+pub(super) fn turned(angle: f64) -> f64 {
     use std::f64::consts::TAU;
     if angle.is_finite() && angle % TAU != 0.0 {
         angle.sin().atan2(angle.cos())

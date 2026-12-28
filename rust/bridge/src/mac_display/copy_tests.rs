@@ -1,4 +1,4 @@
-use super::{Copies, Presenter, ROOTS, Style, is_root, open, present, route, slide};
+use super::{Copies, Presenter, ROOTS, Style, is_root, open, present, route, slide, viewport};
 use crate::page::{Output, motion_tests, step};
 use std::sync::Mutex;
 
@@ -115,5 +115,29 @@ fn an_element_shown_by_the_app_is_found_in_copies() {
     let routed = nodes.iter().filter(|(id, _)| is_root(*id)).skip(ROOTS.len());
     assert!(routed.map(|(_, node)| node.children.len()).sum::<usize>() > 0);
     drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_scroll_area_knows_its_frame_and_its_last_layer() {
+    let page = motion_tests::page("4c4f4f4d06000500072330306161303005636f756e740564656c617901780103020304000000010102000005110003110005010a0003500b00033c001000022700060903000302030403060308030a030c030e0310280100010000000001010c00020a0003500b00037801020200030a0003500b000378530008000306049a9999999999b93f03640103040000070000");
+    let id = open();
+    let (scroll, count) = crate::with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        let kind = |at: &usize| list[*at].kind == loom_runtime::layout::tree::Kind::Scroll as u8;
+        ((0..list.len()).find(kind).unwrap() as u32, list.len() as u32)
+    })
+    .unwrap();
+    assert_eq!(viewport(id.id, page, scroll), None);
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let found = viewport(id.id, page, scroll).unwrap();
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let nodes = &state.previous.nodes;
+    let holder = nodes.iter().find(|(_, node)| node.children.contains(&found.last)).unwrap();
+    assert_eq!((holder.1.instance, holder.1.children.last()), (scroll, Some(&found.last)));
+    assert_eq!(holder.1.style.frame, found.frame);
+    drop(state);
+    assert_eq!(viewport(id.id, page, count), None);
     assert!(crate::free(id.id) && crate::free(page));
 }

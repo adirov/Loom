@@ -7,12 +7,12 @@ const MOST_WORKERS: usize = 8;
 
 pub(crate) type Block<T, const LANES: usize> = [[T; 4]; LANES];
 
-pub(crate) fn workers(area: usize, lines: usize) -> usize {
+pub fn workers(area: usize, lines: usize) -> usize {
     let wanted = (area / AREA_PER_WORKER).min(lines).min(MOST_WORKERS);
     if wanted < 2 { 1 } else { wanted.min(std::thread::available_parallelism().map_or(1, NonZero::get)) }
 }
 
-pub(crate) fn share<T: Send>(parts: impl ExactSizeIterator<Item = T> + Send, workers: usize, work: impl Fn(T) + Sync) {
+pub fn share<T: Send>(parts: impl ExactSizeIterator<Item = T> + Send, workers: usize, work: impl Fn(T) + Sync) {
     if workers < 2 {
         return parts.for_each(work);
     }

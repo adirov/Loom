@@ -57,6 +57,22 @@ impl StepFills {
                 )?;
             }
         }
+        for (index, rects) in preview.bars {
+            if let Some(&color) = colors.get(index) {
+                for rect in rects {
+                    drawing.rect(
+                        Frame {
+                            x: area.x + rect.x,
+                            y: area.y + rect.y,
+                            width: rect.width,
+                            height: rect.height,
+                        },
+                        color,
+                        0.,
+                    );
+                }
+            }
+        }
         for (index, points) in preview.strokes {
             if let Some(&color) = colors.get(index) {
                 drawing.chart_line(

@@ -65,6 +65,43 @@ pub(crate) fn size(
     Some(Size { width, height: above + rows })
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PieZoom {
+    pub window: std::ops::Range<usize>,
+    pub range: Span,
+}
+
+impl PieZoom {
+    pub(crate) fn new(around: usize, count: usize) -> Option<Self> {
+        let window = loom_charts::zoom_window(around as i64, count).ok()?;
+        let len = window.len();
+        if len == 0 {
+            return None;
+        }
+        let range = Self::paged_range(around.saturating_sub(window.start), len);
+        Some(Self { window, range })
+    }
+
+    pub(crate) fn paged_range(index: usize, count: usize) -> Span {
+        if count == 0 {
+            return Span::new(0., 1.);
+        }
+        let clamped = index.min(count - 1);
+        Span::new(clamped as f64 / count as f64, (clamped + 1) as f64 / count as f64)
+    }
+
+    pub(crate) fn paged_index(center: f64, count: usize) -> usize {
+        if count == 0 || !center.is_finite() {
+            return 0;
+        }
+        ((center.clamp(0., 1.) * count as f64) as usize).min(count - 1)
+    }
+
+    pub(crate) fn snap(range: Span, count: usize) -> Span {
+        Self::paged_range(Self::paged_index((range.lower + range.upper) * 0.5, count), count)
+    }
+}
+
 struct Chosen {
     kind: ChartKind,
     data: ChartData,
@@ -72,6 +109,13 @@ struct Chosen {
     range: RangeSelection,
     picked: Option<Vec<String>>,
     shows: bool,
+    pie_zoom: Option<PieZoom>,
+}
+
+pub(crate) enum ToldChart {
+    Count(usize),
+    Range(Span),
+    Names(Vec<String>),
 }
 
 fn looks(source: &ChartSource<'_>, values: Values<'_>) -> Result<[String; 3]> {
@@ -90,6 +134,7 @@ impl Chosen {
             range,
             picked: None,
             shows: false,
+            pie_zoom: None,
         })
     }
 
@@ -100,6 +145,9 @@ impl Chosen {
             || !same_series
             || data.x() != self.data.x()
             || data.series().iter().zip(self.data.series()).any(|(a, b)| a.values() != b.values());
+        if changed {
+            self.pie_zoom = None;
+        }
         self.range.configure(source.bound_range(settings.minimum)?, settings.zoomed, changed);
         if changed || looks != self.looks {
             if !same_series {
@@ -108,7 +156,7 @@ impl Chosen {
             self.shows = self.picked.is_some() && source.visible == Value::Null;
         }
         (self.kind, self.data, self.looks) = (source.kind, data, looks);
-        Ok(self.picked.is_some() || self.range.keeps_choice())
+        Ok(self.picked.is_some() || self.range.keeps_choice() || self.pie_zoom.is_some())
     }
 }
 
@@ -180,8 +228,20 @@ impl Charts {
                 legend::chips(letters, width, |index, shown| title_width(host, &names[index], letters[index], shown));
             chips.extend(found.into_iter().map(|chip| chip.frame));
         }
+        let pie_elements: Vec<u32> = self
+            .chosen
+            .iter()
+            .filter_map(|(&e, c)| c.pie_zoom.is_some().then_some(e))
+            .collect();
         for (&element, button) in &mut self.buttons {
-            let label = read(element).and_then(|source| Ok(if source.settings()?.header { source.zoom_label()? } else { None }));
+            let shows_pie = pie_elements.contains(&element);
+            let label = read(element).and_then(|source| {
+                Ok(if source.settings()?.header {
+                    source.zoom_label_with_pie(shows_pie)?
+                } else {
+                    None
+                })
+            });
             *button = label.ok().flatten().and_then(|(label, _)| host.weighted_width(&label, 12., "semibold"));
         }
     }
@@ -231,6 +291,10 @@ impl Charts {
 
     pub(crate) fn range(&self, element: u32) -> Option<Span> {
         self.chosen.get(&element).map(|chosen| chosen.range.range())
+    }
+
+    pub(crate) fn pie_zoom(&self, element: u32) -> Option<&PieZoom> {
+        self.chosen.get(&element)?.pie_zoom.as_ref()
     }
 
     pub(crate) fn picked(&self, element: u32) -> Option<&[String]> {
@@ -324,6 +388,21 @@ impl PageLayout {
         Ok(())
     }
 
+    fn show_pie(&mut self, session: &Session<'_>, element: u32, zoom: Option<PieZoom>) -> Result<()> {
+        if self.charts.hovered.is_some_and(|(e, _)| e == element) {
+            self.charts.hovered = None;
+        }
+        let [_, sibling_preview] = card(&self.layout.tree, element);
+        for target in [Some(element), sibling_preview].into_iter().flatten() {
+            let copy = zoom.clone();
+            self.choose(session, target, |chosen| {
+                chosen.pie_zoom = copy;
+            })?;
+        }
+        self.invalidate_layout();
+        Ok(())
+    }
+
     pub fn spoken_chart_commands(&self, session: &Session<'_>, instance: u32) -> Result<Vec<String>> {
         let mut commands = Vec::new();
         let Some(element) = self.element(instance as usize) else { return Ok(commands) };
@@ -340,6 +419,18 @@ impl PageLayout {
         &mut self, session: &Session<'_>, instance: u32, index: usize,
     ) -> Result<Option<crate::access::SpokenChartChange>> {
         use crate::access::SpokenChartChange;
+        let change = self.chart_step(session, instance, index)?;
+        Ok(match change {
+            Some(Change::ChartRange { range, .. }) => Some(SpokenChartChange::Range(range)),
+            Some(Change::ChartSeries { .. }) => {
+                let ids = self.element(instance as usize).and_then(|element| self.charts.picked(element));
+                ids.map(|ids| SpokenChartChange::Series(ids.to_vec()))
+            }
+            _ => None,
+        })
+    }
+
+    pub(crate) fn chart_step(&mut self, session: &Session<'_>, instance: u32, index: usize) -> Result<Option<Change>> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let mut changes = Vec::new();
         match self.layout.tree.n(element).kind {
@@ -348,17 +439,28 @@ impl PageLayout {
                 let minimum = source.settings()?.minimum;
                 let range = source.shown_range(minimum)?;
                 let Some(next) = spoken_period(range, minimum, index) else { return Ok(None) };
-                self.choose_range(session, instance, next, &mut changes)?;
-                Ok(Some(SpokenChartChange::Range([next.lower, next.upper])))
+                let _ = self.choose_range(session, instance, next, &mut changes)?;
             }
             Element::ChartLegend => {
-                let _ = self.choose_series(session, instance, index, false, &mut changes)?;
-                Ok(if changes.is_empty() { None } else {
-                    self.charts.picked(element).map(|ids| SpokenChartChange::Series(ids.to_vec()))
-                })
+                self.choose_series(session, instance, index, false, &mut changes)?;
             }
-            _ => Ok(None),
+            _ => (),
         }
+        Ok(changes.pop())
+    }
+
+    pub(crate) fn told_chart(&self, session: &Session<'_>, element: u32) -> Result<ToldChart> {
+        let (source, _) = self.chart_source(session, element)?;
+        Ok(match self.layout.tree.n(element).kind {
+            Element::ChartPreview => ToldChart::Range(source.shown_range(source.settings()?.minimum)?),
+            Element::ChartLegend => {
+                let ids = source.ids()?;
+                let mask = source.visibility(&ids.iter().map(String::as_str).collect::<Vec<_>>())?;
+                let shown = source.names()?.into_iter().zip(mask).filter(|(_, shown)| *shown);
+                ToldChart::Names(shown.map(|(name, _)| name).collect())
+            }
+            _ => ToldChart::Count(source.ids()?.len()),
+        })
     }
 
     pub(crate) fn tick_charts(&mut self, stage: &crate::display::Stage) -> bool {
@@ -375,8 +477,27 @@ impl PageLayout {
         instance: u32,
         range: Span,
         changes: &mut Vec<Change>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let shows_pie = self.charts.pie_zoom(element).is_some();
+        if shows_pie {
+            self.choose(session, element, |chosen| {
+                if let Some(zoom) = &mut chosen.pie_zoom {
+                    zoom.range = range;
+                }
+            })?;
+            if let [Some(chart), _] = card(&self.layout.tree, element) {
+                if self.charts.hovered.is_some_and(|(e, _)| e == chart) {
+                    self.charts.hovered = None;
+                }
+                self.choose(session, chart, |chosen| {
+                    if let Some(zoom) = &mut chosen.pie_zoom {
+                        zoom.range = range;
+                    }
+                })?;
+            }
+            return Ok(true);
+        }
         self.choose(session, element, |chosen| chosen.range.select(range))?;
         let slot = binding(properties(session, instance)?, 209);
         if let [Some(chart), _] = card(&self.layout.tree, element)
@@ -388,7 +509,7 @@ impl PageLayout {
             self.choose(session, chart, |chosen| chosen.range.select(range))?;
         }
         changes.push(Change::ChartRange { instance, range: [range.lower, range.upper] });
-        Ok(())
+        Ok(true)
     }
 
     fn choose_series(
@@ -441,21 +562,35 @@ impl PageLayout {
         instance: u32,
         (point, local, clicks): (Point, Point, u32),
         changes: &mut Vec<Change>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let (source, _) = self.chart_source(session, element)?;
         let settings = source.settings()?;
-        let range = source.shown_range(settings.minimum)?;
+        let pie_zoom = self.charts.pie_zoom(element).cloned();
+        let range = pie_zoom.as_ref().map_or_else(
+            || source.shown_range(settings.minimum),
+            |zoom| Ok(zoom.range),
+        )?;
+        let paged = pie_zoom.is_some() || settings.paged;
         let width = (self.layout.tree.n(element).frame.width - SIDE * 2.).max(1.);
-        let Some((drag, next)) = strip::begin(local.x, SIDE, width, range, clicks, settings.paged) else {
-            return Ok(());
+        let Some((drag, next)) = strip::begin(local.x, SIDE, width, range, clicks, paged) else {
+            return Ok(false);
         };
+        let snapped = next.map(|span| {
+            pie_zoom.as_ref().map_or(span, |zoom| PieZoom::snap(span, zoom.window.len()))
+        });
         if let Some(drag) = drag {
+            let drag = match (drag, snapped) {
+                (Drag::Pan(_, anchor), Some(snapped)) => Drag::Pan(snapped, anchor),
+                (drag, _) => drag,
+            };
             self.charts.held = Some(Held { id, point, grip: Grip::Strip(drag) });
         }
-        match next {
-            Some(next) => self.choose_range(session, instance, next, changes),
-            None => Ok(()),
+        match snapped {
+            Some(next) if (next.lower - range.lower).abs() > 1e-5 || (next.upper - range.upper).abs() > 1e-5 => {
+                self.choose_range(session, instance, next, changes)
+            }
+            _ => Ok(false),
         }
     }
 
@@ -466,15 +601,21 @@ impl PageLayout {
         drag: Drag,
         local: Point,
         changes: &mut Vec<Change>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let (source, _) = self.chart_source(session, element)?;
         let minimum = source.settings()?.minimum;
-        let range = source.shown_range(minimum)?;
+        let pie_zoom = self.charts.pie_zoom(element).cloned();
+        let range = pie_zoom.as_ref().map_or_else(|| source.shown_range(minimum), |zoom| Ok(zoom.range))?;
         let width = (self.layout.tree.n(element).frame.width - SIDE * 2.).max(1.);
-        match drag.moved(local.x, SIDE, width, range, minimum) {
-            Some(next) => self.choose_range(session, instance, next, changes),
-            None => Ok(()),
+        let Some(next) = drag.moved(local.x, SIDE, width, range, minimum) else {
+            return Ok(false);
+        };
+        let next = pie_zoom.as_ref().map_or(next, |zoom| PieZoom::snap(next, zoom.window.len()));
+        if (next.lower - range.lower).abs() > 1e-5 || (next.upper - range.upper).abs() > 1e-5 {
+            self.choose_range(session, instance, next, changes)
+        } else {
+            Ok(false)
         }
     }
 
@@ -488,7 +629,7 @@ impl PageLayout {
         Ok(source.ids()?.into_iter().nth(index))
     }
 
-    fn click_chart(&self, session: &Session<'_>, instance: u32, local: Point) -> Result<Option<Change>> {
+    fn click_chart(&mut self, session: &Session<'_>, instance: u32, local: Point) -> Result<Option<(Change, bool)>> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let (source, _) = self.chart_source(session, element)?;
         let settings = source.settings()?;
@@ -498,16 +639,24 @@ impl PageLayout {
         if source.stage(&settings)? != ChartStage::Plot || data.is_empty() {
             return Ok(None);
         }
+        let shows_pie = self.charts.pie_zoom(element).is_some();
         if let Some(Some(label)) = self.charts.buttons.get(&element) {
             let button = Frame { x: 6., y: 1., width: label + 20. + 12., height: 26. + 12. };
             if contains(button, local) {
-                return Ok(Some(Change::ChartZoomOut { instance }));
+                if shows_pie {
+                    self.show_pie(session, element, None)?;
+                    return Ok(Some((Change::Consumed, true)));
+                }
+                return Ok(Some((Change::ChartZoomOut { instance }, false)));
             }
+        }
+        if shows_pie || source.kind == ChartKind::Pie {
+            return Ok(None);
         }
         let frame = self.layout.tree.n(element).frame;
         let plot = source.plot_frame(Frame { x: 0., y: 0., ..frame }, settings.header);
         let near = Frame { x: plot.x - 8., width: plot.width + 16., ..plot };
-        if source.kind == ChartKind::Pie || !contains(near, local) {
+        if !contains(near, local) {
             return Ok(None);
         }
         let hit = hit_test(data.x(), HitTest {
@@ -521,29 +670,45 @@ impl PageLayout {
             return Ok(None);
         };
         if source.kind == ChartKind::Percent && settings.zoom_to_pie {
-            return Ok(Some(Change::Consumed));
+            if let Some(zoom) = PieZoom::new(hit.index, data.len()) {
+                self.show_pie(session, element, Some(zoom))?;
+                return Ok(Some((Change::Consumed, true)));
+            }
+            return Ok(Some((Change::Consumed, false)));
         }
-        Ok((settings.zoomable && !settings.zoomed).then(|| Change::ChartZoom {
-            instance,
-            x: data.x()[hit.index],
-            index: hit.index,
+        Ok((settings.zoomable && !settings.zoomed).then(|| {
+            (
+                Change::ChartZoom {
+                    instance,
+                    x: data.x()[hit.index],
+                    index: hit.index,
+                },
+                false,
+            )
         }))
     }
 }
 
-pub(super) fn click(page: &PageLayout, session: &Session<'_>, scene: &Scene<'_>, changes: &mut [Change]) -> Result<()> {
+pub(super) fn click(
+    page: &mut PageLayout,
+    session: &Session<'_>,
+    scene: &Scene<'_>,
+    changes: &mut [Change],
+) -> Result<bool> {
+    let mut dirty = false;
     for change in changes {
         if let Change::Activate { instance, local: Some(local) } = *change
             && let Some(target) = scene.targets.get(instance as usize)
             && target.control.kind == Kind::Chart
             && !target.control.disabled
             && !target.control.busy
-            && let Some(click) = page.click_chart(session, instance, local)?
+            && let Some((click, changed)) = page.click_chart(session, instance, local)?
         {
             *change = click;
+            dirty |= changed;
         }
     }
-    Ok(())
+    Ok(dirty)
 }
 
 pub(super) fn route(
@@ -591,8 +756,9 @@ pub(super) fn route(
         if target.control.busy || target.control.disabled {
             return Ok(false);
         }
+        let mut dirty = false;
         if target.control.kind == Kind::ChartPreview {
-            page.press_strip(session, target.identity, hit.instance, (point, hit.point, clicks), changes)?;
+            dirty |= page.press_strip(session, target.identity, hit.instance, (point, hit.point, clicks), changes)?;
         } else if target.control.kind == Kind::ChartLegend {
             let mut grip = Grip::Gap;
             if let Some(index) = page.chip_at(hit.instance, hit.point)
@@ -602,7 +768,7 @@ pub(super) fn route(
             }
             page.charts.held = Some(Held { id: target.identity, point, grip });
         }
-        return Ok(changes.len() > from);
+        return Ok(dirty || changes.len() > from);
     }
     let Some(mut held) = page.charts.held.take() else {
         return Ok(false);
@@ -624,7 +790,7 @@ pub(super) fn route(
     match &mut held.grip {
         Grip::Strip(drag) => {
             if moved && let Some((instance, local)) = place {
-                page.drag_strip(session, instance, *drag, local, changes)?;
+                dirty |= page.drag_strip(session, instance, *drag, local, changes)?;
             }
         }
         Grip::Chip { index, series, due, soloed } => {

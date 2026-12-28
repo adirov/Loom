@@ -290,8 +290,12 @@ impl ChartSource<'_> {
     }
 
     pub(crate) fn zoom_label(&self) -> Result<Option<(String, bool)>> {
+        self.zoom_label_with_pie(self.pie_zoom.is_some())
+    }
+
+    pub(crate) fn zoom_label_with_pie(&self, shows_pie: bool) -> Result<Option<(String, bool)>> {
         let zoomed = self.option_value("zoomed")?.unwrap_or(Value::Null);
-        if !self.values.truth(zoomed)? {
+        if !shows_pie && !self.values.truth(zoomed)? {
             return Ok(None);
         }
         let strings = self.option_value("strings")?.unwrap_or(Value::Null);
@@ -337,12 +341,24 @@ impl ChartSource<'_> {
         {
             return Ok(None);
         }
-        let data = self.data(1 << 20)?;
+        let full_data = self.data(1 << 20)?;
         let settings = self.settings()?;
-        let selection = self.selection(&data)?;
-        if selection.stage != ChartStage::Plot || data.is_empty() {
+        let selection = self.selection(&full_data)?;
+        if selection.stage != ChartStage::Plot || full_data.is_empty() {
             return Ok(None);
         }
+        let pie_zoom = self.pie_zoom.clone();
+        let effective_kind = if pie_zoom.is_some() { ChartKind::Pie } else { self.kind };
+        let (data, selected_pie) = if let Some((window, zoom_range)) = &pie_zoom {
+            let sliced = slice_data(&full_data, window.clone());
+            let selected = crate::controls::charts::PieZoom::paged_index(
+                (zoom_range.lower + zoom_range.upper) * 0.5,
+                sliced.len(),
+            );
+            (sliced, Some(selected))
+        } else {
+            (full_data, None)
+        };
         let format = resolved_x_format(
             XFormat::parse(self.option("xFormat")?.unwrap_or("")),
             data.x(),
@@ -352,54 +368,62 @@ impl ChartSource<'_> {
         if !selection.header {
             title.clear();
         }
-        if title.is_empty()
-            && selection.header
-            && let Some(range) = range_title(
+        if title.is_empty() && selection.header {
+            if let Some(selected) = selected_pie
+                && let Some(&day) = data.x().get(selected)
+                && let Some(date) = Date::read(self.values, day)
+            {
+                title = format!("{}, {} {} {}", date.weekday, date.day, date.month, date.year);
+            } else if let Some(range) = range_title(
                 data.x(),
                 selection.range,
                 format,
                 data.step_interval(),
-                self.kind,
+                effective_kind,
                 selection.dual_axis,
-            )
-            && let (Some(a), Some(b)) = (
+            ) && let (Some(a), Some(b)) = (
                 Date::read(self.values, range.from),
                 Date::read(self.values, range.to),
-            )
-        {
-            title = if (a.year, a.month, a.day) == (b.year, b.month, b.day) {
-                format!("{}, {} {} {}", a.weekday, a.day, a.month, a.year)
-            } else {
-                format!(
-                    "{} - {}",
-                    a.format(DateStyle::Medium),
-                    b.format(DateStyle::Medium)
-                )
-            };
+            ) {
+                title = if (a.year, a.month, a.day) == (b.year, b.month, b.day) {
+                    format!("{}, {} {} {}", a.weekday, a.day, a.month, a.year)
+                } else {
+                    format!(
+                        "{} - {}",
+                        a.format(DateStyle::Medium),
+                        b.format(DateStyle::Medium)
+                    )
+                };
+            }
         }
         let colors = self.series_colors(dark)?;
         let mut bands = Vec::new();
         let mut strokes = Vec::new();
         let mut pie_slices = Vec::new();
         let mut plot = Frame::default();
-        ChartPlot {
-            shown: self.shown,
-            ..Default::default()
-        }
-        .draw(&data, self.kind, &selection, bounds, scale, |area, mark| {
-            plot = area;
-            if let ChartMark::Pie(slice) = mark {
-                pie_slices.push(slice);
+        if effective_kind == ChartKind::Pie {
+            plot = self.plot_frame(bounds, selection.header);
+            pie_slices = selection.pie(&data, None, selected_pie);
+        } else {
+            ChartPlot {
+                shown: self.shown,
+                ..Default::default()
             }
-            if let ChartMark::Series(series) = mark {
-                match series.shape {
-                    Shape::Line { points, .. } => strokes.push((series.series, points.to_vec())),
-                    Shape::Band { points } => bands.push((series.series, points.to_vec())),
-                    Shape::Bars { .. } => {}
+            .draw(&data, effective_kind, &selection, bounds, scale, |area, mark| {
+                plot = area;
+                if let ChartMark::Pie(slice) = mark {
+                    pie_slices.push(slice);
                 }
-            }
-        })
-        .map_err(|_| Error::InvalidReference)?;
+                if let ChartMark::Series(series) = mark {
+                    match series.shape {
+                        Shape::Line { points, .. } => strokes.push((series.series, points.to_vec())),
+                        Shape::Band { points } => bands.push((series.series, points.to_vec())),
+                        Shape::Bars { .. } => {}
+                    }
+                }
+            })
+            .map_err(|_| Error::InvalidReference)?;
+        }
         if plot.width <= 0. {
             return Ok(None);
         }
@@ -416,7 +440,7 @@ impl ChartSource<'_> {
             width: plot.width,
             height: plot.height,
         };
-        if self.kind == ChartKind::Pie {
+        if effective_kind == ChartKind::Pie {
             let hovered_slice = self.hovered.and_then(|[hx, hy]| {
                 let point = Point { x: hx - local_plot.x, y: hy - local_plot.y };
                 let center = Point { x: plot.width / 2., y: plot.height / 2. };
@@ -430,9 +454,10 @@ impl ChartSource<'_> {
                     sectors.push(sector);
                 }
             }
+            let zoomed = settings.zoomed || pie_zoom.is_some();
             let overlay = hovered_slice.and_then(|index| {
                 let slice = pie_slices.get(index)?;
-                let tooltip = Tooltip::pie(&data, &chart_options, settings.zoomed, slice.series, slice.sum)?;
+                let tooltip = Tooltip::pie(&data, &chart_options, zoomed, slice.series, slice.sum)?;
                 Some(ChartOverlay {
                     crosshair: None,
                     bullets: Vec::new(),
@@ -653,10 +678,27 @@ impl ChartSource<'_> {
     }
 }
 
+fn slice_data(data: &loom_charts::ChartData, window: std::ops::Range<usize>) -> loom_charts::ChartData {
+    let start = window.start.min(data.len());
+    let end = window.end.min(data.len());
+    let x = data.x()[start..end].to_vec();
+    let series = data
+        .series()
+        .iter()
+        .map(|s| {
+            let s_start = start.min(s.values().len());
+            let s_end = end.min(s.values().len());
+            (s.name().to_owned(), s.values()[s_start..s_end].to_vec())
+        })
+        .collect();
+    loom_charts::ChartData::from_samples(x, series)
+}
+
 pub struct StepPreview {
     pub colors: Vec<String>,
     pub bands: Vec<(usize, Vec<loom_charts::Point>)>,
     pub strokes: Vec<(usize, Vec<loom_charts::Point>)>,
+    pub bars: Vec<(usize, Vec<loom_charts::Rect>)>,
     pub lower: f64,
     pub upper: f64,
     pub glass: bool,
@@ -749,15 +791,16 @@ impl ChartSource<'_> {
         {
             return Ok(None);
         }
-        let data = self.data(1 << 20)?;
-        let selection = self.selection(&data)?;
-        if selection.stage != ChartStage::Plot || data.is_empty() {
+        let full_data = self.data(1 << 20)?;
+        let selection = self.selection(&full_data)?;
+        if selection.stage != ChartStage::Plot || full_data.is_empty() {
             return Ok(None);
         }
-        let preview_kind = if self.kind == ChartKind::Pie {
-            ChartKind::Percent
+        let (data, preview_kind, range) = if let Some((window, zoom_range)) = &self.pie_zoom {
+            (slice_data(&full_data, window.clone()), ChartKind::StackedBars, *zoom_range)
         } else {
-            self.kind
+            let kind = if self.kind == ChartKind::Pie { ChartKind::Percent } else { self.kind };
+            (full_data, kind, selection.range)
         };
         let colors = self.series_colors(dark)?;
         let weights: Vec<_> = selection.visible.iter().map(|&v| f64::from(v)).collect();
@@ -772,6 +815,7 @@ impl ChartSource<'_> {
         .map_err(|_| Error::InvalidReference)?;
         let mut bands = Vec::new();
         let mut strokes = Vec::new();
+        let mut bars = Vec::new();
         let input = PlotInput {
             data: &data,
             kind: preview_kind,
@@ -791,7 +835,7 @@ impl ChartSource<'_> {
             .paths(&input, |path| match path.shape {
                 Shape::Line { points, .. } => strokes.push((path.series, points.to_vec())),
                 Shape::Band { points } => bands.push((path.series, points.to_vec())),
-                Shape::Bars { .. } => {}
+                Shape::Bars { rects, .. } => bars.push((path.series, rects.to_vec())),
             })
             .map_err(|_| Error::InvalidReference)?;
         let glass = self.glass()?;
@@ -799,8 +843,9 @@ impl ChartSource<'_> {
             colors,
             bands,
             strokes,
-            lower: selection.range.lower,
-            upper: selection.range.upper,
+            bars,
+            lower: range.lower,
+            upper: range.upper,
             glass,
         }))
     }

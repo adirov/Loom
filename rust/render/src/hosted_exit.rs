@@ -4,7 +4,7 @@ use crate::{
     runtime::Snapshot,
 };
 use loom_runtime::{display::Departure, page::hosted::HostedExit};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 const MAX_EXITS: usize = 512;
 const MAX_FOLLOWERS: usize = 512;
@@ -73,23 +73,27 @@ impl Exits {
         if self.previous.is_empty() && self.active.is_empty() {
             return Ok(());
         }
-        let current: HashSet<_> = snapshot
+        let current: HashMap<_, _> = snapshot
             .session
             .instances()
             .iter()
-            .map(|i| i.identity.0)
+            .enumerate()
+            .map(|(at, i)| (i.identity.0, at))
             .collect();
+        let is_shown = |owner: u64| {
+            current.get(&owner).is_some_and(|&at| snapshot.layout.element(at).is_none_or(|e| snapshot.layout.is_in_shown_rows(e, snapshot.viewport)))
+        };
         self.active.retain(|(exit, owner_parent)| {
-            !current.contains(&exit.id())
-                && owner_parent.is_none_or(|parent| current.contains(&parent))
+            !current.contains_key(&exit.id())
+                && owner_parent.is_none_or(|parent| current.contains_key(&parent))
         });
         let mut painted = std::mem::take(&mut self.painted);
         let mut place = 0;
         for (departure, mut frame) in self.previous.drain(..) {
             let owner_parent = frame.owner_parent;
-            if current.contains(&departure.element.0)
-                || current.contains(&departure.owner.0)
-                || owner_parent.is_some_and(|parent| !current.contains(&parent))
+            if current.contains_key(&departure.element.0)
+                || current.contains_key(&departure.owner.0)
+                || owner_parent.is_some_and(|parent| !is_shown(parent))
             {
                 continue;
             }

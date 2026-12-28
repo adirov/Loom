@@ -160,7 +160,7 @@ impl Rows {
     }
 
     pub fn request_reflow(&mut self, first: usize, last: usize, count_changed: bool) {
-        let shifts = count_changed;
+        let shifts = count_changed && self.reflow_from != NONE_ROW;
         self.reflow_from = self.reflow_from.min(first);
         self.reflow_through = if shifts {
             Some(NONE_ROW)
@@ -196,6 +196,9 @@ impl Rows {
             self.full_grid = false;
         }
         self.elements.clear();
+        if count > self.elements.capacity() {
+            self.elements.reserve_exact(count + (count / 8).max(64));
+        }
         self.elements.resize(count, NIL);
     }
 
@@ -230,9 +233,15 @@ impl Rows {
                 }
             })
             .collect();
+        if new_end > old_end {
+            crate::values::room(&mut self.heights, new_end - old_end);
+        }
         self.heights.splice(start..old_end, middle);
         let moved = old_end != new_end;
         if moved {
+            if new_end > old_end {
+                crate::values::room(&mut self.offsets, new_end - old_end);
+            }
             self.offsets.splice(start..old_end, std::iter::repeat_n(0.0, new_end - start));
         }
         if new_end > start || old_end > start {
@@ -453,7 +462,7 @@ mod hint_tests {
 
     fn apply_reflow(rows: &mut Rows) {
         let from = rows.reflow_from;
-        let through = rows.reflow_through.unwrap().min(rows.count() - 1);
+        let through = rows.reflow_through.unwrap().min(rows.count() - 1).max(from);
         let start = if from == 0 {
             rows.base
         } else {
@@ -498,7 +507,7 @@ mod hint_tests {
         );
         assert_eq!(rows.offsets, [0.0, 10.0, 40.0, 50.0]);
         assert_eq!(rows.reflow_from, 2);
-        assert_eq!(rows.reflow_through, Some(NONE_ROW));
+        assert_eq!(rows.reflow_through, Some(1));
         apply_reflow(&mut rows);
         assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 30.0]);
     }
@@ -523,7 +532,7 @@ mod hint_tests {
             false,
             |_| 10.0,
         );
-        assert_eq!(rows.reflow_through, Some(NONE_ROW));
+        assert_eq!(rows.reflow_through, Some(2));
         apply_reflow(&mut rows);
         assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
 

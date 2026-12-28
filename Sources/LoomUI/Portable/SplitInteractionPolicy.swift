@@ -1,24 +1,6 @@
 import Foundation
 
 enum SplitInteractionPolicy {
-    static func transition(minimize: Bool, prepare: (Bool) -> Void, next: @autoclosure () -> LoomSplitState,
-                           current: @autoclosure () -> LoomSplitState, notice: (Bool) -> Void, setState: (LoomSplitState) -> Void) {
-        prepare(minimize)
-        if minimize {
-            setState(.minimisize)
-            notice(true)
-        } else {
-            let layout = next()
-            notice(current() == layout)
-            setState(layout)
-        }
-    }
-
-    static func slides(animated: Bool, visible: @autoclosure () -> Bool, resizing: @autoclosure () -> Bool,
-                       reduced: @autoclosure () -> Bool) -> Bool {
-        animated && visible() && !resizing() && !reduced()
-    }
-
     static func resize<Cursor>(custom: @autoclosure () -> Cursor?, minimized: @autoclosure () -> Bool,
                                right: @autoclosure () -> Bool, leftCursor: @autoclosure () -> Cursor, rightCursor: @autoclosure () -> Cursor) -> Cursor {
         if let cursor = custom() { return cursor }

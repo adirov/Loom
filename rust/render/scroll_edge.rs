@@ -66,7 +66,7 @@ impl Painter<'_> {
         bend: &ScrollBend,
         draw: &mut impl FnMut(&mut Self, &mut Batch<'_>) -> Result<(), Error>,
     ) -> Result<bool, Error> {
-        let (sources, marks, swaps) = (batch.sources.len(), batch.marks.found.len(), batch.swapped.len());
+        let (sources, marks, swaps) = (batch.sources.len(), batch.marks.count(), batch.swapped.len());
         let (lenses, joined) = (batch.lenses.len(), batch.joined.len());
         let (arrivals, waves, wholes) = (batch.arrivals.len(), batch.waves.len(), batch.wholes.len());
         let start = stage(|s| s.frame.items.len());
@@ -85,7 +85,7 @@ impl Painter<'_> {
         host::loom_clip_pop();
         result?;
         self.departing = departing;
-        batch.marks.found.truncate(marks);
+        batch.marks.truncate(marks);
         batch.lenses.truncate(lenses);
         batch.joined.truncate(joined);
         batch.arrivals.truncate(arrivals);

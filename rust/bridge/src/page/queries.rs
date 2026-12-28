@@ -298,15 +298,28 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("contains"), Input::Text(name), Input::Bool(pending)] => {
             w.byte(page.snapshot().ok()?.session.may_have_element(name, pending).ok()?.into())?;
         }
-        [Input::Text("findReveal"), Input::Int(node), Input::Int(name), scale, Input::List(rects)] => {
+        [Input::Text("built"), Input::Text(name)] => {
+            w.byte(page.snapshot().ok()?.session.has_built_element(name).ok()?.into())?;
+        }
+        [Input::Text("findReveal"), Input::Int(node), Input::Int(name), scale, Input::List(rects), ref rest @ ..] => {
+            let local = match rest {
+                [] => false,
+                [Input::Bool(flag)] => *flag,
+                _ => return None,
+            };
             let snapshot = page.snapshot().ok()?;
             let items = snapshot.session.instances();
             let at = items.iter().enumerate().position(|(i, item)| {
                 i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
             })?;
+            let origin = if local {
+                snapshot.layout.text_frame_in_page(snapshot.layout.element(at)?)
+            } else {
+                loom_runtime::model::Frame::default()
+            };
             let frame = |value| {
                 let [x, y, width, height] = *super::list(value)? else { return None; };
-                let rect = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
+                let rect = loom_runtime::model::Frame { x: number(x)? + origin.x, y: number(y)? + origin.y, width: number(width)?, height: number(height)? };
                 (rect.width >= 0. && rect.height > 0. && (rect.x + rect.width).is_finite() && (rect.y + rect.height).is_finite()).then_some(rect)
             };
             let (head, rest) = rects.split_first()?;
@@ -385,7 +398,9 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     None => (true, u32::MAX),
                 };
                 let element = snapshot.layout.element(at)?;
-                let visible = parent && tree.is_live(element) && !tree.style(element).has(flag::HIDDEN)
+                let chosen = tree.n(element).kind.transparent()
+                    || tree.host(element).is_none_or(|pe| tree.n(pe).kind != Kind::Fits || tree.chosen(pe) == element);
+                let visible = parent && chosen && tree.is_live(element) && !tree.style(element).has(flag::HIDDEN)
                     && !item.properties.slice(session.properties())?.iter().any(|p| {
                         p.key == 22 && session.values().double(p.value).is_some_and(|opacity| opacity <= 0.)
                     });
@@ -407,11 +422,15 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     break;
                 }
                 host::element_into(&snapshot, at as u32, &mut bytes)?;
+                let (clip_state, content, clip) = snapshot.layout.text_document_clip(element);
                 w.u32(item.node.0)?;
                 w.u32(crate::mac_display::name(instances, at))?;
                 w.u32(scroll)?;
                 w.count(bytes.len())?;
                 w.put(&bytes)?;
+                w.byte(u8::from(snapshot.layout.is_uncovered(element)))?;
+                w.byte(clip_state)?;
+                w.floats(&[content.width, content.height, clip.x, clip.y, clip.width, clip.height])?;
                 count += 1;
             }
             w.0[0] = u8::from(missing);
@@ -467,6 +486,14 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let props = item.properties.slice(session.properties())?;
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
+        }
+        [Input::Text("horizontalSwipe"), x, y] => {
+            let (kind, local_x, width) = page.horizontal_swipe(loom_runtime::controls::Point { x: number(x)?, y: number(y)? }).ok()?;
+            w.byte(kind)?;
+            if kind == 2 { w.floats(&[local_x, width])?; }
+        }
+        [Input::Text("pagerBlocksSwipeBack")] => {
+            w.byte(u8::from(page.pager_blocks_swipe_back().ok()?))?;
         }
         _ => return None,
     }
@@ -613,7 +640,9 @@ fn search_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: u32) -> Op
         let source = session.instances().get(i as usize)?;
         let element = snapshot.layout.element(i as usize)?;
         let tree = &snapshot.layout.layout.tree;
-        if !tree.is_live(element) || tree.style(element).has(flag::HIDDEN)
+        let inactive = !tree.n(element).kind.transparent()
+            && tree.host(element).is_some_and(|pe| tree.n(pe).kind == Kind::Fits && tree.chosen(pe) != element);
+        if inactive || tree.is_pager(element) || !tree.is_live(element) || tree.style(element).has(flag::HIDDEN)
             || source.properties.slice(session.properties())?.iter().any(|p| p.key == 22 && session.values().double(p.value).is_some_and(|v| v <= 0.)) {
             return None;
         }
@@ -656,6 +685,7 @@ fn search_row(w: &mut Writer, session: &super::Session<'_>, layout: &loom_runtim
         w.floats(&[frame.width, frame.height])?;
         w.count(bytes.len())?;
         w.put(&bytes)?;
+        w.byte(u8::from(layout.is_uncovered(element)))?;
         count += 1;
     }
     w.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
@@ -763,4 +793,79 @@ VStack(spacing: 0) {
     assert_eq!(measured.len(), 16);
     assert!(f64_at(&measured, 0) >= 240. && f64_at(&measured, 8) >= 74.);
     assert!(crate::free(id));
+}
+
+#[test]
+fn find_handles_offscreen_scroll_reveal_clip_and_inactive_lists() {
+    let hex_of = |src: &str| {
+        let doc = super::motion_tests::test_document(src);
+        doc.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let id = host::tests::hosted(&hex_of(r#"VStack(spacing: 0) {
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 180)
+                Text("target")
+                Rect().frame(height: 180)
+            }
+        }.frame(width: 200, height: 100)
+    }"#), 1);
+    let data = query(id, &[Input::Text("findLeaves")]).unwrap();
+    assert_eq!(u32::from_le_bytes(data[1..5].try_into().unwrap()), 1);
+    let node = u32::from_le_bytes(data[5..9].try_into().unwrap());
+    let ordinal = u32::from_le_bytes(data[9..13].try_into().unwrap());
+    let rect = [Input::Double(0.), Input::Double(0.), Input::Double(40.), Input::Double(16.)];
+    let reveal = query(id, &[Input::Text("findReveal"), Input::Int(node.into()), Input::Int(ordinal.into()), Input::Double(2.), Input::List(&[Input::List(&rect)]), Input::Bool(true)]).unwrap();
+    assert_eq!(reveal.len(), 13);
+    assert_eq!(reveal[4], 0);
+    assert!(f64::from_le_bytes(reveal[5..].try_into().unwrap()) > 100.);
+    assert!(crate::free(id));
+    for src in [
+        r#"ViewThatFits { ScrollView { List { for i in range(10) { Text("a") } } }.frame(width: 1000) Text("b") }"#,
+        r#"state p = 0
+Pager(selection: $p) { Text("a") ScrollView { List { for i in range(10) { Text("b") } } } }"#,
+    ] {
+        let id = host::tests::hosted(&hex_of(src), 1);
+        let handle = find::<PageHandle>(id).unwrap();
+        let node = {
+            let mut g = handle.lock().unwrap();
+            let s = g.as_mut().unwrap().page.snapshot().unwrap();
+            s.session.instances().iter().find(|i| s.session.lazy_rows(i.identity).is_some()).unwrap().node.0
+        };
+        assert!(query(id, &[Input::Text("findScope"), Input::Int(i64::from(node))]).is_none());
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn horizontal_swipe_and_pager_swipe_back_answer_from_rust() {
+    let hex_of = |src: &str| {
+        let doc = super::motion_tests::test_document(src);
+        doc.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let id = host::tests::hosted(&hex_of(r##"VStack(spacing: 0) {
+        Segments(titles: ["Alpha One", "Beta Two", "Gamma Three", "Delta Four", "Epsilon Five"], selected: 0).frame(width: 140, height: 34).id("s")
+        ScrollView(.horizontal) { HStack(spacing: 0) { Rect().frame(width: 400, height: 40) } }.frame(width: 140, height: 40)
+        Rect().frame(width: 140, height: 40).reveal(trailing: [["id": "del", "title": "Del", "color": "#ff0000"]]) { }
+        Rect().frame(width: 140, height: 40)
+    }"##), 1);
+    let f64_at = |b: &[u8], i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    let slots = query(id, &[Input::Text("segmentSlots"), Input::Text("s")]).unwrap();
+    let (fx, fy) = (f64_at(&slots, 0), f64_at(&slots, 8));
+    let strip = query(id, &[Input::Text("horizontalSwipe"), Input::Double(fx + 70.), Input::Double(fy + 17.)]).unwrap();
+    assert_eq!(strip, [1]);
+    let hscroll = query(id, &[Input::Text("horizontalSwipe"), Input::Double(fx + 70.), Input::Double(fy + 54.)]).unwrap();
+    assert_eq!(hscroll, [1]);
+    let reveal = query(id, &[Input::Text("horizontalSwipe"), Input::Double(fx + 130.), Input::Double(fy + 94.)]).unwrap();
+    assert_eq!(reveal[0], 2);
+    assert!(f64_at(&reveal, 1) > 0. && f64_at(&reveal, 9) == 140.);
+    let plain = query(id, &[Input::Text("horizontalSwipe"), Input::Double(fx + 70.), Input::Double(fy + 134.)]).unwrap();
+    assert_eq!(plain, [0]);
+    assert!(crate::free(id));
+    for (page_index, expected) in [(0, 0u8), (1, 1u8)] {
+        let src = format!("state p = {page_index}\nPager(selection: $p) {{ Text(\"a\") Text(\"b\") }}");
+        let id = host::tests::hosted(&hex_of(&src), 1);
+        assert_eq!(query(id, &[Input::Text("pagerBlocksSwipeBack")]).unwrap(), [expected]);
+        assert!(crate::free(id));
+    }
 }

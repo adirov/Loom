@@ -78,8 +78,8 @@ impl Painter<'_> {
         if resources.search_shift(layer)? != 0. {
             return Err(Unsupported("shifted text"));
         }
-        if resources.text_fade(layer)?.is_some() {
-            return Err(Unsupported("fading text"));
+        if !resources.text_parts(layer)?.parts.is_empty() {
+            return Err(Unsupported("changing text"));
         }
         if let Some(bounds) = entry.clip {
             if !frame_ok(bounds) {

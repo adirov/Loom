@@ -1,5 +1,7 @@
 use super::{chosen, everything};
-use crate::{Value, arguments::Arguments, elements::query::find, files, protocol::printed};
+use crate::{
+    Value, arguments::Arguments, elements::query::find, files, protocol::printed, runner::Fonts,
+};
 
 const OPTIONS: [&str; 7] = [
     "--repo",
@@ -12,9 +14,9 @@ const OPTIONS: [&str; 7] = [
 ];
 const TOKENS: i64 = 2000;
 
-pub fn command(args: &[String]) -> Result<String, String> {
+pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     let parsed = Arguments::parse("query", args, &OPTIONS, &[])?;
-    let configured = parsed.runtime_environment()?;
+    let configured = parsed.runtime_environment()?.measured_with(fonts);
     parsed.require("query", 2..=2)?;
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;

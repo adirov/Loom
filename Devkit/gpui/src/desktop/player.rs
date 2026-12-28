@@ -8,12 +8,16 @@ use std::{
 use zbus::{
     blocking::{Connection, MessageIterator},
     fdo, interface,
+    message::{Flags, Message},
     zvariant::{ObjectPath, OwnedObjectPath, Value},
 };
 
 const NAME: &str = "org.mpris.MediaPlayer2.telegram";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const SUSPEND: u32 = 4;
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 
 const PLAY: u32 = 0;
@@ -83,6 +87,8 @@ struct Player {
     pending_artwork: String,
     shown: Content,
     exported: bool,
+    hold: Option<String>,
+    holds: u32,
 }
 
 static PLAYER_STATE: Mutex<Option<Player>> = Mutex::new(None);
@@ -93,6 +99,33 @@ fn lock() -> MutexGuard<'static, Option<Player>> {
 
 fn player<T>(f: impl FnOnce(&mut Player) -> T) -> Option<T> {
     lock().as_mut().map(f)
+}
+
+impl Player {
+    fn follow_sleep(&mut self) {
+        if (self.exported && self.shown.status == "Playing") == self.hold.is_some() {
+            return;
+        }
+        report(match self.hold.take() {
+            Some(hold) => bus::tell(&self.connection, PORTAL, &hold, "org.freedesktop.portal.Request", "Close"),
+            None => self.hold_sleep(),
+        });
+    }
+
+    fn hold_sleep(&mut self) -> zbus::Result<()> {
+        self.holds += 1;
+        let token = format!("player{}", self.holds);
+        let options = HashMap::from([("handle_token", Value::from(token.as_str())), ("reason", "Telegram".into())]);
+        let message = Message::method_call(PORTAL_PATH, "Inhibit")?
+            .destination(PORTAL)?
+            .interface("org.freedesktop.portal.Inhibit")?
+            .with_flags(Flags::NoReplyExpected)?
+            .build(&("", SUSPEND, options))?;
+        self.connection.send(&message)?;
+        let sender = self.connection.unique_name().map(|name| name[1..].replace('.', "_")).unwrap_or_default();
+        self.hold = Some(format!("{PORTAL_PATH}/request/{sender}/{token}"));
+        Ok(())
+    }
 }
 
 fn emit(event: Event, kind: u32, value: i64, track: &str) {
@@ -380,6 +413,8 @@ fn connect(connection: Connection, position: Position, event: Event) -> zbus::Re
         pending_artwork: String::new(),
         shown: Content::default(),
         exported: false,
+        hold: None,
+        holds: 0,
     });
     thread::Builder::new()
         .name("loom-player".into())
@@ -439,6 +474,7 @@ pub fn loom_player_publish(status: char_p::Ref<'_>, rate: f64, track: char_p::Re
             seek,
         });
         p.pending_artwork.clear();
+        p.follow_sleep();
         (p.exported && !changes.is_empty()).then(|| (p.connection.clone(), changes))
     }) else {
         return;
@@ -453,7 +489,9 @@ pub fn loom_player_register() -> bool {
     };
     let Some((connection, controls)) = fresh else { return true };
     let registered = report(export(&connection, controls).and_then(|()| connection.request_name(name())));
-    if !registered {
+    if registered {
+        player(Player::follow_sleep);
+    } else {
         player(|p| p.exported = false);
         report(withdraw(&connection));
     }
@@ -472,7 +510,9 @@ pub fn loom_player_withdraw() {
     let connection = player(|p| {
         p.shown = Content::default();
         p.pending_artwork.clear();
-        std::mem::take(&mut p.exported).then(|| p.connection.clone())
+        let exported = std::mem::take(&mut p.exported);
+        p.follow_sleep();
+        exported.then(|| p.connection.clone())
     });
     if let Some(Some(connection)) = connection {
         report(connection.release_name(name()).map(drop));
@@ -555,6 +595,35 @@ mod tests {
             };
             assert_eq!(invalid.changes(&second), cleared);
             assert!(invalid.changes(&without_artwork).is_empty());
+        }
+    }
+
+    extern "C" fn ignored(_kind: u32, _value: i64, _track: char_p::Raw) {}
+
+    #[test]
+    fn the_computer_stays_awake_while_something_plays() {
+        let (_daemon, address) = bus::testing::daemon();
+        let desktop = bus::testing::client(&address);
+        let calls = MessageIterator::from(&desktop);
+        desktop.request_name(PORTAL).unwrap();
+        connect(bus::testing::client(&address), position, ignored).unwrap();
+        let publish = |status: &std::ffi::CStr| loom_player_publish(status.into(), 1.0, c"/track/1".into(), -1, c"Song".into(), false, false, false);
+        publish(c"Playing");
+        assert!(loom_player_register());
+        for status in [c"Playing", c"Paused", c"Paused", c"Playing"] {
+            publish(status);
+        }
+        loom_player_withdraw();
+        let mut calls = calls.map(Result::unwrap).filter(|call| call.message_type() == zbus::message::Type::MethodCall);
+        for token in ["player1", "player2"] {
+            let (hold, end) = (calls.next().unwrap(), calls.next().unwrap());
+            let sender = hold.header().sender().unwrap()[1..].replace('.', "_");
+            assert_eq!(hold.header().path().unwrap().as_str(), PORTAL_PATH);
+            let body = hold.body();
+            let (window, flags, options): (&str, u32, HashMap<&str, Value<'_>>) = body.deserialize().unwrap();
+            assert_eq!((window, flags, options["handle_token"].clone()), ("", SUSPEND, token.into()));
+            assert_eq!(end.header().member().unwrap(), "Close");
+            assert_eq!(end.header().path().unwrap().as_str(), format!("{PORTAL_PATH}/request/{sender}/{token}"));
         }
     }
 

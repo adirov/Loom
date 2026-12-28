@@ -445,7 +445,7 @@ fn lms(rgb: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-pub(crate) fn cube_root_inputs(v: Values<'_>, value: Value) -> Result<[f64; 3]> {
+pub fn cube_root_inputs(v: Values<'_>, value: Value) -> Result<[f64; 3]> {
     triple(v, value)?.map(lms).ok_or(Error::InvalidReference)
 }
 pub(super) fn oklch([l, m, s]: [f64; 3]) -> [f64; 3] {

@@ -1,5 +1,5 @@
 pub use loom_runtime::layout::tree::bit::RTL;
-pub use loom_runtime::controls::{caret_places, field, field_display, field_geometry, tokens};
+pub use loom_runtime::controls::{caret_places, field, field_display, field_geometry, field_speech, tokens};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
@@ -136,7 +136,7 @@ fn smooth_fonts(session: &Session<'_>, properties: &[EvaluatedProperty]) -> Resu
     Ok(smooth.transpose().map_err(|_| Error::Index)?.unwrap_or(false))
 }
 
-fn requested_with_font<T>(
+pub fn requested_with_font<T>(
     session: &Session<'_>,
     instance: u32,
     properties: &[EvaluatedProperty],
@@ -213,26 +213,39 @@ impl TextRequest<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BlockPart {
+    Rect { radii: [f32; 4], group: u32 },
+    Fillet { left: bool, top: bool, group: u32 },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TextBackground {
     pub frame: Frame,
     pub radius: f32,
     pub color: u32,
     pub covers_text: bool,
+    pub block: Option<BlockPart>,
 }
 
 impl TextBackground {
     pub fn valid(self) -> bool {
-        crate::list::frame_ok(self.frame) && self.radius.is_finite() && self.radius >= 0.
+        crate::list::frame_ok(self.frame)
+            && self.radius.is_finite()
+            && self.radius >= 0.
+            && match self.block {
+                Some(BlockPart::Rect { radii, .. }) => radii.iter().all(|r| r.is_finite() && *r >= 0.),
+                _ => true,
+            }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct QuoteBox {
     pub frame: Frame,
-    pub fill: u32,
+    pub fill: crate::runtime::Rgba,
     pub bar: crate::quote_bar::QuoteBar,
-    pub header: Option<u32>,
+    pub header: Option<crate::runtime::Rgba>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -248,11 +261,58 @@ pub struct TextBody {
     pub rows: Vec<[f64; 2]>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TextFade {
-    pub before: usize,
-    pub progress: f32,
-    pub clips: [Option<Frame>; 2],
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextBands {
+    sides: [f64; 2],
+    cuts: Vec<f64>,
+}
+
+impl TextBands {
+    const OUTSET: f64 = 64.;
+
+    pub fn new(text: Frame, rows: &[crate::inline::Band]) -> Self {
+        let cut = |pair: &[crate::inline::Band]| {
+            (pair[0].origin[1] + pair[0].descent + pair[1].origin[1] - pair[1].ascent) / 2.
+        };
+        Self {
+            sides: [text.x - Self::OUTSET, text.x + text.width + Self::OUTSET],
+            cuts: std::iter::once(text.y - Self::OUTSET)
+                .chain(rows.windows(2).map(cut))
+                .chain([text.y + text.height + Self::OUTSET])
+                .collect(),
+        }
+    }
+
+    pub fn frame(&self, lines: &std::ops::Range<usize>) -> Option<Frame> {
+        let [left, right] = self.sides;
+        let (top, bottom) = self.cuts.get(lines.start).zip(self.cuts.get(lines.end))?;
+        Some(Frame { x: left, y: *top, width: right - left, height: (bottom - top).max(0.) })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Decorations {
+    quotes: Vec<QuoteBox>,
+    backgrounds: Vec<TextBackground>,
+    spoilers: Vec<Frame>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextPart {
+    pub lines: TableRange,
+    pub quotes: TableRange,
+    pub backgrounds: TableRange,
+    pub spoilers: TableRange,
+    pub band: Option<Frame>,
+    pub clip: Option<Frame>,
+    pub opacity: f64,
+    pub uncovered: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextParts<'a> {
+    pub parts: &'a [TextPart],
+    pub dissolved: Option<f32>,
 }
 
 pub struct TextOutput<'a> {
@@ -271,13 +331,16 @@ pub struct TextOutput<'a> {
     lines: &'a mut Vec<TextLine>,
     turns: &'a mut Vec<TurnedLine>,
     body: TextBody,
+    bands: TextBands,
+    first_part: usize,
+    parts: &'a mut Vec<TextPart>,
     pictures: &'a mut Vec<Picture>,
     icons: &'a mut Vec<IconMark>,
     slides: &'a mut SearchSlides,
     active: Option<&'a field_display::ActiveField>,
     view_of_field: &'a mut FieldView,
     shift: &'a mut f64,
-    fade: &'a mut Option<TextFade>,
+    dissolved: &'a mut Option<f32>,
 }
 
 fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
@@ -309,6 +372,65 @@ impl<'a> TextOutput<'a> {
 
     pub fn take_lines(&mut self) -> Vec<TextLine> {
         self.lines.split_off(self.first_line)
+    }
+
+    pub fn take_decorations(&mut self) -> Decorations {
+        Decorations {
+            quotes: self.quotes.split_off(self.first_quote),
+            backgrounds: self.backgrounds.split_off(self.first_background),
+            spoilers: self.spoilers.split_off(self.first_spoiler),
+        }
+    }
+
+    pub fn decorate(&mut self, decorations: &Decorations, [x, y]: [f64; 2]) -> Result<(), Error> {
+        let moved = |frame: Frame| Frame { x: frame.x + x, y: frame.y + y, ..frame };
+        for &quote in &decorations.quotes {
+            self.quote(QuoteBox { frame: moved(quote.frame), ..quote })?;
+        }
+        for &background in &decorations.backgrounds {
+            self.background(TextBackground { frame: moved(background.frame), ..background })?;
+        }
+        decorations.spoilers.iter().try_for_each(|&spoiler| self.spoiler(moved(spoiler)))
+    }
+
+    fn written(&self) -> [usize; 4] {
+        [
+            self.written_lines().len(),
+            self.written_quotes().len(),
+            self.written_backgrounds().len(),
+            self.written_spoilers().len(),
+        ]
+    }
+
+    pub fn part(&mut self, look: TextPart, write: impl FnOnce(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
+        if self.parts.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        let before = self.written();
+        write(self)?;
+        let after = self.written();
+        let [lines, quotes, backgrounds, spoilers] = std::array::from_fn(|table| TableRange {
+            start: before[table] as u32,
+            count: (after[table] - before[table]) as u32,
+        });
+        self.parts.push(TextPart { lines, quotes, backgrounds, spoilers, ..look });
+        Ok(())
+    }
+
+    pub fn dissolve(&mut self, progress: f32) {
+        *self.dissolved = Some(progress);
+    }
+
+    pub fn take_parts(&mut self) -> (Vec<TextPart>, Option<f32>) {
+        (self.parts.split_off(self.first_part), self.dissolved.take())
+    }
+
+    pub fn place_bands(&mut self, bands: TextBands) {
+        self.bands = bands;
+    }
+
+    pub fn take_bands(&mut self) -> TextBands {
+        std::mem::take(&mut self.bands)
     }
 
     pub fn place_body(&mut self, body: TextBody) {
@@ -441,14 +563,6 @@ impl<'a> TextOutput<'a> {
         *self.shift = shift;
     }
 
-    pub fn fade(&mut self, fade: TextFade) {
-        *self.fade = Some(fade);
-    }
-
-    pub fn take_fade(&mut self) -> Option<TextFade> {
-        self.fade.take()
-    }
-
     pub fn icon(&mut self, icon: IconMark) -> Result<(), Error> {
         if !icon.valid() {
             return Err(Error::Geometry);
@@ -474,7 +588,8 @@ struct Entry {
     quotes: TableRange,
     clip: Option<Frame>,
     shift: f64,
-    fade: Option<TextFade>,
+    parts: TableRange,
+    dissolved: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -503,6 +618,7 @@ pub struct PageText {
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
     turns: Vec<TurnedLine>,
+    parts: Vec<TextPart>,
     pictures: Vec<Picture>,
     icons: Vec<IconMark>,
     slides: SearchSlides,
@@ -592,6 +708,7 @@ impl PageText {
         self.spoilers.clear();
         self.lines.clear();
         self.turns.clear();
+        self.parts.clear();
         self.pictures.clear();
         self.icons.clear();
         self.font_slots.clear();
@@ -637,11 +754,14 @@ impl PageText {
                     lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
+                    bands: TextBands::default(),
+                    first_part: self.parts.len(),
+                    parts: &mut self.parts,
                     pictures: &mut self.pictures,
                     icons: &mut self.icons,
                     slides: &mut self.slides,
                     shift: &mut shift,
-                    fade: &mut None,
+                    dissolved: &mut None,
                     active: None,
                     view_of_field: &mut self.field,
                 };
@@ -659,7 +779,8 @@ impl PageText {
                         quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
-                        fade: None,
+                        parts: empty,
+                        dissolved: None,
                     });
                     return Ok(());
                 }
@@ -691,7 +812,8 @@ impl PageText {
                     quotes: empty,
                     clip: None,
                     shift: 0.,
-                    fade: None,
+                    parts: empty,
+                    dissolved: None,
                 });
                 return Ok(());
             }
@@ -711,7 +833,8 @@ impl PageText {
             let mut emoji = 0;
             let mut clip = None;
             let mut shift = 0.;
-            let mut fade = None;
+            let parts = self.parts.len();
+            let mut dissolved = None;
             let natural = s.layout.paint(layer.element).natural;
             let indents_from_right = s.layout.indents_from_right(layer.element);
             let uncovered = s.layout.uncovered(layer.element);
@@ -774,13 +897,16 @@ impl PageText {
                     lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
+                    bands: TextBands::default(),
+                    first_part: parts,
+                    parts: &mut self.parts,
                     pictures: &mut self.pictures,
                     icons: &mut self.icons,
                     slides: &mut self.slides,
                     active: None,
                     view_of_field: &mut self.field,
                     shift: &mut shift,
-                    fade: &mut fade,
+                    dissolved: &mut dissolved,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
@@ -794,7 +920,8 @@ impl PageText {
                         quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
-                        fade,
+                        parts: appended(parts, self.parts.len())?,
+                        dissolved,
                     });
                     return Ok(());
                 }
@@ -826,7 +953,8 @@ impl PageText {
                         quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
-                        fade,
+                        parts: appended(parts, self.parts.len())?,
+                        dissolved,
                     });
                     return Ok(());
                 }
@@ -918,13 +1046,16 @@ impl PageText {
                             lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
+                    bands: TextBands::default(),
+                    first_part: parts,
+                    parts: &mut self.parts,
                             pictures: &mut self.pictures,
                             icons: &mut self.icons,
                             slides: &mut self.slides,
                             active,
                             view_of_field: &mut self.field,
                             shift: &mut shift,
-                            fade: &mut fade,
+                            dissolved: &mut dissolved,
                         },
                     )
                 })??;
@@ -941,7 +1072,8 @@ impl PageText {
                 quotes: appended(quotes, self.quotes.len())?,
                 clip,
                 shift,
-                fade,
+                parts: appended(parts, self.parts.len())?,
+                dissolved,
             });
             Ok(())
         })?;
@@ -1024,13 +1156,16 @@ impl PageText {
                         lines: &mut self.lines,
                         turns: &mut self.turns,
                         body: TextBody::default(),
+                        bands: TextBands::default(),
+                        first_part: self.parts.len(),
+                        parts: &mut self.parts,
                         pictures: &mut self.pictures,
                         icons: &mut self.icons,
                         slides: &mut self.slides,
                         active: None,
                         view_of_field: &mut FieldView::default(),
                         shift: &mut 0.,
-                        fade: &mut None,
+                        dissolved: &mut None,
                     })?;
                     let lines = appended(first, self.lines.len())?;
                     last = Some((text, lines, color));
@@ -1115,8 +1250,10 @@ impl PageText {
     pub fn shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
         Ok(self.entry(layer)?.shift)
     }
-    pub fn fade(&self, layer: &DisplayLayer) -> Result<Option<TextFade>, Error> {
-        Ok(self.entry(layer)?.fade)
+    pub fn parts(&self, layer: &DisplayLayer) -> Result<TextParts<'_>, Error> {
+        let entry = self.entry(layer)?;
+        let parts = entry.parts.slice(&self.parts).ok_or(Error::Index)?;
+        Ok(TextParts { parts, dissolved: entry.dissolved })
     }
     pub fn icons(&self, layer: &DisplayLayer) -> Result<&[IconMark], Error> {
         self.entry(layer)?.icons.slice(&self.icons).ok_or(Error::Index)
@@ -1148,6 +1285,7 @@ mod text_clipping_tests {
             color: 0xff,
             radius: 2.,
             covers_text: false,
+            block: None,
         };
         let cut = text_clip(view, bounds, std::iter::empty(), &[mark]);
         assert_eq!(cut, Some(Frame { x: 8., y: 13., width: 84., height: 30. }));

@@ -148,11 +148,6 @@ impl SourceHost for Mocks<'_> {
         if !self.playing.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        if name == "theme.components" && !self.scripts.contains_key(name) {
-            if let Some(component) = theme_component(values, args.first().copied()) {
-                return Ok(Some(component));
-            }
-        }
         let args = args
             .iter()
             .map(|&v| export(values, v).map_err(|_| Error::InvalidReference))
@@ -166,64 +161,4 @@ impl SourceHost for Mocks<'_> {
             })
         }))
     }
-}
-
-fn theme_component(values: Values<'_>, value: Option<Runtime>) -> Option<Input<'static>> {
-    let Runtime::String(id) = value? else {
-        return None;
-    };
-    let name = values.string(id).ok()?;
-    const TEXT: [Input<'static>; 4] = [
-        Input::Double(0.),
-        Input::Double(0.),
-        Input::Double(0.),
-        Input::Double(1.),
-    ];
-    const ACCENT: [Input<'static>; 4] = [
-        Input::Double(36. / 255.),
-        Input::Double(129. / 255.),
-        Input::Double(204. / 255.),
-        Input::Double(1.),
-    ];
-    const WHITE: [Input<'static>; 4] = [
-        Input::Double(1.),
-        Input::Double(1.),
-        Input::Double(1.),
-        Input::Double(1.),
-    ];
-    const SEPARATOR: [Input<'static>; 4] = [
-        Input::Double(227. / 255.),
-        Input::Double(227. / 255.),
-        Input::Double(232. / 255.),
-        Input::Double(1.),
-    ];
-    const RED: [Input<'static>; 4] = [
-        Input::Double(1.),
-        Input::Double(59. / 255.),
-        Input::Double(48. / 255.),
-        Input::Double(1.),
-    ];
-    const GREEN: [Input<'static>; 4] = [
-        Input::Double(52. / 255.),
-        Input::Double(199. / 255.),
-        Input::Double(89. / 255.),
-        Input::Double(1.),
-    ];
-    const BLUE: [Input<'static>; 4] = [
-        Input::Double(0.),
-        Input::Double(122. / 255.),
-        Input::Double(1.),
-        Input::Double(1.),
-    ];
-    let channels = match name {
-        "text" => &TEXT,
-        "accent" => &ACCENT,
-        "accentText" | "background" | "card" => &WHITE,
-        "separator" => &SEPARATOR,
-        "red" => &RED,
-        "green" => &GREEN,
-        "blue" => &BLUE,
-        _ => return None,
-    };
-    Some(Input::List(channels))
 }

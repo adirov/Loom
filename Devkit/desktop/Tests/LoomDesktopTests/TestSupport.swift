@@ -155,6 +155,18 @@ class OpenStageTestCase: DesktopStageTextTestCase {
     var window: LoomViewWindow!
     var stage: DesktopStage!
 
+    func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
+
+    func makeMenu(_ entries: [LoomMenuEntry], context: LoomUIContext = LoomUIContext(theme: .light, localize: { $0 })) throws -> LoomMenuPresenter {
+        let rows = try LoomCompiler.compile("""
+        state items = []
+        VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
+        """)
+        return LoomMenuPresenter(entries: entries, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+            LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
+        }
+    }
+
     override func tearDown() {
         (window, stage) = (nil, nil)
         super.tearDown()
@@ -252,6 +264,7 @@ final class TestRenderWindow: LoomRenderWindow {
     var redraws = 0
     var offers: [String] = []
     var cursors: [UInt32] = []
+    var keyboards: [Bool?] = []
     var announcements = Announcements()
     var shown: [Screen] { [screen].compactMap { $0 } }
     var stage: DesktopStage?
@@ -271,6 +284,7 @@ final class TestRenderWindow: LoomRenderWindow {
     func show(cursor: UInt32) { cursors.append(cursor) }
     func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
     func dragText(_ text: String) { offers.append(text) }
+    func publish(_ field: RenderedField) { keyboards.append(field.opensKeyboard) }
 }
 
 func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {

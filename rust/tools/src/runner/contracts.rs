@@ -1,4 +1,4 @@
-use super::{Screen, prepare};
+use super::{Fonts, Screen, prepare};
 use crate::{
     Record, Value,
     arguments::Arguments,
@@ -148,6 +148,7 @@ fn run<T>(
         strings: Default::default(),
         modules: Default::default(),
         prelude: None,
+        fonts: Fonts::Fixed,
     };
     let options = Options {
         libraries: &env.libraries,

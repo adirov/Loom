@@ -1,0 +1,11 @@
+state taps = 0
+ScrollView {
+    VStack(spacing: 0) {
+        ZStack(alignment: .topLeading) {
+            Media("avatar").frame(width: 100, height: 100).margin(leading: 20, top: 10)
+            Rect().frame(width: 40, height: 24).background("#000000").cornerRadius(12)
+                .offset(x: 50, y: 80).onTap { taps += 1 }.aboveNatives().id("edit")
+        }.frame(width: 300, height: 140)
+        Rect().frame(width: 300, height: 800).background("#eeeeee")
+    }
+}

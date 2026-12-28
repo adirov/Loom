@@ -211,7 +211,8 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     stage::begin(Bounds::new(bounds.origin, size(bounds.size.width, bounds.size.height + behind)), window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     frame::set_content_inset_bottom(f32::from(behind));
-    surface::set_visible(window.is_visible());
+    let is_first = SHOWN.with_borrow(|shown| shown.as_ref().is_none_or(|shown| shown.window != window.window_handle()));
+    surface::set_visible(is_first || window.is_visible());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
@@ -1233,6 +1234,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             tell_presence_after_the_next_window(window, cx);
         }
         #[cfg(target_os = "linux")]
+        super::activation::heard();
+        #[cfg(target_os = "linux")]
         super::monitors::follow(pane, window, cx);
         if !window.is_window_active() && held_keys::release_all() {
             settle(window, cx);
@@ -1398,7 +1401,7 @@ pub(super) fn floating_options(id: u32, bounds: WindowBounds, kind: WindowKind) 
         display_id,
         window_bounds: Some(if matches!(bounds, WindowBounds::Fullscreen(_)) { WindowBounds::Fullscreen(frame) } else { WindowBounds::Windowed(frame) }),
         titlebar: None,
-        focus: false,
+        focus: wm::takes_keyboard(id),
         kind,
         is_resizable,
         window_min_size: wm::least(id).filter(|_| is_resizable),
@@ -1870,6 +1873,17 @@ pub fn loom_host_activate() {
 }
 
 #[ffi_export]
+pub fn loom_host_activate_window(id: u32) {
+    if panes::is_open(id) {
+        let old = panes::loom_host_select_window(id);
+        loom_host_activate();
+        panes::loom_host_select_window(old);
+    } else {
+        wm::take_keyboard(id);
+    }
+}
+
+#[ffi_export]
 pub fn loom_host_activate_main() {
     activate(stay::comes_back(!drops::lands()));
 }
@@ -2009,6 +2023,17 @@ mod touch_tests;
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn a_bare_window_made_key_before_it_opens_takes_the_keyboard() {
+        let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(160.), px(90.)));
+        let takes = |id| floating_options(id, WindowBounds::Windowed(frame), WindowKind::Normal).focus;
+        wm::loom_host_bare_window(97);
+        wm::loom_host_bare_window(98);
+        loom_host_activate_window(97);
+        assert!(takes(97));
+        assert!(!takes(98));
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {

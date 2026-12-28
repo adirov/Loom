@@ -8,6 +8,7 @@ use crate::{
     Record,
     arguments::{Arguments, OPTIONS},
     protocol::{Fields, object, printed},
+    runner::Fonts,
 };
 use loom_compiler::{NodeKind, PropKey};
 use loom_runtime::{
@@ -303,7 +304,7 @@ fn outline(rows: &[Value]) -> String {
     rows.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
-pub fn command(args: &[String]) -> Result<String, String> {
+pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend([
         "--element",
@@ -313,7 +314,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
         "--scenario",
     ]);
     let parsed = Arguments::parse("tree", args, &options, &[])?;
-    let configured = parsed.runtime_environment()?;
+    let configured = parsed.runtime_environment()?.measured_with(fonts);
     parsed.require("tree", 1..=1)?;
     let file = crate::files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;

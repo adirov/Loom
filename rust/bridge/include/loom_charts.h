@@ -8,6 +8,10 @@ typedef struct { double x, y; } LoomChartPoint;
 typedef struct { double width, height, scale, lower, upper, bottom, top, right_bottom, right_top; size_t hovered; uint32_t kind; bool highlights, preview; } LoomChartFrame;
 typedef struct { double width, inset, step, lower, upper; uint32_t kind; bool daily; } LoomChartAxis;
 typedef struct { double start, step; size_t count, intervals, fraction_digits; } LoomChartScale;
+typedef struct { int64_t value, target; double time; int64_t landed; } LoomPieCount;
+typedef struct { double width, height, stroke; } LoomPieFrame;
+typedef struct { double total; size_t count; } LoomPieTotal;
+typedef struct { double size, x, y; } LoomPieLabel;
 
 LoomBridgeAnswer loom_charts_series(const double *_Nonnull values, size_t count);
 LoomBridgeAnswer loom_charts_data(const double *_Nonnull x, size_t count, const uint64_t *_Nonnull series, size_t series_count);
@@ -25,5 +29,12 @@ LoomChartRun loom_charts_scale_window(const double *_Nonnull x, size_t length, d
 LoomChartScale loom_charts_scale(double lower, double upper, double height, bool percent);
 size_t loom_charts_ticks(const double *_Nonnull x, size_t length, LoomChartAxis axis, size_t *_Nonnull ticks, size_t capacity);
 LoomChartPoint loom_charts_hit(const double *_Nonnull x, size_t length, double lower, double upper, double position, double step, bool midpoint, double leading);
+uint32_t loom_charts_pie_counts(LoomPieCount *_Nonnull counts, size_t count, int64_t steps);
+size_t loom_charts_pie_hover(const double *_Nonnull selection, const double *_Nonnull shrinks, size_t count, size_t selected, double step, double *_Nonnull frames, size_t length);
+LoomPieTotal loom_charts_pie_sectors(LoomPieFrame frame, void *_Nonnull sectors, size_t count);
+size_t loom_charts_pie_hit(LoomPieFrame frame, double x, double y, const void *_Nonnull sectors, size_t count);
+LoomChartPoint loom_charts_pie_tooltip(LoomPieFrame frame, double middle);
+LoomPieLabel loom_charts_pie_label(double middle, double radius);
+uint32_t loom_charts_pie_lives(void *_Nonnull lives, size_t count);
 
 #endif

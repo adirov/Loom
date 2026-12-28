@@ -222,6 +222,7 @@ pub(super) fn prepare(
             radius: 11.,
             color: if failed.contains(&id) { red } else { accent },
             covers_text: false,
+            block: None,
         })?;
         output.line(TextLine {
             block: label.block,

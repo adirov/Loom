@@ -2,11 +2,12 @@
 
 mod keyboard;
 mod lines;
+mod pointer;
 #[path = "../recording/mod.rs"]
 mod recording;
 mod screen;
 
-use keyboard::Keyboard;
+use keyboard::{Keyboard, flags};
 use loom_runtime::{
     controls::{field::EditKind, input_keys::System},
     layout::box_model::Size,
@@ -14,12 +15,23 @@ use loom_runtime::{
     session::{Event as PageEvent, Input},
 };
 use loom_tools::Value;
+use pointer::Pointer;
 use recording::{Event, State, compile, number, quoted, replay, unexpected};
 use screen::Screen;
 
-fn perform(screen: &mut Screen, keyboard: &mut Keyboard, event: &Event) {
+fn perform(
+    screen: &mut Screen,
+    keyboard: &mut Keyboard,
+    pointer: &mut Pointer,
+    system: System,
+    event: &Event,
+) {
     let text = || event.text("text").unwrap();
     let unit = |name| event.number(name).unwrap() as usize;
+    let held = ["shift", "ctrl", "alt"]
+        .into_iter()
+        .filter(|key| event.has("modifiers", key));
+    let held: Vec<_> = held.collect();
     match event.kind.as_str() {
         "set" => {
             let value = match event.value("to").unwrap() {
@@ -57,22 +69,23 @@ fn perform(screen: &mut Screen, keyboard: &mut Keyboard, event: &Event) {
             keyboard.mark(screen, text(), selected);
         }
         "unmark" => keyboard.unmark(screen),
-        "select" => keyboard.select(screen, unit("from")..unit("to")),
-        "key" => {
-            let held = ["shift", "ctrl", "alt"]
-                .into_iter()
-                .filter(|key| event.has("modifiers", key));
-            keyboard.key(
-                screen,
-                event.text("key").unwrap(),
-                &held.collect::<Vec<_>>(),
-            );
+        "select" => keyboard.select(screen, unit("from"), unit("to")),
+        "key" => keyboard.key(screen, event.text("key").unwrap(), &held),
+        "down" | "move" | "up" => {
+            let (point, flags) = (pointer.point(screen, keyboard, event), flags(system, &held));
+            match event.kind.as_str() {
+                "down" => pointer.down(screen, keyboard, point, flags),
+                "move" => pointer.moved(screen, keyboard, point, flags),
+                _ => pointer.up(screen, keyboard, point, flags),
+            }
         }
+        "cancel" => pointer.cancel(),
+        "wait" => (),
         kind => panic!("an unknown kind of event: {kind}"),
     }
 }
 
-fn state(screen: &Screen, keyboard: &Keyboard) -> Vec<(String, String)> {
+fn state(screen: &Screen, keyboard: &Keyboard, pointer: &Pointer) -> Vec<(String, String)> {
     let mut values = Vec::new();
     let mut add = |key: &str, value: String| values.push((key.to_owned(), value));
     if let Some((instance, edit)) = keyboard.instance().zip(keyboard.edit()) {
@@ -88,6 +101,7 @@ fn state(screen: &Screen, keyboard: &Keyboard) -> Vec<(String, String)> {
             add("caret", format!("{row} {column}"));
         }
     }
+    values.extend(pointer.state());
     values.extend(screen.read_out());
     values
 }
@@ -105,7 +119,7 @@ fn spoken((name, arguments): (String, Vec<Value>)) -> String {
 }
 
 fn play(name: &str, known: &str, system: System) {
-    let mut opened: Option<(Screen, Keyboard)> = None;
+    let mut opened: Option<(Screen, Keyboard, Pointer)> = None;
     let result = replay(name, |event| {
         if event.kind == "open" {
             let [width, height] = ["width", "height"].map(|side| event.number(side).unwrap());
@@ -116,18 +130,20 @@ fn play(name: &str, known: &str, system: System) {
                 ..Surface::default()
             };
             let screen = Screen::open(&compile(event.list("loom")), surface);
-            opened = Some((screen, Keyboard::new(system)));
+            opened = Some((screen, Keyboard::new(system), Pointer::default()));
         }
-        let (screen, keyboard) = opened.as_mut().unwrap();
+        let (screen, keyboard, pointer) = opened.as_mut().unwrap();
         if event.kind != "open" {
             screen.calls.clear();
             screen.wait(event.at);
-            perform(screen, keyboard, event);
+            pointer.frame(screen, keyboard);
+            perform(screen, keyboard, pointer, system, event);
         }
         keyboard.measure(&event.measured);
+        pointer.follow(screen, keyboard, event);
         State {
             happened: screen.calls.drain(..).map(spoken).collect(),
-            values: state(screen, keyboard),
+            values: state(screen, keyboard, pointer),
         }
     });
     println!(
@@ -167,6 +183,7 @@ recorded! {
     secret "typing-secret" Windows Linux;
     focus "typing-focus" Windows Linux;
     page "typing-page" Windows Linux;
+    dragged_text "typing-drag" Windows Linux;
     keys_of_windows "typing-keys-windows" Windows;
     keys_of_linux "typing-keys-linux" Linux;
 }

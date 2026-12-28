@@ -125,6 +125,10 @@ fn type_name(name: &str) -> Option<Type> {
 }
 
 pub fn compile(source: &str, name: &str) -> Result<loom_shader_program::Program> {
+    measured(source, name).map(|(program, _)| program)
+}
+
+pub(crate) fn measured(source: &str, name: &str) -> Result<(loom_shader_program::Program, Option<Location>)> {
     check::program(&parse(source)?, name)
 }
 

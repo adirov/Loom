@@ -597,3 +597,25 @@ fn four_values_fill_a_group_of_any_width() {
         assert_eq!(m.run(255)[0], [1., 2., 3., 4., 1., 2., 3., 4.].map(|v| v + time));
     }
 }
+
+#[test]
+fn rounds_that_no_point_needs_are_counted_as_spared_work() {
+    let round = Expr::Convert(Scalar::Float, Box::new(Expr::Local(0)));
+    let searching = |slot, end: Expr, body: Vec<Stmt>| {
+        let leave = Stmt::Branch(op(Binary::GreaterEqual, round.clone(), end), vec![Stmt::Exit], vec![]);
+        Stmt::Loop { slot, start: 0, count: 100, step: 1, body: [vec![leave], body].concat() }
+    };
+    let whole = |body| Function { parameters: 0, locals: vec![Type::INT], body, returns: Type::FLOAT4 };
+    let helper = whole(vec![searching(0, Expr::Float(9.), vec![]), color(round.clone())]);
+    let entry = whole(vec![searching(0, x(), vec![]), color(op(Binary::Add, round.clone(), Expr::Call(0, vec![]))) ]);
+    let p = Program { functions: vec![helper, entry], ..program(vec![], vec![]) };
+    let mut m = Machine::<4>::with_priced_loops(&p, &[1000, 1]).unwrap();
+    m.set_lanes(Input::Position, &[[1., 2., 3., 4.], [0.; 4]]);
+    for times in 1..=2 {
+        assert_eq!(m.run(15)[0], [10., 11., 12., 13.]);
+        assert_eq!(m.spared(), times * (90 * 1000 + 95));
+    }
+    m.set_lanes(Input::Position, &[[200.; 4], [0.; 4]]);
+    m.run(15);
+    assert_eq!(m.spared(), 2 * 95 + 3 * 90 * 1000);
+}

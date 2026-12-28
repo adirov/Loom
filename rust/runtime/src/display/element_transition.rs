@@ -206,6 +206,12 @@ impl PageLayout {
         false
     }
 
+    pub fn is_in_shown_rows(&self, e: u32, viewport: Size) -> bool {
+        let mut rows = Map::default();
+        std::iter::successors(Some(e).filter(|&e| e != NIL), |&e| Some(self.layout.tree.n(e).parent).filter(|&e| e != NIL))
+            .all(|e| self.shows_row(e, viewport, &mut rows))
+    }
+
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {

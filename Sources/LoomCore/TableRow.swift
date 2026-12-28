@@ -47,11 +47,6 @@ public enum LoomTableRow {
         return .int(points * keyUnit + key)
     }
 
-    public static func hostedHeight(_ item: Value) -> CGFloat? {
-        guard case let .record(record) = item, record.shape === hostedShape else { return nil }
-        return record.values[0].asFiniteDouble.map { CGFloat($0) }
-    }
-
     public static func height(_ item: Value) -> CGFloat? {
         if case let .int(packed) = item, packed >= keyUnit {
             return CGFloat(packed / keyUnit)

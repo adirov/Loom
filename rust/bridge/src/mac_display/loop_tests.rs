@@ -98,3 +98,27 @@ fn a_page_with_a_moving_stroke_on_an_svg_is_left_to_swift() {
     assert_eq!([is_drawn(""), is_drawn(".dash([5, 2])")], [true, true]);
     assert_eq!(moves.map(is_drawn), [false, false]);
 }
+
+#[test]
+fn spinner_plays_in_the_compositor_without_another_page_frame() {
+    let page = motion_tests::hosted(motion_tests::test_page(
+        r##"Spinner().frame(width: 24, height: 24).color("#ff0000")"##,
+    ));
+    let id = open();
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    later(page, start + 0.04);
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let handle = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    {
+        let state = handle.lock().unwrap();
+        let layers = &state.previous.nodes;
+        assert!(!layers.iter().any(|(_, n)| n.style.kind == 13));
+        let spin = &layers.iter().find(|(_, n)| n.style.kind == 47).unwrap().1;
+        assert_eq!(spin.style.color, [1., 0., 0., 1.]);
+        assert_eq!(spin.style.flags, 12);
+    }
+    assert!(!moves_on(page));
+    later(page, start + 0.16);
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(0));
+    assert!(crate::free(id.id) && crate::free(page));
+}

@@ -1,0 +1,10 @@
+state seen = true
+VStack(spacing: 0) {
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 10, height: 10).background("#ff0000").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").id("plain")
+        Rect().frame(width: 200, height: 20).gradient(colors: ["#ff0000", "#00ff00"], angle: 90).mask {
+            Rect().frame(width: 10, height: 10).background("#ffffff").keyframes(x: [0, 100], duration: 2, repeat: true, curve: "linear").id("masked")
+        }
+    }.frame(width: 200, height: 20).opacity(seen ? 1 : 0)
+}
+on see(n) { seen = n > 0 }

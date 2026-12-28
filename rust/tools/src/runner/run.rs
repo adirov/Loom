@@ -1,4 +1,4 @@
-use super::{Screen, compiled_with, prepare, values::export};
+use super::{Fonts, Screen, compiled_with, prepare, values::export};
 use crate::{
     Record, Value, arguments::Arguments, export::pretty_with, files, protocol::printed,
     scenario::Scenarios,
@@ -305,9 +305,9 @@ impl Journal for Log {
     }
 }
 
-pub fn command(args: &[String]) -> Result<String, String> {
+pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     let parsed = Arguments::parse("run", args, &OPTIONS, &[])?;
-    let configured = parsed.runtime_environment()?;
+    let configured = parsed.runtime_environment()?.measured_with(fonts);
     parsed.require("run", 1..=1)?;
     let output = parsed
         .values

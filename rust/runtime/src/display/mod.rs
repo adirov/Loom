@@ -73,7 +73,7 @@ pub(crate) use element_transition::Entrances;
 pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
 pub use keyframes::{ExitOpacity, ExitScale};
 pub(crate) use element_transition::Partings;
-pub use motion::{ExitColor, ExitSlides, Slid};
+pub use motion::{ExitColor, ExitSlides, Slid, SlidSides};
 pub use voice_blob::LeavingWave;
 mod keyframes;
 mod loops;

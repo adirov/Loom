@@ -156,7 +156,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         })
                         .ok()?;
                 }
-                [Input::Text("pointer"), event, wx, wy, mods, now] => {
+                [Input::Text("pointer"), event, wx, wy, mods, now, Input::Bool(buttons)] => {
                     use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}};
                     let event = super::interaction::control(event)?;
                     let point = match event {
@@ -177,7 +177,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         |_, local, _| Tap { local: local.unwrap_or_default(), window, modifiers }).ok()?;
                     let changed = revision != snapshot.revision || !changes.is_empty() || live.metrics.missing;
                     live.surface = surface;
-                    pointer_result = Some((changed, allows_focus, if let Some(at) = point { live.page.cursor_at(at, true).ok()?.unwrap_or("").to_owned() } else { String::new() }));
+                    pointer_result = Some((changed, allows_focus, if let Some(at) = point { live.page.cursor_at(at, buttons).ok()?.unwrap_or("").to_owned() } else { String::new() }));
                 }
                 [Input::Text("drop"), Input::Text(phase), x, y, kinds, Input::List(paths), Input::Text(content), Input::Text(board)] => {
                     use loom_runtime::controls::{Point, drops::{DropContents, DropKinds}};

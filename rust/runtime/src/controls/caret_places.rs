@@ -83,7 +83,7 @@ pub struct Place {
     pub x: f64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CaretPlaces {
     places: Vec<Place>,
     stops: Range<usize>,
@@ -386,7 +386,24 @@ pub struct FieldText<'a> {
     pub lines: &'a [Line],
 }
 
+pub(super) fn content(text: &str, before: usize, lines: &[Line], line: usize) -> Option<Range<usize>> {
+    let row = lines.get(line)?;
+    let start = row.start.saturating_sub(before);
+    let mut end = row.end.saturating_sub(before).min(text.len());
+    let next = lines.get(line + 1).map(|next| next.start.saturating_sub(before));
+    if next.and_then(|next| text.get(..next)).is_some_and(|above| above.ends_with(LINE_BREAKS)) {
+        end = start + text.get(start..end)?.trim_end_matches(LINE_BREAKS).len();
+    }
+    (start <= end).then_some(start..end)
+}
+
 impl FieldText<'_> {
+    pub fn is_right_to_left(&self, line: usize) -> bool {
+        let whole = [self.prefix, self.edit.text()].concat();
+        let start = self.lines.get(line).map(|row| row.start as u32);
+        start.is_some_and(|start| FieldLines::paragraph_directions(&whole, std::iter::once(start)).next() == Some(true))
+    }
+
     pub fn caret_places(
         &self,
         line: usize,
@@ -394,13 +411,8 @@ impl FieldText<'_> {
         glyph: impl Fn(usize) -> GlyphEdges,
     ) -> Option<CaretPlaces> {
         let (text, before) = (self.edit.text(), self.prefix.len());
-        let row = self.lines.get(line)?;
-        let start = row.start.saturating_sub(before);
-        let mut end = row.end.saturating_sub(before).min(text.len());
+        let Range { start, end } = content(text, before, self.lines, line)?;
         let next = self.lines.get(line + 1).map(|next| next.start.saturating_sub(before));
-        if next.and_then(|next| text.get(..next)).is_some_and(|above| above.ends_with(LINE_BREAKS)) {
-            end = start + text.get(start..end)?.trim_end_matches(LINE_BREAKS).len();
-        }
         let content = text.get(start..end)?;
         if content.is_empty() || content.len() > LONGEST_LINE {
             return None;
@@ -418,9 +430,7 @@ impl FieldText<'_> {
                 letter
             })
             .collect();
-        let whole = [self.prefix, text].concat();
-        let rtl = FieldLines::paragraph_directions(&whole, std::iter::once(row.start as u32)).next();
-        Some(CaretPlaces::new(&letters, rtl == Some(true), next == Some(end)))
+        Some(CaretPlaces::new(&letters, self.is_right_to_left(line), next == Some(end)))
     }
 }
 

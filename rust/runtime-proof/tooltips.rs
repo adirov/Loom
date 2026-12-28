@@ -24,7 +24,7 @@ impl Tooltips {
     pub fn hover(&mut self, page: &mut PageLayout, session: &Session<'_>, point: Point, now: f64) -> Result<()> {
         self.sync(page, session)?;
         let target = self.controls.tooltip_target_at(point);
-        self.state.aim(target, Some(point), now);
+        self.state.aim(target.map(|(id, _)| id), Some(point), now);
         Ok(())
     }
 
@@ -34,7 +34,8 @@ impl Tooltips {
         }
         self.sync(page, session)?;
         let Self { state, controls } = self;
-        state.advance(now, |id| controls.frame_for_identity(id));
-        Ok(state.current(|id| controls.tooltip_for_identity(id)))
+        state.advance(now);
+        state.follow(|id, point| controls.is_over(id, point));
+        Ok(state.current(|id| controls.tooltip_for_identity(id).map(|(text, _)| text)))
     }
 }

@@ -10,7 +10,7 @@ use crate::layout::{
 };
 use crate::model::{Frame, Value};
 use crate::session::{EvaluatedProperty, Session};
-use crate::values::{Error, Result};
+use crate::values::{Error, Result, Values};
 
 const TEXT: u16 = 0;
 const BINDING: u16 = 37;
@@ -20,7 +20,7 @@ const DISABLED: u16 = 58;
 const STEPS: u16 = 65;
 pub(crate) const SECURE: u16 = 63;
 const PLACEHOLDER_LINES: u16 = 151;
-pub(crate) const PREFIX: u16 = 166;
+const PREFIX: u16 = 166;
 const SUFFIX: u16 = 175;
 pub(crate) const SECRET_FIELD: u16 = 241;
 pub(crate) const SECRET_TEXT: u16 = 244;
@@ -42,6 +42,14 @@ pub(crate) fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, st
     } else {
         text.into()
     }
+}
+
+pub(crate) fn field_prefix<'a>(values: Values<'a>, props: &[EvaluatedProperty], kind: Kind, multiple_lines: bool) -> std::borrow::Cow<'a, str> {
+    let prefix = props.iter().rev().find_map(|p| match p.value {
+        Value::String(id) if p.key == PREFIX && p.action.is_none() && kind == Kind::TextField => values.string(id).ok(),
+        _ => None,
+    });
+    affix(prefix.unwrap_or(""), multiple_lines)
 }
 
 #[derive(Clone, Copy)]

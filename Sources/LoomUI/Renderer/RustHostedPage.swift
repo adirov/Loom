@@ -34,7 +34,7 @@ final class RustHostedPage {
     static func refusal(_ document: Document, _ runtime: LoomRuntime) -> String? {
         if !document.sources.isEmpty { return "sources" }
         if runtime.hasHandler("loadMore") { return "loadMore" }
-        if runtime.hasGeometryBindings || runtime.hasBusy || runtime.dropTargets { return "geometry, busy or drop target" }
+        if runtime.dropTargets { return "drop target" }
         for node in document.nodes {
             switch node.kind {
             case .scroll, .hscroll: return "scrolling"
@@ -45,9 +45,7 @@ final class RustHostedPage {
             default: break
             }
             if node.props.contains(where: { $0.key == .physics }) { return "game or 3D scene" }
-            if node.props.contains(where: { $0.key == .onChangeOf || $0.key == .onAppear || $0.key == .onDisappear || $0.key == .particles }) {
-                return "change or appearance handler"
-            }
+            if node.props.contains(where: { $0.key == .particles }) { return "particles" }
         }
         return nil
     }
@@ -77,6 +75,27 @@ final class RustHostedPage {
         return readMotion()
     }
 
+    func send(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> [UInt8]? {
+        guard let page, let surface else { return nil }
+        let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(modifiers))]
+        let packet = Self.packet(.list([.list(values(surface)), .list([]), .list(at), .list(events.map { .list($0) })]))
+        guard let data = try? page.use({ loom_page_input($0, packet, packet.count) }).bytes() else { return nil }
+        _ = readMotion()
+        return data
+    }
+
+    func point(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> (redraws: Bool, cursor: UInt32??) {
+        guard let data = send(events, at: p, modifiers: modifiers), data.count >= 9 else { return (false, nil) }
+        let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
+        let looks = Int(number(5))
+        var cursor: UInt32??
+        for start in stride(from: 9, to: 9 + 5 * looks, by: 5) where data[start] == 4 {
+            let kind = number(start + 1)
+            cursor = .some(kind == .max ? nil : kind)
+        }
+        return (data.count > 9 + 5 * looks, cursor)
+    }
+
     private func values(_ s: Surface) -> [Value] {
         let grid = RenderWindows.current.grid(density: s.scale)
         return [.double(Double(s.size.width)), .double(Double(s.size.height)), .double(now), .double(Double(grid.factor)), .double(Double(grid.backing)), .int(s.flags), .null, .int(1)]
@@ -103,7 +122,7 @@ final class RustHostedPage {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes() else { return false }
         var reader = Reader(bytes: bytes)
         guard let moving = reader.number(1), let due = reader.number(8).map({ Double(bitPattern: $0) }) else { return false }
-        isMoving = moving != 0
+        isMoving = moving & 1 != 0
         deadline = due
         return true
     }
@@ -273,6 +292,7 @@ extension Screen {
         }
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
+        if needsSwiftLayout { runHandlers(in: size, at: time) }
         let held = hostedPage ?? RustHostedPage()
         hostedPage = held
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!Self.isWindowActive() ? 64 : 0)
@@ -311,7 +331,7 @@ extension Screen {
         stride(from: 0, to: 64, by: 8).map { UInt8(truncatingIfNeeded: bits >> $0) }
     }
 
-    func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> (consumed: Bool, moved: Bool) {
+    func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool, phase: Int) -> (consumed: Bool, moved: Bool) {
         var rolls: [UInt8] = [6, 2, 0, 0, 0]
         rolls += Self.rustNumber(9)
         rolls.append(Self.rustWheelRolls ? 2 : 1)
@@ -319,10 +339,10 @@ extension Screen {
         wheel += Self.rustNumber(3)
         let line = precise ? 1 : Self.wheelLineHeight
         for n in [Double(p.x), Double(p.y), dx / line, dy / line] { wheel += Self.rustNumber(n) }
-        wheel += Self.rustNumber(0) + Self.rustNumber(0)
+        wheel += Self.rustNumber(phase) + Self.rustNumber(0)
         wheel.append(precise ? 2 : 1)
         wheel += Self.rustNumber(Int(scrollModifiers))
-        wheel.append(1)
+        wheel.append(painter.swipes.isInverted() ? 2 : 1)
         return inputRustPage(handle, size, scale: scale, at: p, events: [rolls, wheel])
     }
 

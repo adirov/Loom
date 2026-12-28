@@ -85,6 +85,7 @@ extension Screen {
         releaseEdge()
         scrollRouter.reset()
         titleWheel = TitleWheel()
+        endRustWheel(16)
         endGlide()
         endLiveScroll()
         painter.swipes.lift(cancelled: true)
@@ -93,6 +94,7 @@ extension Screen {
     }
 
     func liftScroll() -> Bool {
+        endRustWheel(8)
         let pending = titleWheel.finish()
         var lifted = false
         for child in nested.values where child.lift() { lifted = true }

@@ -62,7 +62,6 @@ final class GameInputStageTests: WindowStageTestCase {
 
     private func value(_ name: String) -> Value? { view.runtime.value(of: name) }
     private func keys() -> [String] { value("keys")?.asList?.map(\.text) ?? [] }
-    private func press(_ name: String, modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
 
     func testLettersKeysAndTheirReleaseReachTheFocusedGame() throws {
         try show(game)

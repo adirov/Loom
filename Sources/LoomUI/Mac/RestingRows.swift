@@ -37,7 +37,7 @@ struct LoomRestingRows {
     static func needsNoLayer(_ element: Element, opening: LoomRustPage? = nil) -> Bool {
         switch element.kind {
         case .vstack, .hstack, .zstack, .grid, .wrap, .group, .conditional, .forEach, .bind, .fits, .text, .image, .svg, .spacer, .divider, .button, .rect, .circle, .spinner: break
-        case .scroll, .hscroll, .list, .hlist, .media, .textField, .progress, .radialProgress, .infiniteProgress, .fireTimer, .voiceBlob, .glassWave, .particles: if opening == nil { return false }
+        case .scroll, .hscroll, .list, .hlist, .media, .scene3D, .textField, .searchField, .progress, .radialProgress, .infiniteProgress, .fireTimer, .voiceBlob, .glassWave, .particles: if opening == nil { return false }
         default: guard opening != nil, element.kind.hasPressLayer else { return false }
         }
         guard opening != nil || !element.isLazy && !element.isPager else { return false }
@@ -75,10 +75,10 @@ extension Renderer {
     func hasNoLayers(_ element: Element) -> Bool { element.renderObject == nil && element.children.allSatisfy(hasNoLayers) }
 
     func collectHosts(_ element: Element, all: Bool, opening: LoomRustPage?, into hosts: inout [Element]) -> Bool {
-        if element.kind == .scene3D || element.kind == .keyEntry || element.kind.isInkedField && (all || element.kind != .textField) {
+        if element.kind == .keyEntry || element.kind.isInkedField, all || element.kind != .textField && element.kind != .searchField {
             let view = hostView as? LoomView, frame = view?.drawnFrameInRoot(element) ?? .zero
-            guard all || element.kind == .scene3D, !isHostedElsewhere(element), max(abs(frame.width - element.frame.width), abs(frame.height - element.frame.height)) < 0.01, sequence(first: element, next: { $0.parent }).dropFirst().allSatisfy({
-                (!$0.kind.isScroll || view?.drawnFrameInRoot($0).contains(frame) == true) && (!$0.hasExtendedStyle || $0.style.opacity == 1 && !$0.style.hidden && !$0.style.aboveNatives && !$0.style.belowNatives && LoomView.localPose($0).map { $0.m11 == 1 && $0.m22 == 1 } != false)
+            guard all, !isHostedElsewhere(element), max(abs(frame.width - element.frame.width), abs(frame.height - element.frame.height)) < 0.01, sequence(first: element, next: { $0.parent }).dropFirst().allSatisfy({
+                (!$0.kind.isScroll || view?.drawnFrameInRoot($0).contains(frame) == true) && (!$0.hasExtendedStyle || $0.style.opacity == 1 && !$0.style.hidden && (!$0.style.aboveNatives || opening?.isStatic($0) == true) && !$0.style.belowNatives && LoomView.localPose($0).map { $0.m11 == 1 && $0.m22 == 1 } != false)
             }) else { return false }
             hosts.append(element)
             return true

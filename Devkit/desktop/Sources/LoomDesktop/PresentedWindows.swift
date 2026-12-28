@@ -90,7 +90,7 @@ final class PresentedWindows: LoomWindowPresenter {
     func activate(_ window: LoomPresentedWindow) {
         guard let host = host(of: window) else { return }
         becameKey(window)
-        host.whenOpen { loom_host_activate() }
+        loom_host_activate_window(host.id)
     }
 
     func place(_ window: LoomPresentedWindow, _ frame: CGRect) {

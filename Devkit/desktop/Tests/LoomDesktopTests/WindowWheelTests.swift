@@ -56,6 +56,32 @@ final class WindowWheelTests: XCTestCase {
         }
         XCTAssertEqual(times.map { $0.rounded() }, [1, 2, 3])
     }
+
+    func testACancelledOrLiftedWheelCanTakeAnotherDirectionOnARustPageAsInSwift() throws {
+        hold(Screen.rustDrawing, false) { Screen.rustDrawing = $0 }
+        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
+        let source = """
+        ScrollView { VStack(spacing: 0) {
+            ScrollView(.horizontal, wheel: "horizontal") { HStack(spacing: 0) { for j in range(12) key j { Rect().fill(j % 2 == 0 ? "#3a86ff" : "#ff006e").frame(width: 60, height: 60) } } }.frame(width: 300, height: 60)
+            for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#8338ec" : "#ffbe0b").frame(width: 300, height: 40) }
+        } }.frame(width: 300, height: 400)
+        """
+        let p = CGPoint(x: 150, y: 30), ends: [(Screen) -> Void] = [{ _ in }, { _ = $0.lift() }, { $0.cancelScroll() }]
+        func picture(rust: Bool, _ end: @escaping (Screen) -> Void) throws -> Data {
+            Screen.rustDrawing = rust
+            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+            return try film(screen, size, 1, steps: 5) { step in
+                XCTAssertEqual(screen.drawsRustPage, rust)
+                if step == 1 { screen.scroll(p, dx: -47, dy: 0, precise: true) }
+                if step == 2 { end(screen) }
+                if step == 3 { screen.scroll(p, dx: 0, dy: -33, precise: true) }
+            }
+        }
+        let swift = try ends.map { try picture(rust: false, $0) }, rust = try ends.map { try picture(rust: true, $0) }
+        XCTAssertTrue(rust == swift)
+        XCTAssertNotEqual(swift[0], swift[1])
+        XCTAssertEqual(swift[1], swift[2])
+    }
     #endif
 }
 #endif

@@ -526,6 +526,20 @@ fn a_hidden_window_takes_no_steps() {
 }
 
 #[test]
+fn the_first_frame_is_drawn_while_the_window_still_counts_as_hidden() {
+    let _guard = exclusive();
+    let mut stand = Stand::new(Content::Two, 1.);
+    let whole = stand.pixels();
+    stand.cx.platform().window(stand.window).unwrap().simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    SHOWN.set(None);
+    let staged = STAGED.get();
+    stand.repaint();
+    assert!(stand.pixels() == whole, "an empty frame is shown first");
+    stand.repaint();
+    assert_eq!(STAGED.get(), staged + 1, "a hidden window is drawn once");
+}
+
+#[test]
 fn a_new_device_and_a_new_size_paint_everything_again() {
     let _guard = exclusive();
     each_mark(|scale| {

@@ -176,6 +176,7 @@ impl SceneClock {
 
 struct Retained {
     inputs: SceneInputs,
+    drawn: Option<Drawn>,
     identity: u64,
     world: Arc<World>,
     raster: Renderer,
@@ -183,6 +184,12 @@ struct Retained {
     sprites: Vec<String>,
     models: usize,
     dark: bool,
+}
+
+struct Drawn {
+    pixels: Arc<[u8]>,
+    time: f64,
+    is_rough: bool,
 }
 
 pub struct DocumentEffect {
@@ -416,6 +423,7 @@ impl ScenePictures {
                     };
                     self.retained.push(Retained {
                         inputs: SceneInputs::default(),
+                        drawn: None,
                         identity,
                         raster: Renderer::default(),
                         ascii: None,
@@ -448,12 +456,16 @@ impl ScenePictures {
                 }
                 state.models = self.models.len();
                 let elapsed = world.clock.tick(now);
-                let refine = !std::mem::take(&mut world.moved)
+                let mut is_captured = false;
+                let is_same = !std::mem::take(&mut world.moved)
                     && !state.inputs.0.is_empty()
                     && (elapsed == 0. || !world.lively)
                     && size == world.size
                     && world.document.driver.raster_size == Some([width, height])
-                    && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
+                    && {
+                        is_captured = self.scratch.capture(snapshot, cmd.instance as usize).is_some();
+                        is_captured
+                    }
                     && self.scratch.0 == state.inputs.0;
                 world.document.driver.glyphs_available = self.glyph_mask.is_some();
                 world.document.driver.glyph_mask = self.glyph_mask;
@@ -491,10 +503,12 @@ impl ScenePictures {
                         wanted.push(name.to_owned());
                     }
                 }
+                let mut has_other_sprites = false;
                 state.sprites.retain(|old| {
                     let keep = wanted.iter().any(|name| name == old);
                     if !keep {
                         world.document.driver.texture(old, None);
+                        has_other_sprites = true;
                     }
                     keep
                 });
@@ -504,6 +518,7 @@ impl ScenePictures {
                     {
                         world.document.driver.texture(&name, Some(&tex));
                         state.sprites.push(name);
+                        has_other_sprites = true;
                     }
                 }
                 if !panels.is_empty() {
@@ -528,8 +543,19 @@ impl ScenePictures {
                     .map_err(|_| Error::Resource)?;
                 let start = std::time::Instant::now();
                 let lively = drawn.lively;
-                let refine = refine && (elapsed == 0. || !lively) && !drawn.picture.view.ascii;
-                let pixels = if drawn.picture.view.ascii {
+                let is_same = is_same && (elapsed == 0. || !lively);
+                let refine = is_same && state.raster.refining() && !drawn.picture.view.ascii;
+                let time = drawn.picture.detail.time;
+                let kept = state.drawn.as_ref().filter(|old| {
+                    is_same
+                        && !refine
+                        && !has_other_sprites
+                        && (old.is_rough || !drawn.reads_time || old.time == time)
+                });
+                let is_kept = kept.is_some();
+                let pixels = if let Some(old) = kept {
+                    old.pixels.clone()
+                } else if drawn.picture.view.ascii {
                     state.ascii.get_or_insert_with(Default::default).draw(
                         &mut state.raster, drawn.picture, [width, height],
                         drawn.ascii.ok_or(Error::Resource)?,
@@ -547,12 +573,16 @@ impl ScenePictures {
                 };
                 let duration = start.elapsed().as_secs_f64();
                 world.lively = lively;
-                if !refine || state.raster.refining() {
+                if !is_kept && (!refine || state.raster.refining()) {
                     world.clock.painted(now, duration, capture);
                 }
-                if !refine {
+                if !is_kept {
+                    let is_rough = refine || state.raster.refining();
+                    state.drawn = Some(Drawn { pixels: pixels.clone(), time, is_rough });
+                }
+                if !refine && !is_kept {
                     state.inputs.0.clear();
-                    if state.raster.refining() && self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
+                    if is_captured || self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
                         std::mem::swap(&mut state.inputs, &mut self.scratch);
                     }
                 }

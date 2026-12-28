@@ -292,7 +292,7 @@ public final class LoomDocumentModal: NSObject {
     }
 
     private var activeModal: LoomDocumentModal? {
-        Self.stack.last { !$0.isPassive && $0.isPresented(in: stage.window) }
+        Self.stack.last { $0.blocksContentInteraction && $0.isPresented(in: stage.window) }
     }
 
     private func contains(_ host: LoomFocusHost) -> Bool {

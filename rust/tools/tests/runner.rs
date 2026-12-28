@@ -389,6 +389,66 @@ test "mock" { scenario("half") expect(element("ease").text == "0.500000") }
 }
 
 #[test]
+fn a_page_gets_the_colors_of_its_theme_unless_a_scenario_gives_others() {
+    let dir = std::env::temp_dir().join(format!("loom-theme-colors-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("inks.loom");
+    fs::write(
+        &path,
+        r##"import theme
+state chosen = "#219949"
+state one = nil from theme.components(chosen)
+state many = nil from theme.components([.text, .background, "#0088ff|#30a1f5", "accent@0.5", "clear", "no such color", 5])
+state none = 1 from theme.components([])
+state crowd = 1 from theme.components(map(range(0, 65), i => "#000000"))
+Text("page")
+"##,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r##"test "light" {
+    expect(state("one") == [33 / 255, 153 / 255, 73 / 255, 1.0])
+    expect(state("many")[0] == [0.0, 0.0, 0.0, 1.0])
+    expect(state("many")[1] == [1.0, 1.0, 1.0, 1.0])
+    expect(state("many")[2] == [0.0, 136 / 255, 1.0, 1.0])
+    expect(state("many")[3] == [36 / 255, 129 / 255, 204 / 255, 0.5])
+    expect(state("many")[4] == [0.0, 0.0, 0.0, 0.0])
+    expect(state("many")[5] == nil)
+    expect(state("many")[6] == nil)
+    expect(count(state("many")) == 7)
+    expect(state("none") == [])
+    expect(state("crowd") == nil)
+    set(chosen: "#ffffff")
+    expect(state("one") == [1.0, 1.0, 1.0, 1.0])
+}
+test "dark" {
+    scenario("dark")
+    expect(state("many")[0] == [1.0, 1.0, 1.0, 1.0])
+    expect(state("many")[2] == [48 / 255, 161 / 255, 245 / 255, 1.0])
+}
+test "scripted" {
+    scenario("scripted")
+    expect(state("one") == [0, 1, 0, 1])
+}
+test "silent" {
+    scenario("silent")
+    expect(state("one") == nil)
+}
+"##,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"dark":{"theme":"dark"},"scripted":{"libraries":{"theme.components":{"value":[0,1,0,1]}}},"silent":{"libraries":{"theme.components":{"byArgument":{}}}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "4 passed, 0 failed");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn typing_extends_the_shown_text_and_opacity_hides_descendants() {
     let dir = std::env::temp_dir().join(format!("loom-field-opacity-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -1168,4 +1228,74 @@ ScrollView {
         "{}",
         long_report.json()
     );
+}
+
+#[test]
+fn fields_of_several_lines_grow_with_their_text() {
+    let dir = std::env::temp_dir().join(format!("loom-field-lines-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"import text
+meta width = 400
+state words = ""
+state none = ""
+func inner(id) = id == "padded" ? 84 : 80
+func high(source, width, limit) = max(28, text.measure(source, 13, width, limit)[1] + 12)
+VStack(alignment: .leading) {
+    TextField("Name", text: $words).frame(width: 100).id("single")
+    TextField("Name", text: $words).lineLimit(3).frame(width: 100).id("three")
+    TextField("Name", text: $words).lineLimit(3).padding(h: 12).frame(width: 100).id("padded")
+    TextField("Name", text: $words).lineLimit(9).frame(width: 100, minHeight: 40, maxHeight: 60).id("held")
+    TextField("one\ntwo\nthree", text: $none).lineLimit(9).frame(width: 100).id("hint")
+    TextField("one two three four five", text: $words).lineLimit(9).placeholderLines(0).frame(width: 100).id("wraps")
+    TextField("one two three four five", text: $words).placeholderLines(2).frame(width: 100).id("cut")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "empty" {
+    expect(element("single").frame.height == 28)
+    expect(element("three").frame.height == 28)
+    expect(element("held").frame.height == 40)
+    expect(element("hint").frame.height == 60)
+    expect(element("wraps").frame.height == high("one two three four five", inner("wraps"), 0))
+    expect(element("wraps").frame.height == 60)
+    expect(element("cut").frame.height == 44)
+}
+test "line breaks" {
+    set(words: "a\nb")
+    expect(element("single").frame.height == 28)
+    expect(element("three").frame.height == 44)
+    expect(element("held").frame.height == 44)
+    set(words: "a\nb\n")
+    expect(element("three").frame.height == 60)
+    set(words: "a\nb\nc\nd\ne")
+    expect(element("three").frame.height == 60)
+    expect(element("held").frame.height == 60)
+    expect(element("wraps").frame.height == 92)
+    expect(element("cut").frame.height == 44)
+    set(words: "")
+    expect(element("three").frame.height == 28)
+    expect(element("held").frame.height == 40)
+    expect(element("wraps").frame.height == 60)
+}
+test "long lines" {
+    set(words: "one two three four")
+    expect(element("three").frame.height == high(words, inner("three"), 3))
+    expect(element("three").frame.height == 44)
+    expect(element("padded").frame.height == high(words, inner("padded"), 3))
+    set(words: "one two three four one two three four one two three four")
+    expect(element("three").frame.height == high(words, inner("three"), 3))
+    expect(element("three").frame.height == 60)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed", "{}", report.json());
 }

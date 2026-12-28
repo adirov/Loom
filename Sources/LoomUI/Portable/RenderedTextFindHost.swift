@@ -57,8 +57,8 @@ extension LoomView {
         return true
     }
     func findEntry(_ match: LoomRenderedTextMatch) -> LoomRenderedTextEntry? {
-        guard !hasPendingUpdate, !isHiddenOrHasHiddenAncestor, let entry = renderedTextState?.registry.entry(for: match),
-              let element = entry.element, validateFindEntry(entry, element: element) else { return nil }
+        guard loomRustControls ? loom_find_access(true, hasPendingUpdate, isHiddenOrHasHiddenAncestor, false) : (!hasPendingUpdate && !isHiddenOrHasHiddenAncestor),
+              let entry = renderedTextState?.registry.entry(for: match), let element = entry.element, validateFindEntry(entry, element: element) else { return nil }
         return entry
     }
     func projectionTheme(images: ((String) -> LoomPixelImage?)?) -> LoomTheme {
@@ -99,18 +99,14 @@ extension LoomView {
             if state.hasOldHighlights { state.clearHighlights() }
         }
     }
-
     func reveal(_ rects: [CGRect], of element: Element?, scale: CGFloat, into content: (Element) -> ((CGRect) -> CGRect)?) -> Bool {
         guard var reveal = FindReveal(rects) else { return false }
-        let scrolls = (element?.parent).map { sequence(first: $0, next: \.parent).filter(\.kind.isScroll) } ?? []
-        for scroll in scrolls {
+        for scroll in (element?.parent).map({ sequence(first: $0, next: \.parent).filter(\.kind.isScroll) }) ?? [] {
             guard let convert = content(scroll) else { return false }
             if scroll.kind == .scroll {
                 let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: scale)
                 if let y = reveal.offset(in: geometry, convert: convert) { self.scroll(scroll, toOffset: y, animated: false) }
-            } else {
-                self.scroll(scroll, byX: reveal.distance(from: loomRustControls ? scroll.scrollPosition : scroll.scrollOffset.x, viewport: scroll.frame.width, content: scroll.contentSize.width, convert: convert))
-            }
+            } else { self.scroll(scroll, byX: reveal.distance(from: loomRustControls ? scroll.scrollPosition : scroll.scrollOffset.x, viewport: scroll.frame.width, content: scroll.contentSize.width, convert: convert)) }
         }
         return true
     }

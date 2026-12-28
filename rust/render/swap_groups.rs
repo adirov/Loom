@@ -36,9 +36,19 @@ struct Part {
 pub(super) struct Marks {
     pub depth: usize,
     pub found: Vec<(usize, usize, usize)>,
+    pub cuts: Vec<super::exit_groups::Cut>,
 }
 
 impl Marks {
+    pub(super) fn count(&self) -> [usize; 2] {
+        [self.found.len(), self.cuts.len()]
+    }
+
+    pub(super) fn truncate(&mut self, [found, cuts]: [usize; 2]) {
+        self.found.truncate(found);
+        self.cuts.truncate(cuts);
+    }
+
     pub(super) fn note(&mut self, at: usize) {
         self.found.push((at, self.depth, count()));
     }
@@ -397,7 +407,7 @@ pub(super) fn crossed<'a>(
     progress: f32,
     mut draw: impl FnMut(&mut Batch<'a>, bool) -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    let start = count();
+    let (start, marks) = (count(), batch.marks.count());
     if !layer::loom_fade_begin() {
         return Ok(false);
     }
@@ -411,6 +421,7 @@ pub(super) fn crossed<'a>(
         layer::loom_fade_end(0.);
     }
     rewind(start);
+    batch.marks.truncate(marks);
     Ok(false)
 }
 
@@ -442,12 +453,13 @@ pub(super) fn faded<'a>(
         return Ok(());
     }
     if pose.opacity < 1. && layer::loom_fade_begin() {
-        let start = count();
+        let (start, marks) = (count(), batch.marks.count());
         draw(batch, pose.offset, 1.)?;
         if layer::loom_fade_end(pose.opacity as f32) {
             return Ok(());
         }
         rewind(start);
+        batch.marks.truncate(marks);
     }
     draw(batch, pose.offset, pose.opacity)
 }
@@ -545,7 +557,7 @@ pub(super) fn draw<'a>(
         return Ok(());
     };
     let parts = batch.marks.parts(marked, start, pieces);
-    let settled = batch.marks.found.len();
+    let settled = batch.marks.count();
     let is_new = batch.former.is_some_and(|groups| groups.is_new(swap, batch.bending.is_some()));
     #[cfg(feature = "capture")]
     if is_new && swap.snapshot.is_some() && !old.unbound.is_empty() {
@@ -626,7 +638,7 @@ pub(super) fn draw<'a>(
         body(batch, [0.; 2], 1., 1.)?;
     }
     batch.swapped.truncate(inner);
-    batch.marks.found.truncate(settled);
+    batch.marks.truncate(settled);
     keep(
         Side::Copied(now),
         result.is_ok().then_some(old),

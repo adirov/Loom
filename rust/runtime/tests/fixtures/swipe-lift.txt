@@ -1,0 +1,21 @@
+4c4f4f4d06001200036c6f67013d04776964650173012c0570686173650870726f67726573730876656c6f636974790b7472616e736c6174696f6e01740464726167076c656164696e6708747261696c696e670d4576657279206d657373616765114172636869766564206d6573736167657306556e72656164034e657701030b0c0d0002010502030300000706010000050402000005050a0306000202000306020200030702020003080202000309060100020102040005050a03060006010000050a02010005050a0306000301000000050901090209030904000005050901090209030904000006071100030a0003e8020b0003789d0300001100020a0003e8020b00037800010003010003008a03018900080002020201011a000441000604050e050f051005112502010a0003e8020b00033c00010003010003008a03028900080002020201031100020a0003e8020b0003ac0200000003010003000a0003e8020b0003d8040400020405060000070000
+false|turn 30 -60 0;lift|0.0 =;0.0 =s1,
+true|turn 30 -60 0;lift|0.0 =;0.0 =s1,
+false|turn 30 -30 0;turn 30 -10 0;lift;lift|0.0 =;0.0 =;0.0 =;0.0 =
+true|turn 30 -30 0;turn 30 -10 0;lift;lift|0.0 =;0.0 =;0.0 =;0.0 =
+false|turn 30 60 0;lift;turn 30 -30 0;turn 30 -30 0;lift|0.0 =;0.0 =s-1,;0.0 =s-1,;0.0 =s-1,;0.0 =s-1,s1,
+true|turn 30 60 0;lift;turn 30 -30 0;turn 30 -30 0;lift|0.0 =;0.0 =s-1,;0.0 =s-1,;0.0 =s-1,;0.0 =s-1,s1,
+false|turn 30 -60 0;turn 30 -5 -90;lift;turn 30 0 -20;lift|0.0 =;0.0 =;0.0 =s1,;0.0 =s1,;0.0 =s1,
+true|turn 30 -60 0;turn 30 -5 -90;lift;turn 30 0 -20;lift|0.0 =;0.0 =;0.0 =s1,;0.0 =s1,;0.0 =s1,
+false|turn 30 -60 0;cancel;lift|0.0 =;0.0 =;0.0 =
+true|turn 30 -60 0;cancel;lift|0.0 =;0.0 =;0.0 =
+false|turn 90 -20 0;turn 90 -30 0;lift;turn 90 20 0;lift|0.0 =began0,changed-20,;0.0 =began0,changed-20,changed-50,;0.0 =began0,changed-20,changed-50,ended-50,;0.0 =began0,changed-20,changed-50,ended-50,began0,changed20,;0.0 =began0,changed-20,changed-50,ended-50,began0,changed20,ended20,
+true|turn 90 -20 0;turn 90 -30 0;lift;turn 90 20 0;lift|0.0 =began0,changed-20,;0.0 =began0,changed-20,changed-50,;0.0 =began0,changed-20,changed-50,ended-50,;0.0 =began0,changed-20,changed-50,ended-50,began0,changed20,;0.0 =began0,changed-20,changed-50,ended-50,began0,changed20,ended20,
+false|turn 90 -20 0;lift;turn 30 -60 0;lift|0.0 =began0,changed-20,;0.0 =began0,changed-20,ended-20,;0.0 =began0,changed-20,ended-20,;0.0 =began0,changed-20,ended-20,s1,
+true|turn 90 -20 0;lift;turn 30 -60 0;lift|0.0 =began0,changed-20,;0.0 =began0,changed-20,ended-20,;0.0 =began0,changed-20,ended-20,;0.0 =began0,changed-20,ended-20,s1,
+false|turn 90 -20 0;cancel;turn 30 60 0;lift|0.0 =began0,changed-20,;0.0 =began0,changed-20,cancelled-20,;0.0 =began0,changed-20,cancelled-20,;0.0 =began0,changed-20,cancelled-20,s-1,
+true|turn 90 -20 0;cancel;turn 30 60 0;lift|0.0 =began0,changed-20,;0.0 =began0,changed-20,cancelled-20,;0.0 =began0,changed-20,cancelled-20,;0.0 =began0,changed-20,cancelled-20,s-1,
+false|turn 135 -20 0;turn 135 -20 0;lift;turn 135 -20 0;lift|20.0 =;40.0 =;40.0 =;60.0 =;60.0 =
+true|turn 135 -20 0;turn 135 -20 0;lift;turn 135 -20 0;lift|20.0 =;40.0 =;40.0 =;60.0 =;60.0 =
+false|turn 135 -20 0;lift;turn 90 -20 0;lift|20.0 =;20.0 =;20.0 =began0,changed-20,;20.0 =began0,changed-20,ended-20,
+true|turn 135 -20 0;lift;turn 90 -20 0;lift|20.0 =;20.0 =;20.0 =began0,changed-20,;20.0 =began0,changed-20,ended-20,

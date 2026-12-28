@@ -564,6 +564,11 @@ impl PageLayout {
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                     || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
+                    || (paint.border > 0. && paint.opacity > super::scene::UNSEEN && self.is_fractional(layer.element) && {
+                        let frame = layer.frame;
+                        let pose = self.posed(layer.element, frame);
+                        super::scene::off_grid(pose.map_or(frame, |t| t.bounds(frame)), grid.density())
+                    })
                     || (node.kind == Kind::Text && (paint.clips || self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.
@@ -691,9 +696,10 @@ impl PageLayout {
             if scope.skips && self.matching.named(e) {
                 let own = self.layout.tree.n(e).frame;
                 let origin = [frame.x - own.x, frame.y - own.y];
-                let own = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                let curve = own.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
-                if self.matching.sample(e, origin, frame, curve) {
+                let lean = self.turn(e).offset;
+                let moves = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                let curve = moves.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
+                if self.matching.sample(e, origin, lean, own, curve) {
                     self.entrances.arrived(e);
                     entrance = None;
                 }

@@ -1,6 +1,7 @@
 use loom_runtime::{
     identity::InstanceId,
-    model::SlotId,
+    layout::tree::{Kind, NIL},
+    model::{Frame, SlotId},
     session::{Event, Input, Instance},
 };
 
@@ -32,6 +33,23 @@ impl Screen {
             .iter()
             .position(|node| node.identity == identity);
         found.map(|index| index as u32)
+    }
+
+    pub fn frame(&self, instance: u32) -> Frame {
+        let layout = self.page.snapshot().unwrap().layout;
+        let tree = &layout.layout.tree;
+        let mut element = layout.element(instance as usize).unwrap();
+        let mut frame = tree.n(element).frame;
+        while tree.n(element).parent != NIL {
+            element = tree.n(element).parent;
+            let outer = tree.n(element).frame;
+            (frame.x, frame.y) = (frame.x + outer.x, frame.y + outer.y);
+        }
+        frame
+    }
+
+    pub fn is_search(&self, instance: u32) -> bool {
+        Kind::from_code(self.instance(instance).kind) == Some(Kind::SearchField)
     }
 
     pub fn integer(&self, instance: u32, key: u16) -> Option<i64> {

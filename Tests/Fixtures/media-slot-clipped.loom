@@ -1,0 +1,14 @@
+state clicks = 0
+ZStack(alignment: .topLeading) {
+    ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().fill("#dddddd").frame(width: 200, height: 40).id("top").onTap { clicks += 1 }
+            VStack(alignment: .leading, spacing: 0) {
+                Media("card").frame(width: 120, height: 90).id("card")
+            }.frame(width: 100, height: 60).clip().cornerRadius(14).margin(leading: 21)
+            Media("plain").frame(width: 70, height: 50).margin(leading: 9, top: 12).id("plain")
+            Rect().fill("#bbbbbb").frame(width: 200, height: 400)
+        }
+    }.frame(width: 200, height: 130).margin(top: 20).id("scroll")
+    Media("fixed").frame(width: 18, height: 18).margin(leading: 180, top: 2).id("fixed")
+}.fillWidth().fillHeight()

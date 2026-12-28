@@ -1,0 +1,8 @@
+state label = "a"
+ZStack(alignment: .topLeading) {
+    HStack(spacing: 0) {
+        Text(label).id("label")
+        Spacer().frame(width: 20, height: 20).offset(x: 60).onTap {}.id("spot")
+        Spacer()
+    }.frame(width: 100, height: 20)
+}.fillWidth().fillHeight()
