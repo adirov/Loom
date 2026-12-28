@@ -230,8 +230,12 @@ struct LoomPageSlots {
     private weak var source: LoomBridgeObject?
     private var cursor = 0, fields: [UInt64: Int] = [:]
     private(set) var mounts: [UInt64: Mount] = [:]
-    func isBehind(_ page: LoomBridgeObject?) -> Bool { page != nil && page !== source }
     var elements: [Element] { mounts.values.sorted { $0.rank < $1.rank }.map(\.element) }
+
+    func media(on page: UInt64, _ visit: (UInt64, Element) -> Void) {
+        guard source?.id == page, cursor != 0 else { return }
+        for (id, mount) in mounts where mount.element.kind == .media { visit(id, mount.element) }
+    }
 
     mutating func invalidate() { cursor = 0 }
     mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, controls: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {

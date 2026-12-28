@@ -815,7 +815,7 @@ A running preview has a thread of its own. A window is drawn with `PrintWindow`,
 
 `Platform.current.webViews` opens web pages on Windows with the WebView2 runtime, which is part of Windows 11. It is `nil` when the runtime is missing. The rules are in `PlatformWindows`; here is the control behind them: `windows_shell/src/web.rs` holds it, `HostWebViews.swift` passes its events on, and `WebPane.swift` is the view that gives it a place in the window.
 
-A page keeps its data in the `Web` folder of the app. A private one uses InPrivate mode. Pages with an own scheme have a folder of their own, because WebView2 fixes the schemes for each folder. Saved passwords, autofill, downloads, sign-in dialogs of servers and links into other programs are off. A page asks again for the camera and the microphone each time.
+A page keeps its data in the `Web` folder of the app. A private one uses InPrivate mode. Pages with an own scheme have a folder of their own, because WebView2 fixes the schemes for each folder. Saved passwords, autofill, downloads, sign-in dialogs of servers and links into other programs are off. A page asks again for the camera and the microphone each time. `prefers-color-scheme` in a page follows the theme of the app, not that of Windows.
 
 A click or Tab gives the keys to the page. Tab goes into the page when nothing in Loom has the focus, and comes back after the last field of the page. A press beside the page takes the keys back, and a page that had them gets them again when the window becomes active. `LOOM_KEYBOARD_SMOKE=1` lets `WebPaneTests` check that on Windows with a window of its own, which it minimises and covers with a message box.
 

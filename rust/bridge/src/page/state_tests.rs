@@ -564,6 +564,48 @@ fn a_press_on_a_spacer_row_draws_and_releases_the_wave_without_a_native_layer() 
 }
 
 #[test]
+fn a_long_grapheme_count_is_available_but_still_charged_to_the_restricted_frame() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let value = "e\u{301}".repeat(300_000);
+    let config = commands(&[list(&[list(&[int(0), text(&value)])]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    let start = |body| {
+        let doc = motion_tests::test_document(&format!("state s = \"\"\n{body}"));
+        open_hosted(Some(&doc), 0, Some(&config), host::Asker::new(0, noop))
+    };
+    let once = start("state n = 0\nRect()\non read() { n = s.count }");
+    assert_eq!(once.state, crate::DONE);
+    ask(once.id, &[text("send"), int(1), list(&[int(1), text("read"), list(&[])])]).unwrap();
+    assert_eq!(ask(once.id, &[text("read"), int(1)]).unwrap(), int(300_000));
+    assert!(crate::free(once.id));
+    let many = start("VStack { for i in range(2000) { Rect().height(s.count) } }");
+    assert_eq!(many.state, crate::REFUSED);
+    assert_eq!(many.reason, 9);
+    assert_eq!(many.id, 0);
+}
+
+#[test]
+fn a_list_change_reports_applied_positions_not_key_hints_or_a_second_copy_of_the_rows() {
+    for source in [
+        "state rows = [20, 30, 40]\nList { for r in rows key r { Rect().frame(width: 5, height: 5) } }",
+        "state rows = [20, 30, 40]\nVStack { for r in rows key r { Rect().frame(width: 5, height: 5) } }",
+    ] {
+        let page = motion_tests::test_page(source);
+        let edit = |ops| ask(page, &[text("send"), int(1), list(&[int(7), int(0), vec![0], vec![0], ops, vec![2]])]).unwrap();
+        let changed = edit(list(&[
+            list(&[int(3), int(30), int(2)]),
+            list(&[int(0), int(1), int(90)]),
+            list(&[int(4), int(40), int(0), vec![0]]),
+        ]));
+        let words: Vec<_> = changed[24..].chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+        assert_eq!(words, [3, 3, 1, 1, 2, 0]);
+        assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[int(40), int(20), int(90)]));
+        let unchanged = edit(list(&[list(&[int(3), int(999), int(1)])]));
+        assert_eq!(&unchanged[20..], &[3, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn a_list_is_edited_only_when_the_page_still_holds_the_sent_one() {
     let row = |n: usize| [vec![7, 2, 0, 0, 0], text("id")[1..].to_vec(), int(n), text("text")[1..].to_vec(), text("first")].concat();
     let page = motion_tests::test_page(PAGE);
@@ -1685,6 +1727,33 @@ fn cancellation_does_not_cancel_the_next_exclusive_call_or_accept_a_late_reply()
     assert!(read(reply(2)).is_some());
     assert_eq!(reply(2).reason, super::Reason::Stale as u32);
     assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[int(4), int(9)]));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn exclusive_owners_and_recorded_events_survive_a_resumption() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state total = 0
+        exclusive on load(n) { await time.sleep(1); emit("received", n); emit("forwarded", n) }
+        on received(n) { total += n }
+        Rect()
+    "#);
+    let sleep = list(&[text("time.sleep"), int(3), int(0), int(1), int(1)]);
+    ask(page, &[text("bindings"), list(&[sleep])]).unwrap();
+    let send = |event| ask(page, &[text("send"), int(1), event, vec![1], vec![2]]).unwrap();
+    let start = |owner, n| send(list(&[int(9), int(0), list(&[int(n)]), text(owner)]));
+    let finish = |id| send(list(&[int(5), int(id), int(0), vec![2], vec![0]]));
+    assert_eq!(&start("row1", 2)[16..20], &1u32.to_le_bytes());
+    assert_eq!(&start("row1", 7)[16..20], &0u32.to_le_bytes());
+    assert_eq!(&start("row3", 9)[16..20], &1u32.to_le_bytes());
+    for (id, n) in [(2, 9), (1, 2)] {
+        let reply = finish(id);
+        assert_eq!(&reply[20..24], &2u32.to_le_bytes());
+        assert_eq!(&reply[24..], [vec![7], text("received")[1..].to_vec(), list(&[int(n)])[1..].to_vec(),
+                                  vec![3], text("forwarded")[1..].to_vec(), list(&[int(n)])[1..].to_vec()].concat());
+    }
+    assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), int(11));
     assert!(crate::free(page));
 }
 

@@ -2,6 +2,14 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+final class PictureSlot {
+    weak var pass: AnyObject?, host: AnyObject?
+    static func generation(_ item: Element) -> ObjectIdentifier? {
+        guard let slot = item.renderObject as? PictureSlot, slot.pass != nil else { return nil }
+        return slot.host.map(ObjectIdentifier.init)
+    }
+}
+
 final class RowRecording {
     struct Picture {
         let id: UInt32
@@ -42,7 +50,7 @@ final class RowRecording {
     var record = LoomStretch()
     var age = 0
     var pictures: [Picture] = []
-    var media: [ObjectIdentifier: Bool] = [:]
+    var media: [(Element, ObjectIdentifier?)] = []
     var notes: [Images.Note] = []
     var emoji: [(pictures: () -> [InlineEmoji.Picture?], shown: [InlineEmoji.Picture?])] = []
     var blocks: [TextBlock] = []
@@ -139,7 +147,7 @@ extension Painter {
         let x = Double(origin.x - row.origin.x), y = Double(origin.y - row.origin.y), dx = x * c.scale, dy = y * c.scale
         guard row.visible.moved(x, y) == visible || !row.isCut && row.visible == visible else { return false }
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
-        for (element, drawn) in row.media where drawnMedia.contains(element) != drawn { return false }
+        for (element, generation) in row.media where PictureSlot.generation(element) != generation { return false }
         for emoji in row.emoji where emoji.pictures() != emoji.shown { return false }
         for picture in row.pictures {
             if let hosted = picture.hosted {
@@ -152,10 +160,7 @@ extension Painter {
         }
         let record = loom_replay(row.number, row.record.start, row.record.end, Float(dx.rounded() / c.scale), Float(dy.rounded() / c.scale))
         guard record.whole else { return false }
-        row.record = record
-        row.number = loom_replay_number()
-        row.origin = origin
-        row.visible = visible
+        (row.record, row.number, row.origin, row.visible) = (record, loom_replay_number(), origin, visible)
         row.age += 1
         row.isUsed = true
         row.wait = 1
@@ -167,14 +172,14 @@ extension Painter {
     }
 
     func postpone(_ row: RowRecording) {
-        (row.setting, row.pictures, row.notes, row.emoji, row.blocks) = (nil, [], [], [], [])
+        (row.setting, row.pictures, row.notes, row.emoji, row.blocks, row.media) = (nil, [], [], [], [], [])
         row.resumes = turn + row.wait
         row.wait = min(32, row.wait * 2)
     }
 
     func record(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area, _ paint: () -> Void) {
         let before = (spoils, culls)
-        (row.setting, row.age, row.pictures, row.emoji, row.media) = (nil, 0, [], [], [:])
+        (row.setting, row.age, row.pictures, row.emoji, row.media) = (nil, 0, [], [], [])
         recording = row
         images.recorded = []
         type.recorded = []

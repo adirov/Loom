@@ -271,6 +271,7 @@ impl Turn<'_, '_> {
             .take_while(|(i, op)| matches!(op, ListOp::Insert { at, .. } if *at == *i as i64))
             .count();
         let (prefix, ops) = ops.split_at(front);
+        if let Some(positions) = &mut self.state.edit_positions { positions.extend(0..front); }
         moved.iter_mut().for_each(|at| *at += front);
         let mut rows = Vec::with_capacity(old_len + front);
         for op in prefix {
@@ -288,6 +289,7 @@ impl Turn<'_, '_> {
                         self.budget.charge(rows.len() - i)?;
                         rows.insert(i, record.value(&self.doc.constants, &mut self.state.arena)?);
                         moved.iter_mut().filter(|at| **at >= i).for_each(|at| *at += 1);
+                        if let Some(positions) = &mut self.state.edit_positions { positions.push(i); }
                         keys.index = None;
                     }
                     continue;
@@ -327,6 +329,7 @@ impl Turn<'_, '_> {
                 ListOp::Remove { .. } => {
                     self.budget.charge(rows.len() - i)?;
                     rows.remove(i);
+                    if let Some(positions) = &mut self.state.edit_positions { positions.push(i); }
                     moved.retain(|&at| at != i);
                     moved.iter_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
                     keys.index = None;
@@ -335,6 +338,7 @@ impl Turn<'_, '_> {
                     let dest = to.clamp(0, rows.len() as i64 - 1) as usize;
                     if i != dest {
                         self.budget.charge(i.abs_diff(dest))?;
+                        if let Some(positions) = &mut self.state.edit_positions { positions.extend([i, dest]); }
                         if i < dest {
                             rows[i..=dest].rotate_left(1);
                         } else {

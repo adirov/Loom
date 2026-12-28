@@ -183,8 +183,8 @@ public final class Painter {
     var replayed = 0
     public var watch: DrawingWatch?
     var lively: Set<ObjectIdentifier> = []
-    var drawnMedia = Set<ObjectIdentifier>()
-    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
+    private var documentOnly = false
+    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart], isSeen: Bool)] = [:]
     var dusts: [String: LayerPart] = [:]
     var artworks: [String: UInt32] = [:]
     var rowsShown = 0
@@ -584,11 +584,11 @@ public final class Painter {
         draw(e, look(e), canvas, visible, raised: true)
     }
 
-    func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, embed inner: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?, _ draw: () -> Void) {
-        let kept = (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent)
-        (flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = (nil, inner, false, false, true, holdingRaised, holdingContent)
+    func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, documentOnly: Bool = false, embed inner: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?, _ draw: () -> Void) {
+        let kept = (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly)
+        (flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly) = (nil, inner, false, false, true, holdingRaised, holdingContent, documentOnly)
         draw()
-        (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = kept
+        (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly) = kept
     }
 
     func picture(_ e: Element, on canvas: Canvas) {
@@ -2550,12 +2550,12 @@ public final class Painter {
     }
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area) {
-        let name = Self.source(e), key = ObjectIdentifier(e)
+        let name = Self.source(e)
         if embed != nil { spoil() }
         if embed?(name, e, c, rect, radii, visible) == true { return }
-        let drawn = drawnMedia.contains(key)
-        recording?.media[key] = drawn
-        if drawn { return }
+        let generation = documentOnly ? nil : PictureSlot.generation(e)
+        recording?.media.append((e, generation))
+        if generation != nil { return }
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         let source = mediaPlayers.source(name)
         let tint = palette.ink(e.style.tint) ?? (source?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)

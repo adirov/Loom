@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class LinearBarTests: XCTestCase {
@@ -25,22 +25,39 @@ final class LinearBarTests: XCTestCase {
 
     private func draw(_ screen: Screen, at time: Double = 0, scale: Double = 1) { screen.frame(size, scale: scale, time: time) }
 
-    private func linear(_ screen: Screen) throws -> LinearBar {
-        var found: LinearBar?
-        screen.change(0) { $0.root.forEachDescendant { if let bar = ($0.renderObject as? Look)?.linear { found = bar } } }
-        return try XCTUnwrap(found)
+    private func slider(_ screen: Screen) throws -> Element {
+        var sliders: [Element] = []
+        screen.change(0) { $0.root.forEachDescendant { if $0.kind == .slider { sliders.append($0) } } }
+        XCTAssertEqual(sliders.count, 1)
+        return try XCTUnwrap(sliders.first)
     }
 
-    private func shown(_ screen: Screen) throws -> LoomLinearParts { try XCTUnwrap(linear(screen).shown) }
-
-    private func wait(_ screen: Screen) throws -> Double? { try linear(screen).wait }
+    private typealias Bar = (container: CGRect, progress: CGRect, fetching: CGRect, preview: CGRect?, ranges: [CGRect], hasScrubber: Bool, wait: Double?)
+    private func linear(_ screen: Screen) throws -> Bar? {
+        let element = try slider(screen)
+        if screen.drawsRustPage {
+            guard var r = screen.hostedPage?.observe([.string("linearBar"), .string(element.style.id)]) else { return nil }
+            let wait = try XCTUnwrap(r.double()), scrubber = try XCTUnwrap(r.byte())
+            let hasPreview = try XCTUnwrap(r.byte()), count = try XCTUnwrap(r.count())
+            let container = try XCTUnwrap(r.rect()), progress = try XCTUnwrap(r.rect()), fetching = try XCTUnwrap(r.rect())
+            let preview = hasPreview == 0 ? nil : try XCTUnwrap(r.rect())
+            let ranges = try (0..<count).map { _ in try XCTUnwrap(r.rect()) }
+            XCTAssertTrue(r.isAtEnd)
+            return (container, progress, fetching, preview, ranges, scrubber != 0, wait < 0 ? nil : wait)
+        }
+        guard let bar = (element.renderObject as? Look)?.linear else { return nil }
+        let p = try XCTUnwrap(bar.shown)
+        return (p.container, p.progress, p.fetching, p.preview, p.ranges, p.scrubber != nil, bar.wait)
+    }
+    private func shown(_ screen: Screen) throws -> Bar { try XCTUnwrap(linear(screen)) }
+    private func wait(_ screen: Screen) throws -> Double? { try shown(screen).wait }
 
     func testEveryOptionGivesTheRectanglesOfLoomUI() throws {
         let opened = try open(bar("[:]")), plain = try shown(opened)
         XCTAssertEqual(plain.container, CGRect(x: 0, y: 36, width: 200, height: 4))
         XCTAssertEqual(plain.progress, CGRect(x: 0, y: 0, width: 50, height: 4))
         XCTAssertEqual(plain.fetching.width, 0)
-        XCTAssertTrue(plain.ranges.isEmpty && plain.preview == nil && plain.scrubber == nil)
+        XCTAssertTrue(plain.ranges.isEmpty && plain.preview == nil && !plain.hasScrubber)
         XCTAssertNil(try wait(opened))
         XCTAssertEqual(try shown(open(bar("[\"align\": \"top\"]"))).container.minY, 0)
         let padded = try shown(open(bar("[\"align\": \"center\"]", ".padding(leading: 20, trailing: 30)")))
@@ -57,9 +74,8 @@ final class LinearBarTests: XCTestCase {
 
     func testRoundAndRadiusSetTheCorners() throws {
         func radii(_ options: String) throws -> [CGFloat] {
-            var found: [CGFloat] = []
-            try open(bar(options)).change(0) { $0.root.forEachDescendant { if $0.kind == .slider { found = [LoomSeekBar.geometry($0).radius, LoomSeekBar.geometry($0).progressRadius] } } }
-            return found
+            let geometry = try LoomSeekBar.geometry(slider(open(bar(options))))
+            return [geometry.radius, geometry.progressRadius]
         }
         XCTAssertEqual(try radii("[:]"), [0, 0])
         XCTAssertEqual(try radii("[\"round\": true]"), [2, 2])
@@ -69,11 +85,7 @@ final class LinearBarTests: XCTestCase {
     func testTheScrubberStaysInsideTheBarExceptWhileItPlays() throws {
         let size = CGSize(width: 12, height: 12), bounds = CGRect(x: 0, y: 0, width: 200, height: 40)
         func scrubber(_ slider: String) throws -> CGRect? {
-            var found: CGRect?
-            try open(slider).change(0) { runtime in
-                runtime.root.forEachDescendant { if $0.kind == .slider { found = LinearBar().show($0, scrubbed: nil, in: bounds, scale: 1, visible: true, curve: nil, turn: 1, at: 0, media: 1000, size: { _ in size }).scrubber } }
-            }
-            return found
+            try LinearBar().show(self.slider(open(slider)), scrubbed: nil, in: bounds, scale: 1, visible: true, curve: nil, turn: 1, at: 0, media: 1000, size: { _ in size }).scrubber
         }
         XCTAssertEqual(try scrubber("Slider(0, min: 0, max: 1, lineWidth: 4).linear([\"scrubber\": \"dot\"])"), CGRect(x: 0, y: 14, width: 12, height: 12))
         XCTAssertEqual(try scrubber("Slider(1, min: 0, max: 1, lineWidth: 4).linear([\"scrubber\": \"dot\"])")?.minX, 188)
@@ -83,9 +95,7 @@ final class LinearBarTests: XCTestCase {
     func testRightToLeftTheBarIsMirrored() throws {
         let screen = try open(bar("[\"align\": \"center\"]"), rightToLeft: true)
         XCTAssertEqual(try shown(screen).progress, CGRect(x: 0, y: 0, width: 50, height: 4))
-        var corner = CGPoint.zero
-        screen.change(0) { $0.root.forEachDescendant { if $0.kind == .slider { corner = Painter.window($0).apply(.zero) } } }
-        XCTAssertEqual(corner.x, 200)
+        XCTAssertEqual(try Painter.window(slider(screen)).apply(.zero).x, 200)
         screen.click(CGPoint(x: 50, y: 20))
         XCTAssertEqual(changes, [0.75])
     }
@@ -96,9 +106,7 @@ final class LinearBarTests: XCTestCase {
         XCTAssertEqual(try shown(screen).progress.width, 10)
         screen.show(["options": .null])
         draw(screen, at: 10)
-        screen.change(0) { runtime in
-            runtime.root.forEachDescendant { if $0.kind == .slider { XCTAssertNil(($0.renderObject as? Look)?.linear) } }
-        }
+        XCTAssertNil(try linear(screen))
         screen.show(["options": .record([:])])
         draw(screen, at: 30)
         XCTAssertEqual(try shown(screen).progress.width, 0)
@@ -137,7 +145,7 @@ final class LinearBarTests: XCTestCase {
             ScrollView {
                 VStack(spacing: 0) {
                     Rect().frame(width: 200, height: 60)
-                    Slider(0, min: 0, max: 1, lineWidth: 4).linear([:]).playback(["duration": 100]).frame(width: 200, height: 40)
+                    Slider(0, min: 0, max: 1, lineWidth: 4).linear([:]).playback(["duration": 100]).frame(width: 200, height: 40).id("bar")
                     Rect().frame(width: 200, height: 200)
                 }
             }.frame(width: 200, height: 40)
@@ -304,7 +312,7 @@ final class LinearBarTests: XCTestCase {
             ScrollView {
                 VStack(spacing: 0) {
                     Rect().frame(width: 200, height: 60)
-                    Slider(progress, lineWidth: 4).linear([:]).frame(width: 200, height: 40).animation(duration: 0.2, curve: "linear")
+                    Slider(progress, lineWidth: 4).linear([:]).frame(width: 200, height: 40).id("bar").animation(duration: 0.2, curve: "linear")
                     Rect().frame(width: 200, height: 200)
                 }
             }.frame(width: 200, height: 40)
@@ -321,14 +329,7 @@ final class LinearBarTests: XCTestCase {
     func testTheScrubberArrivesBeforeASlowBar() throws {
         let screen = try open(bar("[\"scrubber\": \"dot\"]")), bar = LinearBar(), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
         func show(_ turn: Int, at time: Double, on screen: Screen, width: CGFloat = 200) throws -> [CGFloat] {
-            var found: LoomLinearParts?
-            screen.change(0) { runtime in
-                runtime.root.forEachDescendant {
-                    guard $0.kind == .slider else { return }
-                    found = bar.show($0, scrubbed: nil, in: CGRect(x: 0, y: 0, width: width, height: 40), scale: 1, visible: true, curve: curve, turn: turn, at: time, media: 0, size: { _ in CGSize(width: 12, height: 12) })
-                }
-            }
-            let parts = try XCTUnwrap(found)
+            let parts = try bar.show(slider(screen), scrubbed: nil, in: CGRect(x: 0, y: 0, width: width, height: 40), scale: 1, visible: true, curve: curve, turn: turn, at: time, media: 0, size: { _ in CGSize(width: 12, height: 12) })
             return [parts.progress.width, parts.scrubber?.minX ?? -1].map { $0.rounded() }
         }
         XCTAssertEqual(try show(1, at: 0, on: screen), [50, 44])
@@ -358,10 +359,7 @@ final class LinearBarTests: XCTestCase {
     func testASliderWithoutTheOptionsKeepsItsKnob() throws {
         for slider in ["Slider(at, min: 0, max: 1, lineWidth: 4)", "Slider(at, min: 0, max: 1).linear([:])"] {
             let screen = try open(slider)
-            var bars: [LinearBar?] = []
-            screen.change(0) { $0.root.forEachDescendant { if $0.kind == .slider { bars.append(($0.renderObject as? Look)?.linear) } } }
-            XCTAssertEqual(bars.count, 1)
-            XCTAssertTrue(bars.allSatisfy { $0 == nil }, slider)
+            XCTAssertNil(try linear(screen), slider)
         }
     }
 }

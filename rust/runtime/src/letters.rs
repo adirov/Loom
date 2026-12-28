@@ -61,7 +61,7 @@ pub(crate) fn count(text: &str) -> Option<usize> {
     if single(text) {
         return Some(length(text));
     }
-    (text.len() <= MAX_BYTES).then(|| characters(text).count())
+    (text.len() <= crate::values::STRING_BYTES).then(|| characters(text).count())
 }
 
 pub fn letter_has_one_spelling(c: char) -> bool {

@@ -277,8 +277,8 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
                 w.string(function)?;
                 w.args(values, args)?;
             }
-            Effect::Emit { name, args } => {
-                w.byte(3)?;
+            Effect::Emit { name, args } | Effect::Handled { name, args } => {
+                w.byte(if matches!(effect, Effect::Handled { .. }) { 7 } else { 3 })?;
                 w.string(values.string(*name).ok()?)?;
                 w.args(values, args)?;
             }

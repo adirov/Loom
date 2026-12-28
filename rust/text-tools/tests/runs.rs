@@ -54,6 +54,19 @@ fn insertions_precede_replacements_and_keep_the_input_order() -> Result<(), &'st
 }
 
 #[test]
+fn edits_keep_ascii_and_surrogate_boundaries() -> Result<(), &'static str> {
+    let ascii: String = (0..=127u8).map(char::from).collect();
+    let edits = TextEdits::new(&ascii, &[]).ok_or("ascii")?;
+    assert_eq!(edits.units, ascii.encode_utf16().collect::<Vec<_>>());
+
+    let mixed = format!("{ascii}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}");
+    let edits = TextEdits::new(&mixed, &[mark(132, 1, None)]).ok_or("mixed")?;
+    assert_eq!(edits.units, mixed.encode_utf16().collect::<Vec<_>>());
+    assert_eq!(edits.ranges, [Some(131..133)]);
+    Ok(())
+}
+
+#[test]
 fn edits_snap_surrogate_pairs_and_clip_marks() -> Result<(), &'static str> {
     let edits = TextEdits::new(
         "😀bc",

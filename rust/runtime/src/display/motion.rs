@@ -1275,6 +1275,33 @@ impl Movers {
             .is_some_and(|motion| motion.center.runs() || motion.size.runs() || motion.turn.runs())
     }
 
+    #[inline]
+    pub(super) fn shown_pose(&self, e: u32) -> Option<(Frame, Turn)> {
+        if !self.projected_elements.is_empty()
+            && let Some(shown) = self.projected(e)
+        {
+            return Some((shown.frame, shown.turn));
+        }
+        if self.motions.is_empty() {
+            return None;
+        }
+        let shown = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?.shown.as_ref()?;
+        Some((shown.frame, shown.turn))
+    }
+
+    #[inline]
+    pub(super) fn has_exit_geometry(&self, e: u32) -> bool {
+        let Some(motion) = self.motions.get(&e).filter(|motion| motion.paint == self.paint) else {
+            return false;
+        };
+        if motion.size.runs() || motion.center.runs() || motion.turn.runs() {
+            return true;
+        }
+        motion.playing.as_ref().is_some_and(|track| {
+            track.has(|channel| matches!(channel, Channel::X | Channel::Y | Channel::ScaleX | Channel::ScaleY))
+        })
+    }
+
     pub fn shown(&self, e: u32) -> Option<Shown> {
         self.projected(e).or_else(|| self.motions.get(&e).filter(|motion| motion.paint == self.paint)?.shown)
     }

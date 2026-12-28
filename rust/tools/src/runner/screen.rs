@@ -10,7 +10,7 @@ use super::{
 use crate::{
     Value,
     protocol::{Fields, object},
-    scenario::Scenario,
+    scenario::{Scenario, state_slot},
 };
 use loom_compiler::{Builtin, Document, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
@@ -82,9 +82,7 @@ fn trust(t: Access) -> Trust {
     }
 }
 fn slot(doc: &Document, name: &str) -> Result<SlotId, String> {
-    doc.state
-        .iter()
-        .position(|s| &*s.name == name)
+    state_slot(doc, name)
         .map(|i| SlotId(i as u32))
         .ok_or_else(|| format!("unknown state slot {name}"))
 }
@@ -611,7 +609,7 @@ impl Screen<'_> {
                     args,
                     ..
                 } => (*function, args, Some(Target::Source(*slot, *generation))),
-                Effect::Timer { .. } => continue,
+                Effect::Handled { .. } | Effect::Timer { .. } => continue,
                 Effect::CancelAwait { request, branch } => {
                     self.pending.retain(
                         |p| !matches!(p.target,Target::Reply(r,b,_) if r==*request&&b==*branch),

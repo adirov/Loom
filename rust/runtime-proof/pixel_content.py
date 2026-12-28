@@ -161,10 +161,10 @@ def main():
     mode.add_argument("--scenarios", type=Path, help="additional mock scenarios by relative page path")
     args = parser.parse_args()
     corpus = args.manifest.resolve().parent
-    with args.manifest.open() as source:
+    with args.manifest.open(encoding="utf-8") as source:
         manifest = list(map(json.loads, source))
     if args.reveal_taps:
-        with args.previous.open() as source:
+        with args.previous.open(encoding="utf-8") as source:
             previous = {page_name(row["page"]): row for row in map(json.loads, source)}
         rows = manifest
     else:
@@ -186,7 +186,7 @@ def main():
         page = Path(row["page"])
         if page.suffix != ".loom":
             continue
-        state = sample_state(page.read_text())
+        state = sample_state(page.read_text(encoding="utf-8"))
         if state and populate(row, state, args.recorder, corpus, args.output):
             added[Path(row["bundle"]).name] = state
     (args.output / "content.json").write_text(json.dumps(added, indent=2))

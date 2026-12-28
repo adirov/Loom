@@ -7,6 +7,7 @@ import PlatformWindows
 
 public protocol HostWebPane: PlatformHost {
     var page: HostWebPage? { get set }
+    var isDark: Bool { get }
     func pageTookFocus()
     func pageGaveFocus(back: Bool)
     func pageWasPressed(_ button: UInt32, at point: CGPoint)
@@ -86,6 +87,7 @@ public final class HostWebPage {
         let width: CGFloat
         let covers: [CGRect]
         let isReachable: Bool
+        let isDark: Bool
         var scale: CGFloat { width > 0 ? area.width / width : 1 }
     }
 
@@ -116,7 +118,7 @@ public final class HostWebPage {
     }
 
     public func show(in window: UInt32, area: CGRect, clip: CGRect, under covers: [CGRect] = [], isReachable: Bool = true) {
-        place = Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0, covers: covers, isReachable: isReachable)
+        place = Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0, covers: covers, isReachable: isReachable, isDark: pane?.isDark ?? false)
     }
     public func hide() { place = nil }
 
@@ -147,7 +149,7 @@ public final class HostWebPage {
     func settle(in window: UInt64) {
         shown = place
         guard let place, window != 0 else { return loom_web_hide(id) }
-        loom_web_place_under(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale), place.covers.map(LoomWebArea.init), place.covers.count, place.isReachable)
+        loom_web_place_under(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale), place.covers.map(LoomWebArea.init), place.covers.count, place.isReachable, place.isDark)
     }
 
     fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {

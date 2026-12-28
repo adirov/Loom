@@ -463,6 +463,8 @@ pub(super) struct Source {
     outer: Option<gpui::Bounds<gpui::Pixels>>,
     saved: Option<Rc<Recorded>>,
     entered: Option<Pose>,
+    /// What the exits hosted by this view drew into it, and which exits those are.
+    ghosts: Vec<(Range<usize>, Vec<u64>)>,
 }
 
 impl Source {
@@ -745,9 +747,9 @@ pub(super) fn walk(
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
-        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, [0; 3], scene, source, start..end) };
-        let cuts = moving_cuts(batch, [0; 3], scene, source, start..end);
-        let dims = dims(batch, [0; 3], source, &(start..end));
+        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, [0; 4], scene, source, start..end) };
+        let cuts = moving_cuts(batch, [0; 4], scene, source, start..end);
+        let dims = dims(batch, [0; 4], source, &(start..end));
         batch.sources.push(captured(batch, scene, source, start..end, base, held, alpha, Marked { joined, arrivals, scales, fades, colors, matched, slides, dims, cuts, entered: source.entered }));
     }
     for source in sources().filter(|source| source.is_unseen) {
@@ -813,6 +815,7 @@ fn hold_unseen(
         outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered: None,
+        ghosts: Vec::new(),
     });
     preserve(&mut batch.sources[held..]);
     batch.sweeps.truncate(swept);
@@ -831,7 +834,7 @@ fn hold_unseen(
 
 fn slides(
     batch: &Batch<'_>,
-    [from, ..]: [usize; 3],
+    [from, ..]: [usize; 4],
     scene: &drawing::Scene,
     source: &drawing::ExitSource,
     items: Range<usize>,
@@ -885,7 +888,7 @@ pub(super) fn note_fade(
     batch: &mut Batch<'_>,
     scene: &drawing::Scene,
     (own, body): (u32, Range<usize>),
-    ([.., from], start): ([usize; 3], usize),
+    ([_, _, from, _], start): ([usize; 4], usize),
     is_closed: bool,
 ) {
     let before = scene.exits.fades.partition_point(|(range, _)| range.start < body.start);
@@ -903,7 +906,7 @@ pub(super) fn note_fade(
     batch.marks.fades.push(Fade { at: range.start, items, is_closed, track: track.clone() });
 }
 
-fn dims(batch: &Batch<'_>, [.., from]: [usize; 3], source: &drawing::ExitSource, items: &Range<usize>) -> Vec<Fade> {
+fn dims(batch: &Batch<'_>, [_, _, from, _]: [usize; 4], source: &drawing::ExitSource, items: &Range<usize>) -> Vec<Fade> {
     let found = batch.marks.fades.get(from..).unwrap_or_default().iter();
     found.filter(|fade| (source.start..source.end).contains(&fade.at) && items.start <= fade.items.start && fade.items.end <= items.end).cloned().collect()
 }
@@ -935,7 +938,7 @@ fn close_faded(shape: &mut Shape, factor: f64) -> bool {
 
 fn moving_cuts(
     batch: &Batch<'_>,
-    [_, from, _]: [usize; 3],
+    [_, from, ..]: [usize; 4],
     scene: &drawing::Scene,
     source: &drawing::ExitSource,
     items: Range<usize>,
@@ -1022,6 +1025,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered,
+        ghosts: batch.marks.ghosts.iter().filter(|(span, _)| start <= span.start && span.end <= end).cloned().collect(),
     }
 }
 
@@ -1171,7 +1175,13 @@ pub(super) fn clipped(
         && let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0)
     {
         walk(batch, scene, body, alpha, draw)?;
-        groups.draw(scene, batch, None, Some(alpha), |sample| sample.host == Some(element))
+        let (start, hosted): (_, Vec<u64>) = (stage(|s| s.frame.items.len()), scene.exits.samples.iter().filter(|sample| sample.host == Some(element)).map(|sample| sample.id).collect());
+        let drawn = groups.draw(scene, batch, None, Some(alpha), |sample| sample.host == Some(element));
+        let end = stage(|s| s.frame.items.len());
+        if start < end {
+            batch.marks.ghosts.push((start..end, hosted));
+        }
+        drawn
     } else {
         walk(batch, scene, body, alpha, draw)
     }
@@ -1406,6 +1416,18 @@ impl Groups {
                 let sheets_here = sheets(items);
                 let reads_below = blur || frosted || matches!(source.effects, Effects::Mix { .. }) || items.iter().any(super::layer::reads_below);
                 let outer = if reads_below { usize::MAX } else { stage(|s| s.layering.fades.len()) };
+                let standalone = source.arrivals.is_empty() && source.joined.is_empty() && source.sweeps.is_empty();
+                let single_blur = standalone && matches!(items, [Item { shape: Shape::Image(draw), .. }]
+                    if source.media.get(&0).is_some_and(|h| h.blur.is_some() && h.shows(draw)));
+                let fading = !transformed && !frosted && opacity != 1.;
+                // The fade of an exit that holds exits goes into the group that its view closes with, as one layer does in Swift.
+                let folds = nested && fading && standalone && !single_blur
+                    && matches!(items.last(), Some(Item { shape: Shape::Quad(_, _, super::super::Fill::FadeSheet { .. }, ..), .. }));
+                let fold = if folds { opacity } else { 1. };
+                let closes_over = nested && fading && standalone && !single_blur
+                    && matches!(items.last(), Some(Item { shape: Shape::Group(crate::desktop::group::Group::Over(_), _), .. }));
+                // What the exits that this view hosts drew into it stays out when they go on inside its exit.
+                let frozen: Vec<Range<usize>> = source.ghosts.iter().map(|(span, _)| span.clone()).collect();
                 let mut part = |batch: &mut Batch<'_>, span: Range<usize>, opacity: f64, swept: Option<&Sweep>| {
                     let (items, record) = swept.map_or((items, record), |sweep| (&sweep.record.items[..], &sweep.record));
                     let has_edge = batch.has_edge || swept.is_some();
@@ -1436,6 +1458,9 @@ impl Groups {
                     while let Some((drop, factor, clip, curve)) = stage(|s| {
                         for at in remaining.by_ref() {
                             let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
+                            if swept.is_none() && frozen.iter().any(|span| span.contains(&(source.items.start + local))) {
+                                continue;
+                            }
                             let opening = sheets.iter().filter(|sheet| sheet.start == at).count();
                             let mut opened = 0;
                             let mut open = |s: &mut super::Stage, count: usize| {
@@ -1456,7 +1481,7 @@ impl Groups {
                             let index = source.items.start + local;
                             if let Some((opacity, _)) = sheet(item) {
                                 let closing = source.dimmed(index, sample.time).1.unwrap_or(1.);
-                                let opacity = (f64::from(opacity) * closing).clamp(0., 1.) as f32;
+                                let opacity = (f64::from(opacity) * closing * fold).clamp(0., 1.) as f32;
                                 s.close(opacity, batch.keeps_wholes, outer, |_| Some(crate::desktop::group::Group::Over(opacity)));
                                 continue;
                             }
@@ -1711,10 +1736,6 @@ impl Groups {
                     Ok::<_, Error>(())
                 };
                 use crate::desktop::group::Group;
-                let standalone = source.arrivals.is_empty() && source.joined.is_empty() && source.sweeps.is_empty();
-                let single_blur = standalone && matches!(items, [Item { shape: Shape::Image(draw), .. }]
-                    if source.media.get(&0).is_some_and(|h| h.blur.is_some() && h.shows(draw)));
-                let fading = !transformed && !frosted && opacity != 1.;
                 let mix = match source.effects {
                     Effects::Mix { index, linear } if fading && standalone => Some((index, linear)),
                     _ => None,
@@ -1726,6 +1747,16 @@ impl Groups {
                             close_faded(&mut item.shape, opacity);
                         }
                     });
+                } else if folds || closes_over {
+                    // The exit's own fade goes into the group that the view closes with, as one layer does in Swift.
+                    replay(batch, 1.)?;
+                    if closes_over {
+                        stage(|s| {
+                            if let Some(item) = s.frame.items[start..].last_mut() && matches!(item.shape, Shape::Group(Group::Over(_), _)) {
+                                close_faded(&mut item.shape, opacity);
+                            }
+                        });
+                    }
                 } else if fading && (single_blur || super::layer::loom_fade_begin()) {
                     if !single_blur {
                         replay(batch, 1.)?;
@@ -2684,6 +2715,7 @@ mod tests {
             sweeps: Vec::new(),
             outer: None,
             saved: None,
+            ghosts: Vec::new(),
             entered: None,
         }];
         preserve(&mut sources);
@@ -2726,6 +2758,7 @@ mod tests {
             sweeps: Vec::new(),
             outer: None,
             saved: None,
+            ghosts: Vec::new(),
             entered: None,
         };
         Source { scroll_snap, ..source }
@@ -2970,6 +3003,7 @@ mod tests {
             sweeps: Vec::new(),
             outer: None,
             saved: None,
+            ghosts: Vec::new(),
             entered: None,
         };
         let groups = Groups { previous: vec![(source, recorded)] };
@@ -3195,6 +3229,7 @@ mod tests {
             sweeps: Vec::new(),
             outer: None,
             saved: None,
+            ghosts: Vec::new(),
             entered: None,
         };
         let mut scene = DrawingScene::default();

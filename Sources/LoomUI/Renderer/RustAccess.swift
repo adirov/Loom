@@ -15,7 +15,6 @@ extension Screen {
 
     #if LOOM_PORTABLE && !os(Android)
     func finishRustPage(at time: Double) {
-        if hostingView?.slotsLag == true { redraw() }
         answerRustWishes()
         if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }
@@ -23,14 +22,14 @@ extension Screen {
         if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next) }
     }
 
-    func rustNodes(_ focus: Element?, readsSensitive: Bool, in area: CGRect) -> [Access.Node]? {
+    func rustNodes(_: Element?, readsSensitive: Bool, in area: CGRect) -> [Access.Node]? {
         guard drawsRustPage, let owner = hostedPage, let page = owner.handle else { return nil }
-        guard focus == nil, reorder == nil, let inside = placement.inverse?.bounds(area),
+        guard reorder == nil, let inside = placement.inverse?.bounds(area),
               let bytes = try? loom_page_told(page, readsSensitive, Double(inside.minX), Double(inside.minY), Double(inside.width), Double(inside.height)).bytes() else { return [] }
-        var reader = LoomRustReader(bytes, start: 5)
-        guard let rows = reader.values() else { return [] }
-        var nodes: [Access.Node] = []
-        for case let .list(row) in rows {
+        var reader = LoomRustReader(bytes, start: 5), nodes: [Access.Node] = [], inputs: [Element] = []
+        if document.nodes.contains(where: { Field.kinds.contains($0.kind) }) { forEachVisibleField { inputs.append($0) } }
+        let fields = Dictionary(owner.handles(inputs).map { ($0.id, $0.element) }, uniquingKeysWith: { first, _ in first })
+        for case let .list(row) in reader.values() ?? [] {
             if row.count == 6 {
                 guard let name = row[0].asString, let child = nested[name], child.parent === self, child.isReadable(readsSensitive),
                       let element = child.hostElement, !hostLeavesOut(element) else { continue }
@@ -38,17 +37,24 @@ extension Screen {
                 var inner = child.accessNodes(readsSensitive: readsSensitive, in: placement.bounds(frame), isEmbedded: true)
                 if row[1].isTruthy { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
                 nodes += inner
-            } else if let node = rustNode(row, owner, page) { nodes.append(node) }
+            } else if let node = rustNode(row, owner, page, input: row.first?.asInt.flatMap { fields[$0] }) { nodes.append(node) }
         }
         return nodes
     }
 
-    private func rustNode(_ row: [Value], _ owner: RustHostedPage, _ page: UInt64) -> Access.Node? {
+    private func rustNode(_ row: [Value], _ owner: RustHostedPage, _ page: UInt64, input: Element?) -> Access.Node? {
         let whole = row.map { UInt64(bitPattern: Int64($0.asInt ?? 0)) }, numbers = row.map { $0.asDouble ?? 0 }, texts = row.map { $0.asString ?? "" }, flags = row.map { if case let .bool(on) = $0 { on } else { Bool?.none } }
         guard (16...18).contains(row.count), let role = Access.Role(rawValue: UInt32(whole[2])), let range = row[11].asList?.compactMap(\.asDouble), let names = row[15].asList?.compactMap(\.asString) else { return nil }
-        var node = Access.Node(element: runtime.root, screen: self, part: UInt32(whole[1]), role: role, frame: placement.bounds(CGRect(x: numbers[7], y: numbers[8], width: numbers[9], height: numbers[10])),
+        var node = Access.Node(element: input ?? runtime.root, screen: self, part: UInt32(whole[1]), role: role, frame: placement.bounds(CGRect(x: numbers[7], y: numbers[8], width: numbers[9], height: numbers[10])),
                                label: texts[12], value: texts[13], help: texts[14], enabled: flags[4] == true, on: flags[5], selected: flags[6], range: range.count == 3 ? (range[0], range[1], range[2]) : nil,
                                allowed: .init(rawValue: UInt32(whole[3])), actions: .init(hostedNames: names), link: row.count == 17 ? row[16].asString : nil, owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0])
+        if let e = input, role != .scrollBar {
+            node.owner = nil
+            node.focused = node.part == 0 && painter.field?.element === e
+            if node.focused { node.text = access(e, readsSensitive: true).fieldText(e) }
+            if node.part != 0, painter.field?.element === e { node.selected = painter.field?.token == node.part }
+            return node
+        }
         if row.count == 18 { (node.jump, node.horizontal) = (numbers[16], flags[17] == true) }
         node.act = { [weak self, weak root = frameRoot, identity = whole[0], part = node.part, enabled = node.enabled] action, value in
             guard let self, hostedPage === owner, owner.handle == page else { return }

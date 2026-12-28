@@ -511,6 +511,7 @@ pub enum Effect {
         #[cfg(feature = "probe")]
         clock_order: u64,
     },
+    Handled { name: StringId, args: Vec<Value> },
     Emit {
         name: StringId,
         args: Vec<Value>,
@@ -610,6 +611,7 @@ impl Effect {
                 #[cfg(feature = "probe")]
                 clock_order,
             },
+            Self::Handled { name, ref args } => Self::Handled { name, args: copy(args)? },
             Self::Emit { name, ref args } => Self::Emit {
                 name,
                 args: copy(args)?,

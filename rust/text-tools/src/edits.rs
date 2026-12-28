@@ -12,6 +12,28 @@ pub struct TextEdits {
     pub ranges: Vec<Option<Range<usize>>>,
 }
 
+fn utf16_source(text: &str) -> Vec<u16> {
+    if text.is_ascii() {
+        return text.bytes().map(u16::from).collect();
+    }
+    fn append(units: &mut Vec<u16>, c: char) {
+        if c.len_utf16() == 1 {
+            units.push(c as u16);
+        } else {
+            units.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+        }
+    }
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else { return Vec::new() };
+    let capacity = first.len_utf16() + chars.as_str().encode_utf16().size_hint().0;
+    let mut units = Vec::with_capacity(capacity.max(4));
+    append(&mut units, first);
+    for c in chars {
+        append(&mut units, c);
+    }
+    units
+}
+
 fn boundary(units: &[u16], index: usize) -> usize {
     if units.get(index).is_some_and(|unit| (0xdc00..=0xdfff).contains(unit)) { index - 1 } else { index }
 }
@@ -49,7 +71,7 @@ impl TextEdits {
         if text.len() > Self::MAX_BYTES || marks.len() > Self::MAX_MARKS {
             return None;
         }
-        let source: Vec<_> = text.encode_utf16().collect();
+        let source = utf16_source(text);
         let mut ranges = Vec::with_capacity(marks.len());
         let mut edits = Vec::new();
         for (index, mark) in marks.iter().enumerate() {

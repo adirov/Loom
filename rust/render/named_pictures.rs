@@ -23,6 +23,7 @@ use std::{cell::Cell, collections::{HashMap, HashSet}, rc::Rc};
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct HostPicture {
     pub id: u32,
+    pub miss: u8,
     pub width: f64,
     pub height: f64,
     pub ticket: u64,
@@ -38,7 +39,20 @@ pub struct HostPicture {
     pub arrival: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PictureState { Ready, Pending, Absent, Failed }
+
 impl HostPicture {
+    pub fn state(self) -> PictureState {
+        match (self.id, self.miss) {
+            (0, 0) => PictureState::Pending,
+            (0, 1) => PictureState::Absent,
+            (0, _) => PictureState::Failed,
+            _ if self.width > 0. && self.height > 0. && self.width.is_finite() && self.height.is_finite() => PictureState::Ready,
+            _ => PictureState::Failed,
+        }
+    }
+
     pub fn placeholder(&self) -> Option<u32> {
         (self.id == 0 && self.has_tint && self.fallback_tint & 255 != 0).then_some(self.fallback_tint)
     }
@@ -165,16 +179,17 @@ struct HostRequest {
     scale: f64,
     current: u32,
     answer: HostPicture,
+    checked: Cell<Option<HostPicture>>,
     stamp: u32,
     used: Cell<u64>,
 }
 
 impl HostRequest {
-    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, frame: u64) -> Option<Self> {
+    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, frame: u64, answer: Option<HostPicture>) -> Option<Self> {
         let name = char_p::Box::try_from(name.to_string()).ok()?;
         let mode = char_p::Box::try_from(mode.to_string()).ok()?;
-        let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default(), stamp: 0, used: Cell::new(frame) };
-        request.answer = request.ask();
+        let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default(), checked: Cell::new(None), stamp: 0, used: Cell::new(frame) };
+        request.answer = answer.unwrap_or_else(|| request.ask());
         request.stamp = super::loom_image_stamp(request.answer.id);
         Some(request)
     }
@@ -225,6 +240,7 @@ pub struct NamedPictures {
     revision: Option<Revision>,
     pending_gray: Vec<u32>,
     asked: HashMap<Asked, Rc<HostRequest>>,
+    checked_slots: HashMap<Asked, HostPicture>,
     asked_slots: bool,
     fades: HashMap<u32, LeavingPicture>,
     is_asked: bool,
@@ -239,10 +255,24 @@ fn is_live(session: u64) -> bool {
 }
 
 impl NamedPictures {
-    pub fn begin_slots(&mut self) {
+    fn finish_requests(&mut self) {
         if std::mem::take(&mut self.asked_slots) {
-            self.asked.retain(|key, _| !key.slot);
+            for (key, request) in self.asked.extract_if(|key, _| key.slot) {
+                if let Some(answer) = request.checked.take() {
+                    self.checked_slots.insert(key, answer);
+                }
+            }
         }
+    }
+
+    pub fn attachments_changed(&mut self) {
+        self.begin_slots();
+        self.checked_slots.clear();
+        self.arrivals += 1;
+    }
+
+    pub fn begin_slots(&mut self) {
+        self.finish_requests();
         for image in self.slot_images.drain(..) {
             still::loom_image_close_derived(image);
         }
@@ -277,12 +307,16 @@ impl NamedPictures {
 
     /// Asks the app and remembers the answer, so that `has_arrived` sees another one.
     fn request(&mut self, name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, slot: bool) -> Option<Rc<HostRequest>> {
-        let request = HostRequest::answered(name, mode, size, scale, current, self.frame)?;
+        let key = Asked { name: name.to_owned(), mode: mode.to_owned(), size: size.map(f64::to_bits), scale: scale.to_bits(), current, slot };
+        if slot && let Some(known) = self.asked.get(&key) && known.answer.ticket == 0 {
+            return Some(known.clone());
+        }
+        let checked = if slot { self.checked_slots.remove(&key) } else { None };
+        let request = HostRequest::answered(name, mode, size, scale, current, self.frame, checked)?;
         if self.proof_appearance.is_some() {
             return Some(Rc::new(request));
         }
         self.asked_slots |= slot;
-        let key = Asked { name: name.to_owned(), mode: mode.to_owned(), size: size.map(f64::to_bits), scale: scale.to_bits(), current, slot };
         if let Some(known) = self.asked.get(&key) && known.holds(request.answer) {
             known.used.set(self.frame);
             return Some(known.clone());
@@ -297,6 +331,7 @@ impl NamedPictures {
     }
 
     pub fn has_arrived(&mut self) -> bool {
+        self.checked_slots.clear();
         if !self.pending_gray.is_empty()
             && self.pending_gray.iter().any(|&id| self.samples.gray(id).is_some())
         {
@@ -310,16 +345,20 @@ impl NamedPictures {
             return false;
         }
         let frame = self.frame;
-        self.is_asked = !self.asked.values().filter(|request| request.used.get() == frame && request.answer.ticket == 0).any(|request| {
+        for request in self.asked.values() { request.checked.set(None); }
+        self.is_asked = !self.asked.iter().filter(|(_, request)| request.used.get() == frame && request.answer.ticket == 0).any(|(key, request)| {
             let answer = request.ask();
             if let Some(image) = ticket(answer) {
                 still::loom_image_close_derived(image);
+            } else if key.slot {
+                request.checked.set(Some(answer));
             }
             !request.holds(answer)
         });
         if self.is_asked {
             return false;
         }
+        self.finish_requests();
         self.asked.clear();
         self.fades.clear();
         self.revision = None;

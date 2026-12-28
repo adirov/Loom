@@ -1,6 +1,7 @@
 import errno
 import gzip
 import io
+import json
 import multiprocessing
 import os
 import shutil
@@ -330,3 +331,195 @@ class SwiftFrames(unittest.TestCase):
             original.rename(night / "renamed")
             with self.subTest(change="rename"):
                 self.assertNotEqual(removed, key())
+
+
+    def directory_link(self, path, target):
+        try:
+            path.symlink_to(target, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"directory links unavailable: {error}")
+
+    def test_internal_directory_alias_tracks_retargeting_and_is_not_walked_twice(self):
+        from swift_frames import digest, file_entries
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, value in (("a", b"alpha"), ("b", b"beta")):
+                (root / name).mkdir()
+                (root / name / "asset").write_bytes(value)
+            self.directory_link(root / "alias", root / "a")
+            self.directory_link(root / "second", root / "a")
+            self.assertEqual({name.as_posix() for name, _ in file_entries(root)},
+                             {"a/asset", "b/asset", "alias", "second"})
+            initial = digest(root)
+            (root / "alias").unlink()
+            self.directory_link(root / "alias", root / "b")
+            self.assertNotEqual(initial, digest(root))
+            retargeted = digest(root)
+            (root / "b/asset").write_bytes(b"changed")
+            self.assertNotEqual(retargeted, digest(root))
+
+    def test_outside_and_cyclic_or_broken_directory_links_are_not_cached(self):
+        from swift_frames import digest
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            assets = root / "assets"
+            outside = root / "outside"
+            assets.mkdir()
+            outside.mkdir()
+            (outside / "never-read").write_bytes(b"unrelated")
+            link = assets / "link"
+            for target in (outside, assets, root / "missing", link):
+                with self.subTest(target=target):
+                    self.directory_link(link, target)
+                    scan = os.scandir
+
+                    def only_assets(path):
+                        self.assertTrue(Path(path).resolve().is_relative_to(assets.resolve()))
+                        return scan(path)
+
+                    try:
+                        with patch("swift_frames.os.scandir", side_effect=only_assets):
+                            with self.assertRaisesRegex(ValueError, "asset link"):
+                                digest(assets)
+                    finally:
+                        link.unlink()
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires a POSIX FIFO")
+    def test_nonregular_asset_is_not_opened(self):
+        from swift_frames import digest
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "asset").write_bytes(b"art")
+            original = digest(root)
+            os.mkfifo(root / "pipe")
+            self.assertEqual(original, digest(root))
+
+    def test_file_symlinks_still_use_target_content(self):
+        from swift_frames import digest
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            assets = root / "assets"
+            assets.mkdir()
+            target = root / "file"
+            target.write_bytes(b"one")
+            try:
+                (assets / "link").symlink_to(target)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"file links unavailable: {error}")
+            original = digest(assets)
+            target.write_bytes(b"two")
+            self.assertNotEqual(original, digest(assets))
+
+    @unittest.skipUnless(os.name == "posix", "requires executable script fixtures")
+    def test_pixels_cli_does_not_reuse_stale_directory_alias_frames(self):
+        for external in (False, True):
+            for drawing in (False, True):
+                with self.subTest(external=external, drawing=drawing), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder).resolve()
+                    corpus = root / "corpus"
+                    bundle = corpus / "bundles/0"
+                    projection = corpus / "projection/0"
+                    profile = corpus / "telegram/profile"
+                    versions = (root if external else profile) / "versions"
+                    for directory in (bundle, projection, versions / "old", versions / "new"):
+                        directory.mkdir(parents=True)
+                    profile.mkdir(parents=True, exist_ok=True)
+                    (versions / "old/color").write_bytes(b"old")
+                    (versions / "new/color").write_bytes(b"new")
+                    alias = profile / "modules"
+                    self.directory_link(alias, versions / "old")
+                    (bundle / "steps").write_text("1")
+                    (bundle / "script.json").write_text('{"scripts":[{"name":"opening","steps":[]}]}')
+                    (projection / "hosts").write_bytes(b"text.ink\x05\x04\0\0\0pure" if drawing else b"")
+                    with gzip.open(projection / "steps.gz", "wb") as stream:
+                        stream.write(b"")
+                    (corpus / "projection/strings").write_bytes(b"")
+                    page = corpus / "telegram/page.loom"
+                    page.write_text("Rect()")
+                    manifest = corpus / "manifest.jsonl"
+                    manifest.write_text(json.dumps(dict(page=str(page), bundle=str(bundle), recorded=True)) + "\n")
+                    producer = """
+import os, pathlib, struct, sys
+if sys.argv[1] == "drawing-hosts":
+    pathlib.Path(sys.argv[3]).write_bytes(b"real host fixture")
+    sys.exit(0)
+scale = int(sys.argv[3])
+if sys.argv[1] == "pixels":
+    shade = 19 if (pathlib.Path(os.environ["LOOM_PROOF_PROFILE"]) / "modules/color").read_bytes() == b"old" else 71
+else:
+    sys.stdin.buffer.read()
+    shade = 19
+pixels = (bytes((shade, 0, 0, 255)) * scale + bytes((0, 0, 0, 255)) * scale) * scale
+sys.stdout.buffer.write(struct.pack("<4sIIII", b"LPX1", 0, scale, 2 * scale, scale) + pixels)
+"""
+                    swift, rust = root / "swift", root / "rust"
+                    for program, trailer in ((swift, ""), (rust, "\n# fixed Rust side\n")):
+                        program.write_text("#!" + sys.executable + "\n" + producer + trailer)
+                        program.chmod(0o700)
+                    cache = root / "cache"
+
+                    def run(label, *options):
+                        output = root / (label + ".jsonl")
+                        done = subprocess.run([sys.executable, Path(__file__).with_name("pixels.py"),
+                                               manifest, swift, rust, output, "--jobs", "1", *options],
+                                              capture_output=True, text=True, timeout=30)
+                        self.assertTrue(output.exists(), done.stderr)
+                        return done.returncode, json.loads(output.read_text())
+
+                    code, report = run("before", "--swift-frames", cache)
+                    self.assertEqual((code, report["status"]), (0, "equal"))
+                    if external:
+                        (versions / "old/color").write_bytes(b"new")
+                    else:
+                        alias.unlink()
+                        self.directory_link(alias, versions / "new")
+                    code, report = run("after", "--swift-frames", cache)
+                    self.assertEqual((code, report["status"]), (1, "different"))
+                    for scale in ("1", "2"):
+                        self.assertEqual(report[scale]["swiftRGBA"], [71, 0, 0, 255])
+                        self.assertEqual(report[scale]["rustRGBA"], [19, 0, 0, 255])
+                    self.assertEqual(run("uncached", "--no-swift-frames"), (code, report))
+                    self.assertEqual(len(list(cache.rglob("*.gz"))), 0 if external else 8 if drawing else 4)
+
+
+    def test_casefold_equal_paths_use_exact_spelling_as_sort_tiebreaker(self):
+        from pathlib import PureWindowsPath
+        from swift_frames import digest
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            first, second = root / "Foo", root / "foo"
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            if first.samefile(second):
+                self.skipTest("case-sensitive fixture directory required")
+            entries = [(PureWindowsPath(name), str(path)) for name, path in (("Foo", first), ("foo", second))]
+            self.assertEqual(entries[0][0], entries[1][0])
+            self.assertNotEqual(os.fsencode(entries[0][0]), os.fsencode(entries[1][0]))
+
+            def key(order):
+                with patch("swift_frames.file_entries", return_value=order):
+                    return digest(root)
+
+            initial = key(entries)
+            self.assertEqual(initial, key(entries[::-1]))
+            second.write_bytes(b"second changed")
+            changed = key(entries)
+            self.assertNotEqual(initial, changed)
+            first.write_bytes(b"first changed")
+            self.assertNotEqual(changed, key(entries))
+
+    def test_declared_asset_root_symlink_uses_the_resolved_root_for_aliases(self):
+        from swift_frames import digest
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            assets = root / "assets"
+            (assets / "target").mkdir(parents=True)
+            file = assets / "target/art"
+            file.write_bytes(b"old")
+            self.directory_link(assets / "alias", assets / "target")
+            self.directory_link(root / "declared-root", assets)
+            first = digest(root / "declared-root")
+            self.assertEqual(first, digest(assets))
+            file.write_bytes(b"changed")
+            self.assertNotEqual(first, digest(root / "declared-root"))
+            self.assertEqual(digest(root / "declared-root"), digest(assets))

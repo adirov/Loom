@@ -43,27 +43,31 @@ pub(super) struct Marks {
     pub found: Vec<(usize, usize, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
     pub fades: Vec<super::exit_groups::Fade>,
+    /// What the exits hosted by a view drew into it, with the ids of those exits.
+    pub ghosts: Vec<(Range<usize>, Vec<u64>)>,
 }
 
 impl Marks {
-    pub(super) fn count(&self) -> [usize; 3] {
-        [self.found.len(), self.cuts.len(), self.fades.len()]
+    pub(super) fn count(&self) -> [usize; 4] {
+        [self.found.len(), self.cuts.len(), self.fades.len(), self.ghosts.len()]
     }
 
-    pub(super) fn truncate(&mut self, [found, cuts, fades]: [usize; 3]) {
+    pub(super) fn truncate(&mut self, [found, cuts, fades, ghosts]: [usize; 4]) {
         self.found.truncate(found);
         self.cuts.truncate(cuts);
         self.fades.truncate(fades);
+        self.ghosts.truncate(ghosts);
     }
 
-    pub(super) fn drop_layer(&mut self, from: [usize; 3]) {
+    pub(super) fn drop_layer(&mut self, from: [usize; 4]) {
         if self.follows_layers {
             self.truncate(from);
         }
     }
 
-    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 3], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
-        if !batch.marks.follows_layers || batch.marks.count() == from {
+    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
+        let hosts = batch.marks.ghosts.len() > from[3];
+        if !(batch.marks.follows_layers || hosts) || batch.marks.count() == from {
             return close(batch);
         }
         let look = || stage(|s| {
@@ -83,7 +87,7 @@ impl Marks {
         closed
     }
 
-    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) -> bool {
+    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 4], usize), close: impl FnOnce() -> bool) -> bool {
         let inside = count();
         let closed = close();
         if count() != inside + 1 {
@@ -92,15 +96,18 @@ impl Marks {
         closed
     }
 
-    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) {
+    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 4], usize), close: impl FnOnce() -> bool) {
         let inside = count();
         close();
-        if batch.marks.follows_layers {
+        if batch.marks.follows_layers || batch.marks.ghosts.len() > from[3] {
             batch.marks.shift(from, count() - inside);
         }
     }
 
-    fn shift(&mut self, [found, cuts, fades]: [usize; 3], by: usize) {
+    fn shift(&mut self, [found, cuts, fades, ghosts]: [usize; 4], by: usize) {
+        for (span, _) in &mut self.ghosts[ghosts..] {
+            *span = span.start + by..span.end + by;
+        }
         for (.., items) in &mut self.found[found..] {
             *items += by;
         }
@@ -112,7 +119,7 @@ impl Marks {
         }
     }
 
-    pub(super) fn here(&self) -> ([usize; 3], usize) {
+    pub(super) fn here(&self) -> ([usize; 4], usize) {
         (self.count(), count())
     }
 

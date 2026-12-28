@@ -31,6 +31,7 @@ final class LoomFrameClock {
 
     #if DEBUG || LOOM_TEST_CLOCK
     private(set) var manual = false
+    var manualTarget: Double? { manual ? frameTarget : nil }
     var manualTicks: LoomManualTicks?
 
     func useManualTime(period: TimeInterval) {
@@ -56,6 +57,8 @@ final class LoomFrameClock {
         deliver(timestamp)
         manualTicks?.tick()
     }
+    #else
+    var manualTarget: Double? { nil }
     #endif
 
     init(view: LoomFrameHost) {
@@ -123,12 +126,7 @@ final class LoomFrameClock {
     var subscriberCount: Int { registry.count }
 
     func add(maxFps: Double, fast: Bool = false, _ tick: @escaping (Double) -> Void) -> () -> Void {
-        #if DEBUG || LOOM_TEST_CLOCK
-        let initial = manual ? frameTarget : nil
-        #else
-        let initial: Double? = nil
-        #endif
-        let id = registry.add(maxFps: maxFps, fast: fast, initialTimestamp: initial, tick: tick)
+        let id = registry.add(maxFps: maxFps, fast: fast, initialTimestamp: manualTarget, tick: tick)
         refresh()
         return { [weak self] in
             guard let self = self else { return }

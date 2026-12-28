@@ -12,7 +12,7 @@ struct Await {
     replies: Vec<Option<Value>>,
     group: bool,
     race: bool,
-    exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
+    exclusive: Option<Exclusive>,
 }
 
 #[derive(Clone, Default)]
@@ -174,8 +174,8 @@ impl Pending {
         }
     }
 
-    pub(super) fn is_active(&self, key: (ActionId, Option<crate::identity::InstanceId>)) -> bool {
-        self.calls.values().any(|c| c.exclusive == Some(key))
+    pub(super) fn is_active(&self, key: &Exclusive) -> bool {
+        self.calls.values().any(|c| c.exclusive.as_ref() == Some(key))
     }
 }
 
@@ -295,7 +295,7 @@ impl Turn<'_, '_> {
                 replies: vec![None; calls.len()],
                 group,
                 race,
-                exclusive: self.exclusive,
+                exclusive: self.exclusive.clone(),
             },
         );
         for (i, (function, args)) in calls.into_iter().enumerate() {

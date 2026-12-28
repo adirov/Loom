@@ -1124,8 +1124,8 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var pressedPane: PaintedPane?
     private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
-    private var drawnMedia = Set<ObjectIdentifier>()
-    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed])]] = [:]
+    private var picturePass = NSObject()
+    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed], isSeen: Bool)]] = [:]
     private var shown: Value?
     private var scrolling = false
     private var gesture: LoomEventPhase = []
@@ -1408,7 +1408,7 @@ public final class DesktopStage: LoomWindowSystem {
         var placed: [Placed] = []
         screen.isShielded = isExcluded
         inPlace = [:]
-        drawnMedia = []
+        picturePass = NSObject()
         screen.painter.below = window.coveredHeight
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), opacity: 1, into: &placed)
         let all = placed.contains { $0.mask != nil } ? placed.flatMap(\.all) : placed
@@ -1453,8 +1453,7 @@ public final class DesktopStage: LoomWindowSystem {
             }
             surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
             surface.inLayers = [:]
-            surface.painter.drawnMedia = drawnMedia
-            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) })) }, uniquingKeysWith: { $1 })
+            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) }, $0.isSeen)) }, uniquingKeysWith: { $1 })
             order.append(view)
             (view.surface as? Screen)?.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
             return surface
@@ -1495,7 +1494,6 @@ public final class DesktopStage: LoomWindowSystem {
                 raises = true
             } else if item.raises != nil || item.lifts {
                 if let view = item.document, view.paintsDocument, let surface = view.surface as? Screen {
-                    if item.presented != nil { surface.painter.drawnMedia = drawnMedia }
                     if let plane = item.raises { screen.raised[id] = RaisedLayer(screen: surface, plane: plane, presented: item.presented) } else { screen.lifted[id] = surface }
                     raises = true
                 }
@@ -1745,7 +1743,7 @@ public final class DesktopStage: LoomWindowSystem {
             var parts: [Placed] = []
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }
             standing.insert(ObjectIdentifier(view))
-            inPlace[ObjectIdentifier(document), default: []].append((element, parts))
+            inPlace[ObjectIdentifier(document), default: []].append((element, parts, !visible.isEmpty))
         }
         return standing
     }
@@ -1806,7 +1804,8 @@ public final class DesktopStage: LoomWindowSystem {
                 for index in first ..< placed.count { placed[index].cut(by: clip) }
             }
             if let element = document?.element(mounting: view), element.kind == .media, placed[first...].contains(where: \.drawsContent) {
-                drawnMedia.insert(ObjectIdentifier(element))
+                let slot = element.renderObject as? PictureSlot ?? PictureSlot()
+                (slot.pass, slot.host, element.renderObject) = (picturePass, view, slot)
             }
         }
         let clip = clips.viewport.map { clip.intersection(Self.scaled($0, scale).offsetBy(dx: origin.x, dy: origin.y)) } ?? clip

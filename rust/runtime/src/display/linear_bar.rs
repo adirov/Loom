@@ -30,7 +30,9 @@ pub(super) struct Animation {
 pub(super) struct Motion {
     scrubbed: Option<f64>,
     run: LinearPlayback,
-    shown: Option<LinearParts>,
+    pub(super) shown: Option<LinearParts>,
+    pub(super) ranges: Vec<Rect>,
+    pub(super) wait: Option<f64>,
     end: Option<LinearParts>,
     glide: Option<LinearGlide>,
 }
@@ -168,6 +170,8 @@ impl Bar {
                 ..Default::default()
             },
         };
+        let visible = !pen.unseen;
+        let view = animation.as_ref().map(|a| a.view);
         let motion = animation.map(|a| {
             let state = pen.bar(a.view);
             (a, state)
@@ -178,8 +182,11 @@ impl Bar {
             |f: Frame| geometry.parts(fraction, &Rect::new(0., 0., f.width, f.height), scale, None);
         let mut parts = layout(frame);
         let mut playback_center = None;
-        if let Some((animation, state)) = motion.filter(|_| scrubbed.is_none()) {
-            if let Some(playback) = self.playback {
+        if let Some((animation, state)) = motion {
+            state.wait = None;
+            if scrubbed.is_some() {
+                state.shown = Some(parts);
+            } else if let Some(playback) = self.playback {
                 let _ = state.run.apply(
                     &playback,
                     animation.media,
@@ -196,9 +203,7 @@ impl Bar {
                 state.glide = None;
                 state.end = None;
                 state.shown = Some(parts);
-                if let Some(wait) = wait {
-                    pen.again(wait);
-                }
+                state.wait = wait.filter(|_| visible);
             } else {
                 state.run = LinearPlayback::default();
                 let target = if frame.width == animation.target.width
@@ -209,9 +214,13 @@ impl Bar {
                     layout(animation.target)
                 };
                 parts = state.sample(parts, target, animation.curve, animation.time, scale);
-                if state.glide.is_some() {
-                    pen.again(super::motion::FRAME);
+                if visible && state.glide.is_some() {
+                    state.wait = Some(super::motion::FRAME);
                 }
+            }
+            state.ranges.clear();
+            if let Some(wait) = state.wait {
+                pen.again(wait);
             }
         }
         let track = parts.container;
@@ -239,11 +248,11 @@ impl Bar {
             let loaded = theme.color(self.fetching, "disabledTrack");
             put(pen, fill(parts.fetching, radius), loaded);
             for range in geometry.visible_ranges(fraction) {
-                put(
-                    pen,
-                    fill(geometry.range_frame(range, &track, scale), radius),
-                    loaded,
-                );
+                let rect = geometry.range_frame(range, &track, scale);
+                if let Some(view) = view {
+                    pen.bar(view).ranges.push(rect);
+                }
+                put(pen, fill(rect, radius), loaded);
             }
             if let Some(preview) = parts.preview
                 && let Some(ink) = self.preview.shown()

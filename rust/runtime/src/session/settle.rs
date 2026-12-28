@@ -91,6 +91,7 @@ impl FrameState {
         for effect in effects {
             if let Effect::Await { args, .. }
             | Effect::Action { args, .. }
+            | Effect::Handled { args, .. }
             | Effect::Emit { args, .. }
             | Effect::Subscribe { args, .. } = effect
             {

@@ -209,7 +209,10 @@ impl TabGroup {
         grid: Grid,
         has_lens: bool,
     ) -> bool {
-        self.now = stage.map_or(0., |stage| stage.time);
+        let time = stage.map_or(0., |stage| stage.time);
+        if !self.bar.needs_resume() {
+            self.now = time;
+        }
         let reduced = stage.is_none_or(|stage| stage.reduces_motion);
         if self.bar.state.reordering().is_none() && self.picked_plate.value(self.now) == 0. {
             self.bar.drop_pickup();
@@ -272,6 +275,7 @@ impl TabGroup {
             self.bar.resume();
         }
         self.apply();
+        self.now = time;
         if std::mem::replace(&mut self.reduced, reduced) != reduced {
             self.send(Event::DisplayChanged, self.now);
         }
@@ -294,7 +298,7 @@ impl TabGroup {
         {
             moves |= lens.follow(now);
         }
-        moves || !self.reports.is_empty()
+        moves
     }
 
     fn send(&mut self, event: Event, now: f64) {
@@ -420,6 +424,8 @@ impl TabGroup {
 pub(crate) struct Tabs {
     read: Option<(u64, [u64; 3])>,
     group: Option<Box<TabGroup>>,
+    pub(crate) flat: bool,
+    awaiting_reply: bool,
 }
 
 impl Tabs {
@@ -491,7 +497,20 @@ impl Tabs {
 }
 
 impl PageLayout {
+    pub fn tab_marker(&self) -> Option<[f64; 13]> {
+        let tabs = self.tabs.group.as_ref().filter(|tabs| !tabs.items.is_empty())?;
+        let now = tabs.now;
+        let [x, y, width, height] = tabs.place.value(now);
+        let pickup = tabs.picked;
+        Some([
+            x, y, width, height, tabs.radius, tabs.pill.value(now), tabs.plate.value(now),
+            pickup.x, pickup.y, pickup.width, pickup.height, PICKUP_RADIUS,
+            if tabs.bar.pickup.is_some() { tabs.picked_plate.value(now) } else { 0. },
+        ])
+    }
+
     pub(crate) fn note_tabs(&mut self, session: &Session<'_>) -> Result<()> {
+        self.tabs.awaiting_reply = !session.effects().is_empty() && self.tabs.group.as_ref().is_some_and(|t| t.bar.needs_resume());
         let read = Some((session.revision(), self.shape()));
         if self.tabs.read == read {
             return Ok(());
@@ -532,7 +551,7 @@ impl PageLayout {
         let Some(mut tabs) = self.tabs.group.take() else {
             return false;
         };
-        let moves = tabs.follow(self, stage, grid, has_lens);
+        let moves = self.tabs.awaiting_reply || tabs.follow(self, stage, grid, has_lens && !self.tabs.flat);
         self.tabs.group = Some(tabs);
         moves
     }

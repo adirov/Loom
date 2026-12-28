@@ -33,6 +33,7 @@ final class WebViewTests: XCTestCase {
 
     private final class Pane: HostWebPane {
         weak var page: HostWebPage?
+        var isDark = false
         var log: [String] = []
         var takesKey: (String) -> Bool = { _ in false }
         var frame = CGRect.zero
@@ -194,10 +195,11 @@ final class WebViewTests: XCTestCase {
     func testThePageFollowsItsPlaceInTheWindow() throws {
         try showing("two") { shown in
             XCTAssertNil(GetWindow(shown.window, UINT(GW_CHILD)))
-            for (points, width) in [(0, 200), (100, 100), (50, 50)] {
+            for (points, width, isDark) in [(0, 200, false), (100, 100, true), (50, 50, false)] {
                 shown.pane.bounds.size.width = CGFloat(points)
+                shown.pane.isDark = isDark
                 shown.settle(CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
-                let ratio = shown.browser.ask("while (Math.abs(innerWidth - \(width)) > 1) await new Promise(next => setTimeout(next, 10)); return innerWidth * devicePixelRatio")
+                let ratio = shown.browser.ask("while (Math.abs(innerWidth - \(width)) > 1 || matchMedia('(prefers-color-scheme: dark)').matches != \(isDark)) await new Promise(next => setTimeout(next, 10)); return innerWidth * devicePixelRatio")
                 XCTAssertEqual(try XCTUnwrap(ratio as? Double), 200, accuracy: 2)
             }
             var rect = RECT()

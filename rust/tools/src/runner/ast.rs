@@ -18,7 +18,7 @@ pub fn command(args: &[String]) -> Result<String> {
     allowed.push("--output");
     let args = Arguments::parse("ast", args, &allowed, &[])?;
     args.require("ast", 2..=2)?;
-    let config = args.environment()?;
+    let config = args.environment()?.discover_repository()?;
     let file = files::screen(config.root.as_deref(), args.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", args.words[0]))?;
     let base = fs::read_to_string(&file).map_err(|e| e.to_string())?;

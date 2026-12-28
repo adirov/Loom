@@ -35,15 +35,19 @@ def fingerprint(path, info=None):
     return files[identity]
 
 
+class UncacheableAssetTree(ValueError):
+    pass
+
+
+def reparse_directory(info):
+    return stat.S_ISDIR(info.st_mode) and bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def file_entries(folder, relative=Path()):
     with os.scandir(folder) as scan:
         entries = [(relative / entry.name, entry) for entry in scan]
-    if os.name == "nt" and len({name for name, _ in entries}) != len(entries):
-        base = Path(folder)
-        yield from ((relative / path.relative_to(base), path) for path in base.rglob("*"))
-        return
     for name, entry in entries:
-        if entry.is_dir(follow_symlinks=False):
+        if entry.is_dir(follow_symlinks=False) and not (os.name == "nt" and reparse_directory(entry.stat(follow_symlinks=False))):
             yield from file_entries(entry.path, name)
         else:
             yield name, entry.path
@@ -54,15 +58,36 @@ def digest(folder):
         return fingerprint(folder)
     result = hashlib.sha256()
     if folder.is_dir():
-        for name, file in sorted(file_entries(folder), key=lambda item: item[0]):
+        root = folder.resolve(strict=True)
+        for name, file in sorted(file_entries(folder), key=lambda item: (item[0], os.fsencode(item[0]))):
+            path = Path(file)
             try:
-                info = os.stat(file)
+                info = path.stat()
             except OSError:
-                if Path(file).is_file():
+                try:
+                    link = path.lstat()
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                if stat.S_ISLNK(link.st_mode) or reparse_directory(link):
+                    raise UncacheableAssetTree(f"unresolved asset link: {path}")
+                if path.is_file():
                     raise
                 continue
             if stat.S_ISREG(info.st_mode):
                 result.update(os.fsencode(name) + b"\0" + fingerprint(file, info))
+            elif stat.S_ISDIR(info.st_mode):
+                # The ordinary walk already hashes the target within the root. Record
+                # the alias without visiting the same tree twice or walking elsewhere.
+                try:
+                    target = path.resolve(strict=True)
+                    relative = target.relative_to(root)
+                    parent = path.parent.resolve(strict=True)
+                    if parent.is_relative_to(target) or target == parent / path.name:
+                        raise ValueError("directory link has no separately walked target")
+                except (OSError, RuntimeError, ValueError) as error:
+                    raise UncacheableAssetTree(f"cannot cache asset link: {path}") from error
+                alias = hashlib.sha256(b"directory-link\0" + os.fsencode(relative)).digest()
+                result.update(os.fsencode(name) + b"\0" + alias)
     return result.digest()
 
 

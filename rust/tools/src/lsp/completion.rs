@@ -1106,7 +1106,7 @@ impl Data<'_> {
         let tokens = &self.import_tokens()[..];
         let found = (0..tokens.len().saturating_sub(3)).find_map(|i| {
             let is_import = tokens.is_ident(i, "import")
-                && tokens.is_ident(i + 1, alias)
+                && tokens.ident(i + 1).is_some_and(|name| equal(name, alias))
                 && tokens.is_ident(i + 2, "from");
             self.module_path(tokens.string(i + 3).filter(|_| is_import)?)
         });

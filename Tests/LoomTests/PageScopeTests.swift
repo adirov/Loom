@@ -4,6 +4,16 @@ import LoomCompiler
 import LoomBridge
 
 final class PageScopeTests: XCTestCase {
+    func testStandaloneActionsAndReadsUseOnePage() throws {
+        let document = try LoomCompiler.compile("state n = 1\nRect().height(n)\non add() { n = n + 1 }")
+        let runtime = LoomRuntime(document: document, trust: .app)
+        let page = try XCTUnwrap(runtime.pageSession)
+        XCTAssertTrue(runtime.handle("add"))
+        XCTAssertEqual(page.read(0), .int(2))
+        XCTAssertTrue(runtime.set(slot: 0, .int(3)))
+        XCTAssertEqual(page.read(0), runtime.value(of: "n"))
+    }
+
     func testScopeBelongsToOneLivePage() throws {
         let document = try LoomCompiler.compile(#"VStack { Rect().frame(height: 10).id("label") Rect().frame(height: 10).id("label") }.id("stack")"#)
         let first = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))

@@ -248,6 +248,7 @@ extension LoomNativeContainerView {
 }
 
 public final class LoomModalView: LoomPresentationSlot, ModalHost {
+    var anchorPending: Bool { popover?.source?.rustPage?.awaitingResize == true }
     public struct WindowTarget {
         public let window: NSWindow
         public let parent: NSView?

@@ -146,7 +146,8 @@ private final class ArrivingPicture {
     let key: LoomSourceImageKey, request = LoomImageRequestSlot<CGImage?>()
     private(set) weak var source: LoomImageSource?, shown: CGImage?
     init(_ key: LoomSourceImageKey, from source: LoomImageSource, on layer: CALayer, showing previous: CGImage?, shade: @escaping (CGImage) -> CGImage?) {
-        (self.key, self.source) = (key, source)
+        (self.key, self.source, shown) = (key, source, previous)
+        layer.contents = previous
         request.load({ update in
             LoomImageLoad.withLoading(nil, showing: previous) { source.loadImage(key.name, size: CGSize(width: key.width, height: key.height), scale: key.scale, update: update) }
         }) { [weak self, weak layer, weak previous] image, animated in
@@ -157,7 +158,6 @@ private final class ArrivingPicture {
             if layer.superlayer != nil { LoomFrameCommit.shaderContentsChanged?() }
             if animated { let fade = CABasicAnimation(keyPath: "contents"); fade.duration = LoomSourceImageState<CGImage>.arrivalFade; layer.add(fade, forKey: "contents") }
         }
-        if shown == nil { layer.contents = nil }
     }
     deinit { request.cancel() }
 }
@@ -820,7 +820,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
 
     var clock: (() -> TimeInterval)?
-    private var frameTime: TimeInterval { clock?() ?? view.frameClock.flatMap { $0.manual ? $0.frameTarget : nil } ?? Date().timeIntervalSince1970 }
+    private var frameTime: TimeInterval { clock?() ?? view.frameClock?.manualTarget ?? Date().timeIntervalSince1970 }
     private func surfaceValues(_ s: Surface) -> [Value] {
         var base: [Value] = [.double(Double(s.size.width)), .double(Double(s.size.height)), .double(frameTime), .double(1), .double(Double(s.scale)), .int(s.flags), .null, .int(s.resources)]
         if s.hasInsets { base += [.double(Double(s.top)), .double(Double(s.bottom))] }
@@ -1867,6 +1867,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
     }
 
+    var awaitingResize: Bool { isLive && surface?.size != view.bounds.size && !view.bounds.isEmpty }
     func surfaceChanged() { if isLive && waiting == nil { sync(.surface) } }
     func flushPendingSync(retiring duration: Double = 0) {
         guard let waiting, waiting.reason != .surface || !view.runtime.hasPendingChanges else { return }
@@ -2076,9 +2077,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
 
     func contextMenu(at point: CGPoint, event: NSEvent, tryText: Bool = true) -> Bool? {
-        if view.runtime.hasPendingChanges { view.updateNow() }
-        let p = view.projectedPoint(fromView: point), text = tryText && view.textMenu != nil
-        guard var r = answer([.string("pageMenu"), .double(p.x), .double(p.y), .bool(text)], geometry: true), let kind = r.byte() else { return nil }
+        let p = view.projectedPoint(fromView: point), text = tryText && view.textMenu != nil, slide = liveSlide()
+        guard isLive, !isWorking, var r = observe([.string("pageMenu"), .double(p.x), .double(p.y), .bool(text), slide.scroll, .double(slide.distance)]), let kind = r.byte() else { return nil }
         if kind == 0 { return false }
         if kind == 1, text {
             if let hit = self.text(at: p), !hit.element.opensMenu, view.openTextMenu(hit.element, event: event, at: point) { return true }
@@ -2091,8 +2091,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         guard kind == 2, let identity = r.integer(8), let node = r.count(), let x = r.double(), let y = r.double(), let frame = r.rect(),
               let segment = r.integer(8), let target = readTarget(&r, node: node), target.style.onMenu != nil else { return nil }
         target.adoptSlot(frame, under: nil)
-        let previous = openingAnchor
-        openingAnchor = target.kind == .text ? self.text(identity: identity) ?? target : target; defer { openingAnchor = previous }
+        let previous = openingTarget
+        openingTarget = (target.kind == .text ? self.text(identity: identity) ?? target : target, identity); defer { openingTarget = previous }
         return view.openMenu(target, event: event, local: CGPoint(x: x, y: y), segment: Int(truncatingIfNeeded: segment))
     }
 
@@ -2194,13 +2194,15 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return answer(query, geometry: true, allowsPending: true, awake: awake)
     }
 
-    private var openingAnchor: Element?
+    private var openingTarget: (element: Element, identity: UInt64)?
+    private var openingAnchor: Element? { openingTarget?.element }
+    func openingIdentity(_ id: String) -> UInt64? { openingAnchor?.style.id == id ? openingTarget?.identity : nil }
     private func openingFrame(_ id: String) -> CGRect? { openingAnchor?.style.id == id && !id.isEmpty ? openingAnchor?.frame : nil }
     fileprivate func dispatchOpening(_ event: NSEvent, _ identity: UInt64, _ target: Element, _ perform: () -> [Int]?) -> [Int]? {
-        let previous = openingAnchor
+        let previous = openingTarget
         view.activeElement = lendRow([.int(Int(truncatingIfNeeded: identity))]) ?? target
         var result: [Int]?
-        LoomOpeningPress.dispatch(event, from: view) { openingAnchor = target; showPress(); result = perform(); openingAnchor = previous }
+        LoomOpeningPress.dispatch(event, from: view) { openingTarget = (target, identity); showPress(); result = perform(); openingTarget = previous }
         return result
     }
 
@@ -2443,31 +2445,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return reader?.byte() == 0
     }
 
-    func menuFrame(_ row: Int) -> CGRect? {
-        guard let page else { return nil }
-        let r = loom_menu_frame(page.id, row)
-        return r.width == 0 ? nil : view.viewRect(fromProjection: CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
-    }
     func menuRows(_ entries: [LoomMenuEntry], at point: CGPoint, highlight: Bool) -> (Int?, Int?) {
         guard let page else { return (nil, nil) }
         let p = view.projectedPoint(fromView: point), hit = loom_menu_rows(page.id, entries.map(\.menuFlags), entries.count, p.x, p.y, highlight)
         return (hit.hovered < 0 ? nil : hit.hovered, hit.highlighted < 0 ? nil : hit.highlighted)
     }
-    func popoverAnchor(_ id: String) -> CGRect? {
-        if let frame = openingFrame(id) { return view.viewRect(fromProjection: frame).intersection(view.visibleRect) }
-        if surface?.size != view.bounds.size { flushPendingSync() }
-        guard let page else { return nil }
-        let slide = liveSlide()
-        if slide.distance != 0 {
-            var reader = observe([.string("popoverAnchor"), .string(id), slide.scroll, .double(slide.distance)])
-            guard let anchor = reader?.rect() else { return nil }
-            let clipped = view.viewRect(fromProjection: anchor).intersection(view.visibleRect)
-            return clipped.isEmpty ? nil : clipped
-        }
-        let r = loom_popover_anchor(page.id, Array(id.utf8), id.utf8.count, .init(view.projectedRect(fromView: view.visibleRect)))
-        return r.width == 0 ? nil : view.viewRect(fromProjection: CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
-    }
-
     private var changesFromRender: Bool { view.runtime.pageSession?.changesFromRender == true && !view.runtime.hasPendingTreeChanges }
     func adoptOpeningFrames() -> Bool {
         guard var reader = answer([.string("openingFrames")], geometry: true, allowsPending: changesFromRender) else { return false }

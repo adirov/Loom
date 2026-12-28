@@ -9,6 +9,7 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
+mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -83,6 +84,9 @@ enum Reason {
     Unavailable = 6,
     Pending = 7,
     TimerLimit = 8,
+    FrameLimit = 9,
+    TimeLimit = 10,
+    ElementLimit = 11,
 }
 
 impl Reason {
@@ -169,6 +173,8 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         nests_glass: flags & 1024 != 0,
         inactive: flags & 64 != 0,
         app_active: flags & 512 != 0,
+        renders_frames: flags & 4096 != 0,
+        layout_only: flags & 8192 != 0,
         rests: flags & 256 != 0,
         fields: fields(value, flags & 128 != 0)?,
         row_keep: match row_keep {
@@ -1257,7 +1263,8 @@ pub(crate) fn open_hosted(
         asker.refuse(reason);
         None
     };
-    keep(
+    let mut reason = None;
+    let answer = keep(
         |_| 0,
         || {
             let (Some(document), Some(access), Some(config)) = (document, trust(access), config)
@@ -1411,6 +1418,15 @@ pub(crate) fn open_hosted(
             });
             match opened {
                 None => refuse("the opening packet is malformed".into()),
+                Some(Err(loom_runtime::session::OpenError::Runtime(loom_runtime::values::Error::Limit(limit)))) => {
+                    reason = Some(match limit {
+                        "frame work" | "instruction limit" => Reason::FrameLimit,
+                        "evaluation time" => Reason::TimeLimit,
+                        "element count" => Reason::ElementLimit,
+                        _ => Reason::Unavailable,
+                    });
+                    refuse(limit.into())
+                }
                 Some(Err(error)) => refuse(format!("{error:?}")),
                 Some(Ok(live)) if live.metrics.missing => {
                     refuse("a text or a picture was not measured".into())
@@ -1418,7 +1434,8 @@ pub(crate) fn open_hosted(
                 Some(Ok(live)) => Some(Mutex::new(Some(live))),
             }
         },
-    )
+    );
+    reason.map_or(answer, Reason::refused)
 }
 
 pub(crate) struct ControlResources<'a> {
@@ -2986,11 +3003,15 @@ pub(crate) mod motion_tests {
     }
 
     pub(crate) fn change(id: u64, time: f64, value: bool) {
+        change_slot(id, time, Input::Bool(value));
+    }
+
+    pub(crate) fn change_slot(id: u64, time: f64, value: Input<'_>) {
         let handle = find::<PageHandle>(id).unwrap();
         let mut guard = handle.lock().unwrap();
         let live = guard.as_mut().unwrap();
         live.surface.now = time;
-        perform(live, live.surface, &[Event::Set(SlotId(0), Input::Bool(value))], &[], Output::Advance).unwrap();
+        perform(live, live.surface, &[Event::Set(SlotId(0), value)], &[], Output::Advance).unwrap();
     }
 
     pub(crate) fn slide(id: u64, time: f64, by: f64) {
@@ -3309,13 +3330,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass, s.renders_frames, s.layout_only])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024, 4096, 8192].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 10]), Some([false; 10])));
-        assert_eq!(read(2047), Some([true; 10]));
+        assert_eq!((read(0), read(16)), (Some([false; 12]), Some([false; 12])));
+        assert_eq!(read(16383), Some([true; 12]));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {

@@ -418,9 +418,9 @@ impl PageLayout {
         for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
             self.entrances.paths.insert_way(&self.layout.tree, e);
         }
-        *wake = self.entrances.active.iter().filter(|(e, _)| self.entrances.interval(**e).is_none()).map(|(&e, moving)| {
-            if self.is_near_view(e, size) { FRAME } else { (moving.end() - stage.time).max(FRAME) }
-        }).reduce(f64::min).or(*wake);
+        *wake = self.entrances.active.iter().filter(|(e, _)| self.entrances.interval(**e).is_none()).filter_map(|(&e, moving)| {
+            if self.is_near_view(e, size) { moving.travels().then_some(FRAME) } else { Some((moving.end() - stage.time).max(FRAME)) }
+        }).chain(*wake).reduce(f64::min);
     }
 }
 

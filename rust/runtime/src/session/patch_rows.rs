@@ -45,6 +45,15 @@ impl Session<'_> {
         field: Option<&str>,
         ops: &[AppliedOp],
     ) {
+        if let Some(positions) = &mut self.frame.edit_positions {
+            for op in ops {
+                match *op {
+                    AppliedOp::Insert(i) | AppliedOp::Remove(i) => positions.push(i),
+                    AppliedOp::Move { from, to } => positions.extend([from, to]),
+                    _ => { positions.clear(); break; }
+                }
+            }
+        }
         let current = &mut self.slot_revisions[slot.0 as usize];
         self.last_list_edit = match (field, ops) {
             (None, [AppliedOp::Replace(i)]) => Some((*i, 1, 1)),

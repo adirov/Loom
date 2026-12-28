@@ -12,6 +12,20 @@ extension LoomBridgeObject {
     }
 }
 
+extension LoomRuntime {
+    package func pagePath(to item: Element, _ paths: inout [ObjectIdentifier: [Value]]) -> [Value]? {
+        let key = ObjectIdentifier(item)
+        if let path = paths[key] { return path }
+        guard let parent = item.parent else { return item === root ? [.int(Int(item.node)), .int(0), .null] : nil }
+        guard var path = pagePath(to: parent, &paths) else { return nil }
+        let keyed = parent.kind == .forEach
+        let ordinal = keyed ? -1 : parent.children.prefix { $0 !== item }.filter { $0.node == item.node }.count
+        path += [.int(Int(item.node)), .int(ordinal), keyed ? item.key : .null]
+        paths[key] = path
+        return path
+    }
+}
+
 public extension LoomDocumentHost {
     var pageSession: any LoomStateSession { runtime }
     func value(of name: String) -> Value? { pageSession.value(of: name) }

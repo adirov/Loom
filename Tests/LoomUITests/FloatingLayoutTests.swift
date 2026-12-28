@@ -59,6 +59,9 @@ final class FloatingLayoutTests: XCTestCase {
         let size = CGSize(width: 112, height: 80)
         XCTAssertNil(source.presentPopover(content, at: "missing", size: size))
         let modal = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, animated: false))
+        let held = try XCTUnwrap(source.popoverLocation("target"))
+        var closed = 0
+        modal.onDisappear = { closed += 1 }
         defer { modal.close(.noneDelayed(0)) }
         XCTAssertEqual(modal.containerFrame, CGRect(x: 0, y: 112, width: 112, height: 80))
         let arrow = try XCTUnwrap(modal.popover?.pointer?.layer)
@@ -83,6 +86,7 @@ final class FloatingLayoutTests: XCTestCase {
         XCTAssertNil(content.superview)
         source.runtime.set("shown", .bool(true))
         source.updateNow()
+        XCTAssertNil(held()); XCTAssertEqual(closed, 1)
         let next = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, animated: false))
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
         XCTAssertTrue(next.isClosing)

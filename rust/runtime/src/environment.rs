@@ -115,8 +115,11 @@ pub struct Environment<'a> {
     strings: HashMap<&'a str, &'a str>,
     translations: Option<std::sync::Arc<Translations>>,
     lookup: Option<std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>>,
+    formatting: Option<std::sync::Arc<Formatting>>,
     facts: HashMap<u8, Vec<Fact<'a>>>,
 }
+
+type Formatting = dyn Fn(Values<'_>, &str, &[Value]) -> Option<String> + Send + Sync;
 
 impl<'a> Environment<'a> {
     pub fn with_snapshot(mut self, read: std::sync::Arc<crate::session::SnapshotRead>) -> Self {
@@ -179,6 +182,14 @@ impl<'a> Environment<'a> {
         lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         self.lookup = Some(std::sync::Arc::new(lookup));
+        self
+    }
+
+    pub fn with_translation_formatting(
+        mut self,
+        formatting: impl Fn(Values<'_>, &str, &[Value]) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.formatting = Some(std::sync::Arc::new(formatting));
         self
     }
 
@@ -421,6 +432,37 @@ impl<'a> Environment<'a> {
             self.translation(key)
                 .map(str::to_owned)
                 .or_else(|| self.lookup.as_ref()?(key))
+        };
+        if let Some(formatting) = &self.formatting
+            && (req.opcode == 61 || req.arguments.len() > 1)
+        {
+            let mut key = v.text(first)?;
+            let mut values = Vec::with_capacity(req.arguments.len());
+            let mut skip = 1;
+            if req.opcode == 61 {
+                let (Value::String(_), Some(n)) =
+                    (first, req.arguments.get(1).and_then(|&n| v.integer(n)))
+                else {
+                    return Ok(Value::Null);
+                };
+                if !key.ends_with("_other") {
+                    key.push_str("_other");
+                }
+                values.push(Value::Int(n));
+                skip = 2;
+            }
+            values.extend(req.arguments.iter().skip(skip).copied());
+            let v = Values {
+                constants: c,
+                arena: a,
+            };
+            if let Some(text) = formatting(v, &key, &values) {
+                return a.string(text);
+            }
+        }
+        let v = Values {
+            constants: c,
+            arena: a,
         };
         let (template, skip) = if req.opcode == 61 {
             let (Value::String(id), Some(n)) =
@@ -695,6 +737,34 @@ impl Host for &Environment<'_> {
 mod image_size_tests {
     use super::*;
     use crate::host::PureHost;
+
+    #[test]
+    fn a_host_that_words_a_key_itself_gets_the_arguments() {
+        let c = Constants::default();
+        let mut arena = Arena::default();
+        let env = Environment::default()
+            .with_translation_lookup(|key| Some(match key {
+                "item_other" => "%d items",
+                _ => key,
+            }.to_owned()))
+            .with_translation_formatting(|values, key, args| match (key, args) {
+                ("votes", &[n]) | ("item_other", &[n]) if values.integer(n) == Some(87) => {
+                    Some(format!("{key} 87"))
+                }
+                _ => None,
+            });
+        for (opcode, key, count, expected) in [
+            (13, "votes", 87, "votes 87"),
+            (61, "item", 87, "item_other 87"),
+            (61, "item", 3, "3 items"),
+        ] {
+            let name = arena.string(key.to_owned()).unwrap();
+            let req = Request { opcode, arguments: &[name, Value::Int(count)] };
+            let label = env.localize(&c, &mut arena, req).unwrap();
+            let values = Values { constants: &c, arena: &arena };
+            assert_eq!(values.text(label).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn hosted_translations_use_raw_templates_and_rust_arguments() {

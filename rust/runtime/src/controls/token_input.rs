@@ -33,6 +33,8 @@ pub struct TokenKey {
 
 struct Places {
     chips: Vec<Frame>,
+    parts: HashMap<TokenKey, u32>,
+    last_part: u32,
     input: Frame,
     height: f64,
     mirrored: bool,
@@ -103,7 +105,7 @@ impl PageLayout {
     }
 
     fn place_tokens(&mut self, session: &Session<'_>, host: &mut impl TextHost) -> Result<()> {
-        self.tokens.places.clear();
+        let mut previous = std::mem::take(&mut self.tokens.places);
         for (instance, node) in session.instances().iter().enumerate() {
             if Kind::from_code(node.kind) != Some(Kind::TokenField) {
                 continue;
@@ -135,7 +137,19 @@ impl PageLayout {
                 width: w,
                 height: 22.,
             });
+            let old = previous.remove(&node.identity);
+            let mut last_part = old.as_ref().map_or(0, |places| places.last_part);
+            let mut parts = HashMap::new();
+            for key in token_keys(session, instance as u32)? {
+                let part = old.as_ref().and_then(|p| p.parts.get(&key)).copied().unwrap_or_else(|| {
+                    last_part = last_part.wrapping_add(1).max(1);
+                    last_part
+                });
+                parts.insert(key, part);
+            }
             let places = Places {
+                parts,
+                last_part,
                 chips: chips.collect(),
                 input: tokens::input(flow.end, width, 0., mirrored),
                 height: flow.height,
@@ -149,7 +163,7 @@ impl PageLayout {
     }
 
     pub(crate) fn follow_token_rooms(&mut self, session: &Session<'_>, resources: u64, host: &mut impl TextHost) -> Result<()> {
-        if self.native_loops || !session.document().facts().has_token_fields {
+        if !session.document().facts().has_token_fields {
             return Ok(());
         }
         let [serial, revision, tree] = self.shape();
@@ -282,6 +296,10 @@ impl PageLayout {
         let stays = |token: u64| !self.tokens.removed.contains(&(field, keys[token as usize]));
         let hit = tokens::hit(point, &all, |token| places.chips[token as usize], clear, false, stays);
         Ok(hit.map(|Hit { token, clear }| (keys[token as usize], clear)))
+    }
+
+    pub(crate) fn token_part(&self, field: InstanceId, key: TokenKey) -> Option<u32> {
+        self.tokens.places.get(&field)?.parts.get(&key).copied()
     }
 
     pub(crate) fn token_frames(&self, session: &Session<'_>, instance: u32) -> Option<TokenFrames> {

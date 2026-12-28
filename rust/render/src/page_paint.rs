@@ -305,7 +305,15 @@ impl<'a> PagePaint<'a> {
                 transform = saved_t;
                 opacity = saved_a;
             }
-            match command.step {
+            let step = match command.step {
+                crate::drawing::Step::Content(crate::runtime::Op::Picture { frame, .. })
+                    if wanted(Kind::Image) && self.instances.get(command.instance as usize).is_some_and(|item| item.kind == Kind::Image as u8) =>
+                {
+                    crate::drawing::Step::Control { kind: Kind::Image, frame }
+                }
+                step => step,
+            };
+            match step {
                 crate::drawing::Step::Group { effect, end } => match effect {
                     crate::drawing::Effect::Transform(_) | crate::drawing::Effect::Project { .. } => {
                         if matches!(effect, crate::drawing::Effect::Project { .. }) {

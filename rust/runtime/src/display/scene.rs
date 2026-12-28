@@ -466,6 +466,12 @@ impl Scene {
         self.bars.get_mut(id).is_some_and(|bar| bar.preview(fraction))
     }
 
+    pub fn linear_bar(&self, id: InstanceId) -> Option<(loom_motion::LinearParts, &[loom_motion::Rect], Option<f64>)> {
+        if !self.bars.is_drawn(id) { return None; }
+        let bar = self.bars.get(id)?;
+        Some((bar.shown?, &bar.ranges, bar.wait))
+    }
+
     pub fn voice_playback(&self, id: InstanceId) -> Option<super::VoicePlayback> {
         self.voices.get(id)?.playback()
     }
@@ -1457,6 +1463,15 @@ impl PageLayout {
             window: None,
             reveal: None,
         }
+    }
+
+    pub fn presentation(&self, e: u32) -> (Shown, [bool; 4]) {
+        let node = self.layout.tree.n(e);
+        let shown = self.movers.shown(e).unwrap_or_else(|| {
+            let effects = self.effects.get(&e).map(Arc::as_ref).unwrap_or(Effects::empty());
+            self.model(e, node.kind, &self.paints[e as usize], effects, self.layer(e, node.frame))
+        });
+        (shown, [self.movers.covers(e), self.movers.moves(e), self.movers.moving_sides(e).is_some(), self.movers.shown_path(e).is_some()])
     }
 
     pub fn shown(&mut self, e: u32, stage: &Stage) -> (Shown, bool) {
@@ -2558,6 +2573,9 @@ impl Traversal<'_> {
         }
         let [x, y] = scope.origin;
         let around = |frame: Frame| Frame { x: frame.x + x, y: frame.y + y, ..frame };
+        if entrance.is_some() && !plays_entry && overlaps(around(layer), scope.clip) {
+            into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+        }
         let arrival = if transforms { self.matching.arriving_frame(e) } else { None };
         let mut content = arrival.unwrap_or_else(|| around(match shown {
             Some(Shown { frame, .. }) => Frame {
@@ -3010,7 +3028,7 @@ impl Traversal<'_> {
                 pen.open(Effect::Capture(frame));
             }
         }
-        let reached = if spread > 0. { touches_margin(room, clip, spread) } else { overlaps(room, clip) };
+        let reached = if spread > 0. || shown.is_some() { touches_margin(room, clip, spread) } else { overlaps(room, clip) };
         let seen = !transparent && !empty(wide)
             && (reached || scope.presenting && self.layout.tree.ink_in_range(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
@@ -3939,7 +3957,7 @@ impl Traversal<'_> {
             self.show_picked_tab(e, tab, inner, grid, into);
         }
         if let Some((views, dy)) = pin {
-            let origin = [scope.origin[0], scope.origin[1] + dy];
+            let origin = [scope.origin[0], scope.origin[1] + dy + self.movers.updates.scrolled.slide[1]];
             for &child in views.as_slice() {
                 self.compose(child, &Scope { origin, ..*scope }, grid, into);
             }

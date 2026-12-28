@@ -158,6 +158,17 @@ pub struct Configured {
 }
 
 impl Configured {
+    pub(crate) fn discover_repository(mut self) -> Result<Self, String> {
+        if self.root.is_none() && self.profile.as_ref().is_some_and(|p| p.name == "Telegram") {
+            let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+            self.root = cwd
+                .ancestors()
+                .find(|path| path.join("packages/Loom/Package.swift").is_file())
+                .map(Path::to_owned);
+        }
+        Ok(self)
+    }
+
     pub fn measured_with(mut self, fonts: Fonts) -> Self {
         self.env.fonts = fonts;
         self

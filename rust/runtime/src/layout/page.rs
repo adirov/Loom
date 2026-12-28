@@ -405,6 +405,7 @@ pub struct PageLayout {
     pub(crate) uncovered_texts: crate::display::UncoveredTexts,
     marked: Option<(InstanceId, MarkedText)>,
     pub(crate) found_marks: crate::display::FoundMarks,
+    pub(crate) host_layers: Map<InstanceId, Vec<crate::display::HostLayer>>,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
@@ -594,6 +595,7 @@ impl Default for PageLayout {
             uncovered_texts: Default::default(),
             marked: None,
             found_marks: Default::default(),
+            host_layers: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
@@ -1120,6 +1122,10 @@ fn hidden(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<crate::disp
 }
 
 impl PageLayout {
+    pub fn tab_pressed(&self) -> bool {
+        self.tabs.is_held()
+    }
+
     pub fn holds_tab(&self) -> bool {
         self.tabs.grabs()
     }
@@ -2409,7 +2415,7 @@ impl PageLayout {
                 let (old, new) = (tree.style_by_id(old_id), tree.style_by_id(new_id));
                 let was_hidden = old.has(flag::HIDDEN);
                 hides = was_hidden != new.has(flag::HIDDEN);
-                if hides && self.movers.updates.records {
+                if hides && (self.movers.updates.records || self.structural_animation > 0.) {
                     self.movers.updates.hidden.push((e, was_hidden));
                 }
                 change = old.parent_change(new, vertical);

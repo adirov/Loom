@@ -346,10 +346,7 @@ extension Screen {
     }
 
     public func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, documentOnly: Bool = false, _ draw: () -> Void) {
-        let media = painter.drawnMedia
-        if documentOnly { painter.drawnMedia = [] }
-        defer { painter.drawnMedia = media }
-        painter.betweenFrames(holdingRaised: holdingRaised, holdingContent: holdingContent, embed: { [unowned self] name, element, canvas, rect, radii, _ in
+        painter.betweenFrames(holdingRaised: holdingRaised, holdingContent: holdingContent, documentOnly: documentOnly, embed: { [unowned self] name, element, canvas, rect, radii, _ in
             if let child = raised[name] {
                 paint(child, in: rect, radii, on: canvas, betweenFrames: true)
                 return true

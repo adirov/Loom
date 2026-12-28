@@ -53,9 +53,15 @@ final class TabGroupTests: ScreenTestCase {
         .record(LoomRecord(["selected": .int(selected), "reorder": .bool(reorder), "hidden": .bool(hidden)]))
     }
 
+    private func wake(_ screen: Screen) -> Double? { screen.drawsRustPage ? screen.hostedPage?.nextWake : screen.painter.wake }
+
+    private func shownMarker(_ screen: Screen, at time: Double) throws -> TabGroup.Marker {
+        try XCTUnwrap(screen.drawsRustPage ? screen.hostedPage?.tabMarker() : screen.painter.tabs?.marker(at: time))
+    }
+
     private func marker(_ screen: Screen, at time: Double) throws -> CGRect {
-        screen.frame(size, scale: 2, time: time)
-        return try XCTUnwrap(screen.painter.tabs).marker(at: time).frame
+        frame(screen, at: time, local: false)
+        return try shownMarker(screen, at: time).frame
     }
 
     private func still(_ body: () throws -> Void) rethrows {
@@ -71,16 +77,13 @@ final class TabGroupTests: ScreenTestCase {
     private func release(_ screen: Screen, _ p: CGPoint) { screen.up(p, button: 0, clicks: 1, modifiers: 0) }
     private func log(_ screen: Screen) -> String { screen.runtime.value(of: "log")?.asString ?? "" }
 
-    private func click(_ screen: Screen, _ p: CGPoint) {
-        press(screen, p)
-        release(screen, p)
-    }
+    private func click(_ screen: Screen, _ p: CGPoint) { press(screen, p); release(screen, p) }
 
     func testTheMarkerRestsUnderTheSelectedTab() throws {
         for selected in 0..<4 {
             let screen = try open(state: ["group": group(selected)])
             XCTAssertEqual(try marker(screen, at: 1), slot(selected))
-            XCTAssertNil(screen.painter.wake)
+            XCTAssertNil(wake(screen))
         }
         XCTAssertEqual(try marker(open(state: ["group": group(9)]), at: 1), slot(3))
         XCTAssertEqual(try marker(open(state: ["group": group(-1)]), at: 1), slot(0))
@@ -91,13 +94,13 @@ final class TabGroupTests: ScreenTestCase {
         let screen = try open(), curve = LoomSlideMotion.curve(over: 0.4)
         screen.runtime.set("group", group(2))
         XCTAssertEqual(try marker(screen, at: 1), slot(0))
-        XCTAssertNotNil(screen.painter.wake)
+        XCTAssertNotNil(wake(screen))
         let there = curve.progress(at: 0.1)
         XCTAssertEqual(try marker(screen, at: 1.1).minX, 4 + 196 * there, accuracy: 1e-6)
         screen.runtime.set("group", group(1))
         XCTAssertEqual(try marker(screen, at: 1.1).minX, 4 + 196 * there, accuracy: 1e-6)
         XCTAssertEqual(try marker(screen, at: 1.6), slot(1))
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
     }
 
     func testReducedMotionMovesTheMarkerAtOnce() throws {
@@ -105,7 +108,7 @@ final class TabGroupTests: ScreenTestCase {
             let screen = try open()
             screen.runtime.set("group", group(3))
             XCTAssertEqual(try marker(screen, at: 1), slot(3))
-            XCTAssertNil(screen.painter.wake)
+            XCTAssertNil(wake(screen))
         }
     }
 
@@ -113,34 +116,23 @@ final class TabGroupTests: ScreenTestCase {
         let screen = try open(state: ["group": group(3)])
         screen.runtime.set("tabs", .list(["a", "b", "c", "d", "e"].map(Value.string)))
         XCTAssertEqual(try marker(screen, at: 1), LoomTabGroupLayout(size: CGSize(width: 400, height: 48), count: 5, scale: 2).itemFrames[3])
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
         let gliding = try open("on fewer() { withAnimation(1) { tabs = [\"a\", \"b\"] } }\n" + Self.bar)
         _ = gliding.runtime.handle("fewer", [])
         XCTAssertEqual(try marker(gliding, at: 1), CGRect(x: 4, y: 4, width: 196, height: 40))
     }
 
+    private var shifted: String { Self.bar.replacingOccurrences(of: "4 + i * 98", with: "i * 90").replacingOccurrences(of: "Rect().frame(width: 98", with: "Image(tabs[i]).frame(width: 80") }
     func testTabsBesideTheirSlotAreDrawnInIt() throws {
-        let screen = try open(Self.bar.replacingOccurrences(of: "4 + i * 98", with: "i * 90").replacingOccurrences(of: "Rect().frame(width: 98", with: "Image(tabs[i]).frame(width: 80"))
-        var drawn: [String: CGRect] = [:]
-        screen.painter.art = { name, canvas, rect in
-            drawn[name] = canvas.t.bounds(rect)
-            return true
-        }
-        screen.frame(size, scale: 2, time: 1)
+        frame(try open(shifted), at: 1, local: false)
         for (index, name) in ["a", "b", "c", "d"].enumerated() { XCTAssertEqual(drawn[name], CGRect(x: 20 + 4 + 98 * CGFloat(index) + 9, y: 14, width: 80, height: 40)) }
     }
 
     func testTabsStayInTheirSlotWhileTheirGroupFadesOut() throws {
-        let source = Self.bar.replacingOccurrences(of: "4 + i * 98", with: "i * 90").replacingOccurrences(of: "Rect().frame(width: 98", with: "Image(tabs[i]).frame(width: 80")
-        let screen = try open(source.replacingOccurrences(of: ".disabled(locked)", with: ".transition(\"|fade/1/linear\").disabled(locked)"))
+        let screen = try open(shifted.replacingOccurrences(of: ".disabled(locked)", with: ".transition(\"|fade/1/linear\").disabled(locked)"))
         screen.runtime.set("shown", .bool(false))
         screen.frame(size, scale: 2, time: 1)
-        var drawn: [String: CGRect] = [:]
-        screen.painter.art = { name, canvas, rect in
-            drawn[name] = canvas.t.bounds(rect)
-            return true
-        }
-        screen.frame(size, scale: 2, time: 1.5)
+        frame(screen, at: 1.5, local: false)
         for (index, name) in ["a", "b", "c", "d"].enumerated() { XCTAssertEqual(drawn[name], CGRect(x: 20 + 4 + 98 * CGFloat(index) + 9, y: 14, width: 80, height: 40)) }
     }
 
@@ -148,11 +140,11 @@ final class TabGroupTests: ScreenTestCase {
         let screen = try open()
         screen.runtime.set("shown", .bool(false))
         screen.frame(size, scale: 2, time: 1)
-        XCTAssertEqual(screen.painter.tabs?.isEmpty, true)
+        XCTAssertEqual(screen.drawsRustPage ? screen.hostedPage?.tabMarker() == nil : screen.painter.tabs?.isEmpty, true)
         screen.runtime.set("shown", .bool(true))
         screen.runtime.set("group", group(2))
         XCTAssertEqual(try marker(screen, at: 2), slot(2))
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
         XCTAssertNil(try open(Self.bar.replacingOccurrences(of: "meta tabGroup = \"tabs\"\n", with: "")).painter.tabs)
     }
 
@@ -181,7 +173,7 @@ final class TabGroupTests: ScreenTestCase {
         press(screen, item(0))
         drag(screen, CGPoint(x: item(0).x + 49 + 1, y: 34))
         XCTAssertEqual(try marker(screen, at: 1), CGRect(x: 4 + 50, y: 4, width: 98, height: 40).insetBy(dx: -8, dy: -8))
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
         drag(screen, item(2))
         drag(screen, item(2))
         release(screen, CGPoint(x: item(3).x, y: 99))
@@ -191,28 +183,23 @@ final class TabGroupTests: ScreenTestCase {
 
     func testThePressedTabGrowsAndTheMarkerRises() throws {
         let screen = try open(Self.bar.replacingOccurrences(of: "Rect().frame(width: 98", with: "Image(tabs[i]).frame(width: 98"))
-        var drawn: [String: CGRect] = [:]
-        screen.painter.art = { name, canvas, rect in
-            drawn[name] = canvas.t.bounds(rect)
-            return true
-        }
         let tab = slot(1).offsetBy(dx: 20, dy: 10), grown = tab.insetBy(dx: -98 * 0.075, dy: -3)
         press(screen, item(1))
-        screen.frame(size, scale: 2, time: 0.1)
-        XCTAssertNotNil(screen.painter.wake)
+        frame(screen, at: 0.1, local: false)
+        XCTAssertNotNil(wake(screen))
         let early = try XCTUnwrap(drawn["b"])
         XCTAssertGreaterThan(early.width, tab.width)
         XCTAssertLessThan(early.width, grown.width)
         XCTAssertEqual(try marker(screen, at: 1), slot(1).insetBy(dx: -8, dy: -8))
-        XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plates.map(\.opacity), [1, 0])
+        XCTAssertEqual(try shownMarker(screen, at: 1).plates.map(\.opacity), [1, 0])
         XCTAssertEqual(try XCTUnwrap(drawn["b"]).minX, grown.minX, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(drawn["b"]).height, grown.height, accuracy: 1e-9)
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
         release(screen, item(1))
         XCTAssertEqual(try marker(screen, at: 2), slot(1))
-        XCTAssertEqual(screen.painter.tabs?.marker(at: 2).plates.map(\.opacity), [0, 0])
+        XCTAssertEqual(try shownMarker(screen, at: 2).plates.map(\.opacity), [0, 0])
         XCTAssertEqual(drawn["b"], tab)
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
     }
 
     func testReducedMotionNeitherGrowsNorRises() throws {
@@ -220,7 +207,7 @@ final class TabGroupTests: ScreenTestCase {
             let screen = try open()
             press(screen, item(2))
             XCTAssertEqual(try marker(screen, at: 1), slot(2))
-            XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plates.map(\.opacity), [0, 0])
+            XCTAssertEqual(try shownMarker(screen, at: 1).plates.map(\.opacity), [0, 0])
             release(screen, item(2))
             XCTAssertEqual(log(screen), "p2;s2;p-1a;")
         }
@@ -233,8 +220,8 @@ final class TabGroupTests: ScreenTestCase {
         screen.frame(size, scale: 2, time: 1)
         try still {
             XCTAssertEqual(try marker(screen, at: 1), slot(0))
-            XCTAssertEqual(screen.painter.tabs?.marker(at: 1).plates.map(\.opacity), [0, 0])
-            XCTAssertNil(screen.painter.wake)
+            XCTAssertEqual(try shownMarker(screen, at: 1).plates.map(\.opacity), [0, 0])
+            XCTAssertNil(wake(screen))
         }
         release(screen, item(2))
         XCTAssertEqual(log(screen), "p0a;p2;p-1;")
@@ -298,16 +285,10 @@ final class TabGroupTests: ScreenTestCase {
         XCTAssertEqual(log(screen), "p0a;r0;p-1a;")
     }
 
-    private var order: [String] = []
-    private var drawn: [String: CGRect] = [:]
+    private var order: [String] = [], drawn: [String: CGRect] = [:]
 
     private func movable(_ selected: Int = 0, adopts: Bool = true, rightToLeft: Bool = false) throws -> Screen {
         let screen = try open(Self.bar.replacingOccurrences(of: "Rect().frame(width: 98", with: "Image(tabs[i]).frame(width: 98"), state: ["group": group(selected, reorder: true)], rightToLeft: rightToLeft)
-        screen.painter.art = { name, canvas, rect in
-            self.order.append(name)
-            self.drawn[name] = canvas.t.bounds(rect).offsetBy(dx: -20, dy: -10)
-            return true
-        }
         screen.emitted = { [weak screen] name, args in
             guard adopts, let screen, let from = args.first?.asInt, let to = args.last?.asInt, var tabs = screen.runtime.value(of: "tabs")?.asList else { return true }
             let selected = tabs[screen.runtime.value(of: "group")?.fields?["selected"]?.asInt ?? 0]
@@ -319,9 +300,15 @@ final class TabGroupTests: ScreenTestCase {
         return screen
     }
 
-    private func frame(_ screen: Screen, at time: Double) {
+    private func frame(_ screen: Screen, at time: Double, local: Bool = true) {
         (order, drawn) = ([], [:])
+        func record(_ name: String, _ rect: CGRect) {
+            order.append(name)
+            drawn[name] = local ? rect.offsetBy(dx: -20, dy: -10) : rect
+        }
+        if !screen.drawsRustPage { screen.painter.art = { record($0, $1.t.bounds($2)); return true } }
         screen.frame(size, scale: 2, time: time)
+        if screen.drawsRustPage { screen.hostedPage?.presentedArt()?.forEach { record($0.name, $0.place.bounds(CGRect(origin: .zero, size: $0.size))) } }
     }
 
     private func lift(_ screen: Screen, _ index: Int, to p: CGPoint) {
@@ -338,17 +325,17 @@ final class TabGroupTests: ScreenTestCase {
         frame(screen, at: 1.1)
         XCTAssertEqual(drawn["a"], slot(1).offsetBy(dx: 30, dy: 0))
         XCTAssertEqual(order, ["b", "c", "d", "a"])
-        XCTAssertNotNil(screen.painter.wake)
+        XCTAssertNotNil(wake(screen))
         let passed = LoomCurve(kind: .timing("easeOut"), duration: 0.22, delay: 0).progress(at: 0.1)
         XCTAssertEqual(try XCTUnwrap(drawn["b"]).minX, 4 + 98 * (1 - passed), accuracy: 1e-6)
-        var marker = try XCTUnwrap(screen.painter.tabs).marker(at: 1.1)
+        var marker = try shownMarker(screen, at: 1.1)
         XCTAssertEqual(marker.pill, 0)
         XCTAssertEqual(marker.plates.map(\.opacity), [0, 1])
         XCTAssertEqual(marker.plates[1].frame, slot(1).offsetBy(dx: 30, dy: 0).insetBy(dx: -8, dy: -8))
         XCTAssertEqual(marker.plates[1].radius, 28)
         frame(screen, at: 2)
         XCTAssertEqual(drawn["b"], slot(0))
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
         XCTAssertEqual(log(screen), "p0a;p-1;")
 
         release(screen, CGPoint(x: item(1).x + 30, y: 34))
@@ -357,7 +344,7 @@ final class TabGroupTests: ScreenTestCase {
         XCTAssertEqual(drawn, slots("bacd").merging(["a": slot(1).offsetBy(dx: 30, dy: 0)]) { $1 })
         XCTAssertEqual(order.last, "a")
         frame(screen, at: 2.1)
-        marker = try XCTUnwrap(screen.painter.tabs).marker(at: 2.1)
+        marker = try shownMarker(screen, at: 2.1)
         XCTAssertEqual(try XCTUnwrap(drawn["a"]).minX, 4 + 98 + 30 * (1 - passed), accuracy: 1e-6)
         XCTAssertEqual(marker.pill, passed, accuracy: 1e-6)
         XCTAssertEqual(marker.plates[1].opacity, 1 - passed, accuracy: 1e-6)
@@ -365,7 +352,7 @@ final class TabGroupTests: ScreenTestCase {
         XCTAssertEqual(drawn, slots("bacd"))
         XCTAssertEqual(order, ["b", "a", "c", "d"])
         XCTAssertEqual(try self.marker(screen, at: 2.3), slot(1))
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
     }
 
     func testTheMarkerStaysWithTheSelectedTab() throws {
@@ -385,7 +372,7 @@ final class TabGroupTests: ScreenTestCase {
         frame(screen, at: 3)
         XCTAssertEqual(drawn, slots("abcd"))
         XCTAssertEqual(try marker(screen, at: 3.5), slot(0))
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(wake(screen))
     }
 
     func testAShortHoldOrAFixedOrderSelects() throws {
@@ -451,17 +438,17 @@ final class TabGroupTests: ScreenTestCase {
             lift(screen, 0, to: item(2))
             frame(screen, at: 1)
             XCTAssertEqual(drawn, slots("bcad"))
-            let marker = try XCTUnwrap(screen.painter.tabs).marker(at: 1)
+            let marker = try shownMarker(screen, at: 1)
             XCTAssertEqual(marker.frame, slot(2))
             XCTAssertEqual(marker.pill, 1)
             XCTAssertEqual(marker.plates.map(\.opacity), [0, 0])
-            XCTAssertNil(screen.painter.wake)
+            XCTAssertNil(wake(screen))
         }
     }
 
     private func shot(_ source: String, dark: Bool, _ steps: [Options.Step] = [], onTestClock: Bool = false, then: (Screen) throws -> Void = { _ in }) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["group": group(1, reorder: true)])
-        if dark { screen.painter.type.palette = try Palette(file: nil, name: "Night") }
+        if dark { screen.wear(try Palette(file: nil, name: "Night")) }
         if onTestClock { Desktop.draw = { screen.frame(self.size, scale: $0, time: Desktop.ahead) } }
         defer { Desktop.draw = nil }
         let picture = try pictureData(screen, ["--scale", "2"], steps: steps)
@@ -500,7 +487,7 @@ final class TabGroupTests: ScreenTestCase {
         }
         var twin = ""
         let landing = try shot(bar, dark: false, [press, .wait(1), .mouse(3, item(1).x + 5, 34), .wait(1), .mouse(2, item(1).x + 5, 34), .wait(0.1)], onTestClock: true) { screen in
-            let now = Desktop.ahead, tabs = try XCTUnwrap(screen.painter.tabs), marker = tabs.marker(at: now), window = marker.plates.map { $0.frame.offsetBy(dx: 20, dy: 10) }
+            let now = Desktop.ahead, tabs = try XCTUnwrap(screen.painter.tabs), marker = try self.shownMarker(screen, at: now), window = marker.plates.map { $0.frame.offsetBy(dx: 20, dy: 10) }
             let shown = try ["a", "c", "d", "b"].map { tab in
                 let e = try XCTUnwrap(screen.element(withId: "tabs.item." + tab)), pose = tabs.pose(of: e, at: now)?.pose ?? TabGroupPoses.Pose()
                 return "\(tile).scale(\(pose.scale)).offset(x: \(e.frame.minX + 20 + pose.offset), y: 24)"

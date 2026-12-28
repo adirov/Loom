@@ -1457,6 +1457,53 @@ static double playedFraction(CAAnimation *animation, double now) {
     return cubicComponent((low + high) / 2, a[1], b[1]);
 }
 
+static void changePicture(CALayer *layer, id image, double duration) {
+    double now = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"contents"];
+    fade.duration = duration;
+    fade.beginTime = now;
+    fade.fromValue = layer.contents;
+    fade.toValue = image;
+    CABasicAnimation *prior = (CABasicAnimation *)[layer animationForKey:@"contents"];
+    if ([prior isKindOfClass:CABasicAnimation.class] && prior.toValue == fade.fromValue) {
+        double played = playedFraction(prior, now);
+        if (prior.fromValue == image) {
+            fade.timeOffset = (1 - played) * duration;
+            fade.speed = MAX(played, 0.0001);
+        } else if (played < 1) {
+            CALayer *held = CALayer.layer;
+            held.frame = layer.bounds;
+            held.contents = layer.contents;
+            held.contentsScale = layer.contentsScale;
+            held.contentsCenter = layer.contentsCenter;
+            held.contentsGravity = layer.contentsGravity;
+            held.cornerRadius = layer.cornerRadius;
+            held.masksToBounds = layer.masksToBounds;
+            held.compositingFilter = @"plusL";
+            CABasicAnimation *blend = [prior copy];
+            blend.speed = 0;
+            blend.timeOffset = played * blend.duration;
+            [held addAnimation:blend forKey:@"contents"];
+            [layer removeAnimationForKey:@"contents"];
+            [layer insertSublayer:held atIndex:0];
+            [CATransaction begin];
+            [CATransaction setCompletionBlock:^{ [held removeFromSuperlayer]; }];
+            CABasicAnimation *out = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            out.duration = duration;
+            out.beginTime = now;
+            out.fromValue = @1;
+            out.toValue = @0;
+            held.opacity = 0;
+            [held addAnimation:out forKey:@"retire"];
+            fade.fromValue = CFBridgingRelease(bgraImage([NSMutableData dataWithLength:4], 1, 1));
+            [layer addAnimation:fade forKey:@"contents"];
+            [CATransaction commit];
+            return;
+        }
+    }
+    [layer addAnimation:fade forKey:@"contents"];
+}
+
 static void changeDigit(CALayer *layer, const LayerStyle *s) {
     if (!layer.superlayer || !layer.contents) return;
     double now = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
@@ -2916,18 +2963,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
                 LoomMacImagePaint *p = prepared;
                 if (s->kind == LoomMacResourcePicture && s->args[1] > 0 && p->_image && !p->_overlay && layer.contents && layer.contents != (__bridge id)p->_image) {
-                    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"contents"];
-                    fade.duration = s->args[1];
-                    fade.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
-                    fade.fromValue = layer.contents;
-                    fade.toValue = (__bridge id)p->_image;
-                    CABasicAnimation *prior = (CABasicAnimation *)[layer animationForKey:@"contents"];
-                    if ([prior isKindOfClass:CABasicAnimation.class] && prior.fromValue == fade.toValue && prior.toValue == fade.fromValue) {
-                        double played = playedFraction(prior, fade.beginTime);
-                        fade.timeOffset = (1 - played) * fade.duration;
-                        fade.speed = MAX(played, 0.0001);
-                    }
-                    [layer addAnimation:fade forKey:@"contents"];
+                    changePicture(layer, (__bridge id)p->_image, s->args[1]);
                     if (dl) dl->_dirty |= LoomDirtyUnpoolable;
                 }
                 CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;

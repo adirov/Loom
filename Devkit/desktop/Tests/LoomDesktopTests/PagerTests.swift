@@ -111,12 +111,10 @@ final class PagerTests: ScreenTestCase {
 
     private func places(_ screen: Screen, after seconds: Double, in size: CGSize? = nil) -> [String: CGRect] {
         var shown: [String: CGRect] = [:]
-        screen.draw { name, canvas, rect in
-            shown[name] = canvas.t.bounds(rect)
-            return true
-        }
+        if !screen.drawsRustPage { screen.draw { shown[$0] = $1.t.bounds($2); return true } }
         time += seconds
         screen.frame(size ?? self.size, scale: 1, time: time)
+        if screen.drawsRustPage { screen.hostedPage?.presentedArt()?.forEach { shown[$0.name] = $0.place.bounds(CGRect(origin: .zero, size: $0.size)) } }
         return shown
     }
 

@@ -46,6 +46,11 @@ final class PageMeasurementTests: XCTestCase {
         let session = try XCTUnwrap(runtime.pageSession), page = try XCTUnwrap(session.handle)
         XCTAssertTrue(session.render([.int(200), .int(90), .int(1), .int(1), .int(1), .int(0), .null, .int(0)], []))
         let stamp = try page.present(page.scope(), success: true)
+        var anchor = page.observe([.string("popoverAnchor"), .string("right"), .null, .double(0), .null])
+        XCTAssertEqual(anchor?.integer(8), stamp.generation)
+        XCTAssertNotNil(anchor?.integer(8))
+        XCTAssertEqual(anchor?.rect(), CGRect(x: 100, y: 0, width: 100, height: 90))
+        XCTAssertNil(page.observe([.string("popoverAnchor"), .string("part"), .null, .double(0), .null]))
         func part(_ scope: Value) -> CGRect? {
             var reader = page.observe([.string("motionRow"), scope, .int(1), .string("part"), .null, .double(0)])
             guard reader?.integer(8) != nil, let frame = reader?.rect(), reader?.rect() == frame, reader?.isAtEnd == true else { return nil }

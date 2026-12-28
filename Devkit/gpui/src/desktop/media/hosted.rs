@@ -24,6 +24,24 @@ pub fn loom_image_create() -> u32 {
 }
 
 #[ffi_export]
+pub fn loom_image_preserve(source: u32, previous: u32) -> u32 {
+    let pixels = STORE.with_borrow(|s| {
+        let pixels = s.items.get(source.checked_sub(1)? as usize)?.pixels.as_ref()?;
+        Some(Pixmap { width: pixels.width, height: pixels.height, image: pixels.image.clone() })
+    });
+    let Some(pixels) = pixels else { return 0 };
+    if previous != 0 {
+        return STORE.with_borrow_mut(|s| {
+            hosted(&mut s.items, previous).map(|slot| slot.pixels.as_ref().is_some_and(|old| std::sync::Arc::ptr_eq(&old.image, &pixels.image)))
+        }).map_or(0, |same| if same || install(previous, pixels) { previous } else { 0 });
+    }
+    let id = loom_image_create();
+    if install(id, pixels) { return id; }
+    loom_image_close(id);
+    0
+}
+
+#[ffi_export]
 pub fn loom_image_push(id: u32, width: u32, height: u32, rgba: Option<slice::Ref<'_, u8>>) -> bool {
     let Some(rgba) = rgba else { return false };
     let sides = 1..=MAX_SIDE;
@@ -173,6 +191,29 @@ mod tests {
         assert_eq!((loom_image_width(id), loom_image_height(id)), (2, 1));
         assert_eq!(shown(id).unwrap(), [9, 8, 7, 255, 1, 1, 1, 255]);
         STORE.with_borrow(|s| assert!(!s.items[0].needs(0)));
+        reset();
+    }
+
+    #[test]
+    fn artwork_shares_a_frame_but_keeps_its_own_handle_until_released() {
+        let _guard = exclusive();
+        reset();
+        let source = loom_image_create();
+        assert_eq!(loom_image_preserve(source, 0), 0);
+        assert!(push(source, 1, 1, &[1, 2, 3, 255]));
+        let slot = loom_image_preserve(source, 0);
+        assert_ne!(source, slot);
+        assert!(shares_pixels(source, slot));
+        let stamp = super::super::loom_image_stamp(slot);
+        assert_eq!(loom_image_preserve(source, slot), slot);
+        assert_eq!(super::super::loom_image_stamp(slot), stamp);
+        assert!(push(source, 1, 1, &[3, 4, 5, 255]));
+        assert_eq!(shown(slot).unwrap(), [3, 2, 1, 255]);
+        assert_eq!(loom_image_preserve(source, slot), slot);
+        loom_image_close(source);
+        assert_eq!(shown(slot).unwrap(), [5, 4, 3, 255]);
+        assert_eq!(loom_image_preserve(source, slot), 0);
+        loom_image_close(slot);
         reset();
     }
 

@@ -18,7 +18,7 @@ from pathlib import Path
 from corpus import uses_telegram
 from first_causes import first_cause, page_name, projection_directory, visible
 from picture_catalog import catalog_for
-from swift_frames import cache_path, default_store, linked_libraries, populate
+from swift_frames import UncacheableAssetTree, cache_path, default_store, linked_libraries, populate
 
 
 @contextmanager
@@ -263,6 +263,15 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(
     except OSError as exc:
         return dict(result, error=str(exc))
 
+    def cache_for(command, environment):
+        if store:
+            try:
+                return cache_path(store, command, environment, libraries)
+            except UncacheableAssetTree:
+                # The recorder can resolve its own resources; do not cache an
+                # incomplete fingerprint or scan outside the declared trees.
+                pass
+
     def drawing_replies(scale, environment, hosts, mode):
         command = [swift, mode, bundle, str(scale), hosts] if mode == "pixels" else [swift, mode, bundle, hosts]
 
@@ -277,8 +286,7 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(
                 with hosts.open("rb") as source:
                     shutil.copyfileobj(source, output)
 
-        if store:
-            key = cache_path(store, [swift, "pixels", bundle, str(scale)], environment, libraries)
+        if key := cache_for([swift, "pixels", bundle, str(scale)], environment):
             cached = key.with_suffix(f".{mode}.gz")
             populate(cached, record)
             if not hosts.exists():
@@ -370,14 +378,14 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(
                 with capture(command, timeout, environment) as stream:
                     save_frames(stream, output, steps, scale, signature)
 
-            if store:
-                cached = cache_path(store, command, environment, libraries)
+            cached = cache_for(command, environment)
+            if cached:
                 populate(cached, record)
             with ExitStack() as stack:
                 right = stack.enter_context(capture([rust, bundle, hosts, str(scale)], timeout, dict(environment, LOOM_PROOF_DRAWING_HOSTS="1") if drawn else environment, events))
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
-                left = stack.enter_context(gzip.open(cached, "rb") if store else capture(command, timeout, environment))
+                left = stack.enter_context(gzip.open(cached, "rb") if cached else capture(command, timeout, environment))
                 outcome = compare(left, right, steps, scale, sizes, signature, count_pixels=count_pixels)
                 if outcome["status"] == "different" and "differences" not in outcome:
                     raise Difference(outcome)

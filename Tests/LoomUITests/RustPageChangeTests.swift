@@ -2387,6 +2387,17 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testLateHostedPictureFactoryReplacesTheMissingAnswerOnce() throws {
+        var asks = 0
+        let (view, _) = try makeHostedView(#"Media("still").frame(width: 40, height: 40)"#, state: [:], size: CGSize(width: 44, height: 44), layers: { _ in asks += 1; return nil })
+        let picture = CALayer()
+        view.hostedLayers = { _ in asks += 1; return LoomHostedArtwork(picture, playsMedia: false) }
+        view.updateNow(); flush(view)
+        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertNotNil(picture.superlayer)
+        XCTAssertEqual(asks, 2)
+    }
+
     func testHostedMediaDoesNotRequestSwiftDrawing() throws {
         try withTrialLog { url in
             try withHostedPicture { view, check in

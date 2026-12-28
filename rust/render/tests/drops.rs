@@ -55,6 +55,8 @@ const SURFACE: Surface = Surface {
     row_keep: None,
     resources: 0,
     accessibility: false,
+    renders_frames: false,
+    layout_only: false,
 };
 
 const SEEN: u32 = 0;

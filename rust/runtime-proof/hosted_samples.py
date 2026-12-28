@@ -59,5 +59,5 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--missing-pictures", action="store_true")
     args = parser.parse_args()
-    with args.results.open() as rows:
+    with args.results.open(encoding="utf-8") as rows:
         prepare_samples(map(json.loads, rows), args.output, args.missing_pictures)

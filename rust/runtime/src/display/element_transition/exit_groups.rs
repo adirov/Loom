@@ -273,7 +273,11 @@ pub struct ExitGroups {
     contents: Vec<usize>,
     turned: Vec<(u32, [f64; 2])>,
     turning: Vec<(Range<usize>, u32, [f64; 2])>,
-    origins: crate::hashing::Map<u32, [f64; 2]>,
+    origin_round: u32,
+    origins: Vec<(u32, [f64; 2])>,
+    origin_chain: Vec<u32>,
+    row_slots: Vec<(u32, u32)>,
+    row_values: Vec<Row>,
     leaving_hosts: Vec<u32>,
     screen: Option<(InstanceId, Size, Grid)>,
     pub time: f64,
@@ -302,7 +306,7 @@ impl PageLayout {
         time: f64,
         fill: Option<Frame>,
     ) -> Option<ExitScale> {
-        if self.movers.motions.is_empty() {
+        if self.movers.runs == 0 {
             return None;
         }
         let t = match command.step {
@@ -351,23 +355,31 @@ impl PageLayout {
         ExitScale::capture(track, time, [center.tx, center.ty])
     }
 
-    fn exit_geometry(&self, element: u32, frame: Frame, commands: &[Command], departure: &Departure) -> Option<Box<ExitPlacement>> {
-        if self.movers.motions.is_empty() || !self.movers.motions.contains_key(&element) {
+    fn exit_geometry(
+        &self,
+        element: u32,
+        frame: Frame,
+        commands: &[Command],
+        departure: &Departure,
+        shown: Option<(Frame, Turn)>,
+        arriving: Option<Frame>,
+    ) -> Option<Box<ExitPlacement>> {
+        if self.movers.runs == 0 || !self.movers.has_exit_geometry(element) {
             return None;
         }
         let kind = self.layout.tree.n(element).kind;
         if !matches!(kind, Kind::HStack | Kind::VStack | Kind::ZStack)
-            || self.entrances.active.contains_key(&element)
-            || self.matching.arriving_frame(element).is_some()
+            || arriving.is_some()
+            || (!self.entrances.active.is_empty() && self.entrances.active.contains_key(&element))
             || self.effects.get(&element)?.motions.as_ref()?.scrub.is_some()
         {
             return None;
         }
         let traits = self.traits(element, kind);
         let motion = self.movers.exit_geometry(&self.layout.tree, element, &traits)?;
-        let shown = self.movers.shown(element)?;
-        let origin = [frame.x - shown.frame.x, frame.y - shown.frame.y];
-        let captured = ExitPlacement::placed(frame, shown.turn, traits.anchor)?.inverse()?;
+        let (shown_frame, shown_turn) = shown?;
+        let origin = [frame.x - shown_frame.x, frame.y - shown_frame.y];
+        let captured = ExitPlacement::placed(frame, shown_turn, traits.anchor)?.inverse()?;
         let fades_without_distortion = match &departure.style {
             ExitStyle::Fade(_) | ExitStyle::OnlyMoved => true,
             ExitStyle::Side(text, _) => {
@@ -375,7 +387,7 @@ impl PageLayout {
                 matches!(side.name, "fade" | "opacity") && side.blur.is_none()
             }
         };
-        let shadow = fades_without_distortion.then(|| self.exit_image_shadow(element, shown.frame, commands)).flatten();
+        let shadow = fades_without_distortion.then(|| self.exit_image_shadow(element, shown_frame, commands)).flatten();
         Some(Box::new(ExitPlacement { motion, origin, anchor: traits.anchor, captured, shadow }))
     }
 
@@ -405,7 +417,7 @@ impl PageLayout {
     }
 
     fn exit_fade(&self, commands: &[Command], time: f64) -> Option<ExitOpacity> {
-        if self.movers.motions.is_empty() {
+        if self.movers.runs == 0 {
             return None;
         }
         let leaf = commands.last()?;
@@ -430,6 +442,9 @@ impl PageLayout {
     }
 
     fn exit_color(&self, commands: &[Command], time: f64) -> Option<ExitColor> {
+        if self.movers.runs == 0 {
+            return None;
+        }
         let (leaf, around) = commands.split_last()?;
         let Step::Fill { color, .. } = leaf.step else { return None };
         if around.iter().any(|c| !matches!(c.step, Step::Group { .. })) {
@@ -552,16 +567,15 @@ impl PageLayout {
         if fades && curve.is_some() { WayOut::Own } else { WayOut::Timed }
     }
 
-    fn placed_frame(&self, element: u32) -> Frame {
-        let own = self.layout.tree.n(element).frame;
-        match self.movers.shown(element) {
-            Some(shown) => {
+    fn placed_frame_with(&self, element: u32, own: Frame, shown: Option<(Frame, Turn)>) -> Frame {
+        match shown {
+            Some((shown_frame, _)) => {
                 let layer = self.layer(element, own);
                 Frame {
-                    x: own.x + shown.frame.x - layer.x,
-                    y: own.y + shown.frame.y - layer.y,
-                    width: own.width + shown.frame.width - layer.width,
-                    height: own.height + shown.frame.height - layer.height,
+                    x: own.x + shown_frame.x - layer.x,
+                    y: own.y + shown_frame.y - layer.y,
+                    width: own.width + shown_frame.width - layer.width,
+                    height: own.height + shown_frame.height - layer.height,
                 }
             }
             None => own,
@@ -589,51 +603,68 @@ impl PageLayout {
         std::iter::successors(self.layout.tree.host(element), |&e| self.layout.tree.host(e)).find(|&e| self.element_needs_layer(e))
     }
 
+    #[inline]
+    fn content_origin_step(&self, element: u32, include_offsets: bool) -> ([f64; 2], bool) {
+        let tree = &self.layout.tree;
+        let node = tree.n(element);
+        if node.kind.transparent() {
+            return ([0., 0.], false);
+        }
+        let arrival = self.matching.arriving_frame(element);
+        let shown = if arrival.is_none() || include_offsets {
+            self.movers.shown_pose(element)
+        } else {
+            None
+        };
+        let frame = arrival.unwrap_or_else(|| self.placed_frame_with(element, node.frame, shown));
+        let offset = if include_offsets {
+            shown.map_or_else(|| self.turn(element), |(_, turn)| turn).offset
+        } else {
+            [0.; 2]
+        };
+        let mut delta = [frame.x + offset[0], frame.y + offset[1]];
+        if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+            let scroll = tree.offset(element);
+            let slide = self.movers.updates.slide(element);
+            delta[0] -= scroll.x + slide[0];
+            delta[1] -= scroll.y + slide[1];
+        }
+        (delta, arrival.is_some())
+    }
+
     fn content_origin(&self, mut element: u32, include_offsets: bool) -> [f64; 2] {
         let tree = &self.layout.tree;
         let mut origin = [0., 0.];
         while element != NIL {
-            let node = tree.n(element);
-            if !node.kind.transparent() {
-                let arrival = self.matching.arriving_frame(element);
-                let frame = arrival.unwrap_or_else(|| self.placed_frame(element));
-                let offset = if include_offsets {
-                    self.movers.shown(element).map_or_else(|| self.turn(element), |shown| shown.turn).offset
-                } else {
-                    [0.; 2]
-                };
-                origin[0] += frame.x + offset[0];
-                origin[1] += frame.y + offset[1];
-                if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
-                    let offset = tree.offset(element);
-                    let slide = self.movers.updates.slide(element);
-                    origin[0] -= offset.x + slide[0];
-                    origin[1] -= offset.y + slide[1];
-                }
-                if arrival.is_some() {
-                    break;
-                }
+            let (delta, stops) = self.content_origin_step(element, include_offsets);
+            origin[0] += delta[0];
+            origin[1] += delta[1];
+            if stops {
+                break;
             }
-            element = node.parent;
+            element = tree.n(element).parent;
         }
         origin
     }
 
-    fn turned_frame(&self, element: u32, frame: Frame) -> Frame {
-        let turn = self.movers.shown(element).map_or_else(|| self.turn(element), |shown| shown.turn);
-        if turn == Turn::STILL || self.matching.arriving_frame(element).is_some() {
+    #[inline]
+    fn turned_frame_with(&self, element: u32, frame: Frame, shown: Option<(Frame, Turn)>, arriving: Option<Frame>) -> Frame {
+        let turn = shown.map_or_else(|| self.turn(element), |(_, turn)| turn);
+        if turn == Turn::STILL || arriving.is_some() {
             return frame;
+        }
+        if turn.angle == 0.0 && turn.scale == [1.0, 1.0] {
+            return Frame { x: frame.x + turn.offset[0], y: frame.y + turn.offset[1], ..frame };
         }
         let [x, y] = self.pivot(element, frame);
         let placed = self.turned(element, turn, frame).bounds(Frame { x, y, width: 0., height: 0. });
         Frame { x: frame.x + placed.x - x, y: frame.y + placed.y - y, ..frame }
     }
 
-    fn shown_frame_at(&self, element: u32, origin: [f64; 2]) -> Frame {
-        let tree = &self.layout.tree;
-        let own = tree.n(element).frame;
+    fn shown_frame_at_with(&self, element: u32, origin: [f64; 2], shown: Option<(Frame, Turn)>, arriving: Option<Frame>) -> Frame {
+        let own = self.layout.tree.n(element).frame;
         let layer = self.layer(element, own);
-        if let Some(arrival) = self.matching.arriving_frame(element) {
+        if let Some(arrival) = arriving {
             return Frame {
                 x: arrival.x + (layer.x - own.x),
                 y: arrival.y + (layer.y - own.y),
@@ -641,26 +672,10 @@ impl PageLayout {
                 height: (arrival.height + (layer.height - own.height)).max(0.),
             };
         }
-        let mut frame = self.movers.shown(element).map_or(layer, |shown| shown.frame);
+        let mut frame = shown.map_or(layer, |(frame, _)| frame);
         frame.x += origin[0];
         frame.y += origin[1];
         frame
-    }
-
-    fn row_around(&self, mut e: u32) -> Option<Row> {
-        let tree = &self.layout.tree;
-        loop {
-            let parent = tree.n(e).parent;
-            if parent == NIL {
-                return None;
-            }
-            if tree.is_lazy(parent) {
-                let key = self.row_key(parent, tree.n(e).row)?;
-                let id = |e| (e, self.identity(e).0);
-                return Some(Row { list: id(parent), child: id(e), key });
-            }
-            e = parent;
-        }
     }
 
     fn left_out_of_sight(&self, row: &Row) -> bool {
@@ -737,21 +752,25 @@ impl ExitGroups {
 
     fn rebuild_leaving_hosts(&mut self) {
         self.leaving_hosts.clear();
+        let mut last_host = NIL;
+        let mut last_parent = NIL;
         for source in &self.sources {
-            if let Some((host, _)) = source.host {
+            if let Some((host, _)) = source.host && host != last_host {
+                last_host = host;
                 self.leaving_hosts.push(host);
             }
-            if let Some((parent, _)) = source.parent {
+            if let Some((parent, _)) = source.parent && parent != last_parent && parent != last_host {
+                last_parent = parent;
                 self.leaving_hosts.push(parent);
             }
         }
         for sample in &self.samples {
-            if let Some(host) = sample.host {
+            if let Some(host) = sample.host && self.leaving_hosts.last() != Some(&host) {
                 self.leaving_hosts.push(host);
             }
         }
         for entry in &self.active {
-            if let Some((parent, _)) = entry.order.parent {
+            if let Some((parent, _)) = entry.order.parent && self.leaving_hosts.last() != Some(&parent) {
                 self.leaving_hosts.push(parent);
             }
         }
@@ -838,7 +857,13 @@ impl ExitGroups {
         self.dressed.clear();
         self.turned.clear();
         self.turning.clear();
-        self.origins.clear();
+        self.row_values.clear();
+        if self.origin_round == u32::MAX {
+            self.origin_round = 0;
+            self.origins.clear();
+            self.row_slots.clear();
+        }
+        self.origin_round += 1;
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.rests && (!s.reduces_motion || self.keeps_ghosts(page)) && page.root() != NIL)
         else {
@@ -1010,7 +1035,7 @@ impl ExitGroups {
             exit.sample(
                 now,
                 |active, mut pose| {
-                    let inside = active.parent.filter(|_| active.host.is_none())
+                    let inside = active.host.or(active.parent)
                         .filter(|&(parent, key)| key != id && !page.present(parent, key) && leaving.iter().any(|&(other, began)| other == key && began > *since))
                         .map(|(_, key)| key);
                     let kept = |host: Host| host.is_none_or(|(parent, key)| page.present(parent, key) || inside == Some(key));
@@ -1078,14 +1103,23 @@ impl ExitGroups {
         self.starts.clear();
         self.contents.clear();
         if tracks {
-            self.memory.ensure(page.layout.tree.nodes.len());
+            let len = page.layout.tree.nodes.len();
+            self.memory.ensure(len);
+            if self.origins.len() < len {
+                self.origins.resize(len, (0, [0., 0.]));
+            }
+            if self.row_slots.len() < len {
+                self.row_slots.resize(len, (0, NIL));
+            }
         }
         let mut pending = std::mem::take(&mut self.pending);
         let mut chain = std::mem::take(&mut self.chain);
         let mut open = std::mem::take(&mut self.open);
         pending.clear();
         open.clear();
-        let tracks_effects = page.matching.watches() || (!self.is_hosted && !page.movers.motions.is_empty());
+        let watches_matching = page.matching.watches();
+        let has_running_motions = page.movers.runs > 0;
+        let tracks_effects = watches_matching || (!self.is_hosted && has_running_motions);
         let mut scope = (0, commands.len(), None, None, None);
         loop {
             let (first, end, host, stop, keeper) = scope;
@@ -1169,8 +1203,9 @@ impl ExitGroups {
                 if !tracks_effects || open.is_empty() {
                     continue;
                 }
-                let is_unseen = self.unseen.binary_search(&start).is_ok();
-                let fade = if self.is_hosted {
+                let is_unseen = !self.unseen.is_empty() && self.unseen.binary_search(&start).is_ok();
+                let tracks_motions = !self.is_hosted && has_running_motions;
+                let fade = if !tracks_motions {
                     None
                 } else if is_unseen {
                     page.movers.channel_track(&page.layout.tree, command.element, Channel::Opacity).map(ExitOpacity::unseen)
@@ -1180,12 +1215,20 @@ impl ExitGroups {
                 let fade = fade.map(|fade| (start..at, fade));
                 let shown = start + usize::from(is_unseen);
                 let command = commands.get(shown).unwrap_or(command);
-                let scaling = commands.get(shown..at).filter(|_| !self.is_hosted).and_then(|steps| {
-                    let ([fill] | [_, fill]) = steps else { return None };
-                    let Step::Fill { shell, .. } = fill.step else { return None };
-                    page.exit_scale(command, (&commands[..start], &self.turned[..turned]), fill.element, now, Some(shell.frame))
-                });
-                let color = commands.get(start..at).filter(|_| !self.is_hosted).and_then(|steps| page.exit_color(steps, now)).map(|color| (start..at, color));
+                let scaling = if tracks_motions {
+                    commands.get(shown..at).and_then(|steps| {
+                        let ([fill] | [_, fill]) = steps else { return None };
+                        let Step::Fill { shell, .. } = fill.step else { return None };
+                        page.exit_scale(command, (&commands[..start], &self.turned[..turned]), fill.element, now, Some(shell.frame))
+                    })
+                } else {
+                    None
+                };
+                let color = if tracks_motions {
+                    commands.get(start..at).and_then(|steps| page.exit_color(steps, now)).map(|color| (start..at, color))
+                } else {
+                    None
+                };
                 for &(_, index) in &open {
                     if let Some(source) = self.sources.get_mut(index as usize) {
                         if command.element != source.element && let Some(scale) = &scaling {
@@ -1193,7 +1236,9 @@ impl ExitGroups {
                         }
                         source.fades.extend(fade.clone());
                         source.colors.extend(color.clone());
-                        if let Some(matched) = page.matched_owner(command.element, source.element) {
+                        if watches_matching
+                            && let Some(matched) = page.matched_owner(command.element, source.element)
+                        {
                             record_matched(&mut source.matched, start..at, matched);
                         }
                     }
@@ -1412,6 +1457,9 @@ impl ExitGroups {
     }
 
     fn settle_turns(&mut self, page: &PageLayout, inside: Range<usize>) {
+        if self.turning.is_empty() {
+            return;
+        }
         let turned = &mut self.turned;
         self.turning.retain(|(range, element, [left, top])| {
             let is_around = range.start <= inside.start && inside.end <= range.end;
@@ -1423,13 +1471,97 @@ impl ExitGroups {
         });
     }
 
+    #[inline]
     fn origin(&mut self, page: &PageLayout, element: u32) -> [f64; 2] {
-        if let Some(&origin) = self.origins.get(&element) {
-            return origin;
+        if element == NIL {
+            return [0., 0.];
         }
-        let origin = page.content_origin(element, true);
-        self.origins.insert(element, origin);
-        origin
+        let round = self.origin_round;
+        if let Some(&(seen, cached)) = self.origins.get(element as usize) && seen == round {
+            return cached;
+        }
+        self.origin_miss(page, element)
+    }
+
+    fn origin_miss(&mut self, page: &PageLayout, element: u32) -> [f64; 2] {
+        let round = self.origin_round;
+        let tree = &page.layout.tree;
+        self.origin_chain.clear();
+        let mut at = element;
+        let mut base = [0., 0.];
+        while at != NIL {
+            if let Some(&(seen, cached)) = self.origins.get(at as usize) && seen == round {
+                base = cached;
+                break;
+            }
+            self.origin_chain.push(at);
+            let node = tree.n(at);
+            if !node.kind.transparent() && page.matching.arriving_frame(at).is_some() {
+                break;
+            }
+            at = node.parent;
+        }
+        for &node_id in self.origin_chain.iter().rev() {
+            let (delta, stops) = page.content_origin_step(node_id, true);
+            if stops {
+                base = delta;
+            } else {
+                base[0] += delta[0];
+                base[1] += delta[1];
+            }
+            if let Some(slot) = self.origins.get_mut(node_id as usize) {
+                *slot = (round, base);
+            }
+        }
+        base
+    }
+
+    #[inline]
+    fn row_around(&mut self, page: &PageLayout, element: u32) -> Option<Row> {
+        let round = self.origin_round;
+        if let Some(&(seen, slot)) = self.row_slots.get(element as usize) && seen == round {
+            return (slot != NIL).then(|| self.row_values[slot as usize]);
+        }
+        self.row_around_miss(page, element)
+    }
+
+    fn row_around_miss(&mut self, page: &PageLayout, element: u32) -> Option<Row> {
+        let round = self.origin_round;
+        let tree = &page.layout.tree;
+        let mut at = element;
+        let (stop, slot) = loop {
+            if let Some(&(seen, slot)) = self.row_slots.get(at as usize) && seen == round {
+                break (at, slot);
+            }
+            let parent = tree.n(at).parent;
+            if parent == NIL {
+                break (NIL, NIL);
+            }
+            if tree.is_lazy(parent) {
+                let slot = match page.row_key(parent, tree.n(at).row) {
+                    Some(key) => {
+                        let id = |e| (e, page.identity(e).0);
+                        let index = self.row_values.len() as u32;
+                        self.row_values.push(Row { list: id(parent), child: id(at), key });
+                        index
+                    }
+                    None => NIL,
+                };
+                if let Some(entry) = self.row_slots.get_mut(at as usize) {
+                    *entry = (round, slot);
+                }
+                break (at, slot);
+            }
+            at = parent;
+        };
+        let mut from = element;
+        while from != stop && from != NIL {
+            if let Some(entry) = self.row_slots.get_mut(from as usize) {
+                *entry = (round, slot);
+            }
+            from = tree.n(from).parent;
+        }
+        (slot != NIL).then(|| self.row_values[slot as usize])
     }
 
     fn source(
@@ -1450,7 +1582,9 @@ impl ExitGroups {
         let departure = self.memory.departure(page, element, instance, index)?;
         let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| self.origin(page, parent));
-        let frame = page.shown_frame_at(element, parent_origin);
+        let shown_pose = page.movers.shown_pose(element);
+        let arriving = page.matching.arriving_frame(element);
+        let frame = page.shown_frame_at_with(element, parent_origin, shown_pose, arriving);
         let (carrier, carrier_origin) = if self.is_hosted {
             let carrier = page.layer_around(element).map(|e| (e, page.identity(e).0));
             (carrier, carrier.map_or([0.; 2], |(carrier, _)| self.origin(page, carrier)))
@@ -1458,19 +1592,26 @@ impl ExitGroups {
             (parent, parent_origin)
         };
         self.settle_turns(page, range.clone());
-        let is_unseen = self.unseen.binary_search(&range.start).is_ok();
+        let is_unseen = !self.unseen.is_empty() && self.unseen.binary_search(&range.start).is_ok();
         let steps = commands.get(range.start + usize::from(is_unseen)..range.end)?;
-        let motion = if let Some(placement) = page.exit_geometry(element, frame, steps, &departure) {
+        let has_running = page.movers.runs > 0;
+        let motion = if !has_running {
+            None
+        } else if let Some(placement) = page.exit_geometry(element, frame, steps, &departure, shown_pose, arriving) {
             Some(ExitMotion::Geometry(placement))
-        } else if !page.movers.motions.is_empty()
+        } else if arriving.is_none()
             && let Some(center) = page.movers.moving_center(&page.layout.tree, element)
-            && page.matching.arriving_frame(element).is_none()
         {
             Some(ExitMotion::Translation(Box::new(Translation { center, from: center.value(now) })))
         } else {
             None
         };
-        let scale = page.exit_scale(steps.first()?, (&commands[..range.start], &self.turned), element, now, None);
+        let scale = if has_running {
+            page.exit_scale(steps.first()?, (&commands[..range.start], &self.turned), element, now, None)
+        } else {
+            None
+        };
+        let row = self.row_around(page, element);
         self.sources.push(Source {
             scale,
             motion,
@@ -1491,9 +1632,9 @@ impl ExitGroups {
             start: range.start,
             end: range.end,
             element,
-            frame: page.turned_frame(element, frame),
+            frame: page.turned_frame_with(element, frame, shown_pose, arriving),
             anchor: page.pivot(element, Frame { x: 0., y: 0., width: 1., height: 1. }),
-            row: page.row_around(element),
+            row,
             departure,
         });
         Some(index)
@@ -1641,3 +1782,60 @@ fn later<'a>(places: &'a [Place], source: &Source) -> impl Iterator<Item = &'a P
     let (host, end) = (source.host.map(|(e, _)| e), source.end);
     places.iter().filter(move |place| place.host == host && place.start >= end).take(TRAIL)
 }
+
+#[cfg(test)]
+mod geometry_cache_tests {
+    use super::*;
+    use crate::display::paint::Pose;
+
+    #[test]
+    fn cached_origin_matches_content_origin_and_refreshes_across_rounds() {
+        let mut page = PageLayout::default();
+        let root = page.layout.tree.create_default(Kind::ZStack);
+        let scroll = page.layout.tree.create_default(Kind::Scroll);
+        let row = page.layout.tree.create_default(Kind::VStack);
+        let bubble = page.layout.tree.create_default(Kind::Rect);
+        for _ in [root, scroll, row, bubble] {
+            page.paints.push(Default::default());
+        }
+        page.layout.tree.set_children(root, &[scroll]);
+        page.layout.tree.set_children(scroll, &[row]);
+        page.layout.tree.set_children(row, &[bubble]);
+        page.layout.tree.put(root, Frame { x: 0., y: 0., width: 400., height: 600. });
+        page.layout.tree.put(scroll, Frame { x: 10., y: 20., width: 380., height: 560. });
+        page.layout.tree.put(row, Frame { x: 0., y: 120., width: 380., height: 64. });
+        page.layout.tree.put(bubble, Frame { x: 24., y: 8., width: 200., height: 48. });
+        page.layout.tree.own_scroll(scroll).offset = crate::layout::tree::Point { x: 0., y: 40. };
+        page.poses.insert(row, Pose { offset: [6., -4.], ..Default::default() });
+
+        let mut groups = ExitGroups::default();
+        groups.origin_round = 1;
+        groups.origins.resize(page.layout.tree.nodes.len(), (0, [0., 0.]));
+        let first = groups.origin(&page, bubble);
+        assert_eq!(first, page.content_origin(bubble, true));
+        assert_eq!(groups.origin(&page, row), page.content_origin(row, true));
+        assert_eq!(groups.origin(&page, bubble), first);
+
+        page.poses.insert(row, Pose { offset: [16., 12.], ..Default::default() });
+        groups.origin_round = 2;
+        assert_eq!(groups.origin(&page, bubble), page.content_origin(bubble, true));
+    }
+
+    #[test]
+    fn turned_frame_with_matches_matrix_bounds_for_offset_and_rotation() {
+        let mut page = PageLayout::default();
+        let e = page.layout.tree.create_default(Kind::Rect);
+        page.paints.push(Default::default());
+        let frame = Frame { x: 40., y: 60., width: 120., height: 50. };
+        let offset_turn = Turn { scale: [1., 1.], angle: 0., offset: [14., -9.] };
+        let fast = page.turned_frame_with(e, frame, Some((frame, offset_turn)), None);
+        assert_eq!(fast, Frame { x: 54., y: 51., ..frame });
+
+        let rotated = Turn { scale: [1., 1.], angle: 45., offset: [10., 5.] };
+        let slow = page.turned_frame_with(e, frame, Some((frame, rotated)), None);
+        let [px, py] = page.pivot(e, frame);
+        let placed = page.turned(e, rotated, frame).bounds(Frame { x: px, y: py, width: 0., height: 0. });
+        assert_eq!(slow, Frame { x: frame.x + placed.x - px, y: frame.y + placed.y - py, ..frame });
+    }
+}
+

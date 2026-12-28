@@ -116,11 +116,23 @@ impl Library {
         if let Some(asker) = self.asker {
             let environment = environment.with_owned_fact_host(HOSTED_OPS, self.clone());
             if self.lookup {
-                environment.with_translation_lookup(move |key| {
-                    asker.ask_with(super::host::TRANSLATION, &mut key.as_bytes().to_vec(), |reply| {
-                        String::from_utf8(reply.to_vec()).ok()
+                environment
+                    .with_translation_lookup(move |key| {
+                        asker.ask_with(super::host::TRANSLATION, &mut key.as_bytes().to_vec(), |reply| {
+                            String::from_utf8(reply.to_vec()).ok()
+                        })
                     })
-                })
+                    .with_translation_formatting(move |values, key, args| {
+                        let mut request = Writer(Vec::new());
+                        request.string(key)?;
+                        request.count(args.len())?;
+                        for &arg in args {
+                            request.value(values, arg, 0)?;
+                        }
+                        asker.ask_with(super::host::FORMATTED, &mut request.0, |reply| {
+                            String::from_utf8(reply.to_vec()).ok()
+                        })
+                    })
             } else {
                 environment
             }

@@ -115,3 +115,56 @@ fn validation_checks_slots_actions_and_mocked_libraries() {
             .contains("unexpected token after test expression")
     );
 }
+
+#[test]
+fn equivalent_slot_names_merge_records_across_scenario_layers() {
+    let mocks = Scenarios::json(
+        br#"{
+            "state":{"caf\u00e9":{"name":"Ann","age":30}},
+            "update":{"\u212a":{"open":true}},
+            "scenarios":{"wide":{
+                "state":{"cafe\u0301":{"age":31}},
+                "update":{"K":{"count":2}}
+            }}
+        }"#,
+    )
+    .unwrap();
+    let wide = mocks.resolve("wide").unwrap();
+    assert_eq!(wide.state.len(), 1);
+    assert_eq!(wide.state["café"].string("name"), Some("Ann"));
+    assert_eq!(wide.state["café"].integer("age"), Some(31));
+    assert_eq!(wide.update.len(), 1);
+    assert_eq!(wide.update["\u{212a}"].field("open"), &Value::Bool(true));
+    assert_eq!(wide.update["\u{212a}"].integer("count"), Some(2));
+}
+
+#[test]
+fn equivalent_slot_names_apply_at_open_and_update() {
+    use loom_tools::{json, runner::profile::command};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("loom-scenario-slots-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("page.loom");
+    fs::write(
+        &file,
+        "state café = 100\nstate K = 200\nScrollView { Rect().frame(height: café + K) }.grow()",
+    )
+    .unwrap();
+    let mock = file.with_extension("mock.json");
+    fs::write(
+        &mock,
+        r#"{"state":{"cafe\u0301":300},"update":{"\u212a":600}}"#,
+    )
+    .unwrap();
+    let args = [file.to_str().unwrap().to_owned(), "--json".into()];
+    let report = json::parse(&command(&args).unwrap()).unwrap();
+    let phases = report.field("phases").as_list().unwrap();
+    assert_eq!(phases[2].field("scrollDistance").as_double(), Some(200.));
+    fs::write(&mock, r#"{"update":{"cafe":600}}"#).unwrap();
+    assert_eq!(
+        command(&args).unwrap_err(),
+        "unknown scenario state slot cafe"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

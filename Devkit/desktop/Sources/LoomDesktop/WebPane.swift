@@ -19,15 +19,12 @@ final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
     weak var page: HostWebPage?
     private var windowID: UInt32 = 0
     private weak var list: DocumentMenu?
+    var isDark: Bool { sequence(first: self as LoomHostView, next: \.superview).lazy.compactMap { $0 as? LoomView }.first?.theme.isDark ?? false }
 
     var coverage = (areas: [CGRect](), isReachable: true)
     func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {
         windowID = window
-        #if os(Windows)
         page?.show(in: window, area: frame, clip: clip, under: coverage.areas, isReachable: coverage.isReachable)
-        #else
-        page?.show(in: window, area: frame, clip: clip)
-        #endif
     }
     func unplace() { page?.hide() }
     #if os(Windows)
@@ -92,7 +89,6 @@ final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
 #if os(Linux)
 extension WebPane {
     private var opener: Screen? { Desktop.windows[windowID]?.stage.map { $0.embeddedScreens.first ?? $0.screen } }
-    var isDark: Bool { opener?.type.palette.isDark ?? false }
     var pasteTitle: String { LoomEditCommand.paste.title { opener?.localized($0) } }
 
     func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {

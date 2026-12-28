@@ -405,6 +405,7 @@ protocol ModalHost: ModalDismissing where Window == View.Window {
     var onDisappear: (() -> Void)? { get }
     var onParentResize: ((CGSize) -> Void)? { get }
 
+    var anchorPending: Bool { get }
     func anchorFrame(for size: CGSize) -> CGRect?
     func detachAnchor()
     func changeBorder(to size: CGSize, duration: Double?)
@@ -419,6 +420,7 @@ protocol ModalHost: ModalDismissing where Window == View.Window {
 }
 
 extension ModalHost {
+    var anchorPending: Bool { false }
     var traits: ModalTraits { state.traits }
     var isClosable: Bool { traits.closable }
     var isAttached: Bool { surfaces.view.parent != nil }
@@ -580,7 +582,7 @@ extension ModalHost {
                                  place: traits.anchored ? .anchored : traits.sheet.map { .sheet(edge: $0.rawValue) } ?? .centered)
         switch resize.outcome(from: surfaces.container.frame, in: surfaces.view.bounds.size, animated: animated, morphing: morphing, anchor: anchorFrame) {
         case .dismiss:
-            dismiss(.after(0))
+            if !anchorPending { dismiss(.after(0)) }
         case .keep:
             break
         case let .move(layout, duration):

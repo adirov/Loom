@@ -421,3 +421,36 @@ fn wrong_arguments_end_the_server_with_code_2() {
     assert_eq!(Launch::read(launch).unwrap().run(), 2);
     assert!(Launch::read(b"{}").is_none());
 }
+
+#[test]
+fn imported_members_follow_equivalent_alias_spellings() {
+    let mut client = Client::new(Host::default());
+    for (alias, usage) in [
+        ("ve\u{212a}", "veK"),
+        ("veK", "ve\u{212a}"),
+        ("café", "cafe\u{301}"),
+        ("cafe\u{301}", "café"),
+    ] {
+        let start = format!("import {alias} from \"loom:vec3\"\nText(str({usage}.");
+        assert_eq!(
+            client.inserted(&format!("{start}do‸))")),
+            "dot(a: , b: ) qdot(a: , b: )"
+        );
+        assert_eq!(
+            client.help(&format!("{start}dot([1], ‸)))")),
+            format!("{usage}.dot(a, b) #1")
+        );
+        assert_eq!(
+            client.hover(&format!("{start}do‸t([1], [2])))")),
+            format!("{usage}.dot(a, b) *pure · Module · loom:vec3*")
+        );
+    }
+    let other = "import veK from \"loom:vec3\"\nText(str(vek.";
+    assert!(
+        !client
+            .inserted(&format!("{other}do‸))"))
+            .contains("dot(a: ")
+    );
+    assert_eq!(client.help(&format!("{other}dot([1], ‸)))")), "");
+    assert_eq!(client.hover(&format!("{other}do‸t([1], [2])))")), "");
+}

@@ -898,3 +898,28 @@ fn changing_prepared_content_waits_only_for_the_deadline() {
         assert!(crate::free(display) && crate::free(page));
     }
 }
+
+#[test]
+fn a_third_image_replaces_the_fade_deadline_without_extra_presents() {
+    let page = hosted_page(r#"state picture = "first"
+        Image(picture).frame(width: 32, height: 32).crossfade(0.5)"#);
+    let display = open().id;
+    present(display, page, 2., 0, accept).unwrap();
+    for (time, image) in [(1., "second"), (1.25, "third")] {
+        motion_tests::change_slot(page, time, loom_runtime::session::Input::Text(image));
+        resting(page, time + 0.5);
+        assert_eq!(present(display, page, 2., 0, accept), Some(1));
+        let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+        {
+            let state = state.lock().unwrap();
+            let picture = &state.previous.nodes.iter().find(|(_, n)| n.style.kind == 10).unwrap().1;
+            assert_eq!(picture.name, image);
+            assert_eq!(picture.style.args[1], 0.5);
+        }
+        later(page, time + 0.25);
+        assert_eq!(present(display, page, 2., 0, accept), Some(0));
+    }
+    later(page, 1.76);
+    resting(page, f64::INFINITY);
+    assert!(crate::free(display) && crate::free(page));
+}

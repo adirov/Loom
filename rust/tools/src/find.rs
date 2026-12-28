@@ -349,7 +349,7 @@ pub fn find(
 
 pub fn command(args: &[String]) -> Result<(String, bool), String> {
     let parsed = Arguments::parse("find", args, &["--repo", "--profile"], &[])?;
-    let config = parsed.environment()?;
+    let config = parsed.environment()?.discover_repository()?;
     let root = config
         .root
         .as_deref()

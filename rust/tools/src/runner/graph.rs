@@ -217,7 +217,7 @@ fn run(args: &[String], workers: usize, batch: usize) -> Result<String, String> 
     };
     let limit = integer("--limit", "80")?.min(200);
     let offset = integer("--offset", "0")?;
-    let config = parsed.environment()?;
+    let config = parsed.environment()?.discover_repository()?;
     let root = config.root.as_deref().ok_or("A project root is required")?;
     let files = files::screens(root, true);
     let page = Page {

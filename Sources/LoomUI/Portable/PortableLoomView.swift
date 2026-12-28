@@ -312,6 +312,7 @@ final class LoomPlainSurface: LoomViewSurface {
     init(_ request: LoomViewSurfaceRequest) {
         session = LoomLayoutSession(document: request.document, state: request.state, measurer: measurer, environment: request.environment,
                                     libraries: request.context.libraries, trust: request.trust, maximumElements: request.context.maximumElements, visibleRowsOnly: request.context.virtualizesLists)
+        session.engine.presentsPlacement = true
         wear(request.context.theme)
     }
 
@@ -376,6 +377,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var mountedLayers: [LoomMountedLayer] = [] { didSet { hostedLayerLookup = nil } }
     private var hostedLayerLookup: [ObjectIdentifier: LoomMountedLayer]?
     private(set) var pageSlots = LoomPageSlots()
+    package func media(on page: UInt64, _ visit: (UInt64, Element) -> Void) { pageSlots.media(on: page, visit) }
     var mountedEmoji: [ObjectIdentifier: LoomMountedEmoji] = [:]
     var emojiTurn = 0
     weak var documentLayer: SimpleLayer?
@@ -1383,7 +1385,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public var slotsLag: Bool {
         guard committed, slots != nil || hostedLayers != nil else { return false }
-        return pageSlots.isBehind(presentedPage) || followedPageOffset != pageOffset || mountedHierarchy != hierarchy
+        return followedPageOffset != pageOffset || mountedHierarchy != hierarchy
             || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false || onDetachedPage($0) && slots?.host(of: $0)?.hostView?.viewport?.isNull != true }
             || mountedLayers.contains { $0.isCurrent && ($0.posed != posedLayer(of: $0.element) || onDetachedPage($0.element) && $0.view.viewport?.isNull != true) }
     }

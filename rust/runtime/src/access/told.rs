@@ -35,6 +35,9 @@ pub enum ToldRole {
     Progress,
     Meter,
     Field,
+    Area,
+    Search,
+    Secret,
     RadioGroup = 14,
     Row,
     MenuItem,
@@ -173,8 +176,11 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             Role::TabGroup => ToldRole::TabGroup,
             Role::RadioGroup => ToldRole::RadioGroup,
             Role::ScrollBar => ToldRole::ScrollBar,
-            Role::TextField if kind == Kind::KeyEntry => ToldRole::Field,
-            Role::TextField | Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
+            Role::TextField if super::is_secret(self.session, node.instance)? => ToldRole::Secret,
+            Role::TextField if kind == Kind::SearchField => ToldRole::Search,
+            Role::TextField if kind == Kind::TextField && self.number(node.instance, crate::controls::field_label::LINE_LIMIT)?.is_some_and(|n| n > 1.) => ToldRole::Area,
+            Role::TextField => ToldRole::Field,
+            Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
         }))
     }
 
@@ -204,6 +210,27 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
     fn tell_node(&self, node: &AccessNode, rows: &mut Vec<Told>) -> Result<bool> {
         let instance = node.instance;
         let Some(kind) = Kind::from_code(self.session.instances()[instance as usize].kind) else { return Ok(false) };
+        if node.role == Role::Tokens {
+            let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
+            let split = super::tokens(self.session, self.layout, node)?;
+            let keys = crate::controls::token_input::token_keys(self.session, instance)?;
+            let field = self.session.instances()[instance as usize].identity;
+            for ((token, key), frame) in split.items.into_iter().zip(keys).zip(frames.tokens) {
+                let Some(part) = self.layout.token_part(field, key) else { return Ok(false) };
+                rows.push(Told {
+                    instance,
+                    part,
+                    role: ToldRole::Button,
+                    frame: self.part_frame(instance, Some(frame))?,
+                    label: token.title,
+                    allowed: split.allowed,
+                    is_enabled: node.enabled,
+                    is_selected: Some(token.is_selected),
+                    ..Told::default()
+                });
+            }
+            return Ok(true);
+        }
         if kind == Kind::Segments {
             self.tell_segments(node, rows)?;
             return Ok(true);
@@ -249,6 +276,11 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             allowed: allowed(self.session, node)?,
             ..Told::default()
         };
+        if role == ToldRole::Secret { row.value.clear(); }
+        if kind == Kind::TokenField && node.role == Role::TextField {
+            let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
+            row.frame = self.part_frame(instance, Some(frames.input))?;
+        }
         if let Some(position) = node.scroll_bar(self.layout) {
             row.part = u32::MAX;
             row.range = node.number.map(|value| [value, 0., 100.]);

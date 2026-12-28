@@ -260,9 +260,10 @@ pub fn loom_web_set_background(id: u32, red: u8, green: u8, blue: u8) {
 }
 
 #[ffi_export]
-pub fn loom_web_place(id: u32, window: u64, area: WebArea, clip: WebArea, scale: f64, covers: c_slice::Ref<'_, WebArea>, reachable: bool) {
+pub fn loom_web_place(id: u32, window: u64, area: WebArea, clip: WebArea, scale: f64, covers: c_slice::Ref<'_, WebArea>, reachable: bool, is_dark: bool) {
     if let Some(page) = page(id) {
         let covers: Vec<Area> = covers.iter().map(|&cover| cover.into()).collect();
+        page.dress(is_dark);
         page.place(window, area.into(), clip.into(), scale, &covers, reachable);
     }
 }
@@ -339,6 +340,11 @@ mod tests {
     const PAGE: u32 = 900;
     const INSET: i32 = 10;
 
+    fn place(window: &HWND, is_dark: bool) {
+        let area = WebArea { x: INSET, y: INSET, width: 300, height: 200 };
+        loom_web_place(PAGE, window.ptr() as u64, area, area, f64::from(window.GetDpiForWindow()) / 96., [area; 0][..].into(), true, is_dark);
+    }
+
     async fn knows_its_place(window: &HWND, cx: &mut AsyncApp) -> bool {
         let Ok(corner) = window.ClientToScreen(POINT::with(INSET, INSET)) else { return false };
         finds(&format!("Math.hypot(screenX*devicePixelRatio-{},screenY*devicePixelRatio-{})<3", corner.x, corner.y), cx).await
@@ -372,14 +378,13 @@ mod tests {
                 let opened = opened.await.is_ok();
                 let handle = loom_window_handle(panes::current());
                 if let Some(window) = processes::find(handle).filter(|_| opened) {
-                    let area = WebArea { x: INSET, y: INSET, width: 300, height: 200 };
                     if follows {
                         loom_web_clear_cache(name.as_ref());
                     }
                     let spare = SPARE.with_borrow(|spare| spare.as_ref().map(|(_, page)| Rc::as_ptr(page)));
                     loom_web_open(PAGE, name.as_ref(), c"".into(), c"".into(), !follows, false, follows);
                     let is_taken = spare.is_some() && spare == page(PAGE).map(|page| Rc::as_ptr(&page));
-                    loom_web_place(PAGE, handle, area, area, f64::from(window.GetDpiForWindow()) / 96., [area; 0][..].into(), true);
+                    place(&window, false);
                     found.set(Some(check(window, cx).await).filter(|_| is_taken == follows));
                     loom_web_close(PAGE);
                 }
@@ -431,6 +436,22 @@ mod tests {
                 (before, moved && knows_its_place(&window, cx).await)
             });
             assert_eq!(known, Some((true, true)));
+        }
+    }
+
+    #[test]
+    fn a_page_is_dark_when_the_app_is_dark() {
+        let looks = [true, false, true];
+        for (name, is_shared) in [("private", false), ("shared", true)].into_iter().filter(|_| available()) {
+            let known = in_a_window(name, is_shared, async move |window, cx| {
+                let mut known = Vec::new();
+                for is_dark in looks {
+                    place(&window, is_dark);
+                    known.push(finds(&format!("matchMedia('(prefers-color-scheme:dark)').matches=={is_dark}"), cx).await);
+                }
+                known
+            });
+            assert_eq!(known, Some(vec![true; looks.len()]), "{name}");
         }
     }
 

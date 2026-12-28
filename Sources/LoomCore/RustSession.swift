@@ -174,9 +174,13 @@ package final class LoomRustSession {
         } ?? initialState.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
         let mode: [Value] = measurementEnvironment != nil ? [.bool(true), .string("rawInputs")] : drawsPins ? [.string("drawsPins"), .bool(document.actions.contains { Self.animates($0.ops) })] : LoomSwiftTrial.rustOnly || runtime == nil ? [.bool(!displayOnly), .string("rawInputs")] : displayOnly ? [] : [.bool(true)]
         let config = LoomRustPacket(.list([settings, Self.bindings(document, trust, libraries), .list(initial), colors, backdrop] + mode), compact: true)
-        handle = try? LoomBridgeObject(loom_page_open_hosted(bytes, bytes.count, UInt32(trust.rawValue), config.bytes, config.bytes.count, id, Self.ask))
+        let opened = loom_page_open_hosted(bytes, bytes.count, UInt32(trust.rawValue), config.bytes, config.bytes.count, id, Self.ask)
         chunks = []; chunkShapes = []
-        if handle == nil { return nil }
+        do { handle = try LoomBridgeObject(opened) }
+        catch LoomPageFailure.frameLimit { runtime?.exceeded = "frame instruction limit"; return nil }
+        catch LoomPageFailure.elementLimit { runtime?.exceeded = "more than \(LoomRuntimeLimits.elements) elements"; return nil }
+        catch LoomPageFailure.timeLimit { runtime?.exceeded = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"; return nil }
+        catch { return nil }
         if let runtime, runtime.defaultAwaitTimeout != LoomRuntimeLimits.defaultAwaitTimeout, !setAwaitTimeout(runtime.defaultAwaitTimeout) { return nil }
         if !displayOnly, runtime != nil || rule != nil { _ = send([.int(2), .int(0)]) }
     }
@@ -201,6 +205,9 @@ package final class LoomRustSession {
             let message = String(decoding: bytes, as: UTF8.self)
             if let owner = session.owner { owner.reason = message } else { NSLog("Loom page session %@", message) }
         case 12: answer = environment.map { Array($0.localized(String(decoding: bytes, as: UTF8.self)).utf8) }
+        case 21:
+            guard let key = reader.text(), let args = reader.values() else { return }
+            answer = environment?.formatted(key, args).map { Array($0.utf8) }
         case 16:
             guard let fn = reader.byte().flatMap(Builtin.init(rawValue:)), let args = reader.values(),
                   let fields = LoomLocaleFormatters.nativeFields(fn, arguments: args, environment: environment) else { return }
@@ -262,11 +269,11 @@ package final class LoomRustSession {
     package func read(_ slot: Int) -> Value { value([.string("read"), .int(slot)]) }
     package func evaluate(_ expression: Int32, _ locals: [Value]) -> Value { value([.string("eval"), .int(Int(expression)), .list(locals)]) }
     @discardableResult package func send(_ event: [Value]) -> [Int] {
-        if event.first == .int(7) { owner?.captureMoves(event) }
         if event.first == .int(0), event.count >= 3, case let .list(rows) = event[2], runtime?.trust == .app, Thread.isMainThread { owner?.prepareTail(spans: rows) }
         return deliver(event) ?? []
     }
-    fileprivate func deliver(_ event: [Value], reply: ((inout LoomRustReader) -> Void)? = nil) -> [Int]? {
+    func deliver(_ event: [Value], reply: ((inout LoomRustReader) -> Void)? = nil) -> [Int]? {
+        if event.first == .int(7) { owner?.captureMoves(event) }
         clock = max(clock, ProcessInfo.processInfo.systemUptime)
         if timers == nil, !windowClock, owner == nil, let runtime, runtime.actionTimerClock != nil || LoomActionTimers.scheduleFactory != nil {
             timers = LoomActionTimers(clock: runtime.actionTimerClock)
@@ -327,12 +334,10 @@ package final class LoomRustSession {
 
     package func accept(_ command: [Value], opening: ((inout LoomRustReader, () -> [Int]?) -> [Int]?)? = nil, reply: ((inout LoomRustReader) -> Void)? = nil) -> [Int]? {
         let previous = runtime?.observedPageState
-        guard runtime != nil || rule != nil, var reader = request(command) else { return nil }
-        if let opening, let size = reader.count(), size > 0 {
-            guard var anchor = reader.slice(size) else { return nil }
-            return opening(&anchor) { deliver(&reader, previous, command, reply) }
-        }
-        return deliver(&reader, previous, command, reply)
+        guard runtime != nil || rule != nil, var reader = request(previous != nil && command.first == .string("send") ? command + [.bool(true)] : command) else { return nil }
+        guard let opening else { return deliver(&reader, previous, command, reply) }
+        guard let size = reader.count(), var anchor = reader.slice(size) else { return nil }
+        return size == 0 ? deliver(&reader, previous, command, reply) : opening(&anchor) { deliver(&reader, previous, command, reply) }
     }
 
     fileprivate func schedule(_ deadline: Double) {

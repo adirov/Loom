@@ -114,6 +114,7 @@ pub struct Page {
     shown: Cell<bool>,
     placed: RefCell<(Area, Vec<RECT>)>,
     unseen: Cell<Option<HWND>>,
+    is_dark: Cell<Option<bool>>,
     opened: Cell<bool>,
     ended: Cell<bool>,
     closed: Cell<bool>,
@@ -179,6 +180,7 @@ impl Page {
                 shown: Cell::default(),
                 placed: RefCell::default(),
                 unseen: Cell::default(),
+                is_dark: Cell::default(),
                 opened: Cell::default(),
                 ended: Cell::default(),
                 closed: Cell::default(),
@@ -635,6 +637,19 @@ impl Page {
         }
     }
 
+    pub fn dress(&self, is_dark: bool) {
+        if self.is_dark.replace(Some(is_dark)) == Some(is_dark) {
+            return;
+        }
+        let (scheme, name) = if is_dark { (COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, "dark") } else { (COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, "light") };
+        self.enqueue(move |_, web| {
+            let _ = unsafe { web.cast::<ICoreWebView2_13>().and_then(|web| web.Profile()?.SetPreferredColorScheme(scheme)) };
+        });
+        if self.options.private {
+            self.call("Emulation.setEmulatedMedia", &format!(r#"{{"features":[{{"name":"prefers-color-scheme","value":"{name}"}}]}}"#), |_| {});
+        }
+    }
+
     pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64, covers: &[Area], reachable: bool) {
         if self.closed.get() {
             return;
@@ -915,6 +930,16 @@ mod tests {
             assert_eq!(place(&page, 10, 140, &cover), (3, cut, true));
             let _ = DestroyWindow(window);
         }
+    }
+
+    #[test]
+    fn a_page_is_only_told_when_the_look_of_the_app_changes() {
+        let page = Page::new(Options::default(), Box::new(Quiet)).unwrap();
+        let told = [true, true, false, false, true].map(|is_dark| {
+            page.dress(is_dark);
+            page.waiting.borrow().len()
+        });
+        assert_eq!(told, [1, 1, 2, 2, 3]);
     }
 
     #[test]
