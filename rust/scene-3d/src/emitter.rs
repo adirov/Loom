@@ -409,6 +409,16 @@ impl Field {
                 }
             }
             (None, Some([hx, hy, hz])) => {
+                let mut any_inside = false;
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    any_inside |= (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                }
+                if !any_inside {
+                    return;
+                }
                 for k in 0..len {
                     let dx = px[k] - atx;
                     let dy = py[k] - aty;
@@ -440,6 +450,16 @@ impl Field {
                 }
             }
             (Some([ux, uy, uz]), Some([hx, hy, hz])) => {
+                let mut any_inside = false;
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    any_inside |= (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                }
+                if !any_inside {
+                    return;
+                }
                 for k in 0..len {
                     let dx = px[k] - atx;
                     let dy = py[k] - aty;
@@ -803,70 +823,64 @@ impl Particles {
             angle: s.angle,
         }
     }
-    fn retain_live(&mut self, runs: &mut Vec<(usize, usize)>) {
+    fn retain_live(&mut self, _runs: &mut Vec<(usize, usize)>) {
         const BLOCK: usize = 64;
         let n = self.len();
-        let age = &self.age[..n];
-        let life = &self.life[..n];
         let mut live_tail = n;
         while live_tail >= BLOCK {
             let mut all_alive = true;
             for i in live_tail - BLOCK..live_tail {
-                all_alive &= age[i] < life[i];
+                all_alive &= self.age[i] < self.life[i];
             }
             if !all_alive {
                 break;
             }
             live_tail -= BLOCK;
         }
-        while live_tail > 0 && age[live_tail - 1] < life[live_tail - 1] {
+        while live_tail > 0 && self.age[live_tail - 1] < self.life[live_tail - 1] {
             live_tail -= 1;
         }
         if live_tail == 0 {
             return;
         }
-        runs.clear();
-        let mut start = 0;
-        for i in 0..live_tail {
-            if age[i] >= life[i] {
-                if start < i {
-                    runs.push((start, i));
+        let mut write = 0usize;
+        for read in 0..live_tail {
+            if self.age[read] < self.life[read] {
+                if write != read {
+                    self.px[write] = self.px[read];
+                    self.py[write] = self.py[read];
+                    self.pz[write] = self.pz[read];
+                    self.vx[write] = self.vx[read];
+                    self.vy[write] = self.vy[read];
+                    self.vz[write] = self.vz[read];
+                    self.age[write] = self.age[read];
+                    self.life[write] = self.life[read];
+                    self.style[write] = self.style[read];
                 }
-                start = i + 1;
+                write += 1;
             }
         }
-        if start < n {
-            runs.push((start, n));
+        if live_tail < n && write != live_tail {
+            self.px.copy_within(live_tail..n, write);
+            self.py.copy_within(live_tail..n, write);
+            self.pz.copy_within(live_tail..n, write);
+            self.vx.copy_within(live_tail..n, write);
+            self.vy.copy_within(live_tail..n, write);
+            self.vz.copy_within(live_tail..n, write);
+            self.age.copy_within(live_tail..n, write);
+            self.life.copy_within(live_tail..n, write);
+            self.style.copy_within(live_tail..n, write);
         }
-        self.compact(runs);
-    }
-    fn compact(&mut self, runs: &[(usize, usize)]) {
-        fn pack<T: Copy>(buf: &mut Vec<T>, runs: &[(usize, usize)]) {
-            let mut dst = 0usize;
-            for &(start, end) in runs {
-                let len = end - start;
-                if dst != start {
-                    if len >= 64 {
-                        buf.copy_within(start..end, dst);
-                    } else {
-                        for k in 0..len {
-                            buf[dst + k] = buf[start + k];
-                        }
-                    }
-                }
-                dst += len;
-            }
-            buf.truncate(dst);
-        }
-        pack(&mut self.px, runs);
-        pack(&mut self.py, runs);
-        pack(&mut self.pz, runs);
-        pack(&mut self.vx, runs);
-        pack(&mut self.vy, runs);
-        pack(&mut self.vz, runs);
-        pack(&mut self.age, runs);
-        pack(&mut self.life, runs);
-        pack(&mut self.style, runs);
+        let len = write + (n - live_tail);
+        self.px.truncate(len);
+        self.py.truncate(len);
+        self.pz.truncate(len);
+        self.vx.truncate(len);
+        self.vy.truncate(len);
+        self.vz.truncate(len);
+        self.age.truncate(len);
+        self.life.truncate(len);
+        self.style.truncate(len);
     }
 }
 pub struct Emitter {

@@ -1,13 +1,24 @@
 use super::{audio::lock, badge, notify_icon};
-use futures::{StreamExt, channel::mpsc};
+use futures::{
+    StreamExt,
+    channel::{mpsc, oneshot},
+};
 use gpui::App;
 use safer_ffi::prelude::*;
-use std::{cell::RefCell, sync::Mutex, time::Duration};
+use std::{
+    cell::RefCell,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use winsafe::{CoCreateInstance, EnumThreadWindows, FLASHWINFO, FlashWindowEx, GetCurrentThreadId, HWND, HrResult, ITaskbarList3, IUnknown, co, prelude::*};
 
 const RETRY: Duration = Duration::from_secs(1);
 const ATTEMPTS: u32 = 5;
 static CHANGES: Mutex<Option<mpsc::UnboundedSender<bool>>> = Mutex::new(None);
+static NEWEST: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 struct Taskbar {
@@ -81,6 +92,13 @@ fn show(windows: &[HWND], text: &str, description: &str) -> HrResult<()> {
     Ok(())
 }
 
+async fn shown(windows: Vec<HWND>, text: String, description: String) -> bool {
+    let (done, answer) = oneshot::channel();
+    let number = NEWEST.load(Ordering::Relaxed);
+    let asked = notify_icon::on_tray(move |_| _ = done.send(NEWEST.load(Ordering::Relaxed) == number && show(&windows, &text, &description).is_ok()));
+    asked && answer.await == Ok(true)
+}
+
 pub(super) fn changed(recreated: bool) {
     if (recreated || TASKBAR.with_borrow(|taskbar| !taskbar.text.is_empty()))
         && let Some(send) = lock(&CHANGES).as_ref()
@@ -106,7 +124,7 @@ pub fn watch(cx: &mut App) {
                     break;
                 }
                 let (text, description) = TASKBAR.with_borrow(|taskbar| (taskbar.text.clone(), taskbar.description.clone()));
-                if text.is_empty() || show(&windows, &text, &description).is_ok() {
+                if text.is_empty() || shown(windows, text, description).await {
                     TASKBAR.with_borrow_mut(|taskbar| taskbar.attempts = 0);
                     break;
                 }
@@ -119,17 +137,19 @@ pub fn watch(cx: &mut App) {
 
 #[ffi_export]
 pub fn loom_taskbar_badge(text: char_p::Ref<'_>, description: char_p::Ref<'_>) -> bool {
-    let (text, description) = (text.to_str(), description.to_str());
+    let (text, description) = (text.to_str().to_owned(), description.to_str().to_owned());
     if !text.is_empty() {
         notify_icon::ensure_host();
     }
     let windows = windows();
-    TASKBAR.with_borrow_mut(|taskbar| *taskbar = Taskbar { text: text.to_owned(), description: description.to_owned(), seen: seen(&windows), attempts: 0 });
-    let shown = !windows.is_empty() && show(&windows, text, description).is_ok();
-    if !shown && !windows.is_empty() && !text.is_empty() {
-        changed(true);
-    }
-    shown
+    TASKBAR.set(Taskbar { text: text.clone(), description: description.clone(), seen: seen(&windows), attempts: 0 });
+    let number = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
+    !windows.is_empty()
+        && notify_icon::on_tray(move |_| {
+            if NEWEST.load(Ordering::Relaxed) == number && show(&windows, &text, &description).is_err() && !text.is_empty() {
+                changed(true);
+            }
+        })
 }
 
 #[ffi_export]
@@ -151,6 +171,55 @@ pub fn loom_taskbar_flash(times: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notify_icon::{loom_notify_icon_add, tests};
+    use std::{sync::mpsc::channel, thread, time::Instant};
+    use winsafe::gui::{WindowMain, WindowMainOpts};
+
+    #[test]
+    fn badges_wait_for_a_busy_taskbar_without_their_caller_and_only_the_newest_is_sent() {
+        const WAIT: Duration = Duration::from_secs(5);
+        tests::with_taskbar(1, Duration::from_millis(700), |asks| {
+            let (send, mut refused) = mpsc::unbounded();
+            *lock(&CHANGES) = Some(send);
+            let (ready, wait) = channel();
+            let app = thread::spawn(move || {
+                let _desktop = tests::enter_hidden_desktop();
+                let window = WindowMain::new(WindowMainOpts { class_name: "LoomBadgeTest", title: "", ..Default::default() });
+                let created = window.clone();
+                window.on().wm_create(move |_| {
+                    let _ = ready.send(created.clone());
+                    Ok(0)
+                });
+                window.run_main(Some(co::SW::SHOWNOACTIVATE)).unwrap();
+            });
+            let window = wait.recv_timeout(WAIT).unwrap();
+            assert!(loom_notify_icon_add(1));
+            assert_eq!(asks.recv_timeout(WAIT), Ok(1));
+            let (done, told) = channel();
+            window.run_ui_thread(move || {
+                let start = Instant::now();
+                let taken = ["", "2", "3"].map(|count| {
+                    let text = char_p::new(count);
+                    loom_taskbar_badge(text.as_ref(), text.as_ref())
+                });
+                let _ = done.send((taken, start.elapsed()));
+                Ok(())
+            });
+            let (taken, time) = told.recv_timeout(WAIT).unwrap();
+            assert_eq!(taken, [true; 3]);
+            assert!(time < Duration::from_millis(500));
+            assert!(refused.try_recv().is_err());
+            assert!(tests::is_shown(1));
+            assert_eq!(refused.try_recv(), Ok(true));
+            assert!(refused.try_recv().is_err());
+            let (done, opened) = channel();
+            assert!(notify_icon::on_tray(move |_| _ = done.send(winsafe::CoInitializeEx(co::COINIT::APARTMENTTHREADED).map(|apartment| apartment.hr()))));
+            assert_eq!(opened.recv_timeout(WAIT), Ok(Ok(co::HRESULT::S_FALSE)));
+            lock(&CHANGES).take();
+            window.close();
+            app.join().unwrap();
+        });
+    }
 
     #[test]
     fn the_badge_is_set_again_after_the_taskbar_or_the_windows_change() {
@@ -180,6 +249,7 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn an_idle_taskbar_does_not_schedule_a_wake() {
+        let _guard = super::super::media::tests::exclusive();
         let cx = gpui::TestAppContext::builder().build();
         cx.update(watch);
         cx.run_until_parked();

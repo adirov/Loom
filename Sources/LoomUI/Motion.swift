@@ -4,18 +4,7 @@ import LoomCoreAnimation
 import LoomCoreAnimationCA
 import LoomGeometry
 
-final class LoomRevealMask: LoomActionlessShape {
-    static func discrete(_ a: CAAnimation) -> CAAnimation {
-        if let k = a as? CAKeyframeAnimation {
-            k.calculationMode = .discrete
-            k.timingFunctions = nil
-            k.keyTimes = nil
-        } else if let group = a as? CAAnimationGroup {
-            group.animations?.forEach { _ = discrete($0) }
-        }
-        return a
-    }
-}
+final class LoomRevealMask: LoomActionlessShape {}
 
 extension LoomCurve {
     static let standard = LoomCurve.spring(response: 0.5, bounce: 0)

@@ -241,3 +241,175 @@ fn unsupported_keys_still_fail() {
         report.json()
     );
 }
+
+#[test]
+fn focused_text_and_search_fields_edit_before_activating_controls() {
+    let dir = temp_dir("edits");
+    let path = dir.join("keys.loom");
+    fs::write(
+        &path,
+        r#"state draft = ""
+state query = "abc"
+state fixed = "read only"
+state changes = 0
+state submits = 0
+state active = false
+state locked = false
+VStack {
+    TextField("Draft", text: $draft).id("draft").lineLimit(3).disabled(locked)
+        .onTap { submits += 1 }.onChange { changes += 1 }
+        .onFocus { active = focused }
+    SearchField("Search", text: $query).id("search")
+        .onTap { submits += 1 }.onChange { changes += 1 }
+        .onFocus { active = focused }
+    TextField("Readonly").id("fixed")
+    TextField("Disabled", text: $fixed).disabled(true).id("disabled")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "space stays with the field and return still submits" {
+    focus("draft")
+    key("space")
+    expect(draft == "" && changes == 0 && submits == 0)
+    key("return")
+    key("ctrl+return")
+    expect(submits == 2)
+}
+test "modified return inserts lines only in multiline fields" {
+    type("draft", "hi")
+    focus("draft")
+    key("shift+return")
+    key("option+return")
+    expect(draft == "hi\n\n" && changes == 3 && submits == 0)
+    focus("search")
+    key("shift+return")
+    expect(query == "abc" && submits == 1)
+}
+test "repeated delete removes a character once per change" {
+    type("draft", "a👩‍💻")
+    focus("draft")
+    key("delete")
+    expect(draft == "a")
+    key("delete")
+    key("delete")
+    expect(draft == "" && changes == 3)
+}
+test "movement and selection persist between keys" {
+    type("draft", "one two")
+    focus("draft")
+    key("ctrl+left")
+    key("forwardDelete")
+    expect(draft == "one wo")
+    key("end")
+    key("shift+left")
+    key("shift+left")
+    key("delete")
+    expect(draft == "one ")
+    key("ctrl+a")
+    key("delete")
+    expect(draft == "" && changes == 4)
+}
+test "focus changes reset the caret even for identical text" {
+    type("draft", "abc")
+    focus("draft")
+    key("left")
+    focus("search")
+    focus("draft")
+    key("delete")
+    key("escape")
+    expect(draft == "ab" && query == "abc" && !active)
+}
+test "escape clears search once and leaves focus" {
+    focus("search")
+    key("escape")
+    expect(query == "" && changes == 1 && !active)
+    focus("search")
+    key("escape")
+    expect(changes == 1 && !active)
+}
+test "read only and disabled fields cannot change the value" {
+    focus("fixed")
+    key("delete")
+    focus("disabled")
+    key("delete")
+    expect(fixed == "read only" && changes == 0)
+}
+test "tab selects the new field and typing resynchronizes it" {
+    type("draft", "hi")
+    focus("draft")
+    key("tab")
+    key("delete")
+    expect(query == "")
+    key("shift+tab")
+    type("draft", "!")
+    key("delete")
+    expect(draft == "hi")
+}
+test "movement preserves graphemes and explicit lines" {
+    type("draft", "áb\n👩‍💻c")
+    focus("draft")
+    key("left")
+    key("delete")
+    expect(draft == "áb\nc")
+    key("up")
+    key("forwardDelete")
+    expect(draft == "b\nc")
+}
+test "editing aliases and undo belong to the focused field" {
+    type("draft", "abc")
+    focus("draft")
+    key("a")
+    key("x")
+    expect(draft == "")
+    key("cmd+z")
+    expect(draft == "abc")
+    key("end")
+    key("delete")
+    focus("search")
+    key("cmd+z")
+    expect(query == "abc" && draft == "ab")
+}
+test "a field disabled after focus cannot submit" {
+    focus("draft")
+    set(locked: true)
+    key("space")
+    key("return")
+    expect(!active && submits == 0)
+}
+"#,
+    )
+    .unwrap();
+    let path = dir.join("priority.loom");
+    fs::write(
+        &path,
+        r#"state draft = "abc"
+state seen = []
+on fieldKey(name, id, send, modifiers) {
+    seen = seen + [name]
+}
+VStack {
+    TextField("Draft", text: $draft).id("draft").lineLimit(3)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "fieldKey and shortcut aliases take precedence over edits" {
+    focus("draft")
+    key("delete")
+    key("shift+return")
+    key("ctrl+f")
+    expect(seen == ["delete", "return", "search"])
+    expect(draft == "abc")
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "12 passed, 0 failed", "{}", report.json());
+}

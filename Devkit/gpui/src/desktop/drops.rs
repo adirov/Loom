@@ -4,7 +4,9 @@ use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
     ffi::CString,
-    path::PathBuf,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy)]
@@ -16,6 +18,8 @@ struct Hooks {
 type Carry = extern "C" fn(bool, char_p::Raw, bool, char_p::Raw, usize);
 
 const EVERY_KIND: ExternalContentKinds = ExternalContentKinds { image: true, text: true };
+const ONLY_TEXT: ExternalContentKinds = ExternalContentKinds { image: false, text: true };
+const GPUI_DROP_FOLDER: &str = "gpui-drop-";
 const TEXT_LIMIT: usize = 4 << 20;
 const PICTURE_LIMIT: usize = 16 << 20;
 const BITMAP_LIMIT: usize = 64 << 20;
@@ -50,7 +54,34 @@ fn enter_paths(paths: &[PathBuf], hooks: Hooks) {
     }
 }
 
+fn link(paths: &ExternalPaths) -> Option<(&Path, Carry)> {
+    let [path, marks @ ..] = paths.paths() else { return None };
+    let is_promised = path.parent()?.file_name()?.to_str()?.starts_with(GPUI_DROP_FOLDER);
+    let is_shortcut = path.extension()?.eq_ignore_ascii_case("url");
+    let is_alone = marks.iter().all(|mark| mark.to_string_lossy().ends_with(".url_Zone.Identifier"));
+    (is_promised && is_shortcut && is_alone).then_some(path.as_path()).zip(CARRY.get())
+}
+
+fn address(shortcut: impl Read) -> Option<String> {
+    let mut bytes = Vec::new();
+    shortcut.take(TEXT_LIMIT as u64).read_to_end(&mut bytes).ok()?;
+    String::from_utf8_lossy(&bytes).lines().find_map(|line| line.strip_prefix("URL=")).filter(|address| !address.is_empty()).map(str::to_owned)
+}
+
 fn enter(paths: &ExternalPaths, hooks: Hooks) {
+    match link(paths) {
+        Some((_, hook)) => enter_content(ONLY_TEXT, hook),
+        None => enter_paths(paths.paths(), hooks),
+    }
+}
+
+fn land(paths: &ExternalPaths, hooks: Hooks) {
+    if let Some((path, hook)) = link(paths) {
+        if let Some(address) = File::open(path).ok().and_then(address) {
+            return carry(Some(&address), None, hook);
+        }
+        INSIDE.set(false);
+    }
     enter_paths(paths.paths(), hooks);
 }
 
@@ -123,7 +154,7 @@ pub fn accept<E: InteractiveElement>(element: E) -> E {
         .on_drop(|paths: &ExternalPaths, window, cx| {
             if let Some(hooks) = HOOKS.get() {
                 panes::enter(window);
-                enter(paths, hooks);
+                land(paths, hooks);
                 INSIDE.set(false);
                 change(DROPPED, window.mouse_position(), window, cx);
             }
@@ -293,6 +324,77 @@ mod tests {
             assert_eq!(drag(submit(vec![text(TEXT_LIMIT + 1)])), (vec![], vec![LEFT]));
         })
         .unwrap();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_link_from_a_browser_is_a_text_and_other_files_stay_files() {
+        use gpui::{AppContext, PlatformInput, PromisedFile, PromisedFiles, TestAppContext, point, px, size};
+        use std::io::Write;
+
+        thread_local! {
+            static CARRIED: RefCell<Vec<(bool, bool)>> = RefCell::default();
+            static CHANGES: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn record_carry(has_text: bool, _: char_p::Raw, has_picture: bool, _: char_p::Raw, _: usize) {
+            CARRIED.with_borrow_mut(|carried| carried.push((has_text, has_picture)));
+        }
+        extern "C" fn record_change(kind: u32, _: f32, _: f32) {
+            CHANGES.with_borrow_mut(|changes| changes.push(kind));
+        }
+
+        let _guard = crate::desktop::media::tests::exclusive();
+        reset();
+        loom_host_on_drop(record_path, record_change);
+        loom_host_on_drop_content(record_carry);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), crate::desktop::window::screen_view);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let position = point(px(30.), px(40.));
+            let mut drag = |names: &[&str], written: &str| {
+                PATH_CALLS.store(0, Ordering::Relaxed);
+                let files = PromisedFiles::new(names.iter().map(|name| PromisedFile { name: name.to_string(), is_directory: false })).unwrap();
+                let folder = files.folder().to_owned();
+                window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::PromiseEntered { position, paths: files.paths() }), cx);
+                let hovered = (CARRIED.take(), PATH_CALLS.load(Ordering::Relaxed));
+                files.create_folder().unwrap();
+                for index in 0..names.len() {
+                    files.create_file(index).unwrap().unwrap().write_all(written.as_bytes()).unwrap();
+                }
+                for event in files.deliver(position) {
+                    window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                }
+                std::fs::remove_dir_all(folder).unwrap();
+                assert_eq!(CHANGES.take(), [MOVED, DROPPED]);
+                (hovered, (CARRIED.take(), PATH_CALLS.load(Ordering::Relaxed)))
+            };
+            let shortcut = "[InternetShortcut]\r\nURL=https://telegram.org/\r\n";
+            let text = || vec![(true, false)];
+            assert_eq!(drag(&["Telegram.url"], shortcut), ((text(), 0), (text(), 0)));
+            assert_eq!(drag(&["Telegram.URL"], shortcut), ((text(), 0), (text(), 0)));
+            assert_eq!(drag(&["Telegram.url", "Telegram.url:Zone.Identifier"], shortcut), ((text(), 0), (text(), 0)));
+            assert_eq!(drag(&["Telegram.url"], "[InternetShortcut]\r\n"), ((text(), 0), (vec![], 1)));
+            assert_eq!(drag(&["notes.txt"], shortcut), ((vec![], 1), (vec![], 1)));
+            assert_eq!(drag(&["a.url", "b.url"], shortcut), ((vec![], 2), (vec![], 2)));
+            PATH_CALLS.store(0, Ordering::Relaxed);
+            let paths = ExternalPaths(vec![PathBuf::from("/tmp/Telegram.url")].into());
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }), cx);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+            assert_eq!((CARRIED.take(), PATH_CALLS.load(Ordering::Relaxed)), (vec![], 1));
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_shortcut_of_a_browser_has_its_address() {
+        let chromium = "[InternetShortcut]\r\nURL=https://telegram.org/blog?a=URL=1#b\r\n";
+        let firefox = "[InternetShortcut]\r\nURL=https://telegram.org/\r\nIDList=\r\nHotKey=0\r\nIconFile=C:\\a.ico\r\nIconIndex=0\r\n";
+        assert_eq!(address(chromium.as_bytes()).as_deref(), Some("https://telegram.org/blog?a=URL=1#b"));
+        assert_eq!(address(firefox.as_bytes()).as_deref(), Some("https://telegram.org/"));
+        assert_eq!(address(&b"URL=https://telegram.org/\nIconFile=\xc8.ico"[..]).as_deref(), Some("https://telegram.org/"));
+        assert_eq!(address(&b"[InternetShortcut]\r\nBASEURL=a"[..]), None);
+        assert_eq!(address(&b"[InternetShortcut]\r\nURL=\r\n"[..]), None);
     }
 
     #[test]

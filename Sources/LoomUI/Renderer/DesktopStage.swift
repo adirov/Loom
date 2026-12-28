@@ -280,6 +280,7 @@ extension Screen: LoomViewSurface {
     }
 
     public func nextPicture(scale: CGFloat) -> LoomPixelImage? {
+        wakeForPicture()
         guard measuresText, runtime.root.map(canCapture) == true, let window = RenderWindows.current.screen, window !== self else { return snapshot(scale: scale) }
         parent = window
         let size = hostingView?.frame.size ?? size
@@ -299,6 +300,7 @@ extension Screen: LoomViewSurface {
     public func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { leavingOutProtected { picture(of: element, in: frame, over: nil, scale: scale) } }
 
     private func picture(of element: Element, in frame: CGRect, over background: Ink?, scale: CGFloat, cut: CGRect? = nil) -> LoomPixelImage? {
+        wakeForPicture()
         guard canCapture(element) else { return nil }
         let bounds = CGRect(origin: .zero, size: frame.size), painter = painter
         var area = Area(bounds)

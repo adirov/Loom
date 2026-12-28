@@ -153,7 +153,7 @@ public final class Images {
         loom_host_page_image_source { name, mode, width, height, scale, current in
             guard let screen = Screen.rustResourceOwner else { return LoomPageImage() }
             return screen.images.pageImage(String(cString: name), mode: String(cString: mode), size: CGSize(width: width, height: height),
-                                           scale: scale, current: Ink(rgba: current), painter: screen.painter)
+                                           scale: scale, current: Ink(rgba: current), painter: screen.painter, flights: screen.top.flights)
         }
         #endif
         let isSet = icons?.pathExtension.lowercased() == "lvt"
@@ -472,7 +472,7 @@ public final class Images {
         return HostPicture(id: id, scale: scale)
     }
 
-    func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter) -> LoomPageImage {
+    func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter, flights: Flights? = nil) -> LoomPageImage {
         func borrowed(_ picture: HostPicture, template: Bool, isHosted: Bool = false) -> LoomPageImage {
             let size = picture.size
             guard size.width > 0, size.height > 0 else { return LoomPageImage() }
@@ -490,7 +490,7 @@ public final class Images {
             return image
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
-        if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
+        if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? flights?.picture(named: name) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
         if let source = painter.mediaPlayers.source(name) {
             if source.isData, source.kind == "lottie" {
                 return registeredPicture(source).map { borrowed(HostPicture(id: $0.image.id), template: false, isHosted: true) } ?? LoomPageImage()

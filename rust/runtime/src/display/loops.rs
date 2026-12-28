@@ -95,6 +95,11 @@ impl Loop {
         self.movement.playing.gradient_rows(self.lag, shades, theme)
     }
 
+    pub fn reveal_timing(&self) -> Option<[f64; 4]> {
+        let [start, duration, reverses, repeats] = self.movement.playing.timing();
+        self.movement.playing.source.reveals().then_some([start + self.lag, duration, reverses, repeats])
+    }
+
     pub fn path_frames(&self) -> Option<([f64; 7], &[loom_vectors::path::Path], &loom_motion::Segments)> {
         let path = self.movement.playing.source.path.as_ref()?;
         let [start, duration, reverses, repeats] = self.movement.playing.timing();

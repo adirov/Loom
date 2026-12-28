@@ -327,7 +327,25 @@ extension Screen {
         return CGRect(origin: .zero, size: size).intersection(back.bounds(CGRect(origin: .zero, size: top.size)))
     }
 
-    func canCapture(_ e: Element) -> Bool { !protects(around: e) && !protects(inside: e) }
+    func canCapture(_ e: Element) -> Bool {
+        wakePages(in: e)
+        return !protects(around: e) && !protects(inside: e)
+    }
+
+    func wakeForPicture() {
+        #if os(Linux) || os(Windows)
+        if hostedPage?.hasLeavingViews == true { return }
+        #endif
+        wakeHostedPage()
+    }
+
+    private func wakePages(in e: Element) {
+        for page in documents(in: e) {
+            page.wakeHostedPage()
+            page.wakePages(in: page.runtime.root)
+        }
+        e.children.forEach(wakePages)
+    }
 
     func protects(around e: Element) -> Bool {
         isHeldFromCapture() || sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true

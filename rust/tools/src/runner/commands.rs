@@ -253,7 +253,7 @@ impl Screen<'_> {
             }])
         })
     }
-    fn enter(&mut self, i: usize, key: PropKey, value: Value) -> Result<bool, String> {
+    pub(super) fn enter(&mut self, i: usize, key: PropKey, value: Value) -> Result<bool, String> {
         let binding = self
             .prop(i, key)
             .and_then(|p| p.binding)

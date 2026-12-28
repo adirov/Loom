@@ -216,7 +216,11 @@ impl Slider {
         if line {
             pen.open(Effect::Clip(track));
         }
-        put(pen, fill, accent);
+        if matches!(self.form, Form::Knob { .. }) && fill.frame.width == 0. {
+            pen.put(Step::Fill { shell: fill, color: accent });
+        } else {
+            put(pen, fill, accent);
+        }
         pen.close(level);
         if let Some(tick) = tick {
             put(pen, tick, accent);

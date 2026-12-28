@@ -1,6 +1,7 @@
 use super::scene::Pen;
 use super::{Ink, Paint, Rgba, Shell, Step, Theme, ThumbGlass, ThumbLens};
 use crate::controls::step_slider::LensPose;
+use crate::controls::widgets::ToggleDrag;
 use crate::layout::style::Input;
 use crate::model::Frame;
 use loom_glass::spring::{Spring, SpringValue};
@@ -138,6 +139,8 @@ pub(super) struct Position {
     lift: Eased,
     pull: Eased,
     lens: Option<Box<ThumbLens>>,
+    pub native: Option<(bool, bool, bool, f64)>,
+    pub cancelled: bool,
     pub drawn: bool,
 }
 
@@ -150,12 +153,12 @@ struct Eased {
 impl Eased {
     fn value(&self, time: f64) -> f64 {
         let Some((from, since)) = self.start else { return self.target };
-        let phase = ((time - since) / 0.2).clamp(0., 1.);
+        let phase = ((time - since) / ToggleDrag::LIFT).clamp(0., 1.);
         from + (self.target - from) * loom_animation_clock::bezier(0.42, 0.0, 0.58, 1.0, phase)
     }
 
     fn aim(&mut self, target: f64, eased: bool, time: f64) -> f64 {
-        if self.start.is_some_and(|start| time - start.1 >= 0.2) {
+        if self.start.is_some_and(|start| time - start.1 >= ToggleDrag::LIFT) {
             self.start = None;
         }
         if target != self.target {
@@ -173,6 +176,8 @@ impl Position {
             lift: Eased::default(),
             pull: Eased::default(),
             lens: None,
+            native: None,
+            cancelled: false,
             drawn: true,
         }
     }
@@ -213,7 +218,7 @@ impl Position {
             return (goal, false);
         };
         if self.spring.target() != goal {
-            self.spring.retarget(goal, Spring::new(0.47, 0.7), time, 0.);
+            self.spring.retarget(goal, Spring::new(ToggleDrag::RESPONSE, ToggleDrag::DAMPING), time, 0.);
         }
         if self.spring.is_settled(time, 1e-3) {
             (goal, false)

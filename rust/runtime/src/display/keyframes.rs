@@ -147,7 +147,7 @@ pub struct TextReveal {
 }
 
 impl TextReveal {
-    pub fn count(self, total: usize) -> usize {
+    pub fn steps(self, total: usize) -> (usize, usize, usize) {
         let clamped = |value: f64| {
             if value.is_finite() {
                 value.round().clamp(0.0, total as f64) as usize
@@ -157,11 +157,15 @@ impl TextReveal {
         };
         let from = clamped(self.from);
         let to = clamped(self.to);
+        (from, to, (from.abs_diff(to) / 256).max(1))
+    }
+
+    pub fn count(self, total: usize) -> usize {
+        let (from, to, step) = self.steps(total);
         if from == to {
             return to;
         }
         let distance = from.abs_diff(to);
-        let step = (distance / 256).max(1);
         let strides = (distance - 1) / step + 1;
         let len = strides + 1;
         let progress = if self.progress.is_finite() { self.progress.clamp(0.0, 1.0) } else { 0.0 };
@@ -260,7 +264,7 @@ impl Keyframes {
     }
 
     pub(super) fn is_only_numbers(&self) -> bool {
-        self.simple_tracks && self.path.is_none() && !self.shades() && !self.shades_angle()
+        self.simple_tracks && self.path.is_none() && self.reveal.is_none() && !self.shades() && !self.shades_angle()
     }
 
     pub(super) fn is_constant(&self) -> bool {
@@ -543,7 +547,7 @@ impl Keyframes {
         {
             letters.copy(values, copies, fall.as_ref(), y.values.len(), &y.segments, theme);
         }
-        let plain = matrices.is_none() && rect_mask.is_none() && round_mask.is_none() && reveal.is_none() && colors.is_empty() && !is_partial && !drives_control;
+        let plain = matrices.is_none() && rect_mask.is_none() && round_mask.is_none() && colors.is_empty() && !is_partial && !drives_control;
         Some(Self {
             simple_tracks: plain && letters.is_none() && timeline.is_none() && !is_sampled,
             follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,

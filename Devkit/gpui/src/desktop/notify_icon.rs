@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 use winsafe::{
-    AnyResult, AtomStr, BmpPtrStr, GetSystemMetricsForDpi, HBITMAP, HIMAGELIST, HINSTANCE, HMENU, HPROCESS, HWND, IdIdiStr, IdMenu, NOTIFYICONDATA, POINT, RegisterWindowMessage,
-    SIZE, Shell_NotifyIcon, SysResult, co,
+    AnyResult, AtomStr, BmpPtrStr, CoInitializeEx, GetSystemMetricsForDpi, HBITMAP, HIMAGELIST, HINSTANCE, HMENU, HPROCESS, HWND, IdIdiStr, IdMenu, NOTIFYICONDATA, POINT,
+    RegisterWindowMessage, SIZE, Shell_NotifyIcon, SysResult, co,
     guard::DestroyIconGuard,
     gui::{WindowMain, WindowMainOpts},
     prelude::*,
@@ -590,6 +590,7 @@ fn taskbar_created() {
 }
 
 fn run(ready: Sender<WindowMain>) -> AnyResult<()> {
+    let _apartment = CoInitializeEx(co::COINIT::APARTMENTTHREADED | co::COINIT::DISABLE_OLE1DDE);
     let window = WindowMain::new(WindowMainOpts {
         class_name: CLASS,
         title: "Loom",
@@ -659,7 +660,7 @@ pub(super) fn ensure_host() -> bool {
     serves
 }
 
-fn on_tray(work: impl FnOnce(&HWND) + Send + 'static) -> bool {
+pub(super) fn on_tray(work: impl FnOnce(&HWND) + Send + 'static) -> bool {
     lock(&HOST).as_ref().is_some_and(|host| host.send(Box::new(work)).is_ok())
 }
 
@@ -723,7 +724,7 @@ pub fn loom_notify_icon_remove(id: u32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use winsafe::{HDESK, guard::CloseDesktopGuard};
 
@@ -907,7 +908,7 @@ mod tests {
     static TURN: Mutex<()> = Mutex::new(());
     static ANSWER: Mutex<(isize, Duration)> = Mutex::new((1, Duration::ZERO));
 
-    fn enter_hidden_desktop() -> CloseDesktopGuard {
+    pub fn enter_hidden_desktop() -> CloseDesktopGuard {
         let rights = co::DESKTOP_RIGHTS::READOBJECTS | co::DESKTOP_RIGHTS::WRITEOBJECTS | co::DESKTOP_RIGHTS::CREATEWINDOW | co::DESKTOP_RIGHTS::ENUMERATE;
         let desktop = HDESK::CreateDesktop("LoomTrayTests", None, rights, None).unwrap();
         desktop.SetThreadDesktop().unwrap();
@@ -930,7 +931,7 @@ mod tests {
         window.run_main(Some(co::SW::HIDE)).unwrap();
     }
 
-    fn with_taskbar(answer: isize, busy: Duration, test: impl FnOnce(&Receiver<isize>)) {
+    pub fn with_taskbar(answer: isize, busy: Duration, test: impl FnOnce(&Receiver<isize>)) {
         let _turn = lock(&TURN);
         let _guard = super::super::media::tests::exclusive();
         let _desktop = enter_hidden_desktop();
@@ -965,7 +966,7 @@ mod tests {
         }
     }
 
-    fn is_shown(id: u32) -> bool {
+    pub fn is_shown(id: u32) -> bool {
         let (done, wait) = mpsc::channel();
         assert!(on_tray(move |_| done.send(TRAY.with_borrow(|tray| tray.items.contains_key(&id) && !tray.lost.contains(&id))).unwrap()));
         wait.recv_timeout(WAIT).unwrap()

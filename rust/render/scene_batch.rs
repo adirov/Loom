@@ -120,6 +120,7 @@ struct Painter<'a> {
     outlines: StrokeOutlines,
     anchors: loom_render::scene_strokes::AnchoredPaths,
     swap: usize,
+    fades: Option<Vec<(usize, usize)>>,
     departing: Vec<bool>,
     image_blur: Option<(u32, f64)>,
     blurs: usize,
@@ -751,6 +752,7 @@ impl<'a> Painter<'a> {
             outlines: StrokeOutlines::default(),
             anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
             swap: 0,
+            fades: None,
             image_blur: None,
             is_settling: false,
             text: None,
@@ -1066,13 +1068,16 @@ impl Painter<'_> {
             .motion
             .filter(|m| m.movement == loom_render::drawing::SwapMove::Flip)
             .map(|_| card());
-        let turned = std::mem::replace(&mut batch.turned_swap, canvas.flat || !canvas.t.straight());
+        let bounds = swap.snapshot.map(|(frame, _)| canvas.t.bounds(frame)).unwrap_or_default();
+        let local = super::swap_groups::local_fade(swap) && (swap.motion.is_none()
+            || batch.former.is_some_and(|groups| groups.fits(swap, batch.bending.is_some(), bounds)));
+        let turned = std::mem::replace(&mut batch.turned_swap, !canvas.t.straight() || canvas.flat && !local);
         let result = super::swap_groups::draw(
             batch,
             swap,
             self.scene.swap_parts_of(index),
             [place.tx, place.ty],
-            swap.snapshot.map(|(frame, _)| canvas.t.bounds(frame)).unwrap_or_default(),
+            bounds,
             canvas.alpha,
             turn,
             card,
@@ -1303,7 +1308,7 @@ impl Painter<'_> {
             && self.scene.commands[range].iter().any(|command| matches!(command.step, Step::Content(Op::Picture { .. })))
     }
 
-    fn turns_exactly(&self, range: std::ops::Range<usize>) -> bool {
+    fn turns_exactly(&mut self, range: std::ops::Range<usize>) -> bool {
         let mut at = range.start;
         while at < range.end {
             let command = &self.scene.commands[at];
@@ -1314,7 +1319,20 @@ impl Painter<'_> {
                 _ => return false,
             };
         }
-        true
+        let swaps = self.scene.swaps();
+        if swaps.len() <= 1 {
+            return !swaps.get(self.swap).is_some_and(|s| range.contains(&(s.range.start as usize)) && super::swap_groups::local_fade(s));
+        }
+        let fades = self.fades.get_or_insert_with(|| {
+            let mut starts: Vec<_> = swaps.iter().enumerate()
+                .filter(|(_, swap)| super::swap_groups::local_fade(swap))
+                .map(|(index, swap)| (swap.range.start as usize, index))
+                .collect();
+            starts.sort_unstable();
+            starts
+        });
+        let first = fades.partition_point(|&(start, _)| start < range.start);
+        !fades[first..].iter().take_while(|&&(start, _)| start < range.end).any(|&(_, index)| index >= self.swap)
     }
 
     fn mixed(

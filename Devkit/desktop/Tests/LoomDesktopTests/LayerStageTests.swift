@@ -831,7 +831,7 @@ final class LayerStageTests: LayerWindowTestCase {
                     if step == 1 { films.forEach { $0.layer.contents = red } }
                     return step < 3
                 }
-                if inRust {
+                if rust, inRust {
                     XCTAssertFalse(initialArtwork.isEmpty, "\(second) \(isRound)")
                     if let screen = page.surface as? Screen { XCTAssertEqual(initialArtwork, Set(screen.painter.artworks.values), "\(second) \(isRound)") }
                 }

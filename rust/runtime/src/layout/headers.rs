@@ -227,7 +227,24 @@ impl PageLayout {
         (self.shown_rows(rows, &seen), self.sticking(rows, &seen))
     }
 
-    pub fn pinned_views(&self, rows: u32) -> Option<(Vec<u32>, f64)> {
+}
+
+pub(crate) enum PinnedViews {
+    One([u32; 1]),
+    Many(Vec<u32>),
+}
+
+impl PinnedViews {
+    pub(crate) fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::One(one) => one,
+            Self::Many(many) => many,
+        }
+    }
+}
+
+impl PageLayout {
+    fn pinned_row(&self, rows: u32) -> Option<(&[usize], &[u32], u32, f64)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         if facts.sticky.is_empty() {
             return None;
@@ -235,22 +252,55 @@ impl PageLayout {
         let seen = self.window(rows, Default::default())?;
         let (index, dy) = self.sticking(rows, &seen)?;
         let row = *self.layout.tree.rows(rows).elements.get(index as usize)?;
-        if row == NIL || dy <= 0.0 {
-            return None;
-        }
-        let mut views = Vec::new();
+        (row != NIL && dy > 0.0).then_some((&facts.sticky, &facts.sticky_nodes, row, dy))
+    }
+
+    pub(crate) fn has_pinned_views(&self, rows: u32) -> bool {
+        self.pinned_row(rows).is_some()
+    }
+
+    pub(crate) fn pinned_views_inline(&self, rows: u32) -> Option<(PinnedViews, f64)> {
+        let (sticky, nodes, row, dy) = self.pinned_row(rows)?;
+        let mut first = None;
+        let mut many: Option<Vec<u32>> = None;
         let mut mixed = false;
         let headers = Headers {
             layout: self,
             rows,
-            sticky: &facts.sticky,
-            nodes: &facts.sticky_nodes,
+            sticky,
+            nodes,
         };
-        headers.views(row, &mut |child| views.push(child), &mut mixed);
-        if !mixed || views.is_empty() {
-            views.clear();
-            views.push(row);
-        }
+        headers.views(
+            row,
+            &mut |child| {
+                if let Some(list) = &mut many {
+                    list.push(child);
+                } else if let Some(prev) = first {
+                    many = Some(vec![prev, child]);
+                } else {
+                    first = Some(child);
+                }
+            },
+            &mut mixed,
+        );
+        let views = if !mixed {
+            PinnedViews::One([row])
+        } else if let Some(list) = many {
+            PinnedViews::Many(list)
+        } else {
+            PinnedViews::One([first.unwrap_or(row)])
+        };
         Some((views, dy))
+    }
+
+    pub fn pinned_views(&self, rows: u32) -> Option<(Vec<u32>, f64)> {
+        let (views, dy) = self.pinned_views_inline(rows)?;
+        Some((
+            match views {
+                PinnedViews::One(one) => vec![one[0]],
+                PinnedViews::Many(many) => many,
+            },
+            dy,
+        ))
     }
 }

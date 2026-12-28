@@ -209,6 +209,19 @@ ZStack {
     }
 }
 ''')
+    for name, look in (("plain", ""), ("with a blend", '.blend("multiply")'), ("with an opacity", ".opacity(0.6)")):
+        replay_exit(swift, native, f"a view that leaves inside a view that leaves later: {name}", '''state step = 0
+on hide() { step = step + 1 }
+
+ZStack {
+    Rect().fill("#242424").frame(width: 120, height: 60)
+    if step < 2 {
+        ZStack {
+            Rect().fill("#cc6633").frame(width: 70, height: 40)
+            if step < 1 { Rect().fill("#99ddff").frame(width: 40, height: 24)LOOK.transition("|fade/0.4") }
+        }.frame(width: 80, height: 50).transition("|fade/0.4")
+    }
+}.frame(width: 160, height: 80)'''.replace("LOOK", look), [{"handle": {"name": "hide", "args": []}}, {"advance": 100}], scales=(1, 1.25, 2))
     replay_exit(swift, native, "first push", '''state visible = true
 state direction = ""
 on hide() {

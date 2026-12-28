@@ -113,7 +113,10 @@ struct LoomBackingTarget {
 
     var contentsScale: CGFloat { 1 }
 
-    func frame(of element: Element, in view: LoomView) -> CGRect { element.frame }
+    func frame(of element: Element, in view: LoomView) -> CGRect {
+        view.surface.wakeForReading()
+        return element.frame
+    }
 
     func picture(of element: Element, in view: LoomView, frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
         guard surface === view.surface else { return nil }

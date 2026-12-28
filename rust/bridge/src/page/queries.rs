@@ -19,6 +19,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
     match *request {
         [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
         [Input::Text("needsWallpaper")] => w.byte(page.snapshot().ok()?.layout.needs_theme_wallpaper().into())?,
+        [Input::Text("leaving")] => w.byte(page.snapshot().ok()?.display.drawing().is_some_and(|scene| scene.exits.is_leaving()).into())?,
         [Input::Text("wallpaperPhase"), Input::Text(id)] => {
             let at = page.named_instance(id)?;
             let layout = page.snapshot().ok()?.layout;
@@ -2570,6 +2571,27 @@ fn theme_wallpaper_is_only_needed_while_a_live_paper_reads_it() {
         assert_eq!(phase("host").is_some(), show);
     }
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_page_tells_while_a_view_leaves() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r##"
+        state show = true
+        VStack { if show { Rect().fill("#ff0000").frame(width: 10, height: 10).transition("|fade/9/linear") } }
+    "##);
+    for show in [true, false] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(query(id, &[Input::Text("leaving")]).unwrap(), [u8::from(!show)]);
+    }
+    assert!(crate::free(id));
+    let still = motion_tests::test_page(r##"
+        state show = true
+        VStack { if show { Rect().fill("#ff0000").frame(width: 10, height: 10) } }
+    "##);
+    assert_eq!(super::step(still, Some(&motion_tests::packet(Some(false), None)), Output::Advance).state, crate::DONE);
+    assert_eq!(query(still, &[Input::Text("leaving")]).unwrap(), [0]);
+    assert!(crate::free(still));
 }
 
 #[test]

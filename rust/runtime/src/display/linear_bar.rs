@@ -1,4 +1,4 @@
-use super::{Effect, Grid, Ink, Paint, Shell, Theme, effects::Fields, scene::Pen, slider::put};
+use super::{Effect, Grid, Ink, Paint, Shell, Step, Theme, effects::Fields, scene::Pen, slider::put};
 use crate::{
     layout::{box_model::Insets, page::input, style::COORDINATE},
     model::{Frame, Value},
@@ -250,11 +250,13 @@ impl Bar {
             {
                 put(pen, fill(preview, 0.), theme.rgba(ink));
             }
-            put(
-                pen,
-                fill(parts.progress, geometry.progress_radius()),
-                theme.color(paint.tint, "accent"),
-            );
+            let progress = fill(parts.progress, geometry.progress_radius());
+            let color = theme.color(paint.tint, "accent");
+            if pen.native_cycle() {
+                pen.put(Step::Fill { shell: progress, color });
+            } else {
+                put(pen, progress, color);
+            }
             pen.close(level);
         }
         if !self.scrubber.is_empty() {

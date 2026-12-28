@@ -16,10 +16,12 @@ fn dimensions([w, h]: [i64; 2]) -> Option<(usize, usize)> {
     (valid.contains(&w) && valid.contains(&h)).then_some((w as usize, h as usize))
 }
 
+fn texels_iter(start: i64, length: i64, count: usize) -> impl Iterator<Item = i64> {
+    (0..count).map(move |i| start + (2 * i as i64 + 1) * length / (2 * count as i64))
+}
+
 fn texels(start: i64, length: i64, count: usize) -> Vec<i64> {
-    (0..count)
-        .map(|i| start + (2 * i as i64 + 1) * length / (2 * count as i64))
-        .collect()
+    texels_iter(start, length, count).collect()
 }
 
 impl Pixels {
@@ -45,23 +47,33 @@ impl Pixels {
             return None;
         }
         let (width, height) = dimensions(size)?;
-        let mut columns = texels(part.x, part.width, width);
-        if flip {
-            for column in &mut columns {
-                *column = part.x + part.width - 1 - (*column - part.x);
+        let copy_rows = width as i64 == part.width && !flip;
+        let columns = (!copy_rows).then(|| {
+            let mut columns = texels(part.x, part.width, width);
+            if flip {
+                for column in &mut columns {
+                    *column = part.x + part.width - 1 - (*column - part.x);
+                }
             }
-        }
+            columns
+        });
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(width * height * 4).ok()?;
+        let row_bytes = width * 4;
         let mut last = -1;
-        for line in texels(part.y, part.height, height) {
+        for line in texels_iter(part.y, part.height, height) {
             if last == line {
-                bytes.extend_from_within(bytes.len() - width * 4..);
+                bytes.extend_from_within(bytes.len() - row_bytes..);
             } else {
                 let base = line as usize * self.width;
-                for &x in &columns {
-                    let from = (base + x as usize) * 4;
-                    bytes.extend_from_slice(&self.bytes[from..from + 4]);
+                if let Some(columns) = &columns {
+                    for &x in columns {
+                        let from = (base + x as usize) * 4;
+                        bytes.extend_from_slice(&self.bytes[from..from + 4]);
+                    }
+                } else {
+                    let from = (base + part.x as usize) * 4;
+                    bytes.extend_from_slice(&self.bytes[from..from + row_bytes]);
                 }
                 last = line;
             }

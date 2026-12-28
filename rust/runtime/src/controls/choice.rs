@@ -110,6 +110,10 @@ impl ChoiceInput {
     }
 
     pub(super) fn follow(&self, state: &mut Segments) {
+        self.follow_in(state, 0.);
+    }
+
+    fn follow_in(&self, state: &mut Segments, horizontal_padding: f64) {
         let Shape::Titles {
             style,
             widths,
@@ -122,7 +126,11 @@ impl ChoiceInput {
         let overlaps = style.overlapping;
         let index = SegmentSelection::index(self.current, widths.len(), overlaps);
         state.follow(Some(*labels), overlaps, index, widths.len());
-        state.layout.set(*style, widths);
+        let mut style = *style;
+        if horizontal_padding != 0. {
+            style.size.x = (style.size.x - horizontal_padding).max(0.);
+        }
+        state.layout.set(style, widths);
         let clears = SegmentSelection::allows_none(self.current, overlaps);
         state.apply(index, None, widths.len(), false, clears);
     }
@@ -179,6 +187,77 @@ impl ChoiceInput {
         let state = self.press(point)?;
         let slots: Vec<_> = state.layout.slots(state.scroll_offset).collect();
         state.layout.hit(point.x, &slots)
+    }
+
+    fn glass_visible(&self, page: &PageLayout, tree: &super::hit::HitTree<'_>) -> bool {
+        let mut transform = crate::display::Affine::moved(0., 0.);
+        let mut alpha = 1.;
+        let mut current = Some(self.instance);
+        while let Some(id) = current {
+            let node = &tree.nodes[id as usize];
+            if let Some(element) = page.element(id as usize) {
+                alpha *= page.paint(element).opacity;
+            }
+            if let Some(index) = node.pose {
+                transform = transform.then(tree.poses[index as usize].flat());
+            }
+            current = node.parent;
+        }
+        alpha > 0.999
+            && transform.a > 1e-3
+            && (transform.a - transform.d).abs() < 1e-6
+            && transform.b.abs() < 1e-6
+            && transform.c.abs() < 1e-6
+    }
+
+    pub fn menu_segment_on(
+        &self,
+        page: &PageLayout,
+        tree: &super::hit::HitTree<'_>,
+        x: f64,
+        mut advance: impl FnMut(&str, f32) -> Option<f64>,
+    ) -> Option<usize> {
+        use loom_glass::segments::{SegmentSize, SegmentedLayout};
+
+        let element = page.element(self.instance as usize)?;
+        let (titles, _) = page.segment_titles(element)?;
+        let padding = page.insets(element);
+        let x = x - padding.leading;
+        if let Some(size) = titles.glass.as_deref().and_then(SegmentSize::from_name)
+            && self.glass_visible(page, tree)
+            && let Some(widths) = titles
+                .labels
+                .iter()
+                .map(|label| advance(label, SegmentedLayout::FONT_SIZE as f32))
+                .collect::<Option<Vec<_>>>()
+        {
+            let layout = SegmentedLayout::new(&widths, size);
+            let width = page.layout.n(element).frame.width - padding.horizontal();
+            let x = x - ((width - layout.control_size.width) / 2.).round();
+            return layout
+                .pill_frames
+                .iter()
+                .position(|f| x >= f.x && x < f.x + f.width);
+        }
+        self.menu_slot(x, padding.horizontal())
+    }
+
+    pub fn menu_segment(&self, x: f64) -> Option<usize> {
+        self.menu_slot(x, 0.)
+    }
+
+    fn menu_slot(&self, x: f64, horizontal_padding: f64) -> Option<usize> {
+        let Shape::Titles { offset, .. } = self.shape else {
+            return None;
+        };
+        let mut state = Segments::default();
+        state.scroll_offset = offset;
+        self.follow_in(&mut state, horizontal_padding);
+        state.fit_viewport();
+        state
+            .layout
+            .slots(state.scroll_offset)
+            .position(|slot| x >= slot.x && x < slot.x + slot.width)
     }
 
     pub fn over_step(&self, point: Point) -> bool {

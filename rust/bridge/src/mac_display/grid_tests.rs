@@ -368,3 +368,94 @@ fn square_hard_edges_only_disable_antialiasing_on_the_marked_fill() {
         },
     );
 }
+
+#[test]
+fn a_slider_moves_one_thumb_with_its_shadow_and_ring() {
+    for vertical in [true, false] {
+        let source = format!(
+            r##"state shown = false
+            ZStack {{ Slider(0.8, vertical: {vertical}).tint("#0000ff").background("#00ff00").foreground("#ffffff").borderColor("#ff0000").padding(h: 6, v: 11).frame(width: 30, height: 100) }}"##
+        );
+        shown(&source, |nodes| {
+            let thumb = &nodes.iter().find(|(_, n)| n.style.kind == 30).unwrap().1;
+            assert!(thumb.children.is_empty());
+            assert_eq!(thumb.style.color, [1.; 4]);
+            if vertical {
+                assert_eq!(thumb.style.frame[2..], [18., 18.]);
+                assert_eq!(thumb.style.args[..5], [0., 2., 5., 0.3, 2.]);
+                assert_eq!(thumb.style.radii, [1., 0., 0., 1.]);
+            } else {
+                assert_eq!(thumb.style.args[..5], [0., 1., 2., 0.25, 0.]);
+            }
+        });
+    }
+}
+
+#[test]
+fn a_padded_slider_knob_keeps_subpixel_placement_and_clips_the_outer_shadow() {
+    for (value, x, shift, left, right) in [(0., -3., 0., 3., 0.), (0.5025, 47., 0.5, 0., 0.), (1., 97., 0., 0., 3.5)] {
+        let source = format!(
+            r##"state shown = false
+            ZStack(alignment: .topLeading) {{ Slider({value}, knob: 17).frame(width: 117, height: 26) }}.frame(width: 240, height: 40)"##
+        );
+        shown(&source, |nodes| {
+            let track = nodes.iter().find(|(_, n)| n.style.frame[2..] == [100., 2.]).unwrap().1.style.frame;
+            let knob = &nodes.iter().find(|(_, n)| n.style.kind == 35).unwrap().1.style;
+            assert_eq!(knob.flags, 1);
+            assert_eq!(knob.frame, [track[0] - 8.5 + x, track[1] - 11., 23.5, 23.]);
+            assert_eq!(knob.args, [17., shift, left, right, 0., 2.]);
+        });
+    }
+}
+
+#[test]
+fn a_progress_fill_survives_a_buffered_range_disappearing() {
+    let source = r##"state shown = false
+        VStack { Slider(shown ? 1 : 0.25, lineWidth: 5).linear(["round": true, "ranges": [[0, 0.5]]]).tint("#ff0000").frame(width: 200, height: 12) }"##;
+    let page = motion_tests::hosted(motion_tests::test_page(source));
+    let id = open();
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    let progress = |full| {
+        let packet = motion_tests::packet(Some(full), None);
+        assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+        assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+        let locked = state.lock().unwrap();
+        let nodes = &locked.previous.nodes;
+        let (key, fill) = nodes.iter().find(|(_, n)| n.style.color == [1., 0., 0., 1.]).unwrap();
+        assert_eq!(fill.style.frame[2], if full { 200. } else { 50. });
+        assert!(nodes.iter().any(|(_, n)| n.children.last() == Some(key) && n.style.kind == 4));
+        *key
+    };
+    let key = progress(false);
+    assert_eq!(progress(true), key);
+    assert_eq!(progress(false), key);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn text_reveal_keeps_its_glyphs_and_hands_both_directions_to_the_layer_clock() {
+    for (from, to) in [(2, 11), (11, 0)] {
+        let source = format!(
+            r#"state shown = false
+            VStack {{ Text("hello world").keyframes(reveal: [{from}, {to}], duration: 0.5).id("text") }}"#
+        );
+        let document = motion_tests::test_document(&source);
+        let page = crate::page::host::tests::hosted_document(&document, 1);
+        let id = open();
+        assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+        assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+        let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+        {
+            let locked = state.lock().unwrap();
+            let nodes = &locked.previous.nodes;
+            let text = &nodes.iter().find(|(_, node)| node.style.kind == 9).unwrap().1;
+            assert_eq!(text.name, "hello world");
+            assert_ne!(text.style.flags & (1 << 14), 0);
+            assert_eq!(text.style.args[2..5], [-1., f64::from(from), f64::from(to)]);
+            assert_eq!(text.style.radii[2], 0.5);
+        }
+        drop(state);
+        assert!(crate::free(id.id) && crate::free(page));
+    }
+}

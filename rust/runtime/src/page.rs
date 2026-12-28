@@ -3283,6 +3283,9 @@ impl<'doc> Page<'doc> {
                     interaction.controls.rebind(captured, session);
                 }
                 if let Some(scene) = self.display.drawing_mut() {
+                    if inputs.iter().any(|input| matches!(input.event, crate::controls::batch::Input::CancelPress)) {
+                        scene.cancel_switch();
+                    }
                     redraws |= show_switches(&interaction.controls, session, scene);
                 }
                 let held = interaction.controls.held_titles();

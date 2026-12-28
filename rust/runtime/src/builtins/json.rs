@@ -57,9 +57,12 @@ fn orders<'a>(v: Values<'a>, facts: &[Value]) -> Result<Orders<'a>> {
     Ok(orders)
 }
 
+const RECENT_SCHEMAS: usize = 4;
+
 struct Writer<'a> {
     names: Vec<&'a str>,
-    recent: (Vec<&'a str>, Rc<[usize]>),
+    recent: Vec<(Vec<&'a str>, Rc<[usize]>)>,
+    next_recent: usize,
     output: String,
     remaining: usize,
     nodes: usize,
@@ -120,16 +123,23 @@ impl<'a> Writer<'a> {
         self.push(&text[from..]) && self.push("\"")
     }
     fn places(&mut self) -> Option<Rc<[usize]>> {
-        if self.names != self.recent.0 {
-            let is_printable = |key: &&str| key.bytes().all(|b| matches!(b, b' '..=b'~'));
-            if !self.names.iter().all(is_printable) {
-                return None;
-            }
-            let mut places: Vec<usize> = (0..self.names.len()).collect();
-            places.sort_by(|&a, &b| key_order(self.names[a], self.names[b]));
-            self.recent = (self.names.clone(), places.into());
+        if let Some((_, places)) = self.recent.iter().find(|(names, _)| names == &self.names) {
+            return Some(places.clone());
         }
-        Some(self.recent.1.clone())
+        let is_printable = |key: &&str| key.bytes().all(|b| matches!(b, b' '..=b'~'));
+        if !self.names.iter().all(is_printable) {
+            return None;
+        }
+        let mut places: Vec<usize> = (0..self.names.len()).collect();
+        places.sort_by(|&a, &b| key_order(self.names[a], self.names[b]));
+        let places: Rc<[usize]> = places.into();
+        if self.recent.len() < RECENT_SCHEMAS {
+            self.recent.push((self.names.clone(), places.clone()));
+        } else {
+            self.recent[self.next_recent] = (self.names.clone(), places.clone());
+            self.next_recent = (self.next_recent + 1) % RECENT_SCHEMAS;
+        }
+        Some(places)
     }
     fn value(
         &mut self,
@@ -251,7 +261,8 @@ pub(super) fn with_orders(
     )?;
     let mut w = Writer {
         names: Vec::new(),
-        recent: (Vec::new(), Rc::from([])),
+        recent: Vec::new(),
+        next_recent: 0,
         output: String::new(),
         remaining: LIMIT,
         nodes: 8192,

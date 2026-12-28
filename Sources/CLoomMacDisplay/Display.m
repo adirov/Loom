@@ -190,7 +190,8 @@ enum {
     LoomDirtySublayers  = 1u << 10,
     LoomDirtyUnpoolable = 1u << 11,
     LoomDirtyCapture     = 1u << 12,
-    LoomDirtySpinner     = 1u << 13
+    LoomDirtySpinner     = 1u << 13,
+    LoomDirtyCheckmark   = 1u << 14
 };
 
 @interface NSObject (LoomLayerFilter)
@@ -208,6 +209,7 @@ enum {
     double _mRadius;
     CACornerMask _mCorners;
     BOOL _mSmooth, _changesText;
+    uint8_t _switchState;
     BOOL _mClips;
     CAEdgeAntialiasingMask _mEdges;
     double _mBorderWidth;
@@ -549,41 +551,51 @@ typedef struct {
     BOOL valid;
 } SliderKnobCacheEntry;
 
-static void paintSliderKnob(CALayer *layer, CGRect bounds, const double ringRgba[4], const double discRgba[4], CGFloat scale) {
-    CGFloat d = bounds.size.width;
-    CGFloat px = ceil(d * scale);
+static void paintSliderKnob(CALayer *layer, CGRect bounds, const LayerStyle *s) {
+    BOOL padded = (s->flags & 1) != 0;
+    CGFloat scale = MAX(1.0, s->args[5]);
+    CGFloat d = padded ? s->args[0] : bounds.size.width;
+    CGFloat w = ceil(bounds.size.width * scale), h = ceil(bounds.size.height * scale);
     layer.backgroundColor = NULL;
     layer.cornerRadius = 0;
     layer.borderWidth = 0;
     layer.borderColor = NULL;
     layer.mask = nil;
-    if (!isfinite(px) || px < 1 || px > 1024) {
+    if (!isfinite(w) || !isfinite(h) || w < 1 || h < 1 || w > 1024 || h > 1024) {
         layer.contents = nil;
         return;
     }
-    size_t side = (size_t)px;
+    size_t width = (size_t)w, height = (size_t)h;
     static SliderKnobCacheEntry cache[32];
     uint64_t key[11];
     double dd = d, dscale = scale;
-    key[0] = (uint64_t)side;
+    key[0] = width | (height << 12) | ((uint64_t)padded << 24);
     memcpy(&key[1], &dd, sizeof(uint64_t));
     memcpy(&key[2], &dscale, sizeof(uint64_t));
-    memcpy(&key[3], ringRgba, 4 * sizeof(uint64_t));
-    memcpy(&key[7], discRgba, 4 * sizeof(uint64_t));
+    memcpy(&key[3], s->color, 4 * sizeof(uint64_t));
+    memcpy(&key[7], s->args, 4 * sizeof(uint64_t));
     SliderKnobCacheEntry *slot = &cache[mixBytes(key, sizeof(key)) & 31];
     CGImageRef image = (slot->valid && memcmp(slot->key, key, sizeof(key)) == 0) ? slot->image : NULL;
     if (!image) {
-        CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+        CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, width * 4, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
         if (!ctx) {
             layer.contents = nil;
             return;
         }
         CGContextScaleCTM(ctx, scale, scale);
-        CGRect rect = CGRectMake(0, 0, d, d);
-        CGContextSetFillColorWithColor(ctx, srgb(ringRgba));
-        CGContextFillEllipseInRect(ctx, rect);
-        CGContextSetFillColorWithColor(ctx, srgb(discRgba));
-        CGContextFillEllipseInRect(ctx, CGRectInset(rect, 1, 1));
+        if (padded) {
+            CGFloat left = s->args[2], right = s->args[3];
+            CGContextClipToRect(ctx, CGRectMake(left, 0, MAX(0, bounds.size.width - left - right), bounds.size.height));
+            CGContextSetShadowWithColor(ctx, CGSizeMake(0, -0.5 * scale), 1.5 * scale, srgb((double[]){0, 0, 0, 0.5}));
+            CGContextSetFillColorWithColor(ctx, srgb(s->color));
+            CGContextFillEllipseInRect(ctx, CGRectMake(3 + s->args[1] / scale, 3, d, d));
+        } else {
+            CGRect rect = CGRectMake(0, 0, d, d);
+            CGContextSetFillColorWithColor(ctx, srgb(s->color));
+            CGContextFillEllipseInRect(ctx, rect);
+            CGContextSetFillColorWithColor(ctx, srgb(s->args));
+            CGContextFillEllipseInRect(ctx, CGRectInset(rect, 1, 1));
+        }
         image = CGBitmapContextCreateImage(ctx);
         CGContextRelease(ctx);
         if (image) {
@@ -953,6 +965,8 @@ static BOOL beganFrame;
     CGFloat _overlayScale;
     NSInteger _job;
     LoomMacLayerPaint _paint;
+    CAShapeLayer *_reveal;
+    LoomMacRevealPaths _paths;
     id (^_mount)(CALayer *, id, uint32_t);
     CGFloat _scale;
     CALayerContentsGravity _gravity;
@@ -986,6 +1000,8 @@ static void recyclePaint(const void *key, const void *value, void *context) {
         p->_gravity = nil;
         p->_paint = nil;
         p->_mount = nil;
+        p->_reveal = nil;
+        p->_paths = nil;
         p->_job = -1;
         if (!paintPool) paintPool = [NSMutableArray arrayWithCapacity:64];
         if (paintPool.count < 256) [paintPool addObject:p];
@@ -1055,6 +1071,80 @@ id LoomMacPaintPair(CGImageRef image, CGFloat scale, CGImageRef overlay, CGFloat
     return p;
 }
 
+static void moveSwitch(LoomDisplayLayer *layer, CGRect frame, const LayerStyle *s) {
+    uint8_t old = layer->_switchState, state = s->flags;
+    layer->_switchState = state;
+    BOOL thumb = (state & 16) != 0;
+    CGFloat offset = s->args[5];
+    CGPoint to = frame.origin;
+    CGFloat radius = s->radii[0];
+    CGRect bounds = (CGRect){CGPointZero, frame.size};
+    BOOL animate = (state & 4) && (old & state & 24);
+    BOOL lift = thumb && ((state ^ old) & 2);
+    CALayer *from = layer.presentationLayer ?: layer;
+    CGFloat pullFrom = from.transform.m41;
+    if (thumb) layer.transform = CATransform3DMakeTranslation(offset, 0, 0);
+    if (!animate) {
+        [layer removeAnimationForKey:@"switchPosition"];
+        [layer removeAnimationForKey:@"switchTrack"];
+        [layer removeAnimationForKey:@"switchThumb"];
+        return;
+    }
+    if ((state ^ old) & 1) {
+        CASpringAnimation *spring = [CASpringAnimation animationWithKeyPath:thumb ? @"position" : @"backgroundColor"];
+        spring.mass = 1;
+        spring.stiffness = s->radii[1];
+        spring.damping = s->radii[2];
+        spring.duration = s->radii[3];
+        if (thumb) {
+            CGPoint prior = CGPointMake(from.position.x + (from.bounds.size.width - frame.size.width) / 2, to.y);
+            spring.fromValue = [NSValue valueWithPoint:prior];
+            spring.toValue = [NSValue valueWithPoint:to];
+            [layer addAnimation:spring forKey:@"switchPosition"];
+        } else {
+            spring.fromValue = (__bridge id)from.backgroundColor;
+            spring.toValue = (__bridge id)srgb(s->color);
+            [layer addAnimation:spring forKey:@"switchTrack"];
+        }
+    }
+    if (lift) {
+        CABasicAnimation *position = [CABasicAnimation animationWithKeyPath:@"position"];
+        position.additive = YES;
+        position.fromValue = [NSValue valueWithPoint:CGPointMake((frame.size.width - from.bounds.size.width) / 2, (frame.size.height - from.bounds.size.height) / 2)];
+        position.toValue = [NSValue valueWithPoint:CGPointZero];
+        CABasicAnimation *size = [CABasicAnimation animationWithKeyPath:@"bounds"];
+        size.fromValue = [NSValue valueWithRect:from.bounds];
+        size.toValue = [NSValue valueWithRect:bounds];
+        CABasicAnimation *corner = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+        corner.fromValue = @(from.cornerRadius);
+        corner.toValue = @(radius);
+        CABasicAnimation *pull = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+        pull.additive = YES;
+        pull.fromValue = @(pullFrom - offset);
+        pull.toValue = @0;
+        CAAnimationGroup *group = [CAAnimationGroup animation];
+        group.animations = @[position, size, corner, pull];
+        group.duration = s->args[4];
+        for (CAAnimation *part in group.animations) {
+            part.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            part.duration = group.duration;
+        }
+        [layer addAnimation:group forKey:@"switchThumb"];
+    }
+}
+
+static void releasePaint(LoomDisplayLayer *dl) {
+    if (dl->_dirty & LoomDirtyCheckmark) {
+        CALayer *mark = dl->_kept;
+        [mark removeAllAnimations];
+        mark.opacity = 0;
+        mark.contents = nil;
+        [mark removeFromSuperlayer];
+        dl->_dirty &= ~LoomDirtyCheckmark;
+    }
+    dl->_kept = nil;
+}
+
 static void updateCheckmark(CALayer *layer, LoomMacImagePaint *paint, BOOL selected, const double *motion) {
     CALayer *mark = layer.sublayers.firstObject;
     BOOL added = !mark;
@@ -1110,6 +1200,44 @@ id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gra
     p->_center = CGRectMake(0, 0, 1, 1);
     p->_antialiased = YES;
     return p;
+}
+
+id LoomMacRevealText(id ink, CAShapeLayer *mask, LoomMacRevealPaths paths) {
+    LoomMacImagePaint *p = ink;
+    p->_reveal = mask;
+    p->_paths = paths;
+    return ink;
+}
+
+static void revealText(LoomMacDisplay *display, LoomDisplayLayer *layer, LoomMacImagePaint *paint, const LayerStyle *s) {
+    dlClearMask(layer);
+    CAShapeLayer *mask = paint->_reveal;
+    if (!mask) return;
+    NSInteger from = s->args[3], to = s->args[4], step = MAX(1, -s->args[2]);
+    NSMutableArray<NSNumber *> *counts = [NSMutableArray array];
+    for (NSInteger at = from; at != to && counts.count < 512; at += from < to ? step : -step) {
+        if (from < to ? at > to : at < to) break;
+        [counts addObject:@(at)];
+    }
+    [counts addObject:@(to)];
+    NSArray *paths = paint->_paths(counts);
+    if (!paths.count) return;
+    mask.frame = layer.bounds;
+    mask.path = (__bridge CGPathRef)paths.lastObject;
+    layer.mask = mask;
+    layer->_dirty |= LoomDirtyMask;
+    if (paths.count < 2 || s->radii[2] <= 0) return;
+    CAKeyframeAnimation *play = [CAKeyframeAnimation animationWithKeyPath:@"path"];
+    play.values = paths;
+    play.calculationMode = kCAAnimationDiscrete;
+    play.beginTime = [layer convertTime:CACurrentMediaTime() + (s->radii[1] - NSDate.date.timeIntervalSince1970) fromLayer:nil];
+    play.duration = s->radii[2];
+    play.autoreverses = (s->flags & (1 << 15)) != 0;
+    play.repeatCount = s->radii[3];
+    play.fillMode = kCAFillModeBoth;
+    play.removedOnCompletion = NO;
+    [mask addAnimation:play forKey:@"loom.kf.reveal"];
+    if (display.loopChanged) display.loopChanged(mask, YES);
 }
 
 id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding mount) {
@@ -1386,14 +1514,14 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
             [CATransaction begin];
             [CATransaction setCompletionBlock:^{
                 [dl removeFromSuperlayer];
-                dl->_kept = nil;
+                releasePaint(dl);
             }];
             dl.opacity = 0;
             [dl addAnimation:fade forKey:@"retire"];
             [CATransaction commit];
             return;
         }
-        dl->_kept = nil;
+        releasePaint(dl);
     } else if ([layer isKindOfClass:LoomDisplayShapeLayer.class]) playLoops(display,layer,&((LoomDisplayShapeLayer *)layer)->_loops,NULL,0);
     else if ([layer isKindOfClass:LoomDisplayGradientLayer.class]) playLoops(display,layer,&((LoomDisplayGradientLayer *)layer)->_loops,NULL,0);
     if (layer.animationKeys.count || layer.mask.name) { [layer removeFromSuperlayer]; retireObject(layer); return; }
@@ -1554,7 +1682,7 @@ static void finishPooledLayers(LoomMacDisplay *display) {
             for (CALayer *layer in [(__bridge NSDictionary *)_layers objectEnumerator]) {
                 if (![layer isKindOfClass:LoomDisplayLayer.class]) continue;
                 LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
-                dl->_kept = nil;
+                releasePaint(dl);
                 if (dl->_dirty & LoomDirtySublayers) dl.sublayers = nil;
             }
             for (CALayer *root in @[_root, _lowerRoot, _upperRoot]) {
@@ -1776,13 +1904,13 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
             if (!mask && resource != LoomMacResourceShader && resource != LoomMacResourceGlass && resource != LoomMacResourceGlassGroup && (resource < LoomMacResourceText || resource > LoomMacResourceControl)) return true;
             id prepared;
-            if (resource == LoomMacResourceText && s->args[3] > 0) {
+            if (resource == LoomMacResourceText && !(s->flags & (1 << 14)) && s->args[3] > 0) {
                 prepared = smoothedLine([[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding], frame.size, s);
             } else if (s->kind == shaderGroup && (s->flags & 2) && display.blurLayer) {
                 prepared = display.blurLayer(CGSizeMake(s->args[0], s->args[1]), CGSizeMake(s->args[2], s->args[3]),
                     CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), (uint32_t)s->args[4], s->args[5]);
             } else {
-                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 14) : 0) : nil;
+                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) : 0) : nil;
             }
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
             NSString *name = nil;
@@ -1976,6 +2104,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         dl = (LoomDisplayLayer *)layer;
     }
     if (dl) {
+        if (s->kind == 30 && (s->flags & 24)) moveSwitch(dl, frame, s);
         dlSetBoundsPos(dl, bounds, frame.origin);
     } else {
         layer.bounds = bounds;
@@ -2083,15 +2212,24 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 30:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             layer.backgroundColor = srgb(s->color);
-            layer.cornerRadius = s->radii[0];
-            layer.shadowColor = NSColor.blackColor.CGColor;
             layer.shadowOffset = CGSizeMake(s->args[0],s->args[1]);
             layer.shadowRadius = s->args[2];
-            layer.shadowOpacity = s->args[3];
+            layer.borderWidth = (s->flags & 24) ? 0 : s->args[4];
+            if (layer.borderWidth > 0) {
+                layer.borderColor = srgb(s->radii);
+                layer.cornerRadius = bounds.size.width / 2;
+                layer.shadowColor = srgb((double[]){0, 0, 0, s->args[3]});
+                layer.shadowOpacity = 1;
+            } else {
+                layer.borderColor = NULL;
+                layer.cornerRadius = s->radii[0];
+                layer.shadowColor = NSColor.blackColor.CGColor;
+                layer.shadowOpacity = s->args[3];
+            }
             break;
         case 35:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
-            paintSliderKnob(layer, bounds, s->color, s->args, MAX(1.0, s->args[5]));
+            paintSliderKnob(layer, bounds, s);
             break;
         case 3: case 7:
             if (dl) dl->_dirty |= LoomDirtyShadow;
@@ -2711,7 +2849,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (dl) {
                     BOOL pair = p->_overlayScale > 0 && (s->flags & 128) && length == 6 * sizeof(double);
                     if (!p->_mount) detachInline(display, dl);
-                    if ((dl->_dirty & LoomDirtySublayers) && !dl->_inlineMedia && (!pair || !dl->_kept)) {
+                    if (!pair && (dl->_dirty & LoomDirtyCheckmark)) releasePaint(dl);
+                    if ((dl->_dirty & LoomDirtySublayers) && !dl->_inlineMedia && !(dl->_dirty & LoomDirtyCheckmark)) {
                         dl.sublayers = nil;
                         dl->_dirty &= ~LoomDirtySublayers;
                     }
@@ -2732,12 +2871,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         updateCheckmark(dl, p, (s->flags & 256) != 0, (const double *)bytes);
                         dl.contents = (__bridge id)p->_image;
                         dl->_kept = dl.sublayers.firstObject;
+                        dl->_dirty |= LoomDirtyCheckmark;
                     } else {
                         if (p->_paint && s->kind == LoomMacResourcePicture) {
                             @autoreleasepool { dl->_kept = p->_paint(dl, dl->_kept); }
                         } else dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
                         if (p->_mount) dl->_inlineMedia = p->_mount(dl, dl->_inlineMedia, s->flags & 3);
                     }
+                    if (s->kind == LoomMacResourceText && (p->_reveal || dl.mask)) revealText(display, dl, p, s);
                     if (dl->_kept || dl->_inlineMedia) dl->_dirty |= LoomDirtySublayers;
                     if (!dl->_kept) {
                         if (p->_job >= 0) {
@@ -2769,7 +2910,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             if (dl) {
                 detachInline(display, dl);
-                dl->_kept = nil;
+                releasePaint(dl);
                 dlClearContents(dl);
                 dlSetEdges(dl, kAllEdges);
             } else if (layer.contents) {
@@ -2787,8 +2928,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 text.foregroundColor = srgb(s->color);
                 text.string = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
                 text.alignmentMode = s->flags == 2 ? kCAAlignmentRight : s->flags == 1 ? kCAAlignmentCenter : kCAAlignmentLeft;
-                text.wrapped = !s->args[2];
-                if (s->args[2]) text.truncationMode = kCATruncationEnd;
+                text.wrapped = s->args[2] <= 0;
+                if (s->args[2] > 0) text.truncationMode = kCATruncationEnd;
                 content = text;
             }
             if (s->kind == shaderGroup || s->kind == displacementGroup || s->kind == LoomMacResourceGlassGroup) {

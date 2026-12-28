@@ -156,6 +156,8 @@ pub struct Sample {
     pub pose: Pose,
     pub before: Option<usize>,
     pub scope: Option<usize>,
+    /// The exit this one leaves inside of: both leave, and this one is drawn within the other.
+    pub inside: Option<u64>,
 }
 
 impl Sample {
@@ -735,7 +737,7 @@ impl ExitGroups {
         self.contents.binary_search(&content).is_ok()
     }
 
-    pub(crate) fn is_leaving(&self) -> bool {
+    pub fn is_leaving(&self) -> bool {
         !self.active.is_empty()
     }
 
@@ -933,15 +935,18 @@ impl ExitGroups {
                 self.active[at].order.painted = painted;
             }
         }
-        self.active.retain_mut(|OrderedExit { exit, carried, .. }| {
+        let leaving: Vec<(u64, f64)> = self.active.iter().map(|entry| (entry.exit.id(), entry.since)).collect();
+        self.active.retain_mut(|OrderedExit { exit, carried, since, .. }| {
             let id = exit.id();
             let mut gone = true;
             exit.sample(
                 now,
                 |active, mut pose| {
-                    gone = (active.is_moved || !page.present(active.element, id))
-                        && active.parent.is_none_or(|(parent, key)| page.present(parent, key))
-                        && active.host.is_none_or(|(parent, key)| page.present(parent, key));
+                    let inside = active.parent.filter(|_| active.host.is_none())
+                        .filter(|&(parent, key)| key != id && !page.present(parent, key) && leaving.iter().any(|&(other, began)| other == key && began > *since))
+                        .map(|(_, key)| key);
+                    let kept = |host: Host| host.is_none_or(|(parent, key)| page.present(parent, key) || inside == Some(key));
+                    gone = (active.is_moved || !page.present(active.element, id)) && kept(active.parent) && kept(active.host);
                     if gone {
                         self.waves.extend_from_slice(&active.waves);
                         if !active.is_moved && let Some((parent, key)) = active.carrier {
@@ -971,7 +976,7 @@ impl ExitGroups {
                             None => None,
                         };
                         self.samples.push(Sample {
-                            host: active.host.map(|(e, _)| e),
+                            host: active.host.filter(|_| inside.is_none()).map(|(e, _)| e),
                             zoom: active.scale.as_ref().and_then(|scale| scale.sample(now)),
                             geometry,
                             time: now,
@@ -981,6 +986,7 @@ impl ExitGroups {
                             pose,
                             before: None,
                             scope: None,
+                            inside,
                         });
                     }
                 },
@@ -1325,6 +1331,9 @@ impl ExitGroups {
             if let Some(entry) = self.active.iter_mut().find(|entry| entry.exit.id() == sample.id) {
                 entry.place = (before.unwrap_or(usize::MAX), false);
             }
+        }
+        for sample in self.samples.iter_mut().filter(|sample| sample.inside.is_some()) {
+            (sample.host, sample.before, sample.scope) = (None, None, None);
         }
     }
 

@@ -156,6 +156,8 @@ impl Marks {
 
 struct Kept {
     turn: u32,
+    in_layer: bool,
+    local: Option<Box<Picture>>,
     now: Picture,
     old: Option<Picture>,
 }
@@ -174,6 +176,7 @@ pub(super) struct Card {
 pub(super) struct Drawn {
     id: u64,
     bent: bool,
+    direct: bool,
     turn: u32,
     origin: [f64; 2],
     bounds: super::Frame,
@@ -219,15 +222,26 @@ pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
     })
 }
 
+pub(super) fn local_fade(swap: &Swap) -> bool {
+    matches!(swap.snapshot, Some((_, false)))
+        && swap.motion.is_none_or(|m| m.movement == SwapMove::Fade)
+}
+
 impl Groups {
-    fn old(&self, swap: &Swap, bent: bool) -> Option<&Picture> {
-        self.before(swap.id, swap.turn, bent)
+    pub(super) fn fits(&self, swap: &Swap, bent: bool, bounds: super::Frame) -> bool {
+        self.old(swap, bent, bounds).is_some_and(|old| old.bounds == bounds)
     }
 
-    fn before(&self, id: u64, turn: u32, bent: bool) -> Option<&Picture> {
+    fn old(&self, swap: &Swap, bent: bool, bounds: super::Frame) -> Option<&Picture> {
+        self.before(swap.id, swap.turn, bent, local_fade(swap).then_some(bounds))
+    }
+
+    fn before(&self, id: u64, turn: u32, bent: bool, bounds: Option<super::Frame>) -> Option<&Picture> {
         let kept = self.kept.get(&(id, bent))?;
         if kept.turn == turn {
             kept.old.as_ref()
+        } else if let Some(local) = kept.local.as_deref() && Some(local.bounds) == bounds {
+            Some(local)
         } else {
             Some(&kept.now)
         }
@@ -240,6 +254,7 @@ impl Groups {
     pub(super) fn commit(&mut self, frame: Option<Rc<Recorded>>, drawn: Vec<Drawn>) {
         self.kept.clear();
         for swap in drawn {
+            let in_layer = matches!(swap.now, Side::Copied(_));
             let now = match swap.now {
                 Side::Copied(record) => Picture {
                     items: 0..record.items.len(),
@@ -277,10 +292,20 @@ impl Groups {
                     }
                 }
             };
+            let key = (swap.id, swap.bent);
+            let local = if swap.direct {
+                self.kept.remove(&key)
+                    .filter(|first| first.turn == swap.turn && (first.in_layer || first.local.is_some()))
+                    .map(|first| first.local.unwrap_or_else(|| Box::new(first.now)))
+            } else {
+                None
+            };
             self.kept.insert(
-                (swap.id, swap.bent),
+                key,
                 Kept {
                     turn: swap.turn,
+                    in_layer,
+                    local,
                     now,
                     old: swap.old,
                 },
@@ -291,7 +316,7 @@ impl Groups {
     pub(super) fn texts(&self) -> impl Iterator<Item = u32> {
         self.kept
             .values()
-            .flat_map(|kept| [Some(&kept.now), kept.old.as_ref()])
+            .flat_map(|kept| [Some(&kept.now), kept.old.as_ref(), kept.local.as_deref()])
             .flatten()
             .filter_map(|picture| picture.record.items.get(picture.items.clone()))
             .flatten()
@@ -561,7 +586,7 @@ impl ShownText<'_> {
 
     pub(super) fn former(&self, batch: &Batch<'_>) -> Option<FormerText> {
         let id = self.layout.identity(self.element).0;
-        batch.former?.before(id, self.turn(), batch.bending.is_some()).cloned().map(FormerText)
+        batch.former?.before(id, self.turn(), batch.bending.is_some(), None).cloned().map(FormerText)
     }
 
     pub(super) fn keep<'a>(
@@ -603,6 +628,7 @@ impl ShownText<'_> {
         batch.swapped.push(Drawn {
             id: self.layout.identity(self.element).0,
             bent: batch.bending.is_some(),
+            direct: false,
             turn: self.turn(),
             origin: self.origin(),
             bounds: super::Frame::default(),
@@ -674,9 +700,22 @@ pub(super) fn draw<'a>(
     card: Option<Card>,
     mut body: impl FnMut(&mut Batch<'_>, [f64; 2], f64, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    if batch.turned_swap
+        && local_fade(swap) && swap.motion.is_some_and(|m| m.progress <= 0.)
+        && let Some(held) = batch.former.and_then(|groups| groups.kept.get(&(swap.id, batch.bending.is_some())))
+        && (held.local.is_some() || held.in_layer)
+        && let Some(local) = batch.swapped.iter().rev().find(|side| {
+            side.id == swap.id && side.turn == swap.turn && side.bent == batch.bending.is_some()
+        })
+        && let Some(mut frozen) = local.old.clone().filter(|side| side.frozen.is_some() && side.bounds == local.bounds)
+    {
+        frozen.bounds = bounds;
+        frozen.origin = origin;
+        return frozen.show(batch, origin, [0.; 2], alpha);
+    }
     let old = swap
         .motion
-        .and_then(|_| batch.former.and_then(|groups| groups.old(swap, batch.bending.is_some())).cloned());
+        .and_then(|_| batch.former.and_then(|groups| groups.old(swap, batch.bending.is_some(), bounds)).cloned());
     let start = count();
     let marked = batch.marks.found.len();
     let keep = |now: Side,
@@ -687,6 +726,7 @@ pub(super) fn draw<'a>(
         batch.swapped.push(Drawn {
             id: swap.id,
             bent: batch.bending.is_some(),
+            direct: batch.turned_swap && swap.motion.is_none() && local_fade(swap),
             turn: swap.turn,
             origin,
             bounds,
@@ -1103,6 +1143,65 @@ mod tests {
         draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, 1., |v| v, None, |_, _, _, _| Ok(())).unwrap();
         assert!(third.swapped_media.is_empty());
         let _ = super::super::super::end();
+    }
+
+    #[test]
+    fn a_mirrored_parent_keeps_the_local_swap_and_places_its_first_frame() {
+        use super::super::super as host;
+        let _guard = super::super::media::tests::exclusive();
+        let mut groups = Groups::default();
+        let local = super::super::Frame { x: 7., y: 5., width: 40., height: 30. };
+        let screen = super::super::Frame { x: 24., y: 19., ..local };
+        let mut swap = Swap {
+            id: 7, turn: 1, range: Default::default(), base: [0.; 2],
+            shell: Shell { frame: local, radii: [0.; 4], smooth: false },
+            size: [40., 30.], motion: None, snapshot: Some((local, false)), live: true,
+        };
+        swap.range.count = 1;
+        for first_frame in [false, true] {
+            if first_frame {
+                swap.turn += 1;
+                swap.motion = Some(loom_render::drawing::SwapMotion { movement: SwapMove::Fade, progress: 0. });
+            }
+            host::begin(host::rect(0., 0., 88., 68.), 1.);
+            let mut batch = Batch::new(Default::default(), true);
+            batch.former = Some(&groups);
+            let paint = |batch: &mut Batch<'_>, origin, bounds: super::super::Frame| {
+                draw(batch, &swap, std::iter::empty(), origin, bounds, 1., |v| v, None, |_, _, _, _| {
+                    let color = if first_frame { 0x0000ffff } else { 0xff0000ff };
+                    if bounds.x == screen.x {
+                        host::loom_path_begin();
+                        host::loom_path_move(64., 19.);
+                        host::loom_path_line(24., 19.);
+                        host::loom_path_line(24., 49.);
+                        host::loom_path_line(64., 49.);
+                        host::loom_path_close();
+                        host::loom_path_fill(color, false);
+                    } else {
+                        host::loom_quad(7., 5., 40., 30., 0., 0., 0., 0., color, 0., 0);
+                    }
+                    Ok(())
+                }).unwrap();
+            };
+            assert!(soft::loom_turn_begin());
+            paint(&mut batch, [0.; 2], local);
+            assert!(!soft::loom_turn_end(-1., 0., 0., 1., 71., 14., 1.));
+            batch.turned_swap = true;
+            paint(&mut batch, [71., 14.], screen);
+            let drawn = host::end();
+            if first_frame {
+                let [item] = drawn.items() else { panic!("expected the old child") };
+                match &item.shape {
+                    Shape::Quad(area, _, Fill::Solid(color), ..) => {
+                        assert_eq!(*area, host::rect(24., 19., 40., 30.));
+                        assert_eq!(*color, gpui::red());
+                    }
+                    Shape::Path(_, Fill::Solid(color)) => assert_eq!(*color, gpui::red()),
+                    _ => panic!("expected the old child"),
+                }
+            }
+            groups.commit(drawn.frame.clone(), batch.swapped);
+        }
     }
 
     #[test]

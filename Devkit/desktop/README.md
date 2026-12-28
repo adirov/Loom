@@ -237,7 +237,7 @@ A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazy
 
 Dragged files follow the Mac: the frame of a drop target with `.aboveNatives()` comes before the views hosted under it, then the front view whose document has drop targets. A hosted view without any lets files through to the document around it. With PlatformServices, `pasteboard` in `onDrop` names a board that holds the files while they are over the window and inside `onDrop`. On Linux and Windows it is emptied right after `onDrop`, so read it there.
 
-On Linux and Windows a picture or a text dragged from another program, such as a browser, arrives in the same way if the drag has no files. While it is over the window, `kinds` lists what is offered and `text` is empty. The content is read after the button is released, a picture up to 16 MB (a bitmap up to 64 MB) and a text up to 4 MB. The board holds the picture as the source sent it, as `public.png`, `public.jpeg` and so on. An address is never downloaded.
+On Linux and Windows a picture or a text dragged from another program, such as a browser, arrives in the same way if the drag has no files. While it is over the window, `kinds` lists what is offered and `text` is empty. The content is read after the button is released, a picture up to 16 MB (a bitmap up to 64 MB) and a text up to 4 MB. The board holds the picture as the source sent it, as `public.png`, `public.jpeg` and so on. A link from a browser is a text, its address. An address is never downloaded.
 
 ## Parts of a text
 

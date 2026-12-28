@@ -18,10 +18,14 @@ use loom_runtime::{
     controls::{
         actions::{Actions, Tap},
         batch::{CapturedInstances, Change, Controls, Input as ControlInput, TimedInput},
-        input_keys,
+        caret_places::{CaretPlaces, Letter},
+        choice::ChoiceInput,
+        editing::FieldActions,
+        input_keys::{self, System},
         keyboard::{COMMAND, CONTROL, KeyChord, OPTION, SHIFT},
         page::ControlPage,
         reorder,
+        typing::{Row, Rows, Segmented, Typed, Typing},
     },
     display::{Display, Grid, Stage, Theme},
     document::decode,
@@ -148,9 +152,30 @@ struct Keyboard {
     controls: Controls,
     actions: Actions,
     held: CapturedInstances,
+    typing: Option<Typing>,
 }
 
 impl Keyboard {
+    const SYSTEM: System = if cfg!(target_os = "macos") {
+        System::Mac
+    } else if cfg!(target_os = "windows") {
+        System::Windows
+    } else {
+        System::Linux
+    };
+
+    fn field_editor(&mut self, identity: InstanceId, text: &str) -> &mut Typing {
+        if self
+            .typing
+            .as_ref()
+            .is_some_and(|t| t.identity != identity || t.editor.edit.text() != text)
+        {
+            self.typing = None;
+        }
+        self.typing
+            .get_or_insert_with(|| Typing::new(identity, text, false, 0, Self::SYSTEM))
+    }
+
     fn follow(&mut self, instances: &[Instance]) {
         let held = std::mem::take(&mut self.held);
         self.controls.rebind_instances(held, instances);
@@ -898,6 +923,9 @@ impl Screen<'_> {
         }
         let current = self.held_focus();
         if current.map(|focus| focus.1) != previous.map(|focus| focus.1) {
+            if let Some(keyboard) = &mut self.keyboard {
+                keyboard.typing = None;
+            }
             if activated.is_none() {
                 self.active = current.map(|(_, id)| id);
             }
@@ -977,7 +1005,8 @@ impl Screen<'_> {
                 action,
                 window: tap.window,
                 local,
-                segment: None,
+                segment: ChoiceInput::find(scene.choices, instance)
+                    .and_then(|choice| self.viewport.menu_segment(choice, &scene.tree, local.x)),
             }
         } else {
             Change::Activate {
@@ -1147,12 +1176,157 @@ impl Screen<'_> {
         Ok(false)
     }
 
+    fn field_rows(text: &str, width: f64) -> Rows {
+        let mut rows = Rows::default();
+        let mut byte = 0;
+        let mut unit = 0;
+        for (end, _) in super::viewport::rows(text, width) {
+            let line = &text[byte..end];
+            let start = unit;
+            let mut letters = Vec::new();
+            for (i, ch) in loom_strings::characters(line.trim_end_matches('\n')).enumerate() {
+                let from = unit;
+                unit += ch.encode_utf16().count();
+                letters.push(Letter {
+                    start: from,
+                    end: unit,
+                    leading: i as f64,
+                    trailing: (i + 1) as f64,
+                    rtl: false,
+                });
+            }
+            rows.rows.push(Row {
+                units: start..unit,
+                y: rows.rows.len() as f64,
+                height: 1.,
+                places: CaretPlaces::new(&letters, false, false),
+                ..Default::default()
+            });
+            unit += usize::from(line.ends_with('\n'));
+            byte = end;
+        }
+        rows
+    }
+
+    fn traverse(&mut self, forward: bool) -> Result<(), String> {
+        self.controls(ControlInput::Traverse { forward })?;
+        if let Some((index, LayoutKind::TextField | LayoutKind::SearchField)) = self.focused_field()
+        {
+            let text = self.text(index);
+            let identity = self.runtime.instances()[index].identity;
+            let keyboard = self.keyboard.get_or_insert_with(Default::default);
+            let edit = &mut keyboard.field_editor(identity, &text).editor.edit;
+            edit.select(0, edit.length());
+        }
+        Ok(())
+    }
+
+    fn edit_field_key(
+        &mut self,
+        index: usize,
+        kind: LayoutKind,
+        chord: &KeyChord,
+    ) -> Result<bool, String> {
+        let key = input_keys::navigation(chord.code).unwrap_or(&chord.key);
+        if self.flag(index, PropKey::Disabled) {
+            self.controls(ControlInput::Focus(None))?;
+            return Ok(true);
+        }
+        if key == "space" {
+            return Ok(true);
+        }
+        if key == "escape" {
+            if kind == LayoutKind::SearchField && !self.text(index).is_empty() {
+                self.enter(index, PropKey::Text, Value::string(""))?;
+            }
+            self.controls(ControlInput::Focus(None))?;
+            return Ok(true);
+        }
+        let horizontal = matches!(key, "left" | "right" | "delete" | "forwardDelete");
+        let ctrl = chord.modifiers & CONTROL != 0;
+        let edge = horizontal && ctrl && chord.modifiers & COMMAND != 0;
+        let system = if edge { System::Mac } else { Keyboard::SYSTEM };
+        let mut flags = chord.modifiers & SHIFT;
+        if matches!(key, "a" | "c" | "x" | "z") || edge || ctrl && !horizontal {
+            flags |= COMMAND;
+        } else if horizontal && ctrl || chord.modifiers & OPTION != 0 {
+            flags |= OPTION;
+        }
+        let letter = Some(key);
+        let Some(command) = input_keys::editor_command(system, chord.code, letter, flags) else {
+            return Ok(false);
+        };
+        let number = |key| {
+            self.property(index, key)
+                .and_then(|v| v.as_finite_double())
+                .unwrap_or(0.)
+        };
+        let field = FieldActions {
+            plain: kind == LayoutKind::TextField,
+            line_limit: number(PropKey::LineLimit) as i64,
+            secure: self.flag(index, PropKey::Secure),
+            secret: self
+                .property(index, PropKey::SecretField)
+                .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty())),
+            ..Default::default()
+        };
+        if command == "insertNewline:" && (flags & (SHIFT | OPTION) == 0 || !field.takes_lines()) {
+            return Ok(false);
+        }
+        if (field.secure || field.secret) && matches!(key, "c" | "x") {
+            return Ok(true);
+        }
+        let limit = number(PropKey::Limit) as usize;
+        let text = self.text(index);
+        let identity = self.runtime.instances()[index].identity;
+        let keyboard = self.keyboard.get_or_insert_with(Default::default);
+        let rows = if edge || matches!(key, "home" | "end" | "up" | "down") {
+            let width = keyboard
+                .page
+                .inspected_frame(index as u32)
+                .filter(|_| field.takes_lines())
+                .map_or(f64::INFINITY, |frame| frame.width);
+            Self::field_rows(&text, width)
+        } else {
+            Rows::default()
+        };
+        let typing = keyboard.field_editor(identity, &text);
+        typing.editor.edit.multiline = field.takes_lines();
+        typing.editor.edit.limit = limit;
+        let rules = Segmented {
+            clusters: |text| {
+                loom_strings::characters(text)
+                    .scan(0, |end, c| {
+                        *end += c.len();
+                        Some(*end)
+                    })
+                    .collect()
+            },
+            words: |_| vec![],
+        };
+        let key = Typed::Key {
+            code: chord.code,
+            letter,
+            flags,
+        };
+        let result = typing
+            .apply(&rules, &rows, system, key)
+            .map_err(|e| format!("{e:?}"))?;
+        let updated = typing.editor.edit.text();
+        if updated != text {
+            let value = Value::string(updated);
+            self.enter(index, PropKey::Text, value)?;
+        }
+        Ok(result.handled)
+    }
+
     pub(super) fn key(&mut self, key: &str) -> Result<(), String> {
         let chord = KeyChord::parse(key).ok_or_else(|| format!("unsupported key {key}"))?;
         let modifiers = input_keys::modifier_names(chord.modifiers)
             .map(Input::Text)
             .collect::<Vec<_>>();
         let field = self.focused_field();
+        let owner = self.held_focus().map(|(_, id)| id);
         if self.takes_shortcut(&chord, field, &modifiers)? {
             return Ok(());
         }
@@ -1179,11 +1353,15 @@ impl Screen<'_> {
                 if kind == LayoutKind::CodeField {
                     return Ok(());
                 }
-                return self
-                    .controls(ControlInput::Traverse {
-                        forward: chord.modifiers & SHIFT == 0,
-                    })
-                    .map(|_| ());
+                return self.traverse(chord.modifiers & SHIFT == 0);
+            }
+            if matches!(kind, LayoutKind::TextField | LayoutKind::SearchField) {
+                let Some((index, identity)) = self.held_focus() else {
+                    return Ok(());
+                };
+                if Some(identity) != owner || self.edit_field_key(index, kind, &chord)? {
+                    return Ok(());
+                }
             }
             let Some(name) = nav else {
                 return Ok(());
@@ -1199,11 +1377,7 @@ impl Screen<'_> {
             {
                 return Ok(());
             }
-            return self
-                .controls(ControlInput::Traverse {
-                    forward: chord.modifiers & SHIFT == 0,
-                })
-                .map(|_| ());
+            return self.traverse(chord.modifiers & SHIFT == 0);
         }
         let Some(name) = nav else {
             return Ok(());

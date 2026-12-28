@@ -17,6 +17,8 @@ id LoomMacPaintPair(CGImageRef _Nullable image, CGFloat scale, CGImageRef _Nulla
 id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gravity);
 typedef id _Nullable (^LoomMacLayerPaint)(CALayer *layer, id _Nullable kept);
 typedef id _Nonnull (^LoomMacInlineBinding)(CALayer *layer, id _Nullable kept, CGPoint origin);
+typedef NSArray * _Nonnull (^LoomMacRevealPaths)(NSArray<NSNumber *> *counts);
+id LoomMacRevealText(id ink, CAShapeLayer *mask, LoomMacRevealPaths paths);
 id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding mount);
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
 

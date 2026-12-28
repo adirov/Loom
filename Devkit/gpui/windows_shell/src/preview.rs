@@ -11,8 +11,8 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT,
-            POINT, RECT, RPC_E_CHANGED_MODE, WPARAM,
+            CloseHandle, E_POINTER, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM,
+            LRESULT, POINT, RECT, RPC_E_CHANGED_MODE, S_FALSE, WPARAM,
         },
         Graphics::Gdi::{
             GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
@@ -29,25 +29,27 @@ use windows::{
             CLSCTX_LOCAL_SERVER, CLSIDFromString, COINIT_APARTMENTTHREADED, CoCreateInstance,
             CoInitializeEx, CoUninitialize, STGM_READ, STGM_SHARE_DENY_NONE,
         },
+        System::Ole::IObjectWithSite,
         UI::{
             Input::KeyboardAndMouse::VK_ESCAPE,
             Shell::{
                 ASSOCF_NONE, ASSOCSTR_SHELLEXTENSION, AssocQueryStringW, IInitializeWithItem,
-                IPreviewHandler, IShellItem,
+                IPreviewHandler, IPreviewHandlerFrame, IPreviewHandlerFrame_Impl, IShellItem,
+                PREVIEWHANDLERFRAMEINFO,
                 PropertiesSystem::{IInitializeWithFile, IInitializeWithStream},
                 SHCreateItemFromParsingName, SHCreateStreamOnFileEx,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-                GetMessageW, HWND_TOP, IsWindow, MSG, PostMessageW, PostQuitMessage,
-                RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-                SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
-                WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_SETFOCUS, WM_SIZE,
-                WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+                ACCEL, CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW, DestroyWindow,
+                DispatchMessageW, FVIRTKEY, GetClientRect, GetMessageW, HWND_TOP, IsWindow, MSG,
+                PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL,
+                SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, SetWindowTextW,
+                ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
+                WM_KEYDOWN, WM_SETFOCUS, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
             },
         },
     },
-    core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w},
+    core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, Result, implement, w},
 };
 
 const PREVIEW_HANDLER_IID: PCWSTR = w!("{8895b1c6-b41f-4c1c-a562-0d564250836f}");
@@ -349,6 +351,25 @@ fn initialize_handler(handler: &IPreviewHandler, path: &str) -> bool {
     false
 }
 
+#[implement(IPreviewHandlerFrame)]
+struct PreviewFrame(HWND);
+
+impl IPreviewHandlerFrame_Impl for PreviewFrame_Impl {
+    fn GetWindowContext(&self) -> Result<PREVIEWHANDLERFRAMEINFO> {
+        let keys = [ACCEL { fVirt: FVIRTKEY, key: VK_ESCAPE.0, cmd: 0 }];
+        let haccel = unsafe { CreateAcceleratorTableW(&keys) }?;
+        Ok(PREVIEWHANDLERFRAMEINFO { haccel, cAccelEntries: keys.len() as u32 })
+    }
+
+    fn TranslateAccelerator(&self, message: *const MSG) -> Result<()> {
+        let message = unsafe { message.as_ref() }.ok_or(E_POINTER)?;
+        if message.message != WM_KEYDOWN || message.wParam.0 != VK_ESCAPE.0 as usize {
+            return Err(S_FALSE.into());
+        }
+        unsafe { PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+    }
+}
+
 fn create_and_preview(path: &str, hwnd: HWND, rect: &RECT) -> Option<IPreviewHandler> {
     let extension = validate_path(path)?;
     if !is_safe_regular_file(path) {
@@ -357,6 +378,10 @@ fn create_and_preview(path: &str, hwnd: HWND, rect: &RECT) -> Option<IPreviewHan
     let clsid = preview_handler_clsid(&extension)?;
     let handler: IPreviewHandler =
         unsafe { CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER) }.ok()?;
+    if let Ok(site) = handler.cast::<IObjectWithSite>() {
+        let frame: IPreviewHandlerFrame = PreviewFrame(hwnd).into();
+        let _ = unsafe { site.SetSite(&frame) };
+    }
     if !initialize_handler(&handler, path) {
         return None;
     }
@@ -761,9 +786,20 @@ mod tests {
     use std::{
         fs,
         path::PathBuf,
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
-    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    use windows::Win32::{
+        System::Ole::IsAccelerator,
+        UI::{
+            Controls::EM_GETFIRSTVISIBLELINE,
+            Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_NEXT},
+            WindowsAndMessaging::{
+                DestroyAcceleratorTable, GUITHREADINFO, GW_CHILD, GetGUIThreadInfo, GetWindow,
+                GetWindowThreadProcessId, IsWindowVisible, SendMessageW, WM_LBUTTONDOWN,
+                WM_LBUTTONUP,
+            },
+        },
+    };
 
     fn temp_path(name: &str) -> PathBuf {
         let stamp = SystemTime::now()
@@ -771,6 +807,44 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("loom_preview_{}_{}", stamp, name))
+    }
+
+    const TEXT_PREVIEWER: GUID = GUID::from_u128(0x1531d583_8375_4d3f_b5fb_d23bbd169f22);
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    fn exclusive() -> MutexGuard<'static, ()> {
+        static FOCUS: Mutex<()> = Mutex::new(());
+        FOCUS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn preview_text(name: &str) -> Option<(PreviewHost, mpsc::Receiver<bool>, PathBuf)> {
+        if preview_handler_clsid(".txt") != Some(TEXT_PREVIEWER) {
+            return None;
+        }
+        let sample = temp_path(name);
+        fs::write(&sample, "line\r\n".repeat(400)).unwrap();
+        let (vis_tx, vis_rx) = mpsc::channel();
+        let host = PreviewHost::start(move |visible| {
+            let _ = vis_tx.send(visible);
+        })
+        .expect("start preview host");
+        assert!(host.show(sample.to_string_lossy().into_owned(), "Text".to_owned(), 0, 96, |_| {}));
+        assert_eq!(vis_rx.recv_timeout(PATIENCE), Ok(true));
+        Some((host, vis_rx, sample))
+    }
+
+    fn focused(hwnd: HWND) -> HWND {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
+        unsafe { GetGUIThreadInfo(thread, &mut info) }.unwrap();
+        info.hwndFocus
+    }
+
+    fn post(hwnd: HWND, message: u32, wparam: usize, lparam: isize) {
+        unsafe { PostMessageW(Some(hwnd), message, WPARAM(wparam), LPARAM(lparam)) }.unwrap();
     }
 
     #[test]
@@ -900,6 +974,7 @@ mod tests {
 
     #[test]
     fn host_previews_real_rtf_file_out_of_process_and_hides_on_close() {
+        let _guard = exclusive();
         if preview_handler_clsid(".rtf").is_none() {
             return;
         }
@@ -943,7 +1018,63 @@ mod tests {
     }
 
     #[test]
+    fn a_previewer_can_ask_which_keys_the_host_wants() {
+        let frame: IPreviewHandlerFrame = PreviewFrame(HWND::default()).into();
+        let wanted = unsafe { frame.GetWindowContext() }.unwrap();
+        let is_wanted = |key: VIRTUAL_KEY| {
+            let message = MSG { message: WM_KEYDOWN, wParam: WPARAM(key.0.into()), ..Default::default() };
+            let count = wanted.cAccelEntries as i32;
+            unsafe { IsAccelerator(wanted.haccel, count, &message, &mut 0) }.as_bool()
+        };
+        assert_eq!([VK_ESCAPE, VK_NEXT].map(is_wanted), [true, false]);
+        unsafe { DestroyAcceleratorTable(wanted.haccel) }.unwrap();
+    }
+
+    #[test]
+    fn the_keys_scroll_a_text_as_soon_as_its_preview_is_open() {
+        let _guard = exclusive();
+        let Some((host, _visibility, sample)) = preview_text("keys.txt") else {
+            return;
+        };
+        let hwnd = host.hwnd();
+        let text = unsafe { GetWindow(hwnd, GW_CHILD) }.unwrap();
+        let first_line = || unsafe { SendMessageW(text, EM_GETFIRSTVISIBLELINE, None, None) }.0;
+        assert_eq!(first_line(), 0);
+        post(focused(hwnd), WM_KEYDOWN, VK_NEXT.0 as usize, 1);
+        let start = Instant::now();
+        while first_line() == 0 && start.elapsed() < PATIENCE {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(first_line() > 0);
+        drop(host);
+        let _ = fs::remove_file(&sample);
+    }
+
+    #[test]
+    fn escape_closes_a_preview_after_a_click_in_its_text() {
+        let _guard = exclusive();
+        let Some((host, visibility, sample)) = preview_text("escape.txt") else {
+            return;
+        };
+        let hwnd = host.hwnd();
+        let text = unsafe { GetWindow(hwnd, GW_CHILD) }.unwrap();
+        post(text, WM_LBUTTONDOWN, 1, 0x0014_0014);
+        post(text, WM_LBUTTONUP, 0, 0x0014_0014);
+        let start = Instant::now();
+        while focused(hwnd) != text && start.elapsed() < PATIENCE {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(focused(hwnd), text);
+        post(text, WM_KEYDOWN, VK_ESCAPE.0 as usize, 1);
+        assert_eq!(visibility.recv_timeout(PATIENCE), Ok(false));
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        drop(host);
+        let _ = fs::remove_file(&sample);
+    }
+
+    #[test]
     fn host_replaces_preview_without_spurious_hide_orders_failed_replace_and_handles_escape() {
+        let _guard = exclusive();
         if preview_handler_clsid(".rtf").is_none() {
             return;
         }

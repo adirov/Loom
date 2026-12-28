@@ -663,7 +663,7 @@ pub(crate) fn moves_content(page: &PageLayout, e: u32) -> bool {
     let kind = tree.n(e).kind;
     tree.is_pager(e)
         || kind == Element::Fits
-        || tree.is_lazy(e) && page.pinned_views(e).is_some()
+        || tree.is_lazy(e) && page.has_pinned_views(e)
         || page.pose(e) != crate::display::Pose::default()
         || page.resting_cube_side(e).is_some()
         || !kind.transparent()
@@ -1302,8 +1302,8 @@ impl ControlPage {
     fn pin_headers(&mut self, session: &Session<'_>, page: &PageLayout) -> Result<()> {
         for at in 0..self.lists.len() {
             let list = self.lists[at];
-            let Some((views, shift)) = page.pinned_views(list) else { continue };
-            for view in views {
+            let Some((views, shift)) = page.pinned_views_inline(list) else { continue };
+            for &view in views.as_slice() {
                 let (mut child, mut shift) = (view, Some(shift));
                 while child != list {
                     self.pin(self.by_element[child as usize], shift.take())?;

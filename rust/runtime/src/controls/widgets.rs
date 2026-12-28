@@ -118,6 +118,11 @@ pub struct ToggleDrag {
 }
 
 impl ToggleDrag {
+    pub const RESPONSE: f64 = 0.47;
+    pub const DAMPING: f64 = 0.7;
+    pub const SETTLING: f64 = 0.9879858824571184;
+    pub const LIFT: f64 = 0.2;
+
     pub fn new(start: Point, shown: bool, value: bool) -> Self {
         Self {
             start,

@@ -177,6 +177,8 @@ final class RustHostedPage {
         return session?.theme(colors, LoomWallpaperMode.packet(wallpaper)) == true && step(surface, [], [])
     }
 
+    var hasLeavingViews: Bool { observe([.string("leaving")])?.firstFlag == true }
+
     func follow(_ runtime: LoomRuntime) {
         if hasRow { isAwake = false }
         runtime.deferFlushForRust()

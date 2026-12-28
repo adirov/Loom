@@ -965,11 +965,11 @@ impl PageLayout {
             return;
         }
         let sticks = into.presenting && self.layout.tree.is_lazy(e) && self.has_headers(e);
-        let pin = if sticks { self.pinned_views(e) } else { None };
+        let pin = if sticks { self.pinned_views_inline(e) } else { None };
         into.breaks += usize::from(sticks);
         let mut inner = Scope {
             pinned: match &pin {
-                Some((views, _)) => views,
+                Some((views, _)) => views.as_slice(),
                 None if transparent => scope.pinned,
                 None => &[],
             },
@@ -1048,7 +1048,7 @@ impl PageLayout {
             inner.even[1] &= is_dyadic(*dy);
             inner.look();
             into.above.push([0.0, *dy]);
-            for &child in views {
+            for &child in views.as_slice() {
                 self.show_element(child, &inner, grid, into);
             }
             into.above.pop();

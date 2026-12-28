@@ -226,7 +226,193 @@ fn sort_by_low(spans: &mut Vec<Span>) {
     *spans = order.iter().map(|&(_, i)| spans[i as usize]).collect();
 }
 
+const GROUP: usize = 4;
+const LANE_MAX: u16 = 0x7fff;
+const EMPTY: Bounds = Bounds([0; 4]);
+
+#[derive(Clone, Copy)]
+struct Bounds([u16; 4]);
+
+impl Bounds {
+    fn new([x, y]: [u16; 2], [z, w]: [u16; 2]) -> Self {
+        Self([x.max(z), y.max(w), LANE_MAX - x.min(z), LANE_MAX - y.min(w)])
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i].max(other.0[i])))
+    }
+
+    fn packed(self) -> u64 {
+        u64::from(self.0[0])
+            | (u64::from(self.0[1]) << 16)
+            | (u64::from(self.0[2]) << 32)
+            | (u64::from(self.0[3]) << 48)
+    }
+
+    fn meets(self, other: Self) -> bool {
+        const SIGN_BITS: u64 = 0x8000_8000_8000_8000;
+        let opposite = other.packed().rotate_left(32) ^ !SIGN_BITS;
+        self.packed().wrapping_sub(opposite) & SIGN_BITS == 0
+    }
+}
+
+fn within_pair_limit(groups: &[Bounds], axis: usize) -> bool {
+    const BINS: usize = 256;
+    let mut starts = [0usize; BINS];
+    let mut ends = [0usize; BINS];
+    for g in groups {
+        starts[usize::from((LANE_MAX - g.0[2 + axis]) >> 7)] += GROUP;
+        ends[usize::from(g.0[axis] >> 7)] += GROUP;
+    }
+    let mut active = 0;
+    let mut pairs = 0;
+    for (n, m) in starts.into_iter().zip(ends) {
+        pairs += active * n + (n * n - n) / 2;
+        active += n;
+        active -= m;
+    }
+    pairs <= PAIR_LIMIT
+}
+
+fn candidates(left: &[Bounds; 4], right: &[Bounds; 4]) -> u32 {
+    let mut hits = [0u32; 4];
+    for (i, &a) in left.iter().enumerate() {
+        for j in 0..4 {
+            hits[j] |= u32::from(a.meets(right[j])) << (i * 4 + j);
+        }
+    }
+    hits.into_iter().sum()
+}
+
+#[inline(always)]
+fn overlapping_children(
+    nodes: &[[Bounds; 4]],
+    i: usize,
+    j: usize,
+    leaf: bool,
+) -> impl Iterator<Item = (usize, usize)> {
+    const UPPER_TRIANGLE: u32 = 0b1000_1100_1110_1111;
+    const ADJACENT_ENDS: u32 = 1 << 12;
+    let mut mask = if leaf && i == j {
+        let [a, b, c, d] = nodes[i];
+        (u32::from(a.meets(c)) << 2) | (u32::from(a.meets(d)) << 3) | (u32::from(b.meets(d)) << 7)
+    } else {
+        let mask = candidates(&nodes[i], &nodes[j]);
+        if i == j {
+            mask & UPPER_TRIANGLE
+        } else if leaf && i + 1 == j {
+            mask & !ADJACENT_ENDS
+        } else {
+            mask
+        }
+    };
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let bit = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        Some((4 * i + bit / 4, 4 * j + bit % 4))
+    })
+}
+
+fn count_crossings(
+    s: &[[f32; 4]],
+    leaves: &[[Bounds; 4]],
+    groups: &[[Bounds; 4]],
+    nodes: &[[Bounds; 4]],
+    blocks: &[Bounds],
+    limit: usize,
+) -> Option<usize> {
+    let mut found = 0;
+    for (p, a) in blocks.iter().enumerate() {
+        for (q, &b) in blocks.iter().enumerate().skip(p) {
+            if !a.meets(b) {
+                continue;
+            }
+            for (i, j) in overlapping_children(nodes, p, q, false) {
+                for (u, v) in overlapping_children(groups, i, j, false) {
+                    for (x, y) in overlapping_children(leaves, u, v, true) {
+                        if segment_crosses(s[x], s[y]) {
+                            found += 1;
+                            if found > limit {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+fn parent_layer(children: &[Bounds]) -> Vec<Bounds> {
+    let mut layer = Vec::with_capacity(children.len().div_ceil(16) * 4);
+    layer.extend(
+        children
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[a, b, c, d]| a.union(b).union(c.union(d))),
+    );
+    layer.resize(layer.len().next_multiple_of(4), EMPTY);
+    layer
+}
+
+fn segment_crosses([x, y, z, w]: [f32; 4], [p, q, r, t]: [f32; 4]) -> bool {
+    if x.min(z) > p.max(r) || x.max(z) < p.min(r) || y.min(w) > q.max(t) || y.max(w) < q.min(t) {
+        return false;
+    }
+    proper_crossing([x, y], [z - x, w - y], [p, q], [r - p, t - q])
+}
+
 pub fn intersections(s: &[f32], limit: usize) -> Option<usize> {
+    let segments = s.as_chunks::<4>().0;
+    if !(128..=ANALYSIS_SEGMENT_LIMIT).contains(&segments.len())
+        || !segments
+            .windows(2)
+            .all(|p| (p[0][2] == p[1][0]) & (p[0][3] == p[1][1]))
+    {
+        return sorted_count(s, limit);
+    }
+    let extent = f32::from_bits(s.iter().fold(0u32, |acc, v| acc.max(v.abs().to_bits())));
+    if !extent.is_finite() {
+        return sorted_count(s, limit);
+    }
+
+    const CENTER: f32 = 16384.0;
+    let factor = (CENTER - 2.0) / extent.max(1e-30);
+    let point = |x: f32, y: f32| [(x * factor + CENTER) as u16, (y * factor + CENTER) as u16];
+    let mut prev = point(segments[0][0], segments[0][1]);
+    let mut leaves = Vec::with_capacity(segments.len().next_multiple_of(GROUP));
+    leaves.extend(segments.iter().map(|&[_, _, x, y]| {
+        let next = point(x, y);
+        let bounds = Bounds::new(prev, next);
+        prev = next;
+        bounds
+    }));
+    leaves.resize(segments.len().next_multiple_of(GROUP), EMPTY);
+    let groups = parent_layer(&leaves);
+    let unpadded = &groups[..segments.len().div_ceil(GROUP)];
+    if segments.len() * (segments.len() - 1) / 2 > PAIR_LIMIT
+        && (!within_pair_limit(unpadded, 0) || !within_pair_limit(unpadded, 1))
+    {
+        return sorted_count(s, limit);
+    }
+    let nodes = parent_layer(&groups);
+    let blocks = parent_layer(&nodes);
+    count_crossings(
+        segments,
+        leaves.as_chunks().0,
+        groups.as_chunks().0,
+        nodes.as_chunks().0,
+        &blocks[..segments.len().div_ceil(64)],
+        limit,
+    )
+}
+
+fn sorted_count(s: &[f32], limit: usize) -> Option<usize> {
     let [across, down] = overlaps(s);
     let axis = if across < down { 0 } else { 1 };
     let mut spans: Vec<Span> = s
@@ -267,12 +453,15 @@ fn crosses(a: &Span, b: &Span) -> bool {
     if b.left > a.right || b.right < a.left {
         return false;
     }
-    let (r, side, start) = (a.reach, b.reach, a.from);
+    proper_crossing(a.from, a.reach, b.from, b.reach)
+}
+
+fn proper_crossing(start: [f32; 2], r: [f32; 2], other: [f32; 2], side: [f32; 2]) -> bool {
     let d = r[0] * side[1] - r[1] * side[0];
     if d == 0.0 {
         return false;
     }
-    let q = (b.from[0] - start[0], b.from[1] - start[1]);
+    let q = (other[0] - start[0], other[1] - start[1]);
     let t = (q.0 * side[1] - q.1 * side[0]) / d;
     let u = (q.0 * r[1] - q.1 * r[0]) / d;
     t > 1e-4 && t < 1.0 - 1e-4 && u > 1e-4 && u < 1.0 - 1e-4
@@ -431,6 +620,33 @@ impl Outline {
         true
     }
 
+    fn emit(&mut self, mut from: Point, n: usize, point: impl Fn(f64) -> Point) -> bool {
+        let start = self.segments.len();
+        let remaining = self.limit - start / 4;
+        if n >= remaining || n > ANALYSIS_SEGMENT_LIMIT {
+            return (1..=n).all(|i| self.line_to(point(i as f64 / n as f64)));
+        }
+        self.segments.resize(start + n * 4, 0.0);
+        let mut ok = true;
+        let mut written = 0;
+        for i in 1..=n {
+            let p = point(i as f64 / n as f64);
+            ok &= (p.x.abs() <= COORDINATE_LIMIT) & (p.y.abs() <= COORDINATE_LIMIT);
+            let len = start + written;
+            self.segments[len..len + 4].copy_from_slice(&[
+                from.x as f32,
+                from.y as f32,
+                p.x as f32,
+                p.y as f32,
+            ]);
+            written += 4 * usize::from(from != p);
+            from = p;
+        }
+        self.segments.truncate(start + written);
+        self.at = Some(from);
+        ok
+    }
+
     fn pieces(&self, deviation: f64) -> Option<usize> {
         let count = (deviation / self.tolerance).sqrt().ceil();
         (count <= self.limit as f64).then(|| (count as usize).max(1))
@@ -444,10 +660,9 @@ impl Outline {
         let Some(n) = self.pieces(bend(a, b, c) / 4.0) else {
             return false;
         };
-        (1..=n).all(|i| {
-            let t = i as f64 / n as f64;
+        self.emit(a, n, |t| {
             let u = 1.0 - t;
-            self.line_to(mix(&[u * u, 2.0 * u * t, t * t], &[a, b, c]))
+            mix(&[u * u, 2.0 * u * t, t * t], &[a, b, c])
         })
     }
 
@@ -459,22 +674,22 @@ impl Outline {
         let Some(n) = self.pieces(bend(a, b, c).max(bend(b, c, d)) * 0.75) else {
             return false;
         };
-        (1..=n).all(|i| {
-            let t = i as f64 / n as f64;
+        self.emit(a, n, |t| {
             let u = 1.0 - t;
-            self.line_to(mix(
+            mix(
                 &[u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t],
                 &[a, b, c, d],
-            ))
+            )
         })
     }
 }
 
 pub fn segments(steps: &[Step], tolerance: f64, limit: usize) -> Option<Vec<f32>> {
+    let capacity = steps.len().min(ANALYSIS_SEGMENT_LIMIT / 8) * 8;
     let mut outline = Outline {
         tolerance,
         limit,
-        segments: Vec::new(),
+        segments: Vec::with_capacity(capacity.min(limit) * 4),
         at: None,
         start: Point::default(),
     };
@@ -491,4 +706,33 @@ pub fn segments(steps: &[Step], tolerance: f64, limit: usize) -> Option<Vec<f32>
         }
     }
     (outline.close() && !outline.segments.is_empty()).then_some(outline.segments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connected_crossings_match_sweep_for_partial_groups() {
+        let mut path = Vec::new();
+        let mut from = [0.0, 0.0];
+        for i in 1..192 {
+            let to = [(i * 17 % 61) as f32, (i * i % 79) as f32];
+            path.extend([from[0], from[1], to[0], to[1]]);
+            from = to;
+            if i >= 128 {
+                let expected = sorted_count(&path, usize::MAX).unwrap();
+                assert_eq!(intersections(&path, expected), Some(expected));
+                assert_eq!(intersections(&path, expected - 1), None);
+            }
+        }
+    }
+
+    #[test]
+    fn dense_paths_keep_the_exact_pair_limit() {
+        let mut path = [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0].repeat(707);
+        assert_eq!(intersections(&path, 0), Some(0));
+        path.extend([0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(intersections(&path, 0), None);
+    }
 }

@@ -14,7 +14,7 @@ use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::page::PageLayout;
 use loom_runtime::layout::style::flag;
 use loom_runtime::layout::tree::Kind;
-use loom_runtime::model::{SlotId, Trust};
+use loom_runtime::model::{SlotId, Trust, Value};
 use loom_runtime::session::{Event, Input, Session};
 use std::hint::black_box;
 use std::time::Instant;
@@ -87,6 +87,18 @@ fn input(text: &str) -> Input<'_> {
     }
 }
 
+fn integer_list(text: &str) -> Result<Vec<Input<'static>>, &'static str> {
+    let inner = text.trim().strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or("expected [integer, ...] for a list slot")?;
+    if inner.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    inner.split(',')
+        .map(|item| item.trim().parse().map(Input::Int).map_err(|_| "expected integer list item"))
+        .collect()
+}
+
 fn report(name: &str, mut times: Vec<u128>) {
     if times.is_empty() {
         return;
@@ -128,7 +140,7 @@ fn timed(count: usize, mut run: impl FnMut(usize)) -> Vec<u128> {
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [bundle, width, height, slot, first, second, mode] = &arguments[..] else {
-        eprintln!("page_bench BUNDLE WIDTH HEIGHT SLOT FIRST SECOND time|hold|open|change|scroll|travel");
+        eprintln!("page_bench BUNDLE WIDTH HEIGHT SLOT FIRST SECOND time|hold|open|change|scroll|travel\nlist slots: [integer, ...]");
         std::process::exit(2);
     };
     let bytes = std::fs::read(format!("{bundle}/page.loomb")).unwrap();
@@ -171,8 +183,19 @@ fn main() {
     let index = slots.position(|s| document.constants.string(s.name) == Some(slot));
     let slot = SlotId(index.unwrap() as u32);
     let changes = [200, 200_000][usize::from(mode == "change")];
+    let names = [second.as_str(), first.as_str()];
+    let lists;
+    let values = if matches!(open.session.state()[slot.0 as usize], Value::List(_)) {
+        lists = names.map(|text| integer_list(text).unwrap_or_else(|error| {
+            eprintln!("{error}: {text}");
+            std::process::exit(2);
+        }));
+        lists.each_ref().map(|items| Input::List(items.as_slice()))
+    } else {
+        names.map(input)
+    };
     staged("change", changes, &mut open, |open, at| {
-        let value = input(if at % 2 == 0 { second } else { first });
+        let value = values[at % 2];
         open.session.step(&[Event::Set(slot, value)]).unwrap();
         open.update();
     });
@@ -195,4 +218,22 @@ fn main() {
         open.update();
     });
     println!("counts\t{}\t{}", open.session.instances().len(), open.display.ops.len());
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn benchmark_selection_uses_integer_ids_without_changing_text_slots() {
+        assert!(integer_list("[]").unwrap().is_empty());
+        assert!(matches!(
+            integer_list("[1, 4, -7]").unwrap().as_slice(),
+            [Input::Int(1), Input::Int(4), Input::Int(-7)]
+        ));
+        for text in ["[1,]", "[x]", "1"] {
+            assert!(integer_list(text).is_err());
+        }
+        assert!(matches!(input("[1]"), Input::Text("[1]")));
+    }
 }
