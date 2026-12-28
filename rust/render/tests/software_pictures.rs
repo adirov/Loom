@@ -120,7 +120,6 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
     for (handle, reason) in [
         (10, "missing picture"),
         (11, "multiple picture frames"),
-        (9, "picture reduction"),
     ] {
         assert_eq!(
             show(Picture {
@@ -132,6 +131,12 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
             Some(PaintError::Unsupported(reason))
         );
     }
+    let invisible = Picture {
+        handle: 9,
+        opacity: 0.,
+        ..picture()
+    };
+    assert_eq!(show(invisible).unwrap().bgra(), [0; 32]);
     let empty = Picture {
         image: Frame::default(),
         ..picture()
@@ -150,6 +155,46 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
             Some(PaintError::Invalid(Error::Geometry))
         );
     }
+}
+
+#[test]
+fn a_large_picture_uses_its_full_destination_size_before_clipping() {
+    let wide = Picture {
+        handle: 9,
+        image: Frame {
+            width: 512.,
+            height: 4.,
+            ..Frame::default()
+        },
+        ..picture()
+    };
+    let draw = |scale| {
+        paint_with_pictures(
+            Surface {
+                width: 4.,
+                height: 2.,
+                scale,
+                effects: true,
+            },
+            DisplayList {
+                commands: &[Command::Picture(0)],
+                pictures: &[wide],
+                ..DisplayList::default()
+            },
+            RuntimeFrame {
+                display: &Display::default(),
+                resources: &(),
+            },
+            None,
+            &Tile,
+        )
+        .unwrap()
+    };
+    let reduced = [
+        0, 128, 128, 255, 128, 0, 0, 128, 64, 128, 64, 128, 192, 128, 192, 192,
+    ];
+    assert_eq!(draw(1.).bgra(), reduced.repeat(2));
+    assert_eq!(draw(2.).bgra(), TILE.repeat(4));
 }
 
 fn sample(
