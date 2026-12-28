@@ -38,6 +38,7 @@ const SYMBOL_LOOKUP: u32 = 15;
 pub(super) const LOCALE_FIELDS: u32 = 16;
 pub(super) const SPOILER_HIT: u32 = 17;
 pub(super) const GLASS_WAVES: u32 = 18;
+pub(super) const TEXT_HIT: u32 = 19;
 pub(super) const LINE_CARETS: u32 = 14;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
@@ -939,7 +940,8 @@ pub(crate) mod tests {
             assert!(answer(request, Some(&w.0)));
             return;
         }
-        if !matches!(kind, TEXT | PICTURE | CONTROL) || host == 2 {
+        let image_size = host == 15 && kind == BUILTIN && question.first() == Some(&IMAGE_SIZE);
+        if !image_size && (!matches!(kind, TEXT | PICTURE | CONTROL) || host == 2) {
             return;
         }
         w.byte(6).unwrap();

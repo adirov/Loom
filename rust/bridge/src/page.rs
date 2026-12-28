@@ -4,6 +4,7 @@ pub(crate) mod audio;
 pub(crate) mod expression;
 mod frame;
 mod state;
+mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
@@ -24,6 +25,7 @@ use super::{LoomBridgeAnswer, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
     access::AccessHost,
+    controls::field_style::FieldHost,
     display::{Exits, Grid},
     hashing::Map,
     host::{Kind, NamedBinding},
@@ -91,9 +93,6 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         return None;
     };
     let flags: u8 = integer(flags)?;
-    if flags > 127 {
-        return None;
-    }
     Some(Surface {
         viewport: Size {
             width: number(width)?,
@@ -110,6 +109,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
         inactive: flags & 64 != 0,
+        fields: fields(value, flags & 128 != 0)?,
         row_keep: match row_keep {
             Input::Null => None,
             value => Some(number(value)?),
@@ -122,10 +122,21 @@ fn looks_ahead(value: Input<'_>) -> bool {
     list(value).and_then(|all| integer::<u8>(*all.get(5)?)).is_some_and(|flags| flags & 16 != 0)
 }
 
+fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
+    let host = FieldHost { hosts_text_fields, ..FieldHost::PLAIN };
+    let Some(&own) = list(value)?.get(11) else {
+        return Some(host);
+    };
+    let &[inset, Input::Bool(aligns_by_writing_direction)] = list(own)? else {
+        return None;
+    };
+    Some(FieldHost { text_field_inset: number(inset)?, aligns_by_writing_direction, ..host })
+}
+
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
-        &[] | &[Input::Null, Input::Null, _] => Some(None),
-        &[top, bottom] | &[top, bottom, _] => Some(Some([number(top)?, number(bottom)?])),
+        &[] | &[Input::Null, Input::Null, _] | &[Input::Null, Input::Null, _, _] => Some(None),
+        &[top, bottom] | &[top, bottom, _] | &[top, bottom, _, _] => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
 }
@@ -150,6 +161,7 @@ fn host_rows(value: Input<'_>) -> Option<Vec<HostRows>> {
 #[derive(Default)]
 struct Measurements {
     presses: Vec<Option<TextSpot>>,
+    pointer_hit: Option<text_hit::TextHit>,
     texts: HashMap<String, HashMap<(u32, i64, u64), TextAnswer>>,
     images: HashMap<String, Size>,
     bytes: usize,
@@ -793,7 +805,14 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn pointer_action(&self) -> Option<&loom_runtime::controls::text_actions::TextActionHit> {
+        self.pointer_hit.as_ref()?.action()
+    }
+
     fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
+        if let Some(hit) = &self.pointer_hit && hit.instance == spot.instance {
+            return hit.press.clone();
+        }
         if self.covered(&spot, session) {
             return Some(TextPress::Hidden);
         }
@@ -1154,7 +1173,7 @@ pub(crate) fn open_hosted(
                 let (deferred, lookup) = match mode {
                     [] => (false, false),
                     [Input::Bool(true)] => (true, false),
-                    [Input::Bool(true), Input::Text("rawInputs" | "translations")] => (true, true),
+                    [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true),
                     _ => return None,
                 };
                 let edges = insets(settings)?;
@@ -2995,13 +3014,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 6]), Some([false; 6])));
-        assert_eq!((read(127), read(128)), (Some([true; 6]), None));
+        assert_eq!((read(0), read(16)), (Some([false; 7]), Some([false; 7])));
+        assert_eq!((read(255), read(256)), (Some([true; 7]), None));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {
@@ -3083,6 +3102,15 @@ mod measurement_tests {
             ]));
         }
         assert_eq!(host_rows(List(&settings[..10])), Some(vec![]));
+        let own = [Input::Double(3.), Input::Bool(true)];
+        let mut settings = [&settings[..], &[List(&own)]].concat();
+        assert_eq!(insets(List(&settings)), Some(Some([40., 20.])));
+        assert_eq!(host_rows(List(&settings)).unwrap().len(), 2);
+        let host = FieldHost { text_field_inset: 3., hosts_text_fields: false, aligns_by_writing_direction: true };
+        assert_eq!(fields(List(&settings), false), Some(host));
+        assert_eq!(fields(List(&settings[..11]), true), Some(FieldHost { hosts_text_fields: true, ..FieldHost::PLAIN }));
+        settings[11] = List(&own[..1]);
+        assert_eq!(fields(List(&settings), false), None);
         let invalid = [Int(1), Int(20), Int(10)];
         let bad = [List(&invalid)];
         settings[10] = List(&bad);

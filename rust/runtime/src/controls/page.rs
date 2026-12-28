@@ -65,12 +65,13 @@ impl Scene<'_> {
         Ok((glass, opening))
     }
 
-    pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool, mut platform_text: impl FnMut(super::hit::Hit, bool) -> bool) -> PointerRoute {
+    pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool, mut text_hit: impl FnMut(super::hit::Hit, bool) -> bool) -> PointerRoute {
         let mut walk = super::hit::HitWalk::default();
         if press && self.bar_at(&mut walk, point).is_some() {
             return PointerRoute::Platform;
         }
         let mut route = PointerRoute::Page;
+        let mut text = None;
         let values = session.values();
         let instances = session.instances();
         let props = |id: u32| instances[id as usize].properties.slice(session.properties()).unwrap_or_default();
@@ -81,7 +82,7 @@ impl Scene<'_> {
             {
                 return false;
             }
-            if t.is_picker || t.on_text_action.is_some() || t.is_cursor_field || t.scrub_hover
+            if t.is_picker || t.is_cursor_field || t.scrub_hover
                 || !matches!(t.control.kind, Kind::Other | Kind::Button | Kind::Toggle | Kind::Slider | Kind::StepSlider | Kind::Segments)
             {
                 return true;
@@ -90,7 +91,7 @@ impl Scene<'_> {
                 if t.on_drag.is_some() && !t.control.disabled {
                     route = PointerRoute::Drag;
                 }
-                if t.checks_window || t.on_magnify.is_some() || t.on_rotate.is_some() {
+                if t.checks_window {
                     return true;
                 }
                 if platform_reorder && std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent)
@@ -105,12 +106,20 @@ impl Scene<'_> {
                     return true;
                 }
             }
-            if !t.is_text {
-                return false;
+            if text.is_none() && t.takes_text {
+                text = Some((hit, t));
             }
-            platform_text(hit, t.selectable)
+            false
         });
-        if platform.is_some() { PointerRoute::Platform } else { route }
+        if platform.is_some() {
+            return PointerRoute::Platform;
+        }
+        if let Some((hit, t)) = text
+            && t.is_text && !t.control.busy && text_hit(hit, t.selectable || t.on_text_action.is_some())
+        {
+            return PointerRoute::Page;
+        }
+        route
     }
 }
 
@@ -1774,12 +1783,16 @@ impl ControlPage {
     }
 
     pub fn slid_frame(&self, instance: u32, slide: Option<crate::page::Scroll>) -> Option<crate::model::Frame> {
-        self.placed(instance, self.nodes.get(instance as usize)?.frame, slide, |node, frame| self.posed(node, frame))
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, slide, None, |node, frame| self.posed(node, frame))
     }
 
     pub fn inspected_frame(&self, instance: u32) -> Option<crate::model::Frame> {
+        self.inspected_frame_in(instance, None)
+    }
+
+    pub fn inspected_frame_in(&self, instance: u32, container: Option<u32>) -> Option<crate::model::Frame> {
         let own = |slot| self.own_poses.binary_search_by_key(&slot, |pose| pose.0);
-        self.placed(instance, self.nodes.get(instance as usize)?.frame, None, |node, frame| {
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, None, container, |node, frame| {
             match node.pose.map(own) {
                 Some(Ok(at)) => self.own_poses[at].1.map_or(frame, |pose| pose.bounds(frame)),
                 _ => self.posed(node, frame),
@@ -1788,7 +1801,7 @@ impl ControlPage {
     }
 
     fn drawn_part(&self, instance: u32, part: Frame) -> Option<Frame> {
-        self.placed(instance, part, None, |node, frame| self.posed(node, frame))
+        self.placed(instance, part, None, None, |node, frame| self.posed(node, frame))
     }
 
     fn placed(
@@ -1796,6 +1809,7 @@ impl ControlPage {
         instance: u32,
         part: Frame,
         slide: Option<crate::page::Scroll>,
+        container: Option<u32>,
         posed: impl Fn(&HitNode, Frame) -> Frame,
     ) -> Option<Frame> {
         let mut frame = posed(self.nodes.get(instance as usize)?, part);
@@ -1806,6 +1820,11 @@ impl ControlPage {
             if !node.transparent {
                 let scroll = node.scroll_offset.unwrap_or_default();
                 let slid = slide.filter(|slide| slide.instance == parent).map_or(0., |slide| slide.distance);
+                if Some(parent) == container {
+                    frame.x -= scroll.x;
+                    frame.y -= scroll.y;
+                    break;
+                }
                 frame.x += node.frame.x - scroll.x;
                 frame.y += node.frame.y - scroll.y - slid;
                 frame = posed(node, frame);

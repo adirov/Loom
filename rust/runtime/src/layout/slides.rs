@@ -36,6 +36,9 @@ impl Slide {
         state.offset.x = clamped(position.unwrap_or(target), (state.content.width - width).max(0.));
         if pager {
             state.pager_offset = if rtl { state.offset.x - target } else { target - state.offset.x };
+            if position.is_none() {
+                state.pager_keep = -1;
+            }
         }
         position.is_some()
     }
@@ -112,11 +115,10 @@ impl Slides {
                     curve: slide_curve(if pager { SETTLE_DURATION } else { REVEAL_DURATION }),
                 };
                 *slide = (distance != 0. && begun.place(tree, e, moment)).then_some(begun);
+                if pager && slide.is_none() {
+                    tree.own_scroll(e).pager_keep = -1;
+                }
                 started |= slide.is_some();
-            }
-            let state = tree.own_scroll(e);
-            if pager && state.pager_offset == 0. {
-                state.pager_keep = -1;
             }
         }
         if started {

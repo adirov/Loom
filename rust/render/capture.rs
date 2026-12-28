@@ -89,7 +89,6 @@ impl Capture {
         let background = self.background;
         let mut result = Ok(());
         let mut effects = false;
-        let mut provisional = None;
         let handle = self
             .context
             .open_headless_window(
@@ -100,10 +99,9 @@ impl Capture {
                     if !cfg!(target_os = "macos") {
                         let initial = Surface {
                             effects,
-                            scale: window.scale_factor(),
+                            scale: if checkpoint { surface.scale } else { window.scale_factor() },
                             ..surface
                         };
-                        provisional = Some(initial.scale);
                         result = presenter
                             .borrow_mut()
                             .update(initial, revision, input)
@@ -121,13 +119,6 @@ impl Capture {
             .window(handle)
             .ok_or(Error::Surface)?
             .simulate_scale_factor_change(surface.scale);
-        if checkpoint && provisional.is_some_and(|scale| scale != surface.scale) {
-            // A checkpoint is a window of its own, drawn once in Swift. The
-            // first update ran at the scale the window had before it was
-            // resized and nothing shows it, so a blur drawn at the real scale
-            // is the first one of its frame and not one that moved.
-            self.presenter.borrow_mut().forget_blurs();
-        }
         result?;
         Ok(handle)
     }

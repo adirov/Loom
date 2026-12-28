@@ -218,3 +218,41 @@ fn swift_borders_match_rust() {
     }
     assert!(differences.is_empty(), "{differences:?}");
 }
+
+#[test]
+fn a_filled_box_with_a_border_has_the_edge_of_the_window_without_one() {
+    use loom_render::{list::Surface, software::paint_on_background};
+    let _guard = crate::desktop::media::tests::exclusive();
+    let [white, line] = [0xffffffff, 0x3060c0ff];
+    let shape = |x, width, radii| BoxShape { frame: Frame { x, y: 3., width, height: 20. }, radii, smooth: false };
+    let quad = |shape, color, border, border_color| Quad { shape, color, border, border_color, gradient: None };
+    let looks = [
+        ("knob", quad(shape(4., 32., [10.; 4]), white, 0.5, line)),
+        ("one", quad(shape(4., 32., [6.; 4]), white, 1., line)),
+        ("wide", quad(shape(4., 32., [10.; 4]), white, 3., line)),
+        ("clear line", quad(shape(4., 32., [10.; 4]), white, 2., 0x3060c080)),
+        ("clear fill", quad(shape(4., 32., [10.; 4]), 0xffffff80, 2., line)),
+        ("both clear", quad(shape(4., 32., [10.; 4]), 0xffffff80, 2., 0x3060c080)),
+        ("smooth", quad(BoxShape { smooth: true, ..shape(4., 32., [6.; 4]) }, white, 2., line)),
+        ("corners", quad(shape(4., 32., [2., 9., 0., 6.]), white, 2., line)),
+        ("straight", quad(shape(4., 32., [0.; 4]), white, 2., line)),
+        ("between", quad(shape(4.25, 32.5, [10.; 4]), white, 1., line)),
+    ];
+    let mut wrong = Vec::new();
+    for ((name, quad), scale) in looks.into_iter().flat_map(|look| [1., 2.].map(|scale| (look, scale))) {
+        let list = DisplayList { commands: &[Command::Quad(0)], quads: &[quad], ..DisplayList::default() };
+        let mut capture = Capture::open(40., 26., scale).unwrap();
+        capture.render(Revision { session: 1, display: 1, resources: 0 }, list).unwrap();
+        let window = capture.expose().unwrap();
+        let display = Display::default();
+        let runtime = RuntimeFrame { display: &display, resources: &() };
+        let surface = Surface { width: 40., height: 26., scale, effects: true };
+        let alone = with_glyphs(|glyphs| paint_on_background(surface, list, runtime, glyphs, &DesktopPictures, Some([0., 0., 0., 1.]))).unwrap();
+        let pairs = window.as_raw().as_chunks::<4>().0.iter().zip(alone.bgra().as_chunks::<4>().0);
+        let off: Vec<_> = pairs.map(|(a, &[b, g, r, o])| (0..4).map(|i| a[i].abs_diff([r, g, b, o][i])).max().unwrap()).filter(|&d| d > 1).collect();
+        if !off.is_empty() {
+            wrong.push((name, scale, off.len(), off.iter().max().copied().unwrap()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

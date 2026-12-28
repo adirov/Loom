@@ -171,7 +171,11 @@ pub(super) struct Screen<'a> {
     active: Option<InstanceId>,
     time: f64,
     pub opened: std::time::Instant,
+    observer: Option<Observer>,
 }
+
+/// Called at the points where a window would redraw: once the page is open and after every mocked reply.
+pub(super) type Observer = Rc<dyn Fn(&mut Screen<'_>) -> Result<(), String>>;
 
 impl Screen<'_> {
     pub fn run<T>(
@@ -349,6 +353,7 @@ impl Screen<'_> {
                 active: None,
                 time: 0.,
                 opened: std::time::Instant::now(),
+                observer: p.observer.clone(),
             };
             screen.viewport.page.nearest_rows_only = nearest_only;
             if let Some(journal) = &screen.journal {
@@ -360,6 +365,7 @@ impl Screen<'_> {
             }
             screen.collect()?;
             screen.layout()?;
+            screen.updated()?;
             screen.advance(0.)?;
             play(&mut screen)
         })
@@ -774,6 +780,7 @@ impl Screen<'_> {
                 self.runtime.step(&[event]).map_err(|e| error(self.doc, e))
             })?;
             self.record()?;
+            self.updated()?;
         }
         Err("too many mock responses".into())
     }
@@ -1005,6 +1012,13 @@ impl Screen<'_> {
             self.step(&[Event::Handler("key", &args[..taken.min(args.len())])])?;
         }
         Ok(())
+    }
+
+    pub(super) fn updated(&mut self) -> Result<(), String> {
+        match self.observer.clone() {
+            Some(observer) => observer(self),
+            None => Ok(()),
+        }
     }
 
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<(), String> {

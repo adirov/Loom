@@ -138,6 +138,7 @@ struct Prepared<'a> {
     fonts: Fonts,
     journal: Option<std::rc::Rc<run::Log>>,
     simulate_mocks: bool,
+    observer: Option<screen::Observer>,
 }
 
 impl Prepared<'_> {
@@ -414,6 +415,7 @@ impl<'a> Runner<'a> {
             fonts,
             journal: None,
             simulate_mocks: false,
+            observer: None,
         })
     }
 }

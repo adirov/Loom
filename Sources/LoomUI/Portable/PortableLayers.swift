@@ -40,6 +40,7 @@ public struct LoomLayerAutoresizingMask: OptionSet, Sendable {
 
 open class SimpleLayer: LoomHostLayer {
     public struct EdgeMask: OptionSet, Sendable {
+        public static let all = EdgeMask(rawValue: 1)
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
     }
@@ -126,7 +127,7 @@ open class SimpleLayer: LoomHostLayer {
     open var zPosition: CGFloat = 0 { didSet { if zPosition != oldValue { changed() } } }
     public private(set) var affineTransform = LoomTransform.identity
     var cullsBackface = false { didSet { if cullsBackface != oldValue { changed() } } }
-    public var edgeAntialiasingMask: EdgeMask = []
+    public var edgeAntialiasingMask = EdgeMask.all { didSet { if edgeAntialiasingMask != oldValue { changed() } } }
 
     public init() {}
 
@@ -141,7 +142,7 @@ open class SimpleLayer: LoomHostLayer {
         (zPosition, affineTransform, isHeldFromCapture) = (layer.zPosition, layer.affineTransform, layer.isHeldFromCapture)
         (borderWidth, borderColor, magnificationFilter) = (layer.borderWidth, layer.borderColor, layer.magnificationFilter)
         (isGeometryFlipped, autoresizingMask) = (layer.isGeometryFlipped, layer.autoresizingMask)
-        minificationFilter = layer.minificationFilter
+        (minificationFilter, edgeAntialiasingMask) = (layer.minificationFilter, layer.edgeAntialiasingMask)
     }
 
     open func setAffineTransform(_ transform: LoomTransform) {
@@ -154,6 +155,11 @@ open class SimpleLayer: LoomHostLayer {
         setAffineTransform(LoomTransform(a: transform.a, b: transform.b, c: transform.c, d: transform.d, tx: transform.tx, ty: transform.ty))
     }
     #endif
+
+    public static func wholePixels(_ rect: CGRect, _ scale: CGFloat) -> CGRect {
+        func edge(_ place: CGFloat) -> CGFloat { (place * scale - 1.0 / 256).rounded() / scale }
+        return CGRect(x: edge(rect.minX), y: edge(rect.minY), width: edge(rect.maxX) - edge(rect.minX), height: edge(rect.maxY) - edge(rect.minY))
+    }
 
     public func presentation() -> SimpleLayer? {
         let shown = SimpleLayer(layer: self)

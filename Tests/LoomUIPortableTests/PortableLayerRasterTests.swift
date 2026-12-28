@@ -210,6 +210,15 @@ final class PortableLayerRasterTests: XCTestCase {
         return result
     }
 
+    func testALayerWithHardEdgesCoversWholePixels() throws {
+        let layer = SimpleLayer(frame: CGRect(x: 4.4, y: 6.3, width: 20, height: 10))
+        layer.backgroundColor = .white
+        for (edges, isHard) in [(layer.edgeAntialiasingMask, false), ([], true)] as [(SimpleLayer.EdgeMask, Bool)] {
+            layer.edgeAntialiasingMask = edges
+            for scale in [1, 1.25, 1.5, 2, 3.75] as [CGFloat] { XCTAssertEqual(Set(try pixels(SimpleLayer(layer: layer), scale: scale)) == [0, 255], isHard, "\(scale)x") }
+        }
+    }
+
     func testCoverageOfShapesAgreesWithASampleOfEveryPixel() {
         var dice = Dice(state: 11)
         let box = [CGPoint(x: 2, y: 1), CGPoint(x: 30.5, y: 1), CGPoint(x: 30.5, y: 17), CGPoint(x: 2, y: 17)]

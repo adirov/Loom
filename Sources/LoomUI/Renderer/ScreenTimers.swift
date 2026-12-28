@@ -2,54 +2,6 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-final class KeptTimer {
-    private static let queue = DispatchQueue(label: "loom.kept.timers")
-
-    private let interval: Double?
-    private let fire: () -> Void
-    private var due: DispatchTime
-    private var source: DispatchSourceTimer?
-
-    init(_ kind: LoomTimerKind, _ seconds: Double, _ fire: @escaping () -> Void) {
-        self.fire = fire
-        interval = kind == .every ? max(0.01, seconds) : nil
-        due = .now() + seconds
-        arm()
-    }
-
-    func cancel() {
-        source?.cancel()
-        source = nil
-    }
-
-    private func arm() {
-        let source = DispatchSource.makeTimerSource(queue: Self.queue)
-        source.schedule(deadline: due, leeway: .milliseconds(1))
-        source.setEventHandler { [weak self] in
-            DispatchQueue.main.async { self?.ring() }
-            loom_host_signal()
-        }
-        source.resume()
-        self.source = source
-    }
-
-    static func nextDue(after due: DispatchTime, interval: Double, now: DispatchTime) -> DispatchTime {
-        let elapsed = now.uptimeNanoseconds, target = due.uptimeNanoseconds
-        let late = elapsed > target ? Double(elapsed - target) / 1e9 : 0
-        return due + interval * ((late / interval).rounded(.down) + 1)
-    }
-
-    private func ring() {
-        guard source != nil else { return }
-        cancel()
-        if let interval {
-            due = Self.nextDue(after: due, interval: interval, now: .now())
-            arm()
-        }
-        fire()
-    }
-}
-
 extension Screen {
     #if !LOOM_PORTABLE
     var shownSize: CGSize { size }
@@ -68,14 +20,41 @@ extension Screen {
     }
 
     func timer(_ kind: LoomTimerKind, _ seconds: Double, _ fire: @escaping () -> Void) -> () -> Void {
-        guard keepsTimers, !playsFixture, !GlassHost.capturing else { return clock.timer(kind, seconds, fire) }
-        let timer = KeptTimer(kind, seconds) { [weak self] in
-            guard let self else { return }
-            var root = self
-            while let parent = root.parent { root = parent }
-            RenderWindows.holding(root).perform(fire)
+        guard !playsFixture, !GlassHost.capturing else { return clock.timer(kind, seconds, fire) }
+        defer { setBell() }
+        return timers.timer(kind, seconds, fire)
+    }
+
+    func advanceTimers(to time: Double) {
+        isRinging = true
+        timers.advance(to: time, with: clock)
+        isRinging = false
+        setBell()
+    }
+
+    private func setBell() {
+        let due = timers.next
+        guard due != bell?.due else { return }
+        bell?.source.cancel()
+        bell = due.map { due in
+            let source = DispatchSource.makeTimerSource()
+            source.schedule(deadline: .now() + max(due, timers.advanced + 1.0 / 60) - timers.now, leeway: .milliseconds(1))
+            source.setEventHandler { [weak self] in
+                DispatchQueue.main.async { self?.ring() }
+                loom_host_signal()
+            }
+            source.resume()
+            return (due, source)
         }
-        return { timer.cancel() }
+    }
+
+    private func ring() {
+        let root = frameRoot ?? self, window = RenderWindows.holding(root)
+        window.perform {
+            bell = nil
+            if keepsTimers { return advanceTimers(to: timers.now) }
+            if isDrawn(with: root) { window.isOccluded ? redraw() : advanceTimers(to: timers.now) }
+        }
     }
 }
 

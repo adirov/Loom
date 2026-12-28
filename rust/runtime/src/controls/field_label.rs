@@ -1,5 +1,5 @@
-use super::field_style::{FieldHost, FieldStyle};
-use crate::builtins::text::strong_direction;
+use super::field_style::FieldStyle;
+use crate::builtins::text::{starts_right_to_left, strong_direction};
 use crate::display::{Display, DisplayLayer, Op, Rgba};
 use crate::layout::{
     box_model::{Insets, Size},
@@ -396,13 +396,22 @@ impl FieldLabel {
                 width: layer.frame.width,
                 height: layer.frame.height,
             },
-            FieldHost {
-                text_field_inset: 8.,
-                hosts_text_fields: false,
-                aligns_by_writing_direction: false,
-            },
+            layout.fields,
         );
-        let mut align = field_alignment(paint.align, paint.natural, rtl, limit > 1);
+        let follows_text = plain && !hint && limit <= 1 && layout.fields.aligns_by_writing_direction;
+        let mut align = if !follows_text {
+            field_alignment(paint.align, paint.natural, rtl, limit > 1)
+        } else if active.map_or_else(
+            || starts_right_to_left(&bound),
+            |field| {
+                field.edit.marked().is_none_or(|marked| marked.start != 0)
+                    && starts_right_to_left(field.edit.committed_text())
+            },
+        ) {
+            Align::End
+        } else {
+            Align::Start
+        };
         if populated {
             area = Frame {
                 width: layer.frame.width,

@@ -15,7 +15,7 @@ extension LoomView {
     private func inspection(_ query: ElementInspectionQuery?) -> [[String: Any]] {
         let host = LoomViewInspection(self)
         #if os(macOS) && !LOOM_PORTABLE
-        if rustDeferredLayout, let page = rustPage, page.isLive { return host.projectedTree(query ?? .everything, visit: page.inspect) }
+        if rustDeferredLayout, let page = rustPage, page.isLive { return host.projectedTree(query ?? .everything, visit: { page.inspect($0, $1) }) }
         #endif
         return query.map(host.inspectionTree) ?? host.inspectionOfEverything()
     }

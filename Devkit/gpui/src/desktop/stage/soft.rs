@@ -252,10 +252,6 @@ impl Layers {
         !self.panel_crops.is_empty()
     }
 
-    pub(super) fn forget_blurs(&mut self) {
-        self.softened = Default::default();
-    }
-
     fn changes(&mut self, key: &[u32]) -> bool {
         let mut hasher = FastHash::default();
         key.hash(&mut hasher);

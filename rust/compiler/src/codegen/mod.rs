@@ -1030,6 +1030,9 @@ impl<'a> Codegen<'a> {
                 Some(l),
             ));
         }
+        if let Some(reason) = &f.refusal {
+            return Err(error(reason.clone(), Some(l)));
+        }
         let arity = f.arity();
         if !arity.contains(&argc) {
             let range = if arity.start() == arity.end() {

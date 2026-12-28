@@ -106,7 +106,7 @@ pub(super) fn styled<T>(
 pub(crate) fn answers_pointer(session: &Session<'_>, page: &PageLayout, instance: u32) -> Result<bool> {
     styled(session, page, instance, |_, spans, values| {
         for run in runs(values, spans)? {
-            for name in ["action", "spoiler"] {
+            for name in ["action", "spoiler", "host"] {
                 if let Some(value) = named(values, run.attributes, name)? && values.truth(value)? {
                     return Ok(true);
                 }

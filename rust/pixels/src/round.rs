@@ -142,6 +142,15 @@ pub fn round_coverage(area: &Area, inverse: &Place, outer: &Round, inner: Option
     })
 }
 
+pub fn round_coverage_below(area: &Area, inverse: &Place, outer: &Round, inner: &Round, opacity: f32) -> Runs {
+    shaped(area, inverse, &[outer, inner], |point| {
+        let whole = outer.coverage(point);
+        let ring = opacity * (1.0 - inner.coverage(point));
+        let seen = 1.0 - whole * ring;
+        if seen > 0.0 { whole * (1.0 - ring) / seen } else { 0.0 }
+    })
+}
+
 pub(crate) fn shaped(area: &Area, inverse: &Place, shapes: &[&Round], value: impl Fn([f64; 2]) -> f32) -> Runs {
     let mut result = Runs::new(area.rows.start);
     if area.is_empty() {

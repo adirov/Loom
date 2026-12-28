@@ -674,6 +674,10 @@ impl Controls {
         self.press_point.take()
     }
 
+    pub(crate) fn take_text_action(&mut self) -> Option<Box<super::text_actions::TextActionHit>> {
+        self.links.tapped.take()
+    }
+
     pub(crate) fn presses_link(&self) -> bool {
         self.links.takes_press()
     }

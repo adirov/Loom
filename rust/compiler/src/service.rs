@@ -353,6 +353,19 @@ mod tests {
     }
 
     #[test]
+    fn a_host_refusal_precedes_argument_checks_and_preserves_access_checks() {
+        let input = r#"{"operation":"compile","trust":"app","libraries":[{"name":"host","functions":[{"kind":"action","name":"change","parameters":["value"],"access":"app","refusal":"blocked by host"}]}],"source":"import host\non go() { host.change() }\nText(\"x\")"}"#;
+        let failure = |input: &str| {
+            let (out, bytes) = run(input, &|_, _| None);
+            assert!(bytes.is_empty());
+            out.get("failure").unwrap().as_record().unwrap().get("message").unwrap().as_str().unwrap().to_owned()
+        };
+        assert_eq!(failure(input), "blocked by host");
+        assert_eq!(failure(&input.replace("change()", "change(true)")), "blocked by host");
+        assert!(failure(&input.replacen("\"app\"", "\"user\"", 1)).contains("needs app access"));
+    }
+
+    #[test]
     fn keeps_symbols_ranges_and_exact_library_access() {
         let input = r#"{"operation":"compile","trust":"app","id":"probe","libraries":[{"name":"host","functions":[{"kind":"pure","name":"title","access":"app"}]}],"source":"import host\nText(host.title())"}"#;
         let (out, bytes) = run(input, &|_, _| None);

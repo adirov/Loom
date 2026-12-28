@@ -247,7 +247,7 @@ pub(super) fn draw(
         ..bounds
     };
     let level = pen.level();
-    let has_holes = (holes.cutout || holes.badge.is_some()) && !pen.scene().native_loops;
+    let has_holes = holes.cutout || holes.badge.is_some();
     if has_holes {
         pen.open(Effect::Composite(frame));
     }

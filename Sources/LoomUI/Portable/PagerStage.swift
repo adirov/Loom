@@ -135,9 +135,9 @@ extension PagerStage {
         if let neighbor = LoomPagingState.neighbor(of: selected, offset: offset) {
             let page = pages[neighbor]
             if e.pagerKeep != neighbor {
-                e.keepPage(neighbor)
-                if page.resizeDeferred { page.invalidateLayout() }
-                if page.awaitsLayout || holdsLayout(in: page) {
+                e.keepPage(neighbor, in: inputPage)
+                if inputPage == nil, page.resizeDeferred { page.invalidateLayout() }
+                if inputPage == nil, page.awaitsLayout || holdsLayout(in: page) {
                     layOutHeldChanges()
                     if e.selectedPage == selected, e.pageCount == pages.count { e.pagerOffset = offset }
                     if !isRendered(page) { applyScroll(e) }
@@ -191,7 +191,7 @@ extension PagerStage {
 
     func releasePages(of e: Element) {
         guard e.pagerKeep >= 0 else { return }
-        e.keepPage(-1)
+        e.keepPage(-1, in: inputPage)
         applyScroll(e)
     }
 
@@ -207,7 +207,7 @@ extension PagerStage {
         e.revealAnimationFrom = .nan
         e.pagerOffset = 0
         e.scrollOffset.x = e.pagerRest
-        e.keepPage(-1)
+        e.keepPage(-1, in: inputPage)
         applyScroll(e)
         firePage(e, position: CGFloat(e.selectedPage), animated: false)
     }
@@ -227,7 +227,8 @@ extension Element {
         return isPager && !style.disabled && selectedPage > 0 && isRendered(self) || children.contains { $0.holdsTurnedPager(isRendered: isRendered) }
     }
 
-    fileprivate func keepPage(_ page: Int) {
+    fileprivate func keepPage(_ page: Int, in host: LoomInputPage?) {
+        host?.keepPage(page, in: self)
         pagerKeep = page
         touchPageContainers()
     }

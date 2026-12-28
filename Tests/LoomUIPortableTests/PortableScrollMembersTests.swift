@@ -284,8 +284,12 @@ final class PortableMenuPanelTests: XCTestCase {
 
     private func part(_ menu: LoomMenuPanel, _ index: Int) throws -> SimpleLayer { try XCTUnwrap(menu.paintedOverlays.dropFirst(index).first) }
 
+    private func drawn(_ layer: SimpleLayer) throws -> LoomPixelImage {
+        try XCTUnwrap(LoomLayerRaster.flattened(layer, area: layer.frame, scale: layer.contentsScale)).image
+    }
+
     private func pixel(_ layer: SimpleLayer, _ x: CGFloat, _ y: CGFloat) throws -> [UInt8] {
-        let image = try XCTUnwrap(layer.picture), scale = layer.contentsScale
+        let image = try drawn(layer), scale = layer.contentsScale
         let at = Int((y - layer.frame.minY) * scale) * image.bytesPerRow + Int((x - layer.frame.minX) * scale) * 4
         return try Array(bytes(image)[at ..< at + 4])
     }
@@ -346,7 +350,7 @@ final class PortableMenuPanelTests: XCTestCase {
     }
 
     private func alpha(_ shadow: LoomMenuShadowLayer, _ x: CGFloat, _ y: CGFloat) throws -> Int {
-        let image = try XCTUnwrap(shadow.picture), scale = shadow.contentsScale
+        let image = try drawn(shadow), scale = shadow.contentsScale
         return try Int(bytes(image)[Int(y * scale) * image.bytesPerRow + Int(x * scale) * 4 + 3])
     }
 
@@ -378,7 +382,7 @@ final class PortableMenuPanelTests: XCTestCase {
             func alphas(_ size: CGSize) throws -> [[UInt8]] {
                 let shadow = LoomMenuShadowLayer(radius: radius, opacity: 0.5, drop: drop)
                 shadow.update(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 12)
-                let image = try XCTUnwrap(shadow.picture), pixels = try bytes(image)
+                let image = try drawn(shadow), pixels = try bytes(image)
                 return (0 ..< image.height).map { y in (0 ..< image.width).map { pixels[y * image.bytesPerRow + $0 * 4 + 3] } }
             }
             let small = try alphas(CGSize(width: 100, height: 100)), large = try alphas(CGSize(width: 200, height: 121)), half = small.count / 2
@@ -392,21 +396,19 @@ final class PortableMenuPanelTests: XCTestCase {
         }
     }
 
-    func testTheNextPanelOfTheSameLookTakesTheLastShadow() throws {
-        func picture(_ width: CGFloat = 80, _ height: CGFloat = 50, at x: CGFloat = 0, corner: CGFloat = 12, radius: CGFloat = 4, opacity: Float = 0.5, drop: CGFloat = 0) throws -> LoomPixelImage {
+    func testAPanelOfAnotherSizeTakesThePiecesOfTheLastShadow() throws {
+        func pieces(_ width: CGFloat = 180, _ height: CGFloat = 150, at x: CGFloat = 0, corner: CGFloat = 12, radius: CGFloat = 4, opacity: Float = 0.5, drop: CGFloat = 0) throws -> [LoomPixelImage] {
             let shadow = LoomMenuShadowLayer(radius: radius, opacity: opacity, drop: drop)
             shadow.update(roundedRect: CGRect(x: x, y: 0, width: width, height: height), cornerRadius: corner)
-            return try XCTUnwrap(shadow.picture)
+            return try XCTUnwrap(shadow.sublayers).map { try XCTUnwrap($0.picture) }
         }
-        let first = try picture()
-        XCTAssertTrue(try picture(at: 30) === first)
-        for other in [try picture(81), try picture(80, 51), try picture(corner: 9), try picture(radius: 5), try picture(opacity: 0.4), try picture(drop: 2)] {
-            XCTAssertFalse(other === first)
-            XCTAssertNotEqual(try bytes(other), try bytes(first))
-        }
-        let again = try picture()
-        XCTAssertFalse(again === first, "only the last picture is kept")
-        XCTAssertEqual(try bytes(again), try bytes(first))
+        let first = try pieces()
+        XCTAssertEqual(first.count, 8)
+        for same in [try pieces(at: 30), try pieces(600), try pieces(180, 900)] { XCTAssertTrue(zip(same, first).allSatisfy { $0 === $1 }) }
+        for other in [try pieces(corner: 9), try pieces(radius: 5), try pieces(opacity: 0.4), try pieces(drop: 2), try pieces(40)] { XCTAssertFalse(other[0] === first[0]) }
+        let again = try pieces()
+        XCTAssertFalse(again[0] === first[0], "only the last pieces are kept")
+        XCTAssertEqual(try again.map(bytes), try first.map(bytes))
     }
 }
 #endif

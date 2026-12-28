@@ -50,13 +50,26 @@ fn box_mean(pixels: &[u8], width: usize, height: usize, kernel: usize) -> Vec<u8
 #[test]
 fn box_blur_is_the_rounded_mean_of_its_box() {
     let mut dice = Dice(7);
-    for (width, height) in [(1, 1), (1, 9), (17, 1), (15, 16), (33, 18)] {
+    for (width, height) in [(1, 1), (1, 9), (17, 1), (200, 1), (15, 16), (33, 18)] {
         for kernel in [3, 5, 7, 9, 11, 63, 129, 255, 257, 511, 8191, 8193] {
             for source in [dice.bytes(width * height * 4), vec![255; width * height * 4]] {
                 let mut pixels = source.clone();
                 box_blur(&mut pixels, width, height, width * 4, kernel, 1);
                 assert_eq!(pixels, box_mean(&source, width, height, kernel), "{width}x{height} kernel {kernel}");
             }
+        }
+    }
+}
+
+#[test]
+fn box_blur_rounds_exactly_with_every_kernel() {
+    for kernel in (3..=8193).step_by(2) {
+        for first in (1..=u8::MAX).step_by(4) {
+            let above: [u8; 4] = std::array::from_fn(|channel| first.saturating_add(channel as u8));
+            let source = [above, above.map(|value| value - 1)].concat();
+            let mut pixels = source.clone();
+            box_blur(&mut pixels, 2, 1, 8, kernel, 1);
+            assert_eq!(pixels, source, "kernel {kernel}");
         }
     }
 }

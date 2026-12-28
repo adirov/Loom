@@ -145,6 +145,7 @@ pub enum Layer {
     },
     Opacity(f32),
     Transform(Affine),
+    Project(crate::turns::Projection),
     Blur(f32),
     ContentShadow {
         offset: [f32; 2],
@@ -317,6 +318,7 @@ impl DisplayList<'_> {
                         Layer::RoundedClip(shape) => shape_ok(shape),
                         Layer::Opacity(value) => opacity_ok(value),
                         Layer::Transform(t) => t.is_finite(),
+                        Layer::Project(p) => p.is_finite(),
                         Layer::Blend { mode, .. } => (1..=19).contains(&mode),
                         Layer::ContentShadow { offset, sigma, .. } => {
                             offset.iter().all(|v| v.is_finite()) && sigma.is_finite() && sigma >= 0.

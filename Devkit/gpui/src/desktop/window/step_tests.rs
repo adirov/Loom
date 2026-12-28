@@ -2083,6 +2083,58 @@ fn a_pressed_glass_paints_its_own_parts_and_a_glass_at_rest_none() {
 }
 
 #[test]
+fn a_group_that_changes_leaves_the_other_groups() {
+    let _guard = exclusive();
+    let card = |at: usize, shown: f32, light: u32| -> Vec<Part> {
+        let [x, y] = [8. + 40. * (at % 2) as f32, 8. + 30. * (at / 2) as f32];
+        let mut parts = vec![Part::Block([x, y, 30., 22.], 4., 0x3a6ea5ff)];
+        if shown > 0. {
+            parts.extend([Part::GroupOpen([x, y, 30., 22.]), Part::Block([x + 2., y + 2., 14., 18.], 3., light), Part::Block([x + 10., y + 6., 16., 8.], 2., 0xffffffff), Part::GroupClose(shown)]);
+        }
+        parts
+    };
+    let page = |shown: [f32; 4], light: u32, all: f32| -> Vec<Part> {
+        let mut parts = grid(60);
+        parts.push(Part::GroupOpen([0., 0., 110., 80.]));
+        for (at, shown) in shown.into_iter().enumerate() {
+            parts.extend(card(at, shown, if at == 1 { light } else { 0xff9500ff }));
+            parts.extend(grid(60));
+        }
+        parts.push(Part::GroupClose(all));
+        parts.extend(grid(60));
+        parts
+    };
+    let steps = [
+        ([0.5; 4], 0x34c759ff, 0.9),
+        ([0.5; 4], 0xff3b30ff, 0.9),
+        ([0.5, 0.7, 0.5, 0.5], 0xff3b30ff, 0.9),
+        ([0.5, 0.7, 0., 0.5], 0xff3b30ff, 0.9),
+        ([0.5, 0.7, 0.4, 0.5], 0xff3b30ff, 0.9),
+        ([0.5, 0., 0.4, 0.5], 0xff3b30ff, 0.9),
+        ([0.5, 0.2, 0.4, 0.5], 0x34c759ff, 0.9),
+    ];
+    for scale in [1., 1.25, 1.5] {
+        let shots: Vec<_> = steps.iter().map(|&(shown, light, all)| whole(&page(shown, light, all), scale)).collect();
+        PARTS.set(page([0.5; 4], 0x0a84ffff, 0.9));
+        let mut stand = Stand::new(Content::Parts, scale);
+        let counts: Vec<_> = steps.iter().zip(&shots).enumerate().map(|(step, (&(shown, light, all), shot))| {
+            let count = stand.change(&page(shown, light, all));
+            assert!(stand.pixels() == *shot, "step {step} at {scale}");
+            count
+        }).collect();
+        println!("groups at {scale}: {counts:?} of {}", page([0.5; 4], 0, 0.9).len());
+        assert!(counts[1..].iter().all(|count| *count <= 40), "{counts:?}");
+        let last = page([0.5, 0.2, 0.4, 0.5], 0x34c759ff, 0.4);
+        let shot = whole(&last, scale);
+        PARTS.set(page([0.5; 4], 0x0a84ffff, 0.9));
+        let mut stand = Stand::new(Content::Parts, scale);
+        stand.change(&page([0.5, 0.2, 0.4, 0.5], 0x34c759ff, 0.9));
+        stand.change(&last);
+        assert!(stand.pixels() == shot, "the outer group at {scale}");
+    }
+}
+
+#[test]
 fn a_menu_that_opens_and_closes_paints_only_itself() {
     let _guard = exclusive();
     let below = grid(300);

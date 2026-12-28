@@ -221,6 +221,26 @@ impl Projection {
         self.0.iter().all(|&v| (v as f32).is_finite())
     }
 
+    pub fn scaled_device(self, scale: f64) -> Self {
+        let [a, b, p, c, d, q, tx, ty, r] = self.0;
+        Self([a, b, p / scale, c, d, q / scale, tx * scale, ty * scale, r])
+    }
+
+    pub fn back(self) -> Option<[[f64; 3]; 3]> {
+        let [a, b, p, c, d, q, tx, ty, r] = self.0;
+        let rows = [
+            [d * r - q * ty, p * ty - b * r, b * q - p * d],
+            [q * tx - c * r, a * r - p * tx, p * c - a * q],
+            [c * ty - d * tx, b * tx - a * ty, a * d - b * c],
+        ];
+        let det = a * rows[0][0] + b * rows[1][0] + p * rows[2][0];
+        if !det.is_finite() || det == 0. {
+            return None;
+        }
+        let inv = rows.map(|row| row.map(|v| v / det));
+        inv.as_flattened().iter().all(|v| v.is_finite()).then_some(inv)
+    }
+
     fn stretch(self, part: Edges) -> f64 {
         let [a, b, p, c, d, q, tx, ty, r] = self.0;
         corners(part).into_iter().fold(0., |most: f64, [x, y]| {

@@ -89,11 +89,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     public var size: CGSize {
         get { layer.bounds.size }
-        set {
-            guard layer.bounds.size != newValue else { return }
-            setBounds(newValue)
-            refresh()
-        }
+        set { if layer.bounds.size != newValue { setBounds(newValue); refresh() } }
     }
 
     private func setBounds(_ size: CGSize) { LoomLayerTransaction.still { layer.bounds = CGRect(origin: .zero, size: size) } }
@@ -137,6 +133,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public var hasPendingUpdate: Bool { cycle.isScheduled || runtime.hasPendingChanges }
     public func updateNow() { update(force: !committed) }
     public func fittingSize(for proposal: CGSize = CGSize(width: CGFloat.infinity, height: .infinity)) -> CGSize {
+        if !Thread.isMainThread { return LoomHostedDocumentCycle.fitted(layoutEngine.measureOffscreen(runtime, proposal)) }
         if runtime.hasPendingChanges { updateNow() }
         return measure(proposal)
     }
@@ -153,10 +150,10 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
 
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { if cycle.schedule() { updateLater() } }
-    private func updateLater() {
+    private func updateLater(force: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.cycle.isScheduled else { return }
-            self.update(force: false)
+            self.update(force: force)
         }
     }
 
@@ -214,6 +211,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 
     func update(force requestedForce: Bool) {
+        guard Thread.isMainThread else { _ = cycle.schedule(); return updateLater(force: requestedForce) }
         guard !cycle.isUpdating else { return }
         if tokens.isStale(in: runtime) { applyTheme() }
         let force = cycle.begin(force: requestedForce)

@@ -5684,9 +5684,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         var kinds: [[LoomEventKind?]] = []
         view.onEmit = { [unowned view] _, _ in kinds.append([view.activationEvent?.eventKind, view.menuEvent?.eventKind]) }
         let frame = view.renderedFrame(try XCTUnwrap(view.element(id: "button"))), point = view.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
+        try press("tab")
+        try press("menu")
         press(point)
         press(point, button: 1)
-        XCTAssertEqual(kinds, [[.primaryUp, nil], [.secondaryDown, .secondaryDown]])
+        XCTAssertEqual(kinds, [[.secondaryDown, .secondaryDown], [.primaryUp, nil], [.secondaryDown, .secondaryDown]])
         XCTAssertNil(view.activationEvent)
         XCTAssertNil(view.menuEvent)
     }

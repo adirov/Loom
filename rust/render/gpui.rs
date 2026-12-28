@@ -146,13 +146,6 @@ pub struct Presenter {
 }
 
 impl Presenter {
-    #[cfg(feature = "capture")]
-    fn forget_blurs(&mut self) {
-        super::swap(&mut self.stage);
-        stage(|stage| stage.layers.forget_blurs());
-        super::swap(&mut self.stage);
-    }
-
     pub fn present_page<'a>(
         &mut self,
         window: &mut Window,
@@ -1134,6 +1127,17 @@ impl<'a> Batch<'a> {
                     return self.exact(t, children, opacity);
                 }
                 Ok(())
+            }
+            Layer::Project(projection) => {
+                if !soft::loom_turn_begin() {
+                    return Err(Error::Effect);
+                }
+                let result = self.draw(children, 1.);
+                let [a, b, p, c, d, q, tx, ty, r] = projection.0.map(|v| v as f32);
+                soft::loom_turn_depth(p, q, r);
+                let alpha = if result.is_ok() { opacity as f32 } else { f32::NAN };
+                soft::loom_turn_end(a, b, c, d, tx, ty, alpha);
+                result
             }
             Layer::ContentShadow {
                 offset,

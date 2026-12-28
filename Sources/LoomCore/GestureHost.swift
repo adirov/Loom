@@ -25,10 +25,8 @@ package struct LoomGestureState {
     package var drag: LoomDragGesture?
     package var press: LoomGestureTarget?
     package var pressedPoint: CGPoint = .zero
-    package weak var magnifyTarget: Element?
-    package var magnifyResolved = false
-    package weak var rotateTarget: Element?
-    package var rotateResolved = false
+    package weak var magnifyTarget: Element?, rotateTarget: Element?
+    package var magnifyResolved = false, rotateResolved = false
     package var pinchMonitor: LoomEventMonitor?
     package var scroll = LoomScrollRoute()
     package var scrollPoint: CGPoint = .zero
@@ -48,11 +46,15 @@ package struct LoomGestureState {
     }
 }
 
+package enum LoomPageGesture: Int { case pinch = 16, dragBegin, dragMove, dragEnd }
 package enum LoomPageInput { case scroll, swipe, reveal, magnify, rotate }
 
 package protocol LoomInputPage: AnyObject {
+    var monitorsPinches: Bool { get }
+    func gesture(_ kind: LoomPageGesture, at point: CGPoint, time: Double?, extra: [Value]) -> Bool?
     func target(of input: LoomPageInput, at p: CGPoint) -> Element?
     func pager(at point: CGPoint) -> Element?
+    func keepPage(_ index: Int, in pager: Element)
     func blocksPaging(_ point: CGPoint) -> Bool
     func lends(_ e: Element) -> Bool
 }

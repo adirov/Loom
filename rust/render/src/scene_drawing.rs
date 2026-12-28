@@ -4,7 +4,10 @@ use crate::{Frame, TableRange};
 use loom_runtime::display::{
     BackdropFilter, Cover, Effect, GradientShape, MaskKind, Mixing, Scene, Shell, Step,
 };
-use loom_runtime::layout::tree::Kind;
+use loom_runtime::layout::tree::{Kind, bit};
+
+#[path = "scene_controls.rs"]
+mod scene_controls;
 
 #[derive(Default)]
 pub struct SceneDrawing {
@@ -14,6 +17,7 @@ pub struct SceneDrawing {
     quads: Vec<Quad>,
     layers: Vec<Layer>,
     pictures: Vec<Picture>,
+    text: Vec<TextLine>,
     shadows: Vec<Shadow>,
     glass: Vec<Glass>,
     backdrops: Vec<Backdrop>,
@@ -468,6 +472,26 @@ impl SceneDrawing {
                                 invert: filter.invert,
                             },
                         }
+                    };
+                    let index = drawing.layers.len() as u32;
+                    drawing.layers.push(layer);
+                    Command::Group {
+                        layer: index,
+                        children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
+                    }
+                }
+                Step::Group {
+                    effect: Effect::Project { matrix, anchor },
+                    end,
+                } => {
+                    let &matrix = scene
+                        .matrices
+                        .get(matrix as usize)
+                        .ok_or(Error::Index)?;
+                    let projection = crate::turns::Projection::around(matrix.0, anchor);
+                    let layer = match projection.affine() {
+                        Some(flat) => Layer::Transform(flat),
+                        None => Layer::Project(projection),
                     };
                     let index = drawing.layers.len() as u32;
                     drawing.layers.push(layer);
@@ -984,6 +1008,125 @@ impl SceneDrawing {
                     }
                 }
                 Step::Control {
+                    kind: kind @ (Kind::StepSlider | Kind::TimePicker | Kind::CodeField),
+                    frame,
+                } => {
+                    let layout = resources.layout().ok_or(Error::Resource)?;
+                    let list = resources.step_fills(item.instance).unwrap_or_default();
+                    let mut commands = drawing.embed(list)?;
+                    let node = layout.layout.tree.nodes.get(item.element as usize);
+                    if kind == Kind::StepSlider && node.ok_or(Error::Index)?.has(bit::RTL) {
+                        let layer = drawing.layers.len() as u32;
+                        drawing.layers.push(Layer::Transform(crate::geometry::Affine {
+                            a: -1.,
+                            tx: 2. * frame.x + frame.width,
+                            ..crate::geometry::Affine::IDENTITY
+                        }));
+                        let children = commands.len() as u32;
+                        commands.insert(0, Command::Group { layer, children });
+                    }
+                    let mut commands = commands.into_iter();
+                    let first = commands.next();
+                    following.extend(commands.map(|command| (at, command)));
+                    first.unwrap_or_else(|| drawing.quad(Quad::default()))
+                }
+                Step::Control {
+                    kind: kind @ (Kind::PieChart | Kind::ChartLegend | Kind::ChartPreview),
+                    frame,
+                } => {
+                    let mut commands = Vec::new();
+                    if kind == Kind::PieChart
+                        && let Some(layout) = resources.layout()
+                        && let Some(pie) = item.pie_labels(layout, scene)
+                        && !pie.particles.is_empty()
+                    {
+                        let origin = pie.layout.chart_frame();
+                        let moved = |tx, ty| crate::geometry::Affine {
+                            tx,
+                            ty,
+                            ..crate::geometry::Affine::IDENTITY
+                        };
+                        let chart = moved(frame.x + origin.x, frame.y + origin.y);
+                        for particle in pie.particles {
+                            let Some(asset) = resources.particle_art(particle.art) else {
+                                continue;
+                            };
+                            for place in loom_runtime::display::pie_particle_places(
+                                particle.sector,
+                                [asset.size.width, asset.size.height],
+                                pie.drifted,
+                            ) {
+                                if drawing.commands.len() + following.len() + commands.len() + 2
+                                    > MAX_COMMANDS
+                                {
+                                    return Err(Error::Limit);
+                                }
+                                let rect = Frame {
+                                    x: place.position[0] - place.size[0] / 2.,
+                                    y: place.position[1] - place.size[1] / 2.,
+                                    width: place.size[0],
+                                    height: place.size[1],
+                                };
+                                let rotated = place.rotation != 0.;
+                                let target = if rotated {
+                                    rect
+                                } else {
+                                    Frame {
+                                        x: rect.x + frame.x + origin.x,
+                                        y: rect.y + frame.y + origin.y,
+                                        ..rect
+                                    }
+                                };
+                                let picture_index = drawing.pictures.len() as u32;
+                                drawing.pictures.push(Picture {
+                                    handle: asset.handle,
+                                    time: asset.time,
+                                    shape: BoxShape {
+                                        frame: target,
+                                        ..Default::default()
+                                    },
+                                    image: target,
+                                    tint: asset.tint,
+                                    opacity: place.alpha.clamp(0., 1.) as f32,
+                                    grows: asset.grows,
+                                });
+                                if rotated {
+                                    let (sin, cos) = place.rotation.sin_cos();
+                                    let turn = crate::geometry::Affine {
+                                        a: cos,
+                                        b: sin,
+                                        c: -sin,
+                                        d: cos,
+                                        tx: 0.,
+                                        ty: 0.,
+                                    };
+                                    let t = moved(-100., -100.)
+                                        .then(turn)
+                                        .then(moved(100., 100.))
+                                        .then(chart);
+                                    let layer_index = drawing.layers.len() as u32;
+                                    drawing.layers.push(Layer::Transform(t));
+                                    commands.push(Command::Group {
+                                        layer: layer_index,
+                                        children: 1,
+                                    });
+                                }
+                                commands.push(Command::Picture(picture_index));
+                            }
+                        }
+                    }
+                    if let Some(list) = resources.step_fills(item.instance) {
+                        commands.extend(drawing.embed(list)?);
+                    }
+                    if drawing.commands.len() + following.len() + commands.len() > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let mut commands = commands.into_iter();
+                    let first = commands.next();
+                    following.extend(commands.map(|command| (at, command)));
+                    first.unwrap_or_else(|| drawing.quad(Quad::default()))
+                }
+                Step::Control {
                     kind: Kind::Media,
                     frame,
                 } => drawing.content(item.instance, item.element, frame, viewport, None),
@@ -1053,6 +1196,7 @@ impl SceneDrawing {
             backdrops: &self.backdrops,
             programs: &self.programs,
             pictures: &self.pictures,
+            text: &self.text,
             gradients: &self.gradients,
             stops: &self.stops,
             ..Default::default()

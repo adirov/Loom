@@ -2,6 +2,7 @@ mod command;
 mod font;
 pub mod inspector;
 mod query;
+mod record;
 mod report;
 mod tree;
 pub(super) mod validation;
@@ -22,6 +23,7 @@ pub use command::{Request, command, run};
 use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries, parse_double};
 use loom_runtime::model::Frame;
 pub use query::{command as query, tool as query_tool};
+pub use record::command as record;
 pub use report::Finding;
 use std::{
     io::{BufRead, Read, Write},

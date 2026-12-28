@@ -10618,3 +10618,58 @@ VStack {
     }).collect();
     assert_eq!(got, [(Some(16.), [10.; 4]), (Some(8.), [4., 15., 9., 31.]), (Some(16.), [4., 15., 9., 31.])]);
 }
+
+#[test]
+fn a_field_whose_frame_the_app_draws_has_no_plate_and_its_text_starts_at_the_edge() {
+    use loom_runtime::{controls::{field_label::FieldLabel, field_style::FieldHost}, display::{Op, Step}, layout::tree::Kind, page::{Page, Surface}};
+    for (look, rtl) in [("", false), ("", true), (".background(\"#ff0000\")", false), (" }.opacity(0.5)", false)] {
+        let faded = look.starts_with(' ');
+        let group = if faded { "VStack { " } else { "" };
+        let bytes = compiled(&format!("state text = \"abc\"\n{group}TextField(\"Name\", text: $text).frame(width: 200, height: 30){look}"));
+        let base = Surface { viewport: Size { width: 200., height: 30. }, right_to_left: rtl, grid: loom_runtime::display::Grid { factor: 1., backing: 1. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+        for bare in [false, true, false] {
+            let fields = FieldHost { hosts_text_fields: bare, ..FieldHost::PLAIN };
+            page.step(&[], &[], Surface { fields, ..base }, &mut Room).unwrap();
+            let view = page.snapshot().unwrap();
+            let fills = match view.display.drawing() {
+                Some(scene) => scene.commands.iter().filter(|c| matches!(c.step, Step::Fill { .. })).count(),
+                None => view.display.ops.iter().filter(|op| matches!(op, Op::Fill { .. })).count(),
+            };
+            assert_eq!(view.display.drawing().is_some(), faded);
+            assert_eq!(fills, usize::from(!bare), "{look} {rtl} {bare}");
+            let field = view.session.instances().iter().position(|i| Kind::from_code(i.kind) == Some(Kind::TextField)).unwrap() as u32;
+            let layer = view.display.layers.iter().find(|layer| layer.instance == field).unwrap();
+            let label = FieldLabel::read(view.layout, view.session, layer).unwrap().unwrap();
+            let place = match (bare, rtl) {
+                (false, _) => (10., 180.),
+                (true, false) => (0., 192.),
+                (true, true) => (8., 192.),
+            };
+            assert_eq!((label.frame.x, label.frame.width), place, "{look} {rtl} {bare}");
+        }
+    }
+}
+
+#[test]
+fn a_field_takes_its_inset_and_its_side_from_the_app() {
+    use loom_runtime::{controls::{field_label::FieldLabel, field_style::FieldHost}, layout::{style::Align, tree::Kind}, page::{Page, Surface}};
+    let (latin, hebrew) = ("abc", "\u{5d0}\u{5d1}");
+    for (text, limit, by_text) in [(latin, 1, Align::Start), (hebrew, 1, Align::End), ("", 1, Align::Start), (hebrew, 3, Align::Start)] {
+        let bytes = compiled(&format!("state text = \"{text}\"\nTextField(\"\u{5d2}\", text: $text).lineLimit({limit}).frame(width: 200, height: 60)"));
+        let base = Surface { viewport: Size { width: 200., height: 60. }, grid: loom_runtime::display::Grid { factor: 1., backing: 1. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+        for (inset, follows) in [(8., false), (0., false), (3., true), (8., false)] {
+            let fields = FieldHost { text_field_inset: inset, aligns_by_writing_direction: follows, ..FieldHost::PLAIN };
+            page.step(&[], &[], Surface { fields, ..base }, &mut Room).unwrap();
+            let view = page.snapshot().unwrap();
+            let field = view.session.instances().iter().position(|i| Kind::from_code(i.kind) == Some(Kind::TextField)).unwrap() as u32;
+            let layer = view.display.layers.iter().find(|layer| layer.instance == field).unwrap();
+            let label = FieldLabel::read(view.layout, view.session, layer).unwrap().unwrap();
+            let edge = if limit > 1 { 10. } else { inset + 2. };
+            assert_eq!((label.frame.x, label.frame.width), (edge, 200. - 2. * edge), "{text} {limit} {inset}");
+            assert_eq!(label.align, if follows { by_text } else { Align::Start }, "{text} {limit} {inset}");
+        }
+        assert!(page.step(&[], &[], Surface { fields: FieldHost { text_field_inset: f64::NAN, ..FieldHost::PLAIN }, ..base }, &mut Room).is_err());
+    }
+}

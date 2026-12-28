@@ -16,7 +16,7 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Rgba, Theme,
 };
-use crate::controls::{Point, field_drag::FieldHold};
+use crate::controls::{Point, field_drag::FieldHold, field_style::FieldHost};
 use crate::identity::InstanceId;
 use crate::access::TextLink;
 use crate::model::{Frame, Value};
@@ -211,10 +211,11 @@ impl TextSpot {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TextPress {
     Hidden,
     Link(String),
+    Action(Box<crate::controls::text_actions::TextActionHit>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -286,6 +287,8 @@ pub trait TextHost {
     fn link_frames(&mut self, _: TextSpot, links: &[TextLink], _: &Session<'_>) -> Vec<Option<Frame>> {
         vec![None; links.len()]
     }
+    fn pointer_action(&self) -> Option<&crate::controls::text_actions::TextActionHit> { None }
+
     fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
         self.text_link(spot, session).map(TextPress::Link)
     }
@@ -327,6 +330,7 @@ pub struct PageLayout {
     pub row_keep: Option<f64>,
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
+    pub fields: FieldHost,
     pub nearest_rows_only: bool,
     pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
@@ -506,6 +510,7 @@ impl Default for PageLayout {
             row_keep: None,
             keeps_rows: false,
             reduces_transparency: false,
+            fields: FieldHost::PLAIN,
             overscan: None,
             nearest_rows_only: false,
             builds_rows_later: false,

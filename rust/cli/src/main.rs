@@ -20,7 +20,6 @@ fn uses_runtime(args: &[String]) -> bool {
                     | "profile"
                     | "validate"
                     | "task"
-                    | "record"
                     | "budget"
                     | "bench"
             )
@@ -77,7 +76,7 @@ mod tests {
     #[test]
     fn source_and_runtime_commands() {
         for command in [
-            "test", "drive", "bench", "shot", "previews", "run", "record", "validate",
+            "test", "drive", "bench", "shot", "previews", "run", "validate",
         ] {
             assert!(uses_runtime(&[command.into()]));
         }
@@ -110,6 +109,7 @@ mod tests {
             "find",
             "export-profile",
             "survey",
+            "record",
         ] {
             let args = [command.into()];
             assert!(!uses_runtime(&args));

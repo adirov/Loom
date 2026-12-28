@@ -6,9 +6,8 @@ import XCTest
 
 private final class BadgePlayer: LoomHostedLayer {
     let layer = CALayer()
-    var sizes: [CGSize] = []
     var playable: [Bool] = []
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) { sizes.append(size) }
+    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     var playsMedia: Bool { true }
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
@@ -21,14 +20,23 @@ private final class VisibilityPlayer: LoomHostedLayer {
 }
 
 final class LoomLayerHostTests: XCTestCase {
-    private func layerTree(_ layer: CALayer) -> [CALayer] {
-        var out: [CALayer] = []
-        func visit(_ l: CALayer) {
-            out.append(l)
-            l.sublayers?.forEach(visit)
+    private func layerTree(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layerTree) }
+
+    func testAWorkerCanMeasureAndHandThePreparedLayerToTheMainThread() throws {
+        let doc = try document("Rect().fill(.accent).frame(width: 24, height: 18).id(\"badge\")")
+        let shown = expectation(description: "mounted")
+        DispatchQueue.global().async {
+            let host = LoomLayerHost(document: doc, size: CGSize(width: 24, height: 18), rendersInitially: false)
+            host.onUpdate = { XCTAssertTrue(Thread.isMainThread) }
+            XCTAssertEqual(host.fittingSize(), host.size)
+            host.updateNow()
+            DispatchQueue.main.async {
+                XCTAssertNotNil(host.element(id: "badge")?.renderObject)
+                XCTAssertEqual(host.renderPasses, 1)
+                shown.fulfill()
+            }
         }
-        visit(layer)
-        return out
+        wait(for: [shown], timeout: 2)
     }
 
     func testRendersTheDocumentIntoAPlainLayerTree() throws {
@@ -44,12 +52,11 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertEqual(host.frame(of: a).size, CGSize(width: 20, height: 10))
         XCTAssertEqual(host.frame(of: b).size, CGSize(width: 30, height: 16))
         XCTAssertEqual(host.frame(of: b).minX - host.frame(of: a).maxX, 4)
-        let layerA = try XCTUnwrap(a.renderObject as? CALayer)
-        let layerB = try XCTUnwrap(b.renderObject as? CALayer)
-        XCTAssertTrue(layerTree(host.layer).contains { $0 === layerA })
-        XCTAssertTrue(layerTree(host.layer).contains { $0 === layerB })
-        XCTAssertEqual(host.layer.convert(layerA.bounds, from: layerA), host.frame(of: a))
-        XCTAssertEqual(host.layer.convert(layerB.bounds, from: layerB), host.frame(of: b))
+        for item in [a, b] {
+            let layer = try XCTUnwrap(item.renderObject as? CALayer)
+            XCTAssertTrue(layerTree(host.layer).contains { $0 === layer })
+            XCTAssertEqual(host.layer.convert(layer.bounds, from: layer), host.frame(of: item))
+        }
         XCTAssertGreaterThan(host.renderPasses, 0)
     }
 
@@ -195,16 +202,12 @@ final class LoomLayerHostTests: XCTestCase {
     }
 
     func testHostsMediaLayersAndPlaysThemWhenAsked() throws {
-        var made: [BadgePlayer] = []
+        let player = BadgePlayer()
+        var requests = 0
         let host = LoomLayerHost(document: try document("""
         HStack(spacing: 0) { Media("status:1").frame(width: 16, height: 16).id("m") }
-        """), size: CGSize(width: 16, height: 16), layers: { _ in
-            let player = BadgePlayer()
-            made.append(player)
-            return player
-        })
-        let player = try XCTUnwrap(made.first)
-        XCTAssertEqual(made.count, 1)
+        """), size: CGSize(width: 16, height: 16), layers: { _ in requests += 1; return player })
+        XCTAssertEqual(requests, 1)
         XCTAssertTrue(layerTree(host.layer).contains { $0 === player.layer })
         XCTAssertEqual(player.layer.frame.size, CGSize(width: 16, height: 16))
         XCTAssertEqual(player.playable, [])
@@ -311,18 +314,14 @@ final class LoomLayerHostTests: XCTestCase {
         let front = LoomLayerHost(document: doc, size: CGSize(width: 40, height: 40), layers: layers, scale: 2)
         let backSlot = try XCTUnwrap(back.element(id: "gift")?.renderObject as? CALayer)
         XCTAssertTrue(shared.layer.superlayer === backSlot)
-        front.set("shows", .bool(true))
-        back.set("shows", .bool(false))
-        front.updateNow()
-        back.updateNow()
-        let frontSlot = try XCTUnwrap(front.element(id: "gift")?.renderObject as? CALayer)
-        XCTAssertTrue(shared.layer.superlayer === frontSlot, "the host that lets go after the other adopted it leaves the layer where it is")
-        back.set("shows", .bool(true))
-        front.set("shows", .bool(false))
-        front.updateNow()
-        back.updateNow()
-        let backAgain = try XCTUnwrap(back.element(id: "gift")?.renderObject as? CALayer)
-        XCTAssertTrue(shared.layer.superlayer === backAgain)
+        for (shown, hidden) in [(front, back), (back, front)] {
+            shown.set("shows", .bool(true))
+            hidden.set("shows", .bool(false))
+            front.updateNow()
+            back.updateNow()
+            let slot = try XCTUnwrap(shown.element(id: "gift")?.renderObject as? CALayer)
+            XCTAssertTrue(shared.layer.superlayer === slot, "the host that lets go after the other adopted it leaves the layer where it is")
+        }
     }
 
     func testClickingAToggleRunsItsHandlers() throws {

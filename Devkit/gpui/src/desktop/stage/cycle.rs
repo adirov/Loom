@@ -1,5 +1,5 @@
 use super::{Fill, Frame, Group, Item, Outline, Scene, Shape, Stage, Stop, damage, stage, visible_tail};
-use crate::desktop::{group, panes, text::{Letters, ShownLines}, window::staged_at};
+use crate::desktop::{group::{self, Held}, panes, text::{Letters, ShownLines}, window::staged_at};
 use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Render, StyleRefinement, Styled, Window, canvas, rgba};
 use safer_ffi::prelude::*;
 use std::{cell::{Cell, RefCell}, collections::VecDeque, ops::Range, rc::Rc};
@@ -173,6 +173,25 @@ fn is_plain(item: &Item) -> bool {
     is_plain_shape(&item.shape)
 }
 
+fn has_groups(items: &[Item]) -> bool {
+    items.iter().any(|item| matches!(item.shape, Shape::Group(..)))
+}
+
+fn group_pairs(items: &[Item]) -> Vec<(usize, usize)> {
+    let (mut open, mut pairs) = (Vec::new(), Vec::new());
+    for (at, item) in items.iter().enumerate() {
+        match &item.shape {
+            Shape::Group(Group::Keep { .. }, _) => open.push(at),
+            Shape::Group(group, _) => {
+                let from = open.len().saturating_sub(group.reads());
+                pairs.extend(open.drain(from..).map(|open| (open, at)));
+            }
+            _ => {}
+        }
+    }
+    pairs
+}
+
 fn is_outer_shadow(item: &Item) -> bool {
     matches!(&item.shape, Shape::Shadow(_, _, shadow) if !shadow.inset)
 }
@@ -328,11 +347,12 @@ struct Still {
     scene: Rc<Scene>,
     items: Range<usize>,
     letters: Rc<RefCell<Letters>>,
+    held: Held,
 }
 
 impl Render for Still {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (scene, items, letters) = (self.scene.clone(), self.items.clone(), self.letters.clone());
+        let (scene, items, letters, held) = (self.scene.clone(), self.items.clone(), self.letters.clone(), self.held.clone());
         canvas(
             |_, _, _| {},
             move |_, _, window, cx| {
@@ -340,7 +360,7 @@ impl Render for Still {
                 damage::painted(&items);
                 let mut letters = letters.borrow_mut();
                 letters.begin_frame();
-                scene.paint_items(items, &mut letters, window, cx);
+                group::hold(&held, || scene.paint_items(items, &mut letters, window, cx));
                 letters.end_frame();
             },
         )
@@ -353,6 +373,7 @@ struct Piece {
     hidden: usize,
     view: Option<Entity<Still>>,
     letters: Rc<RefCell<Letters>>,
+    held: Held,
     is_kept: bool,
 }
 
@@ -393,7 +414,8 @@ impl<'a> Cutter<'a> {
         }
         let hidden = self.hidden(&items);
         let letters: Rc<RefCell<_>> = Rc::new(self.lines.clone().map_or_else(Letters::default, Letters::after).into());
-        let still = Still { scene: self.scene.clone(), items: items.start + hidden..items.end, letters: letters.clone() };
+        let held = Held::default();
+        let still = Still { scene: self.scene.clone(), items: items.start + hidden..items.end, letters: letters.clone(), held: held.clone() };
         let view = match self.views.pop_front() {
             Some(view) => {
                 view.update(cx, |shown, cx| {
@@ -404,7 +426,7 @@ impl<'a> Cutter<'a> {
             }
             None => cx.new(|_| still),
         };
-        self.pieces.push(Piece { items, hidden, view: Some(view), letters, is_kept: false });
+        self.pieces.push(Piece { items, hidden, view: Some(view), letters, held, is_kept: false });
     }
 
     fn follow(&mut self, gone: &[Piece]) {
@@ -413,7 +435,7 @@ impl<'a> Cutter<'a> {
     }
 
     fn keep(&mut self, piece: &Piece, items: Range<usize>, cx: &mut App) {
-        let kept = Piece { items, hidden: piece.hidden, view: piece.view.clone(), letters: piece.letters.clone(), is_kept: true };
+        let kept = Piece { items, hidden: piece.hidden, view: piece.view.clone(), letters: piece.letters.clone(), held: piece.held.clone(), is_kept: true };
         if let Some(view) = &kept.view {
             view.update(cx, |still, _| (still.scene, still.items) = (self.scene.clone(), kept.visible()));
         }
@@ -464,15 +486,15 @@ impl<'a> Cutter<'a> {
         let mut start = items.start;
         for moving in self.moving.iter().filter(|moving| moving.start >= items.start && moving.end <= items.end) {
             self.cut(start..moving.start, runs, cx);
-            self.pieces.push(Piece { items: moving.clone(), hidden: self.hidden(moving), view: None, letters: Rc::default(), is_kept: false });
+            self.pieces.push(Piece { items: moving.clone(), hidden: self.hidden(moving), view: None, letters: Rc::default(), held: Held::default(), is_kept: false });
             start = moving.end;
         }
         self.cut(start..items.end, runs, cx);
     }
 
-    fn join(&mut self, repaints: bool, cx: &mut App) {
+    fn join(&mut self, cx: &mut App) {
         let scene = self.scene.clone();
-        let is_even = |piece: &Piece| piece.view.is_some() && (repaints || scene.items()[piece.items.clone()].iter().all(is_plain));
+        let is_even = |piece: &Piece| piece.view.is_some() && (!piece.is_kept || !has_groups(&scene.items()[piece.items.clone()]));
         while self.pieces.len() > MAX_PIECES {
             let pairs = self.pieces.windows(2).enumerate().filter(|(_, pair)| pair.iter().all(is_even));
             let size = |pair: &[Piece]| (!pair.iter().all(|piece| piece.is_kept), pair[1].items.end - pair[0].items.start);
@@ -486,15 +508,15 @@ impl<'a> Cutter<'a> {
         }
     }
 
-    fn steps(self, restarts: bool, left: Vec<Bounds<Pixels>>) -> Steps {
-        Steps { pieces: self.pieces, left: left.into(), restarts: restarts.into(), is_whole: false }
+    fn steps(self, gone: Vec<Held>, left: Vec<Bounds<Pixels>>) -> Steps {
+        Steps { pieces: self.pieces, left: left.into(), gone: gone.into(), is_whole: false }
     }
 }
 
 pub struct Steps {
     pieces: Vec<Piece>,
     left: Cell<Vec<Bounds<Pixels>>>,
-    restarts: Cell<bool>,
+    gone: Cell<Vec<Held>>,
     is_whole: bool,
 }
 
@@ -503,7 +525,7 @@ impl Steps {
         let moving = scene.turning();
         let mut cutter = Cutter::new(scene, &moving, scale);
         cutter.fill(0..scene.items().len(), &[], &[], cx);
-        cutter.steps(true, Vec::new())
+        cutter.steps(Vec::new(), Vec::new())
     }
 
     pub fn between(shown: &Scene, scene: &Scene, kept: Option<&Self>, scale: f32, cx: &mut App) -> Option<Self> {
@@ -515,7 +537,7 @@ impl Steps {
         let runs = Diff::new(shown, scene).runs(kept_pieces);
         let moving = scene.turning();
         let mut cutter = Cutter::new(scene, &moving, scale);
-        let places: Vec<Option<Range<usize>>> = {
+        let mut places: Vec<Option<Range<usize>>> = {
             let mut runs = runs.iter().peekable();
             kept_pieces.iter().map(|piece| {
                 while runs.next_if(|run| run.old.end < piece.items.end).is_some() {}
@@ -524,31 +546,36 @@ impl Steps {
                 (is_still && cutter.hidden(&place) == piece.hidden).then_some(place)
             }).collect()
         };
-        let mut start = 0;
-        let repaints = places.iter().flatten().cloned().chain([items.len()..items.len()]).any(|place| {
-            let gap = start..place.start;
-            start = place.end;
-            !items[gap].iter().all(is_plain)
-        }) || kept_pieces.iter().zip(&places).any(|(piece, place)| place.is_none() && !shown.items()[piece.items.clone()].iter().all(is_plain));
-        let restarts = repaints || items.iter().all(is_plain);
+        let (shown_pairs, pairs) = (group_pairs(shown.items()), group_pairs(items));
+        loop {
+            let shown_at = |at: usize| kept_pieces.iter().zip(&places).find_map(|(piece, place)| place.as_ref().filter(|place| place.contains(&at)).map(|place| piece.items.start + at - place.start));
+            let is_torn = |&&(open, close): &&(usize, usize)| match (shown_at(open), shown_at(close)) {
+                (None, None) => false,
+                (Some(open), Some(close)) => !shown_pairs.contains(&(open, close)),
+                _ => true,
+            };
+            let torn: Vec<usize> = pairs.iter().filter(is_torn).flat_map(|&(open, close)| [open, close]).collect();
+            if torn.is_empty() {
+                break;
+            }
+            for place in &mut places {
+                place.take_if(|place| torn.iter().any(|at| place.contains(at)));
+            }
+        }
+        let gone_pictures = kept_pieces.iter().zip(&places).filter(|(_, place)| place.is_none()).map(|(piece, _)| piece.held.clone()).collect();
         let (mut start, mut gone) = (0, 0);
         for (at, place) in places.into_iter().enumerate() {
             let Some(place) = place else { continue };
             let piece = &kept_pieces[at];
             cutter.fill(start..place.start, &runs, &kept_pieces[gone..at], cx);
             (start, gone) = (place.end, at + 1);
-            if repaints && !items[place.clone()].iter().all(is_plain) {
-                cutter.follow(std::slice::from_ref(piece));
-                cutter.split(place, SMALL_PIECE_WORK, cx);
-            } else {
-                cutter.keep(piece, place, cx);
-            }
+            cutter.keep(piece, place, cx);
         }
         cutter.fill(start..items.len(), &runs, &kept_pieces[gone..], cx);
-        cutter.join(repaints, cx);
+        cutter.join(cx);
         let mut left = kept.map(|kept| kept.left.take()).unwrap_or_default();
         left.extend(shown.places_outside(runs.iter().map(|run| run.old.clone())));
-        Some(cutter.steps(restarts, left))
+        Some(cutter.steps(gone_pictures, left))
     }
 
     pub fn whole(scene: &Scene, kept: Option<&Self>, scale: f32, cx: &mut App) -> Option<Self> {
@@ -556,9 +583,11 @@ impl Steps {
         has_many_texts(scene.items()).then(|| {
             let lines = kept.and_then(|kept| lines_of(&kept.pieces)).unwrap_or_default();
             let letters = Rc::new(RefCell::new(Letters::after(lines)));
-            let still = Still { scene: Rc::new(scene.clone()), items: hidden..items.end, letters: letters.clone() };
-            let piece = Piece { items, hidden, view: Some(cx.new(|_| still)), letters, is_kept: false };
-            Self { pieces: vec![piece], left: Cell::default(), restarts: true.into(), is_whole: true }
+            let held = Held::default();
+            let still = Still { scene: Rc::new(scene.clone()), items: hidden..items.end, letters: letters.clone(), held: held.clone() };
+            let piece = Piece { items, hidden, view: Some(cx.new(|_| still)), letters, held, is_kept: false };
+            let gone: Vec<_> = kept.iter().flat_map(|kept| &kept.pieces).map(|piece| piece.held.clone()).collect();
+            Self { pieces: vec![piece], left: Cell::default(), gone: gone.into(), is_whole: true }
         })
     }
 
@@ -582,14 +611,12 @@ impl Steps {
 
     pub fn paint(&self, scene: &Scene, views: Vec<Option<AnyElement>>, window: &mut Window, cx: &mut App) {
         scene.show_cursor(window);
-        if self.restarts.take() {
-            group::begin_frame();
-        }
+        group::begin_steps(self.gone.take().into_iter());
         let mut letters = Letters::default();
         for (piece, view) in self.pieces.iter().zip(views) {
             match view {
                 Some(mut view) => view.paint(window, cx),
-                None => scene.paint_items(piece.visible(), &mut letters, window, cx),
+                None => group::hold(&piece.held, || scene.paint_items(piece.visible(), &mut letters, window, cx)),
             }
         }
         let still = self.pieces.iter().filter(|piece| piece.view.is_some()).map(|piece| piece.visible().len()).sum();

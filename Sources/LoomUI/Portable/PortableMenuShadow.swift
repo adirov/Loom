@@ -6,62 +6,86 @@ import LoomGeometry
 public final class LoomMenuShadowLayer: SimpleLayer {
     public static let inset = LoomMenuPlacement.shadowInset
 
+    private struct Tile {
+        var look: [CGFloat] = []
+        var clear = 0
+        var width = 1
+        var height = 1
+        var parts: [LoomPixelImage?] = []
+    }
+
+    private static let places = (0..<9).filter { $0 != 4 }.map { (row: $0 / 3, column: $0 % 3) }
+    private static var last = Tile()
     private let radius: CGFloat
     private let strength: Float
     private let drop: CGFloat
-    private static var last: (look: [CGFloat], picture: LoomPixelImage?)?
-    private var drawn: [CGFloat]?
+    private var tile = Tile()
 
     public init(radius: CGFloat, opacity: Float, drop: CGFloat = 0) {
         (self.radius, strength, self.drop) = (radius, opacity, drop)
         super.init()
+        for _ in Self.places { addSublayer(SimpleLayer()) }
+        for part in sublayers ?? [] { part.edgeAntialiasingMask = [] }
     }
 
     public func update(roundedRect shape: CGRect, cornerRadius: CGFloat) {
-        frame = shape.insetBy(dx: -Self.inset, dy: -Self.inset)
-        contentsScale = Self.screenScale
-        let corner = LoomMenuPanelLayout.corner(cornerRadius, in: shape), look = [shape.width, shape.height, corner, contentsScale, radius, CGFloat(strength), drop]
-        guard drawn != look else { return }
-        drawn = look
-        if Self.last?.look != look { Self.last = (look, picture(shape.size, cornerRadius: corner, scale: contentsScale)) }
-        contents = Self.last?.picture
-    }
-
-    private func picture(_ size: CGSize, cornerRadius: CGFloat, scale: CGFloat) -> LoomPixelImage? {
-        guard size.width > 0, size.height > 0 else { return nil }
-        let width = LoomBitmapPlan.side(size.width + Self.inset * 2, scale: scale), height = LoomBitmapPlan.side(size.height + Self.inset * 2, scale: scale)
-        let kernel = LoomImageBlur.kernelSize(radius: Double(radius * scale)), corner = cornerRadius * scale
-        let even = Int((Self.inset + abs(drop)) * scale + corner) + 3 * (kernel ?? 0) / 2 + 3, spare = (across: max(0, width - 2 * even - 1), down: max(0, height - 2 * even - 1))
-        let tile = tile(CGSize(width: size.width * scale - CGFloat(spare.across), height: size.height * scale - CGFloat(spare.down)), width: width - spare.across, height: height - spare.down, corner: corner, scale: scale, kernel: kernel)
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            let row = min(y, max(even, y - spare.down)) * (width - spare.across)
-            for x in 0..<width { pixels[(y * width + x) * 4 + 3] = tile[(row + min(x, max(even, x - spare.across))) * 4 + 3] }
+        isHidden = shape.isEmpty
+        guard !isHidden else { return }
+        let scale = Self.screenScale, area = shape.insetBy(dx: -Self.inset, dy: -Self.inset), corner = LoomMenuPanelLayout.corner(cornerRadius, in: shape) * scale
+        let kernel = LoomImageBlur.kernelSize(radius: Double(radius * scale)) ?? 1, reach = 3 * (kernel / 2) + Int((abs(drop) * scale).rounded(.up)) + 2
+        let clear = max(0, Int(Self.inset * scale) - reach), longest = 2 * (Int(Self.inset * scale + corner) + reach) + 3
+        func sides(_ length: CGFloat) -> (whole: Int, tile: Int) {
+            let whole = LoomBitmapPlan.side(length + Self.inset * 2, scale: scale)
+            return (whole, min(whole, longest))
         }
-        return LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+        let across = sides(shape.width), down = sides(shape.height)
+        let size = CGSize(width: shape.width * scale - CGFloat(across.whole - across.tile), height: shape.height * scale - CGFloat(down.whole - down.tile))
+        let look = [size.width, size.height, corner, scale, radius, CGFloat(strength), drop]
+        if tile.look != look {
+            if Self.last.look != look {
+                Self.last = Tile(look: look, clear: clear, width: across.tile - 2 * clear, height: down.tile - 2 * clear)
+                Self.last.parts = parts(of: Self.last, size, corner: corner, scale: scale, kernel: kernel)
+            }
+            tile = Self.last
+            for (part, picture) in zip(sublayers ?? [], tile.parts) { part.contents = picture }
+        }
+        (contentsScale, frame) = (scale, area)
+        layoutSublayers()
     }
 
-    private func tile(_ size: CGSize, width: Int, height: Int, corner: CGFloat, scale: CGFloat, kernel: Int?) -> [UInt8] {
-        let half = CGSize(width: size.width / 2, height: size.height / 2)
-        let middle = CGPoint(x: Self.inset * scale + half.width, y: Self.inset * scale + half.height)
+    public override func layoutSublayers() {
+        func stops(_ length: CGFloat, _ side: Int) -> [CGFloat] {
+            let near = tile.clear + side / 2, end = LoomBitmapPlan.side(length, scale: contentsScale) - tile.clear, far = max(near, end - (side - 1) / 2)
+            return [tile.clear, near, far, max(far, end)].map { CGFloat($0) / contentsScale }
+        }
+        let across = stops(bounds.width, tile.width), down = stops(bounds.height, tile.height)
+        for (part, place) in zip(sublayers ?? [], Self.places) {
+            part.frame = CGRect(x: across[place.column], y: down[place.row], width: across[place.column + 1] - across[place.column], height: down[place.row + 1] - down[place.row])
+        }
+    }
+
+    private func parts(of tile: Tile, _ size: CGSize, corner: CGFloat, scale: CGFloat, kernel: Int) -> [LoomPixelImage?] {
+        let width = tile.width, height = tile.height, half = CGSize(width: size.width / 2, height: size.height / 2), start = Self.inset * scale - CGFloat(tile.clear)
         func coverage(_ x: Int, _ y: CGFloat) -> CGFloat {
-            let across = abs(CGFloat(x) + 0.5 - middle.x) - half.width + corner, down = abs(y + 0.5 - middle.y) - half.height + corner
+            let across = abs(CGFloat(x) + 0.5 - start - half.width) - half.width + corner, down = abs(y + 0.5 - start - half.height) - half.height + corner
             return min(1, max(0, 0.5 - (hypot(max(0, across), max(0, down)) + min(0, max(across, down)) - corner)))
         }
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         for y in 0..<height {
             for x in 0..<width { pixels[(y * width + x) * 4 + 3] = UInt8((coverage(x, CGFloat(y) - drop * scale) * 255).rounded()) }
         }
-        if let kernel {
-            LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: width * 4, kernel: kernel)
-        }
+        LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: width * 4, kernel: kernel)
         for y in 0..<height {
             for x in 0..<width {
                 let at = (y * width + x) * 4 + 3
                 pixels[at] = UInt8((CGFloat(pixels[at]) * CGFloat(strength) * (1 - coverage(x, CGFloat(y)))).rounded())
             }
         }
-        return pixels
+        let picture = LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+        let columns = [0, width / 2, width / 2 + 1, width], rows = [0, height / 2, height / 2 + 1, height]
+        return Self.places.map { place in
+            picture?.cropping(to: CGRect(x: columns[place.column], y: rows[place.row], width: columns[place.column + 1] - columns[place.column], height: rows[place.row + 1] - rows[place.row]))
+        }
     }
 }
 #endif

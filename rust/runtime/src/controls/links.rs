@@ -33,11 +33,13 @@ pub(super) struct LinkPress {
     held: Option<Pressed>,
     is_answered: bool,
     opened: Vec<String>,
+    pub tapped: Option<Box<super::text_actions::TextActionHit>>,
 }
 
 impl LinkPress {
     pub fn begin_batch(&mut self) {
         self.opened.clear();
+        self.tapped = None;
     }
 
     pub fn follow(&mut self, input: &Input<'_>) {
@@ -80,11 +82,19 @@ impl LinkPress {
                     && (link.target == TextPress::Hidden
                         || clicks == 1 && (point.x - at.x).hypot(point.y - at.y) < SLACK)
                     && let Some(now) = find(point, false)
-                    && (now.text, &now.target) == (link.text, &link.target)
+                    && now.text == link.text
+                    && match (&now.target, &link.target) {
+                        (TextPress::Action(a), TextPress::Action(b)) => a.is_same(Some(b)),
+                        (a, b) => a == b,
+                    }
                 {
                     let Link { instance, size, target, .. } = now;
                     changes.push(match target {
                         TextPress::Hidden => Change::Uncover { instance, size },
+                        TextPress::Action(action) => {
+                            self.tapped = Some(action);
+                            return false;
+                        }
                         TextPress::Link(address) => {
                             self.opened.push(address);
                             Change::OpenLink { instance, link: self.opened.len() as u32 - 1 }
@@ -95,6 +105,11 @@ impl LinkPress {
             Input::DragBegin { point } => {
                 return self.held.as_ref().is_some_and(|held| held.at == point)
                     || find(point, true).is_some();
+            }
+            Input::MovePress { point, .. } => {
+                if let Some(held) = &mut self.held && (point.x - held.at.x).hypot(point.y - held.at.y) >= SLACK {
+                    held.clicks = 0;
+                }
             }
             Input::DoubleTap { .. } => return self.takes_press(),
             _ => {}

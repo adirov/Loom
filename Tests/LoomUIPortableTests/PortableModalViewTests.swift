@@ -286,7 +286,7 @@ final class PortableModalViewTests: HeldMotionTestCase {
         XCTAssertEqual(modal.containerView.frame, CGRect(x: 200, y: 100, width: 400, height: 300))
         XCTAssertEqual(modal.content.frame.size, CGSize(width: 400, height: 300))
         let shadow = modal.containerView.subviews.compactMap { ($0 as? LoomLayerView)?.hosted as? LoomMenuShadowLayer }.first
-        XCTAssertEqual((shadow?.contents as! LoomPixelImage?)?.width, Int((400 + LoomMenuShadowLayer.inset * 2) * (shadow?.contentsScale ?? 0)))
+        XCTAssertEqual(shadow?.sublayers.map { $0[0].frame.minX + $0[7].frame.maxX }, 400 + LoomMenuShadowLayer.inset * 2)
     }
 
     func testAFooterStandsAtTheBottomAndTheScrollEndsAboveIt() throws {

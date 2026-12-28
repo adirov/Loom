@@ -8,7 +8,7 @@ use loom_runtime::{
         typing::{Press, Rows, Segmented, Typed},
         Point,
         actions::Tap,
-        batch::{Change, Input as Control, TimedInput},
+        batch::{Change, Input as Control, Pinch, TimedInput},
         keyboard::SHIFT,
         wheel::Phase,
     },
@@ -263,6 +263,27 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             point: point(x, y)?,
             window_hit: true,
             shown: true,
+        },
+        &[Input::Int(15), x, y] => Control::ContextMenu {
+            point: point(x, y)?,
+            segments: None,
+        },
+        &[Input::Int(16), x, y, Input::Bool(rotate), phase, amount] => Control::Pinch {
+            kind: if rotate { Pinch::Rotate } else { Pinch::Magnify },
+            point: point(x, y)?,
+            phase: Phase::from_flags(integer(phase)?),
+            amount: scalar(amount)?,
+        },
+        &[Input::Int(17), x, y] => Control::DragBegin { point: point(x, y)? },
+        &[Input::Int(18), x, y, threshold, modifiers] => Control::DragMove {
+            point: point(x, y)?,
+            threshold: scalar(threshold)?,
+            modifiers: integer(modifiers)?,
+        },
+        &[Input::Int(19), x, y, threshold, modifiers] => Control::DragEnd {
+            point: point(x, y)?,
+            threshold: scalar(threshold)?,
+            modifiers: integer(modifiers)?,
         },
         &[Input::Int(8), x, y, clicks] => Control::DoubleTap {
             point: point(x, y)?,

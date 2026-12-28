@@ -235,6 +235,17 @@ fn save(
             }
             file.set("docs", Value::Record(docs));
         }
+        if !profile.modules.is_empty() {
+            let mut modules = Record::empty();
+            // The resolver identifies host modules by name, not their source file
+            // paths. Use portable, unique paths independent of either.
+            for (index, (name, text)) in profile.modules.into_iter().enumerate() {
+                let path = format!("modules/{index}.loom");
+                write(folder, &path, text.as_bytes())?;
+                modules.set(&name, Value::string(&path));
+            }
+            file.set("modules", Value::Record(modules));
+        }
         if !profile.contracts.is_empty() {
             let catalog = Value::Record(Record::from_pairs(
                 profile
@@ -368,6 +379,9 @@ mod tests {
         let before = Profile::load(&dir).unwrap();
         let after = Profile::load(&out).unwrap();
         assert_eq!(before.name, after.name);
+        assert!(after.modules.is_empty());
+        assert!(!out.join("modules").exists());
+        assert!(read(&out.join("profile.json")).unwrap().field("modules").as_record().is_none());
         assert_eq!(before.docs, after.docs);
         assert_eq!(before.prelude, after.prelude);
         assert_eq!(before.prelude_docs, after.prelude_docs);
@@ -389,6 +403,156 @@ mod tests {
             .unwrap();
         assert!(config.env.check(&screen).unwrap().ok());
         fs::remove_dir_all(dir).unwrap()
+    }
+
+    #[test]
+    fn host_modules_roundtrip() {
+        let root = std::env::temp_dir().join(format!("loom-export-modules-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let out = root.join("host");
+        fs::create_dir_all(root.join("a")).unwrap();
+        fs::create_dir_all(root.join("b")).unwrap();
+        fs::write(
+            root.join("profile.json"),
+            r#"{"name":"Sample","libraries":[],"modules":{"host:one":"a/same.loom","host:alias":"a/same.loom","host:two":"b/same.loom","host:Case":"b/aux.loom","host:case":"b/aux.loom","host:..":"a/same.loom","host:relative":"relative.loom"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("a/same.loom"),
+            "import other from \"host:two\"\r\nfunc caption() = \"café \" + other.suffix()\r\n",
+        )
+        .unwrap();
+        fs::write(root.join("b/same.loom"), "func suffix() = \"雪\"\n").unwrap();
+        fs::write(root.join("b/aux.loom"), "let label = \"Alias\"\n").unwrap();
+        fs::write(
+            root.join("local.loom"),
+            "import first from \"host:one\"\nfunc message() = first.caption()\n",
+        )
+        .unwrap();
+        // A named host module has a logical identifier, not a local
+        // directory. The existing resolver rejects its relative imports.
+        fs::write(
+            root.join("relative.loom"),
+            "import local from \"./local.loom\"\nfunc message() = local.message()\n",
+        )
+        .unwrap();
+        let unresolved = root.join("unresolved.loom");
+        fs::write(
+            &unresolved,
+            "import relative from \"host:relative\"\nText(relative.message())\n",
+        )
+        .unwrap();
+        let screen = root.join("page.loom");
+        fs::write(
+            &screen,
+            "import local from \"./local.loom\"\nimport alias from \"host:alias\"\nimport upper from \"host:Case\"\nimport lower from \"host:case\"\nVStack { Text(local.message())\nText(alias.caption())\nText(upper.label + lower.label) }\n",
+        )
+        .unwrap();
+        let before = Profile::load(&root).unwrap();
+        let expected = before.modules.clone();
+        let mut env = Environment::default();
+        before.configure(&mut env).unwrap();
+        assert!(env.check(&screen).unwrap().ok());
+        let rejected = env.check(&unresolved).unwrap();
+        assert!(!rejected.ok());
+
+        command(&[
+            out.display().to_string(),
+            "--profile".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        let after = Profile::load(&out).unwrap();
+        assert_eq!(after.modules, expected);
+        let manifest = read(&out.join("profile.json")).unwrap();
+        let paths = manifest.field("modules").as_record().unwrap();
+        for (i, (name, source)) in expected.iter().enumerate() {
+            let path = format!("modules/{i}.loom");
+            assert_eq!(paths.get(name).and_then(Value::as_str), Some(path.as_str()));
+            assert_eq!(fs::read(out.join(path)).unwrap(), source.as_bytes());
+        }
+        let mut env = Environment::default();
+        after.configure(&mut env).unwrap();
+        assert!(env.check(&screen).unwrap().ok());
+        assert_eq!(env.check(&unresolved).unwrap().json(), rejected.json());
+
+        let again = root.join("again");
+        command(&[
+            again.display().to_string(),
+            "--profile".into(),
+            out.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            fs::read(out.join("profile.json")).unwrap(),
+            fs::read(again.join("profile.json")).unwrap()
+        );
+        assert_eq!(Profile::load(&again).unwrap().modules, expected);
+        // Existing destination with a changed set: stale files are
+        // not registered by the new manifest.
+        fs::write(
+            root.join("profile.json"),
+            r#"{"name":"Sample","libraries":[],"modules":{"host:two":"b/same.loom"}}"#,
+        )
+        .unwrap();
+        command(&[
+            out.display().to_string(),
+            "--profile".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        let remaining = Profile::load(&out).unwrap();
+        assert_eq!(remaining.modules.len(), 1);
+        assert_eq!(remaining.modules["host:two"], expected["host:two"]);
+        let mut env = Environment::default();
+        remaining.configure(&mut env).unwrap();
+        assert!(!env.check(&screen).unwrap().ok());
+        fs::write(root.join("profile.json"), r#"{"name":"Sample","libraries":[]}"#).unwrap();
+        command(&[
+            out.display().to_string(),
+            "--profile".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        assert!(Profile::load(&out).unwrap().modules.is_empty());
+        assert!(read(&out.join("profile.json")).unwrap().field("modules").as_record().is_none());
+        fs::remove_dir_all(root).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn module_export_refuses_symlink_destination() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("loom-export-links-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let out = root.join("host");
+        let outside = root.join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::create_dir(&out).unwrap();
+        fs::write(
+            root.join("profile.json"),
+            r#"{"name":"Sample","libraries":[],"modules":{"host:one":"a.loom"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("a.loom"), "let label = 1\n").unwrap();
+        fs::write(outside.join("0.loom"), "untouched").unwrap();
+        let args = [
+            out.display().to_string(),
+            "--profile".into(),
+            root.display().to_string(),
+        ];
+        symlink(&outside, out.join("modules")).unwrap();
+        assert!(command(&args).unwrap_err().contains("outside the profile"));
+        assert_eq!(fs::read_to_string(outside.join("0.loom")).unwrap(), "untouched");
+        assert!(!out.join("profile.json").exists());
+        fs::remove_file(out.join("modules")).unwrap();
+
+        fs::create_dir(out.join("modules")).unwrap();
+        symlink(outside.join("0.loom"), out.join("modules/0.loom")).unwrap();
+        assert!(command(&args).unwrap_err().contains("outside the profile"));
+        assert_eq!(fs::read_to_string(outside.join("0.loom")).unwrap(), "untouched");
+        assert!(!out.join("profile.json").exists());
+        fs::remove_dir_all(root).unwrap()
     }
 
     #[test]

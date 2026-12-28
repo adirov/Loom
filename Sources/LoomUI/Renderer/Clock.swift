@@ -29,7 +29,10 @@ public final class Clock {
     private var order = 0
     let frames = LoomFrameClockRegistry()
 
-    public init() {}
+    public init(like clock: Clock? = nil, runs: Bool = false) {
+        if let clock { uptime = { clock.uptime() } }
+        if runs { advance(to: 0) }
+    }
 
     var next: Double? {
         entries.removeAll { $0.work == nil }

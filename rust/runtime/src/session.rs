@@ -675,6 +675,7 @@ impl<'a> Turn<'a, '_> {
     fn deliver(&mut self, slot: SlotId, input: Input<'_>) -> Result<()> {
         let value = input.value(&self.doc.constants, &mut self.state.arena)?;
         self.journal(Moment::Delivered { slot, value });
+        crate::journal::delivered(self.values(), slot.0, value);
         let before = self.state.written.len();
         self.assign(slot, value)?;
         self.notify_change(slot, before)
@@ -2028,7 +2029,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         let write = match events {
-            _ if crate::journal::active() => None,
+            _ if crate::journal::active() || crate::journal::watching() => None,
             [Event::Set(slot, value)] => Some((*slot, Write::Direct(*value))),
             &[Event::Edit { slot, head, tail, items }] => Some((slot, Write::Edit { slot, head, tail, items })),
             [Event::Source { slot, value, .. }]
@@ -2446,6 +2447,7 @@ impl<'a> Session<'a> {
                         .collect::<Result<Vec<_>>>()?;
                     turn.journal(Moment::Handled { name, arguments: &locals });
                     locals.resize(h.parameters as usize, Value::Null);
+                    crate::journal::performed(turn.values(), h.action.0, Value::Null, &locals);
                     turn.action(h.action, &mut locals, 0)?;
                 }
                 Event::Activate { instance, property }
@@ -2477,6 +2479,12 @@ impl<'a> Session<'a> {
                             .collect::<Result<Vec<_>>>()?,
                         None => locals.to_vec(),
                     };
+                    let given = locals.len();
+                    let element = props
+                        .iter()
+                        .rev()
+                        .find(|p| p.key == 48)
+                        .map_or(Value::Null, |p| p.value);
                     if let Event::ActivateWith { arguments, .. } = event {
                         let plain_tap = property == 35
                             && !props.iter().any(|p| {
@@ -2495,6 +2503,7 @@ impl<'a> Session<'a> {
                             }
                         }
                     }
+                    crate::journal::performed(turn.values(), action.0, element, &locals[given..]);
                     turn.action(action, &mut locals, 0)?;
                 }
             }

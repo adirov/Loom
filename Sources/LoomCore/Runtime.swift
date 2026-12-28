@@ -536,19 +536,18 @@ public final class Element {
     public var pagerOffset: CGFloat { get { scroll?.pagerOffset ?? 0 } set { scrollState.pagerOffset = newValue } }
     public var pagerKeep: Int { get { scroll?.pagerKeep ?? -1 } set { scrollState.pagerKeep = newValue } }
     var pagerShown: Int { get { scroll?.pagerShown ?? -1 } set { scrollState.pagerShown = newValue } }
+    package func adoptPager(selected: Int, keeping: Int) {
+        (styleValue.value, pagerShown, pagerKeep) = (Double(selected), selected, keeping)
+    }
     public func takePagerShift() -> CGFloat {
-        guard let s = scroll else { return 0 }
-        let shift = s.pagerShift
-        s.pagerShift = 0
-        return shift
+        defer { scroll?.pagerShift = 0 }
+        return scroll?.pagerShift ?? 0
     }
     func setPagerShift(_ shift: CGFloat) { scrollState.pagerShift = shift }
     public func pageAttached(_ page: Element) -> Bool {
         let pages = layoutChildren
-        guard !pages.isEmpty else { return false }
-        if pages[selectedPage] === page { return true }
         let keep = pagerKeep
-        return keep >= 0 && keep < pages.count && pages[keep] === page
+        return !pages.isEmpty && (pages[selectedPage] === page || pages.indices.contains(keep) && pages[keep] === page)
     }
 
     public let node: Int32
@@ -4984,6 +4983,7 @@ public final class LoomRuntime {
         return top === root
     }
 
+    package var awaitsFlush: Bool { trust < .app || pendingAnimation > 0 || rustRefreshes || !changedSlots.isEmpty || !rustSyncing && hasPendingChanges }
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
     package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
     package var hasDeferredRust: Bool { usesPlatformNodes || !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }

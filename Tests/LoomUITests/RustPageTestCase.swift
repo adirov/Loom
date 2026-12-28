@@ -46,7 +46,7 @@ class RustPageTestCase: VisibleWindowTestCase {
         }
     }
 
-    func playInEngine(isRust: Bool, _ source: String, size: CGSize, state: [String: Value] = [:], at points: [CGPoint] = [], _ play: (Hand) throws -> Void) throws -> Hand {
+    func playInEngine(isRust: Bool, _ source: String, size: CGSize, state: [String: Value] = [:], images: LoomImageSource? = nil, at points: [CGPoint] = [], _ play: (Hand) throws -> Void) throws -> Hand {
         let wasOn = LoomRustPage.isOn, button = LoomView.primaryButtonDown, old = getenv("TG_RUST_UI").map { String(cString: $0) }
         _ = loomRustControls
         LoomRustPage.isOn = isRust
@@ -56,7 +56,7 @@ class RustPageTestCase: VisibleWindowTestCase {
             LoomView.primaryButtonDown = button
             if let old { setenv("TG_RUST_UI", old, 1) } else { unsetenv("TG_RUST_UI") }
         }
-        let view = try loomView(source, width: size.width, height: size.height, state: state, trust: .app, encoded: true)
+        let view = try loomView(source, width: size.width, height: size.height, state: state, images: images, trust: .app, encoded: true)
         let window = makeWindow(view)
         window.orderFrontRegardless()
         defer {

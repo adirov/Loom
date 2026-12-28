@@ -4,6 +4,7 @@ use crate::{
     controls::{
         Point,
         field_drag::FieldRoom,
+        field_style::FieldHost,
         actions::{Actions, Tap},
         batch::{CapturedInstances, Change, Controls, Pinch, TimedInput},
         drops::{DropContents, DropShield, DropTargets, accepts, lands},
@@ -45,6 +46,7 @@ pub struct Surface {
     pub reduces_motion: bool,
     pub reduces_transparency: bool,
     pub inactive: bool,
+    pub fields: FieldHost,
     pub grid: Grid,
     pub dark: bool,
     pub right_to_left: bool,
@@ -58,6 +60,7 @@ impl Surface {
         let density = self.grid.factor * self.grid.backing;
         if !self.now.is_finite()
             || self.row_keep.is_some_and(|n| !n.is_finite() || n < 0.)
+            || !self.fields.text_field_inset.is_finite()
             || ![self.viewport.width, self.viewport.height]
                 .into_iter()
                 .all(|n| (0.0..=1e7).contains(&n))
@@ -510,6 +513,7 @@ impl<'doc> Page<'doc> {
         if session.has_lazy_rows() {
             layout.reuse_row_buffers();
         }
+        layout.layout.holds_hidden_pages = matches!(config.exits, Exits::Hosted) && facts.holds_hidden_pages;
         layout.limits.draws_pins = config.draws_pins;
         if config.native_loops {
             layout.set_native_loops(true);
@@ -1129,7 +1133,23 @@ impl<'doc> Page<'doc> {
                     self.control(inputs, surface, host, tap)
                 }
             })
-            .and_then(|()| self.look_again(surface, host));
+            .and_then(|()| {
+                use crate::controls::batch::Input;
+                let tap = self.interaction.as_mut().and_then(|s| s.controls.take_text_action());
+                let hover = inputs.iter().any(|i| matches!(i.event, Input::Hover { .. } | Input::LeaveLook | Input::HoverAction { point: None, .. }));
+                if tap.is_some() || hover && (host.pointer_action().is_some() || self.hovered_text_action().is_some()) {
+                    Session::project_with(self, |page| &mut page.session, |page| {
+                        if let Some(action) = tap {
+                            page.perform_text_action(&action, "tap", host)?;
+                        }
+                        if hover {
+                            page.update_text_action_hover(host.pointer_action().cloned(), host)?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                self.look_again(surface, host)
+            });
         self.layout.answers.is_paused = false;
         stepped?;
         self.interaction.as_mut().ok_or(Error::PageFault)?.controls.ask_for_hover();
@@ -1230,8 +1250,12 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn inspected_frame(&mut self, instance: u32) -> Result<Frame> {
+        self.inspected_frame_in(instance, None)
+    }
+
+    pub fn inspected_frame_in(&mut self, instance: u32, container: Option<u32>) -> Result<Frame> {
         self.sync_controls()?;
-        self.interaction.as_ref().and_then(|state| state.view.inspected_frame(instance)).ok_or(Error::PageFault)
+        self.interaction.as_ref().and_then(|state| state.view.inspected_frame_in(instance, container)).ok_or(Error::PageFault)
     }
 
     pub fn context_hit(&mut self, point: Point, text_menu: bool) -> Result<Option<crate::controls::hit::Hit>> {
@@ -1283,6 +1307,10 @@ impl<'doc> Page<'doc> {
         self.layout.measure_root(&self.session, host, proposal)
     }
 
+    pub fn holding_text(&self) -> bool {
+        self.interaction.as_ref().is_some_and(|state| state.controls.presses_link())
+    }
+
     pub fn hold_deadline(&self) -> Option<f64> {
         self.interaction.as_ref()?.controls.hold_deadline()
     }
@@ -1319,7 +1347,7 @@ impl<'doc> Page<'doc> {
 
     pub fn pointer_route_with_platform(
         &mut self, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool,
-        mut covered: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
+        mut text_hit: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
     ) -> Result<crate::controls::page::PointerRoute> {
         self.sync_controls()?;
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
@@ -1335,8 +1363,8 @@ impl<'doc> Page<'doc> {
                     is_rich
                 }
             };
-            interactive && !(press && layout.text_spot(session, instance, hit.point).ok().flatten()
-                .is_some_and(|spot| covered(&spot, session)))
+            interactive && layout.text_spot(session, instance, hit.point).ok().flatten()
+                .is_some_and(|spot| text_hit(&spot, session))
         }))
     }
 
@@ -1415,6 +1443,21 @@ impl<'doc> Page<'doc> {
         Ok((0, 0., 0.))
     }
 
+    pub fn keep_page(&mut self, instance: u32, index: i32) -> Option<()> {
+        let e = self.layout.element(instance as usize)?;
+        let tree = &mut self.layout.layout.tree;
+        if !tree.is_pager(e) || index < -1 || index >= 0 && index as usize >= tree.laid(e).len() {
+            return None;
+        }
+        if std::mem::replace(&mut tree.own_scroll(e).pager_keep, index) != index {
+            tree.invalidate(e);
+            self.layout.invalidate_layout();
+            self.layout.redraw();
+            self.host_changed = true;
+        }
+        Some(())
+    }
+
     pub fn pager_blocks_swipe_back(&mut self) -> Result<bool> {
         use crate::layout::style::flag;
         self.sync_controls()?;
@@ -1451,6 +1494,13 @@ impl<'doc> Page<'doc> {
             return Ok(None);
         }
         self.after_slide(slide, |controls, scene, _| controls.wheel_handler(scene, point))
+    }
+
+    pub fn monitors_pinches(&mut self) -> Result<bool> {
+        if !self.session.document().facts().has_pinch {
+            return Ok(false);
+        }
+        self.after_slide(None, |controls, scene, _| controls.monitors_pinches(scene, true))
     }
 
     pub fn pinch_handler(&mut self, kind: Pinch, point: Point, slide: Option<Scroll>) -> Result<Option<u32>> {
@@ -3019,6 +3069,7 @@ impl<'doc> Page<'doc> {
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
         self.layout.reduces_transparency = surface.reduces_transparency;
+        self.layout.fields = surface.fields;
         self.layout.builds_rows_later = true;
         let theme_changed = surface.dark != self.surface.dark;
         if self.revision == 0 {
@@ -3032,6 +3083,7 @@ impl<'doc> Page<'doc> {
             || environment_changed
             || theme_changed
             || surface.right_to_left != self.surface.right_to_left
+            || surface.fields != self.surface.fields
             || surface.resources != self.surface.resources
             || surface.grid != self.surface.grid
         {

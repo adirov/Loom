@@ -491,8 +491,13 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             page.hold_row(scroll, None, 0., false).ok()?;
             w.byte(1)?;
         }
-        [Input::Text("inspect"), Input::Int(skip), Input::Int(limit), Input::Bool(details)] => {
-            inspect(page, usize::try_from(skip).ok()?, usize::try_from(limit).ok()?.min(256), details, &mut w)?;
+        [Input::Text("inspect"), Input::Int(skip), Input::Int(limit), Input::Bool(details), ref rest @ ..] => {
+            let root = match rest {
+                [] => None,
+                [Input::Text(name)] => Some(page.named_instance(name)?),
+                _ => return None,
+            };
+            inspect(page, root, usize::try_from(skip).ok()?, usize::try_from(limit).ok()?.min(256), details, &mut w)?;
         }
         [Input::Text("renderedRows")] => {
             let snapshot = page.snapshot().ok()?;
@@ -524,6 +529,15 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.value(page.snapshot().ok()?.session.values(), key, 0)?;
                 w.floats(&[f.x, f.y, f.width, f.height])?;
             }
+        }
+        [Input::Text("slidePosition"), Input::Int(instance)] => {
+            let slides = page.slide_targets();
+            let snapshot = page.snapshot().ok()?;
+            let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
+            if !slides.iter().any(|(strip, _)| *strip == scroll) {
+                return None;
+            }
+            w.floats(&[snapshot.layout.layout.tree.offset(scroll).x])?;
         }
         [Input::Text("pinRows"), Input::Int(instance)] => {
             let snapshot = page.snapshot().ok()?;
@@ -689,6 +703,37 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             w.0[0] = u8::from(missing);
             w.0[1..5].copy_from_slice(&count.to_le_bytes());
         }
+        [Input::Text("keepPage"), instance, index] => {
+            page.keep_page(integer(instance)?, integer(index)?)?;
+            w.byte(1)?;
+        }
+        [Input::Text("pagerLayout"), instance] => {
+            use loom_runtime::layout::tree::bit;
+            let snapshot = page.snapshot().ok()?;
+            let layout = &snapshot.layout.layout;
+            let tree = &layout.tree;
+            let e = snapshot.layout.element(integer(instance)?)?;
+            if !tree.is_pager(e) || !tree.n(e).has(bit::LAID) { return None; }
+            let pages = tree.n(e).laid;
+            let state = tree.scroll(e)?;
+            w.count(layout.measure_count)?;
+            w.byte(direction(tree.n(e)))?;
+            w.count(pages.len())?;
+            w.count((state.pager_shown + 1) as usize)?;
+            w.count((state.pager_keep + 1) as usize)?;
+            let frame = tree.n(e).frame;
+            w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+            for i in 0..pages.len() {
+                let child = tree.id(pages, i);
+                let node = tree.n(child);
+                let attached = i as i32 == state.pager_shown || i as i32 == state.pager_keep;
+                let pending = !node.has(bit::MEASURED) || node.has(bit::PENDING | bit::DEFERRED | bit::HELD)
+                    || tree.held.iter().any(|&held| snapshot.layout.is_inside(held, child));
+                w.byte(direction(node) | (u8::from(attached) << 2) | (u8::from(pending) << 3))?;
+                let f = node.frame;
+                w.floats(&[f.x, f.y, f.width, f.height, node.proposal.width, node.proposal.height])?;
+            }
+        }
         [Input::Text("openingFrames")] => {
             use loom_runtime::layout::tree::bit;
             let snapshot = page.snapshot().ok()?;
@@ -809,20 +854,22 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
-fn inspect(page: &mut loom_runtime::page::Page<'_>, skip: usize, limit: usize, details: bool, w: &mut Writer) -> Option<()> {
+fn inspect(page: &mut loom_runtime::page::Page<'_>, root: Option<u32>, skip: usize, limit: usize, details: bool, w: &mut Writer) -> Option<()> {
     use loom_runtime::layout::style::flag;
     let mut rows = Vec::new();
     {
         let layout = page.snapshot().ok()?.layout;
         let tree = &layout.layout.tree;
-        let mut todo = vec![(layout.element(0)?, 0u32, String::from("@0"), None)];
+        let mut todo = vec![(layout.element(root.unwrap_or(0) as usize)?, 0u32, String::from("@0"), None)];
         let mut seen = 0;
         while let Some((e, depth, path, selected)) = todo.pop() {
             if !tree.is_live(e) || !details && tree.style(e).has(flag::HIDDEN) { continue; }
             let kind = tree.n(e).kind;
             if !kind.transparent() && selected.is_some_and(|chosen| e != chosen) { continue; }
             if seen >= skip {
-                rows.push((layout.instance(e)?, depth, path.clone(), direction(tree.n(e))));
+                let node = tree.n(e);
+                let measured = root.is_some() && node.has(loom_runtime::layout::tree::bit::MEASURED);
+                rows.push((layout.instance(e)?, depth, path.clone(), direction(node), measured.then_some(node.proposal)));
                 if rows.len() > limit { break; }
             }
             seen += 1;
@@ -834,12 +881,12 @@ fn inspect(page: &mut loom_runtime::page::Page<'_>, skip: usize, limit: usize, d
         }
     }
     w.u32(0)?;
-    for (index, (at, depth, path, direction)) in rows.into_iter().enumerate() {
+    for (index, (at, depth, path, direction, proposal)) in rows.into_iter().enumerate() {
         if index == limit || w.0.len() >= 512 << 10 {
             w.0[..4].copy_from_slice(&u32::try_from(skip + index).ok()?.to_le_bytes());
             break;
         }
-        let f = page.inspected_frame(at).unwrap_or_default();
+        let f = page.inspected_frame_in(at, root).unwrap_or_default();
         let session = page.snapshot().ok()?.session;
         let item = session.instances().get(at as usize)?;
         let start = w.0.len();
@@ -847,8 +894,11 @@ fn inspect(page: &mut loom_runtime::page::Page<'_>, skip: usize, limit: usize, d
         w.u32(depth)?;
         w.string(&path)?;
         w.u32(item.node.0)?;
-        w.byte(direction)?;
+        w.byte(direction | (u8::from(proposal.is_some()) << 2))?;
         w.floats(&[f.x, f.y, f.width, f.height])?;
+        if let Some(size) = proposal {
+            w.floats(&[size.width, size.height])?;
+        }
         write_target(session, at, w)?;
         close_record(&mut w.0, start)?;
     }
@@ -1234,6 +1284,52 @@ ScrollView {
             assert!(rect("absent").is_none());
             assert_eq!(query(id, &[Input::Text("namedLayer"), Input::Text("child")]).unwrap().len(), 16);
         }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn hosted_pager_defers_the_neighbour_until_the_first_drag_step() {
+        let doc = super::super::motion_tests::test_document(r#"state selected = 0
+Pager(selection: $selected) {
+    Rect().id("first")
+    ZStack { ScrollView { Rect().frame(height: 800) }.id("inner") }.id("next")
+    Rect().id("last")
+}.id("pager")"#);
+        let id = super::super::host::tests::hosted_document(&doc, 0);
+        let handle = find::<PageHandle>(id).unwrap();
+        let height = || {
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let at = page.named_instance("inner").unwrap();
+            let snapshot = page.snapshot().unwrap();
+            snapshot.layout.layout.tree.content(snapshot.layout.element(at as usize).unwrap()).height
+        };
+        assert_eq!(height(), 0.);
+        let instance = handle.lock().unwrap().as_ref().unwrap().page.named_instance("pager").unwrap();
+        let selection = || {
+            let bytes = query(id, &[Input::Text("pagerLayout"), Input::Int(instance.into())]).unwrap();
+            let index = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) - 1;
+            (index(9), index(13))
+        };
+        assert_eq!(selection(), (0, -1));
+        let keep = |index| query(id, &[Input::Text("keepPage"), Input::Int(instance.into()), Input::Int(index)]);
+        assert!(keep(3).is_none());
+        assert!(keep(-2).is_none());
+        assert_eq!(keep(1), Some(vec![1]));
+        let step = |distance| {
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let scroll = loom_runtime::page::Scroll { instance, distance };
+            super::super::perform(live, live.surface, &[], if distance == 0. { &[] } else { std::slice::from_ref(&scroll) }, super::super::Output::Advance).unwrap();
+            let snapshot = live.page.snapshot().unwrap();
+            let e = snapshot.layout.element(instance as usize).unwrap();
+            let tree = &snapshot.layout.layout.tree;
+            (tree.offset(e).x, tree.scroll(e).unwrap().pager_keep)
+        };
+        assert_eq!(step(0.), (0., 1));
+        assert_eq!(selection(), (0, 1));
+        assert_eq!(height(), 800.);
+        assert_eq!(step(90.), (90., 1));
         assert!(crate::free(id));
     }
 

@@ -1708,9 +1708,11 @@ fn continuous_corners_follow_the_curve_of_the_window_shader_at_both_scales() {
 #[test]
 fn a_continuous_border_is_the_ring_between_the_outer_and_the_inner_curve() {
     let shape = BoxShape { frame: frame(), radii: [3.; 4], smooth: true };
-    for scale in [1usize, 2] {
+    let colors = [255., 128., 51.].map(|alpha| alpha / 255.);
+    for (scale, fill, line) in [1usize, 2].into_iter().flat_map(|scale| colors.into_iter().flat_map(move |fill| colors.map(|line| (scale, fill, line)))) {
         let s = scale as f64;
-        let image = boxed(shape, 0x00ff00ff, 1., 0xff0000ff, scale as f32).unwrap();
+        let ink = |color: u32, alpha: f64| color | (alpha * 255.).round() as u32;
+        let image = boxed(shape, ink(0x00ff0000, fill), 1., ink(0xff000000, line), scale as f32).unwrap();
         let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 8 * scale + x];
         let width = (1. * s - 0.5).ceil().max(1.);
         let half = [4. * s, 3. * s];
@@ -1719,19 +1721,13 @@ fn a_continuous_border_is_the_ring_between_the_outer_and_the_inner_curve() {
             for x in 0..8 * scale {
                 let whole = continuous_alpha(x, y, half, half, 3. * s);
                 let hole = continuous_alpha(x, y, half, inside, 3. * s - width);
-                let got = px(x, y);
-                // the fill and then the ring are laid one after the other
-                let seen = whole + whole * (1. - hole) * (1. - whole);
-                assert!((f64::from(got[3]) / 255. - seen).abs() <= 2. / 255., "{x},{y}: {got:?} against {seen}");
-                if whole == 1. {
-                    // the border is red where the inner curve does not cover
-                    let red = 255. * (1. - hole);
-                    assert!((f64::from(got[2]) - red).abs() <= 2., "{x},{y}: {got:?} against {red}");
+                let ring = line * (1. - hole);
+                let expected = [0., fill * (1. - ring), ring, fill + ring * (1. - fill)].map(|v| v * whole * 255.);
+                for (got, expected) in px(x, y).into_iter().zip(expected) {
+                    assert!((f64::from(got) - expected).abs() <= 2., "{x},{y} at {scale}x, {fill} under {line}: {got} against {expected}");
                 }
             }
         }
-        // green inside
-        assert_eq!(px(4 * scale, 3 * scale), [0, 255, 0, 255]);
     }
 }
 
@@ -2291,4 +2287,69 @@ fn alpha_filter_dilates_erodes_blurs_thresholds_tints_and_inverts() {
     assert_eq!(inverted(6, 6), [255, 255, 255, 255]);
     assert_eq!(inverted(1, 1)[3], 0);
 }
+
+#[test]
+fn project_effect_renders_flat_perspective_and_singular_matrices() {
+    use loom_motion::transforms::Matrix;
+    use loom_runtime::display::{Command as Item, Effect, Shell, Step};
+
+    let source = r##"
+ZStack {
+    Rect().fill("#FF0000").frame(width: 40, height: 40).rotation3D(45, axis: "y", perspective: 150)
+}.frame(width: 80, height: 80)
+"##;
+    let mut layout = page(source, 80, 80);
+    for scale in [1usize, 2] {
+        let image = snapshot(&mut layout, 80, 80, scale);
+        let row_height = |col_pt: usize| {
+            let x = col_pt * scale + scale / 2;
+            (0..80 * scale)
+                .filter(|&y| image.bgra().as_chunks::<4>().0[y * 80 * scale + x][3] > 128)
+                .count()
+        };
+        let near_side = row_height(28);
+        let far_side = row_height(52);
+        let center = row_height(40);
+        assert!(center >= 36 * scale && center <= 44 * scale, "scale {scale}: center={center}");
+        assert!(
+            near_side != far_side && near_side.max(far_side) >= near_side.min(far_side) + 4 * scale,
+            "scale {scale}: perspective foreshortening expected, near={near_side} far={far_side}"
+        );
+        assert_eq!(image.bgra().as_chunks::<4>().0[0][3], 0);
+    }
+
+    let viewport = Frame { x: 0., y: 0., width: 32., height: 32. };
+    let render_matrix = |m: [f64; 16], anchor: [f64; 2]| {
+        let mut scene = Scene::default();
+        scene.matrices.push(Matrix(m));
+        scene.commands = [
+            Step::Group { effect: Effect::Project { matrix: 0, anchor }, end: 2 },
+            Step::Fill {
+                shell: Shell { frame: Frame { x: 8., y: 8., width: 16., height: 16. }, radii: [0.; 4], smooth: false },
+                color: [0., 1., 0., 1.],
+            },
+        ]
+        .map(|step| Item { element: 0, instance: 0, step })
+        .into();
+        let drawing = SceneDrawing::new(&scene, viewport, &(), &Display::default()).unwrap();
+        let has_project = drawing.list().layers.iter().any(|l| matches!(l, Layer::Project(_)));
+        let img = paint(Surface { width: 32., height: 32., scale: 1., effects: true }, drawing.list(), &drawing.content).unwrap();
+        (has_project, img)
+    };
+
+    let flat_shift = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 4., -2., 0., 1.];
+    let (has_project, shifted) = render_matrix(flat_shift, [16., 16.]);
+    assert!(!has_project);
+    let px = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        img.bgra().as_chunks::<4>().0[y * 32 + x]
+    };
+    assert_eq!(px(&shifted, 16, 10), [0, 255, 0, 255]);
+    assert_eq!(px(&shifted, 10, 10)[3], 0);
+
+    let edge_on = [0., 0., -1., 0.01, 0., 1., 0., 0., 1., 0., 0., 0., 0., 0., 0., 1.];
+    let (has_project, flat_edge) = render_matrix(edge_on, [16., 16.]);
+    assert!(has_project);
+    assert!(flat_edge.bgra().iter().all(|&b| b == 0));
+}
+
 

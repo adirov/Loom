@@ -26,11 +26,10 @@ final class PagerTests: OneWindowTestCase {
     """
 
     func make(native: Bool = false, source: String = PagerTests.source, media: LoomNativeControlFactory? = nil, shown: Bool = false, rtl: Bool = false) throws -> LoomView {
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330), media: media)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         view.hostedViewsFollowScroll = native
-        window.contentView = view
+        let window = makeWindow(view)
         self.window = window
         if shown { window.orderFrontRegardless() }
         view.updateNow()
@@ -101,12 +100,9 @@ final class PagerTests: OneWindowTestCase {
             Button("After") {}.id("after")
         }
         """)
-        let before = try element(view, "before")
-        let first = try element(view, "first")
-        let second = try element(view, "second")
-        let after = try element(view, "after")
+        let before = try element(view, "before"), first = try element(view, "first")
+        let second = try element(view, "second"), after = try element(view, "after")
         let pager = try element(view, "pager")
-
         view.focus(before)
         XCTAssertTrue(view.automationKey("tab"))
         XCTAssertTrue(view.focused === first)
@@ -129,8 +125,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testDragParksTheNeighbourOnTheFirstEventThenFollowsTheFinger() throws {
-        let view = try make()
-        let pager = try element(view, "pager"), p1 = try element(view, "p1")
+        let view = try make(), pager = try element(view, "pager"), p1 = try element(view, "p1")
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16)])
         XCTAssertTrue(p1.rendered, "the neighbour is attached on the first event")
         XCTAssertEqual(pager.scrollOffset.x, 0, "and nothing moves yet, as legacy's parked page")
@@ -186,8 +181,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testShortSlowDragSettlesBack() throws {
-        let view = try make()
-        let pager = try element(view, "pager"), p1 = try element(view, "p1")
+        let view = try make(), pager = try element(view, "pager"), p1 = try element(view, "p1")
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16), (-30, PagerTests.changed, 32), (-30, PagerTests.changed, 48)])
         drag(view, [(0, PagerTests.ended, 600)])
         XCTAssertEqual(int(view, "page"), 0)
@@ -206,8 +200,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testMomentumAfterTheReleaseIsSwallowedAndAVerticalGestureScrollsThePage() throws {
-        let view = try make()
-        let p0 = try element(view, "p0"), pager = try element(view, "pager")
+        let view = try make(), p0 = try element(view, "p0"), pager = try element(view, "pager")
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16), (-30, PagerTests.changed, 32), (0, PagerTests.ended, 600)])
         view.scrollWheel(with: wheel(dy: -40, phase: 0, momentum: 1, ms: 610), at: inside)
         view.scrollWheel(with: wheel(dy: -40, phase: 0, momentum: 3, ms: 620), at: inside)
@@ -221,8 +214,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testNoPagingTowardsAMissingNeighbour() throws {
-        let view = try make()
-        let pager = try element(view, "pager"), p1 = try element(view, "p1")
+        let view = try make(), pager = try element(view, "pager"), p1 = try element(view, "p1")
         drag(view, [(0, PagerTests.began, 0), (30, PagerTests.changed, 16), (30, PagerTests.changed, 32), (0, PagerTests.ended, 600)])
         XCTAssertEqual(pager.pagerOffset, 0)
         XCTAssertNil(p1.renderObject)
@@ -247,8 +239,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testRightToLeftFingerMovingRightRevealsTheNextPageAndReleaseSwitches() throws {
-        let view = try make(rtl: true)
-        let pager = try element(view, "pager"), p1 = try element(view, "p1")
+        let view = try make(rtl: true), pager = try element(view, "pager"), p1 = try element(view, "p1")
         drag(view, [(0, PagerTests.began, 0), (60, PagerTests.changed, 16), (60, PagerTests.changed, 32), (60, PagerTests.changed, 48)])
         XCTAssertTrue(p1.rendered)
         XCTAssertEqual(pager.scrollOffset.x, 620)
@@ -262,8 +253,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testRightToLeftNoPagingTowardsAMissingNeighbourAndAShortDragSettlesBack() throws {
-        let view = try make(rtl: true)
-        let pager = try element(view, "pager"), p1 = try element(view, "p1")
+        let view = try make(rtl: true), pager = try element(view, "pager"), p1 = try element(view, "p1")
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16), (-30, PagerTests.changed, 32), (0, PagerTests.ended, 600)])
         XCTAssertEqual(pager.pagerOffset, 0)
         XCTAssertNil(p1.renderObject)
@@ -331,28 +321,27 @@ final class PagerTests: OneWindowTestCase {
         return try XCTUnwrap(control.view.layer, id)
     }
 
-    private static let clipped = """
-    state page = 0
-    on pick(index) { page = index }
-    ZStack {
-        Pager(selection: page) {
-            Media("a").fillWidth().fillHeight().id("a")
-            Media("b").fillWidth().fillHeight().id("b")
-        }.fillWidth().fillHeight().id("pager")
-    }.fillWidth().fillHeight().cornerRadius(18).clip()
-    """
-
-    func testAHostedPageThatIsLayerBackedBeforeItIsPlacedFollowsTheSettleSpring() throws {
+    private func slideHostedPages(inner: Bool = false, outer: Int? = nil) throws -> LoomView {
+        func clipped(_ child: String, _ radius: Int) -> String {
+            "ZStack { \(child) }.fillWidth().fillHeight().cornerRadius(\(radius)).clip()"
+        }
+        let pages = ["a", "b"].map { name in
+            let media = #"Media("\#(name)").fillWidth().fillHeight().id("\#(name)")"#
+            return inner ? clipped(media, 18) : media
+        }
+        let pager = #"Pager(selection: page) { \#(pages[0]) \#(pages[1]) }.fillWidth().fillHeight().id("pager")"#
         let source = """
         state page = 0
         on pick(index) { page = index }
-        Pager(selection: page) {
-            Media("a").fillWidth().fillHeight().id("a")
-            Media("b").fillWidth().fillHeight().id("b")
-        }.fillWidth().fillHeight().id("pager")
+        \(outer.map { clipped(pager, $0) } ?? pager)
         """
         let view = try make(native: true, source: source, media: { _, _ in LayerBackedPage() }, shown: true)
         XCTAssertTrue(view.handle("pick", [.int(1)]))
+        return view
+    }
+
+    func testAHostedPageThatIsLayerBackedBeforeItIsPlacedFollowsTheSettleSpring() throws {
+        let view = try slideHostedPages()
         XCTAssertNotNil(spring(try element(view, "pager")))
         var mirrored: [String: [[Double]]] = [:]
         for id in ["a", "b"] {
@@ -364,8 +353,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testTheClipOfAHostedPageUnderTheRoundedContainerStaysPutWhileThePageSlides() throws {
-        let view = try make(native: true, source: PagerTests.clipped, media: { _, _ in LayerBackedPage() }, shown: true)
-        XCTAssertTrue(view.handle("pick", [.int(1)]))
+        let view = try slideHostedPages(outer: 18)
         for id in ["a", "b"] {
             let layer = try nativeLayer(view, id)
             let mask = try XCTUnwrap(layer.mask as? CAShapeLayer, "the \(id) page is clipped to the rounded container")
@@ -378,16 +366,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testAClipInsideTheSlidingPageTravelsWithThePage() throws {
-        let source = """
-        state page = 0
-        on pick(index) { page = index }
-        Pager(selection: page) {
-            ZStack { Media("a").fillWidth().fillHeight().id("a") }.fillWidth().fillHeight().cornerRadius(18).clip()
-            ZStack { Media("b").fillWidth().fillHeight().id("b") }.fillWidth().fillHeight().cornerRadius(18).clip()
-        }.fillWidth().fillHeight().id("pager")
-        """
-        let view = try make(native: true, source: source, media: { _, _ in LayerBackedPage() }, shown: true)
-        XCTAssertTrue(view.handle("pick", [.int(1)]))
+        let view = try slideHostedPages(inner: true)
         for id in ["a", "b"] {
             let layer = try nativeLayer(view, id)
             XCTAssertFalse(followAnimations(layer).isEmpty, id)
@@ -397,18 +376,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testNestedClipMasksPinOnlyTheLevelsAboveTheMovingPager() throws {
-        let source = """
-        state page = 0
-        on pick(index) { page = index }
-        ZStack {
-            Pager(selection: page) {
-                ZStack { Media("a").fillWidth().fillHeight().id("a") }.fillWidth().fillHeight().cornerRadius(18).clip()
-                ZStack { Media("b").fillWidth().fillHeight().id("b") }.fillWidth().fillHeight().cornerRadius(18).clip()
-            }.fillWidth().fillHeight().id("pager")
-        }.fillWidth().fillHeight().cornerRadius(24).clip()
-        """
-        let view = try make(native: true, source: source, media: { _, _ in LayerBackedPage() }, shown: true)
-        XCTAssertTrue(view.handle("pick", [.int(1)]))
+        let view = try slideHostedPages(inner: true, outer: 24)
         for id in ["a", "b"] {
             let layer = try nativeLayer(view, id)
             let page = followAnimations(layer).values.map(values)
@@ -461,8 +429,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testEachPageKeepsItsOwnScrollPosition() throws {
-        let view = try make(native: true)
-        let p0 = try element(view, "p0"), p1 = try element(view, "p1")
+        let view = try make(native: true), p0 = try element(view, "p0"), p1 = try element(view, "p1")
         view.scroll(p0, toOffset: 200, animated: false)
         XCTAssertEqual(p0.scrollOffset.y, 200)
         set(view, "page", .int(1))
@@ -489,13 +456,17 @@ final class PagerTests: OneWindowTestCase {
 
     func texts(_ page: Element) -> [Element] {
         var out: [Element] = []
-        page.forEachDescendant { if $0.kind == .text { out.append($0) } }
+        if let view = window?.contentView as? LoomView, view.rustDeferredLayout, let rust = view.rustPage {
+            rust.inspect(true, in: page.style.id) { element, _, _ in
+                if element.kind == .text { out.append(element) }
+                return true
+            }
+        } else { page.forEachDescendant { if $0.kind == .text { out.append($0) } } }
         return out
     }
 
     func testALiveResizeLaysOutOnlyTheShownPageAndTheOtherOneWhenItShows() throws {
-        let view = try make(source: PagerTests.framedSource)
-        let p0 = try element(view, "p0"), p1 = try element(view, "p1")
+        let view = try make(source: PagerTests.framedSource), p0 = try element(view, "p0"), p1 = try element(view, "p1")
         XCTAssertEqual(p0.frame, CGRect(x: 0, y: 0, width: 400, height: 330))
         XCTAssertEqual(p1.frame, CGRect(x: 400, y: 0, width: 400, height: 330))
         let hidden = texts(p1)
@@ -506,6 +477,7 @@ final class PagerTests: OneWindowTestCase {
         for w in stride(from: CGFloat(398), through: 340, by: -2) {
             view.setFrameSize(NSSize(width: w, height: 330))
         }
+        view.updateNow()
         XCTAssertEqual(p0.frame, CGRect(x: 0, y: 0, width: 340, height: 330))
         XCTAssertLessThanOrEqual(visible(p0).map(\.maxX).max() ?? .infinity, 340)
         XCTAssertEqual(p1.frame, CGRect(x: 340, y: 0, width: 340, height: 330), "the detached page waits in its slot")
@@ -528,8 +500,7 @@ final class PagerTests: OneWindowTestCase {
     private func visible(_ page: Element) -> [CGRect] { texts(page).map(\.frame).filter { $0.minY < 330 } }
 
     func testASwipeDuringALiveResizeLaysOutTheNeighbourAtTheNewWidthBeforeItShows() throws {
-        let view = try make(source: PagerTests.framedSource)
-        let p0 = try element(view, "p0"), p1 = try element(view, "p1")
+        let view = try make(source: PagerTests.framedSource), p0 = try element(view, "p0"), p1 = try element(view, "p1")
         view.viewWillStartLiveResize()
         view.setFrameSize(NSSize(width: 360, height: 330))
         XCTAssertTrue(texts(p1).allSatisfy { $0.measuredFor == nil })
@@ -541,6 +512,7 @@ final class PagerTests: OneWindowTestCase {
         drag(view, [(-60, PagerTests.changed, 32), (-60, PagerTests.changed, 48), (-60, PagerTests.changed, 64), (0, PagerTests.ended, 600)])
         XCTAssertEqual(int(view, "page"), 1)
         view.setFrameSize(NSSize(width: 350, height: 330))
+        view.updateNow()
         XCTAssertEqual(p1.frame, CGRect(x: 350, y: 0, width: 350, height: 330))
         view.viewDidEndLiveResize()
         XCTAssertFalse(view.layoutEngine.hasDeferredResize)
@@ -597,6 +569,7 @@ final class PagerTests: OneWindowTestCase {
     private func assertLaidOut(_ view: LoomView, _ id: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let page = try element(view, id)
         func shot() -> [String] {
+            if view.rustDeferredLayout { return texts(page).map { "\($0.style.text) \($0.frame)" } }
             let origin = view.rect(of: page).origin
             return texts(page).map { "\($0.style.text) \(view.rect(of: $0).offsetBy(dx: -origin.x, dy: -origin.y))" }
         }
@@ -611,8 +584,7 @@ final class PagerTests: OneWindowTestCase {
     private let grown = "changed while hidden into a much longer text that wraps over several lines in a narrow column of four hundred points or fewer"
 
     func testChangesOnAHiddenPageAreLaidOutWhenADragAttachesIt() throws {
-        let view = try listsView()
-        let pager = try element(view, "pager"), p1 = try element(view, "p1")
+        let view = try listsView(), pager = try element(view, "pager"), p1 = try element(view, "p1")
         for row in 0..<4 { change(view, "second", row: row, grown) }
         XCTAssertTrue(texts(p1).allSatisfy { $0.measuredFor == nil }, "nothing on the hidden page is measured")
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16)])
@@ -620,9 +592,10 @@ final class PagerTests: OneWindowTestCase {
         XCTAssertEqual(pager.scrollOffset.x, 0)
         XCTAssertFalse(view.holdsLayout(in: p1))
         XCTAssertTrue(texts(p1).contains { $0.measuredFor != nil })
-        let attached = view.layoutEngine.measureCount
+        var measures: Int { view.rustPage?.pagerMeasures ?? view.layoutMeasures }
+        let attached = measures
         drag(view, [(-30, PagerTests.changed, 32), (-30, PagerTests.changed, 48)])
-        XCTAssertEqual(view.layoutEngine.measureCount, attached, "dragging measures nothing")
+        XCTAssertEqual(measures, attached, "dragging measures nothing")
         XCTAssertEqual(pager.scrollOffset.x, 90)
         XCTAssertEqual(double(view, "pos"), 0.225, accuracy: 0.0001)
         change(view, "third", row: 0, grown)
@@ -704,8 +677,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testScrollingAHiddenPageUsesItsChangedLayout() throws {
-        let view = try listsView()
-        let p1 = try element(view, "p1")
+        let view = try listsView(), p1 = try element(view, "p1")
         let scroll = try XCTUnwrap(p1.layoutChildren.first)
         let before = scroll.contentSize.height
         for row in 0..<4 { change(view, "second", row: row, grown) }
@@ -717,8 +689,7 @@ final class PagerTests: OneWindowTestCase {
     }
 
     func testTheSegmentsPillFollowsThePositionAndSpringsOnTheSettle() throws {
-        let view = try make()
-        let tabs = try element(view, "tabs")
+        let view = try make(), tabs = try element(view, "tabs")
         let layer = try XCTUnwrap(tabs.renderObject as? SegmentsLayer)
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16), (-100, PagerTests.changed, 32)])
         XCTAssertEqual(double(view, "pos"), 0.325, accuracy: 0.0001)
@@ -736,8 +707,7 @@ final class PagerTests: OneWindowTestCase {
         Segments(titles: ["One", "Two", "Three"], selected: selection).id("tabs")
         """
         let view = try rendered(source, width: 400, height: 330, encoded: true)
-        let tabs = try element(view, "tabs")
-        let layer = try XCTUnwrap(tabs.renderObject as? SegmentsLayer)
+        let layer = try XCTUnwrap(element(view, "tabs").renderObject as? SegmentsLayer)
         let selections: [(Double, Int?)] = [
             (.greatestFiniteMagnitude, 2), (-.greatestFiniteMagnitude, 0),
             (1.75, 1), (.infinity, 2), (0, 0), (.nan, 0), (-.infinity, 0), (2, 2),

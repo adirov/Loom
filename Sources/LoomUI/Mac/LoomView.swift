@@ -3435,10 +3435,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         Self.scheduleLongPressWork(delay, item)
     }
 
-    private func pagePointer(_ kind: Int, event: NSEvent, extra: [Value]) -> (focus: Bool, cursor: String)? {
-        guard kind != 0 && rustPress || rustDeferredLayout && focused == nil && pointerLockState == nil && !runtime.lookHandlers && !usesNativeParagraphTextInteraction &&
+    private func pagePointer(_ kind: Int, event: NSEvent, extra: [Value]) -> (focus: Bool, cursor: String, handled: Bool, selectable: Bool)? {
+        guard kind != 0 && rustPress || rustDeferredLayout && focused == nil && pointerLockState == nil && !runtime.lookHandlers && (rustOnly || !usesNativeParagraphTextInteraction) &&
               (kind == 2 || hitTestDepthContainerID == nil) && (kind != 0 || onSegmentPick == nil) &&
-              textSelection.element == nil && reorder == nil && pressed == nil && (kind == 2 || !event.modifierFlags.contains(.control)) else { return nil }
+              (rustOnly || textSelection.element == nil) && reorder == nil && pressed == nil && (kind == 2 || !event.modifierFlags.contains(.control)) else { return nil }
         let loc = event.locationInWindow, point = convert(loc, from: nil)
         guard rustPress || plugins.allSatisfy({ $0 is LoomRowPins || $0 is LoomScrollPaths || listens($0) && (kind != 0 || $0 is LoomPagePressPlugin || !$0.wantsPress(self, at: point)) }) else { return nil }
         return rustPage?.pointer(kind, at: point, window: loc, flags: event.modifierFlags.rawValue, extra: extra, age: kind == 2 || event.timestamp <= 0 ? 0 : max(0, ProcessInfo.processInfo.systemUptime - event.timestamp), down: kind == 0 ? event : nil)
@@ -3478,7 +3478,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if event.clickCount == 1 || !usesTableRowPointerActivation, let hit = pagePointer(0, event: event, extra: [.int(event.clickCount)]) {
             pagePress = .tracking
-            pressHostedSubview(at: convert(event.locationInWindow, from: nil))
+            let point = convert(event.locationInWindow, from: nil)
+            if hit.selectable { _ = selectionMouseDown(event, point) }
+            pressHostedSubview(at: point)
             if glassPull != nil { watchPress() }
             if window?.firstResponder !== self, onKeyboardFocus != nil || acceptsFocus && hit.focus && preservesPointerFocus?(convert(event.locationInWindow, from: nil)) != true { window?.makeFirstResponder(self) }
             return
@@ -3486,12 +3488,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if rustDeferredLayout, reorder == nil {
             let p = convert(event.locationInWindow, from: nil)
             if tokenFieldMouseDown(p) || searchFieldMouseDown(p) { return }
-        }
-        if rustOnly, rustDeferredLayout, !event.modifierFlags.contains(.control) {
-            let p = convert(event.locationInWindow, from: nil)
-            let selecting = selectionMouseDown(event, p)
-            pressedLink = link(at: p)
-            if selecting || pressedLink != nil { return }
         }
         prepareInput()
         if let r = reorder, r.landing {
@@ -3664,14 +3660,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             pointer = convert(event.locationInWindow, from: nil)
             hostedSubviewPress?.move(to: pointer, in: self)
             glassPull?.drag(to: pointer)
+            if textSelection.anchorElement != nil { _ = selectionMouseDragged(event) }
             _ = pagePointer(6, event: event, extra: [.double(pressSlop * renderer.interfaceScale)])
             return
         }
         if rustDeferredLayout, tokenFieldTracking != nil || searchFieldTracking != nil { return }
-        if rustOnly, rustDeferredLayout, textSelection.anchorElement != nil || pressedLink != nil {
-            if selectionMouseDragged(event), textSelection.hasSelection { pressedLink = nil }
-            return
-        }
         prepareInput()
         if keyEntryMouseDragged(event) { return }
         if let e = colorPickerTracking {
@@ -3751,16 +3744,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             defer { pagePress = .idle }
             guard rustPress, !LoomOpeningPress.consume(event, from: self) else { return }
             dropLongPress(); stopWatchingPress(); hostedSubviewPress?.end(in: self); endGlassPress(animated: true)
+            let selected = textSelection.anchorElement != nil && selectionMouseUp(event) && textSelection.hasSelection
             if event.clickCount == 2 { _ = pagePointer(8, event: event, extra: [.int(2)]) }
-            _ = pagePointer(1, event: event, extra: [.null, .bool(false)])
+            _ = pagePointer(1, event: event, extra: [.null, .bool(selected)])
             return
         }
         if tokenFieldMouseUp(convert(event.locationInWindow, from: nil)) || searchFieldMouseUp(convert(event.locationInWindow, from: nil)) { return }
-        if rustOnly, rustDeferredLayout, textSelection.anchorElement != nil || pressedLink != nil {
-            _ = selectionMouseUp(event)
-            _ = releaseTextLink(event, at: convert(event.locationInWindow, from: nil))
-            return
-        }
         prepareInput()
         if keyEntryMouseUp() { return }
         if let e = colorPickerTracking {

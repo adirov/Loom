@@ -1439,7 +1439,7 @@ impl Presenter {
                 Step::Path { frame, .. }
                 | Step::Content(Op::Picture { frame, .. })
                 | Step::Fill { shell: Shell { frame, .. }, .. }
-                    if item.kind == Kind::RadialProgress as u8 && s.layout.meter_needs_host(cmd.element) =>
+                    if !self.direct_controls && item.kind == Kind::RadialProgress as u8 && s.layout.meter_needs_host(cmd.element) =>
                 {
                     if !native_controls.insert(cmd.element) {
                         continue;
@@ -1459,6 +1459,28 @@ impl Presenter {
                     };
                     style.control(place, item.kind);
                     node.resource = s.resources;
+                }
+                Step::Content(Op::Picture { .. }) if item.kind == Kind::RadialProgress as u8 => {
+                    style.kind = 5;
+                    style.rect(canvas);
+                    style.args[0] = 1.;
+                    node.children = tree.take_children();
+                    for icon in scene.control_icons(cmd.element) {
+                        let Some(size) = labels.as_deref_mut().and_then(|host| host.icon(&icon.name)) else { continue };
+                        let frame = icon.frame(size);
+                        if !(frame.width > 0. && frame.height > 0. && frame.width <= 1e7 && frame.height <= 1e7) { continue; }
+                        let mut image = Node {
+                            identity: node.identity, instance: cmd.instance, name: icon.name.to_string(),
+                            resource: s.resources, ..Node::default()
+                        };
+                        image.style.kind = particles::IMAGE;
+                        image.style.rect(frame);
+                        image.style.flags = 2;
+                        image.style.color[3] = icon.opacity;
+                        let (place, id) = reserve(node.identity, image.style.kind)?;
+                        tree.add(id, image, place);
+                        node.children.push(id);
+                    }
                 }
                 Step::Path { .. }
                     if item.kind == Kind::PieChart as u8
@@ -2104,7 +2126,7 @@ impl Presenter {
                             node.resource = s.resources;
                         }
                         Effect::Composite(_) => {
-                            if item.kind == Kind::RadialProgress as u8
+                            if !self.direct_controls && item.kind == Kind::RadialProgress as u8
                                 && let Some((offset, group)) = scene.commands.get(i + 1..stop as usize)?.iter()
                                     .enumerate().find(|(_, part)| matches!(part.step, Step::Group { .. }))
                                 && group.element == cmd.element
@@ -3502,6 +3524,45 @@ fn animated_media_meters_draw_their_own_progress_without_a_host_control() {
     assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.path.len() > 0));
     assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 4.));
     assert!(crate::free(page));
+}
+
+#[test]
+fn download_rings_do_not_require_a_host_control_even_without_their_image() {
+    use crate::page::{Output, host::tests::hosted_surface, motion_tests, step};
+
+    let doc = motion_tests::test_document(r##"
+        state later = false
+        VStack {
+            RadialProgress("fetching", progress: later ? 0.8 : 0.3, image: "play", lineWidth: 3)
+                .background("#00000099").color(.white).frame(width: 40, height: 40)
+            RadialProgress("fetching", progress: 0.6, badge: [24, 19, 22, 22], cancelIcon: "stop")
+                .background(.accent).frame(width: 40, height: 40)
+            RadialProgress("icon", progress: 0, image: "play", cutout: true)
+                .background(.accent).frame(width: 40, height: 40)
+            Text("Message").frame(width: 90, height: 16)
+        }
+    "##);
+    for (host, flags) in [(1, 0), (1, 1), (15, 0), (15, 1)] {
+        let page = motion_tests::hosted(hosted_surface(&doc, host, flags));
+        let mut presenter = Presenter::default();
+        presenter.direct_controls = true;
+        for later in [false, true] {
+            let mut packet = motion_tests::packet(Some(later), None);
+            packet[33] = 1 + u8::from(later);
+            packet[60] = flags as u8;
+            assert_eq!(step(page, Some(&packet), Output::Advance).state, crate::DONE);
+            let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+                .flatten().unwrap();
+            let nodes = || tree.nodes.iter().map(|(_, n)| n);
+            assert!(!nodes().any(|n| n.style.kind == 13));
+            assert!(nodes().any(|n| n.style.kind == 9));
+            assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 3.));
+            assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.flags & 4 != 0));
+            assert_eq!(nodes().filter(|n| n.style.kind == 27 && n.name == "destinationOut").count(), 2);
+            assert_eq!(nodes().filter(|n| n.style.kind == particles::IMAGE).count(), if host == 15 { 2 } else { 0 });
+        }
+        assert!(crate::free(page));
+    }
 }
 
 #[test]

@@ -23,6 +23,7 @@ pub struct Function {
     pub kind: FunctionKind,
     pub waits: bool,
     pub return_type: Option<String>,
+    pub refusal: Option<String>,
     pub access: crate::Trust,
 }
 
@@ -99,7 +100,8 @@ impl Library {
                 },
             };
             let return_type = f.get("returnType").and_then(Value::as_str).map(str::to_owned);
-            functions.push(Function { name: full, parameters, optional, kind, waits, access, return_type });
+            let refusal = f.get("refusal").and_then(Value::as_str).map(str::to_owned);
+            functions.push(Function { name: full, parameters, optional, kind, waits, access, return_type, refusal });
         }
         let mut modifiers = Vec::new();
         for m in record.get("modifiers").and_then(Value::as_list).unwrap_or_default() {
@@ -126,6 +128,7 @@ impl Library {
                 kind: FunctionKind::Pure,
                 waits: false,
                 return_type: None,
+                refusal: None,
                 access: crate::Trust::App,
             });
         }

@@ -98,6 +98,7 @@ impl Library {
                 kind,
                 access,
                 waits: false,
+                refusal: None,
                 return_type,
             });
         }

@@ -5,7 +5,10 @@ use gpui::{
     WindowInsets, WindowVisibility, px, size,
 };
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
-use ndk::native_window::NativeWindow;
+use ndk::{
+    native_window::NativeWindow,
+    trace::{Section, is_trace_enabled},
+};
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use std::{
     cell::{Cell, RefCell},
@@ -207,6 +210,7 @@ impl WindowInner {
         if !self.wants_frame() || !self.pacing.begin(activity::surroundings().refresh_interval()) {
             return;
         }
+        let _frame = traced("Loom frame");
         self.recover();
         self.needs_frame.set(false);
         let force_render = self.needs_redraw.take();
@@ -231,7 +235,10 @@ impl WindowInner {
         if state.surface.is_none() {
             return DrawOutcome::Deferred;
         }
-        let is_presented = state.renderer.draw(scene);
+        let is_presented = {
+            let _draw = traced("Loom draw");
+            state.renderer.draw(scene)
+        };
         if state.renderer.needs_redraw() {
             self.require_redraw();
         }
@@ -241,6 +248,10 @@ impl WindowInner {
         self.needs_frame.set(true);
         DrawOutcome::Deferred
     }
+}
+
+fn traced(name: &str) -> Option<Section> {
+    is_trace_enabled().then(|| Section::new(name).ok()).flatten()
 }
 
 fn content_size(state: &State) -> Size<Pixels> {

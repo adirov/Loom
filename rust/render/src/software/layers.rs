@@ -466,4 +466,105 @@ impl<'a> Painter<'a> {
         shown.draw_pixels(source, frame, Affine::IDENTITY, true, None, None)?;
         self.lay(image, shown, whole, clip.intersect(region))
     }
+
+    pub(super) fn projected(
+        &self,
+        image: &mut PictureLayer,
+        projection: crate::turns::Projection,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        const TAPS: [[f64; 2]; 4] = [
+            [0.125, 0.375],
+            [-0.125, -0.375],
+            [0.375, -0.125],
+            [-0.375, 0.125],
+        ];
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        let device = projection.scaled_device(self.scale);
+        if !device.is_finite() {
+            return Err(Error::Geometry.into());
+        }
+        let Some(back) = device.back() else {
+            return self.draw(image, children, Edges::default());
+        };
+        let (content, whole) = self.isolated(image, children)?;
+        let visible = clip.intersect(whole);
+        if !visible.positive() {
+            return Ok(());
+        }
+        let area = content.area().clone();
+        let (width, height) = (
+            (area.columns.end - area.columns.start) as usize,
+            (area.rows.end - area.rows.start) as usize,
+        );
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        let src = content.bgra().as_chunks::<4>().0;
+        let mut out = vec![0u8; width * height * 4];
+        let dst = out.as_chunks_mut::<4>().0;
+        let (x0, y0) = (area.columns.start as f64, area.rows.start as f64);
+        let far = [width as f64 * 256., height as f64 * 256.];
+        let c0 = (visible.left.floor() as i64 - area.columns.start).clamp(0, width as i64) as usize;
+        let c1 = (visible.right.ceil() as i64 - area.columns.start).clamp(0, width as i64) as usize;
+        let r0 = (visible.top.floor() as i64 - area.rows.start).clamp(0, height as i64) as usize;
+        let r1 = (visible.bottom.ceil() as i64 - area.rows.start).clamp(0, height as i64) as usize;
+        let spread = |texel: [u8; 4]| -> u64 {
+            let wide = u64::from(u32::from_le_bytes(texel));
+            let wide = (wide | wide << 16) & 0x0000_ffff_0000_ffff;
+            (wide | wide << 8) & 0x00ff_00ff_00ff_00ff
+        };
+        for iy in r0..r1 {
+            let py = y0 + iy as f64 + 0.5;
+            let row = &mut dst[iy * width..][..width];
+            for ix in c0..c1 {
+                let px = x0 + ix as f64 + 0.5;
+                let mut sum = 0x0080_0080_0080_0080u64;
+                let mut hit = false;
+                for [ox, oy] in TAPS {
+                    let (x, y) = (px + ox, py + oy);
+                    let w = x * back[0][2] + y * back[1][2] + back[2][2];
+                    if !(w > 0. && w.is_finite()) {
+                        continue;
+                    }
+                    let u = ((x * back[0][0] + y * back[1][0] + back[2][0]) / w - x0) * 256.;
+                    let v = ((x * back[0][1] + y * back[1][1] + back[2][1]) / w - y0) * 256.;
+                    if !(u >= 0. && u <= far[0] && v >= 0. && v <= far[1]) {
+                        continue;
+                    }
+                    hit = true;
+                    let (ui, vi) = ((u as u32).saturating_add(128), (v as u32).saturating_add(128));
+                    let (right, below) = ((ui >> 8) as usize, (vi >> 8) as usize);
+                    let above_row = &src[below.saturating_sub(1) * width..][..width];
+                    let below_row = &src[below.min(height - 1) * width..][..width];
+                    let (left, right) = (right.saturating_sub(1), right.min(width - 1));
+                    let (fx, fy) = (ui & 255, vi & 255);
+                    let both = (fx * fy + 128) >> 8;
+                    let [fx, fy, both] = [fx, fy, both].map(u64::from);
+                    let tap = spread(above_row[left]) * (256 + both - fx - fy)
+                        + spread(above_row[right]) * (fx - both)
+                        + spread(below_row[left]) * (fy - both)
+                        + spread(below_row[right]) * both;
+                    sum += (tap >> 2) & 0x3fff_3fff_3fff_3fff;
+                }
+                if hit {
+                    let bytes = sum.to_le_bytes();
+                    row[ix] = [bytes[1], bytes[3], bytes[5], bytes[7]];
+                }
+            }
+        }
+        let source = Image::new(&out, width, height, width * 4).ok_or(Error::Geometry)?;
+        let mut shown = image.empty();
+        let frame = Frame {
+            x: whole.left,
+            y: whole.top,
+            width: whole.right - whole.left,
+            height: whole.bottom - whole.top,
+        };
+        shown.draw_pixels(source, frame, Affine::IDENTITY, true, None, None)?;
+        self.lay(image, shown, whole, clip)
+    }
 }

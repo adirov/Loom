@@ -394,7 +394,7 @@ pub(super) fn segments(
     scale: f64,
 ) -> Option<(Vec<Node>, f64, Option<Frame>)> {
     let (titles, rtl) = page.layout.segment_titles(cmd.element)?;
-    if titles.compact || titles.glass.is_some() {
+    if titles.glass.is_some() {
         return None;
     }
     let size = titles.font_size();
@@ -645,9 +645,10 @@ mod tests {
 
     #[test]
     fn segment_labels_and_the_selection_use_the_same_slots_in_both_directions() {
-        for direction in ["leftToRight", "rightToLeft"] {
+        for (direction, compact) in [("leftToRight", false), ("rightToLeft", false), ("leftToRight", true), ("rightToLeft", true)] {
+            let height = if compact { 30 } else { 40 };
             let document = test_document(&format!(
-                r#"Segments(titles: ["Left", "Right"], selected: 0).layoutDirection(.{direction}).frame(width: 220, height: 40)"#
+                r#"ZStack {{ Segments(titles: ["Left", "Right"], selected: 0, compact: {compact}).layoutDirection(.{direction}).frame(width: 220, height: {height}) }}"#
             ));
             let id = crate::page::host::tests::hosted_surface(&document, 1, if direction == "rightToLeft" { 2 } else { 0 });
             let mut presenter = Presenter::default();
@@ -662,6 +663,7 @@ mod tests {
             assert_eq!((row.state, row.id), (crate::DONE, 0));
             assert!(bytes[..row.length].windows(5).any(|word| word == b"glass"));
             let pill = nodes().find(|n| n.style.kind == 28 && n.style.color[3] < 0.2).unwrap();
+            assert_eq!(pill.style.frame[3], f64::from(height - 6));
             let first = nodes().find(|n| n.name == "Left").unwrap();
             let second = nodes().find(|n| n.name == "Right").unwrap();
             let center = |frame: [f64; 4]| frame[0] + frame[2] / 2.;

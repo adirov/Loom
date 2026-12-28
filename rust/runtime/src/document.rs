@@ -111,6 +111,7 @@ pub(crate) struct DocumentFacts {
     pub(crate) has_pinch: bool,
     pub(crate) has_swallows_scroll: bool,
     pub(crate) has_blocks_paging: bool,
+    pub(crate) holds_hidden_pages: bool,
     pub(crate) has_segments: bool,
     pub(crate) has_sinking_exits: bool,
     pub(crate) blend_paths: std::sync::Arc<[bool]>,
@@ -181,9 +182,11 @@ impl Document<'_> {
             let mut has_pinch = false;
             let mut has_swallows_scroll = false;
             let mut has_blocks_paging = false;
+            let mut has_pager = false;
             for p in &self.tree.properties {
                 match p.key {
                     267 | 268 => has_appearance = true,
+                    192 => has_pager = true,
                     217 => loads_more = true,
                     73 => matches_views = true,
                     138 => has_reveal = true,
@@ -237,6 +240,7 @@ impl Document<'_> {
                 has_pinch,
                 has_swallows_scroll,
                 has_blocks_paging,
+                holds_hidden_pages: has_pager && !doc_has_targets,
                 has_segments,
                 has_sinking_exits: self.constants.any_string(|string| string.contains("+below")),
                 blend_paths,
