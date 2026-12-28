@@ -77,7 +77,6 @@ extension simd_quatf {
     }
 }
 
-let p3LinearSlop: Float = 0.005
 let p3Identity = Quat(ix: 0, iy: 0, iz: 0, r: 1)
 let p3MaxMagnitude: Float = 1e12
 let p3MaxWorkers = 64
@@ -145,9 +144,6 @@ public struct P3AABB: Equatable {
     @usableFromInline @inline(__always) package var cost: Float {
         let d = upper - lower
         return 2 * (d.x * d.y + d.y * d.z + d.z * d.x)
-    }
-    @inline(__always) func inflated(_ m: Float) -> P3AABB {
-        P3AABB(lower: lower - V3(repeating: m), upper: upper + V3(repeating: m))
     }
     @inline(__always) var center: V3 { (lower + upper) * 0.5 }
     @inline(__always) var extents: V3 { (upper - lower) * 0.5 }

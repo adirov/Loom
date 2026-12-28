@@ -7,10 +7,21 @@ pub(super) struct Timer {
     kind: u8,
     key: Option<String>,
     pub deadline: f64,
+    #[cfg(feature = "probe")]
+    clock_order: u64,
     interval: f64,
     target: TimerTarget,
     body: TableRange,
     locals: Vec<Value>,
+}
+
+impl Timer {
+    fn order(&self) -> u64 {
+        #[cfg(feature = "probe")]
+        return self.clock_order;
+        #[cfg(not(feature = "probe"))]
+        0
+    }
 }
 
 #[derive(Clone, Default)]
@@ -45,11 +56,15 @@ impl Timers {
             sweep.values(&mut timer.locals);
         }
     }
-    pub(super) fn next(&self) -> Option<(u64, f64)> {
+    pub(super) fn next(&self) -> Option<(u64, f64, u64)> {
         self.entries
             .iter()
-            .min_by(|a, b| a.1.deadline.total_cmp(&b.1.deadline).then(a.0.cmp(b.0)))
-            .map(|(&id, t)| (id, t.deadline))
+            .min_by(|a, b| {
+                a.1.deadline
+                    .total_cmp(&b.1.deadline)
+                    .then_with(|| a.1.order().cmp(&b.1.order()))
+            })
+            .map(|(&id, t)| (id, t.deadline, t.order()))
     }
 }
 
@@ -149,12 +164,16 @@ impl Turn<'_, '_> {
                 if !deadline.is_finite() || deadline <= self.state.pending.now {
                     return Err(Error::Limit("timer precision"));
                 }
+                #[cfg(feature = "probe")]
+                let clock_order = self.state.pending.issue_clock_order(self.hosts)?;
                 timers.entries.insert(
                     id,
                     Timer {
                         kind,
                         key: name,
                         deadline,
+                        #[cfg(feature = "probe")]
+                        clock_order,
                         interval,
                         target,
                         body,
@@ -193,6 +212,10 @@ impl Turn<'_, '_> {
                 return Err(Error::Limit("timer precision"));
             }
             timer.deadline = next;
+            #[cfg(feature = "probe")]
+            {
+                timer.clock_order = self.next_clock_order()?;
+            }
             self.state.timers.entries.insert(id, timer.clone());
         }
         let handle = self.state.arena.string(format!("loom-timer:{id}"))?;

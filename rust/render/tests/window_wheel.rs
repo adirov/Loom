@@ -107,7 +107,13 @@ fn a_pulled_list_goes_back_while_the_window_asks_for_frames() {
         }
         assert!(frames > 10, "{frames} frames");
         let (shown, asks) = send(9., Input::WheelFrame);
-        assert_eq!((shown, asks), (rest, false));
+        assert_eq!(shown, rest);
+        assert!(!asks);
+
+        send(10., Input::WheelRules { rolls: false, embedded: true });
+        let (stopped, _) = send(11., wheel([150., 300., 0., pull], true));
+        assert_eq!(stopped, rest);
+        assert_eq!(send(11.1, Input::WheelFrame), (rest, false));
     }
 }
 
@@ -148,7 +154,7 @@ fn settled(source: &str, events: &[(f64, Input<'_>)]) -> String {
         let events = [
             TimedInput {
                 time,
-                event: Input::RollsWheel(true),
+                event: Input::WheelRules { rolls: true, embedded: false },
             },
             TimedInput { time, event },
         ];
@@ -221,7 +227,7 @@ fn play<'a>(source: &str, events: impl Iterator<Item = &'a str>, rolls: bool) ->
         };
         let switch = TimedInput {
             time,
-            event: Input::RollsWheel(rolls),
+            event: Input::WheelRules { rolls, embedded: false },
         };
         let (mut snapshot, changes) = page
             .step_inputs(&[], &[switch, input], surface, &mut Host, |_, _, _| {

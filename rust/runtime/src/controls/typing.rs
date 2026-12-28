@@ -237,6 +237,13 @@ pub struct Press {
     pub extends: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Found {
+    Caret,
+    All,
+    EmptyCell,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Typed<'a> {
     Key {
@@ -259,6 +266,7 @@ pub enum Typed<'a> {
     Select([usize; 2]),
     Unmark,
     Focus(Option<usize>, Option<Press>),
+    Find(&'a str, Found),
     Drag(Press),
     Caret { offset: usize, clicks: i64 },
     Reach(usize),
@@ -407,6 +415,23 @@ impl Typing {
         self.holds_text()
     }
 
+    pub(crate) fn take_drag(&mut self) -> Option<Box<TextDrag>> {
+        self.drag.release();
+        let HeldText::Moving(drag) = self.held_text.take()? else { return None };
+        (!self.secure() && drag.is_current(Some((self.identity, &self.editor.edit)))).then_some(drag)
+    }
+
+    pub(crate) fn land(&mut self, drag: &mut TextDrag, rules: &impl Characters, point: Point, offset: usize, flags: u32) -> Result<bool, FieldError> {
+        if self.secure() { return Ok(false) }
+        drag.leave(point, flags);
+        drag.aim(Landing { field: self.identity, spot: FieldSpot { offset, ..drag.pressed() } });
+        if drag.landing().is_none() { return Ok(false) }
+        let edit = &mut self.editor.edit;
+        let Some(next) = dropped(edit, rules, drag.text(), offset, drag.moved(), false)? else { return Ok(false) };
+        *edit = next;
+        Ok(true)
+    }
+
     pub fn release_press(&mut self) {
         self.held_text = None;
         self.drag.release();
@@ -431,7 +456,7 @@ impl Typing {
             }
         }
         let keeps_view = match input {
-            Typed::Focus(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) => true,
+            Typed::Focus(..) | Typed::Find(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
             Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark | Typed::Drop { .. } => false,
         };
@@ -475,7 +500,7 @@ impl Typing {
                 self.editing.reset_selection();
             }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
-            Typed::Focus(..) => {
+            Typed::Focus(..) | Typed::Find(..) => {
                 self.drag.release();
                 self.editor.edit.unmark(rules)?;
             }
@@ -488,19 +513,12 @@ impl Typing {
                 self.drag.unit = (clicks > 1 && self.drag.is_held()).then_some((clicks, range));
             }
             Typed::Drop { point, offset, flags } => {
-                let held = self.held_text.take();
-                self.drag.release();
-                let edit = &mut self.editor.edit;
-                if let Some(HeldText::Moving(mut drag)) = held && !secure && drag.is_current(Some((self.identity, edit))) {
+                if let Some(mut drag) = self.take_drag() {
                     if !drag.is_active() {
                         let at = drag.pressed().offset;
-                        edit.select(at, at);
+                        self.editor.edit.select(at, at);
                     } else if let Some(offset) = offset {
-                        drag.leave(point, flags);
-                        drag.aim(Landing { field: self.identity, spot: FieldSpot { offset, ..drag.pressed() } });
-                        if drag.landing().is_some() && let Some(next) = dropped(edit, rules, drag.text(), offset, drag.moved(), false)? {
-                            *edit = next;
-                        }
+                        self.land(&mut drag, rules, point, offset, flags)?;
                     }
                     self.editing.reset_selection();
                 }

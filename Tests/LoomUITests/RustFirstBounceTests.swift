@@ -6,7 +6,7 @@ import XCTest
 
 final class RustFirstBounceTests: XCTestCase {
     private func withList(rows: Int, opensAtEnd: Bool = false, _ body: (EventStage, Element, () -> CGFloat?) throws -> Void) throws {
-        try EventStage.open(.list((0 ..< rows).map { 30 + $0 % 7 * 5 }, opensAtEnd: opensAtEnd), in: .rust) { stage in
+        try EventStage.open(.list((0 ..< rows).map { 30 + $0 % 7 * 5 }, opensAtEnd: opensAtEnd)) { stage in
             try body(stage, stage.element(.scroll)) { stage.view.rustPage?.firstVisibleRow()?.place }
         }
     }
@@ -40,23 +40,23 @@ final class RustFirstBounceTests: XCTestCase {
                                               ("", [40], "window", up), ("", [40], "dragged", up), ("", [40], "inside", up), ("", [40], "pulled", up + rest)] {
             let list = "ScrollView\(start) { List(spacing: 0) { for item in rows key item.id { Rect().fill(item.color).frame(height: item.height).fillWidth() } } }.fillHeight()", inside = name == "inside"
             let page = EventRecording.Page(loom: ["state rows = []", "state bar = \(inside ? 120 : 0)", "VStack(spacing: 0) { \(list); Rect().fill(\"#336699\").fillWidth().frame(height: bar) }"], width: 300, height: 500, rows: 300, heights: heights)
-            let shown = try [EventEngine.swift, .rust].map { engine in
-                try EventStage.open(page, in: engine) { stage in
-                    let scroll = try stage.element(.scroll), view = stage.view
-                    if !inside { view.window?.setContentSize(CGSize(width: 300, height: 380)) }
-                    for _ in 0 ..< 4 { view.scroll(scroll, toOffset: scroll.maxScrollOffset, animated: false); stage.show() }
-                    if name == "dragged" { view.viewWillStartLiveResize() }
-                    if name == "pulled" { for (by, phase) in [(-4, 1), (-60, 2), (-60, 2), (0, 4)] as [(Int32, Int64)] { stage.clock += EventStage.frame; view.scrollWheel(with: wheel(dy: by, phase: phase, at: stage.clock), at: CGPoint(x: 150, y: 200)); stage.show() } }
-                    return try sizes.map { height in
-                        if inside { set(view, "bar", .int(500 - Int(height))) } else { view.window?.setContentSize(CGSize(width: 300, height: height)) }
-                        stage.clock += EventStage.frame
-                        view.stepGlideReplay(EventStage.frame)
-                        stage.show()
-                        return try ShownRows(stage)
-                    }
+            let reference: [ShownRows] = try swiftDrawing("resize-\(start.isEmpty ? "top" : "bottom")-\(name)")
+            let shown = try EventStage.open(page) { stage in
+                let scroll = try stage.element(.scroll), view = stage.view
+                if !inside { view.window?.setContentSize(CGSize(width: 300, height: 380)) }
+                for _ in 0 ..< 4 { view.scroll(scroll, toOffset: scroll.maxScrollOffset, animated: false); stage.show() }
+                if name == "dragged" { view.viewWillStartLiveResize() }
+                if name == "pulled" { for (by, phase) in [(-4, 1), (-60, 2), (-60, 2), (0, 4)] as [(Int32, Int64)] { stage.clock += EventStage.frame; view.scrollWheel(with: wheel(dy: by, phase: phase, at: stage.clock), at: CGPoint(x: 150, y: 200)); stage.show() } }
+                return try sizes.map { height in
+                    if inside { set(view, "bar", .int(500 - Int(height))) } else { view.window?.setContentSize(CGSize(width: 300, height: height)) }
+                    stage.clock += EventStage.frame
+                    view.stepGlideReplay(EventStage.frame)
+                    stage.show()
+                    return try ShownRows(stage)
                 }
             }
-            let differing = sizes.indices.filter { shown[1][$0].difference(from: shown[0][$0]) != nil }, gaps = zip(sizes, shown[1]).map { $0 - ($1.rows[299]?.upperBound ?? 0) }
+            XCTAssertEqual(reference.count, sizes.count)
+            let differing = zip(shown, reference).enumerated().compactMap { $0.element.0.difference(from: $0.element.1) == nil ? nil : $0.offset }, gaps = zip(sizes, shown).map { $0 - ($1.rows[299]?.upperBound ?? 0) }
             if start.isEmpty, name == "pulled" { XCTAssertTrue(gaps[0] > 20 && gaps.allSatisfy { $0 < 40 } && gaps.last == 0, "\(gaps)") } else { XCTAssertEqual(differing, [], "\(start) \(name)") }
             if name != "pulled" { XCTAssertEqual(gaps, sizes.map { _ in 0 }, "\(start) \(name)") }
         }

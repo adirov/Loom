@@ -134,10 +134,11 @@ extension Screen {
         painter.ripples.end(at: clock.now)
     }
 
-    func hoverAfterScroll(_ p: CGPoint) {
+    func hoverAfterScroll(_ p: CGPoint, inSwift: Bool = true) {
         parent?.movesUnderPointer = true
         stirred = false
         if frameRoot?.drawing != true { drawnPlaces.2 = nil }
+        guard inSwift else { return }
         if let parent, parent.hoveredChild !== self { return parent.pressedChild == nil && parent.hoveredHolders.contains { $0 === self } ? hover(p) : () }
         if let child = child(p) {
             enterChild(child, at: p)

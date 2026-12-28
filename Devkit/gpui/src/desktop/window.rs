@@ -594,8 +594,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     else {
         return restage(window, cx);
     };
-    let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
-    stage::sweep(cx, window);
+    let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else { return restage(window, cx) };
     let steps = shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx)));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
@@ -964,6 +963,28 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
     }
 }
 
+#[cfg(target_os = "windows")]
+fn pressed_digits() -> impl Iterator<Item = &'static str> {
+    use winsafe::{GetKeyState, co::VK};
+    let keys = [VK::CHAR_0, VK::CHAR_1, VK::CHAR_2, VK::CHAR_3, VK::CHAR_4, VK::CHAR_5, VK::CHAR_6, VK::CHAR_7, VK::CHAR_8, VK::CHAR_9];
+    NAMED[39..49].iter().copied().zip(keys).filter(|(_, key)| GetKeyState(*key).0).map(|(digit, _)| digit)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pressed_digits() -> impl Iterator<Item = &'static str> {
+    std::iter::empty()
+}
+
+fn number_key(stroke: &Keystroke, shift_held: bool, mut pressed: impl Iterator<Item = &'static str>, typed: impl Fn(&str, bool) -> String) -> Option<&'static str> {
+    if shift_held || stroke.modifiers.shift || !secondary(stroke.modifiers) {
+        return None;
+    }
+    pressed.find(|digit| {
+        let sign = typed(digit, false);
+        sign == stroke.key && sign != *digit && typed(digit, true) != *digit
+    })
+}
+
 fn covered(window: &Window) -> Pixels {
     #[cfg(test)]
     if let Some(covered) = TEST_COVERED.get() {
@@ -1050,10 +1071,16 @@ impl Render for Screen {
                     cx.stop_propagation();
                     return settle(window, cx);
                 }
-                let (key, modifiers) = canonical(&event.keystroke, window.modifiers().shift, |base| {
-                    let stroke = Keystroke { key: base.into(), key_char: None, modifiers: Modifiers::control_shift() };
-                    cx.keyboard_mapper().map_key_equivalent(stroke, false).inner().key.clone()
-                });
+                let shift_held = window.modifiers().shift;
+                let mapped = |key: &str, shift, is_place| {
+                    let stroke = Keystroke { key: key.into(), key_char: None, modifiers: Modifiers { shift, ..Modifiers::control() } };
+                    cx.keyboard_mapper().map_key_equivalent(stroke, is_place).inner().key.clone()
+                };
+                let digit = number_key(&event.keystroke, shift_held, pressed_digits(), |digit, shift| mapped(digit, shift, true));
+                let (key, modifiers) = digit.map_or_else(
+                    || canonical(&event.keystroke, shift_held, |base| mapped(base, true, false)),
+                    |digit| (digit, event.keystroke.modifiers),
+                );
                 let is_character = event.prefer_character_input;
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
                     paste(modifiers.shift, cx);
@@ -1411,6 +1438,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         panes::enter(window);
         surface::set_visible(visibility.is_visible());
+        #[cfg(target_os = "windows")]
+        super::web::seen(super::window_handle::loom_window_handle(panes::current()), visibility.is_visible());
         report_presence(window);
         if visibility.is_visible() {
             window.refresh();
@@ -3198,6 +3227,38 @@ mod tests {
                 assert_eq!(sent(true, none), (sign.clone(), none));
             }
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_and_a_number_key_send_the_digit_that_the_layout_never_types() {
+        let control = Modifiers::control();
+        let kazakh = ("\"2345,.890", "!@#$%;:*()");
+        let thai = ("1/-4567890", "+@#$%^&*()");
+        let vietnamese = ("ăâêô\u{300}\u{309}\u{303}\u{301}\u{323}đ", "ĂÂÊÔ\u{300}\u{309}\u{303}\u{301}\u{323}Đ");
+        for ((plain, shifted), digits) in [
+            (kazakh, "1....67..."), (thai, ".23......."), (vietnamese, "1234567890"),
+            (("1234567890", "!@#$%^&*()"), ".........."), (("&é\"'(-è_çà", "1234567890"), ".........."),
+        ] {
+            let typed = |digit: &str, shift| {
+                let at = "1234567890".find(digit).unwrap();
+                (if shift { shifted } else { plain }).chars().nth(at).unwrap().to_string()
+            };
+            for ((sign, digit), expected) in plain.chars().zip(NAMED[40..49].iter().chain(&NAMED[39..40])).zip(digits.chars()) {
+                let sent = |shift_held, modifiers, pressed: Option<&'static str>| {
+                    number_key(&Keystroke { key: sign.into(), key_char: None, modifiers }, shift_held, pressed.into_iter(), typed)
+                };
+                let expected = Some(*digit).filter(|_| expected != '.');
+                assert_eq!(sent(false, control, Some(digit)), expected, "{sign}");
+                assert_eq!(sent(false, control, None), None, "{sign} of another key");
+                assert_eq!(sent(true, control, Some(digit)), None);
+                assert_eq!(sent(false, Modifiers::control_shift(), Some(digit)), None);
+                assert_eq!(sent(false, Modifiers::none(), Some(digit)), None);
+                assert_eq!(sent(false, Modifiers::alt(), Some(digit)), None);
+            }
+        }
+        let letter = Keystroke { key: "b".into(), key_char: None, modifiers: control };
+        assert_eq!(number_key(&letter, false, ["6"].into_iter(), |_, _| ",".into()), None, "a letter while a number key is down");
     }
 
     #[test]

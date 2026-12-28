@@ -77,6 +77,10 @@ impl PageLayout {
         }
     }
 
+    pub(crate) fn takes_typing(&self) -> bool {
+        self.outline.as_ref().is_some_and(|outline| !matches!(outline, FocusOutline::Ring { .. }))
+    }
+
     pub fn focused_field(&self) -> Option<(u32, &ActiveField)> {
         match self.outline.as_ref()? {
             FocusOutline::Field { instance, active } => Some((*instance, active)),

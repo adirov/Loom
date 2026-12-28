@@ -12,6 +12,7 @@ mod blend;
 mod glass;
 mod gradients;
 mod layers;
+mod lens;
 mod path;
 mod pictures;
 mod pixels;
@@ -121,6 +122,7 @@ fn render(
         pictures,
         shades,
         scale: surface.scale.into(),
+        fade: 1.,
         effects: surface.effects,
         rounded_clip: false,
         transformed: false,
@@ -148,6 +150,7 @@ struct Painter<'a> {
     pictures: Option<&'a dyn PictureSource>,
     shades: Option<&'a crate::vector::Shades<'a>>,
     scale: f64,
+    fade: f32,
     effects: bool,
     rounded_clip: bool,
     transformed: bool,
@@ -169,6 +172,7 @@ impl<'a> Painter<'a> {
             pictures: self.pictures,
             shades: self.shades,
             scale: self.scale,
+            fade: self.fade,
             effects: self.effects,
             rounded_clip: self.rounded_clip,
             transformed: self.transformed,
@@ -187,6 +191,10 @@ impl<'a> Painter<'a> {
     ) -> Result<(), PaintError> {
         while let Some((&command, rest)) = commands.split_first() {
             commands = rest;
+            if self.fade < 1. && !matches!(command, Command::Group { .. }) {
+                self.faded(image, command, clip)?;
+                continue;
+            }
             match command {
                 Command::Quad(i) => self.quad(image, self.list.quads[i as usize], clip)?,
                 Command::Group { layer, children } => {
@@ -284,6 +292,7 @@ impl<'a> Painter<'a> {
                 .projected(image, projection, children, clip);
             }
             Layer::Mask { content, bounds } => return self.masked(image, content, bounds, children, clip),
+            Layer::Strips { content } => return self.strips(image, content, children, clip),
             Layer::Cut { bounds, mode } => return self.cut(image, bounds, mode, children, clip),
             Layer::CrossFade { before, progress } => {
                 return self.crossed(image, before, progress, children, clip);

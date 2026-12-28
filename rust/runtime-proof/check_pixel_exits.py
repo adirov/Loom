@@ -76,6 +76,30 @@ ZStack {
             .frame(width: 50, height: 50).cornerRadius(25).clip().transition("|shrink@0.01/0.2/easeOut")
     }
 }''', scales=(1, 1.25, 2))
+    replay_exit(swift, native, "a multiply fill fades against its backdrop", '''state visible = true
+on hide() { visible = false }
+
+ZStack {
+    Rect().fill("#3388ff").frame(width: 120, height: 60)
+    if visible {
+        Rect().fill("#ff8800").frame(width: 40, height: 24).blend("multiply").transition("|fade/0.2/linear")
+    }
+}.frame(width: 160, height: 80)''')
+    replay_exit(swift, native, "only the departing view's own blend reads the backdrop", stack('''
+    Rect().fill("#3388ff").frame(width: 140, height: 60)
+    HStack(spacing: 4) {
+        if visible {
+            ZStack {
+                Rect().fill("#ff8800").frame(width: 40, height: 24)
+            }.blend("screen").opacity(0.5).transition("|fade/0.2/linear")
+        }
+        if visible {
+            ZStack {
+                Rect().fill("#ff8800").frame(width: 40, height: 24).blend("screen")
+            }.transition("|fade/0.2/linear")
+        }
+    }
+'''))
     replay_exit(swift, native, "timed exit", group("meta structuralAnimation = 0.2", ""))
     replay_exit(swift, native, "resize before the parent first appears", '''state phase = 0
 on show() { withAnimation(0.25) { phase += 1 } }

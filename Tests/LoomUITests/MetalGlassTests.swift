@@ -1029,15 +1029,9 @@ extension MetalGlassTests {
         spin()
         let group = try XCTUnwrap(layer(view, id: "glass")?.surface?.metalGlass?.group)
         let before = group.draws
-        #if !LOOM_NO_SWIFT_ENGINE
-        let motions = view.renderer.motionRenders
-        #endif
         XCTAssertGreaterThan(before, 0)
         set(view, "x", .int(150))
         spin()
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertGreaterThan(view.renderer.motionRenders, motions)
-        #endif
         XCTAssertEqual(group.draws, before + 1)
         set(view, "x", .int(160))
         spin()

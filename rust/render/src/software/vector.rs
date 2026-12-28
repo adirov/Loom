@@ -48,6 +48,7 @@ impl Painter<'_> {
             pictures: self.pictures,
             shades: None,
             scale: self.scale,
+            fade: self.fade,
             rounded_clip: self.rounded_clip,
             transformed: self.transformed,
             projected: self.projected,

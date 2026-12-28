@@ -594,7 +594,7 @@ impl<'a> Host<'a> {
             let (function, args, kind) = match effect {
                 Effect::Subscribe { function, args, .. } => (*function, args, "source"),
                 Effect::Await { function, args, .. } => (*function, args, "async"),
-                Effect::Action { function, args } => (*function, args, "action"),
+                Effect::Action { function, args, .. } => (*function, args, "action"),
                 _ => continue,
             };
             let name = session

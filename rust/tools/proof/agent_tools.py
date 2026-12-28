@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare `loomc tool loom_tree|loom_why|loom_query|loom_budget` of the Rust build with the Rust commands `tree`, `query` and `budget` (already proven against Swift by proof/tree.py, query.py and budget.py) on the screens of the repository: stdout, stderr and the exit status. The Swift loomc of Linux has none of these four tools and none of these commands (they are macOS-only), so the macOS commands are the reference behind them.")
@@ -19,7 +20,7 @@ repo = Path(__file__).resolve().parents[3]
 out = args.out.resolve()
 root = out / "repo"
 folder = root / "packages/Proof/Sources/Proof/Loom"
-overrides = out / "overrides"
+overrides = root / "overrides"
 if root.exists():
     shutil.rmtree(root)
 folder.mkdir(parents=True)
@@ -149,7 +150,13 @@ def run(argv, extra=()):
 
 
 def tool(name, call):
-    return run(["tool", name, json.dumps(call)], ["--overrides", str(overrides)])
+    argv = ["tool", name, json.dumps(call)]
+    if name != "loom_ast":
+        return run(argv, ["--overrides", str(overrides)])
+    with tempfile.TemporaryDirectory(dir=out) as isolated:
+        if call["id"] in changed:
+            shutil.copy2(overrides / f"{call['id']}.loom", isolated)
+        return run(argv, ["--overrides", isolated])
 
 
 def reference(name, call):

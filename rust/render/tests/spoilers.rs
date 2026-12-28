@@ -98,6 +98,22 @@ fn dust_nobody_sees_asks_for_no_frame() {
 }
 
 #[test]
+fn words_beyond_the_last_line_ask_for_no_frame() {
+    let source = r#"
+state lines = 1
+on turn() { lines = 3 - lines }
+Text(spans: [["text": "Hello\n"], ["text": "secret", "spoiler": true]]).lineLimit(lines)
+"#;
+    assert_eq!(wakes(source, Stage::at(5.), 3), [None, DUST, None, DUST]);
+    assert_eq!(wake(&format!("{HIDDEN}.lineLimit(1)")), DUST);
+    assert_eq!(wake(r#"Text("🦆\n||later||").markdown("rich").lineLimit(1)"#), None);
+    assert_eq!(wake(r#"Text("🦆\n||later||").markdown("rich").lineLimit(1).truncation(.middle)"#), DUST);
+    assert_eq!(wake(r#"Text("one\n||two||\n||later||").markdown("rich").lineLimit(2)"#), DUST);
+    assert_eq!(wake(r#"Text(spans: [["text": "||first||\n"], ["text": "later", "spoiler": true]]).markdown("rich").lineLimit(1)"#), DUST);
+    assert_eq!(wake(r#"Text(spans: [["text": "\n", "image": "star"], ["text": "secret", "spoiler": true]]).lineLimit(1)"#), DUST);
+}
+
+#[test]
 fn opened_words_ask_for_no_frame() {
     let source = r#"
 state hides = true

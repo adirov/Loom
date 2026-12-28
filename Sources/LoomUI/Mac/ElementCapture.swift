@@ -273,7 +273,6 @@ public enum LoomLayerSnapshot {
             }
             return hasContent
         }
-        #if LOOM_NO_SWIFT_ENGINE
         guard rect.size.width >= 1, rect.size.height >= 1, let size = LoomRuntimeLimits.bitmap(width: rect.width, height: rect.height, scale: scale) else { return nil }
         var picture = LoomPictureDrawing(size: CGSize(width: size.width, height: size.height))
         picture.transform = CGAffineTransform(scaleX: scale, y: scale)
@@ -284,10 +283,6 @@ public enum LoomLayerSnapshot {
             return grid
         }
         return readable ? pixels?.grid.image : nil
-        #else
-        guard let context = bitmap(rect.size, scale: scale) else { return nil }
-        return composite { context.setAlpha($2); context.draw($0, in: $1) } ? context.makeImage() : nil
-        #endif
     }
 
     public static func containsMask(_ layer: CALayer) -> Bool { layer.mask != nil || layer.sublayers?.contains(where: containsMask) == true }

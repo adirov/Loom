@@ -40,6 +40,7 @@ const SURFACE: Surface = Surface {
     },
     now: 0.,
     reduces_motion: false,
+    rests: false,
     reduces_transparency: false,
     inactive: false,
     fields: loom_runtime::controls::field_style::FieldHost::PLAIN,

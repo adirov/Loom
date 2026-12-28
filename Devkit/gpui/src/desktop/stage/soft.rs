@@ -231,6 +231,20 @@ const MAX_SCRATCH_KEY: usize = 4096;
 
 impl Layers {
     #[cfg(test)]
+    pub(super) fn held_pictures(&self) -> Vec<gpui::ImageId> {
+        self.held.values().map(|held| held.image.id).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_things(&self) -> [usize; 13] {
+        let sources = &self.sources;
+        [
+            self.held.len(), self.turned.len(), self.lenses.len(), self.stencils.len(), self.canvases.len(), self.flats.len(), sources.pictures.len(),
+            sources.stretched.len(), sources.shadows.len(), sources.alpha_shadows.len(), self.glyphs.len(), self.sprites.len(), self.slid.len(),
+        ]
+    }
+
+    #[cfg(test)]
     pub(super) fn cached_held_pictures(&self) -> usize {
         self.held.len()
     }
@@ -319,6 +333,16 @@ impl Layers {
         self.softened[0].clear();
         self.drawn.clear();
         self.clips.clear();
+    }
+
+    pub(super) fn begin_step(&mut self, page: &mut Self) {
+        self.begin();
+        (self.turns, self.softened) = Default::default();
+        std::mem::swap(&mut self.read_areas, &mut page.read_areas);
+    }
+
+    pub(super) fn end_step(&mut self, page: &mut Self) {
+        std::mem::swap(&mut self.read_areas, &mut page.read_areas);
     }
 
     pub(super) fn record(&mut self, holds: bool, item: usize, contours: &Rc<Contours>) {

@@ -497,6 +497,8 @@ pub enum Effect {
         function: u32,
         args: Vec<Value>,
         deadline: f64,
+        #[cfg(feature = "probe")]
+        clock_order: u64,
     },
     CancelAwait {
         request: u64,
@@ -505,6 +507,8 @@ pub enum Effect {
     Action {
         function: u32,
         args: Vec<Value>,
+        #[cfg(feature = "probe")]
+        clock_order: u64,
     },
     Emit {
         name: StringId,
@@ -515,7 +519,21 @@ pub enum Effect {
         function: u32,
         args: Vec<Value>,
         generation: u64,
+        #[cfg(feature = "probe")]
+        clock_order: u64,
     },
+}
+
+#[cfg(feature = "probe")]
+impl Effect {
+    pub fn clock_order(&self) -> u64 {
+        match self {
+            Self::Action { clock_order, .. }
+            | Self::Await { clock_order, .. }
+            | Self::Subscribe { clock_order, .. } => *clock_order,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -567,17 +585,28 @@ impl Effect {
                 function,
                 ref args,
                 deadline,
+                #[cfg(feature = "probe")]
+                clock_order,
             } => Self::Await {
                 request,
                 branch,
                 function,
                 args: copy(args)?,
                 deadline,
+                #[cfg(feature = "probe")]
+                clock_order,
             },
             Self::CancelAwait { request, branch } => Self::CancelAwait { request, branch },
-            Self::Action { function, ref args } => Self::Action {
+            Self::Action {
+                function,
+                ref args,
+                #[cfg(feature = "probe")]
+                clock_order,
+            } => Self::Action {
                 function,
                 args: copy(args)?,
+                #[cfg(feature = "probe")]
+                clock_order,
             },
             Self::Emit { name, ref args } => Self::Emit {
                 name,
@@ -588,11 +617,15 @@ impl Effect {
                 function,
                 ref args,
                 generation,
+                #[cfg(feature = "probe")]
+                clock_order,
             } => Self::Subscribe {
                 slot,
                 function,
                 args: copy(args)?,
                 generation,
+                #[cfg(feature = "probe")]
+                clock_order,
             },
         })
     }

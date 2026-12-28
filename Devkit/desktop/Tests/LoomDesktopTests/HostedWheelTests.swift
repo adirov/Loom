@@ -38,7 +38,8 @@ final class HostedWheelTests: HostedStageTestCase {
         return view
     }
 
-    private func show(_ view: LoomView) {
+    private func show(_ view: LoomView, asPage: Bool = false) {
+        if asPage { hosted["page"] = view }
         window.root.addSubview(view)
         view.updateNow()
         draw(3)
@@ -46,8 +47,7 @@ final class HostedWheelTests: HostedStageTestCase {
 
     private func page(_ rows: [String: String], height: Int = 200, around: String = "") throws -> Element {
         let view = try load("ScrollView { VStack(spacing: 0) { for i in range(10) { Media(\"r\\(i)\").fillWidth().frame(height: \(height))\(around) } } }.fillWidth().fillHeight().id(\"page\")", rows)
-        hosted["page"] = view
-        show(view)
+        show(view, asPage: true)
         return try XCTUnwrap(view.element(id: "page"))
     }
 
@@ -183,8 +183,7 @@ final class HostedWheelTests: HostedStageTestCase {
 
     private func mixed(_ first: String) throws -> (page: Element, list: Element) {
         let view = try load("ScrollView { VStack(spacing: 0) { \(first).fillWidth().frame(height: 120); Rect().fillWidth().frame(height: 60); Media(\"list\").fillWidth().frame(height: 300); Rect().fillWidth().frame(height: 900) } }.fillWidth().fillHeight().id(\"page\")", ["text": "Text(\"row\")", "list": Self.list])
-        hosted["page"] = view
-        show(view)
+        show(view, asPage: true)
         return (try XCTUnwrap(view.element(id: "page")), try XCTUnwrap(hosted["list"]?.element(id: "list")))
     }
 
@@ -272,8 +271,7 @@ final class HostedWheelTests: HostedStageTestCase {
     func testEveryViewThatHeardAGestureBeginHearsItsEnd() throws {
         for end in [LoomEventPhase.ended, .cancelled] {
             let view = try load("Media(\"row\").fillWidth().fillHeight()", ["row": "Text(\"row\")"])
-            hosted["page"] = view
-            show(view)
+            show(view, asPage: true)
             var phases: [String: [LoomEventPhase]] = [:]
             for name in ["row", "page"] {
                 hosted[name]?.onUnconsumedScrollWheel = { event in
@@ -404,18 +402,21 @@ final class HostedWheelTests: HostedStageTestCase {
         XCTAssertEqual(frames, 0)
     }
 
-    func testAPageWithPartsAboveItsRowHearsAWheelOnce() throws {
-        let view = try load("ZStack(alignment: .topLeading) { Media(\"row\").fillWidth().fillHeight(); Rect().fill(\"#ff0000\").frame(width: 200, height: 200).onTap { emit(\"tap\") }.aboveNatives() }.fillWidth().fillHeight()", ["row": "Text(\"row\")"])
-        view.passesThroughNonInteractive = true
-        hosted["page"] = view
-        show(view)
-        try listen("page", false)
+    private func checkWheelOrder(in view: LoomView, _ expected: [String], pageTakesWheel: Bool, line: UInt = #line) throws {
+        show(view, asPage: true)
+        try listen("page", pageTakesWheel)
         try listen("row", false)
         for precise in [false, true] {
             heard = []
             wheel(-20, precise: precise)
-            XCTAssertEqual(heard, ["page"])
+            XCTAssertEqual(heard, expected, line: line)
         }
+    }
+
+    func testAPageWithPartsAboveItsRowHearsAWheelOnce() throws {
+        let view = try load("ZStack(alignment: .topLeading) { Media(\"row\").fillWidth().fillHeight(); Rect().fill(\"#ff0000\").frame(width: 200, height: 200).onTap { emit(\"tap\") }.aboveNatives() }.fillWidth().fillHeight()", ["row": "Text(\"row\")"])
+        view.passesThroughNonInteractive = true
+        try checkWheelOrder(in: view, ["page"], pageTakesWheel: false)
     }
 
     func testAWheelAsksOnlyTheNativeViewsOfTheRowUnderIt() throws {
@@ -508,15 +509,7 @@ final class HostedWheelTests: HostedStageTestCase {
 
     func testTheFallbackOfThePageHearsAWheelOnceAfterTheRow() throws {
         let view = try load("Media(\"row\").fillWidth().fillHeight()", ["row": "Text(\"row\")"])
-        hosted["page"] = view
-        show(view)
-        try listen("page", true)
-        try listen("row", false)
-        for precise in [false, true] {
-            heard = []
-            wheel(-20, precise: precise)
-            XCTAssertEqual(heard, ["row", "page"])
-        }
+        try checkWheelOrder(in: view, ["row", "page"], pageTakesWheel: true)
         XCTAssertFalse(stage.endScroll(.ended))
         heard = []
         XCTAssertTrue(stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -5))

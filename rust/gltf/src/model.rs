@@ -677,8 +677,8 @@ impl Parts {
 
 fn taken(
     meshes: &mut [Mesh],
-    clips: &[animation::Clip],
-    morphs: &[morph::MorphClip],
+    clips: &mut [animation::Clip],
+    morphs: &mut [morph::MorphClip],
 ) -> Vec<Block> {
     fn floats(blocks: &mut Vec<Block>, values: Vec<f32>) {
         if !values.is_empty() {
@@ -710,17 +710,27 @@ fn taken(
         }
     }
     for clip in clips {
-        for (_, t) in &clip.tracks {
+        for (_, t) in &mut clip.tracks {
             floats(&mut blocks, t.times.to_vec());
-            for v in &t.values {
-                floats(&mut blocks, v.clone());
+            if let Some(track) = std::sync::Arc::get_mut(t) {
+                for v in &mut track.values {
+                    floats(&mut blocks, std::mem::take(v));
+                }
+            } else {
+                for v in &t.values {
+                    floats(&mut blocks, v.clone());
+                }
             }
         }
     }
     for clip in morphs {
-        for (_, track) in &clip.tracks {
+        for (_, track) in &mut clip.tracks {
             floats(&mut blocks, track.times.to_vec());
-            floats(&mut blocks, track.weights.clone());
+            if let Some(inner) = std::sync::Arc::get_mut(track) {
+                floats(&mut blocks, std::mem::take(&mut inner.weights));
+            } else {
+                floats(&mut blocks, track.weights.clone());
+            }
         }
     }
     blocks
@@ -1056,8 +1066,8 @@ fn build_payload(
     if meshes.is_empty() {
         return Err(Malformed("model has no triangle meshes".into()));
     }
-    let clips = animations.clips(&mut builder.store, &skeleton, limits)?;
-    let morphs = bindings.clips(
+    let mut clips = animations.clips(&mut builder.store, &skeleton, limits)?;
+    let mut morphs = bindings.clips(
         &animations,
         &clips,
         &mut builder.store,
@@ -1118,7 +1128,7 @@ fn build_payload(
         })?;
     }
     let blocks = if is_apart {
-        taken(&mut meshes, &clips, &morphs)
+        taken(&mut meshes, &mut clips, &mut morphs)
     } else {
         Vec::new()
     };

@@ -8,8 +8,3 @@ public enum VM {
 
     static func string(_ s: String) -> Value { s.utf8.count <= stringLimit ? .string(s) : .null }
 }
-
-package final class VMStack {
-    var expressions: [Expr] = []
-    package init() {}
-}

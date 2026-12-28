@@ -1114,12 +1114,6 @@ struct ModelPreviewReader {
         return data.count - offset
     }
 
-    func canFit(count: Int, minBytesPerItem: Int) -> Bool {
-        guard count >= 0, minBytesPerItem >= 0 else { return false }
-        let (needed, overflow) = count.multipliedReportingOverflow(by: minBytesPerItem)
-        return !overflow && needed <= remainingBytes
-    }
-
     func canFit(sections: [(count: Int, stride: Int)]) -> Bool {
         var available = remainingBytes
         for section in sections {

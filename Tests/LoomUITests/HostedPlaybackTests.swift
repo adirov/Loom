@@ -478,7 +478,6 @@ final class HostedPlaybackTests: XCTestCase {
             let scroller = try XCTUnwrap(view.firstScroll())
             var random = SystemRandomNumberGenerator()
             var playing: Set<Int> = []
-            var kept = 0
             for step in 0 ..< 400 {
                 now += 1.0 / 120
                 if step % 23 == 22 {
@@ -488,10 +487,8 @@ final class HostedPlaybackTests: XCTestCase {
                 if step % 17 == 16 {
                     set(view, "big", .int(rows[Int.random(in: 0 ..< 60, using: &random)]))
                 }
-                let slack = view.renderer.activeSlack
                 view.scroll(scroller, by: CGFloat(Int.random(in: -6 ... 14, using: &random)))
                 view.refreshInlinePlayback()
-                if let slack, slack === view.renderer.activeSlack { kept += 1 }
                 let visible = view.visibleRect
                 let near = visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5))
                 var current: Set<Int> = []
@@ -508,8 +505,7 @@ final class HostedPlaybackTests: XCTestCase {
                 }
                 playing = current
             }
-            if hasSwiftDisplay { XCTAssertGreaterThan(kept, 100) }
-            else { XCTAssertTrue(view.rustPage?.isLive == true); XCTAssertNil(view.renderer.activeSlack) }
+            XCTAssertTrue(view.rustPage?.isLive == true); XCTAssertNil(view.renderer.activeSlack)
             now += LoomHostedPace.hold + 0.2
             view.refreshInlinePlayback()
             for host in view.renderer.playingHosts where host.convert(host.bounds, to: view.layer).intersects(view.visibleRect) {

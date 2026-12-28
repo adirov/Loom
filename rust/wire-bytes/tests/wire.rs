@@ -2,8 +2,8 @@ mod answers;
 
 use loom_wire_bytes::json::{Number, NumberMode, Scanner};
 use loom_wire_bytes::{
-    InflateScratch, adler32, crc32, decode_base64, decode_zstandard, inflate_raw, inflate_zlib,
-    sha256, xxhash64,
+    InflateBounds, InflateScratch, ROOM, adler32, crc32, decode_base64, decode_zstandard,
+    inflate_raw, inflate_raw_bounded, inflate_raw_bounded_into, inflate_zlib, sha256, xxhash64,
 };
 
 const ZLIB: &str =
@@ -255,5 +255,284 @@ fn recorded_inputs_keep_the_answers_of_swift() {
         let found =
             answers::answer(kind, option, &input).map(|output| hex(&crc32(&output).to_be_bytes()));
         assert_eq!(found, expected, "{line}");
+    }
+}
+
+#[test]
+fn bounded_inflate_reports_consumed_finished_and_enforces_limits() {
+    let zlib = decode_base64(ZLIB.as_bytes()).unwrap();
+    let raw = &zlib[2..zlib.len() - 4];
+    let content = cells();
+    let with_tail = [raw, &[0xAA, 0xBB, 0xCC]].concat();
+
+    let whole = inflate_raw_bounded(&with_tail, InflateBounds::new(1024), 16);
+    assert!(whole.is_finished);
+    assert_eq!(whole.consumed, raw.len());
+    assert_eq!(whole.bytes, content);
+
+    let exact = inflate_raw_bounded(&with_tail, InflateBounds::new(content.len()), 0);
+    assert!(exact.is_finished);
+    assert_eq!(exact.consumed, raw.len());
+    assert_eq!(exact.bytes, content);
+
+    let tight = inflate_raw_bounded(&with_tail, InflateBounds::new(content.len() - 1), 0);
+    assert!(!tight.is_finished);
+    assert!(tight.bytes.is_empty());
+
+    let mut partial_bounds = InflateBounds::new(content.len() - 1);
+    partial_bounds.keeps_partial = true;
+    let partial = inflate_raw_bounded(&with_tail, partial_bounds, 0);
+    assert!(!partial.is_finished);
+    assert_eq!(partial.bytes, &content[..content.len() - 1]);
+
+    let mut scratch = InflateScratch::default();
+    let mut small = vec![0u8; 32 + ROOM];
+    let st_small = scratch.raw_bounded_into(&with_tail, &mut small, InflateBounds::new(1024));
+    assert!(!st_small.is_finished);
+    assert!(st_small.hit_limit);
+
+    let mut fit = vec![0u8; content.len() + ROOM];
+    let st_fit = inflate_raw_bounded_into(&with_tail, &mut fit, InflateBounds::new(1024));
+    assert!(st_fit.is_finished);
+    assert!(!st_fit.hit_limit);
+    assert_eq!(st_fit.written, content.len());
+    assert_eq!(st_fit.consumed, raw.len());
+    assert_eq!(&fit[..st_fit.written], content.as_slice());
+
+    let empty_block = [0u8, 0, 0, 0xFF, 0xFF];
+    let final_block = [1u8, 0, 0, 0xFF, 0xFF];
+    let mut three_blocks = Vec::new();
+    three_blocks.extend_from_slice(&empty_block);
+    three_blocks.extend_from_slice(&empty_block);
+    three_blocks.extend_from_slice(&final_block);
+    let mut b3 = InflateBounds::new(0);
+    b3.max_blocks = 3;
+    assert!(inflate_raw_bounded(&three_blocks, b3, 0).is_finished);
+    b3.max_blocks = 2;
+    assert!(!inflate_raw_bounded(&three_blocks, b3, 0).is_finished);
+}
+
+#[test]
+fn bounded_inflate_enforces_window_and_partial_output_on_truncation() {
+    let run = decode_base64(LONG_RUN.as_bytes()).unwrap();
+    let raw_run = &run[2..run.len() - 4];
+    let mut prev_len = 0usize;
+    let mut saw_non_empty = false;
+    for cut in 1..raw_run.len() {
+        let mut bounds = InflateBounds::new(1 << 16);
+        bounds.keeps_partial = true;
+        let partial = inflate_raw_bounded(&raw_run[..cut], bounds, 64);
+        assert!(!partial.is_finished);
+        assert!(partial.bytes.len() >= prev_len);
+        assert!(partial.bytes.iter().all(|&b| b == 0));
+        assert!(partial.consumed <= cut);
+        if !partial.bytes.is_empty() {
+            saw_non_empty = true;
+        }
+        prev_len = partial.bytes.len();
+    }
+    assert!(saw_non_empty && prev_len > 60_000);
+
+    let mut bits_stream = Vec::new();
+    let mut held = 0u64;
+    let mut nbits = 0usize;
+    let mut total_bits = 0usize;
+    let mut put_counted = |val: u64, width: usize, out: &mut Vec<u8>| -> usize {
+        held |= val << nbits;
+        nbits += width;
+        while nbits >= 8 {
+            out.push(held as u8);
+            held >>= 8;
+            nbits -= 8;
+        }
+        total_bits += width;
+        total_bits
+    };
+    put_counted(1, 1, &mut bits_stream);
+    put_counted(1, 2, &mut bits_stream);
+    let mut milestones = Vec::new();
+    let mut produced = 0usize;
+    for step in 0..40 {
+        let end_bit = if step > 0 && step % 3 == 2 {
+            put_counted(0b100_0000, 7, &mut bits_stream);
+            produced += 3;
+            put_counted(0, 5, &mut bits_stream)
+        } else {
+            produced += 1;
+            put_counted(0b1000_1110, 8, &mut bits_stream)
+        };
+        milestones.push((end_bit, produced));
+    }
+    put_counted(0, 7, &mut bits_stream);
+    if nbits > 0 {
+        bits_stream.push(held as u8);
+    }
+    for cut in 1..bits_stream.len() {
+        let expected_count = milestones
+            .iter()
+            .rev()
+            .find(|&&(b, _)| b <= cut * 8)
+            .map_or(0, |&(_, c)| c);
+        for limit in [expected_count / 2, expected_count.saturating_sub(1), expected_count, 500] {
+            let mut bounds = InflateBounds::new(limit);
+            bounds.keeps_partial = true;
+            let partial = inflate_raw_bounded(&bits_stream[..cut], bounds, 16);
+            assert!(!partial.is_finished, "cut={cut} limit={limit}");
+            assert_eq!(
+                partial.bytes,
+                vec![b'A'; expected_count.min(limit)],
+                "cut={cut} limit={limit}"
+            );
+        }
+    }
+
+    let stored_block = |count: u16, is_last: bool| -> Vec<u8> {
+        let header = u8::from(is_last);
+        let mut out = vec![header];
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&(!count).to_le_bytes());
+        out.extend(std::iter::repeat_n(b'x', usize::from(count)));
+        out
+    };
+    let mut back_ref = stored_block(1000, false);
+    let mut bits = 0u64;
+    let mut count = 0usize;
+    let mut push = |val: u64, width: usize| {
+        bits |= val << count;
+        count += width;
+    };
+    push(1, 1);
+    push(1, 2);
+    push(0b100_0000, 7);
+    push(0b01001, 5);
+    push(231, 8);
+    push(0, 7);
+    for i in 0..count.div_ceil(8) {
+        back_ref.push((bits >> (i * 8)) as u8);
+    }
+    let mut b_small_win = InflateBounds::new(2000);
+    b_small_win.window = 512;
+    assert!(!inflate_raw_bounded(&back_ref, b_small_win, 2000).is_finished);
+    let mut b_big_win = InflateBounds::new(2000);
+    b_big_win.window = 1024;
+    let ok = inflate_raw_bounded(&back_ref, b_big_win, 2000);
+    assert!(ok.is_finished);
+    assert_eq!(ok.bytes.len(), 1003);
+
+    let mut zlib_small_win = vec![0x18, 0x19];
+    zlib_small_win.extend_from_slice(&back_ref);
+    zlib_small_win.extend_from_slice(&adler32(&ok.bytes).to_be_bytes());
+    assert_eq!(inflate_zlib(&zlib_small_win, 1003), Some(ok.bytes));
+}
+
+#[test]
+fn bounded_inflate_allows_declared_reserved_distances_and_rejects_emitted_ones() {
+    let build_block = |distance_count: usize, emit_reserved: bool| -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut held = 0u64;
+        let mut nbits = 0usize;
+        let mut put = |val: u64, width: usize| {
+            held |= val << nbits;
+            nbits += width;
+            while nbits >= 8 {
+                out.push(held as u8);
+                held >>= 8;
+                nbits -= 8;
+            }
+        };
+        let put_code = |code: u64, width: usize, put: &mut dyn FnMut(u64, usize)| {
+            for bit in (0..width).rev() {
+                put((code >> bit) & 1, 1);
+            }
+        };
+        put(1, 1);
+        put(2, 2);
+        put(258 - 257, 5);
+        put((distance_count - 1) as u64, 5);
+        put(15, 4);
+        let order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+        for sym in order {
+            put(if sym < 16 { 4 } else { 0 }, 3);
+        }
+        for sym in 0..258 {
+            let len = match sym {
+                65 => 1,
+                256 | 257 => 2,
+                _ => 0,
+            };
+            put_code(len, 4, &mut put);
+        }
+        for sym in 0..distance_count {
+            let len = if sym == 0 || sym == distance_count - 1 { 1 } else { 0 };
+            put_code(len, 4, &mut put);
+        }
+        put_code(0, 1, &mut put);
+        put_code(3, 2, &mut put);
+        put_code(u64::from(emit_reserved), 1, &mut put);
+        put_code(2, 2, &mut put);
+        if nbits > 0 {
+            out.push(held as u8);
+        }
+        out
+    };
+
+    for distance_count in [31usize, 32] {
+        let valid = build_block(distance_count, false);
+        assert_eq!(inflate_raw(&valid, 4), None);
+        let bounded = inflate_raw_bounded(&valid, InflateBounds::new(16), 16);
+        assert!(bounded.is_finished, "distance_count={distance_count}");
+        assert_eq!(bounded.bytes, b"AAAA");
+        let mut buf = vec![0u8; 16 + ROOM];
+        let st = inflate_raw_bounded_into(&valid, &mut buf, InflateBounds::new(16));
+        assert!(st.is_finished && &buf[..st.written] == b"AAAA");
+
+        let emitted = build_block(distance_count, true);
+        assert!(!inflate_raw_bounded(&emitted, InflateBounds::new(16), 16).is_finished);
+        let st_bad = inflate_raw_bounded_into(&emitted, &mut buf, InflateBounds::new(16));
+        assert!(!st_bad.is_finished);
+    }
+}
+
+#[test]
+fn failed_fast_loop_reports_updated_output_and_consumed_bytes() {
+    for bad_distance_code in [0b11111u64, 0b11110u64] {
+        let mut stream = Vec::new();
+        let mut held = 0u64;
+        let mut nbits = 0usize;
+        let mut put = |val: u64, width: usize, out: &mut Vec<u8>| {
+            held |= val << nbits;
+            nbits += width;
+            while nbits >= 8 {
+                out.push(held as u8);
+                held >>= 8;
+                nbits -= 8;
+            }
+        };
+        put(1, 1, &mut stream);
+        put(1, 2, &mut stream);
+        for _ in 0..40 {
+            put(0b1000_1110, 8, &mut stream);
+        }
+        let fail_byte_before = stream.len();
+        put(0b100_0000, 7, &mut stream);
+        put(bad_distance_code, 5, &mut stream);
+        for _ in 0..40 {
+            put(0b1000_1110, 8, &mut stream);
+        }
+        if nbits > 0 {
+            stream.push(held as u8);
+        }
+
+        let mut bounds = InflateBounds::new(1024);
+        bounds.keeps_partial = true;
+        let result = inflate_raw_bounded(&stream, bounds, 128);
+        assert!(!result.is_finished, "code={bad_distance_code}");
+        assert_eq!(result.bytes, vec![b'A'; 40], "code={bad_distance_code}");
+        assert!(
+            result.consumed >= fail_byte_before && result.consumed <= fail_byte_before + 3,
+            "code={bad_distance_code} consumed={} fail_byte_before={}",
+            result.consumed,
+            fail_byte_before
+        );
     }
 }

@@ -70,10 +70,9 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:] { didSet { noteRoutes() } }
     var presentationRoutesChanged = false
     var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var raisedHost: (() -> CALayer?)?, loweredHost: (() -> CALayer?)?, scrollRaisedHost: ((Element) -> CALayer?)?
+    var raisedHost: (() -> CALayer?)?
     var raisedClipsToRoot = true
     var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var raisedScrollHost: ((Element) -> CALayer?)?
     var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var overMedia = LoomOverMediaMarks() { didSet { noteRoutes() } }
     private(set) var routesRaised = false

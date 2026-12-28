@@ -13,7 +13,7 @@ final class RowHoverTests: RustPageTestCase {
         addTeardownBlock { LoomView.appIsActive = isActive }
     }
 
-    private func heard(look: String, isRust: Bool, _ play: (Hand) throws -> Void) throws -> [String] {
+    private func heard(look: String, _ play: (Hand) throws -> Void) throws -> [String] {
         let source = """
         state count = 60
         ScrollView { List(spacing: 0) { for i in range(count) key i {
@@ -21,7 +21,7 @@ final class RowHoverTests: RustPageTestCase {
         } } }.fillWidth().fillHeight()
         """
         var calls: [String] = []
-        _ = try playInEngine(isRust: isRust, source, size: CGSize(width: 200, height: 300)) { hand in
+        _ = try playPage(source, size: CGSize(width: 200, height: 300)) { hand in
             hand.view.tracksPointerInActiveApp = true
             hand.view.onEmit = { _, arguments in calls.append(arguments.map(\.text).joined(separator: " ")) }
             try play(hand)
@@ -39,12 +39,10 @@ final class RowHoverTests: RustPageTestCase {
 
     private func check(_ rows: [Int]? = nil, _ play: (Hand) throws -> Void, line: UInt = #line) throws {
         for look in Self.looks {
-            for isRust in [false, true] {
-                let calls = try heard(look: look, isRust: isRust, play), engine = "\(isRust ? "Rust" : "Swift") \(look)"
-                let entered = calls.filter { $0.hasSuffix("true") }.compactMap { $0.split(separator: " ").first.flatMap { Int($0) } }
-                XCTAssertEqual(calls, Array(entered.flatMap { ["\($0) true", "\($0) false"] }.dropLast()), engine, line: line)
-                if let rows { XCTAssertEqual(entered, rows, engine, line: line) } else { XCTAssertGreaterThan(entered.count, 2, "\(engine): \(calls)", line: line) }
-            }
+            let calls = try heard(look: look, play), engine = "\(look)"
+            let entered = calls.filter { $0.hasSuffix("true") }.compactMap { $0.split(separator: " ").first.flatMap { Int($0) } }
+            XCTAssertEqual(calls, Array(entered.flatMap { ["\($0) true", "\($0) false"] }.dropLast()), engine, line: line)
+            if let rows { XCTAssertEqual(entered, rows, engine, line: line) } else { XCTAssertGreaterThan(entered.count, 2, "\(engine): \(calls)", line: line) }
         }
     }
 

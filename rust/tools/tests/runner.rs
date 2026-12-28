@@ -750,6 +750,113 @@ test "split advances" {
 }
 
 #[test]
+fn advance_delivers_tied_timers_and_mock_replies_in_scheduling_order() {
+    let dir = std::env::temp_dir().join(format!("loom-clock-order-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("ordering.loom");
+    fs::write(
+        &page,
+        r#"import haptic
+import time
+state trace = ""
+state handle = nil
+on mockFirst() {
+    haptic.tap("same")
+    after(0.01) { trace += "T" }
+}
+on timerFirst() {
+    after(0.01) { trace += "T" }
+    haptic.tap("pair")
+}
+on interleaved() {
+    after(0.01) { trace += "A" }
+    haptic.tap("same")
+    after(0.01) { trace += "B" }
+}
+on repeating() {
+    every(0.01) { trace += "T" }
+    haptic.tap("repeat")
+}
+on cancel() {
+    haptic.tap("cancel")
+    handle = after(0.01) { trace += "T" }
+}
+on immediate() {
+    after(0.01) { trace += "A"; haptic.tap("zero") }
+    after(0.01) { trace += "B" }
+}
+on timerThenTimeout() {
+    after(0.01) { trace += "T" }
+    try {
+        await(timeout: 0.01) time.sleep(50)
+    } catch err {
+        trace += "X"
+    }
+}
+on waitThenTimer() {
+    handle = after(0.01) { trace += "T" }
+}
+on waitFirst(timeout, delay) {
+    try {
+        await(timeout: timeout) time.sleep(delay)
+        trace += "R"
+    } catch err {
+        trace += "X"
+    }
+}
+on ack() { trace += "M" }
+on first() { trace += "1" }
+on second() { trace += "2" }
+on stop() { handle.cancel(); trace += "M" }
+Text(trace)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("mock.json"),
+        r#"{"libraries":{"haptic.tap":{"byArgument":{
+            "same":{"reply":{"handler":"ack","delayMs":10}},
+            "pair":{"replies":[{"handler":"first","delayMs":10},{"handler":"second","delayMs":10}]},
+            "repeat":{"reply":{"handler":"ack","delayMs":20}},
+            "cancel":{"reply":{"handler":"stop","delayMs":10}},
+            "zero":{"reply":{"handler":"ack","delayMs":0}}
+        }}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("test.loom"),
+        r#"test "mock registered first" { handle("mockFirst") advance(10) expect(trace == "MT") }
+test "timer before two mock replies" { handle("timerFirst") advance(10) expect(trace == "T12") }
+test "mock between timers" { handle("interleaved") advance(10) expect(trace == "AMB") }
+test "repeat requeues after mock" { handle("repeating") advance(20) expect(trace == "TMT") }
+test "mock cancels same-deadline timer" { handle("cancel") advance(10) expect(trace == "M") }
+test "zero delay follows already queued timer" { handle("immediate") advance(10) expect(trace == "ABM") }
+test "timer before await timeout" {
+    handle("timerThenTimeout")
+    advance(10)
+    expect(trace == "TX")
+}
+test "timeout before equal timer and reply" {
+    handle("waitFirst", args: [0.01, 10])
+    handle("waitThenTimer")
+    advance(10)
+    expect(trace == "XT")
+}
+test "sleep reply before equal timer" {
+    handle("waitFirst", args: [0.05, 10])
+    handle("waitThenTimer")
+    advance(10)
+    expect(trace == "RT")
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&page, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "9 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
 fn advance_counts_all_timer_firings_at_a_shared_deadline() {
     let dir = std::env::temp_dir().join(format!("loom-timer-budget-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

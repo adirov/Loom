@@ -3,7 +3,7 @@ use super::{
 };
 use crate::{
     list::{Command, Picture, frame_ok},
-    runtime::{DisplayLayer, Pose, layer_pose},
+    runtime::{DisplayLayer, Pose},
 };
 pub use loom_pixels::Image as Bitmap;
 
@@ -29,10 +29,10 @@ impl Painter<'_> {
             return Err(Unsupported("picture"));
         }
         let resources = self.runtime.resources;
+        if self.own_pose(layer) != Pose::default() {
+            return Err(Unsupported("transformed picture"));
+        }
         if let Some(layout) = resources.layout() {
-            if layer_pose(layout, layer) != Pose::default() {
-                return Err(Unsupported("transformed picture"));
-            }
             if crate::clip::fractional_layer(layout, layer.element, frame, self.scale) {
                 return Err(Unsupported("picture between pixels"));
             }

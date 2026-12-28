@@ -8,7 +8,6 @@ import XCTest
 
 final class DocumentModalMorphTests: HeldMotionTestCase {
     private typealias Source = TestMorphSourceView
-    private typealias Page = TestTrackedPage
     private typealias LandingSource = TestLiveLandingSource
 
     private final class Morph: LoomDocumentModalMorphing {

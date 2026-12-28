@@ -206,10 +206,16 @@ pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) ->
         let item = page.snapshot().ok()?.session.instances().get(at)?;
         w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
         if item.kind == Kind::TextField as u8 { continue }
-        let found = ancestry(&page.snapshot().ok()?, at)?;
+        let mut found = ancestry(&page.snapshot().ok()?, at)?;
         let mut frame = page.inspected_frame(at as u32).ok()?;
         let layout = page.snapshot().ok()?.layout;
-        let pad = layout.insets(layout.element(at)?);
+        let element = layout.element(at)?;
+        let pad = layout.insets(element);
+        let lift = layout.lifted_offset(element);
+        if let Some(offset) = lift {
+            found.shift[0] += offset.x;
+            found.shift[1] += offset.y;
+        }
         frame.x += found.shift[0] + pad.leading;
         frame.y += found.shift[1] + pad.top;
         frame.width = (frame.width - pad.horizontal()).max(0.);
@@ -221,7 +227,7 @@ pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) ->
         w.u32(item.node.0)?;
         w.put(&pin(session, at).to_le_bytes())?;
         w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
-        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2)?;
+        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3)?;
         w.count(found.scrolls.len())?;
         for scroll in found.scrolls { w.u32(scroll)?; }
         w.count(clips.len())?;

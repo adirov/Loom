@@ -2,6 +2,17 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
+extension LoomHostWindow {
+    fileprivate var currentFocus: LoomFocusReturn { LoomFocusReturn(focusTarget, host: focusedHost) }
+    public func focusRestorer() -> () -> Bool {
+        let saved = currentFocus
+        return { [weak self] in
+            guard let self, let target = saved.target(in: self, allowing: { _ in true }) else { return false }
+            return self.focus(target)
+        }
+    }
+}
+
 public protocol LoomMorphLiveLandingSource: AnyObject {
     var morphLandingLayer: LoomPlatformLayer? { get }
 }
@@ -229,21 +240,15 @@ public final class LoomDocumentModal: NSObject {
     public var size: CGSize { contentSize }
 
     init(content: LoomDocumentModalContent, stage: LoomModalStage, animated: Bool, isOverlay: Bool, appear: LoomModalView.Appear, morphSnapshot: (image: LoomPixelImage, screenRect: CGRect)?, hostState: AnyObject?) {
-        self.stage = stage
-        self.hostState = hostState
-        self.appear = appear
-        self.morphSnapshot = morphSnapshot
-        self.content = content
-        self.animated = animated
-        self.isOverlay = isOverlay
-        let traits = content.modalTraits
-        let bindings = Self.bindings(traits, overlay: isOverlay)
+        (self.stage, self.hostState, self.content) = (stage, hostState, content)
+        (self.appear, self.morphSnapshot) = (appear, morphSnapshot)
+        (self.animated, self.isOverlay) = (animated, isOverlay)
+        let traits = content.modalTraits, bindings = Self.bindings(traits, overlay: isOverlay)
         blocksContentInteraction = bindings["blocks"] == .bool(true)
         let root = Self.root(stage.bounds ?? content.modalFrame, stage, content)
         content.modalFrame = root.frame("initial")
         let rootFrame = root.frame("rect")
-        let chrome = content.modalChrome(bounds: rootFrame.size)
-        rootView = LoomDocumentModalView(frame: rootFrame, chrome: chrome)
+        rootView = LoomDocumentModalView(frame: rootFrame, chrome: content.modalChrome(bounds: rootFrame.size))
         rootView.isPassivePreview = bindings["preview"] == .bool(true)
         contentSize = content.modalSize
         super.init()
@@ -295,8 +300,7 @@ public final class LoomDocumentModal: NSObject {
     }
 
     private static func focusOwner(_ host: LoomFocusHost?) -> AnyObject? {
-        if let input = (host as? LoomView)?.documentTextInput { return input }
-        return host
+        (host as? LoomView)?.documentTextInput ?? host
     }
 
     private var activeModal: LoomDocumentModal? {
@@ -307,13 +311,9 @@ public final class LoomDocumentModal: NSObject {
         host.isInside(rootView.view) || content.map { host.isInside($0.view) } == true
     }
 
-    private var currentFocus: LoomFocusReturn {
-        LoomFocusReturn(stage.window.focusTarget, host: stage.window.focusedHost)
-    }
-
     private var canReturnFocus: Bool {
         guard let target = stage.window.focusTarget, target !== stage.window else { return true }
-        return currentFocus.host.map(contains) == true
+        return stage.window.currentFocus.host.map(contains) == true
     }
 
     private func returnFocus() {
@@ -625,7 +625,7 @@ public final class LoomDocumentModal: NSObject {
             startMorph(from: sourceRect, image: morphStaticSource.image, cornerRadius: 0, corners: LoomModalMorph.allCorners)
         }
         presentation.reveal(standalone: revealStandaloneContent, passive: rootView.isPassivePreview, focusController: { controller in
-            previousFocus = currentFocus
+            previousFocus = stage.window.currentFocus
             previousOwner = Self.focusOwner(previousFocus?.host)
             stage.focus(controller ? content.modalFirstResponder() : nil)
         }, didAppear: content.modalDidAppear, background: revealBackground,

@@ -401,7 +401,7 @@ fn command_using(
 ) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend(["--scenario", "--all"]);
-    let parsed = Arguments::parse("shot", args, &options, &["--dark", "--rtl"])?;
+    let parsed = Arguments::parse("shot", args, &options, &["--dark", "--rtl", "--tree"])?;
     let all = parsed.values.get("--all");
     let selected = parsed.values.get("--scenario").copied();
     let dark = parsed.flags.contains("--dark");
@@ -412,7 +412,8 @@ fn command_using(
             "--all renders every scenario in both themes; leave out --scenario and --dark".into(),
         );
     }
-    let include_tree = std::env::var("LOOM_SHOT_TREE").as_deref() == Ok("1");
+    let include_tree =
+        parsed.flags.contains("--tree") || std::env::var("LOOM_SHOT_TREE").as_deref() == Ok("1");
     let configured = parsed.runtime_environment()?;
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;

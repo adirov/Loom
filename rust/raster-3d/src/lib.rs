@@ -391,15 +391,33 @@ impl Renderer {
         let top = rest.bands.start * BAND;
         let bottom = (next * BAND).min(frame.height);
         let pass = Pass { frame, scene: &rest.scene };
-        if !rest.raw.is_empty() {
-            self.pixels.copy_from_slice(&rest.raw);
-        }
         let rows = top * frame.width * 4..bottom * frame.width * 4;
-        self.lanes[0].draw(&pass, top, &mut self.pixels[rows.clone()], &mut [], &mut []);
-        if !rest.raw.is_empty() {
-            rest.raw[rows.clone()].copy_from_slice(&self.pixels[rows]);
+        let has_sprites =
+            rest.scene.detail.sprites_behind.is_some() || rest.scene.detail.sprites_in_front.is_some();
+        if has_sprites {
+            if !rest.raw.is_empty() {
+                self.pixels.copy_from_slice(&rest.raw);
+            }
+            self.lanes[0].draw(&pass, top, &mut self.pixels[rows.clone()], &mut [], &mut []);
+            if !rest.raw.is_empty() {
+                rest.raw[rows.clone()].copy_from_slice(&self.pixels[rows.clone()]);
+            }
+            Self::finish(&mut self.vignette, &rest.scene, frame.width, frame.height, &mut self.pixels)?;
+        } else {
+            self.lanes[0].draw(&pass, top, &mut self.pixels[rows.clone()], &mut [], &mut []);
+            if !rest.raw.is_empty() {
+                rest.raw[rows.clone()].copy_from_slice(&self.pixels[rows.clone()]);
+            }
+            Self::finish_rows(
+                &mut self.vignette,
+                &rest.scene,
+                frame.width,
+                frame.height,
+                top,
+                bottom,
+                &mut self.pixels[rows],
+            )?;
         }
-        Self::finish(&mut self.vignette, &rest.scene, frame.width, frame.height, &mut self.pixels)?;
         rest.bands.start = next;
         self.refinement = (!rest.bands.is_empty()).then_some(rest);
         Ok(self.image())
@@ -575,6 +593,26 @@ impl Renderer {
         }
         Self::finish(&mut self.vignette, scene, width, height, pixels)?;
         self.unfiltered = unfiltered.then_some(mode);
+        Ok(())
+    }
+
+    fn finish_rows(
+        vignette: &mut vignette::Vignette,
+        scene: &Scene,
+        width: usize,
+        height: usize,
+        top: usize,
+        bottom: usize,
+        pixels: &mut [u8],
+    ) -> Result<(), Error> {
+        let ascii = scene.view.ascii;
+        if !ascii && scene.view.vignette.is_finite() && scene.view.vignette > 0. {
+            if !vignette.apply_rows(scene.view.vignette, width, height, top, bottom, pixels) {
+                return Err(Error::Limit);
+            }
+        } else {
+            *vignette = Default::default();
+        }
         Ok(())
     }
 

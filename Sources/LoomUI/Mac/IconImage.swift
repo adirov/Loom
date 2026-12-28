@@ -14,8 +14,6 @@ private struct IconTintKey: Hashable {
 private let iconTintsLock = NSLock()
 private let iconTintsCache = LoomImageCache<IconTintKey>(byteLimit: 1024 * 1024, countLimit: 64)
 
-public typealias UIImage = NSImage
-
 public extension LoomImageTransform {
     static func undoOrientation(_ orientation: CGImagePropertyOrientation, of image: CGImage) -> CGImage? {
         undoOrientation(rawValue: orientation.rawValue, of: image)

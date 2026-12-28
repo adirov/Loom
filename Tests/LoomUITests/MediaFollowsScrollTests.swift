@@ -260,45 +260,6 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         }
     }
 
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testEmptyScrollSyncConsumesDiscardedWalksBeforeFullSync() throws {
-        let view = try makeView(follow: true, native: false, hosted: true)
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let hostedLayers = try XCTUnwrap(view.hostedLayers)
-        XCTAssertTrue(view.renderer.controls.isEmpty)
-        XCTAssertTrue(view.mediaContainers.isEmpty)
-
-        for _ in 0..<3 {
-            view.renderer.hostedLayers = nil
-            view.renderer.detach(view.runtime.root)
-            view.renderer.render(view.runtime.root, removed: [], animation: 0)
-            XCTAssertFalse(view.renderer.walkedControls.isEmpty)
-            view.renderer.hostedLayers = hostedLayers
-            view.renderer.detach(view.runtime.root)
-
-            let offset = scroll.scrollOffset.y
-            view.scroll(scroll, by: -150)
-            XCTAssertEqual(scroll.scrollOffset.y, offset - 150)
-            XCTAssertTrue(view.renderer.controls.isEmpty)
-            XCTAssertTrue(view.renderer.walkedControls.isEmpty)
-        }
-
-        view.hostedLayers = nil
-        CATransaction.flush()
-
-        let hosted = rows(view)
-        XCTAssertFalse(hosted.isEmpty)
-        XCTAssertTrue(view.renderer.walkedControls.isEmpty)
-        let container = try XCTUnwrap(view.mediaContainers[ObjectIdentifier(scroll)])
-        for (element, row) in hosted {
-            let control = try XCTUnwrap(view.nativeControl(for: element) as? FollowRow)
-            XCTAssertEqual(control.updateCount, 1)
-            XCTAssertTrue(row.superview === container.document)
-            XCTAssertEqual(row.convert(row.bounds, to: view), view.rect(of: element))
-        }
-    }
-    #endif
-
     func testLiveResizeUpdatesFollowedNativesAfterScrollOnlySyncs() throws {
         let view = try makeView(follow: true, native: false)
         view.renderer.scale = 1
@@ -863,10 +824,6 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         let direct = try makeView(follow: true, native: false)
         direct.renderMargins = (0, 240)
         XCTAssertEqual(narrowFirst.renderMargins.keep, 240)
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(narrowFirst.renderer.prefetchSlack, direct.renderer.prefetchSlack)
-        XCTAssertEqual(direct.renderer.prefetchSlack, Renderer.defaultPrefetchSlack)
-        #endif
     }
 
     func testWithoutTheOptionMediaStayDirectSubviews() throws {

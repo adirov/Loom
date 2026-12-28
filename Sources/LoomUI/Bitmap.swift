@@ -125,8 +125,6 @@ public enum WindowColorSpace {
     }()
 
     public static let sRGB: CGColorSpace = LoomRasterSpace.sRGB
-    private static let deviceRGB: CGColorSpace = CGColorSpaceCreateDeviceRGB()
-
 }
 
 public let deviceColorSpace: CGColorSpace = {

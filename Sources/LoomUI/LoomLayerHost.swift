@@ -21,9 +21,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     let pipeline: LoomPipeline
     let content = LoomPlaneLayer.make()
-    #if LOOM_NO_SWIFT_ENGINE
     private lazy var page = LoomRustLayerPage(self)
-    #endif
     weak var foregroundSlot: LoomLayerHostSlot?, contentSlot: LoomLayerHostSlot?
     var renderer: any LoomRaisedLayerHost { pipeline.renderer }
     private var appliedTheme: LoomTheme
@@ -162,11 +160,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     private func refreshImageSizes() { if runtime.readsImageSizes { runtime.refreshEnvironment() } }
     func rebuild() {
         guard committed else { return }
-        #if LOOM_NO_SWIFT_ENGINE
         page.reset()
-        #else
-        pipeline.renderer.detach(runtime.root)
-        #endif
         LoomPipeline.touchSubtree(runtime.root)
         runtime.invalidateAllLayout()
         update(force: true)
@@ -183,22 +177,8 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         appliedTheme = next
         defer { refreshImageSizes() }
         applyBackground()
-        #if LOOM_NO_SWIFT_ENGINE
         textSystem.theme = next; textSystem.reset(); pipeline.renderer.theme = next
         if committed { page.reset(); update(force: true) }
-        #else
-        guard committed else { return pipeline.retheme(next, runtime: runtime, keepsLayout: false) }
-        switch LoomThemeChange(from: old, to: next).step(sameIdentity: next.identity == old.identity) {
-        case .recolor, .redraw:
-            LoomLayerTransaction.begin(animated: false)
-            let result = pipeline.recolor(next, root: runtime.root)
-            LoomLayerTransaction.commit()
-            if result.reshaped > 0 { update(force: true) }
-        case let .rebuild(keepsLayout):
-            pipeline.retheme(next, runtime: runtime, keepsLayout: keepsLayout)
-            update(force: true)
-        }
-        #endif
     }
 
     private func syncPlayback() {
@@ -222,23 +202,9 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         if size != layer.bounds.size { setBounds(size) }
         let pass = cycle.pass(force: force, needsLayout: result.needsLayout, removes: !result.removed.isEmpty, size: size, contentFrame: content.frame,
                               animation: result.animation, structuralAnimation: structuralAnimation)
-        #if LOOM_NO_SWIFT_ENGINE
         guard page.present(size, layout: pass.laysOut) else { return }
         if pass.laysOut { runtime.endInsertions() }
         if pass.renders || !result.changed.isEmpty { renderPasses += 1 }
-        #else
-        let renderer = pipeline.renderer
-        if pass.laysOut {
-            guard layoutEngine.placePage(runtime, in: size) else { return }
-            runtime.endInsertions()
-        }
-        if pass.renders || !renderer.renderMotion(result.changed, root: runtime.root, moved: nil) {
-            renderer.render(runtime.root, removed: result.removed, animation: pass.animation, explicit: pass.isExplicit,
-                            flushCurve: force ? nil : result.animationCurve, rootFrame: pass.resized ? CGRect(origin: .zero, size: size) : nil)
-            renderPasses += 1
-        }
-        if !renderer.raised.isEmpty { renderer.syncRaised(animation: pass.animation) }
-        #endif
         foregroundSlot?.align()
         if pipeline.renderer.hasPlayableMedia { syncPlayback() }
         let changedIntrinsic = cycle.commit(measured: measured)

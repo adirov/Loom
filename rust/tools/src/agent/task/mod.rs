@@ -28,6 +28,7 @@ struct Task<'a> {
     file: &'a Path,
     beside: &'a Path,
     env: &'a Environment,
+    component_error: Option<CompileError>,
     source: String,
     scenarios: Option<Scenarios>,
 }
@@ -326,6 +327,10 @@ impl<'a> Task<'a> {
         if !report.fits(0) {
             return Ok(report.stop("tokens"));
         }
+        if let Some(error) = self.component_error.take() {
+            let error = loom_compiler::parse(&self.source).err().unwrap_or(error);
+            return Err(describe(&error, self.file));
+        }
         let compiled = self
             .compile(&self.source)
             .map_err(|e| describe(&e, self.file))?;
@@ -465,6 +470,16 @@ fn whole(number: i64, key: &str) -> Result<i64> {
 
 /// `loom_task` for a screen of the host: the same run as `loomc task`, answered as a record.
 pub fn tool(id: &str, file: &Path, env: &Environment, args: &Value) -> Result<Record> {
+    tool_with_components(id, file, env, args, None)
+}
+
+pub(super) fn tool_with_components(
+    id: &str,
+    file: &Path,
+    env: &Environment,
+    args: &Value,
+    component_error: Option<CompileError>,
+) -> Result<Record> {
     use crate::protocol::Fields;
     let count = |key: &str, default: i64| -> Result<i64> {
         if !args.contains(key) {
@@ -486,6 +501,7 @@ pub fn tool(id: &str, file: &Path, env: &Environment, args: &Value) -> Result<Re
         file,
         beside: &beside,
         env,
+        component_error,
         source: read(file).unwrap_or_default(),
         scenarios: None,
     }
@@ -529,6 +545,7 @@ pub fn command(args: &[String]) -> Result<(String, bool)> {
             file: &path,
             beside: &beside,
             env: &config.env,
+            component_error: None,
             source: read(&path).unwrap_or_default(),
             scenarios: None,
         }

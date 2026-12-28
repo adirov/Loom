@@ -677,6 +677,65 @@ mod tests {
     use std::borrow::Cow;
 
     #[test]
+    fn search_matches_recorded_swift_character_offsets_and_membership() {
+        let recorded = include_bytes!("../../tests/fixtures/swift-search.bin");
+        let generator = |mut seed: u64| move |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % n
+        };
+        let mut next = generator(7);
+        let alphabet = [
+            "a", "й", "и\u{306}", "и", "\u{306}", "é", "e\u{301}", "e", "\u{301}", "K",
+            "\u{212A}", "한", "\u{1112}\u{1161}\u{11AB}", "하", "\u{11AB}", "が", "か\u{3099}", "\u{F900}", "豈", "س",
+            "\u{64E}", "🎉", "👨", "\u{200D}", "🏽", "🇧", "🇷", "\r", "\n", " ",
+            "কো", "ক", "\u{9C7}", "\u{9BE}", "\u{344}",
+        ];
+        let mut text = |bound| {
+            (0..=next(bound)).map(|_| alphabet[next(alphabet.len())]).collect::<String>()
+        };
+        let (offsets, matches) = recorded.split_at(20_000);
+        for &encoded in offsets {
+            let input = text(10);
+            let query = text(2);
+            let expected = i64::from(encoded) - 1;
+            assert_eq!(super::find(&input, &query, 0).unwrap(), expected, "{input:?} / {query:?}");
+            assert_eq!(super::contains(&input, &query).unwrap(), expected >= 0, "{input:?} / {query:?}");
+        }
+
+        let mut position = 0_usize;
+        let mut check = |value: &str, needle: &str| {
+            let expected = matches[position / 8] & (1 << (position % 8)) != 0;
+            assert_eq!(super::contains(value, needle).unwrap(), expected, "{value:?} / {needle:?}");
+            position += 1;
+        };
+        let alphabet = [
+            "a", "e", "s", "k", "K", " ", ";", "`", "<", "\r",
+            "\n", "п", "р", "и", "й", "е", "ё", "Я", "é", "ß",
+            "\u{301}", "\u{306}", "\u{308}", "\u{338}", "\u{200D}", "\u{FE0F}", "\u{600}", "\u{93C}", "\u{903}", "\u{212A}",
+            "\u{37E}", "\u{1FEF}", "\u{AD}", "\u{85}", "👍", "🏽", "🇺", "🇦", "ا", "ل",
+            "日", "ᄀ", "ᅡ", "क", "\u{94D}", "—", "…",
+        ];
+        let mut next = generator(0x5eed_cafe_babe_0004);
+        let mut word = |min: usize, range: usize| {
+            let n = min + next(range);
+            (0..n).map(|_| alphabet[next(alphabet.len())]).collect::<String>()
+        };
+        for _ in 0..60_000 {
+            check(&word(0, 10), &word(1, 3));
+        }
+        for after in alphabet {
+            for before in alphabet {
+                for needle in ["a", "s", "п", "и", "ри", "a s"] {
+                    check(&format!("{before}{needle}{after}"), needle);
+                    check(&format!("{needle}{before}{after}"), needle);
+                    check(&format!("{before}{after}{needle}"), needle);
+                }
+            }
+        }
+        assert_eq!(position.div_ceil(8), matches.len());
+    }
+
+    #[test]
     fn trim_handles_unicode_grapheme_clusters() {
         let constants = Constants::default();
         let mut arena = Arena::default();

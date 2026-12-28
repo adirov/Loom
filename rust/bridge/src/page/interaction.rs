@@ -6,7 +6,7 @@ use loom_runtime::{
         input_keys::{System, code},
         field_drag::FieldRoom,
         key_entry::Action,
-        typing::{Keeper, Press, Report, Rows, Segmented, Typed},
+        typing::{Found, Keeper, Press, Report, Rows, Segmented, Typed},
         Point,
         actions::Tap,
         batch::{Change, Input as Control, Pinch, TimedInput},
@@ -43,10 +43,15 @@ fn optional_point(v: Input<'_>) -> Option<Option<Point>> {
     }
 }
 
+pub struct FieldRows<'a> {
+    pub layout: &'a PageLayout,
+    pub other: Option<(loom_runtime::identity::InstanceId, &'a str)>,
+}
+
 #[derive(Clone, Copy)]
 pub struct TypingHost {
     pub clusters: fn(&str) -> Vec<usize>,
-    pub rows: fn(&PageLayout) -> Rows,
+    pub rows: fn(FieldRows) -> Rows,
     pub spot: fn(&PageLayout, Point, bool) -> Option<usize>,
     pub room: fn(&PageLayout) -> Option<FieldRoom>,
 }
@@ -93,6 +98,12 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
         }
         &[Input::Int(18), start, end] => Typed::Select([integer(start)?, integer(end)?]),
         &[Input::Int(15)] => Typed::Unmark,
+        &[Input::Int(16), Input::Text(name), Input::Int(found)] => Typed::Find(name, match found {
+            0 => Found::Caret,
+            1 => Found::All,
+            2 => Found::EmptyCell,
+            _ => return None,
+        }),
         &[Input::Int(16), place] => Typed::Focus(integer(place), None),
         &[Input::Int(16), place, x, y, Input::Int(clicks), Input::Bool(extends)] => {
             Typed::Focus(integer(place), Some(Press { point: point(x, y)?, clicks, extends }))
@@ -125,7 +136,7 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
         return Some(w.0);
     }
     let host = TYPING.get()?;
-    let rows = (host.rows)(live.page.snapshot().ok()?.layout);
+    let rows = (host.rows)(FieldRows { layout: live.page.snapshot().ok()?.layout, other: None });
     let frame = |units, upstream| {
         let Frame { x, y, width, height } = rows.frame(units, upstream);
         [x, y, width, height]
@@ -168,11 +179,23 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     let rows = host
         .filter(|_| selected || matches!(input, Typed::Key { .. }))
         .zip(live.page.snapshot().ok())
-        .map(|(host, snap)| (host.rows)(snap.layout))
+        .map(|(host, snap)| (host.rows)(FieldRows { layout: snap.layout, other: None }))
         .unwrap_or_default();
     let focused = live.page.focused_identity();
     let snap = live.page.snapshot().ok()?;
     let (prior, room) = (snap.revision, press.and(host).and_then(|host| (host.room)(snap.layout)));
+    let input = if let Typed::Drop { point, flags, .. } = input {
+        let offset = live.page.drop_field(point, flags, &rules, system, surface, &mut live.metrics, |layout, other| {
+            let host = host?;
+            match other {
+                None => (host.spot)(layout, point, false),
+                Some(_) => (host.rows)(FieldRows { layout, other }).caret_at(point),
+            }
+        }).ok()?;
+        Typed::Drop { point, offset, flags }
+    } else {
+        input
+    };
     let outcome = live
         .page
         .type_into(input, &rules, &rows, system, surface, &mut live.metrics)
@@ -261,13 +284,8 @@ fn follow_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surfac
             }
         }
         Control::Release { point, .. } if live.page.typing().is_some_and(|field| field.holds_text()) => {
-            let offset = live.page.text_drop_at(point).ok().flatten().and_then(|hit| {
-                let layout = live.page.snapshot().ok()?.layout;
-                if layout.focused_field()?.0 != hit.instance { return None }
-                (TYPING.get()?.spot)(layout, point, false)
-            });
             let flags = ((modifiers & 4) << 17) | ((modifiers & 16) << 16);
-            return type_into(live, Typed::Drop { point, offset, flags }, surface);
+            return type_into(live, Typed::Drop { point, offset: None, flags }, surface);
         }
         Control::Release { .. } | Control::CancelPress => {
             if let Some(typing) = live.page.typing() {
@@ -343,7 +361,8 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             threshold: scalar(threshold)?.max(0.),
         },
         &[Input::Int(7)] => Control::CancelPress,
-        &[Input::Int(9), Input::Bool(rolls)] => Control::RollsWheel(rolls),
+        &[Input::Int(9), Input::Bool(rolls)] => Control::WheelRules { rolls, embedded: false },
+        &[Input::Int(9), Input::Bool(rolls), Input::Bool(embedded)] => Control::WheelRules { rolls, embedded },
         &[Input::Int(10)] => Control::WheelFrame,
         &[Input::Int(14)] => Control::DropSwipe,
         &[Input::Int(13), Input::Bool(late), Input::Bool(trailing), Input::Bool(leading)] => Control::SwipeRules { late, refused: [trailing, leading] },
@@ -385,7 +404,8 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
 fn sign(v: Input<'_>) -> Option<(&str, Sign)> {
     Some(match list(v)? {
         &[Input::Int(0), Input::Text(name), start] => (name, Sign::Pulse { start: scalar(start)? }),
-        &[Input::Int(1), Input::Text(name), Input::Bool(whole)] => (name, Sign::Shake { whole }),
+        &[Input::Int(1), Input::Text(name), Input::Bool(whole)] => (name, Sign::Shake { whole, start: None }),
+        &[Input::Int(1), Input::Text(name), Input::Bool(whole), start] => (name, Sign::Shake { whole, start: Some(scalar(start)?) }),
         &[Input::Int(2), Input::Text(name), start] => (name, Sign::Light { start: scalar(start)? }),
         &[Input::Int(3), Input::Text(name)] => (name, Sign::Dark),
         _ => return None,
@@ -497,44 +517,45 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                     moved = Some(edit);
                 }
             }
-            let result =
-                live.page
-                    .step_inputs(&[], &events, surface, &mut live.metrics, |_, local, _| {
-                        Tap {
-                            local: local.unwrap_or_default(),
-                            window,
-                            modifiers,
-                        }
-                    });
-            let Ok((snap, changes)) = result else {
-                *guard = None;
-                return None;
-            };
-            if live.metrics.missing {
-                *guard = None;
-                return None;
-            }
-            live.surface = surface;
-            let consumed = changes.contains(&Change::Consumed);
-            let changed = prior != snap.revision || !snap.session.effects().is_empty();
-            if changed {
-                super::selection::check(&mut live.selection, &snap, &live.metrics);
-            }
-            if live.metrics.hosted.is_some() {
-                let by_key = events.iter().any(|input| matches!(input.event, Control::Key(_)));
-                live.key_calls = changes.iter().filter(|_| by_key).filter_map(|change| super::swipes::key_call(snap.session, change)).collect();
-                live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
-            }
-            let mut looks = changes
-                .iter()
-                .filter_map(|change| match *change {
+            let mut looks = Vec::new();
+            let mut consumed = false;
+            let mut changed = false;
+            let mut can_retry_hover = matches!(events.as_slice(), [TimedInput { event: Control::Hover { content_changed: true, .. }, .. }]);
+            loop {
+                let result = live.page.step_inputs(&[], &events, surface, &mut live.metrics, |_, local, _| {
+                    Tap { local: local.unwrap_or_default(), window, modifiers }
+                });
+                let Ok((snap, changes)) = result else {
+                    *guard = None;
+                    return None;
+                };
+                if live.metrics.missing {
+                    *guard = None;
+                    return None;
+                }
+                live.surface = surface;
+                consumed |= changes.contains(&Change::Consumed);
+                changed |= prior != snap.revision || !snap.session.effects().is_empty();
+                if changed {
+                    super::selection::check(&mut live.selection, &snap, &live.metrics);
+                }
+                if live.metrics.hosted.is_some() {
+                    let by_key = events.iter().any(|input| matches!(input.event, Control::Key(_)));
+                    live.key_calls = changes.iter().filter(|_| by_key).filter_map(|change| super::swipes::key_call(snap.session, change)).collect();
+                    live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
+                }
+                looks.extend(changes.iter().filter_map(|change| match *change {
                     Change::Focus(i) => Some((0, i)),
                     Change::PressLook(i) => Some((1, i)),
                     Change::HoverColor(i) => Some((2, i)),
                     Change::HoverContent(i) => Some((3, i)),
                     _ => None,
-                })
-                .collect::<Vec<_>>();
+                }));
+                if !can_retry_hover || !changes.contains(&Change::SearchHoverAgain) {
+                    break;
+                }
+                can_retry_hover = false;
+            }
             if let Some((at, buttons)) = pointed {
                 looks.push((4, live.page.cursor_kind_at(at, buttons).ok()?));
             }
@@ -1276,14 +1297,21 @@ mod tests {
     }
 
     #[test]
+    fn hosted_presses_across_the_scroll_bar_match_the_swift_recordings() {
+        let document = include_str!("../../../runtime/tests/fixtures/press-bars.txt");
+        let recording = include_str!("../../../runtime/tests/fixtures/press-bars-swift.txt");
+        replay_presses(document, recording, 32);
+    }
+
+    #[test]
     fn cancelling_or_replacing_a_row_press_ends_its_handler_once() {
         let document = include_str!("../../../runtime/tests/fixtures/press-fields.txt");
         let events = "# cancel and replace
-down 200 10 | press(true,200,10) | text | -
+press 200 10 | press(true,200,10) | text | -
 cancel 0 0 | press(false,200,10) | - | -
 cancel 0 0 | | - | -
-down 200 10 | press(true,200,10) | text | -
-down 210 10 | press(false,200,10) press(true,210,10) | text | -
+press 200 10 | press(true,200,10) | text | -
+press 210 10 | press(false,200,10) press(true,210,10) | text | -
 up 210 10 | press(false,210,10) tap(210,10) | - | -";
         replay_presses(document, events, 6);
     }
@@ -1301,29 +1329,44 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             for line in events.lines() {
                 let (event, expected) = line.split_once(" |").unwrap();
                 let (kind, point) = event.split_once(' ').unwrap();
-                let (x, y) = point.split_once(' ').unwrap();
-                let (x, y) = (Double(x.parse().unwrap()), Double(y.parse().unwrap()));
+                let mut numbers = point.split(' ').map(|s| Double(s.parse().unwrap()));
+                let (x, y) = (numbers.next().unwrap(), numbers.next().unwrap());
+                let mut send = |inputs: &[Input<'_>]| {
+                    let packet = [List(&surface), List(&[]), List(&[x, y, Int(0)]), List(inputs)];
+                    let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+                    assert_eq!(answer.state, crate::DONE, "{name}: {event}");
+                    let bytes = find::<Vec<u8>>(answer.id).unwrap();
+                    let mut data = &bytes.strip_prefix(b"LPU1").unwrap()[1..];
+                    for _ in 0..count(&mut data) {
+                        let tag = *data.split_off_first().unwrap();
+                        let at = count(&mut data);
+                        if matches!(tag, 1 | 2) {
+                            looks[tag as usize - 1] = (at != u32::MAX as usize).then_some(at);
+                        }
+                    }
+                    assert!(crate::free(answer.id));
+                    !data.is_empty()
+                };
+                let hover = [List(&[Int(2), x, y, Null, Bool(kind == "wheel")]), List(&[Int(20), x, y, Bool(true)])];
+                if kind == "down" {
+                    send(&hover);
+                }
                 let inputs: &[Input<'_>] = match kind {
-                    "move" => &[List(&[Int(2), x, y, Null, Bool(false)]), List(&[Int(20), x, y, Bool(true)])],
-                    "down" => &[List(&[Int(0), x, y, Int(1)])],
+                    "move" => &hover,
+                    "down" | "press" => &[List(&[Int(0), x, y, Int(1)])],
                     "cancel" => &[List(&[Int(7)])],
                     "drag" => &[List(&[Int(6), x, y, Double(3.)])],
                     "up" => &[List(&[Int(1), x, y, Null, Bool(false)])],
+                    "wheel" => {
+                        let dy = numbers.next().unwrap();
+                        let wheel = [Int(3), x, y, Int(0), dy, Int(0), Int(0), Bool(true), Int(0), Bool(false)];
+                        assert!(send(&[List(&[Int(9), Bool(false)]), List(&wheel)]), "{name}: {event}");
+                        &hover
+                    }
                     _ => panic!("{line}"),
                 };
-                let packet = [List(&surface), List(&[]), List(&[x, y, Int(0)]), List(inputs)];
-                let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
-                assert_eq!(answer.state, crate::DONE, "{name}: {event}");
-                let bytes = find::<Vec<u8>>(answer.id).unwrap();
-                let mut data = &bytes.strip_prefix(b"LPU1").unwrap()[1..];
-                for _ in 0..count(&mut data) {
-                    let tag = *data.split_off_first().unwrap();
-                    let at = count(&mut data);
-                    if matches!(tag, 1 | 2) {
-                        looks[tag as usize - 1] = (at != u32::MAX as usize).then_some(at);
-                    }
-                }
-                assert!(crate::free(answer.id));
+                assert!(numbers.next().is_none());
+                send(inputs);
 
                 let actual = crate::with_page_snapshot(id, |s| {
                     let [pressed, hovered] = looks.map(|at| {
@@ -1480,6 +1523,50 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
                 Some(FieldRoom { view, asked: Some(view), placement })
             },
         });
+    }
+
+    #[test]
+    fn dragging_a_word_to_another_field_copies_it_and_transfers_focus() {
+        use loom_runtime::controls::{caret_places::{CaretPlaces, Letter}, keyboard::COMMAND, typing::Row};
+        let id = open(r#"
+            state first = "alpha beta"
+            state second = ""
+            VStack(spacing: 0) {
+                TextField("First", text: $first).frame(width: 200, height: 50)
+                TextField("Second", text: $second).limit(3).frame(width: 200, height: 50)
+            }
+        "#);
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Select([0, 5]));
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let area = Frame { x: 0., y: 0., width: 200., height: 50. };
+            let letters = [Letter { start: 0, end: 5, leading: 0., trailing: 50., rtl: false }];
+            let row = Row { units: 0..5, y: 0., height: 50., right_to_left: false, places: CaretPlaces::new(&letters, false, false) };
+            let press = Press { point: Point { x: 10., y: 25. }, clicks: 1, extends: false };
+            let field = live.page.typing().unwrap();
+            assert!(field.hold_selection(press, 1, &Rows { rows: vec![row], area }));
+            let point = Point { x: 10., y: 75. };
+            assert!(field.lift_text(point));
+            let release = Control::Release { point, window_local: None, cancelled: true };
+            follow_press(live, &release, live.surface, 0).unwrap();
+        }
+        let check = |text: &str| {
+            crate::with_page_snapshot(id, |s| {
+                let values = s.session.values();
+                assert_eq!(values.text(s.session.state()[0]).unwrap(), "alpha beta");
+                assert_eq!(values.text(s.session.state()[1]).unwrap(), text);
+                let edit = &s.layout.focused_field().unwrap().1.edit;
+                assert_eq!(edit.text(), text);
+                assert_eq!(edit.selection(), 0..text.len());
+            }).unwrap();
+        };
+        check("alp");
+        type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+        check("");
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -1688,6 +1775,66 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn layers_of_the_app_reach_their_element_and_broken_ones_change_nothing() {
+        use loom_runtime::layout::tree::Kind;
+        let id = open("HStack { Media(\"one\").frame(width: 40, height: 40); Media(\"two\").frame(width: 40, height: 40) }");
+        let give = |layers: &[Input<'_>]| crate::page::queries::query(id, &[Input::Text("hostLayers"), Input::List(layers)]).is_some();
+        let held = || {
+            crate::with_page_snapshot(id, |s| {
+                let media = s.session.instances().iter().enumerate().filter(|(_, item)| item.kind == Kind::Media as u8);
+                media.map(|(at, _)| s.layout.host_layers(at as u32).map(|layers| layers.iter().map(|layer| (layer.opacity, layer.cuts.len())).collect::<Vec<_>>())).collect::<Vec<_>>()
+            })
+            .unwrap()
+        };
+        let ways = crate::with_page_snapshot(id, |s| {
+            let items = s.session.instances();
+            let media: Vec<_> = items.iter().filter(|item| item.kind == Kind::Media as u8).collect();
+            let root = items[media[0].parent.unwrap() as usize].node.0;
+            [0, 1, 7].map(|at: usize| [Input::Int(root.into()), Input::Int(0), Input::Null, Input::Int(media.get(at).map_or(1 << 20, |item| item.node.0.into())), Input::Int(0), Input::Null])
+        })
+        .unwrap();
+        let box_of = |side| [Input::Double(1.), Input::Double(2.), Input::Double(side), Input::Double(10.)];
+        let (place, broken, radii) = (box_of(20.), box_of(f64::INFINITY), [Input::Double(4.); 4]);
+        let shape = [Input::List(&place), Input::List(&radii), Input::Bool(true)];
+        let (picture, ink, blend) = ([Input::Int(3), Input::Int(9)], [Input::Double(0.5); 4], [Input::Int(5), Input::Bool(false)]);
+        let cuts = [Input::List(&shape); 2];
+        let layer = |opacity| {
+            [
+                Input::List(&picture), Input::Null, Input::Double(1.), Input::List(&ink), Input::Null, Input::List(&shape), Input::List(&place),
+                Input::List(&place), Input::Double(opacity), Input::Double(30.), Input::List(&blend), Input::List(&cuts),
+            ]
+        };
+        let (faint, strong) = (layer(0.25), layer(7.));
+        let own = [Input::List(&faint), Input::List(&strong)];
+        let entry = |at: usize| [Input::List(&ways[at]), Input::List(&own)];
+        let (first, second, gone) = (entry(0), entry(1), entry(2));
+        let shown = Some(vec![(0.25, 2), (1., 2)]);
+
+        assert!(give(&[Input::List(&second), Input::List(&gone)]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        let changes = [
+            (0, Input::Int(3)), (0, Input::List(&picture[..1])), (2, Input::Null), (2, Input::Double(f64::NAN)), (3, Input::List(&ink[..3])),
+            (5, Input::Null), (5, Input::List(&shape[..2])), (6, Input::List(&broken)), (7, Input::Null), (8, Input::Text("1")), (9, Input::Double(f64::INFINITY)),
+            (10, Input::Int(5)), (11, Input::Null), (11, Input::List(&place)),
+        ];
+        for (at, value) in changes {
+            let mut own = layer(1.);
+            own[at] = value;
+            assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&own)])])]), "{at} {value:?}");
+        }
+        assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&faint[..11])])])]));
+        assert!(!give(&[Input::List(&ways[0])]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        assert!(give(&[Input::List(&first)]));
+        assert_eq!(held(), [shown, None]);
+        assert!(give(&[]));
+        assert_eq!(held(), [None, None]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_time_picker_keeps_its_first_digit_when_a_view_comes_above_it() {
         let source = |handler| {
             format!(
@@ -1819,6 +1966,52 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         };
         assert_eq!(send(&way), 58.);
         assert_eq!(send(&way), 58.);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_app_finds_an_input_by_the_name_of_a_view_around_it() {
+        let id = open(
+            "state last = \"abc\"
+            state one = \"1\"
+            state two = \"12\"
+            VStack(spacing: 0) {
+                TextField(\"Off\").id(\"off\").disabled(true).frame(width: 200, height: 30)
+                HStack { TextField(\"First\").frame(width: 200, height: 30) }.id(\"row\")
+                TextField(\"Last\", text: $last).id(\"last\").frame(width: 200, height: 30)
+                TimePicker(time: [\"hours\": 9, \"minutes\": 5]).id(\"time\").frame(width: 200, height: 30)
+                CodeField(count: 3, code: $one).id(\"code\").frame(width: 200, height: 40)
+                CodeField(count: 2, code: $two).id(\"full\").frame(width: 200, height: 40)
+            }",
+        );
+        let focused = || find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.focused_identity();
+        let find_input = |name, found| {
+            let handled = asked(id, &[Input::Int(16), Input::Text(name), Input::Int(found)])[4] & 1 != 0;
+            (handled, focused())
+        };
+        let selected = || {
+            let live = find::<PageHandle>(id).unwrap();
+            let mut live = live.lock().unwrap();
+            live.as_mut().unwrap().page.field_edit().map(|edit| (edit.text().to_owned(), edit.selected().to_owned()))
+        };
+        assert_eq!(find_input("off", 0), (false, None));
+        assert_eq!(find_input("gone", 1), (false, None));
+        let (is_found, first) = find_input("", 0);
+        assert!(is_found && first.is_some());
+        assert_eq!(find_input("row", 0), (true, first));
+        assert_eq!(find_input("gone", 0), (false, first));
+        let last = find_input("last", 0).1;
+        assert!(last != first && last.is_some());
+        assert_eq!(selected(), Some(("abc".to_owned(), String::new())));
+        assert_eq!(find_input("last", 1), (true, last));
+        assert_eq!(selected(), Some(("abc".to_owned(), "abc".to_owned())));
+        let time = find_input("time", 1).1;
+        assert!(time != last && time.is_some());
+        assert_eq!(find_input("full", 2), (false, time));
+        assert_eq!(find_input("last", 2), (false, time));
+        assert!(find_input("code", 2).0);
+        let data = asked(id, &[Input::Int(17)]);
+        assert_eq!((data.len(), data[44]), (48, 1));
         assert!(crate::free(id));
     }
 

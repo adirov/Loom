@@ -62,15 +62,16 @@ extension LoomFlights {
         LoomLayerConceal.show([source], key: concealKey)
     }
 
-    static func drop(_ record: LoomFlightRecord, animated: Bool) {
+    static func take(_ record: LoomFlightRecord) -> LoomHostLayer? {
         registry.take(record)
-        if let parked = record.parked {
-            record.parked = nil
-            if animated {
-                fadeParked(parked, record.launch.drop) { releaseOverlay(record.window) }
-            } else {
-                parked.removeFromSuperlayer()
-            }
+        defer { record.parked = nil }
+        return record.parked
+    }
+
+    static func drop(_ record: LoomFlightRecord, animated: Bool) {
+        if let parked = take(record) {
+            if animated { fadeParked(parked, record.launch.drop) { releaseOverlay(record.window) } }
+            else { parked.removeFromSuperlayer() }
         }
         reveal(record)
         releaseOverlay(record.window)
@@ -80,9 +81,7 @@ extension LoomFlights {
     static func land(_ landing: LoomFlightLanding) {
         guard registry.finish(landing) else { return }
         LoomLayerTransaction.still {
-            if let view = landing.view, let element = landing.element {
-                view.setFlightPresentation(element, host: nil)
-            }
+            if let element = landing.element { landing.view?.setFlightPresentation(element, host: nil) }
             if landing.identity != nil { landing.view?.rustPage?.showRoutesAgain() }
             landing.host.removeFromSuperview()
             reveal(landing.record)
@@ -125,11 +124,9 @@ extension LoomView {
 
     private func catchFlight(_ record: LoomFlightRecord, at spots: [LoomFlightArrival.Spot], window: LoomHostWindow) {
         guard let overlay = LoomFlights.overlay(in: window) else { return }
-        LoomFlights.registry.take(record)
         let arrival = LoomFlightArrival(of: record, at: spots, since: LoomTraceClock.uptime(), rect: { convert($0, from: nil) }, point: { convert($0, from: nil) })
         LoomLayerTransaction.begin(animated: false)
-        record.parked?.removeFromSuperlayer()
-        record.parked = nil
+        LoomFlights.take(record)?.removeFromSuperlayer()
         for (index, spot) in spots.enumerated() {
             let landing = LoomFlightLanding(record, in: self, overlay: overlay, frame: spot.frame, element: spot.element, hold: spot.target.hold)
             LoomRowMotion.cancelEntrance(of: spot.element, in: self)

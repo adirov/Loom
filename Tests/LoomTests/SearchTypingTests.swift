@@ -66,15 +66,8 @@ final class SearchTypingTests: XCTestCase {
         VM.call(.lower, [.string(text)], nil).text
     }
 
-    func expectedIndex(_ text: String, _ query: String) -> Int {
-        let q = lowered(query)
-        if q.isEmpty { return -1 }
-        return VM.characterIndex(of: q, in: lowered(text), from: 0)
-    }
-
-    func expectedMarks(_ text: String, _ query: String) -> Value {
+    func expectedMarks(_ text: String, _ query: String, at: Int) -> Value {
         let q = lowered(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        let at = q.isEmpty ? -1 : VM.characterIndex(of: q, in: lowered(text), from: 0)
         if at < 0 { return .list([.record(["text": .string(text)])]) }
         let start = VM.call(.substring, [.string(text), .int(0), .int(at)], nil)
         let mid = VM.call(.substring, [.string(text), .int(at), .int(at + q.count)], nil)
@@ -138,11 +131,11 @@ final class SearchTypingTests: XCTestCase {
         let runtime = try runtime([chat(1, "Olga", "нет совпадения")], records)
         apply(runtime, "при")
         XCTAssertEqual(ids(runtime, "foundMessages"), [1, 2])
-        XCTAssertEqual(runtime.value(of: "marks")?.asList?[0], expectedMarks("ПРИВЕТ мир", "при"))
-        XCTAssertEqual(runtime.value(of: "marks")?.asList?[1], expectedMarks("привет завтра", "при"))
+        XCTAssertEqual(runtime.value(of: "marks")?.asList?[0], expectedMarks("ПРИВЕТ мир", "при", at: 0))
+        XCTAssertEqual(runtime.value(of: "marks")?.asList?[1], expectedMarks("привет завтра", "при", at: 0))
         apply(runtime, "نلتقي")
         XCTAssertEqual(ids(runtime, "foundMessages"), [3])
-        XCTAssertEqual(runtime.value(of: "marks")?.asList?[0], expectedMarks("عندما نلتقي", "نلتقي"))
+        XCTAssertEqual(runtime.value(of: "marks")?.asList?[0], expectedMarks("عندما نلتقي", "نلتقي", at: 6))
         apply(runtime, "cafe")
         let cafeHits = records.compactMap { item -> Int? in
             guard case let .record(record) = item, let text = record["text"]?.text, let id = record["id"]?.asInt else { return nil }
@@ -151,90 +144,70 @@ final class SearchTypingTests: XCTestCase {
         XCTAssertEqual(ids(runtime, "foundMessages"), cafeHits)
         apply(runtime, "station")
         XCTAssertEqual(ids(runtime, "foundMessages"), [4, 5])
-        XCTAssertEqual(runtime.value(of: "marks")?.asList?[0], expectedMarks("cafe\u{301} station", "station"))
-        XCTAssertEqual(runtime.value(of: "marks")?.asList?[1], expectedMarks("café Station", "station"))
+        XCTAssertEqual(runtime.value(of: "marks")?.asList?[0], expectedMarks("cafe\u{301} station", "station", at: 5))
+        XCTAssertEqual(runtime.value(of: "marks")?.asList?[1], expectedMarks("café Station", "station", at: 5))
         apply(runtime, "i")
         let istanbul = ids(runtime, "foundMessages")
         XCTAssertEqual(istanbul.contains(6), lowered("İstanbul").contains(lowered("i")))
         if istanbul.contains(6) {
             let marks = runtime.value(of: "marks")?.asList ?? []
             let index = istanbul.firstIndex(of: 6)!
-            XCTAssertEqual(marks[index], expectedMarks("İstanbul", "i"))
+            XCTAssertEqual(marks[index], expectedMarks("İstanbul", "i", at: -1))
         }
     }
 
     func testHighlightSpanIndicesMatchLowercasedSearch() throws {
-        let samples: [(String, String)] = [
-            ("Hello Station", "sta"),
-            ("ПРИВЕТ мир", "ПРИ"),
-            ("  مرحبا بالعالم", "بالعالم"),
-            ("e\u{301}clair", "clair"),
-            ("A\u{301}\u{316} xyz", "xyz"),
-            ("Kelvin \u{212A}", "k"),
-            ("station station", "station"),
+        let samples: [(String, String, Int)] = [
+            ("Hello Station", "sta", 6),
+            ("ПРИВЕТ мир", "ПРИ", 0),
+            ("  مرحبا بالعالم", "بالعالم", 8),
+            ("e\u{301}clair", "clair", 1),
+            ("A\u{301}\u{316} xyz", "xyz", 2),
+            ("Kelvin \u{212A}", "k", 0),
+            ("station station", "station", 0),
         ]
-        for (text, query) in samples {
+        for (text, query, at) in samples {
             let runtime = try runtime([], [message(1, text)])
             apply(runtime, query)
-            XCTAssertEqual(runtime.value(of: "marks")?.asList?.first, expectedMarks(text, query), "\(text) / \(query)")
-            XCTAssertEqual(expectedIndex(text, query), VM.characterIndex(of: lowered(query), in: lowered(text), from: 0))
+            XCTAssertEqual(runtime.value(of: "marks")?.asList?.first, expectedMarks(text, query, at: at), "\(text) / \(query)")
+            XCTAssertEqual(at, VM.call(.indexOf, [.string(lowered(text)), .string(lowered(query)), .int(0)], nil).asInt)
         }
     }
 
-    func testUniqueSpellingClassificationOnSpanAndUTF8View() throws {
-        guard #available(macOS 26, *) else { throw XCTSkip("requires Span") }
-        let queries = ["", "station", "п", "при", "привет", "аЙ", "й", "и\u{306}",
-                       "K", "K", ";", ";", "`", "\r", "\n", "é", "e\u{301}", "🇵🇱"]
-        for q in queries {
-            XCTAssertEqual(LoomText.hasOneSpelling(q.utf8.span), LoomText.hasOneSpelling(q.utf8), q)
-        }
+    func testSearchFindsWholeWordsInMultibyteText() {
         for q in ["station", "при", "привет"] {
-            XCTAssertTrue(LoomText.contains("👍🏽 " + q + " tomorrow", q))
-            XCTAssertFalse(LoomText.contains(String(repeating: "ab", count: 100), q))
+            XCTAssertEqual(VM.call(.contains, [.string("👍🏽 " + q + " tomorrow"), .string(q)], nil), .bool(true))
+            XCTAssertEqual(VM.call(.contains, [.string(String(repeating: "ab", count: 100)), .string(q)], nil), .bool(false))
         }
-        XCTAssertFalse(LoomText.contains("s\u{301}tation", "s"))
+        XCTAssertEqual(VM.call(.contains, [.string("s\u{301}tation"), .string("s")], nil), .bool(false))
     }
 
-    func testSearchFindsEverySpellingOfALetter() {
-        let pieces = ["a", "й", "и\u{306}", "и", "\u{306}", "é", "e\u{301}", "e", "\u{301}", "K", "\u{212A}", "한", "\u{1112}\u{1161}\u{11AB}", "하", "\u{11AB}",
-                      "が", "か\u{3099}", "\u{F900}", "豈", "س", "\u{64E}", "🎉", "👨", "\u{200D}", "🏽", "🇧", "🇷", "\r", "\n", " ", "কো", "ক", "\u{9C7}", "\u{9BE}", "\u{344}"]
-        var state: UInt64 = 7
-        func pick(_ limit: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(state >> 33) % limit
-        }
-        func text(_ longest: Int) -> String { (0 ... pick(longest)).map { _ in pieces[pick(pieces.count)] }.joined() }
-        for _ in 0 ..< 20_000 {
-            let input = text(10), query = text(2)
-            let index = VM.patternIndex(of: Array(query), in: input, from: 0)
-            XCTAssertEqual(VM.characterIndex(of: query, in: input, from: 0), index, "\(input.debugDescription) / \(query.debugDescription)")
-            XCTAssertEqual(LoomText.contains(input, query), LoomText.firstMatch(of: query, in: input) != nil, "\(input.debugDescription) / \(query.debugDescription)")
-        }
-        XCTAssertEqual(VM.characterIndex(of: "йй", in: "a йи\u{306} йй", from: 0), 2)
+    func testSearchFindsMixedSpellingsOfALetter() {
+        XCTAssertEqual(VM.call(.indexOf, [.string("a йи\u{306} йй"), .string("йй"), .int(0)], nil).asInt, 2)
     }
 
-    func testLowerCacheKeepsByteDistinctSpellings() {
-        let composed = LoomText.lower(.string("Café"))
-        let decomposed = LoomText.lower(.string("Cafe\u{301}"))
+    func testLowerKeepsByteDistinctSpellings() {
+        let composed = VM.call(.lower, [.string("Café")], nil)
+        let decomposed = VM.call(.lower, [.string("Cafe\u{301}")], nil)
         XCTAssertEqual(Array(composed.text.utf8), Array("café".utf8))
         XCTAssertEqual(Array(decomposed.text.utf8), Array("cafe\u{301}".utf8))
-        XCTAssertEqual(Array(LoomText.lower(.string("Café")).text.utf8), Array("café".utf8))
-        XCTAssertEqual(Array(LoomText.lower(.string("Cafe\u{301}")).text.utf8), Array("cafe\u{301}".utf8))
-        XCTAssertEqual(Array(LoomText.lower(.string("İ")).text.utf8), [0x69, 0xCC, 0x87])
-        XCTAssertEqual(Array(LoomText.lower(.string("\u{212A}")).text.utf8), [0x6B])
-        XCTAssertEqual(Array(LoomText.lower(.string("ПРИВЕТ")).text.utf8), Array("привет".utf8))
-        XCTAssertEqual(Array(LoomText.lower(.string("CHLOÉ")).text.utf8), Array("chloé".utf8))
+        XCTAssertEqual(Array(VM.call(.lower, [.string("Café")], nil).text.utf8), Array("café".utf8))
+        XCTAssertEqual(Array(VM.call(.lower, [.string("Cafe\u{301}")], nil).text.utf8), Array("cafe\u{301}".utf8))
+        XCTAssertEqual(Array(VM.call(.lower, [.string("İ")], nil).text.utf8), [0x69, 0xCC, 0x87])
+        XCTAssertEqual(Array(VM.call(.lower, [.string("\u{212A}")], nil).text.utf8), [0x6B])
+        XCTAssertEqual(Array(VM.call(.lower, [.string("ПРИВЕТ")], nil).text.utf8), Array("привет".utf8))
+        XCTAssertEqual(Array(VM.call(.lower, [.string("CHLOÉ")], nil).text.utf8), Array("chloé".utf8))
     }
 
-    func testIndexCacheRepeatsTheSameHighlightSearch() {
+    func testRepeatedIndexReturnsTheSameHighlightSearch() {
         let text = "the meeting near station"
         let query = "station"
-        let first = VM.characterIndex(of: query, in: text, from: 0)
-        let second = VM.characterIndex(of: query, in: text, from: 0)
+        let first = VM.call(.indexOf, [.string(text), .string(query), .int(0)], nil).asInt
+        let second = VM.call(.indexOf, [.string(text), .string(query), .int(0)], nil).asInt
         XCTAssertEqual(first, 17)
         XCTAssertEqual(second, first)
-        XCTAssertEqual(VM.characterIndex(of: "meet", in: text, from: 0), 4)
-        XCTAssertEqual(VM.characterIndex(of: query, in: "cafe\u{301} station", from: 0), 5)
+        XCTAssertEqual(VM.call(.indexOf, [.string(text), .string("meet"), .int(0)], nil).asInt, 4)
+        XCTAssertEqual(VM.call(.indexOf, [.string("cafe\u{301} station"), .string(query), .int(0)], nil).asInt, 5)
     }
 
     func testBindFilterAndHighlightsFollowTheSearchDocument() throws {
@@ -288,71 +261,6 @@ final class SearchTypingTests: XCTestCase {
         runtime.root.forEachDescendant { if $0.kind == .text { texts.append($0.style.text) } }
         XCTAssertTrue(texts.contains { $0.contains("نلتقي") })
         XCTAssertFalse(texts.contains { $0.contains("weekly sync") })
-    }
-
-    func testLatin1LoweringUsesTheScriptPath() {
-        XCTAssertEqual(LoomText.lowerScripts("Chloé Dubois"), "chloé dubois")
-        XCTAssertEqual(LoomText.lowerScripts("Zoë"), "zoë")
-        XCTAssertEqual(Array(LoomText.lower(.string("ÀÉÎ")).text.utf8), Array("àéî".utf8))
-        XCTAssertNil(LoomText.lowerScripts("İstanbul"))
-    }
-
-    func testFusedLowerContainsAndIndexOfMatchLowercasedReference() {
-        let texts = [
-            "",
-            "a",
-            "Station Hall",
-            "the meeting near STATION",
-            "already lowercase text",
-            "ПРИВЕТ мир",
-            "Привет, Станислав! Ёлка и йод",
-            "Chloé Dubois — Café",
-            "Cafe\u{301} Station",
-            "s\u{301}tation",
-            "İstanbul bridge",
-            "Kelvin \u{212A} scale",
-            "Привет \u{212A}",
-            "👍🏽 Station Привет",
-            "line1\r\nStation",
-            "A\u{301}A a",
-            "А\u{301}А а",
-            "x\r\nKelvin k",
-            "👩‍🔬 ПРИВЕТ Пр",
-            "abracadabra",
-        ]
-        let needles = [
-            "",
-            "s",
-            "st",
-            "station",
-            "STATION",
-            "a",
-            "meet",
-            "п",
-            "при",
-            "привет",
-            "привет k",
-            "ёлка",
-            "йод",
-            "i",
-            "k",
-            "café",
-            "bra",
-            "а",
-            "пр",
-            "kelvin",
-            "xyz",
-        ]
-        for text in texts {
-            let lowered = LoomText.lower(.string(text)).text
-            XCTAssertEqual(lowered, text.lowercased(), text)
-            for needle in needles {
-                let refContains = LoomText.contains(lowered, needle)
-                let refIndex = VM.characterIndex(of: needle, in: lowered, from: 0)
-                XCTAssertEqual(LoomText.containsLower(text, needle), refContains, "containsLower(\(text), \(needle))")
-                XCTAssertEqual(LoomText.indexOfLower(text, needle), refIndex, "indexOfLower(\(text), \(needle))")
-            }
-        }
     }
 
     func testPaintOnlyHighlightChangeAcceptsSafeAndRejectsUnsafeSpans() {
@@ -518,37 +426,6 @@ final class SearchTypingTests: XCTestCase {
             })
             XCTAssertEqual(ids(inlineRT, "outLower"), expectLower, "inline lower \(q)")
             XCTAssertEqual(ids(inlineRT, "outRaw"), expectRaw, "inline raw \(q)")
-        }
-    }
-
-    func testSubstringIncrementalHintMatchesDirectSubstring() {
-        let samples = [
-            "the meeting near station",
-            "Привет мир станция",
-            "عندما نلتقي في المحطة",
-            "cafe\u{301} station e\u{301}clair",
-            "👍🏽 👨\u{200D}👩 station",
-            "line1\r\nstation\r\nend",
-        ]
-        var hint: (text: String, pos: Int, byte: Int)? = nil
-        for sample in samples {
-            let total = sample.count
-            let steps: [(Int, Int?)] = [
-                (0, 0),
-                (0, 3),
-                (3, 6),
-                (6, nil),
-                (2, 5),
-                (5, total),
-                (total, nil),
-                (total + 4, total + 8),
-                (4, 2),
-            ]
-            for (from, to) in steps {
-                let expected = LoomText.substring(sample, from: from, to: to)
-                let actual = LoomText.substring(sample, from: from, to: to, hint: &hint)
-                XCTAssertEqual(actual, expected, "\(sample.debugDescription) [\(from), \(String(describing: to))]")
-            }
         }
     }
 

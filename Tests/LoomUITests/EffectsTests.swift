@@ -239,26 +239,6 @@ final class EffectsTests: XCTestCase {
         _ = window
     }
 
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testAProtectedViewKeepsItsCaptureMaskWhenItIsAlsoClippedOrMasked() throws {
-        for (shape, inner) in [("cornerRadius(topLeading: 16, topTrailing: 4).clip()", "corners"), ("mask { Circle().fill(\"red\") }", "views")] {
-            let view = LoomView(document: try LoomCompiler.compile("""
-            state wide = false
-            ZStack { ZStack { Rect().fill("red").frame(width: 80, height: 60) }.\(shape).preventsCapture().frame(width: wide ? 60 : 40, height: 40).id("photo") }
-            """), frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app, rendersInitially: false)
-            let capture = LoomCaptureMask()
-            view.renderer.captureMasks.append(capture)
-            view.updateNow()
-            for width in [40, 60] as [CGFloat] {
-                let photo = try layer(view, id: "photo")
-                XCTAssertTrue(photo.mask === capture, "\(inner) at \(width): the photo stays hidden from screenshots")
-                XCTAssertEqual(capture.mask?.frame, CGRect(x: 0, y: 0, width: width, height: 40), "\(inner) at \(width): the photo keeps its shape")
-                set(view, "wide", .bool(true))
-            }
-        }
-    }
-    #endif
-
     func testAProtectedViewIsHiddenUntilItsCaptureMaskArrivesAndKeepsItsShape() throws {
         guard LoomCaptureMask.isAvailable else { throw XCTSkip("capture masks need macOS 10.15") }
         for shape in ["cornerRadius(topLeading: 16, topTrailing: 4).clip()", "mask { Circle().fill(\"red\") }"] {
@@ -457,23 +437,6 @@ final class EffectMotionTests: LoomUITestCase {
         XCTAssertNil(box.animation(forKey: "cornerRadius"), "the corners start from square ones")
         XCTAssertNil(box.animation(forKey: "borderWidth"), "the border grows from nothing")
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testCornersThatBecomeEqualStayRound() throws {
-        for content in ["ZStack { Rect().fill(\"red\").frame(width: 160, height: 40) }.clip()", "Rect().border(\"#000000\", 2)", "Rect().gradient(colors: [\"red\", \"blue\"])"] {
-            for corners in ["cornerRadius(bottomLeading: on ? 18 : 4)", "corners(on ? nil : [\"bottomLeading\": 4])"] {
-                let view = try render("\(content).cornerRadius(18).\(corners).frame(width: 80, height: 40)", onScreen: true)
-                let box = try layer(view)
-                XCTAssertEqual(box.cornerRadius, 0)
-                turn(view)
-                for part in [box] + Renderer.gradientLayers(box) {
-                    XCTAssertEqual(part.cornerRadius, 18, "\(content).\(corners)")
-                    XCTAssertNil(part.animation(forKey: "cornerRadius"), "\(content).\(corners): the corners start from square ones")
-                }
-            }
-        }
-    }
-    #endif
 
     func testABoxKeepsItsOutlineWhenItsCornersBecomeUnequal() throws {
         let view = try render("Rect().fill(on ? \"#ff0000\" : \"#0000ff\").border(\"#000000\", 2).cornerRadius(18).cornerRadius(bottomLeading: on ? 4 : 18).frame(width: on ? 140 : 60, height: 40)", onScreen: true)

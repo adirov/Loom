@@ -14,6 +14,7 @@ pub mod field_view;
 pub mod glass;
 pub mod inline;
 pub mod list;
+pub mod mask_strips;
 pub mod page_font;
 pub mod page_images;
 pub mod page_paint;

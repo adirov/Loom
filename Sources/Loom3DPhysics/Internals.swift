@@ -55,18 +55,6 @@ struct P3ShapeData {
     var tight: P3AABB
 }
 
-struct P3Face {
-    var first: Int32
-    var count: Int32
-}
-
-struct P3Edge {
-    var v1: Int32
-    var v2: Int32
-    var f1: Int32
-    var f2: Int32
-}
-
 struct P3PolyData {
     var vStart: Int32
     var vCount: Int32
@@ -201,59 +189,6 @@ struct P3MassData {
     var mass: Float
     var center: V3
     var inertia: M3
-}
-
-struct P3HullBuild {
-    var verts: [V3]
-    var faces: [P3Face]
-    var faceVerts: [Int32]
-    var planes: [SIMD4<Float>]
-    var edges: [P3Edge]
-    var isClosed: Bool {
-        verts.count + faces.count == edges.count + 2 && edges.allSatisfy { $0.f1 != $0.f2 }
-    }
-}
-
-struct P3LocalPoint {
-    var p: V3
-    var separation: Float
-    var id: UInt32
-}
-
-struct P3LocalManifold {
-    var normal = V3.zero
-    var p0 = P3LocalPoint(p: .zero, separation: 0, id: 0)
-    var p1 = P3LocalPoint(p: .zero, separation: 0, id: 0)
-    var p2 = P3LocalPoint(p: .zero, separation: 0, id: 0)
-    var p3 = P3LocalPoint(p: .zero, separation: 0, id: 0)
-    var count = 0
-
-    mutating func add(_ p: V3, _ s: Float, _ id: UInt32) {
-        let x = P3LocalPoint(p: p, separation: s, id: id)
-        switch count {
-        case 0: p0 = x
-        case 1: p1 = x
-        case 2: p2 = x
-        case 3: p3 = x
-        default: return
-        }
-        count += 1
-    }
-
-    var lowest: Float {
-        var s = Float.infinity
-        for i in 0..<count { s = min(s, point(i).separation) }
-        return s
-    }
-
-    func point(_ i: Int) -> P3LocalPoint {
-        switch i {
-        case 0: return p0
-        case 1: return p1
-        case 2: return p2
-        default: return p3
-        }
-    }
 }
 
 extension P3World {
@@ -434,35 +369,6 @@ extension P3World {
     var contactEnds: P3ContactEnds { P3ContactEnds(world: self) }
     var islandParent: P3Islands { P3Islands(world: self) }
     var geometryRows: P3GeometryRows { P3GeometryRows(world: self) }
-
-    func addPoly(_ b: P3HullBuild, isBox: Bool = false) -> Int32 {
-        invalidateInspect()
-        snapDirty = true
-        let len = execScratch { w in
-            w.u8(P3WireOp.addPoly)
-            w.hullBuild(b)
-            w.bool(isBox)
-        }
-        guard len >= 8 else { return -1 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        return r.i32()
-    }
-
-    func addTriangle(_ body: Int32, _ a: V3, _ b: V3, _ c: V3, _ d: P3ShapeDef) -> Int32 {
-        invalidateInspect()
-        snapDirty = true
-        let len = execScratch { w in
-            w.u8(P3WireOp.addTriangle)
-            w.i32(body)
-            w.v3(a)
-            w.v3(b)
-            w.v3(c)
-            w.shapeDef(d)
-        }
-        guard len >= 8 else { return -1 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        return r.i32()
-    }
 
     func shapeMass(_ s: Int32) -> P3MassData {
         let len = execScratch { w in

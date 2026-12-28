@@ -199,6 +199,21 @@ fn every_way_of_scrolling_shows_the_bar() {
 }
 
 #[test]
+fn a_list_that_moves_to_the_focused_control_shows_no_bar() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    let list = window.list();
+    for bars in [0, 1] {
+        if bars == 0 {
+            window.page.reveal_focus_next();
+        }
+        window.page.step(&[], &[Scroll { instance: list, distance: 10. }], window.surface, &mut Host).unwrap();
+        assert_eq!(window.bars().len(), bars);
+    }
+    assert_eq!(window.offset(), 20.);
+}
+
+#[test]
 fn the_bar_grows_under_the_pointer_and_fades_when_it_leaves() {
     let data = bytes(PLAIN);
     let mut window = Window::open(&data, false);

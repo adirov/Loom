@@ -140,6 +140,90 @@ fn mistakes_are_reported_while_typing_and_go_away() {
     assert!(c.issues()[u].is_empty());
 }
 #[test]
+fn canonical_names_keep_their_original_utf16_ranges() {
+    for (name, usage, end, last) in [
+        ("café", "cafe\u{301}", 10, 19),
+        ("cafe\u{301}", "café", 11, 18),
+    ] {
+        let mut c = Client::new();
+        let u = "untitled:accent";
+        c.open(
+            u,
+            &format!("state {name} = 1\nstate cafe = 2\n/* 🙂 */ Text({usage} + cafe)"),
+        );
+        let definition = c.ask("textDocument/definition", &at(u, 2, 16));
+        assert_eq!(
+            span(definition.field("result").field("range")),
+            [0, 6, 0, end]
+        );
+        let found = c.ask("textDocument/references", &at(u, 0, 7));
+        let ranges: Vec<_> = found
+            .field("result")
+            .as_list()
+            .unwrap()
+            .iter()
+            .map(|v| span(v.field("range")))
+            .collect();
+        assert_eq!(ranges, [[0, 6, 0, end], [2, 14, 2, last]]);
+        let other = c.ask("textDocument/definition", &at(u, 2, last + 4));
+        assert_eq!(span(other.field("result").field("range")), [1, 6, 1, 10]);
+        let outline = c.ask("textDocument/documentSymbol", &at(u, 0, 0));
+        assert_eq!(
+            outline.field("result").as_list().unwrap()[0].string("name"),
+            Some(name)
+        );
+    }
+}
+
+#[test]
+fn canonical_names_cross_open_and_unopened_imports() {
+    for (name, usage, end, len) in [
+        ("Café", "Cafe\u{301}", 14, 5),
+        ("Cafe\u{301}", "Café", 15, 4),
+        ("Kite", "Kite", 14, 4),
+        ("Kite", "Kite", 14, 4),
+        ("Чай", "Чаи\u{306}", 13, 4),
+        ("모자", "모자", 12, 4),
+    ] {
+        let parts = format!("component {name}() {{ Text(\"Hi\") }}");
+        let root = Folder::new(&[
+            ("parts.loom", &parts),
+            ("use.loom", &format!("import \"./parts.loom\"\n{usage}()")),
+            ("other.loom", &format!("{parts}\n{name}()")),
+        ]);
+        let mut c = Client::new();
+        let module = root.uri("parts.loom");
+        let open = root.uri("open.loom");
+        c.open(&module, &parts);
+        c.open(
+            &open,
+            &format!("import thé from \"./parts.loom\"\nthe\u{301}.{usage}()"),
+        );
+        let definition = c.ask("textDocument/definition", &at(&open, 1, 6));
+        assert_eq!(
+            definition.field("result").string("uri"),
+            Some(module.as_str())
+        );
+        let found = c.ask("textDocument/references", &at(&module, 0, 11));
+        let uses: Vec<_> = found
+            .field("result")
+            .as_list()
+            .unwrap()
+            .iter()
+            .map(|v| (v.string("uri").unwrap(), span(v.field("range"))))
+            .collect();
+        assert_eq!(
+            uses,
+            [
+                (module.as_str(), [0, 10, 0, end]),
+                (open.as_str(), [1, 5, 1, 5 + len]),
+                (root.uri("use.loom").as_str(), [1, 0, 1, len]),
+            ]
+        );
+    }
+}
+
+#[test]
 fn cross_file_definitions_references_and_open_module_changes() {
     let root = Folder::new(&[
         (

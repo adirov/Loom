@@ -201,6 +201,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("foreground"), x, y] => {
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
+        [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
         [Input::Text("dropShield"), x, y, width, height] => {
             let area = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
             if let Some(shield) = page.drop_shield(area).ok()? {
@@ -214,6 +215,20 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let reader = if consumer.is_empty() { u32::MAX } else { element(consumer)? };
             let source = layout.texture_source(reader, name)?;
             w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
+        }
+        [Input::Text("rowOrder"), Input::Int(node), Input::Int(name)] => {
+            let at = resolve(page, node, name)?;
+            let session = page.snapshot().ok()?.session;
+            let list = session.instances().get(at as usize).filter(|item| item.kind == Kind::ForEach as u8)?;
+            w.u32(at)?;
+            w.byte(session.display_order(list.identity).is_some().into())?;
+            for (index, item) in session.instances().iter().enumerate() {
+                if item.parent == Some(at) && let Some(key) = item.row_key {
+                    w.value(session.values(), key, 0)?;
+                    w.u64(item.identity.0)?;
+                    w.value(session.values(), *session.instance_locals(index.try_into().ok()?)?.last()?, 0)?;
+                }
+            }
         }
         [Input::Text("reordering")] => w.byte(u8::from(page.is_reordering()))?,
         [Input::Text("surface"), Input::Text(name)] => {
@@ -269,6 +284,31 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.string(live.audio.emitter_key(item.identity.0)?)?;
             } else {
                 w.floats(&snapshot.display.drawing()?.body_displacement(item.identity)?)?;
+            }
+        }
+        [Input::Text("voicePlayback"), Input::Text(id)] => {
+            let at = page.named_instance(id)?;
+            let snapshot = page.snapshot().ok()?;
+            let item = snapshot.session.instances().get(at as usize)?;
+            let voice = snapshot.display.drawing()?.voice_playback(item.identity)?;
+            w.count(voice.bands.len())?;
+            for band in voice.bands {
+                w.floats(&band.scale)?;
+                w.floats(&[f64::from(band.fill[3])])?;
+                w.byte(band.circle.into())?;
+                w.byte(band.path.into())?;
+                w.byte(band.changing_level.into())?;
+                if let Some((start, duration)) = band.cycle {
+                    w.byte(1)?;
+                    w.floats(&[start, duration])?;
+                } else {
+                    w.byte(0)?;
+                }
+            }
+            if let Some((start, curve, end)) = voice.spring
+                && let loom_motion::CurveKind::Spring { damping, .. } = curve.kind
+            {
+                w.floats(&[start, damping, end])?;
             }
         }
         [Input::Text("pressScale"), Input::Int(node), Input::Int(name)] => {
@@ -402,6 +442,22 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 Some(Draft { field, text: text.to_owned() })
             }).collect();
             page.take_drafts(drafts);
+            w.byte(1)?;
+        }
+        [Input::Text("revealFocus")] => {
+            page.reveal_focus_next();
+            w.byte(1)?;
+        }
+        [Input::Text("ring"), way] => {
+            let id = match way {
+                Input::Null => None,
+                way => Some(row_ways::rows(page, &[way])?.pop()??),
+            };
+            w.byte(page.ring(id).ok()?.into())?;
+        }
+        [Input::Text("hostLayers"), Input::List(layers)] => {
+            let layers = super::host_layers::read(page, layers)?;
+            page.take_host_layers(layers);
             w.byte(1)?;
         }
         [Input::Text("watchRow"), way] => {
@@ -842,6 +898,11 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[target])?;
             }
         }
+        [Input::Text("rowIndex"), node, key, hint] => {
+            let node = integer(node)?;
+            let hint = super::optional_integer(hint)?;
+            w.u32(page.with_session(|s| s.lazy_index(node, key, hint)).ok()??)?;
+        }
         [Input::Text("findScope"), Input::Int(node)] => {
             let snapshot = page.snapshot().ok()?;
             let (_, id, width) = search_list(&snapshot, u32::try_from(node).ok()?)?;
@@ -1053,8 +1114,12 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let f = page.control_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
-        [Input::Text("rect"), Input::Int(node), Input::Int(ordinal)] => {
-            let at = resolve(page, node, ordinal)?;
+        [Input::Text("rect"), Input::Int(key), ref tail @ ..] => {
+            let at = match tail {
+                [] => instance(page, key)?,
+                [Input::Int(ordinal)] => resolve(page, key, *ordinal)?,
+                _ => return None,
+            };
             let f = page.inspected_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
@@ -1082,6 +1147,15 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let props = item.properties.slice(session.properties())?;
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
+        }
+        [Input::Text("motionRow"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let frame = page.inspected_frame(at).ok()?;
+            let session = page.snapshot().ok()?.session;
+            w.u32(session.instances().get(at as usize)?.node.0)?;
+            w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+            w.count(0)?;
+            host::append_element(session, at, &mut w.0)?;
         }
         [Input::Text("lentRow"), Input::Text(name), ref scope @ ..] => {
             let at = match scope {
@@ -1548,6 +1622,8 @@ ScrollView {
                 let frame = query(id, &[Input::Text("rect"), Input::Text(key), Input::Bool(true)]).unwrap();
                 assert!(rows.windows(frame.len()).any(|part| part == frame));
                 let layer = query(id, &[Input::Text("namedLayer"), Input::Text(key)]).unwrap();
+                let identity = i64::from_le_bytes(layer[..8].try_into().unwrap());
+                assert_eq!(query(id, &[Input::Text("rect"), Input::Int(identity)]).unwrap(), frame);
                 let node = u32::from_le_bytes(layer[8..12].try_into().unwrap());
                 let ordinal = u32::from_le_bytes(layer[12..16].try_into().unwrap());
                 assert_eq!(query(id, &[Input::Text("rect"), Input::Int(node.into()), Input::Int(ordinal.into())]).unwrap(), frame);
@@ -2104,6 +2180,35 @@ fn search_row(w: &mut Writer, session: &super::Session<'_>, layout: &loom_runtim
 }
 
 #[test]
+fn mixed_row_keys_resolve_without_moving_the_list_window() {
+    let id = super::motion_tests::test_page(r#"
+        ScrollView {
+            List {
+                for row in ["service-123", "service-124"] + range(200) key row {
+                    Rect().frame(height: 40)
+                }
+            }
+        }.frame(width: 300, height: 120)
+    "#);
+    let window = || super::with_page_snapshot(id, |s| {
+        let list = s.session.instances().iter().find(|i| s.session.lazy_rows(i.identity).is_some()).unwrap();
+        (Input::Int(list.node.0.into()), s.session.lazy_rows(list.identity).unwrap().1)
+    }).unwrap();
+    let (node, before) = window();
+    assert!(!before.contains(&179));
+    let index = |key, hint| {
+        let bytes = query(id, &[Input::Text("rowIndex"), node, key, hint])?;
+        Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+    };
+    assert_eq!(index(Input::Text("service-124"), Input::Null), Some(1));
+    assert_eq!(index(Input::Int(0), Input::Null), Some(2));
+    assert_eq!(index(Input::Int(177), Input::Int(177)), Some(179));
+    assert_eq!(index(Input::Text("177"), Input::Int(179)), None);
+    assert_eq!(window().1, before);
+    assert!(crate::free(id));
+}
+
+#[test]
 fn find_reads_one_unmounted_row_without_changing_the_live_window() {
     let document = super::motion_tests::test_document(r#"ScrollView { List { for i in range(200) key i { Text("term \(i)").frame(height: 40) } } }.frame(width: 300, height: 120)"#);
     let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -2409,6 +2514,44 @@ fn theme_wallpaper_is_only_needed_while_a_live_paper_reads_it() {
         assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
         assert_eq!(needed(), [u8::from(show)]);
         assert_eq!(phase("host").is_some(), show);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn drop_registration_tracks_mounted_handlers() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r#"
+        state show = false
+        VStack { if show { Rect().frame(width: 100, height: 100).onDropHover { } } }
+    "#);
+    for show in [false, true, false] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(query(id, &[Input::Text("takesDrops")]).unwrap(), [u8::from(show)]);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn voice_playback_reports_the_current_cycle_and_held_scale() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r#"
+        state on = false
+        VoiceBlob(level: 0.15, max: 0.3, animated: on).frame(width: 48, height: 48).id("blob")
+    "#);
+    let read = || query(id, &[Input::Text("voicePlayback"), Input::Text("blob")]).unwrap();
+    let value = |bytes: &[u8]| f64::from_le_bytes(bytes[..8].try_into().unwrap());
+    assert_eq!(read()[..4], 3u32.to_le_bytes());
+    for on in [true, false] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(on), None)), Output::Advance).state, crate::DONE);
+        let bytes = read();
+        assert_eq!(bytes[31], u8::from(on));
+        if on {
+            assert!((value(&bytes[40..]) - 1. / 4.25).abs() < 1e-6);
+        } else {
+            assert_eq!(value(&bytes[bytes.len() - 16..]), 500.);
+            assert!((value(&bytes[bytes.len() - 8..]) - 0.1).abs() < 1e-9);
+        }
     }
     assert!(crate::free(id));
 }

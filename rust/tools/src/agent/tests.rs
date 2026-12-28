@@ -101,6 +101,7 @@ fn portable_tools_publish_requirements() {
         get("loom_previews").field("input_schema").field("required"),
         &list(["variants"].into_iter())
     );
+    assert!(tools.iter().any(|tool| tool.string("name") == Some("loom_render")));
 }
 
 #[test]
@@ -113,6 +114,25 @@ fn previews_are_routed_to_the_desktop_renderer() {
     let error = result.string("error").unwrap();
     assert!(error.contains("desktop-tools"), "{error}");
     assert!(!error.contains("unavailable on this host"), "{error}");
+}
+
+#[test]
+fn render_is_routed_to_the_desktop_renderer() {
+    let repo = Repo::new("render-route");
+    let result = repo.tool("render", r#"{"source":"Text(\"Hello\")"}"#);
+    let error = result.string("error").unwrap();
+    assert!(error.contains("desktop-tools"), "{error}");
+    assert!(!error.contains("unavailable on this host"), "{error}");
+}
+
+#[test]
+fn render_rejects_missing_or_ambiguous_source() {
+    let repo = Repo::new("render-errors");
+    assert_eq!(repo.tool("render", "{}").string("error"), Some("loom_render needs source or id"));
+    assert_eq!(
+        repo.tool("render", r#"{"id":"shop.home","source":"Text(\"Hello\")"}"#).string("error"),
+        Some("pass source or id, not both")
+    );
 }
 
 #[test]
@@ -648,6 +668,53 @@ fn write_edit_and_revert_screen() {
 }
 
 #[test]
+fn screen_history_uses_the_current_user_library_alongside_the_host() {
+    let repo = Repo::new("history-components");
+    let id = r#"{"id":"shop.home"}"#;
+    let path = repo.0.join("overrides/components.loom");
+    let library = r#"component Offer() { PriceTag(label: "Tea") }"#;
+    fs::write(&path, library).unwrap();
+    let first = r#"{"id":"shop.home","source":"state count = 1\nOffer()"}"#;
+    let next = r#"{"id":"shop.home","source":"state count = 1\nText(\"Next\")"}"#;
+    assert_eq!(repo.tool("write_screen", first).integer("version"), Some(1));
+    assert_eq!(repo.tool("write_screen", next).integer("version"), Some(2));
+    assert_eq!(repo.tool("undo", id).integer("version"), Some(1));
+    assert_eq!(
+        written(&repo, "shop.home").as_deref(),
+        Some("state count = 1\nOffer()")
+    );
+    assert_eq!(repo.tool("undo", id).integer("version"), Some(0));
+    fs::remove_file(&path).unwrap();
+    assert!(failure(&repo, "redo", id).contains("unknown view Offer"));
+    assert_eq!(repo.tool("history", id).integer("current"), Some(0));
+    assert_eq!(written(&repo, "shop.home"), None);
+    fs::write(&path, library).unwrap();
+    assert_eq!(repo.tool("redo", id).integer("version"), Some(1));
+    let go = repo.tool("goto", r#"{"id":"shop.home","version":2}"#);
+    assert_eq!(go.integer("version"), Some(2));
+    let go = repo.tool("goto", r#"{"id":"shop.home","version":1}"#);
+    assert_eq!(go.integer("version"), Some(1));
+    assert_eq!(written(&repo, "components").as_deref(), Some(library));
+}
+
+#[test]
+fn restoring_a_user_component_still_requires_bundled_state() {
+    let repo = Repo::new("history-state");
+    let overrides = repo.0.join("overrides");
+    fs::write(
+        overrides.join("components.loom"),
+        r#"component Offer() { Text("Tea") }"#,
+    )
+    .unwrap();
+    fs::write(overrides.join("shop.home.loom"), "Offer()").unwrap();
+    let id = r#"{"id":"shop.home"}"#;
+    assert_eq!(repo.tool("undo", id).integer("version"), Some(0));
+    assert!(failure(&repo, "redo", id).ends_with("missing state: count"));
+    assert_eq!(repo.tool("history", id).integer("current"), Some(0));
+    assert_eq!(written(&repo, "shop.home"), None);
+}
+
+#[test]
 fn history_undo_redo_and_goto() {
     let repo = Repo::new("history");
     for (old, new, request) in [
@@ -714,6 +781,24 @@ fn history_undo_redo_and_goto() {
         failure(&repo, "redo", &format!("{{{id},\"steps\":-1}}")),
         "steps must be a whole number"
     );
+}
+
+#[test]
+fn read_components_keeps_shared_constants_separate_across_line_endings() {
+    let repo = Repo::new("component-lines");
+    fs::write(repo.0.join("prelude.loom"), "let gap = 1\nlet pad = 2\n").unwrap();
+    for end in [
+        "\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}",
+    ] {
+        let source = format!("let gap = 3{end}let gap = 7{end}let pad = 11");
+        fs::write(repo.0.join("overrides/components.loom"), &source).unwrap();
+        let report = repo.tool("read_components", "{}");
+        assert_eq!(report.string("source"), Some(source.as_str()));
+        let constants = report.field("constants").as_list().unwrap();
+        assert_eq!(constants.len(), 2);
+        assert_eq!(constants[0].string("user"), Some("7"), "{end:?}");
+        assert_eq!(constants[1].string("user"), Some("11"), "{end:?}");
+    }
 }
 
 #[test]
@@ -890,6 +975,56 @@ fn inspection_tools_answer_like_the_commands() {
 }
 
 #[test]
+fn inspection_tools_follow_the_user_component_into_the_host_prelude() {
+    let repo = Repo::new("inspect-components");
+    let path = repo.0.join("overrides/components.loom");
+    let library = "component Offer(label) { PriceTag(label: label) }";
+    fs::write(&path, library).unwrap();
+    fs::write(
+        repo.0.join("overrides/shop.empty.loom"),
+        r#"Offer(label: "Tea")"#,
+    )
+    .unwrap();
+    let tree = repo.tool("tree", r#"{"screen":"shop.empty"}"#);
+    let row = &tree.field("elements").as_list().unwrap()[0];
+    assert_eq!(row.string("text"), Some("Tea"));
+    let query = repo.tool("query", r#"{"screen":"shop.empty","selector":"kind=text"}"#);
+    assert_eq!(query.integer("count"), Some(1));
+    let why = repo.tool(
+        "why",
+        r#"{"screen":"shop.empty","element":"@0","question":"position"}"#,
+    );
+    assert!(why.field("elements").as_list().unwrap()[0].contains("why"));
+    assert_eq!(fs::read_to_string(path).unwrap(), library);
+}
+
+#[test]
+fn inspection_reports_invalid_components_after_checking_arguments() {
+    let repo = Repo::new("inspect-broken");
+    fs::write(
+        repo.0.join("overrides/components.loom"),
+        "component Broken() {",
+    )
+    .unwrap();
+    let missing = repo.tool("query", r#"{"screen":"shop.empty"}"#);
+    assert_eq!(missing.string("error"), Some("missing selector"));
+    let tree = repo.tool("tree", r#"{"screen":"shop.empty"}"#);
+    let issue = &tree.field("errors").as_list().unwrap()[0];
+    assert!(issue.string("message").unwrap().contains("never closed"));
+    assert!(!issue.contains("text"));
+
+    fs::write(
+        repo.0.join("overrides/components.loom"),
+        "component Broken() { MissingView() }",
+    )
+    .unwrap();
+    fs::write(repo.0.join("overrides/shop.empty.loom"), "Broken()").unwrap();
+    let query = repo.tool("query", r#"{"screen":"shop.empty","selector":"kind=text"}"#);
+    let issue = &query.field("errors").as_list().unwrap()[0];
+    assert_eq!(issue.string("message"), Some("unknown view MissingView"));
+}
+
+#[test]
 fn inspection_tools_check_their_arguments() {
     let repo = Repo::new("inspect-args");
     for (name, args, error) in [
@@ -903,6 +1038,46 @@ fn inspection_tools_check_their_arguments() {
         assert_eq!(answer.field("ok"), &Value::Bool(false), "{name} {args}");
         assert!(answer.string("error").unwrap().starts_with(error), "{name} {args}");
     }
+}
+
+#[test]
+fn task_resolves_user_and_host_components_on_the_current_screen() {
+    let repo = Repo::new("task-components");
+    let overrides = repo.0.join("overrides");
+    let library = "component Offer() { PriceTag(label: \"Tea\") }";
+    fs::write(overrides.join("components.loom"), library).unwrap();
+    let args = r#"{"screen":"shop.empty","goal":"truncation","budget":1}"#;
+    fs::write(overrides.join("shop.empty.loom"), "Offer()").unwrap();
+    let answer = repo.tool("task", args);
+    assert_eq!(answer.string("stop"), Some("satisfied"), "{answer:?}");
+    assert_eq!(answer.field("installed"), &Value::Bool(false));
+    assert_eq!(written(&repo, "shop.empty").as_deref(), Some("Offer()"));
+    fs::remove_file(overrides.join("shop.empty.loom")).unwrap();
+    fs::write(
+        repo.0
+            .join("packages/Shop/Sources/ShopUI/Loom/shop.empty.loom"),
+        "Offer()",
+    )
+    .unwrap();
+    assert_eq!(repo.tool("task", args).string("stop"), Some("satisfied"));
+    assert_eq!(written(&repo, "components").as_deref(), Some(library));
+    assert_eq!(written(&repo, "shop.empty"), None);
+}
+
+#[test]
+fn task_checks_arguments_and_screen_syntax_before_component_errors() {
+    let repo = Repo::new("task-errors");
+    let overrides = repo.0.join("overrides");
+    fs::write(overrides.join("components.loom"), "component Bad() {").unwrap();
+    let invalid = r#"{"screen":"shop.empty","goal":"truncation","budget":1,"variants":[{}]}"#;
+    assert_eq!(
+        failure(&repo, "task", invalid),
+        "Each variant needs structural edits"
+    );
+    let args = r#"{"screen":"shop.empty","goal":"truncation","budget":1}"#;
+    assert!(failure(&repo, "task", args).contains("never closed"));
+    fs::write(overrides.join("shop.empty.loom"), "Text(").unwrap();
+    assert!(failure(&repo, "task", args).starts_with("1:6:"));
 }
 
 #[test]
@@ -945,6 +1120,45 @@ fn contract_test_diff_task_and_ast_tools() {
     assert_eq!(good.integer("version"), Some(1));
     assert!(good.string("diff").unwrap().contains("padding(3)"));
     assert!(fs::read_to_string(repo.0.join("overrides/shop.home.loom")).unwrap().contains("padding(3)"));
+}
+
+#[test]
+fn budget_measures_a_screen_using_the_user_component_library() {
+    let repo = Repo::new("budget-components");
+    let overrides = repo.0.join("overrides");
+    let library = "component Offer() { PriceTag(label: \"Tea\") }";
+    fs::write(overrides.join("components.loom"), library).unwrap();
+    fs::write(overrides.join("shop.empty.loom"), "Offer()").unwrap();
+    let result = repo.tool("budget", r#"{"screen":"shop.empty"}"#);
+    assert_eq!(result.string("kind"), Some("screen"));
+    assert!(result.field("measured").contains("frameMs"));
+    assert_eq!(
+        fs::read_to_string(overrides.join("components.loom")).unwrap(),
+        library
+    );
+}
+
+#[test]
+fn diff_resolves_components_before_comparing_both_versions() {
+    let repo = Repo::new("diff-components");
+    let overrides = repo.0.join("overrides");
+    let path = overrides.join("components.loom");
+    fs::write(&path, "component Offer(label) { PriceTag(label: label) }").unwrap();
+    let source = r#"Offer(label: "Tea")"#;
+    fs::write(overrides.join("shop.empty.loom"), source).unwrap();
+    let args = r#"{"id":"shop.empty","version":0}"#;
+    let result = repo.tool("diff", args);
+    let change = &result.field("changes").as_list().unwrap()[0];
+    assert_eq!(
+        change.field("text"),
+        &list(["Nothing here", "Tea"].into_iter())
+    );
+    fs::write(&path, "component Offer(label) { MissingView() }").unwrap();
+    assert_eq!(failure(&repo, "diff", args), "Cannot preview shop.empty");
+    assert_eq!(
+        fs::read_to_string(overrides.join("shop.empty.loom")).unwrap(),
+        source
+    );
 }
 
 #[test]

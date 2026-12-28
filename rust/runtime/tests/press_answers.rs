@@ -402,7 +402,7 @@ fn a_second_pulse_begins_where_the_first_one_is() {
 #[test]
 fn a_shake_swings_four_times_from_the_step_that_shows_it() {
     let mut screen = signs();
-    screen.sign("plain", Sign::Shake { whole: false });
+    screen.sign("plain", Sign::Shake { whole: false, start: None });
     let swings = [(1., -3.), (1.01, -1.5), (1.02, 0.), (1.04, 3.), (1.06, 0.), (1.09, -1.5), (1.2, 3.), (1.31, -1.5), (1.32, 0.)];
     for (time, wanted) in swings {
         let moves = screen.at(time);
@@ -410,9 +410,9 @@ fn a_shake_swings_four_times_from_the_step_that_shows_it() {
         check(screen.one([254., 0., 0.]).left, 0.);
         assert_eq!(moves, time < 1.32);
     }
-    screen.sign("plain", Sign::Shake { whole: false });
+    screen.sign("plain", Sign::Shake { whole: false, start: None });
     screen.at(2.);
-    screen.sign("plain", Sign::Shake { whole: true });
+    screen.sign("plain", Sign::Shake { whole: true, start: None });
     screen.at(2.1);
     check(screen.one([255., 0., 0.]).left, -3.);
 }
@@ -424,7 +424,7 @@ fn a_shake_finds_the_view_that_swift_finds() {
         let rest = screen.at(1.);
         assert!(!rest);
         let before = screen.all();
-        screen.page.point_out(name, Sign::Shake { whole }).unwrap();
+        screen.page.point_out(name, Sign::Shake { whole, start: None }).unwrap();
         screen.at(2.);
         let moved = |(old, new): &(Shown, Shown)| close(new.left, old.left - 3.);
         let pairs: Vec<_> = before.into_iter().zip(screen.all()).collect();
@@ -487,7 +487,7 @@ fn a_light_stays_inside_the_rounded_card_of_its_row() {
 fn a_sign_waits_for_the_events_of_the_next_step_and_ends_with_its_view() {
     let mut screen = signs();
     screen.page.point_out("gone", Sign::Pulse { start: 11. }).unwrap();
-    screen.page.point_out("gone", Sign::Shake { whole: false }).unwrap();
+    screen.page.point_out("gone", Sign::Shake { whole: false, start: None }).unwrap();
     screen.at(1.1);
     check(screen.one([252., 0., 0.]).opacity, 0.72761081);
     check(screen.one([252., 0., 0.]).left, -3.);
@@ -497,7 +497,7 @@ fn a_sign_waits_for_the_events_of_the_next_step_and_ends_with_its_view() {
     screen.at(1.4);
     assert!(screen.lit().is_empty());
     assert!(!screen.at(2.3));
-    screen.page.point_out("second", Sign::Shake { whole: false }).unwrap();
+    screen.page.point_out("second", Sign::Shake { whole: false, start: None }).unwrap();
     screen.send(3., "swap");
     let shift = |screen: &Screen, code| screen.one(code).left;
     check(shift(&screen, [250., 0., 0.]) - shift(&screen, [251., 0., 0.]), 3.);

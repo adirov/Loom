@@ -94,9 +94,7 @@ final class MagnifyTests: XCTestCase {
     }
 
     func testLayoutKeepsThePinchAnchorUntilTheViewportResizes() {
-        let (view, content, window) = make()
-        defer { window.close() }
-
+        let (view, content, window) = make(); defer { window.close() }
         view.add(magnify: 1, for: NSPoint(x: 60, y: 50))
         let pinchedFrame = content.frame
         view.needsLayout = true
@@ -149,12 +147,14 @@ final class MagnifyTests: XCTestCase {
     }
 
     func testLayoutForANewSizeCentersTheContentInThatSize() {
-        let (view, content, window) = make()
-        defer { window.close() }
+        let (view, content, window) = make(); defer { window.close() }
         view.updateLayout(size: NSSize(width: 400, height: 240), animated: false)
         view.setFrameSize(NSSize(width: 400, height: 240))
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(content.frame, NSRect(x: 120, y: 70, width: 160, height: 100))
+        view.contentSize = NSSize(width: 200, height: 360)
+        view.frame.size = view.contentSize
+        XCTAssertEqual(content.frame, view.bounds)
     }
 
     private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ point: NSPoint) throws -> NSEvent { event(view, type, point, at: 0) }

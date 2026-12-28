@@ -46,27 +46,27 @@ final class StringIndexTests: XCTestCase {
             ("xKK", "K", 1), ("🇯🇵\u{37E};", ";", 1), ("東京", "station", -1)
         ]
         for (text, query, expected) in cases {
-            XCTAssertEqual(VM.characterIndex(of: query, in: text, from: 0), expected, "\(text) / \(query)")
-            XCTAssertEqual(LoomText.contains(text, query), expected >= 0, "\(text) / \(query)")
+            XCTAssertEqual(VM.call(.indexOf, [.string(text), .string(query), .int(0)], nil).asInt, expected, "\(text) / \(query)")
+            XCTAssertEqual(VM.call(.contains, [.string(text), .string(query)], nil), .bool(expected >= 0), "\(text) / \(query)")
         }
     }
 
     func testSearchHighlightOffsetsAfterMultibytePrefixes() {
         for prefix in ["", "👩🏽‍💻", "東京\r\n", "a\u{301}🇯🇵", String(repeating: "я", count: 256)] {
             let text = prefix + "station привет"
-            XCTAssertEqual(VM.characterIndex(of: "station", in: text, from: 0), prefix.count)
-            XCTAssertEqual(VM.characterIndex(of: "привет", in: text, from: 0), prefix.count + 8)
-            XCTAssertEqual(VM.characterIndex(of: "stations", in: text, from: 0), -1)
+            XCTAssertEqual(VM.call(.indexOf, [.string(text), .string("station"), .int(0)], nil).asInt, prefix.count)
+            XCTAssertEqual(VM.call(.indexOf, [.string(text), .string("привет"), .int(0)], nil).asInt, prefix.count + 8)
+            XCTAssertEqual(VM.call(.indexOf, [.string(text), .string("stations"), .int(0)], nil).asInt, -1)
         }
     }
 
     func testSearchAfterManyOverlappingPrefixes() {
         let text = "🎉" + String(repeating: "a", count: 2048) + "b"
         let query = String(repeating: "a", count: 128) + "b"
-        XCTAssertEqual(VM.characterIndex(of: query, in: text, from: 0), 1921)
-        XCTAssertEqual(VM.characterIndex(of: query, in: text, from: 1922), -1)
-        XCTAssertTrue(LoomText.contains(text, query))
-        XCTAssertFalse(LoomText.contains(text, query + "c"))
+        XCTAssertEqual(VM.call(.indexOf, [.string(text), .string(query), .int(0)], nil).asInt, 1921)
+        XCTAssertEqual(VM.call(.indexOf, [.string(text), .string(query), .int(1922)], nil).asInt, -1)
+        XCTAssertEqual(VM.call(.contains, [.string(text), .string(query)], nil), .bool(true))
+        XCTAssertEqual(VM.call(.contains, [.string(text), .string(query + "c")], nil), .bool(false))
     }
 
     func testContainsOfAnEmptyStringIsTrue() throws {

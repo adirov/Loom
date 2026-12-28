@@ -7,7 +7,6 @@ enum P3WireOp {
     static let snapJoints: UInt32 = 1 << 2
     static let snapEvents: UInt32 = 1 << 3
     static let snapTouching: UInt32 = 1 << 4
-    static let snapMemory: UInt32 = 1 << 5
     static let snapAll: UInt32 = snapBodies | snapShapes | snapJoints | snapEvents | snapTouching
 
     static let setDef: UInt8 = 0x01
@@ -60,8 +59,6 @@ enum P3WireOp {
     static let sceneMixed: UInt8 = 0x66
 
     static let inspectWorld: UInt8 = 0x70
-    static let addPoly: UInt8 = 0x71
-    static let addTriangle: UInt8 = 0x72
     static let shapeMass: UInt8 = 0x73
     static let listedContacts: UInt8 = 0x74
     static let contactEndsContacts: UInt8 = 0x75
@@ -136,13 +133,6 @@ struct P3WireWriter {
         f32(v.x)
         f32(v.y)
         f32(v.z)
-    }
-
-    @inline(__always) mutating func f4(_ v: SIMD4<Float>) {
-        f32(v.x)
-        f32(v.y)
-        f32(v.z)
-        f32(v.w)
     }
 
     @inline(__always) mutating func quat(_ q: Quat) {
@@ -305,39 +295,6 @@ struct P3WireWriter {
         f32(d.dampingRatio)
         f32(d.length)
     }
-
-    mutating func hullBuild(_ b: P3HullBuild) {
-        u32(UInt32(b.verts.count))
-        for v in b.verts { v3(v) }
-        u32(UInt32(b.faces.count))
-        for f in b.faces {
-            i32(f.first)
-            i32(f.count)
-        }
-        u32(UInt32(b.faceVerts.count))
-        for fv in b.faceVerts { i32(fv) }
-        u32(UInt32(b.planes.count))
-        for p in b.planes { f4(p) }
-        u32(UInt32(b.edges.count))
-        for e in b.edges {
-            i32(e.v1)
-            i32(e.v2)
-            i32(e.f1)
-            i32(e.f2)
-        }
-    }
-
-    mutating func localManifold(_ m: P3LocalManifold) {
-        v3(m.normal)
-        let n = min(max(m.count, 0), 4)
-        u32(UInt32(n))
-        for i in 0..<n {
-            let pt = m.point(i)
-            v3(pt.p)
-            f32(pt.separation)
-            u32(pt.id)
-        }
-    }
 }
 
 struct P3WireReader {
@@ -436,43 +393,6 @@ struct P3WireReader {
 
     mutating func massData() -> P3MassData {
         P3MassData(mass: f32(), center: v3(), inertia: m3())
-    }
-
-    mutating func hullBuild() -> P3HullBuild {
-        let vc = Int(u32())
-        var verts: [V3] = []
-        verts.reserveCapacity(vc)
-        for _ in 0..<vc { verts.append(v3()) }
-        let fc = Int(u32())
-        var faces: [P3Face] = []
-        faces.reserveCapacity(fc)
-        for _ in 0..<fc { faces.append(P3Face(first: i32(), count: i32())) }
-        let fvc = Int(u32())
-        var faceVerts: [Int32] = []
-        faceVerts.reserveCapacity(fvc)
-        for _ in 0..<fvc { faceVerts.append(i32()) }
-        let pc = Int(u32())
-        var planes: [SIMD4<Float>] = []
-        planes.reserveCapacity(pc)
-        for _ in 0..<pc { planes.append(f4()) }
-        let ec = Int(u32())
-        var edges: [P3Edge] = []
-        edges.reserveCapacity(ec)
-        for _ in 0..<ec { edges.append(P3Edge(v1: i32(), v2: i32(), f1: i32(), f2: i32())) }
-        return P3HullBuild(verts: verts, faces: faces, faceVerts: faceVerts, planes: planes, edges: edges)
-    }
-
-    mutating func localManifold() -> P3LocalManifold {
-        var m = P3LocalManifold()
-        m.normal = v3()
-        let n = Int(u32())
-        for _ in 0..<n {
-            let p = v3()
-            let sep = f32()
-            let id = u32()
-            m.add(p, sep, id)
-        }
-        return m
     }
 
     @inline(__always) mutating func skip(_ count: Int) {

@@ -641,6 +641,7 @@ fn open_live<'a>(
         row_keep: Some(4.0),
         resources: 1,
         accessibility: true,
+        rests: false,
     };
     let mut host = CellsHost;
     let doc = loom_runtime::document::decode(

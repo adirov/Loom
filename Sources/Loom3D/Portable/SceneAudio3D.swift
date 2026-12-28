@@ -31,7 +31,13 @@ extension SceneSpatialSource3D {
 }
 
 extension SceneDriver3D: SceneSpatialSource3D {
+    public func spatialPosition(of element: Element) -> SIMD3<Float>? {
+        updateWorld()
+        return core.scene.existing(element)?.worldPosition
+    }
+
     public func spatialListener() -> LoomAudioListener? {
+        updateWorld()
         if let looked { return LoomAudioListener(eye: looked.eye, target: looked.target) }
         guard !camera.follow.isEmpty else { return LoomAudioListener(eye: camera.position, target: camera.target) }
         let hero = scene.node(camera.follow)?.worldPosition ?? camera.target

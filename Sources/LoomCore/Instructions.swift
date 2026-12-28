@@ -71,15 +71,13 @@ public enum Instr: Hashable {
     case each(EachOp, Int32, UInt8)
     case frame(UInt8)
     case store(UInt8)
-    case localField(Int32, LoomFieldSite)
-    case localIndex(Int32, Int32)
 
     public static func field(_ name: String) -> Instr { .field(LoomFieldSite.make(name)) }
     public static func makeRecord(_ keys: [String]) -> Instr { .makeRecord(LoomRecordLiteral(keys)) }
 
     var popCount: Int {
         switch self {
-        case .push, .slot, .local, .localField, .localIndex, .jump, .frame: return 0
+        case .push, .slot, .local, .jump, .frame: return 0
         case .field, .unary, .jumpIfFalse, .shortCircuit, .store: return 1
         case .index, .binary: return 2
         case let .call(_, n), let .host(_, n), let .apply(_, n): return Int(n)

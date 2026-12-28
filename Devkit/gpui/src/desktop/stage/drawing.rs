@@ -225,6 +225,11 @@ fn fade(pixels: &[u8], opacity: u8) -> Vec<u8> {
 }
 
 impl Drawings {
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.held.len()
+    }
+
     fn image(&mut self, key: u64, opacity: u8) -> Option<Arc<RenderImage>> {
         let held = self.held.get_mut(&key)?;
         held.painted = true;

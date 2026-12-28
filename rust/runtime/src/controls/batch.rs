@@ -335,7 +335,10 @@ pub enum Input<'a> {
         modifiers: u32,
         inverted: bool,
     },
-    RollsWheel(bool),
+    WheelRules {
+        rolls: bool,
+        embedded: bool,
+    },
     DropSwipe,
     SwipeRules {
         late: bool,
@@ -586,6 +589,7 @@ pub struct Controls {
     wheel_owner: Option<u32>,
     wheel_field: Option<crate::identity::InstanceId>,
     rolls_wheel: bool,
+    wheel_in_child: bool,
     late_swipe: bool,
     refused_swipes: [bool; 2],
     drops_swipe: bool,
@@ -1705,8 +1709,9 @@ impl Controls {
                 Input::SwipeRules { late, refused } => {
                     (self.late_swipe, self.refused_swipes) = (late, refused);
                 }
-                Input::RollsWheel(rolls) => {
+                Input::WheelRules { rolls, embedded } => {
                     self.rolls_wheel = rolls;
+                    self.wheel_in_child = embedded;
                     if !rolls {
                         self.wheel_roll = None;
                     }
@@ -2646,12 +2651,11 @@ impl Controls {
             if let Some(glide) = &mut self.glide {
                 glide.owner = owner.map(|id| scene.targets[id as usize].identity);
             }
-            if !precise || axis != Axis::Vertical && delta.x.abs() <= delta.y.abs() {
-                self.wheel_router = router;
-                self.wheel_chain = chain;
-                return;
+            if precise && !self.wheel_in_child
+                && (axis == Axis::Vertical || delta.x.abs() > delta.y.abs())
+            {
+                self.stretch_edge(scene, point, -left, axis, owner, time);
             }
-            self.stretch_edge(scene, point, -left, axis, owner, time);
         }
         self.wheel_router = router;
         self.wheel_chain = chain;

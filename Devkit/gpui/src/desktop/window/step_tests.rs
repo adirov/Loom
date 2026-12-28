@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::{backdrop::{LoomBackdrop, loom_backdrop}, glass::loom_glass, media::{self, loom_image_paint, tests::{Photo, exclusive}}, stage::{*, soft::{loom_turn_begin, loom_turn_end}}, text};
+use crate::desktop::{backdrop::{LoomBackdrop, loom_backdrop}, blend, glass::loom_glass, media::{self, loom_image_paint, tests::{Photo, exclusive}}, stage::{*, soft::{loom_turn_begin, loom_turn_end}}, text};
 use crate::glass::tests::shift_program;
 use gpui::{AnyWindowHandle, RequestFrameOptions, TestAppContext, TestBackgroundExecutorExt as _};
 use std::{collections::HashMap, ffi::CStr};
@@ -63,6 +63,16 @@ enum Part {
     Turned([f32; 4], f32, u32),
     BlurOpen,
     BlurClose(f32),
+    Pattern,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Look {
+    Plain,
+    Blurred,
+    Faded,
+    Turned,
+    Shaded,
 }
 
 const WORDS: [&[(&CStr, f32, u32, u32)]; 9] = [
@@ -89,6 +99,7 @@ thread_local! {
     static DRAWN: Cell<bool> = const { Cell::new(false) };
     static ENDS: Cell<f64> = const { Cell::new(f64::INFINITY) };
     static EMOJI: Cell<u32> = const { Cell::new(0) };
+    static LOOK: Cell<Look> = const { Cell::new(Look::Plain) };
     static MARKS: RefCell<Vec<(u32, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -97,6 +108,17 @@ fn block(x: f32, y: f32, w: f32, h: f32, color: u32) {
 }
 
 fn mark(x: f32, y: f32, time: f64) {
+    let part = (time * 7.31).fract() as f32;
+    match LOOK.get() {
+        Look::Plain => plain_mark(x, y, time),
+        Look::Blurred => [Part::BlurOpen, Part::Block([x + 10. * part, y, 8., 8.], 2., 0x34c759ff), Part::BlurClose(2.)].iter().for_each(|part| show(part, time)),
+        Look::Faded => [Part::FadeOpen, Part::Block([x + 10. * part, y, 8., 8.], 2., 0x34c759ff), Part::Block([x + 4., y + 4., 8., 8.], 2., 0xff3b30ff), Part::FadeClose(0.4)].iter().for_each(|part| show(part, time)),
+        Look::Turned => show(&Part::Turned([x, y, 20., 14.], 30., 0xff0000ff | (part * 65535.) as u32 * 256), time),
+        Look::Shaded => [Part::FadeOpen, Part::Shadow([x, y, 8. + 10. * part, 8.], 0x000000a0), Part::Block([x + 4., y + 4., 8., 8.], 2., 0x34c759ff), Part::FadeClose(0.4)].iter().for_each(|part| show(part, time)),
+    }
+}
+
+fn plain_mark(x: f32, y: f32, time: f64) {
     let (step, turn) = ((time / EVERY) as usize, (time * 1.3).fract() as f32);
     let lines = [2, 0, 1, 3, 0, 4, 1][step % 7];
     for line in 0..lines {
@@ -211,6 +233,14 @@ fn show(part: &Part, time: f64) {
                 EMOJI.set(text::loom_text_end());
             }
             loom_text_paint(EMOJI.get(), 0, 4., 40., scale, 1., false, 0);
+        }
+        Part::Pattern => {
+            glass::set_window_effects(false);
+            let texture = gpui::EffectTexture { size: [8, 8], format: gpui::EffectFormat::Rgba8Unorm, mip_levels: 1 };
+            let pixels = (0..64_u8).flat_map(|at| [0, 0, 0, at * 4]).collect();
+            let picture = Rc::new(gpui::EffectImage { texture, contents: gpui::EffectContents::Pixels(pixels) });
+            let blend = blend::Blend::new(8, false).unwrap();
+            assert!(pattern(blend::Pattern { blend, bounds: rect(0., 0., 120., 90.), radii: Default::default(), tile: rect(0., 0., 16., 16.), columns: 8, opacity: 1., id: 1, picture }));
         }
         Part::BlurOpen => loom_blur_begin(),
         Part::BlurClose(sigma) => assert!(loom_blur_end(sigma)),
@@ -2378,4 +2408,43 @@ fn a_page_over_a_wallpaper_leaves_the_wallpaper_out_of_each_wheel_step() {
             }
         }
     }
+}
+
+#[test]
+fn a_turning_part_leaves_the_pictures_of_its_page_and_none_of_its_own() {
+    let _guard = exclusive();
+    let photo = Photo::new("ground", 12, 9);
+    WAIT.set(Some(EVERY));
+    for look in [Look::Plain, Look::Blurred, Look::Faded, Look::Turned, Look::Shaded] {
+        LOOK.set(look);
+        let mut stand = settled(&[Part::Rounded([0., 0., 120., 90.])], 1., &photo);
+        let wall = [Part::Picture(PICTURE.get(), [0., 0., 120., 90.]), Part::Pattern];
+        let page = |width| [&wall[..], &[Part::Moving(40., 40.), Part::Block([60., 60., width, 8.], 0., 0xff0000ff)]].concat();
+        media::enlarged::tests::want(true);
+        stand.change(&wall);
+        let fresh = held_pictures();
+        (0..10).for_each(|_| stand.repaint());
+        let still = held_pictures();
+        assert!(!still.is_empty() && still.iter().all(|picture| !fresh.contains(picture)), "{look:?}: {fresh:?}, {still:?}");
+        stand.change(&page(20.));
+        let staged = STAGED.get();
+        let mut most = [0; 34];
+        for step in 1..=1000 {
+            stand.pass(moment(step));
+            let things = cached_things();
+            if step <= 20 {
+                most = std::array::from_fn(|cache| most[cache].max(things[cache]));
+            }
+            assert!(things.iter().zip(&most).all(|(now, most)| now <= most), "{look:?}, step {step}: {things:?}, {most:?}");
+        }
+        assert!(most.iter().all(|&most| most < 6), "{look:?}: {most:?}");
+        assert_eq!(STAGED.get(), staged, "{look:?}");
+        let shown = stand.pixels();
+        stand.repaint();
+        assert!(stand.pixels() == shown, "{look:?}: a step shows something else than a whole frame");
+        stand.change(&page(24.));
+        let now = held_pictures();
+        assert!(still.iter().all(|picture| now.contains(picture)), "{look:?}: the wallpaper was built again, {still:?}, {now:?}");
+    }
+    (LOOK.set(Look::Plain), WAIT.set(None));
 }

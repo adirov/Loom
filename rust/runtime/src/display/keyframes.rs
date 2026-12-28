@@ -291,6 +291,10 @@ impl Keyframes {
             .any(|n| matches!(n.channel, Channel::Width | Channel::Height))
     }
 
+    pub(super) fn scales(&self) -> bool {
+        self.numbers.iter().any(|n| n.channel == Channel::Scale)
+    }
+
     pub(super) fn animates_opacity(&self) -> bool {
         self.numbers.iter().any(|n| n.channel == Channel::Opacity)
     }

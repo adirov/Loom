@@ -22,42 +22,8 @@ extension LoomView {
     typealias FindHighlightTarget = CALayer
     func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot {
         if let page = rustPage, page.isLive { return page.findText(state, &budget) }
-        #if LOOM_NO_SWIFT_ENGINE
         return .init(generation: state.generation, segments: [], omissions: [.pendingUpdate])
-        #else
-        wakeSwiftLayout()
-        return Self.collectRenderedText(runtime.root, rootLayer: layer, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor, theme: theme)
-        #endif
     }
-    #if !LOOM_NO_SWIFT_ENGINE
-    static func collectRenderedText(_ root: Element, rootLayer: CALayer?, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, theme: LoomTheme) -> LoomRenderedTextSnapshot {
-        collectRenderedText(root, state: state, budget: &budget, hidden: hidden, initial: (flat: Optional<FlatLayer>.none, offset: CGPoint.zero)) { element, context in
-            let ownFlat = element.renderObject as? FlatLayer, flat = ownFlat ?? context.flat
-            let offset = flat == nil || ownFlat != nil ? CGPoint.zero : (element.kind.isTransparent ? context.offset : CGPoint(x: context.offset.x + element.frame.minX, y: context.offset.y + element.frame.minY))
-            return (flat, offset)
-        } read: { element, context, budget, omissions in
-            let box = element.textLayout as? TextBox
-            guard box != nil || element.textLayout == nil else { return nil }
-            let textLayer = element.renderObject as? TextLayer, layer: CALayer? = textLayer ?? context.flat
-            let painted = context.flat?.displayedGeneration == context.flat?.generation && context.flat?.paintedContents != nil
-            let facts = FindTextFacts(isLaidOut: box != nil, isSecret: box?.key.secret ?? !element.style.secretText.isEmpty, isEmpty: box?.string.length == 0,
-                                      isDisplayed: textLayer.map { $0.displayedBox === box } == true || painted,
-                                      isPlain: box?.key.host == nil && textLayer?.roll == nil && textLayer?.letters == nil && textLayer?.morph == nil && textLayer?.shader == nil)
-            let (omitted, clip) = facts.omission { layer.flatMap { findClip(in: $0, root: rootLayer, viewport: false) } }
-            if let omitted { omissions.insert(omitted) }
-            guard let box, let clip else { return nil }
-            let revealed = textLayer?.revealed == true
-            let origin = TextLayer.origin(box, bounds: textLayer?.bounds ?? CGRect(origin: .zero, size: element.frame.size),
-                                          inset: element.style.padding, align: element.style.textAlign)
-            let shift = textLayer == nil ? CGPoint(x: origin.x + context.offset.x, y: origin.y + context.offset.y) : origin
-            var group = LoomFindGlyphGroup()
-            box.forEachFindGlyph(revealed: revealed, color: textLayer?.color ?? theme.color(element.effectiveForeground, default: "text"), budget: &budget) { glyph in
-                if let glyph = glyph.moved(by: shift, visibleIn: clip) { group.append(glyph) }
-            }
-            return (box.string, group, { LoomRenderedTextEntry(element: element, layer: layer, box: box, sourceRange: $0, glyphs: $1, flatGeneration: textLayer == nil ? context.flat?.generation : nil, revealed: revealed) })
-        }
-    }
-    #endif
     func laidText(of element: Element) -> NSString? { (element.textLayout as? TextBox)?.string }
     func buildRow(_ index: Int, of list: Element) -> Element? {
         runtime.realize(list, row: index).map { row in updateNow(); return row }
@@ -65,26 +31,8 @@ extension LoomView {
     func revealsText(of element: Element) -> Bool { rustPage?.isLive != true && (element.renderObject as? TextLayer)?.revealed == true }
     func readProjectedRow(_ projected: (runtime: LoomRuntime, row: Element), like live: Element?, width: CGFloat, image: ((String) -> LoomPixelImage?)?,
                           budget: inout Int) -> (LoomRenderedTextSnapshot, LoomRenderedTextState)? {
-        #if LOOM_NO_SWIFT_ENGINE
         runtime.document.refused("draw.projectedRow", #function, projected.row.style.id)
         return nil
-        #else
-        if refuseSwift("draw.projectedRow", id: projected.row.style.id) { return nil }
-        let root = projected.runtime.root!, projection = projectionTheme(images: image), textSystem = TextSystem(theme: projection)
-        (textSystem.sharedBoxes, textSystem.scale) = (nil, themeScale)
-        guard let size = LoomLazyTextFindSupport.place(projected.runtime, width: width, with: LoomHostLayout(measurer: textSystem)) else { return nil }
-        let renderer = Renderer(theme: projection, offscreen: size)
-        (renderer.scale, renderer.textSystem, renderer.flattenRows, renderer.flattenDrawnBoxes, renderer.createMargin, renderer.keepMargin) = (themeScale, textSystem, false, false, 32_768, 32_768)
-        renderer.render(root, removed: [], animation: 0)
-        if let live, rustPage?.isLive != true {
-            Self.walkMatchingElements(live: live, projected: projected.row) { source, target in
-                if let from = source.renderObject as? TextLayer, let to = target.renderObject as? TextLayer, from.revealed, from.keepsReveal(to.box) { to.revealForTextProjection() }
-            }
-        }
-        defer { renderer.detach(root) }
-        let state = LoomRenderedTextState()
-        return (Self.collectRenderedText(root, rootLayer: renderer.root, state: state, budget: &budget, hidden: false, theme: theme), state)
-        #endif
     }
     var findRevealScale: CGFloat { themeScale }
     func didRevealFindMatch() {}

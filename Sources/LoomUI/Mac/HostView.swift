@@ -39,11 +39,7 @@ open class LoomHostView: NSView, LoomAppearanceView, LoomBackgroundColorView, Lo
     }
 
     open var backgroundColor: CGColor = .clear {
-        didSet {
-            if oldValue != backgroundColor {
-                layer?.backgroundColor = backgroundColor
-            }
-        }
+        didSet { if oldValue != backgroundColor { layer?.backgroundColor = backgroundColor } }
     }
 
     open override var isFlipped: Bool { true }
@@ -89,11 +85,12 @@ open class LoomHostView: NSView, LoomAppearanceView, LoomBackgroundColorView, Lo
     open override var wantsDefaultClipping: Bool { false }
 
     open override func hitTest(_ point: NSPoint) -> NSView? {
-        guard isEventLess else { return super.hitTest(point) }
-        let hit = super.hitTest(point)
-        if hit === self || (hit as? LoomHostView)?.isEventLess == true {
-            return nil
+        var hit = super.hitTest(point)
+        if hit == nil, layer?.masksToBounds == false, layer?.mask == nil, userInteractionEnabled, alphaValue > 0, !isHiddenOrHasHiddenAncestor {
+            let local = convert(point, from: superview)
+            if !bounds.contains(local) { hit = subviews.reversed().lazy.compactMap { $0.hitTest(local) }.first }
         }
+        if isEventLess, hit === self || (hit as? LoomHostView)?.isEventLess == true { return nil }
         return hit
     }
 

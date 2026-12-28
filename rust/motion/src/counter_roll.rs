@@ -25,7 +25,7 @@ impl ContentPose {
         opacity: 1.,
     };
 
-    fn away(distance: f64) -> Self {
+    pub fn away(distance: f64) -> Self {
         Self {
             offset: distance * RISE,
             scale: LEAST_SCALE,

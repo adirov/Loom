@@ -2,87 +2,7 @@ import Foundation
 
 enum LoomUnicode {
     static let zeroWidthJoiner: Unicode.Scalar = "\u{200D}"
-    static let emojiPresentationSelector: Unicode.Scalar = "\u{FE0F}"
     private static let handshake: Unicode.Scalar = "\u{1F91D}"
-    private static let skinTones: ClosedRange<Unicode.Scalar> = "\u{1F3FB}" ... "\u{1F3FF}"
-
-    static func call(_ fn: Builtin, _ args: ValueBuffer) -> Value {
-        let first = args.first ?? .null
-        if fn == .fromCodepoints {
-            return fromCodepoints(first)
-        }
-        guard let text = first.asString, text.utf8.count <= VM.stringLimit else { return .null }
-        switch fn {
-        case .splitWhitespace:
-            if #available(macOS 26, *), let words = LoomText.words(text) {
-                return words.count <= VM.collectionLimit ? .list(words) : .null
-            }
-            let parts = text.split(whereSeparator: { $0.isWhitespace })
-            guard parts.count <= VM.collectionLimit else { return .null }
-            return .list(parts.map { .string(String($0)) })
-        case .codepoints:
-            guard text.unicodeScalars.count <= VM.collectionLimit else { return .null }
-            return .list(text.unicodeScalars.map { .int(Int($0.value)) })
-        case .emojiStripSkinTone:
-            return VM.string(withoutSkinTone(text))
-        case .emojiWithSkinTone:
-            guard args.count > 1, let modifier = args[1].asString, modifier.utf8.count <= VM.stringLimit else { return .null }
-            guard let toned = withSkinTone(text, modifier) else { return .null }
-            return VM.string(toned)
-        case .emojiNormalize:
-            return VM.string(normalizedEmoji(text))
-        default:
-            return .null
-        }
-    }
-
-    static func fromCodepoints(_ value: Value) -> Value {
-        guard let items = value.asList, items.count <= VM.collectionLimit else { return .null }
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count)
-        for item in items {
-            guard let code = VM.exactInt(item), code >= 0, code <= Int(UInt32.max),
-                  let scalar = Unicode.Scalar(UInt32(code)) else { return .null }
-            if scalar.isASCII {
-                bytes.append(UInt8(truncatingIfNeeded: scalar.value))
-            } else {
-                bytes.append(contentsOf: UTF8.encode(scalar)!)
-            }
-        }
-        return VM.string(String(decoding: bytes, as: UTF8.self))
-    }
-
-    static func withoutSkinTone(_ text: String) -> String {
-        let scalars = text.unicodeScalars
-        var result = "", kept = scalars.startIndex, index = kept
-        while index != scalars.endIndex {
-            let scalar = scalars[index], next = scalars.index(after: index)
-            if scalar == emojiPresentationSelector || skinTones.contains(scalar) {
-                result += text[kept ..< index]
-                kept = next
-            }
-            index = next
-        }
-        return kept == scalars.startIndex ? text : result + text[kept...]
-    }
-
-    static func withSkinTone(_ text: String, _ modifier: String) -> String? {
-        let joiners = text.unicodeScalars.reduce(0) { $1 == zeroWidthJoiner ? $0 + 1 : $0 }
-        guard text.utf8.count <= VM.stringLimit, modifier.utf8.count <= (VM.stringLimit - text.utf8.count) / max(joiners, 1) else { return nil }
-        var result = ""
-        var installed = false
-        for scalar in text.unicodeScalars {
-            if scalar == zeroWidthJoiner {
-                result.append(modifier)
-                installed = true
-            }
-            result.unicodeScalars.append(scalar)
-        }
-        if !installed {
-            result.append(modifier)
-        }
-        return result
-    }
 
     static func glyphCount(_ text: String) -> Int { text.reduce(0) { $0 + glyphCount(of: $1) } }
 
@@ -102,33 +22,6 @@ enum LoomUnicode {
         }
         let joins = loose == 0 && (toned == 0 || parts.count == 1 || toned == people && people <= 2)
         return joins ? 1 : parts.count + loose
-    }
-
-    static func normalizedEmoji(_ text: String) -> String {
-        let scalars = text.unicodeScalars
-        var result = "", kept = scalars.startIndex, index = kept
-        var needsSelector = false
-        while index != scalars.endIndex {
-            let scalar = scalars[index]
-            if needsSelector, !scalar.properties.isVariationSelector, !skinTones.contains(scalar) {
-                result += text[kept ..< index]
-                result.unicodeScalars.append(emojiPresentationSelector)
-                kept = index
-            }
-            needsSelector = mayBeEmoji(scalar) && scalar.properties.isEmoji && !scalar.properties.isEmojiPresentation
-            scalars.formIndex(after: &index)
-        }
-        guard needsSelector || kept != scalars.startIndex else { return text }
-        result += text[kept...]
-        if needsSelector { result.unicodeScalars.append(emojiPresentationSelector) }
-        return result
-    }
-
-    private static func mayBeEmoji(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x23, 0x2A, 0x30 ... 0x39, 0xA9, 0xAE, 0x203C ... 0x3299, 0x1F000...: true
-        default: false
-        }
     }
 }
 
@@ -254,15 +147,5 @@ public extension String {
             end = max(end, embedded.upperBound)
         }
         return (end, removals)
-    }
-}
-
-extension VM {
-    static func exactInt(_ value: Value) -> Int? {
-        switch value {
-        case let .int(i): return i
-        case let .double(d): return Int(exactly: d)
-        default: return nil
-        }
     }
 }

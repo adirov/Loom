@@ -30,19 +30,11 @@ extension LoomView: LoomRaisedOwner {
     package func takesRaisedPress(at point: CGPoint, over scroll: Element) -> Bool { renderer.scrollRaisedHit(point, scroll: scroll) }
 }
 
-private struct PlaneTarget {
-    let plane: LoomRaisedPlane, host: CALayer, anchor: LoomRaisedAnchor?
-    var space: CALayer?, scroll: Element?
-}
-
 protocol LoomRaisedLayerHost: LoomEffectHost {
     var raised: [ObjectIdentifier: LoomRaisedAnchor] { get set }
     var lowered: [ObjectIdentifier: LoomRaisedAnchor] { get set }
     var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] { get set }
     var raisedHost: (() -> CALayer?)? { get set }
-    var loweredHost: (() -> CALayer?)? { get }
-    var raisedScrollHost: ((Element) -> CALayer?)? { get }
-    var scrollRaisedHost: ((Element) -> CALayer?)? { get }
     var overMedia: LoomOverMediaMarks { get set }
     var liftsOverMedia: Bool { get }
     var followsMedia: Bool { get }
@@ -50,97 +42,7 @@ protocol LoomRaisedLayerHost: LoomEffectHost {
     var placements: Int { get set }
 }
 
-protocol LoomRaisedWalk: LoomRaisedLayerHost {
-    var walkingLifted: Bool { get }
-    func detach(_ e: Element, preserveBlendingGlassContext: Bool)
-    func walk(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool, shallow: Bool, cull: Bool)
-}
-
-extension LoomRaisedWalk {
-    func routeRaised(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool, shallow: Bool = false) -> Bool {
-        let id = ObjectIdentifier(e)
-        let previous = raised[id] ?? lowered[id] ?? scrollRaised[id]
-        if previous?.layer === host { return false }
-        let target = walkingLifted ? nil : planeTarget(e, id: id)
-        let existing = target?.anchor
-        if let previous, previous !== existing {
-            detach(e, preserveBlendingGlassContext: false)
-            previous.layer.removeFromSuperlayer()
-            (raised[id], lowered[id], scrollRaised[id]) = (nil, nil, nil)
-        }
-        guard let target else {
-            guard previous != nil else { return false }
-            walk(e, host: host, offset: offset, forced: true, visible: visible, revisit: revisit, shallow: false, cull: false)
-            return true
-        }
-        let anchor = existing ?? LoomRaisedAnchor(e, scroll: target.scroll)
-        if existing == nil {
-            if e.rendered || e.renderObject != nil { detach(e, preserveBlendingGlassContext: false) }
-            switch target.plane {
-            case .above: raised[id] = anchor
-            case .below: lowered[id] = anchor
-            case .overMedia: scrollRaised[id] = anchor
-            }
-        }
-        if anchor.layer.superlayer !== target.host { target.host.addSublayer(anchor.layer) }
-        (anchor.inScroll, anchor.space, anchor.source, anchor.offset) = (target.space != nil, target.space, host, offset)
-        anchor.fade = e.style.ownFade?.duration ?? 0
-        if target.plane != .overMedia { placeRaised(anchor) }
-        else if existing == nil { placeScrollRaised(anchor, animation: 0) }
-        walk(e, host: anchor.layer, offset: .zero, forced: forced || existing == nil, visible: nil, revisit: revisit, shallow: shallow && existing != nil, cull: false)
-        return true
-    }
-}
-
 extension LoomRaisedLayerHost {
-    func raisedPlace(of e: Element) -> (host: CALayer, offset: CGPoint) {
-        guard let view = hostView as? LoomView, let bar = Array(sequence(first: e, next: { $0.parent })).last(where: { $0.style.aboveNatives }), let top = raisedHost?() else { return (root, .zero) }
-        let id = ObjectIdentifier(bar), anchor = raised[id] ?? LoomRaisedAnchor(bar), frame = view.drawnFrameInRoot(bar)
-        if anchor.layer.superlayer == nil { top.addSublayer(anchor.layer) }
-        (raised[id], anchor.source, anchor.offset, bar.rendered) = (anchor, root, CGPoint(x: frame.minX - bar.frame.minX, y: frame.minY - bar.frame.minY), true)
-        placeRaised(anchor)
-        return (anchor.layer, anchor.offset)
-    }
-
-    fileprivate func planeTarget(_ e: Element, id: ObjectIdentifier) -> PlaneTarget? {
-        if e.style.aboveNatives {
-            let anchor = raised[id]
-            guard let (host, space) = raisedTarget(e, anchor) else { return nil }
-            return PlaneTarget(plane: .above, host: host, anchor: anchor, space: space)
-        }
-        if e.style.belowNatives, let host = loweredTarget(e, lowered[id]) {
-            return PlaneTarget(plane: .below, host: host, anchor: lowered[id])
-        }
-        guard let mark = overMedia[id], mark.element === e else { return nil }
-        mark.suspended = !LoomOverMediaMarks.staysOverMedia(e)
-        guard !mark.suspended, let scroll = Self.raisingScroll(e) else { return nil }
-        let anchor = scrollRaised[id].flatMap { $0.scroll === scroll ? $0 : nil }
-        guard let host = anchor?.layer.superlayer ?? scrollRaisedHost?(scroll) else { return nil }
-        return PlaneTarget(plane: .overMedia, host: host, anchor: anchor, scroll: scroll)
-    }
-
-    private func loweredTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> CALayer? {
-        guard !sequence(first: e, next: { $0.parent }).dropFirst().contains(where: { LoomOverMediaMarks.liftStops($0) || $0.style.aboveNatives || $0.style.belowNatives }) else { return nil }
-        return existing?.layer.superlayer ?? loweredHost?()
-    }
-
-    private func raisedTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> (CALayer, CALayer?)? {
-        guard let space = LoomRaisedSpace.aboveNatives(e, inScrolls: raisedScrollHost != nil, liftsOverMedia: liftsOverMedia && followsMedia, scrollsDown: Self.scrollsDown) else { return nil }
-        guard case let .scroll(x) = space else {
-            guard existing?.inScroll != true, let top = existing?.layer.superlayer ?? raisedHost?() else { return nil }
-            return (top, nil)
-        }
-        guard let host = raisedScrollHost, let s = x.renderObject as? ScrollLayer else { return nil }
-        if let a = existing, a.inScroll, a.space === s.content, let top = a.layer.superlayer { return (top, s.content) }
-        return host(x).map { ($0, s.content) }
-    }
-
-    static func raisingScroll(_ e: Element) -> Element? { LoomRaisedSpace.overMedia(e, scrollsDown: scrollsDown) }
-
-    private static func scrollsDown(_ e: Element) -> Bool { (e.renderObject as? ScrollLayer)?.horizontal == false }
-
-    func markOverMedia(_ media: Element) { overMedia.markContent(over: media) { Self.raisingScroll(media) != nil } }
-
     static func raisedScrollBounds(_ content: CALayer) -> CGRect {
         guard let viewport = content.superlayer else { return content.bounds }
         return LoomMediaScrollGeometry.raisedBounds(documentBounds: content.bounds, containerBounds: viewport.bounds)
@@ -198,12 +100,6 @@ extension LoomRaisedLayerHost {
             x = y.superlayer
         }
         return nil
-    }
-
-    @discardableResult
-    func placeRaised(_ a: LoomRaisedAnchor) -> Bool {
-        var open = true
-        return placeRaised(a, transaction: &open)
     }
 
     func placeRaised(_ a: LoomRaisedAnchor, transaction open: inout Bool) -> Bool {
@@ -345,38 +241,13 @@ extension LoomView {
 
     func raiseAboveNatives() {
         guard let v = raisedView, v.superview === self else { return }
-        let lift = reorder?.lift?.host ?? dropShield.flatMap { $0.superview === self ? $0 : nil }
+        let lift = rustPage?.liftHost ?? reorder?.lift?.host ?? dropShield.flatMap { $0.superview === self ? $0 : nil }
         restack(v, below: lift)
     }
 
     func raisedParent(for e: Element) -> LoomRaisedView? {
-        if let raisedView, rustPage?.raisesInput(e) == true { return raisedView }
-        guard !renderer.raised.isEmpty, raisedView != nil || !scrollRaisedViews.isEmpty else { return nil }
-        for x in sequence(first: e, next: { $0.parent }) where x.style.aboveNatives {
-            guard let a = renderer.raised[ObjectIdentifier(x)] else { continue }
-            let top = a.layer.superlayer
-            if let v = raisedView, scrollRaisedViews.isEmpty || top === v.content { return v }
-            return scrollRaisedViews.values.first { top === $0.content }
-        }
-        return nil
-    }
-
-    func raisedScrollLayerHost(for x: Element) -> CALayer? {
-        guard mediaFollowsScroll || hostedViewsFollowScroll, x.kind == .scroll, let s = x.renderObject as? ScrollLayer, !s.horizontal else { return nil }
-        let id = ObjectIdentifier(x)
-        if let v = scrollRaisedViews[id], v.superview != nil, v.space === s.content { return v.content }
-        let container = mediaContainer(scroll: x, layer: s)
-        placeScrollContainer(container, scroll: x, layer: s)
-        scrollRaisedViews[id]?.removeFromSuperview()
-        let v = LoomRaisedView(frame: container.raisedBounds)
-        v.owner = self
-        v.scroll = x
-        v.space = s.content
-        v.fit(container.raisedBounds)
-        if rustPage?.isLive == true { v.content.opacity = 0 }
-        container.document.addSubview(v)
-        scrollRaisedViews[id] = v
-        return v.content
+        if let page = rustPage, let host = page.liftHost, page.lifted.contains(ObjectIdentifier(e)) || page.inputLayer(e)?.isDescendant(of: host.content) == true { return host }
+        return rustPage?.raisesInput(e) == true ? raisedView : nil
     }
 
     private func placeScrollContainer(_ c: LoomMediaScrollContainer, scroll x: Element, layer s: ScrollLayer) {
@@ -398,7 +269,7 @@ extension LoomView {
     }
 
     private func keepAboveNatives(_ c: LoomMediaScrollContainer) {
-        restack(c, below: raisedView.flatMap { $0.superview === self ? $0 : nil } ?? reorder?.lift?.host)
+        restack(c, below: raisedView.flatMap { $0.superview === self ? $0 : nil } ?? rustPage?.liftHost ?? reorder?.lift?.host)
     }
 
     func pruneScrollRaisedViews(retry: Bool) {

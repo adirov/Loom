@@ -209,37 +209,6 @@ final class ListScrollTests: XCTestCase {
         checkPlacement(view, spacing: 0, "after a full layout")
     }
 
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testIdlePrefetchKeepsACreatedBufferWithFewRenders() throws {
-        let (view, window) = try make((0..<3000).map { ($0, 44) }, spacing: 0)
-        defer { window.close() }
-        guard let fe = view.runtime.lazyForEaches.first, let s = view.firstScroll() else { return XCTFail("no list") }
-        drainPrefetch(view)
-        let renders0 = view.metrics.idleRenders, passes0 = view.metrics.idlePasses
-        let buffer = view.renderer.keepMargin - view.renderer.prefetchSlack
-        let steps = 400
-        for step in 0..<steps {
-            view.scroll(s, by: step < 300 ? 9 : -9)
-            drainPrefetch(view)
-            let top = s.scrollOffset.y
-            for row in fe.children {
-                guard let i = row.locals.last?.asInt else { continue }
-                let y = fe.rowOffsets[i]
-                guard y + 44 > top - buffer + 44, y < top + 600 + buffer - 44 else { continue }
-                XCTAssertTrue(row.layoutChildren.allSatisfy { $0.renderObject != nil }, "step \(step): row \(i) at \(y) has layers ahead of the viewport at \(top)")
-            }
-            var i = 0
-            while i < fe.rowCount && fe.rowOffsets[i] < top + 600 + buffer - 44 {
-                if fe.rowOffsets[i] + 44 > top - buffer + 44 { XCTAssertNotNil(fe.lazyRows?[i], "step \(step): row \(i) realised") }
-                i += 1
-            }
-        }
-        let renders = view.metrics.idleRenders - renders0, passes = view.metrics.idlePasses - passes0
-        XCTAssertLessThan(renders, steps / 8, "idle renders only when the created buffer runs low")
-        XCTAssertLessThan(passes, steps / 4, "idle passes only when rows are needed or stale")
-    }
-    #endif
-
     func testRealizedSpanFollowsRealizeAndUnrealize() throws {
         let (view, window) = try make((0..<2000).map { ($0, 44) }, spacing: 0)
         defer { window.close() }

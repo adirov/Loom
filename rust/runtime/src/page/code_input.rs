@@ -172,6 +172,21 @@ impl Page<'_> {
         self.show_code(instance, entry, surface, host)
     }
 
+    pub(super) fn has_empty_cell(&mut self, instance: u32) -> Result<bool> {
+        Ok(self.is_code(instance) && self.layout.typed_code(&self.session, instance)?.first_empty().is_some())
+    }
+
+    pub(super) fn shake_empty_cell(
+        &mut self,
+        instance: u32,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<()> {
+        let mut entry = self.layout.typed_code(&self.session, instance)?;
+        entry.focused = entry.first_empty();
+        self.refuse_code(instance, &entry, surface, host, &mut Outcome::default())
+    }
+
     fn submit_code(
         &mut self,
         instance: u32,

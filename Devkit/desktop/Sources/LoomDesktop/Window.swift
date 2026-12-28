@@ -396,6 +396,7 @@ private func deliverReplies() {
 
 func saveTree() {
     guard let file = Desktop.tree, let screen = Desktop.document else { return }
+    screen.wakeForReading()
     let hosted = Desktop.stage?.screen === screen ? Desktop.stage?.embeddedScreens ?? [] : []
     do { try screen.elementTree(with: hosted).write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }
 }

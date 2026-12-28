@@ -54,6 +54,30 @@ final class RustHostedLooksTests: XCTestCase {
         }
     }
 
+    func testASamplePictureOfARustPageShowsViewsAtRestAndNotTheirFirstFrame() throws {
+        let folder = try temporaryFolder()
+        let source = """
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 40).background("#204060").keyframes(opacity: [0, 1], duration: 1)
+            Rect().frame(width: 200, height: 40).background("#ff8000").keyframes(opacity: [0, 1], duration: 1, repeat: true)
+        }.frame(width: 400, height: 300, alignment: .top)
+        """
+        let page = folder.appendingPathComponent("page.loom")
+        try Data(source.utf8).write(to: page)
+        let was = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = was }
+        func picture(rust: Bool, fixture: Bool) throws -> Data {
+            RustHostedPage.isOn = rust
+            let screen = try Screen(Options([page.path, "--size", "400,300"] + (fixture ? ["--fixture"] : [])))
+            let data = try pictureData(screen, ["--scale", "1"], steps: [])
+            XCTAssertEqual(screen.drawsRustPage, rust)
+            return data
+        }
+        let atRest = try picture(rust: true, fixture: true)
+        XCTAssertEqual(atRest, try picture(rust: false, fixture: true))
+        XCTAssertNotEqual(atRest, try picture(rust: true, fixture: false))
+    }
+
     func testIconsOfFilesAndOfASetHaveTheirOwnSizeAndColorsAsInSwift() throws {
         let folder = try temporaryFolder(), set = folder.appendingPathComponent("icons.lvt")
         let drawings = [

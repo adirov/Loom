@@ -145,10 +145,6 @@ struct LoomNodeReadWalk {
                 } else {
                     reads.add(local)
                 }
-            case let .localField(local, site):
-                reads.add(local, name: name(site.name))
-            case let .localIndex(local, _):
-                reads.add(local)
             case let .store(local):
                 reads.add(Int32(local))
             case let .each(_, body, _):

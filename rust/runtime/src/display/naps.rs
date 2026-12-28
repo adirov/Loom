@@ -78,7 +78,7 @@ impl PageLayout {
                 super::motion::PauseLoops::All => 3,
                 super::motion::PauseLoops::Below(root) => 4 | (u64::from(root) << 3),
             };
-            [self.stamp()[0], self.theme.generation(), self.pictures as u64, u64::from(stage.reduces_motion) | (pause << 1)]
+            [self.stamp()[0], self.theme.generation(), self.pictures as u64, u64::from(stage.reduces_motion) | (pause << 1) | (u64::from(stage.rests) << 63)]
         });
         let time = stage.map_or(f64::INFINITY, |stage| stage.time);
         let naps = &mut self.movers.naps;

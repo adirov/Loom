@@ -22,10 +22,6 @@ final class EmojiPickerScrollTests: LoomUITestCase {
     override func tearDown() {
         made = [:]
         LoomPipelineHost.skipsStableHostedPlayback = true
-        #if !LOOM_NO_SWIFT_ENGINE
-        Renderer.skipsCoveredGridWalks = true
-        Renderer.skipsUnchangedRevisits = true
-        #endif
         super.tearDown()
     }
 
@@ -105,32 +101,6 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         let pin = try XCTUnwrap(view.runtime.lazyForEaches.first?.pinnedRow)
         XCTAssertGreaterThan(pin.dy, 0)
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    @MainActor func testCoveredGridScrollMatchesAFullWalk() throws {
-        func run(skips: Bool) throws -> (layers: [String], pixels: Data, pin: CGFloat, renders: Int) {
-            Renderer.skipsCoveredGridWalks = skips
-            Renderer.skipsUnchangedRevisits = skips
-            let (view, _) = try host(grid, items: cells(240, headersEvery: 30))
-            let scroll = try XCTUnwrap(view.firstScroll())
-            for step in [12, 12, 40, 8, -20, 90] as [CGFloat] {
-                finishPrefetch(view)
-                view.scroll(scroll, by: step)
-            }
-            view.layoutSubtreeIfNeeded()
-            return (visibleLayers(view), try pixels(view), view.runtime.lazyForEaches.first?.pinnedRow?.dy ?? -1, view.renderer.renders)
-        }
-        let fast = try run(skips: true)
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        let full = try run(skips: false)
-        XCTAssertLessThan(fast.renders, full.renders)
-        XCTAssertGreaterThan(full.layers.count, 40)
-        XCTAssertEqual(fast.layers, full.layers)
-        XCTAssertEqual(fast.pixels, full.pixels)
-        XCTAssertEqual(fast.pin, full.pin, accuracy: 0.5)
-    }
-    #endif
 
     @MainActor func testCellsEnteringAndLeavingTheViewportGainAndLoseLayers() throws {
         let (view, _) = try host(grid, items: cells(300))

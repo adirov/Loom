@@ -182,6 +182,16 @@ pub trait Bindings {
     ) -> Result<DisplayList<'_>, Error> {
         Err(Error::Resource)
     }
+    fn segment_label(
+        &self,
+        _text: &str,
+        _font: f32,
+        _point: [f32; 2],
+        _light: bool,
+        _read: bool,
+    ) -> Option<(f32, Option<crate::scene_lens::Coverage>)> {
+        None
+    }
 }
 
 impl Bindings for () {}

@@ -448,6 +448,7 @@ struct Batch<'a> {
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
     old_text_is_drawn: bool,
+    turned_swap: bool,
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
     sweeps: Vec<(usize, std::rc::Rc<scene_batch::Sweep>)>,
@@ -501,6 +502,7 @@ impl<'a> Batch<'a> {
             former: None,
             swapped: Vec::new(),
             old_text_is_drawn: false,
+            turned_swap: false,
             bending: None,
             has_edge: false,
             sweeps: Vec::new(),
@@ -1112,6 +1114,19 @@ impl<'a> Batch<'a> {
                 self.depth = depth;
                 if !super::loom_group_end(0, 1.) {
                     return Err(Error::Effect);
+                }
+                Ok(())
+            }
+            Layer::Strips { content } => {
+                let (body, strips) = children.split_at(content as usize);
+                for &strip in strips {
+                    let Command::Quad(strip) = strip else { return Err(Error::Group) };
+                    let Quad { shape, color, .. } = self.list.quads[strip as usize];
+                    let [x, y, w, h] = placement(shape.frame);
+                    super::loom_clip_push(x, y, w, h);
+                    let drawn = draw(self, body, opacity * f64::from(color & 255) / 255.);
+                    super::loom_clip_pop();
+                    drawn?;
                 }
                 Ok(())
             }

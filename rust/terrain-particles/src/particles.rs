@@ -1151,6 +1151,27 @@ impl<'a> Flight<'a> {
             let cr = add4_s(mul4_s(frac, s.color_end[0] - s.color_start[0]), s.color_start[0]);
             let cg = add4_s(mul4_s(frac, s.color_end[1] - s.color_start[1]), s.color_start[1]);
             let cb = add4_s(mul4_s(frac, s.color_end[2] - s.color_start[2]), s.color_start[2]);
+            if !streaks && !has_spin && s.far_fade == 0.0 {
+                let acx = mul4_s(size, self.frame.right[0]);
+                let acy = mul4_s(size, self.frame.right[1]);
+                let acz = mul4_s(size, self.frame.right[2]);
+                let alx = mul4_s(size, self.frame.up[0]);
+                let aly = mul4_s(size, self.frame.up[1]);
+                let alz = mul4_s(size, self.frame.up[2]);
+                for k in 0..4 {
+                    emit(Card {
+                        centre: [px[k], py[k], pz[k]],
+                        across: [acx[k], acy[k], acz[k]],
+                        along: [alx[k], aly[k], alz[k]],
+                        color: [cr[k], cg[k], cb[k]],
+                        code: s.glyphs.code(r10[k]),
+                        is_narrow: false,
+                        is_lit: s.lit,
+                    });
+                }
+                i += 4;
+                continue;
+            }
             let tcx = sub4_from(self.frame.eye[0], px);
             let tcy = sub4_from(self.frame.eye[1], py);
             let tcz = sub4_from(self.frame.eye[2], pz);

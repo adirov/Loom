@@ -198,16 +198,10 @@ final class LazyGridTests: LoomUITestCase {
         let pin = try XCTUnwrap(grid.pinnedRow)
         let offsets = grid.rowOffsets
         let height = scroll.contentSize.height
-        #if !LOOM_NO_SWIFT_ENGINE
-        let walks = view.layoutEngine.listWalks
-        #endif
         XCTAssertEqual(grid.gridGeometry?.columns, 6)
         XCTAssertEqual(offsets[7], 144)
         view.setFrameSize(CGSize(width: 848, height: 400))
         view.updateNow()
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.layoutEngine.listWalks, walks)
-        #endif
         XCTAssertEqual(grid.rowOffsets, offsets)
         XCTAssertEqual(scroll.contentSize.height, height)
         XCTAssertTrue(grid.pinnedRow?.row === pin.row)
@@ -216,9 +210,6 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(frame(view, 7)?.width, grid.gridGeometry?.cellWidth)
         view.setFrameSize(CGSize(width: 918, height: 400))
         view.updateNow()
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertGreaterThan(view.layoutEngine.listWalks, walks)
-        #endif
         XCTAssertEqual(grid.gridGeometry?.columns, 7)
         XCTAssertEqual(grid.rowOffsets[7], 40)
         XCTAssertLessThan(scroll.contentSize.height, height)
@@ -259,29 +250,13 @@ final class LazyGridTests: LoomUITestCase {
         let view = try make(source, keys: keys, width: 776, window: false)
         let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let offsets = grid.rowOffsets
-        #if !LOOM_NO_SWIFT_ENGINE
-        let beforeEdit = view.layoutEngine.listWalks
-        #endif
         keys[100] = 1001
         set(view, "items", items(keys))
-        #if !LOOM_NO_SWIFT_ENGINE
-        let walks = view.layoutEngine.listWalks
-        XCTAssertGreaterThan(walks, beforeEdit)
-        #endif
         view.setFrameSize(CGSize(width: 848, height: 400))
         view.updateNow()
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertGreaterThan(view.layoutEngine.listWalks, walks)
-        #endif
         XCTAssertEqual(grid.rowOffsets, offsets)
-        #if !LOOM_NO_SWIFT_ENGINE
-        let rebuilt = view.layoutEngine.listWalks
-        #endif
         view.setFrameSize(CGSize(width: 776, height: 400))
         view.updateNow()
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.layoutEngine.listWalks, rebuilt)
-        #endif
         XCTAssertEqual(grid.rowOffsets, offsets)
     }
 

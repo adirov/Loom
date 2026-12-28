@@ -27,7 +27,6 @@ public extension LoomPictureDrawing {
         return LoomPicture(context, isHighQuality: isHighQuality)
     }
 
-    #if LOOM_NO_SWIFT_ENGINE
     @discardableResult
     internal func draw(in context: CGContext) -> Bool {
         guard !steps.isEmpty else { return true }
@@ -37,7 +36,6 @@ public extension LoomPictureDrawing {
         context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(pixels.width) / scale, height: CGFloat(pixels.height) / scale))
         return true
     }
-    #endif
 
     func image(adjusting pixels: (_ pixels: inout [UInt8], _ width: Int, _ height: Int, _ bytesPerRow: Int) -> Void) -> LoomPixelImage? {
         guard let image = image(), let space = image.colorSpace, let data = image.dataProvider?.data else { return nil }

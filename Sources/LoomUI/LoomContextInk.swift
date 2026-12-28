@@ -377,11 +377,7 @@ public final class LoomContextInk {
 
     let runtime: LoomRuntime
     private let textSystem = TextSystem(theme: .light)
-    #if LOOM_NO_SWIFT_ENGINE
     private lazy var layout = LoomHostLayout(measurer: textSystem)
-    #else
-    private lazy var layout = LoomHostLayout(measurer: InkMeasurer(textSystem))
-    #endif
     private let displayList = DisplayList()
 
     public init(document: Document, trust: LoomTrust) {

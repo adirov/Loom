@@ -14,7 +14,7 @@ struct RustExpressions {
                 switch instruction {
                 case let .slot(index) where index >= 0: count = max(count, Int(index) + 1)
                 case let .host(index, _) where index >= 0: functions = max(functions, Int(index) + 1)
-                case .slot, .host, .localField, .localIndex: program = nil; return
+                case .slot, .host: program = nil; return
                 case let .local(i) where i < 0, let .apply(i, _) where i < 0, let .each(_, i, _) where i < 0: program = nil; return
                 case let .jump(i) where i < 0, let .jumpIfFalse(i) where i < 0, let .shortCircuit(_, i) where i < 0: program = nil; return
                 default: break
@@ -74,17 +74,6 @@ extension VM {
 
     static func call(_ fn: Builtin, _ args: [Value], _ env: LoomEnvironment?) -> Value {
         guard let count = UInt8(exactly: args.count) else { return .null }
-        return eval(Expr(code: args.map(Instr.push) + [.call(fn, count)]), slots: [], locals: [], env: env)
-    }
-
-    package static func fold(_ expr: Expr, program: [Expr], work: inout Int, stack: VMStack) -> Value {
-        if expr.calls { stack.expressions.append(contentsOf: program) }
-        let index = Int32(stack.expressions.count)
-        stack.expressions.append(expr)
-        defer { stack.expressions.removeAll(keepingCapacity: true) }
-        let before = work
-        let result = RustExpressions(stack.expressions, slots: 0).evaluate(index, slots: [], locals: [], env: nil, work: &work)
-        if work == before { work += stepLimit + 1 }
-        return result
+        return eval(Expr(code: args.indices.map { .local(Int32($0)) } + [.call(fn, count)]), slots: [], locals: args, env: env)
     }
 }

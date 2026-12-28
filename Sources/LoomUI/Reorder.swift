@@ -68,7 +68,7 @@ extension LoomView {
         reorder = r
         guard r.drag.hold else { return }
         let item = DispatchWorkItem { [weak self, weak r] in
-            guard let self, let r, loomRustControls ? loom_row_timer(self.reorder === r, r.drag.phase.rawValue) : self.reorder === r && !r.drag.isActive else { return }
+            guard let self, let r, loom_row_timer(self.reorder === r, r.drag.phase.rawValue) else { return }
             r.holding = nil
             guard r.drag.finishHold(), self.beginReorder(r) else { self.reorder = nil; return }
             self.cancelPressForReorder()
@@ -79,7 +79,7 @@ extension LoomView {
 
     func reorderMouseDragged(_ p: CGPoint) -> Bool {
         guard let r = reorder else { return false }
-        let command: UInt8 = loomRustControls ? r.commands.drag : r.landing ? 0 : r.drag.isActive ? 2 : 1
+        let command = r.commands.drag
         guard command != 0 else { return false }
         if command == 1 {
             guard r.drag.startsLift(at: p) else { return false }
@@ -92,7 +92,7 @@ extension LoomView {
 
     func reorderMouseUp() -> Bool {
         guard let r = reorder else { return false }
-        switch loomRustControls ? r.commands.release : r.drag.phase == .dragging ? 1 : r.landing ? 2 : 0 {
+        switch r.commands.release {
         case 1: dropReorder(r); return true
         case 2: return true
         default: r.holding?.cancel(); reorder = nil; return false
@@ -123,7 +123,7 @@ extension LoomView {
     }
 
     private func contentOrigin(_ container: Element) -> CGPoint {
-        if loomRustControls, let origin = rustPage?.rowContent(container) { return origin }
+        if let origin = rustPage?.rowContent(container) { return origin }
         var o = frameInRoot(container).origin
         if container.kind.isScroll { o = ReorderLiftMath.shiftedOrigin(o, by: container.scrollOffset) }
         return o
@@ -132,9 +132,7 @@ extension LoomView {
     private func followReorder(_ r: LoomReorder, _ p: CGPoint) {
         guard let lift = r.lift else { return }
         let contentStart = r.drag.grid ? nil : r.scroll.map { [horizontal = r.drag.horizontal] s in
-            if loomRustControls { return CGFloat(loom_row_start(horizontal, .init(CGRect(origin: contentOrigin(s), size: .zero)), 0, 0)) }
-            let frame = frameInRoot(s), offset = s.scrollOffset
-            return horizontal ? frame.minX - offset.x : frame.minY - offset.y
+            return CGFloat(loom_row_start(horizontal, .init(CGRect(origin: contentOrigin(s), size: .zero)), 0, 0))
         }
         let target = r.drag.position(at: p, from: lift.plate.position, contentStart: contentStart)
         guard target != lift.plate.position else { return }
@@ -193,7 +191,7 @@ extension LoomView {
 
     func cancelReorder(revert: Bool) {
         guard let r = reorder else { return }
-        let command: UInt8 = loomRustControls ? r.commands.cancel : !r.drag.isActive ? 0 : r.drag.hasMoved ? 2 : 1
+        let command = r.commands.cancel
         guard command != 0 else { r.holding?.cancel(); reorder = nil; return }
         r.lift?.plate.removeAllAnimations()
         if revert, command == 2 { _ = r.moveHole(to: r.drag.from) }
@@ -219,7 +217,7 @@ extension LoomView {
         if plate.backgroundColor != r.plate?.color { plate.backgroundColor = r.plate?.color }
         let card = r.plate == nil ? nil : r.roundedCard
         let path = card.map { card in
-            let frame = frameInRoot(card).offsetBy(dx: -slot.minX, dy: -slot.minY), radius = loomRustControls ? CGFloat(loom_row_corner(card.style.cornerRadius, frame.width, frame.height)) : min(card.style.cornerRadius, frame.width / 2, frame.height / 2)
+            let frame = frameInRoot(card).offsetBy(dx: -slot.minX, dy: -slot.minY), radius = CGFloat(loom_row_corner(card.style.cornerRadius, frame.width, frame.height))
             return CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil)
         } ?? CGPath(rect: plate.bounds, transform: nil)
         guard lift.shape.path != path else { return }
@@ -248,7 +246,7 @@ extension LoomView {
         let frame = host.convert(slot, from: content), old = gap.frame
         guard old != frame else { return }
         gap.frame = frame
-        if loomRustControls ? loom_row_gap(animated, .init(old), .init(frame)) : animated && old.size == frame.size {
+        if loom_row_gap(animated, .init(old), .init(frame)) {
             renderer.slideAdditively(gap, from: old.origin, to: frame.origin, curve: r.slideCurve)
         }
     }

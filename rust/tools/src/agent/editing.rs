@@ -288,9 +288,11 @@ impl Host {
 
     /// `LoomScreenResolver.validate`: a reason when `source` no longer fits the bundled screen.
     fn fits(&self, id: &str, source: &str, bundled: &loom_compiler::Document) -> Option<String> {
-        match self.compile(source, Some(id), Trust::User) {
+        let compile = self.user_compiler(Some(id), false);
+        match compile(source) {
             Err(error) => Some(described(&error)),
-            Ok(document) => {
+            Ok(compiled) => {
+                let document = compiled.document;
                 let missing = bundled
                     .state
                     .iter()

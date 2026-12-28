@@ -771,7 +771,7 @@ impl ExitGroups {
         self.turning.clear();
         self.origins.clear();
         let Some(stage) =
-            stage.filter(|s| s.time.is_finite() && (!s.reduces_motion || self.keeps_ghosts(page)) && page.root() != NIL)
+            stage.filter(|s| s.time.is_finite() && !s.rests && (!s.reduces_motion || self.keeps_ghosts(page)) && page.root() != NIL)
         else {
             self.clear();
             return;

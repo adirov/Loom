@@ -90,7 +90,7 @@ impl FirstPictures {
 
 impl Drop for FirstPictures {
     fn drop(&mut self) {
-        if self.session == loom_image_session() {
+        if super::is_live(self.session) {
             self.keep(u64::MAX, |_| false);
         }
     }

@@ -248,19 +248,118 @@ fn word(bytes: &[u8]) -> Option<u64> {
     bytes.first_chunk().map(|word| u64::from_le_bytes(*word))
 }
 
-struct Inflater<'a> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InflateBounds {
+    pub limit: usize,
+    pub window: usize,
+    pub max_blocks: usize,
+    pub keeps_partial: bool,
+}
+
+impl InflateBounds {
+    pub const fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            window: 32_768,
+            max_blocks: usize::MAX,
+            keeps_partial: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InflateStatus {
+    pub written: usize,
+    pub consumed: usize,
+    pub is_finished: bool,
+    pub hit_limit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inflated {
+    pub bytes: Vec<u8>,
+    pub consumed: usize,
+    pub is_finished: bool,
+}
+
+trait Sink {
+    fn as_mut_slice(&mut self) -> &mut [u8];
+    fn grow(&mut self, needed: usize, limit: usize) -> bool;
+}
+
+impl Sink for &mut [u8] {
+    #[inline(always)]
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        self
+    }
+
+    #[inline(always)]
+    fn grow(&mut self, _needed: usize, _limit: usize) -> bool {
+        false
+    }
+}
+
+impl Sink for Vec<u8> {
+    #[inline(always)]
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        self.as_mut_slice()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self, needed: usize, limit: usize) -> bool {
+        if needed > limit {
+            return false;
+        }
+        let current = self.len().saturating_sub(ROOM);
+        let target = needed.max(current.saturating_mul(2)).max(1024).min(limit);
+        let Some(total) = target.checked_add(ROOM) else {
+            return false;
+        };
+        self.resize(total, 0);
+        true
+    }
+}
+
+struct Tables {
+    literals: Literals,
+    distances: Distances,
+    literal_lengths: [u8; 286],
+    literal_count: usize,
+    is_joined: bool,
+}
+
+impl Tables {
+    fn new() -> Self {
+        Self {
+            literals: Literals::new(),
+            distances: Distances::new(),
+            literal_lengths: [0; 286],
+            literal_count: 0,
+            is_joined: false,
+        }
+    }
+}
+
+struct Inflater<'a, S> {
     input: &'a [u8],
     cursor: usize,
     held: u64,
     held_count: usize,
     limit: usize,
-    output: &'a mut [u8],
+    window: usize,
+    max_distances: usize,
+    blocks_left: usize,
+    keeps_partial: bool,
+    hit_limit: bool,
+    saved_tail: Option<(usize, u64, usize)>,
+    output: S,
     filled: usize,
 }
 
 #[derive(Default)]
 pub struct InflateScratch {
-    tables: Option<Box<(Literals, Distances)>>,
+    tables: Option<Box<Tables>>,
 }
 
 impl InflateScratch {
@@ -282,17 +381,89 @@ impl InflateScratch {
 
     pub fn raw_into(&mut self, input: &[u8], output: &mut [u8]) -> Option<()> {
         let limit = output.len().checked_sub(ROOM)?;
-        let mut inflater = Inflater {
-            input,
-            cursor: 0,
-            held: 0,
-            held_count: 0,
-            limit,
-            output,
-            filled: 0,
-        };
+        let mut inflater = Inflater::new(input, output, limit, 32_768, 30, usize::MAX, false);
         inflater.run(&mut self.tables)?;
         (inflater.cursor == input.len() && inflater.filled == limit).then_some(())
+    }
+
+    pub fn raw_bounded_into(
+        &mut self,
+        input: &[u8],
+        output: &mut [u8],
+        bounds: InflateBounds,
+    ) -> InflateStatus {
+        let Some(capacity) = output.len().checked_sub(ROOM) else {
+            return InflateStatus {
+                written: 0,
+                consumed: 0,
+                is_finished: false,
+                hit_limit: true,
+            };
+        };
+        let limit = bounds.limit.min(capacity);
+        let mut inflater = Inflater::new(
+            input,
+            output,
+            limit,
+            bounds.window,
+            32,
+            bounds.max_blocks,
+            bounds.keeps_partial,
+        );
+        let is_finished = inflater.run(&mut self.tables).is_some();
+        if !is_finished {
+            inflater.return_whole_bytes();
+        }
+        InflateStatus {
+            written: inflater.filled.min(limit),
+            consumed: inflater.cursor,
+            is_finished,
+            hit_limit: inflater.hit_limit,
+        }
+    }
+
+    pub fn raw_bounded(
+        &mut self,
+        input: &[u8],
+        bounds: InflateBounds,
+        expected: usize,
+    ) -> Inflated {
+        let initial = expected
+            .min(bounds.limit)
+            .min(input.len().saturating_mul(LARGEST_RATIO));
+        let Some(total) = initial.checked_add(ROOM) else {
+            return Inflated {
+                bytes: Vec::new(),
+                consumed: 0,
+                is_finished: false,
+            };
+        };
+        let output = vec![0; total];
+        let mut inflater = Inflater::new(
+            input,
+            output,
+            bounds.limit,
+            bounds.window,
+            32,
+            bounds.max_blocks,
+            bounds.keeps_partial,
+        );
+        let is_finished = inflater.run(&mut self.tables).is_some();
+        if !is_finished {
+            inflater.return_whole_bytes();
+        }
+        let written = inflater.filled.min(bounds.limit);
+        let mut bytes = inflater.output;
+        if is_finished || bounds.keeps_partial {
+            bytes.truncate(written);
+        } else {
+            bytes.clear();
+        }
+        Inflated {
+            bytes,
+            consumed: inflater.cursor,
+            is_finished,
+        }
     }
 }
 
@@ -302,6 +473,18 @@ pub fn zlib(input: &[u8], expected: usize) -> Option<Vec<u8>> {
 
 pub fn raw(input: &[u8], expected: usize) -> Option<Vec<u8>> {
     InflateScratch::default().raw(input, expected)
+}
+
+pub fn raw_bounded(input: &[u8], bounds: InflateBounds, expected: usize) -> Inflated {
+    InflateScratch::default().raw_bounded(input, bounds, expected)
+}
+
+pub fn raw_bounded_into(
+    input: &[u8],
+    output: &mut [u8],
+    bounds: InflateBounds,
+) -> InflateStatus {
+    InflateScratch::default().raw_bounded_into(input, output, bounds)
 }
 
 fn whole_with(
@@ -346,18 +529,60 @@ pub fn raw_into(input: &[u8], output: &mut [u8]) -> Option<()> {
     InflateScratch::default().raw_into(input, output)
 }
 
-impl Inflater<'_> {
-    fn run(&mut self, tables: &mut Option<Box<(Literals, Distances)>>) -> Option<()> {
+impl<'a, S: Sink> Inflater<'a, S> {
+    fn new(
+        input: &'a [u8],
+        output: S,
+        limit: usize,
+        window: usize,
+        max_distances: usize,
+        blocks_left: usize,
+        keeps_partial: bool,
+    ) -> Self {
+        Self {
+            input,
+            cursor: 0,
+            held: 0,
+            held_count: 0,
+            limit,
+            window,
+            max_distances,
+            blocks_left,
+            keeps_partial,
+            hit_limit: false,
+            saved_tail: None,
+            output,
+            filled: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn ensure_room(&mut self, needed: usize) -> Option<()> {
+        if needed <= self.output.as_mut_slice().len().saturating_sub(ROOM) {
+            return Some(());
+        }
+        if self.output.grow(needed, self.limit) {
+            Some(())
+        } else {
+            self.hit_limit = true;
+            None
+        }
+    }
+
+    fn run(&mut self, tables: &mut Option<Box<Tables>>) -> Option<()> {
         loop {
+            if self.blocks_left == 0 {
+                return None;
+            }
+            self.blocks_left -= 1;
             let is_last = self.bits(1)? == 1;
             match self.bits(2)? {
                 0 => self.copy_stored()?,
                 1 => self.expand(&FIXED.0, &FIXED.1)?,
                 2 => {
-                    let tables = tables
-                        .get_or_insert_with(|| Box::new((Literals::new(), Distances::new())));
-                    self.read_codes(&mut tables.0, &mut tables.1)?;
-                    self.expand(&tables.0, &tables.1)?;
+                    let tables = tables.get_or_insert_with(|| Box::new(Tables::new()));
+                    self.read_codes(tables)?;
+                    self.expand_dynamic(tables)?;
                 }
                 _ => return None,
             }
@@ -366,6 +591,27 @@ impl Inflater<'_> {
                 return Some(());
             }
         }
+    }
+
+    fn expand_dynamic(&mut self, tables: &mut Tables) -> Option<()> {
+        if self.expand(&tables.literals, &tables.distances).is_some() {
+            return Some(());
+        }
+        if !self.hit_limit && self.keeps_partial && tables.is_joined {
+            if let Some((cursor, held, held_count)) = self.saved_tail.take() {
+                self.cursor = cursor;
+                self.held = held;
+                self.held_count = held_count;
+                tables.is_joined = false;
+                tables.literals.build(
+                    &LITERAL_MEANINGS,
+                    &tables.literal_lengths[..tables.literal_count],
+                    false,
+                )?;
+                return self.expand(&tables.literals, &tables.distances);
+            }
+        }
+        None
     }
 
     fn fill(&mut self) {
@@ -430,21 +676,23 @@ impl Inflater<'_> {
             return None;
         }
         self.return_whole_bytes();
-        let bytes = self.input[self.cursor..].get(..count)?;
         if count > self.limit - self.filled {
+            self.hit_limit = true;
             return None;
         }
-        self.output[self.filled..self.filled + count].copy_from_slice(bytes);
+        let bytes = self.input[self.cursor..].get(..count)?;
+        self.ensure_room(self.filled + count)?;
+        self.output.as_mut_slice()[self.filled..self.filled + count].copy_from_slice(bytes);
         self.filled += count;
         self.cursor += count;
         Some(())
     }
 
-    fn read_codes(&mut self, literals: &mut Literals, distances: &mut Distances) -> Option<()> {
+    fn read_codes(&mut self, tables: &mut Tables) -> Option<()> {
         let literal_count = self.bits(5)? + 257;
         let distance_count = self.bits(5)? + 1;
         let meta_count = self.bits(4)? + 4;
-        if literal_count > 286 || distance_count > 30 {
+        if literal_count > 286 || distance_count > self.max_distances {
             return None;
         }
         let mut meta_lengths = [0; 19];
@@ -453,7 +701,7 @@ impl Inflater<'_> {
         }
         let mut meta = Metas::new();
         meta.build(&META_MEANINGS, &meta_lengths, true)?;
-        let mut lengths = [0; 286 + 30];
+        let mut lengths = [0; 286 + 32];
         let lengths = &mut lengths[..literal_count + distance_count];
         let mut count = 0;
         while count < lengths.len() {
@@ -470,23 +718,42 @@ impl Inflater<'_> {
             return None;
         }
         let (literal_lengths, distance_lengths) = lengths.split_at(literal_count);
-        literals.build(&LITERAL_MEANINGS, literal_lengths, false)?;
-        if self.input.len() - self.cursor > WORTH_JOINING {
-            literals.join_literals();
+        tables.literals.build(&LITERAL_MEANINGS, literal_lengths, false)?;
+        tables.is_joined = self.input.len() - self.cursor > WORTH_JOINING;
+        if tables.is_joined {
+            if self.keeps_partial {
+                tables.literal_lengths[..literal_count].copy_from_slice(literal_lengths);
+                tables.literal_count = literal_count;
+            }
+            tables.literals.join_literals();
         }
-        distances.build(&DISTANCE_MEANINGS, distance_lengths, false)
+        tables.distances.build(&DISTANCE_MEANINGS, distance_lengths, false)
     }
 
     fn expand(&mut self, literals: &Literals, distances: &Distances) -> Option<()> {
         loop {
-            let is_finished = self.expand_quickly(literals, distances)?;
+            let is_finished = if self.window < 32_768 {
+                self.expand_quickly::<true>(literals, distances)?
+            } else {
+                self.expand_quickly::<false>(literals, distances)?
+            };
             if self.filled > self.limit {
+                self.filled = self.limit;
+                self.hit_limit = true;
                 return None;
             }
             if is_finished {
                 return Some(());
             }
+            if self.filled > self.output.as_mut_slice().len().saturating_sub(ROOM) {
+                self.ensure_room(self.filled)?;
+                continue;
+            }
+            if self.keeps_partial {
+                self.saved_tail = Some((self.cursor, self.held, self.held_count));
+            }
             let (entry, extra) = self.entry(literals)?;
+            self.saved_tail = None;
             if entry & BLOCK_END != 0 {
                 return Some(());
             }
@@ -502,9 +769,14 @@ impl Inflater<'_> {
         }
     }
 
-    fn expand_quickly(&mut self, literals: &Literals, distances: &Distances) -> Option<bool> {
+    fn expand_quickly<const CHECK_WINDOW: bool>(
+        &mut self,
+        literals: &Literals,
+        distances: &Distances,
+    ) -> Option<bool> {
         let input = self.input;
-        let output = &mut *self.output;
+        let window = self.window;
+        let output = self.output.as_mut_slice();
         if input.len() < LONGEST_READ || output.len() < LONGEST_WRITE {
             return Some(false);
         }
@@ -561,6 +833,11 @@ impl Inflater<'_> {
             if entry & INVALID != 0 {
                 entry = literals.linked(entry, held);
                 if entry & INVALID == INVALID {
+                    let reached = filled + written;
+                    (self.held, self.held_count) = (held, held_count as usize);
+                    self.cursor = cursor + read;
+                    self.filled = reached.min(self.limit);
+                    self.hit_limit = reached > self.limit;
                     return None;
                 }
                 if entry & LITERAL != 0 {
@@ -591,6 +868,11 @@ impl Inflater<'_> {
             if far & LINK != 0 {
                 far = distances.linked(far, held);
                 if far == INVALID {
+                    let reached = filled + written;
+                    (self.held, self.held_count) = (held, held_count as usize);
+                    self.cursor = cursor + read;
+                    self.filled = reached.min(self.limit);
+                    self.hit_limit = reached > self.limit;
                     return None;
                 }
             }
@@ -599,7 +881,11 @@ impl Inflater<'_> {
             entry = literals.quick(held);
             cursor += read;
             filled += written;
-            if distance > filled {
+            if distance > filled || (CHECK_WINDOW && distance > window) {
+                (self.held, self.held_count) = (held, held_count as usize);
+                self.cursor = cursor;
+                self.filled = filled.min(self.limit);
+                self.hit_limit = filled > self.limit;
                 return None;
             }
             let src = filled - distance;
@@ -621,9 +907,11 @@ impl Inflater<'_> {
 
     fn write(&mut self, byte: u8) -> Option<()> {
         if self.filled == self.limit {
+            self.hit_limit = true;
             return None;
         }
-        self.output[self.filled] = byte;
+        self.ensure_room(self.filled + 1)?;
+        self.output.as_mut_slice()[self.filled] = byte;
         self.filled += 1;
         Some(())
     }
@@ -631,10 +919,21 @@ impl Inflater<'_> {
     fn copy_match(&mut self, length: usize, distances: &Distances) -> Option<()> {
         let (far, extra) = self.entry(distances)?;
         let distance = (far >> 16) as usize + extra;
-        if distance > self.filled || length > self.limit - self.filled {
+        if distance > self.filled || distance > self.window {
             return None;
         }
-        repeat(self.output, self.filled, distance, length);
+        let available = self.limit - self.filled;
+        if length > available {
+            if self.keeps_partial && available > 0 {
+                self.ensure_room(self.filled + available)?;
+                repeat(self.output.as_mut_slice(), self.filled, distance, available);
+                self.filled = self.limit;
+            }
+            self.hit_limit = true;
+            return None;
+        }
+        self.ensure_room(self.filled + length)?;
+        repeat(self.output.as_mut_slice(), self.filled, distance, length);
         self.filled += length;
         Some(())
     }

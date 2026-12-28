@@ -8,7 +8,7 @@ final class RustPageRippleTests: RustPageTestCase {
     func testSegmentsAreMirroredAndClickedRightToLeftOnARustPage() throws {
         LoomView.setInterfaceRightToLeft(true); defer { LoomView.setInterfaceRightToLeft(false) }
         let points = stride(from: 30, to: 270, by: 4).flatMap { x in stride(from: 104, to: 136, by: 3).map { CGPoint(x: x, y: $0) } }
-        try playInBothEngines(#"state t = 0\#nVStack { Segments(titles: ["Media", "Old files"], binding: $t).frame(width: 240, height: 34) }"#, size: CGSize(width: 300, height: 240), at: points) { hand in
+        try compareDrawing(#"state t = 0\#nVStack { Segments(titles: ["Media", "Old files"], binding: $t).frame(width: 240, height: 34) }"#, size: CGSize(width: 300, height: 240), at: points) { hand in
             for (x, index) in [(90, 1), (210, 0)] {
                 try hand.send(.leftMouseDown, CGFloat(x), 120); try hand.send(.leftMouseUp, CGFloat(x), 120)
                 XCTAssertEqual(hand.view.runtime.value(of: "t"), .int(index))
@@ -33,7 +33,7 @@ final class RustPageRippleTests: RustPageTestCase {
                 HStack { Rect().frame(width: 24, height: 24).background("#404040").cornerRadius(12); Spacer() }.padding(horizontal: 20)\(look).onTap { taps += 1 }.id("row")
             } }.background("#ffffff")
             """
-            let seen = try playInBothEngines(source, size: size, at: points, tolerance: 12, spare: 4) { hand in
+            let seen = try compareDrawing(source, size: size, at: points, tolerance: 12, spare: 4) { hand in
                 let frame = try hand.frame("row"), x = frame.minX + press.x, y = frame.minY + press.y
                 try hand.send(.mouseMoved, x, y)
                 try hand.look("\(name) over")
@@ -65,7 +65,7 @@ final class RustPageRippleTests: RustPageTestCase {
         }.fillHeight().background("#ffffff")
         """
         let points = stride(from: 3, to: 240, by: 12).flatMap { x in [4, 30, 55].map { CGPoint(x: x, y: $0) } }
-        let seen = try playInBothEngines(source, size: CGSize(width: 240, height: 60), at: points, tolerance: 12, spare: 2) { hand in
+        let seen = try compareDrawing(source, size: CGSize(width: 240, height: 60), at: points, tolerance: 12, spare: 2) { hand in
             hand.stopTime()
             try hand.send(.leftMouseDown, 120, 30)
             hand.passTime(0.05)

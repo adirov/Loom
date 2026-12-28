@@ -1,11 +1,7 @@
 import Foundation
 import LoomCore
 
-#if LOOM_NO_SWIFT_ENGINE
 typealias LoomPipelineHost = LoomPageLayers
-#else
-typealias LoomPipelineHost = Renderer
-#endif
 
 final class LoomPipeline {
     let textSystem: TextSystem
@@ -49,21 +45,11 @@ final class LoomPipeline {
     func setScale(_ scale: CGFloat, root: Element) -> Bool {
         guard LoomPipelinePolicy.shouldUpdateScale(current: renderer.scale, next: scale) else { return false }
         (renderer.scale, layoutEngine.scale, textSystem.scale) = (scale, scale, scale)
-        #if !LOOM_NO_SWIFT_ENGINE
-        if !hasLivePage { root.invalidateSubtreeLayout(); renderer.rescale(root) }
-        #endif
         return true
     }
 
     func recolor(_ theme: LoomTheme, root: Element) -> LoomRecolorResult {
         (textSystem.theme, renderer.theme) = (theme, theme)
-        #if !LOOM_NO_SWIFT_ENGINE
-        if !hasLivePage {
-            var result = renderer.recolor()
-            result.reshaped += adoptUndrawnText(root, identity: theme.identity)
-            return result
-        }
-        #endif
         (renderer.hostView as? LoomView)?.invalidateRenderedText()
         return LoomRecolorResult()
     }
@@ -72,52 +58,13 @@ final class LoomPipeline {
         textSystem.theme = next
         textSystem.reset()
         beforeRenderer()
-        #if LOOM_NO_SWIFT_ENGINE
         renderer.theme = next
-        #else
-        let plan = LoomPipelinePolicy.rethemePlan(currentImageScale: renderer.theme.imageScale, nextImageScale: next.imageScale, keepsLayout: keepsLayout)
-        renderer.theme = next
-        guard !hasLivePage else { return }
-        let root: Element = runtime.root
-        if plan.rescale { renderer.rescale(root) } else { renderer.detach(root) }
-        if plan.touchSubtree { LoomPipeline.touchSubtree(root) }
-        if plan.invalidateAllLayout { runtime.invalidateAllLayout() }
-        LoomPipeline.invalidateThemedText(root, identity: next.identity)
-        #endif
     }
 
     static func touchSubtree(_ e: Element) {
         e.forEachDescendant { $0.touched = true }
         e.touched = true
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    private var hasLivePage: Bool {
-        guard let view = renderer.hostView as? LoomView else { return false }
-        return view.rustDeferredLayout && view.rustOnly && view.rustPage?.isLive == true
-    }
-
-    private func adoptUndrawnText(_ root: Element, identity: Int) -> Int {
-        var reshaped = 0
-        root.forEachDescendant { e in
-            guard let b = e.textLayout as? TextBox, textSystem.standsInForRegisteredText(b, e) || LoomPipelinePolicy.shouldInvalidateThemedText(
-                themed: b.themed, hasHost: b.key.host != nil, boxPaletteIdentity: b.paletteIdentity, targetIdentity: identity) && !textSystem.adopt(b) else { return }
-            e.invalidateLayout()
-            e.dirty.insert(.layout)
-            reshaped += 1
-        }
-        return reshaped
-    }
-
-    private static func invalidateThemedText(_ root: Element, identity: Int) {
-        root.forEachDescendant { e in
-            guard let b = e.textLayout as? TextBox, LoomPipelinePolicy.shouldInvalidateThemedText(
-                themed: b.themed, hasHost: b.key.host != nil, boxPaletteIdentity: b.paletteIdentity, targetIdentity: identity) else { return }
-            e.invalidateLayout()
-            e.dirty.insert(.layout)
-        }
-    }
-    #endif
 }
 
 extension LoomThemeChange {

@@ -38,6 +38,9 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic) CFTimeInterval removalDuration;
 @property (nonatomic, readonly) CALayer *lowerRoot;
 @property (nonatomic, readonly) CALayer *upperRoot;
+@property (nonatomic, readonly, nullable) CALayer *liftRoot;
+@property (nonatomic, readonly) BOOL hasUpperContent;
+@property (nonatomic) BOOL raisesInScrolls;
 - (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground NS_SWIFT_NAME(root(route:isForeground:));
 - (nullable CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(pinnedLayer(node:ordinal:));
 - (nullable CALayer *)holdRow:(uint64_t)identity isHeld:(BOOL)isHeld NS_SWIFT_NAME(hold(row:isHeld:));
@@ -48,8 +51,8 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic) BOOL providesSearchFields;
 @property (nonatomic) BOOL providesTextFields;
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
-@property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, BOOL revealed);
-@property (nonatomic, copy, nullable) void (^protectLayer)(CALayer *layer);
+@property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags);
+@property (nonatomic, copy, nullable) void (^protectLayer)(CALayer *layer, BOOL active);
 @property (nonatomic, copy, nullable) void (^detachInline)(id slot);
 @property (nonatomic, copy, nullable) void (^bindDeferredPaint)(NSInteger job, CALayer *layer);
 - (NSArray<CALayer *> *)layersInsidePage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(layers(page:node:ordinal:));

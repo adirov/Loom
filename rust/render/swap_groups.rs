@@ -460,21 +460,19 @@ impl Picture {
                 return true;
             };
             for item in items {
-                let Ok(mut shape) = copy_shape(&item.shape, &self.record, &mut s.frame, 0, by, s.scale)
-                else {
-                    return false;
+                let clip = (item.clip + by).intersect(&outer);
+                if clip.is_empty() {
+                    continue;
+                }
+                let shape = match &item.shape {
+                    Shape::Path(path, fill) if !batch.turned_swap => s.placed_path(path, fill, by, &self.record.stops),
+                    shape => copy_shape(shape, &self.record, &mut s.frame, 0, by, s.scale).ok(),
                 };
+                let Some(mut shape) = shape else { return false };
                 if share != 1. && !adjust_opacity(&mut shape, &mut s.frame.stops, share) && share < 1. {
                     return false;
                 }
-                let clip = (item.clip + by).intersect(&outer);
-                if !clip.is_empty() {
-                    s.frame.items.push(Item {
-                        clip,
-                        shape,
-                        curve: item.curve,
-                    });
-                }
+                s.frame.items.push(Item { clip, shape, curve: item.curve });
             }
             true
         });
@@ -1098,6 +1096,35 @@ mod tests {
         draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, 1., |v| v, None, |_, _, _, _| Ok(())).unwrap();
         assert!(third.swapped_media.is_empty());
         let _ = super::super::super::end();
+    }
+
+    #[test]
+    fn a_fade_keeps_the_old_path_away_from_the_origin() {
+        use super::super::super as host;
+        let _guard = super::super::media::tests::exclusive();
+        let viewport = host::rect(0., 0., 88., 68.);
+        host::begin(viewport, 1.);
+        host::loom_path_begin();
+        host::loom_path_move(24., 19.);
+        host::loom_path_line(64., 19.);
+        host::loom_path_line(64., 49.);
+        host::loom_path_line(24., 49.);
+        host::loom_path_close();
+        host::loom_path_fill(0xff0000ff, false);
+        let record = host::end().frame.clone().unwrap();
+        let mut old = Picture {
+            record, items: 0..1, origin: [0.; 2],
+            bounds: super::super::Frame { x: 24., y: 19., width: 40., height: 30. },
+            background: false, frozen: None, parts: None, live: false, alpha: 1., own: None,
+            unbound: Rc::new([]),
+        };
+        host::begin(viewport, 1.);
+        let mut batch = Batch::new(Default::default(), true);
+        old.freeze(&mut batch).unwrap();
+        old.show(&mut batch, old.origin, [0.; 2], 1.).unwrap();
+        let shown = host::end();
+        let [item] = shown.items() else { panic!("expected the outgoing path") };
+        assert!(item.shape == old.record.items[0].shape);
     }
 
     #[test]

@@ -98,9 +98,6 @@ final class OffMainLayoutTests: XCTestCase {
         settle(view)
         let scroll = view.firstScroll()!
         let layouts = view.textSystem.mainLayouts
-        #if !LOOM_NO_SWIFT_ENGINE
-        let walks = view.layoutEngine.listWalks
-        #endif
         for _ in 0..<120 {
             view.scroll(scroll, by: 37)
             settle(view)
@@ -111,9 +108,6 @@ final class OffMainLayoutTests: XCTestCase {
         }
         XCTAssertGreaterThan(scroll.scrollOffset.y, 25000)
         XCTAssertEqual(view.textSystem.mainLayouts - layouts, 0, "rows reached by scrolling find their text shaped by the background warm")
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.layoutEngine.listWalks - walks, 0, "a realised row with a new height reflows offsets instead of walking every row")
-        #endif
         XCTAssertGreaterThan(view.textSystem.evictions, 50, "the text cache evicted while scrolling")
     }
 
@@ -167,25 +161,6 @@ final class OffMainLayoutTests: XCTestCase {
         }
         XCTAssertGreaterThan(checked, 3)
     }
-
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testIncrementalOffsetsEqualAFullWalk() throws {
-        let view = try makeChat()
-        let scroll = view.firstScroll()!
-        for step in [37.0, 900, 4000, -2500, 30000, -700, 120] {
-            view.scroll(scroll, by: CGFloat(step))
-            settle(view)
-        }
-        let rows = lazyRows(view)
-        let incremental = rows.rowOffsets
-        let total = rows.totalHeight
-        rows.offsetsValid = false
-        rows.invalidateLayout()
-        view.layoutEngine.layout(view.runtime.root, in: view.bounds.size)
-        XCTAssertEqual(rows.rowOffsets, incremental)
-        XCTAssertEqual(rows.totalHeight, total)
-    }
-    #endif
 
     func testRowsRealisedAboveTheViewportDoNotMoveVisibleRows() throws {
         let view = try makeChat()
@@ -282,29 +257,6 @@ final class OffMainLayoutTests: XCTestCase {
         }
         XCTAssertGreaterThan(flat, 5)
     }
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testParallelShapingLaysOutExactlyLikeSerialShaping() throws {
-        var rows: [String] = []
-        for i in 0..<60 {
-            rows.append("HStack(alignment: .top) { VStack(spacing: 2, alignment: .leading) { Text(\"Setting \\(\(i))\").font(.headline); Text(\"\(OffMainLayoutTests.messages[i % 7])\").color(.secondary).lineLimit(\(i % 3)) }; Spacer(); Text(\"Value \(i) with a longer tail\").textAlign(.trailing) }.padding(h: 16, v: 10)")
-        }
-        let view = try rendered("ScrollView { VStack(spacing: 0) { \(rows.joined(separator: "\n")); Text(\"\(OffMainLayoutTests.messages[5])\").textAlign(.center).padding(20) } }", width: 380, height: 4000, encoded: true)
-        var parallel: [CGRect] = []
-        var texts = 0
-        view.runtime.root.forEachDescendant { e in
-            parallel.append(e.frame)
-            if e.kind == .text { texts += 1 }
-        }
-        XCTAssertLessThan(view.textSystem.mainLayouts, texts / 4, "most text was shaped before layout, in parallel")
-        view.textSystem.reset()
-        view.runtime.root.forEachDescendant { $0.textLayout = nil }
-        view.runtime.root.forEachDescendant { if $0.children.isEmpty { $0.invalidateLayout() } }
-        view.layoutEngine.layout(view.runtime.root, in: view.bounds.size)
-        var serial: [CGRect] = []
-        view.runtime.root.forEachDescendant { serial.append($0.frame) }
-        XCTAssertEqual(parallel, serial)
-    }
-    #endif
     func testAnUpdateOfAlreadyShapedTextsKeepsEachTextsOwnBoxAndRaster() throws {
         TextLayer.drawsIntoStores = false
         defer { TextLayer.drawsIntoStores = true }

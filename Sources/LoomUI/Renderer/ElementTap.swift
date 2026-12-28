@@ -4,7 +4,10 @@ import LoomCore
 extension Screen {
     private static let tapAdvice = LoomElementReach.Advice(outside: "scroll to it with --scroll or choose a larger --size", clipped: "scroll to it with --scroll")
 
-    public func hasElement(_ id: String) -> Bool { element(withId: id) != nil }
+    public func hasElement(_ id: String) -> Bool {
+        wakeForReading()
+        return element(withId: id) != nil
+    }
 
     public func reach(_ element: Element) -> LoomElementReach {
         LoomElementReach(element, in: CGRect(origin: .zero, size: size)) {
@@ -13,6 +16,7 @@ extension Screen {
     }
 
     private func reach(_ id: String, to act: String) throws -> LoomElementReach {
+        wakeForReading()
         guard let found = element(withId: id) else { throw Failure("cannot \(act) #\(id): no element has this id") }
         return reach(found)
     }
@@ -37,11 +41,13 @@ extension Screen {
     }
 
     public func fill(_ id: String, _ text: String) -> Bool {
+        wakeForReading()
         guard let found = runtime.root.descendant(id: id), Field.takes(found), !found.style.disabled else { return false }
         return runtime.write(.string(found.style.text + text), to: found)
     }
 
     public func scrollFirst(by distance: Double) {
+        wakeForReading()
         var found: Element?
         runtime.root.forEachDescendant { if found == nil, $0.kind.isScroll { found = $0 } }
         guard let found, found.kind == .scroll else { return }

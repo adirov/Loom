@@ -4,6 +4,7 @@ import CLoomHost
 import Foundation
 import LoomBridge
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 
 final class RustHostedPage {
     static var isOn = ProcessInfo.processInfo.environment["TG_RUST_UI_PAGES"] != "0"
@@ -18,8 +19,10 @@ final class RustHostedPage {
     var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }
 
     private let clock: Clock
-    private var session: LoomRustSession?, opening: Opening?
+    private var session: LoomRustSession?, opening: Opening?, colors = Value.null, wallpaper: (mode: LoomWallpaperMode?, phase: Int) = (nil, 0)
     private var page: LoomBridgeObject? { session?.handle }
+    private var ringed: ElementLink?, knowsRing = true
+    var revealsFocus = false
     private var pins: [UInt64: Element] = [:], pinShifts: [UInt64: CGFloat] = [:], pinEntriesRead: [LoomRowPinEntry]?
     final class RowGhost {
         fileprivate let id: Int
@@ -27,7 +30,7 @@ final class RustHostedPage {
         fileprivate init(_ id: Int, _ page: RustHostedPage) { (self.id, self.page) = (id, page) }
         deinit { page?.drop([id]) }
     }
-    private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], fades: [(row: Int, command: [Value])] = [], recordsRows = false, hasTurned = false, drafts: [Value] = [], found: [Value] = [], followed: Double??
+    private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], fades: [(row: Int, command: [Value])] = [], recordsRows = false, hasTurned = false, given: [String: [Value]] = [:]
     private var uncovered: [ObjectIdentifier: Double] = [:], hasStepped = false
     private weak var runtime: LoomRuntime?
     private(set) var takesKeys = false, reason: String?, isMoving = false, deadline = Double.infinity
@@ -35,7 +38,7 @@ final class RustHostedPage {
     private var rowsChanged = false
     private var isAwake = true, rowCounts: [ObjectIdentifier: Int] = [:], turned: (instance: Int, at: Double)?
     private(set) var pulled: [Element] = [], turnedList: (element: Element, at: Double)?
-    private var marked: [Value]?
+    private(set) var listsMoved = false
     var holdsLists: Bool { !isAwake && !scrolls.isEmpty }
     var scrollOffset: CGPoint? { scrolls.first?.offset }
 
@@ -90,15 +93,21 @@ final class RustHostedPage {
             }
             opening = next
             self.runtime = runtime
-            return open(runtime, palette, type, nextSurface) && settle()
+            return open(runtime, palette, type, nextSurface) && settle() && hang(palette)
         }
-        guard page != nil, settle(nextSurface) else { return false }
+        guard page != nil, settle(nextSurface), hang(palette) else { return false }
         runtime.deferFlushForRust()
         let events = runtime.takeRustEvents()
         if events.isEmpty, fades.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
         for fade in fades { _ = observe(fade.command) }
         fades = []
-        return step(nextSurface, events, [])
+        return step(nextSurface, events, []) && hang(palette)
+    }
+
+    private func hang(_ palette: Palette) -> Bool {
+        guard let surface, runtime?.document.uses(.gradient) == true, observe([.string("needsWallpaper")])?.firstFlag == true, palette.wallpaper() != wallpaper else { return true }
+        wallpaper = palette.wallpaper()
+        return session?.theme(colors, LoomWallpaperMode.packet(wallpaper)) == true && step(surface, [], [])
     }
 
     func follow(_ runtime: LoomRuntime) {
@@ -138,6 +147,7 @@ final class RustHostedPage {
 
     func send(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> [UInt8]? {
         guard settle(), let page, let surface else { return nil }
+        knowsRing = ringed == nil
         let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(modifiers))]
         let packet = LoomRustPacket(.list([.list(values(surface)), .list([]), .list(at), .list(events.map { .list($0) })])).bytes
         pinEntriesRead = nil
@@ -228,14 +238,9 @@ final class RustHostedPage {
         return session.request([.string("swipes"), .list(rows.map(\.value))]) != nil
     }
 
-    func wake(_ layout: () -> Void) {
-        wakeLists(layout)
-        takeSwipes()
-    }
-
     fileprivate func followRows(_ session: LoomLayoutSession, in size: CGSize) -> Bool {
         guard holdsLists, surface?.size == size, let runtime, !runtime.awaitsFlush,
-              !runtime.hasBusy, !runtime.hasGeometryBindings, !runtime.document.uses(.onChangeOf),
+              !runtime.hasBusy, !runtime.hasGeometryBindings, !runtime.document.uses(.onChangeOf, .sound, .audio),
               runtime.lazyForEaches.count == 1, let list = runtime.lazyForEaches.first else { return false }
         guard rowsChanged else { return true }
         let previous = list.children.compactMap { $0.locals.last }
@@ -248,20 +253,22 @@ final class RustHostedPage {
         return true
     }
 
-    func wakeLists(_ layout: () -> Void) {
+    func wake(includingSwipes: Bool = true, _ layout: () -> Void) {
+        defer { if includingSwipes { takeSwipes() } }
+        listsMoved = false
         runtime?.restoreDeferredFlush()
-        guard !isAwake, let runtime, !scrolls.isEmpty else {
-            isAwake = true
-            return layout()
-        }
+        let needsPlaces = holdsLists
         isAwake = true
+        guard needsPlaces, let runtime else { return layout() }
         (pulled, turnedList) = ([], nil)
+        var positions = places(runtime)
         var adopted: Set<Int> = []
         for pass in 0 ..< 5 {
             var moved = false
-            for case (let element, var place) in places(runtime) {
+            for case (let element, var place) in positions {
                 if adopted.insert(place.instance).inserted {
                     let old = element.scrollOffset, known = element.kind == .scroll ? place.distance(deferred: false).map { element.scrollPosition - $0 }.flatMap { abs($0 - place.offset.y) > 0.01 ? $0 : nil } : nil
+                    (runtime.delegate as? Screen)?.hostingView?.preservePendingScroll(element)
                     if element.overscroll != 0 { element.settleScroll(at: element.clampedScrollOffset(element.scrollPosition)) }
                     _ = element.adoptRustScroll(content: known == nil && !runtime.hasGeometryBindings ? place.content : element.contentSize, size: place.size, offset: CGPoint(x: place.offset.x, y: known ?? place.offset.y))
                     if element.scrollOffset != old {
@@ -284,26 +291,23 @@ final class RustHostedPage {
             }
             if pass > 0, !moved { break }
             layout()
+            positions = places(runtime)
         }
-        let known = places(runtime)
-        for (element, _) in known where element.kind == .hscroll { _ = element.takeRevealAnimation() }
-        rowCounts = Dictionary(uniqueKeysWithValues: known.map { (ObjectIdentifier($0.element), $0.place.count) })
+        for (element, _) in positions where element.kind == .hscroll { _ = element.takeRevealAnimation() }
+        rowCounts = Dictionary(uniqueKeysWithValues: positions.map { (ObjectIdentifier($0.element), $0.place.count) })
     }
 
-    func settle() -> Bool {
-        now = clock.now
-        return settle(nil)
-    }
-
-    private func settle(_ next: Surface?) -> Bool {
+    func settle(_ next: Surface? = nil) -> Bool {
+        if next == nil { now = clock.now }
         var gave = giveSwipes()
         guard isAwake || gave else { return true }
-        defer { (isAwake, rowCounts) = (false, [:]) }
+        defer { (isAwake, rowCounts, revealsFocus) = (false, [:], false) }
         for _ in 0 ..< 4 {
             guard let surface = next ?? surface, let runtime, gave || !scrolls.isEmpty else { return true }
             let requests = !isAwake ? [] : places(runtime).compactMap { element, place in rowCounts[ObjectIdentifier(element)] ?? place.count == place.count ? place.request(deferred: false, holdsPull: true) : nil }
             if requests.isEmpty, !gave { return true }
             gave = false
+            if revealsFocus { _ = observe([.string("revealFocus")]) }
             guard step(surface, [], requests) else { return false }
         }
         return true
@@ -317,10 +321,10 @@ final class RustHostedPage {
     private func open(_ runtime: LoomRuntime, _ palette: Palette, _ type: Typesetter, _ surface: Surface) -> Bool {
         (session, reason, self.surface, takesKeys) = (nil, nil, surface, Self.takesKeys(runtime))
         (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
-        (slides, ghosts, fades, recordsRows, hasTurned, drafts, found, uncovered) = ([], [:], [], false, false, [], [], [:])
-        (usesSwipes, isSwiping, held, swiped, followed) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil, nil)
-        let colors = Value.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) })
-        marked = nil
+        (slides, ghosts, fades, recordsRows, hasTurned, given, uncovered) = ([], [:], [], false, false, [:], [:])
+        (usesSwipes, isSwiping, held, swiped) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
+        (colors, wallpaper) = (.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }), (nil, 0))
+        (ringed, knowsRing) = (nil, true)
         runtime.setRustSync(true)
         session = LoomRustSession(runtime, text: type, settings: .list(values(surface)), colors: colors, drawsPins: true)
         guard page != nil else { reason = reason ?? "open refused"; return false }
@@ -376,16 +380,28 @@ final class RustHostedPage {
         return way
     }
 
-    func mark(_ selection: TextSelection?, _ ink: (Element) -> Ink) -> Bool {
+    private func give(_ name: String, asList: Bool = true, again: Bool = false, _ values: ((Element) -> [Value]?) -> [Value]) -> Bool {
         var known: [ObjectIdentifier: [Value]] = [:]
-        let next: [Value]? = selection.flatMap { selection in
-            guard !selection.range.isEmpty, let e = selection.element, let way = way(to: e, &known) else { return nil }
+        let new = values { way(to: $0, &known) }
+        guard new != given[name, default: []] || again && !new.isEmpty else { return true }
+        given[name] = new
+        return observe([.string(name)] + (asList ? [.list(new)] : new)) != nil && tick()
+    }
+
+    func mark(_ selection: TextSelection?, _ ink: (Element) -> Ink) -> Bool {
+        give("markText", asList: false) { way in
+            guard let selection, !selection.range.isEmpty, let e = selection.element, let way = way(e) else { return [] }
             return [.list(way), .int(selection.range.lowerBound), .int(selection.range.upperBound), .int(Int(ink(e).packed))]
         }
-        guard next != marked else { return true }
-        guard observe([.string("markText")] + (next ?? [])) != nil else { return false }
-        marked = next
-        return tick()
+    }
+
+    func ring(_ e: Element?) -> Bool {
+        guard !knowsRing || ringed?.element !== e else { return true }
+        var known: [ObjectIdentifier: [Value]] = [:]
+        let way = e.flatMap { way(to: $0, &known) }
+        guard e == nil || way != nil, var answer = observe([.string("ring"), way.map { .list($0) } ?? .null]), let moved = answer.byte() else { return false }
+        (ringed, knowsRing) = (e?.link, true)
+        return moved == 0 || tick()
     }
 
     func slide(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String, at start: Double) {
@@ -394,9 +410,7 @@ final class RustHostedPage {
     }
 
     func followPage(at offset: Double??) -> Bool {
-        guard offset != followed else { return true }
-        followed = offset
-        return observe([.string("scrollPathPage")] + (offset.map { [$0.map(Value.double) ?? .null] } ?? [])) != nil && tick()
+        give("scrollPathPage", asList: false) { _ in offset.map { [$0.map(Value.double) ?? .null] } ?? [] }
     }
 
     func startSlides() -> Bool {
@@ -407,12 +421,12 @@ final class RustHostedPage {
         return new.isEmpty || observe([.string("slideRows"), .list(new)]) != nil && tick()
     }
 
-    func giveDrafts(of screen: Screen) -> Bool {
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let new = screen.painter.texts.drafts(in: screen) { way(to: $0, &known) }
-        guard new != drafts else { return true }
-        drafts = new
-        return observe([.string("drafts"), .list(new)]) != nil && tick()
+    func giveDrafts(of screen: Screen) -> Bool { give("drafts") { screen.painter.texts.drafts(in: screen, $0) } }
+
+    func giveLayers(of screen: Screen) -> Bool {
+        give("hostLayers") { way in
+            screen.painter.layers.values.compactMap { e, parts in e.flatMap(way).map { .list([.list($0), .list(parts.map(\.told))]) } }
+        }
     }
 
     func uncover(_ spoilers: Spoilers) -> Bool {
@@ -434,15 +448,12 @@ final class RustHostedPage {
         let turned = hasTurned
         hasTurned = false
         if turned { screen.rowsChanged?() }
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let new = screen.painter.found.values.joined().compactMap { mark -> Value? in
-            guard let e = mark.element, mark.text == e.textRuns, let way = way(to: e, &known) else { return nil }
-            let sides = mark.rects.flatMap { [$0.minX, $0.minY, $0.width, $0.height] }, ink = [mark.ink.r, mark.ink.g, mark.ink.b, mark.ink.a]
-            return .list([.list(way), .list(ink.map { .double($0) }), .list(sides.map { .double($0) })])
+        return give("found", again: turned) { way in
+            screen.painter.found.values.joined().compactMap { mark in
+                guard let e = mark.element, mark.text == e.textRuns, let way = way(e) else { return nil }
+                return .list([.list(way), mark.ink.told, .list(mark.rects.flatMap(\.told))])
+            }
         }
-        guard new != found || turned && !new.isEmpty else { return true }
-        found = new
-        return observe([.string("found"), .list(new)]) != nil && tick()
     }
 
     func ghost(of row: Element) -> RowGhost? {
@@ -494,7 +505,7 @@ final class RustHostedPage {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes(), let motion = LoomRustScroll.read(motion: bytes) else { return false }
         if let time, let list = zip(scrolls, motion.scrolls).first(where: { $0.instance == $1.instance && $0.node == $1.node && $0.offset.y != $1.offset.y }) { turned = (list.0.instance, time) }
         rowsChanged = rowsChanged || motion.flags & 16 != 0
-        hasTurned = hasTurned || scrolls.map(\.offset) != motion.scrolls.map(\.offset)
+        if scrolls.map(\.offset) != motion.scrolls.map(\.offset) { (hasTurned, listsMoved) = (true, true) }
         (isMoving, isSwiping, deadline, scrolls) = (motion.flags & 1 != 0, motion.flags & 8 != 0, motion.deadline, motion.scrolls)
         return true
     }
@@ -515,12 +526,13 @@ extension Screen {
         if !scrollActions.isIdle && !runtime.hasGeometryBindings || wheelRoll != nil || hostedPage == nil && (elasticEdge != nil || painter.scrolled.map { indicator($0.element) > 0 } == true) { return "scrolling" }
         if !pageSwipes.isEmpty || !slides.isEmpty || hostedPage == nil && painter.strips.contains(where: { $0.element?.revealAnimationFrom.isNaN == false }) { return "pages turn" }
         if !nested.isEmpty { return "child page" }
-        if !painter.layers.isEmpty { return refuse("layers of the app") }
+        if painter.layers.values.contains(where: { $0.parts.contains { $0.dust != nil || $0.document != nil } }) { return refuse("layers of the app") }
         if embedded != nil || !inLayers.isEmpty || painter.art != nil, document.nodes.contains(where: { $0.kind == .media }) { return "embedded media" }
         if painter.menu != nil || painter.field != nil || painter.timeEntry != nil { return "open menu or field" }
-        if focused != nil { return "keyboard focus" }
+        if focused != nil, document.uses(.aboveNatives) { return "keyboard focus over raised views" }
         if !painter.lights.isEmpty { return "lit row" }
         if !overlayEffects.isIdle { return "an effect plays" }
+        if painter.holdsRaised, hostRaisesOverViews { return "a view lies under a raised part" }
         takeUpdates(in: size)
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
@@ -528,13 +540,15 @@ extension Screen {
         if runtime.hasGeometryBindings, session.awaitsRows { session.buildMoreRows() }
         let hear = {
             if held.followRows(self.session, in: size) { return }
-            if held.holdsLists { held.wakeLists { self.relayout() } }
+            if held.holdsLists { held.wake(includingSwipes: false) { self.relayout() } }
             self.runHandlers(in: size, at: time)
         }
-        if needsSwiftLayout || physicsSimulation != nil && (runtime.hasPendingChanges || runtime.hasDeferredRust) { hear() }
+        if needsSwiftLayout || (physicsSimulation != nil || holdsInput) && (runtime.hasPendingChanges || runtime.hasDeferredRust) { hear() }
         hostedPage = held
+        held.revealsFocus = followFocus { held.wake { self.relayout() } }
+        if painter.field != nil || painter.timeEntry != nil { return "open menu or field" }
         held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, backdrop: session.hostRules.moveBackdrop)
-        let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0) | (painter.nativeControls.contains(.textField) ? 128 : 0)
+        let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0) | (painter.nativeControls.contains(.textField) ? 128 : 0) | (painter.isFixture ? 256 : 0)
         let step = { held.update(runtime, palette: self.theme, type: self.type, size: size, scale: scale, time: time, flags: flags, pause: self.hostLoopPause, layout: { self.relayout() }) }
         let places = held.scrolls.map(\.offset)
         guard step() else { return refuse(held.reason ?? "page refused") }
@@ -556,10 +570,12 @@ extension Screen {
         paths?.follow(self)
         guard held.followPage(at: paths.map(\.offset)) else { return refuse(held.reason ?? "scroll path of another page") }
         painter.rowMoves.removeSettled(at: time)
-        guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self) else { return refuse(held.reason ?? "moved rows") }
+        guard held.ring(focused) else { return "keyboard focus" }
+        guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self), held.giveLayers(of: self) else { return refuse(held.reason ?? "moved rows") }
         guard held.uncover(type.spoilers) else { return refuse(held.reason ?? "uncovered text") }
         if let pins = painter.rowPins, !pins.update(self, on: held, again: step) { return refuse(held.reason ?? "pinned views") }
         guard held.mark(painter.selection, painter.selectionInk(of:)) else { return refuse(held.reason ?? "marked text") }
+        if wantedFocus != nil, hasKeyboard(), !(Self.rustKeys && held.takesKeys) { return "keyboard focus" }
         return nil
     }
 
@@ -574,12 +590,12 @@ extension Screen {
         return (data[4] != 0, data.count > 9 + 5 * looks)
     }
 
-    var rustFlags: Int { (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | (GlassSetting.reducesTransparency ? 32 : 0) }
+    var rustFlags: Int { (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | (GlassSetting.reducesTransparency ? 32 : 0) | (painter.isFixture ? 256 : 0) }
 
     func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool, phase: Int, momentum: Int) -> (consumed: Bool, moved: Bool) {
         let line = precise ? 1 : Self.wheelLineHeight
         let wheel: [Value] = [.int(3), .double(Double(p.x)), .double(Double(p.y)), .double(dx / line), .double(dy / line), .int(phase), .int(momentum), .bool(precise), .int(Int(scrollModifiers)), .bool(painter.swipes.isInverted())]
-        var events: [[Value]] = [[.int(9), .bool(Self.rollsWheel)], wheel]
+        var events: [[Value]] = [[.int(9), .bool(Self.rollsWheel), .bool(parent != nil && hostingView == nil)], wheel]
         if hostedPage?.usesSwipes == true {
             let refused = painter.swipes.refusals(dx: dx, dy: dy, precise: precise)
             events.insert([.int(13), .bool(refused.late), .bool(refused.trailing), .bool(refused.leading)], at: 1)

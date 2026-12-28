@@ -9,7 +9,6 @@ final class LoomTextFills {
     init(onEmptyCanvas: Bool = false) { tracker = LoomTextFillTracker(onEmptyCanvas: onEmptyCanvas) }
     func note(_ rect: CGRect) { tracker.note(LoomRect(rect)) }
 
-    #if LOOM_NO_SWIFT_ENGINE
     func roundedRect(_ rect: CGRect, radius: CGFloat, in ctx: CGContext) {
         let t = ctx.ctm, scale = max(hypot(t.a, t.b), hypot(t.c, t.d))
         guard LoomRuntimeLimits.bitmap(width: rect.width, height: rect.height, scale: scale) != nil else { return }
@@ -22,10 +21,8 @@ final class LoomTextFills {
         ctx.fill(rect)
         ctx.restoreGState()
     }
-    #endif
 }
 
-#if LOOM_NO_SWIFT_ENGINE
 extension CGContext {
     func placeRaster(in rect: CGRect, _ raster: (Int, Int) -> CGImage?) {
         let t = ctm, scale = max(hypot(t.a, t.b), hypot(t.c, t.d))
@@ -69,4 +66,3 @@ public extension LoomHostTextLayout {
         ctx.placeQuote(TextQuoteMetrics.barFrame(in: frame, width: lineWidth), radius: radius, line: lineWidth, tint: tint, secondary: secondary, tertiary: tertiary)
     }
 }
-#endif

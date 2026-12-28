@@ -767,9 +767,6 @@ final class HostTextTests: HostTextTestCase {
         }
         """)
         let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 160, height: 80), trust: .app, rendersInitially: false)
-        #if !LOOM_NO_SWIFT_ENGINE
-        view.renderer.flattenRows = false
-        #endif
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
         let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)

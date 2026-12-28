@@ -93,7 +93,6 @@ public struct Expr: Hashable {
         let key: Operand
         switch code[start] {
         case let .local(l) where end == 3: key = .local(Int(l))
-        case let .localField(l, site) where end == 3: key = .localField(Int(l), site)
         case let .local(l):
             guard case let .field(site) = code[start + 1] else { return nil }
             key = .localField(Int(l), site)

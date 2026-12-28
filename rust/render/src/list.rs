@@ -145,6 +145,9 @@ pub enum Layer {
         bounds: Frame,
         content: u32,
     },
+    Strips {
+        content: u32,
+    },
     CrossFade {
         before: u32,
         progress: f32,
@@ -368,7 +371,7 @@ impl DisplayList<'_> {
                     }
                     let layer = *self.layers.get(layer as usize).ok_or(Error::Index)?;
                     let first = match layer {
-                        Layer::Mask { content, .. } => content,
+                        Layer::Mask { content, .. } | Layer::Strips { content } => content,
                         Layer::CrossFade { before, .. } => before,
                         _ => 0,
                     };
@@ -380,6 +383,9 @@ impl DisplayList<'_> {
                     depth += 1;
                     match layer {
                         Layer::Mask { bounds, .. } | Layer::Cut { bounds, .. } => frame_ok(bounds),
+                        Layer::Strips { .. } => self.commands[index + 1 + first as usize..end]
+                            .iter()
+                            .all(|strip| matches!(strip, Command::Quad(_))),
                         Layer::CrossFade { progress, .. } => opacity_ok(progress),
                         Layer::Composite(frame) | Layer::Clip(frame) => frame_ok(frame),
                         Layer::RoundedClip(shape) => shape_ok(shape),

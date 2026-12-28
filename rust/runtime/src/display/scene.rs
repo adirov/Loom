@@ -202,6 +202,7 @@ pub struct Scene {
     pub exits: super::ExitGroups,
     pub(super) swaps: super::Swaps,
     pub commands: Vec<Command>,
+    pub lifted: Option<usize>,
     pub entering_media: Vec<Command>,
     pub front: usize,
     pub masks: Vec<MaskOperand>,
@@ -280,7 +281,7 @@ pub struct Scene {
     open: Vec<u32>,
     depth: usize,
     overflow: bool,
-    shown: Option<([u64; 5], Size, Grid, Option<([bool; 3], super::PauseLoops)>)>,
+    shown: Option<([u64; 5], Size, Grid, Option<([bool; 4], super::PauseLoops)>)>,
     seen: Vec<keep::SceneSeen>,
     last: keep::WrittenScene,
     breaks: usize,
@@ -406,6 +407,10 @@ impl Scene {
         self.bars.get_mut(id).is_some_and(|bar| bar.preview(fraction))
     }
 
+    pub fn voice_playback(&self, id: InstanceId) -> Option<super::VoicePlayback> {
+        self.voices.get(id)?.playback()
+    }
+
     pub fn checkmark_pose(&self, id: InstanceId) -> Option<[f64; 2]> {
         self.checkmarks.get(&id).filter(|p| p.drawn).map(|p| p.pose)
     }
@@ -499,8 +504,12 @@ impl Scene {
     }
 
     pub fn window_active(&self) -> Option<bool> {
-        let ([_, _, active], _) = self.shown?.3?;
+        let ([_, _, active, _], _) = self.shown?.3?;
         Some(active)
+    }
+
+    pub fn backing(&self) -> Option<f64> {
+        Some(self.shown?.2.backing)
     }
 
     pub fn allows_lenses(&self) -> bool {
@@ -594,6 +603,7 @@ impl Scene {
         self.bends = false;
         self.loops.clear();
         self.commands.clear();
+        self.lifted = None;
         self.pure = 0..0;
         self.entering_media.clear();
         self.exits.unseen.clear();
@@ -884,6 +894,9 @@ impl Pen<'_> {
                 *end = now as u32;
             }
             if now == at as usize + 1 {
+                if !self.unseen && matches!(self.into.commands[at as usize].step, Step::Group { effect: Effect::Capture(_), .. }) {
+                    continue;
+                }
                 if matches!(self.into.commands[at as usize],
                     Command { step: Step::Group { effect, .. }, element, .. }
                     if (effect.is_look() || matches!(effect, Effect::Clip(_) | Effect::Transform(_))) && self.into.exits.leaves_from(element))
@@ -1044,7 +1057,7 @@ impl PageLayout {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool, exits: super::Exits) -> bool {
         let stamp = self.stamp();
-        let rules = stage.map(|stage| ([stage.reduces_motion, stage.is_tracking, stage.active], stage.pause_loops));
+        let rules = stage.map(|stage| ([stage.reduces_motion, stage.is_tracking, stage.active, stage.rests], stage.pause_loops));
         let shown = Some((stamp, viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
         if !flights && into.shown == shown && !self.tabs.is_stale() && (now < into.due || now == into.drawn) {
@@ -1128,7 +1141,9 @@ impl PageLayout {
             let root = self.root();
             Traversal::Layout(self).compose(root, &scope, grid, into);
             if self.row_drag.is_some() {
+                let first = into.commands.len();
                 Traversal::Layout(self).show_dragged_row(&scope, grid, into);
+                into.lifted = (first < into.commands.len()).then_some(first);
             }
             self.draw_outline(into);
             if self.native_loops && empty(clip) && into.commands.is_empty() {
@@ -1808,10 +1823,11 @@ impl PageLayout {
         {
             return Some(scene);
         }
+        display.surface()?;
         into.native_loops = true;
-        let complete = self.display_scene(display, into);
+        self.display_scene(display, into);
         into.native_loops = false;
-        complete.then_some(into)
+        Some(into)
     }
 
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
@@ -4315,11 +4331,12 @@ impl PageLayout {
                     pen.into.voice_serial = pen.into.voice_serial.wrapping_add(1);
                     Box::new(super::voice_blob::Motion::new(pen.into.voice_serial))
                 });
-                let sample = model.show(*voice, frame, self.movers.time.unwrap_or_default(), self.movers.is_calm);
+                let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
+                let sample = model.show(*voice, frame, color, self.movers.time.unwrap_or_default(), self.movers.is_calm);
                 if sample.has_paths() {
                     pen.into.waves_shown.push((pen.into.commands.len() as u32, self.identity(e).0));
                 }
-                return sample.draw(frame, self.theme.color(paint.foreground.or(paint.tint), "accent"), pen);
+                return sample.draw(frame, color, pen);
             }
             if kind == Kind::FireTimer && let Some(timer) = effects.timer().as_deref() {
                 let wall = *pen
@@ -4435,7 +4452,9 @@ impl PageLayout {
         }
         if kind == Kind::Text && self.dusts_words(e) {
             pen.into.breaks += 1;
-            pen.dusts();
+            if !self.words_past_last_line(e) {
+                pen.dusts();
+            }
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(Op::Text { frame, color, align }) if let Some(letters) = self.movers.letters(e) => {

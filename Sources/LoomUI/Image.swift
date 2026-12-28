@@ -29,6 +29,7 @@ extension LoomCaptureMask {
         make { [weak layer, weak placeholder] mask in
             guard let layer, let placeholder, layer.mask === placeholder else { return }
             mask.frame = layer.bounds
+            swap(&mask.mask, &placeholder.mask)
             layer.mask = mask
         }
     }

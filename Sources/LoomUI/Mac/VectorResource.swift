@@ -3,20 +3,11 @@ import LoomCore
 import CLoomBridge
 import LoomBridge
 
-#if LOOM_NO_SWIFT_ENGINE
 package final class LoomVectorSource {
     let data: [UInt8]
     init(_ content: VectorContent) { data = LoomVector.encodedBytes(content) }
 }
 package typealias VectorPrepared = LoomVectorSource
-#else
-extension LoomVectorLayer {
-    var drawn: VectorDrawnState<VectorRasterKey> {
-        get { VectorDrawnState(key: drawnKey, strokeStyle: drawnStrokeStyle) }
-        set { (drawnKey, drawnStrokeStyle) = (newValue.key, newValue.strokeStyle) }
-    }
-}
-#endif
 
 typealias VectorRasterKey = LoomVectorLayerKey
 
@@ -63,7 +54,6 @@ enum LoomVectorRender {
         return image
     }
 
-    #if LOOM_NO_SWIFT_ENGINE
     static func render(_ v: LoomVector, _ p: VectorPrepared, width pw: Int, height ph: Int, size: CGSize, current: CGColor, tint: CGColor?) -> CGImage? {
         guard let pixels = try? loom_picture_vector(pw, ph, rgba(current), tint.map { UInt64(rgba($0)) } ?? .max, p.data, p.data.count).bytes() else { return nil }
         return LoomBitmap.image(pixels, width: pw, height: ph, bytesPerRow: pw * 4, space: srgb)
@@ -72,5 +62,4 @@ enum LoomVectorRender {
     static func draw(_ v: LoomVector, _ p: VectorPrepared, in ctx: CGContext, rect: CGRect, current: CGColor, tint: CGColor?) {
         ctx.placeRaster(in: rect) { render(v, p, width: $0, height: $1, size: rect.size, current: current, tint: tint) }
     }
-    #endif
 }

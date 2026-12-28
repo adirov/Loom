@@ -128,8 +128,15 @@ enum Target {
     Source(SlotId, u64),
     Reply(u64, u8, bool),
 }
+struct ClockDeadline {
+    millis: f64,
+    seconds: f64,
+    order: u64,
+}
+
 struct Pending {
     time: f64,
+    order: u64,
     target: Target,
     value: Value,
     call: Option<(String, Instant)>,
@@ -314,6 +321,7 @@ impl Screen<'_> {
                 .map_err(reason)?
                 .with_translations(p.translations.clone())
                 .with_millisecond_clock()
+                .with_test_clock_order()
                 .with_pure_host(&mocks)
                 .with_fact_host(&Formats::OPCODES, Formats::system().as_ref())
                 .with_library_host(Formats::system().clone());
@@ -537,6 +545,7 @@ impl Screen<'_> {
         }
         let values = self.runtime.values();
         for effect in self.runtime.effects().iter().skip(known) {
+            let order = effect.clock_order();
             let (function, args, target) = match effect {
                 Effect::Emit { name, args } => {
                     let name = values.string(*name).map_err(reason)?;
@@ -547,7 +556,7 @@ impl Screen<'_> {
                     self.events.push((name.to_owned(), args));
                     continue;
                 }
-                Effect::Action { function, args } => {
+                Effect::Action { function, args, .. } => {
                     let name = &self.doc.functions[*function as usize];
                     if name.starts_with("scroll.")
                         && !self.scenario.libraries.contains_key(&**name)
@@ -575,6 +584,7 @@ impl Screen<'_> {
                     function,
                     generation,
                     args,
+                    ..
                 } => (*function, args, Some(Target::Source(*slot, *generation))),
                 Effect::CancelAwait { request, branch } => {
                     self.pending.retain(
@@ -624,6 +634,7 @@ impl Screen<'_> {
                             }
                             self.pending.push(Pending {
                                 time: self.time + delay,
+                                order,
                                 target: Target::Source(slot, generation),
                                 value: publication.field("value").clone(),
                                 call: None,
@@ -666,6 +677,7 @@ impl Screen<'_> {
                     };
                     self.pending.push(Pending {
                         time: self.time + delay,
+                        order,
                         target: Target::Reply(request, branch, failed),
                         value,
                         call: None,
@@ -690,6 +702,7 @@ impl Screen<'_> {
                             };
                             self.pending.push(Pending {
                                 time: self.time + delay(reply, name)?,
+                                order,
                                 target: Target::Handler(handler),
                                 value: reply.field("args").clone(),
                                 call: call.clone(),
@@ -712,13 +725,21 @@ impl Screen<'_> {
         }
         Ok(())
     }
-    fn timer(&self) -> Option<f64> {
-        let seconds = self.runtime.next_deadline()?;
+    fn next_runtime_delivery(&self) -> Option<ClockDeadline> {
+        let (seconds, order) = self.runtime.test_clock_deadline()?;
         let mut time = seconds * 1000.;
+        let whole = time.round();
+        if whole / 1000. == seconds {
+            time = whole;
+        }
         while time / 1000. < seconds {
             time = time.next_up()
         }
-        Some(time.max(self.time))
+        Some(ClockDeadline {
+            millis: time.max(self.time),
+            seconds,
+            order,
+        })
     }
     pub(super) fn advance(&mut self, millis: f64) -> Result<(), String> {
         if !(0.0..=3_600_000.).contains(&millis) {
@@ -733,20 +754,28 @@ impl Screen<'_> {
                 .iter()
                 .enumerate()
                 .filter(|(_, p)| p.time <= end)
-                .min_by(|a, b| a.1.time.total_cmp(&b.1.time))
-                .map(|(i, p)| (i, p.time));
-            let next = due.map_or(end, |(_, t)| t);
-            let timer = self.timer();
-            let next = timer.map_or(next, |time| time.min(next));
-            let runtime_due = timer == Some(next);
+                .min_by(|a, b| a.1.time.total_cmp(&b.1.time).then(a.1.order.cmp(&b.1.order)))
+                .map(|(i, p)| (i, p.time, p.order));
+            let next = due.map_or(end, |(_, time, _)| time);
+            let runtime = self.next_runtime_delivery();
+            let next = runtime.as_ref().map_or(next, |deadline| deadline.millis.min(next));
+            let before_order = due.filter(|&(_, time, _)| time == next).map(|(_, _, order)| order);
+            let runtime_at_next = runtime.filter(|deadline| deadline.millis == next);
+            let runtime_due = runtime_at_next
+                .as_ref()
+                .is_some_and(|deadline| before_order.is_none_or(|order| deadline.order < order));
             if runtime_due || next > self.time {
                 self.time = next;
-                let time = next / 1000.;
                 let budget = AtomicUsize::new(remaining);
-                let event = if runtime_due {
-                    Event::ClockLimited { time, limit: remaining, remaining: &budget }
+                let event = if let Some(deadline) = runtime_at_next {
+                    Event::ClockLimited {
+                        time: deadline.seconds,
+                        limit: remaining,
+                        before_order,
+                        remaining: &budget,
+                    }
                 } else {
-                    Event::Clock(time)
+                    Event::Clock(next / 1000.)
                 };
                 self.runtime.step(&[event]).map_err(|error| match error {
                     loom_runtime::values::Error::Limit("clock deliveries") => delivery_limit.into(),
@@ -756,7 +785,7 @@ impl Screen<'_> {
                 self.record()?;
                 continue;
             }
-            let Some((i, _)) = due else { return Ok(()) };
+            let Some((i, _, _)) = due else { return Ok(()) };
             remaining = remaining.checked_sub(1).ok_or(delivery_limit)?;
             let pending = self.pending.remove(i);
             if let (Some(journal), Some(call), Target::Handler(name)) =

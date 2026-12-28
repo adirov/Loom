@@ -30,6 +30,11 @@ pub(super) struct Lenses {
 }
 
 impl Lenses {
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.held.len()
+    }
+
     pub(super) fn begin(&mut self) {
         self.pending = None;
         self.pixels = 0;

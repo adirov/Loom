@@ -90,7 +90,6 @@ struct LoomNavCellRect: Equatable {
 }
 
 public final class LoomNavGrid {
-    public static let bucketSpan = 8
     public static let radiusCells: Float = 4
 
     public let originX: Float

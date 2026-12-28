@@ -183,6 +183,18 @@ final class DocumentAudioTests: ScreenTestCase {
         XCTAssertEqual(screen.sound?.session.position?(horn), SIMD3(Float(seen.midX), Float(seen.midY), 0))
     }
 
+    func testARowThatAWheelBringsIsHeardWhereItIsSeen() throws {
+        let screen = try show("""
+        ScrollView { List { for i in range(0, 60) key i { Rect().frame(width: 40, height: 40).id("row-\\(i)").sound("builtin:hum", loop: true) } } }.frame(width: 200, height: 100)
+        """)
+        XCTAssertNil(screen.element(withId: "row-30"))
+        XCTAssertTrue(screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: -1200, precise: true))
+        for frame in 1...3 { screen.frame(size, scale: 1, time: Double(frame) / 10) }
+        let row = try XCTUnwrap(screen.element(withId: "row-31"))
+        XCTAssertEqual(screen.window(row).apply(.zero).y, 40)
+        XCTAssertEqual(screen.sound?.session.position?(row)?.y, 60)
+    }
+
     func testAnEmbeddedDocumentIsSilentWhileItIsNotShown() throws {
         let child = try make("Rect().frame(width: 50, height: 50).sound(\"builtin:hum\", loop: true)")
         let screen = try show("""

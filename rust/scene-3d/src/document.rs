@@ -670,7 +670,7 @@ impl DocumentScene {
                     {
                         self.driver.materials.insert(element.key, program);
                     }
-                } else if !matches!(kind, "unlit" | "lambert" | "pbr") {
+                } else if matches!(kind, "glyphs" | "water" | "gloss") {
                     return Err(DocumentError::Unsupported(kind.to_owned()));
                 }
                 let has_record = matches!(r.get("material"), Some(Value::Record(_)));

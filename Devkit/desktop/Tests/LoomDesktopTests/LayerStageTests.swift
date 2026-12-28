@@ -40,6 +40,12 @@ final class LayerStageTests: LayerWindowTestCase {
         try show(view)
     }
 
+    private func page(_ source: String, layers: @escaping LoomHostedLayerFactory) throws -> LoomView {
+        let page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        page.hostedLayers = layers
+        return page
+    }
+
     private let red = LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)
 
     func testArtworkImageDrawsOneNamedElementOnItsOwn() throws {
@@ -405,8 +411,7 @@ final class LayerStageTests: LayerWindowTestCase {
             Media("film").frame(width: 100, height: 80).margin(leading: 100, top: 50)
         }
         """
-        let page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
-        page.hostedLayers = { $0.kind == .media ? film : nil }
+        let page = try page(source) { _ in film }
         try show(page)
         XCTAssertTrue(mixes.isEmpty, "the document draws its hosted layer itself")
         let ink = [0.0, 0, 0], picture = try captured()
@@ -486,8 +491,7 @@ final class LayerStageTests: LayerWindowTestCase {
             ZStack { Media("film").frame(width: 100, height: 80) }.cornerRadius(30).clip().margin(leading: 100, top: 50)
         }
         """
-        let page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
-        page.hostedLayers = { $0.kind == .media ? film : nil }
+        let page = try page(source) { _ in film }
         try show(page)
         let picture = try captured()
         check(picture, (150, 90), is: mixed(under, over, "plusL"), "inside the card")
@@ -787,8 +791,7 @@ final class LayerStageTests: LayerWindowTestCase {
                 ZStack { Media("film").frame(width: 100, height: 80)\(own) }.frame(width: 100, height: 80)\(outer).margin(leading: 150, top: 110)
             }.fillWidth().fillHeight()
             """
-            let page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
-            page.hostedLayers = { $0.kind == .media ? film : nil }
+            let page = try page(source) { _ in film }
             page.updateNow()
             let place = try XCTUnwrap(film.layer.superlayer)
             if isBelow { place.zPosition = -1 }
@@ -802,10 +805,40 @@ final class LayerStageTests: LayerWindowTestCase {
         let film = Sized(), source = """
         ZStack(alignment: .topLeading) { Media("film").frame(width: 1000, height: 80).scale(0.3).anchor(.topLeading) }.fillWidth().fillHeight()
         """
-        let page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
-        page.hostedLayers = { $0.kind == .media ? film : nil }
+        let page = try page(source) { _ in film }
         try show(page)
         XCTAssertEqual(try colors([(10, 10), (290, 10), (290, 20), (310, 10), (10, 30)]).map { $0 == "blue" }, [true, true, true, false, false])
+    }
+
+    func testARustPageDrawsAPictureLayerOfTheAppAsSwift() throws {
+        let was = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = was }
+        for (second, isRound, isStack) in [("film:b", false, false), ("film:b", true, false), ("film:a:tint", false, false), ("film:b", false, true)] {
+            let source = "component Tinted(name) { Media(name).color(\"text\") }\nZStack(alignment: .topLeading) { Tinted(\"film:a:tint\").frame(width: 48, height: 48).margin(leading: 30, top: 20); Tinted(\"\(second)\").frame(width: 60, height: 40).margin(leading: 120, top: 70); Rect().fill(\"#00ff00\").frame(width: 20, height: 20).margin(leading: 40, top: 30) }.fillWidth().fillHeight()"
+            let shown = try [true, false].map { rust in
+                RustHostedPage.isOn = rust
+                let films = [LoomHostedArtwork(), LoomHostedArtwork()], page = try page(source) { films[$0.frame.width == 48 ? 0 : 1] }
+                for film in films {
+                    film.layer.contents = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [255, 255, 0, 255]))
+                    if isRound { (film.layer.cornerRadius, film.layer.masksToBounds) = (12, true) }
+                    guard isStack else { continue }
+                    let (plate, stamp) = (SimpleLayer(frame: CGRect(x: 10, y: 6, width: 30, height: 20)), SimpleLayer(frame: CGRect(x: -4, y: 4, width: 16, height: 12)))
+                    (plate.backgroundColor, plate.opacity, plate.cornerRadius, plate.masksToBounds) = (.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1), 0.5, 5, true)
+                    (stamp.contents, stamp.contentsTint) = (film.layer.contents, red)
+                    [(plate, stamp), (film.layer, plate)].forEach { $0.addSublayer($1) }
+                }
+                try show(page)
+                let picture = try redPicture()
+                return try captureData(size, 1) { step in
+                    XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust, "\(second) \(isRound) \(isStack) \(step)")
+                    if step == 1 { films.forEach { $0.layer.contents = picture } }
+                    return step < 3
+                }
+            }
+            XCTAssertEqual(shown[0], shown[1], "\(second) \(isRound) \(isStack)")
+            let picture = try XCTUnwrap(TestPNG.decode(shown[1]))
+            XCTAssertEqual([(32, 22), (50, 40), (76, 66), (122, 72), (178, 108), (90, 40)].map { picture.rgb($0, $1).g == 0 }, [!isRound, false, !isRound, !isRound, !isRound, false])
+        }
     }
 
     func testAMirroredRevealClipsAViewAndItsDocument() throws {

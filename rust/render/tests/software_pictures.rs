@@ -486,6 +486,27 @@ fn a_tinted_picture_replaces_the_bitmap_colour() {
 }
 
 #[test]
+fn a_picture_that_is_moved_or_turned_itself_stands_in_its_place() {
+    let tile = TILE.as_chunks::<4>().0;
+    let page = |pose: &str| format!(r#"ZStack {{
+        Image("probe").frame(width: 4, height: 2){pose}
+        ZStack {{ Rect().frame(width: 1, height: 1) }}.rotation(90)
+    }}.frame(width: 8, height: 6)"#);
+    let mut moved = [[0; 4]; 8 * 6];
+    let mut turned = [[0; 4]; 8 * 6];
+    for column in 0..4 {
+        for row in 0..2 {
+            moved[(row + 1) * 8 + column + 3] = tile[row * 4 + column];
+            turned[(column + 1) * 8 + 4 - row] = tile[row * 4 + column];
+        }
+    }
+    for (pose, expected) in [(".offset(x: 1, y: -1)", moved), (".rotation(90)", turned)] {
+        let image = sample(&page(pose), 1., 8., 6.).unwrap();
+        assert_eq!(image.bgra(), expected.as_flattened(), "{pose}");
+    }
+}
+
+#[test]
 fn a_picture_inside_a_transformed_group_renders_and_projection_is_refused() {
     use loom_render::{list::Layer, turns::Projection};
 

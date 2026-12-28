@@ -424,9 +424,15 @@ impl Alphas {
     }
 }
 
+enum Effects {
+    Plain,
+    Layered,
+    Mix { index: u8, linear: bool },
+}
+
 pub(super) struct Source {
     space: Affine,
-    plain_pictures: bool,
+    effects: Effects,
     page_alpha: f64,
     wholes: Vec<Whole>,
     exact: Vec<(Range<usize>, Frame)>,
@@ -456,10 +462,23 @@ pub(super) struct Source {
 }
 
 impl Source {
-    fn plain_pictures(scene: &drawing::Scene, source: &drawing::ExitSource) -> bool {
-        scene.commands[source.start..source.end].iter().all(|command| !matches!(command.step,
-            drawing::Step::Group { effect: drawing::Effect::Blur(_) | drawing::Effect::Mix(_), .. }
-        ))
+    fn effects(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSource) -> Effects {
+        use drawing::{Effect, Mixing, Step};
+        let owns = |element| batch.runtime.and_then(|frame| frame.resources.layout()).is_some_and(|layout| {
+            layout.instance(element).is_some() && layout.identity(element).0 == source.id
+        });
+        for cmd in &scene.commands[source.start..source.end] {
+            match cmd.step {
+                Step::Group { effect: Effect::Mix(Mixing::Mode { index, linear }), end }
+                    if end as usize == source.end && owns(cmd.element) && let Ok(index) = u8::try_from(index) =>
+                {
+                    return Effects::Mix { index, linear };
+                }
+                Step::Group { effect: Effect::Blur(_) | Effect::Mix(_), .. } => return Effects::Layered,
+                _ => {}
+            }
+        }
+        Effects::Plain
     }
 
     fn place(&mut self, start: usize) {
@@ -516,7 +535,9 @@ impl Source {
         below.place(count);
         self.items = 0..below.items.end;
         self.saved = Some(Rc::new(whole));
-        self.plain_pictures &= below.plain_pictures;
+        if !matches!((&self.effects, below.effects), (Effects::Plain, Effects::Plain)) {
+            self.effects = Effects::Layered;
+        }
         self.wholes.extend(below.wholes);
         self.waves.extend(below.waves);
         self.lenses.extend(below.lenses);
@@ -771,7 +792,7 @@ fn hold_unseen(
         lenses: held_lenses,
         joined: held_joined,
         space: batch.exit_space,
-        plain_pictures: Source::plain_pictures(scene, source),
+        effects: Source::effects(batch, scene, source),
         page_alpha: batch.pose.alpha,
         alpha,
         id: source.id,
@@ -959,7 +980,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         wholes: wholes(batch, held, &sweeps, start..end),
         waves: batch.waves.iter().filter(is_drawn).copied().collect(),
         space: batch.exit_space,
-        plain_pictures: Source::plain_pictures(scene, source),
+        effects: Source::effects(batch, scene, source),
         page_alpha: batch.pose.alpha,
         scroll_snap: batch.scroll_snap,
         lenses: lenses(batch, base, scene, source, start..end),
@@ -1620,14 +1641,27 @@ impl Groups {
                     }
                     Ok::<_, Error>(())
                 };
-                let single_blur = matches!(items, [Item { shape: Shape::Image(draw), .. }]
-                    if source.media.get(&0).is_some_and(|h| h.blur.is_some() && h.shows(draw)))
-                    && source.arrivals.is_empty() && source.joined.is_empty() && source.sweeps.is_empty();
-                if !transformed && !frosted && opacity != 1. && (single_blur || super::layer::loom_fade_begin()) {
+                use crate::desktop::group::Group;
+                let standalone = source.arrivals.is_empty() && source.joined.is_empty() && source.sweeps.is_empty();
+                let single_blur = standalone && matches!(items, [Item { shape: Shape::Image(draw), .. }]
+                    if source.media.get(&0).is_some_and(|h| h.blur.is_some() && h.shows(draw)));
+                let fading = !transformed && !frosted && opacity != 1.;
+                let mix = match source.effects {
+                    Effects::Mix { index, linear } if fading && standalone => Some((index, linear)),
+                    _ => None,
+                };
+                if mix.is_some() && matches!(items.last().map(|item| &item.shape), Some(Shape::Group(Group::Mix(..), _))) {
+                    replay(1.)?;
+                    stage(|s| {
+                        if let Some(item) = s.frame.items[start..].last_mut() && matches!(item.shape, Shape::Group(Group::Mix(..), _)) {
+                            close_faded(&mut item.shape, opacity);
+                        }
+                    });
+                } else if fading && (single_blur || super::layer::loom_fade_begin()) {
                     if !single_blur {
                         replay(1.)?;
                     }
-                    if single_blur || !super::layer::loom_fade_end(opacity as f32) {
+                    if single_blur || !end_fade(start, mix, opacity as f32) {
                         replay(opacity)?;
                         #[cfg(feature = "capture")]
                         if let Some(frame) = batch.runtime {
@@ -1657,7 +1691,7 @@ impl Groups {
                     if is_even {
                         soft::loom_turn_end(size as f32, 0., 0., size as f32, x as f32, y as f32, opacity as f32);
                     } else {
-                        turned_layer(batch, start, turn, opacity, source.plain_pictures)?;
+                        turned_layer(batch, start, turn, opacity, matches!(source.effects, Effects::Plain))?;
                     }
                 }
                 if blur {
@@ -1666,6 +1700,27 @@ impl Groups {
             }
         }
         Ok(())
+    }
+}
+
+fn end_fade(start: usize, mix: Option<(u8, bool)>, opacity: f32) -> bool {
+    if let Some((index, linear)) = mix && stage(|s| {
+        let items = &mut s.frame.items[start..];
+        if !items.iter().all(|item| matches!(item.shape, Shape::Blend(..) | Shape::Quad(..) | Shape::Shadow(..))) {
+            return false;
+        }
+        let mut blended = false;
+        for item in items {
+            if let Shape::Blend(_, bounds, radii, fill) = item.shape {
+                item.shape = Shape::Quad(bounds, radii, fill, Default::default(), Default::default());
+                blended = true;
+            }
+        }
+        blended
+    }) {
+        super::layer::loom_mix_end(u32::from(index), linear, opacity)
+    } else {
+        super::layer::loom_fade_end(opacity)
     }
 }
 
@@ -2543,7 +2598,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 7,
-            plain_pictures: true,
+            effects: Effects::Plain,
             stops: Vec::new(),
             items: 1..2,
             arrivals: Vec::new(),
@@ -2590,7 +2645,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
-            plain_pictures: true,
+            effects: Effects::Plain,
             stops: Vec::new(),
             items: 0..1,
             scales: Vec::new(),
@@ -2818,7 +2873,7 @@ mod tests {
         let own = BoxShape { frame, radii: [0.; 4], smooth: false };
         let source = Source {
             id: 42,
-            plain_pictures: true,
+            effects: Effects::Plain,
             stops: Vec::new(),
             items: 0..1,
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
@@ -3050,7 +3105,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
-            plain_pictures: true,
+            effects: Effects::Plain,
             stops: Vec::new(),
             items: 0..1,
             drops: Default::default(),

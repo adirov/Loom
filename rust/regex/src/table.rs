@@ -66,22 +66,35 @@ impl Table {
                 .filter(|&place| matches!(search.steps[usize::from(place)], Step::Class(..) | Step::Run(..)))
                 .collect(),
             states: Vec::new(),
-            next: vec![UNKNOWN; usize::from(FIRST)],
+            next: Vec::new(),
         };
-        let mut kinds: Vec<Vec<bool>> = Vec::new();
+        if table.sets.len() > MOST_SETS || table.steps.len() > u128::BITS as usize {
+            return table;
+        }
+        table.next.resize(usize::from(FIRST), UNKNOWN);
+        let sig_len = search.classes.len() + 1;
+        let mut kinds: Vec<bool> = Vec::new();
+        let mut kind: Vec<bool> = Vec::with_capacity(sig_len);
+        let mut count = 0usize;
         for byte in 0..128u8 {
             let is_word = search.has_boundary && is_word(byte);
-            let kind: Vec<bool> = search.classes.iter().map(|class| class.has(byte)).chain([is_word]).collect();
-            let index = kinds.iter().position(|other| *other == kind).unwrap_or(kinds.len());
-            if index == kinds.len() {
-                kinds.push(kind);
+            kind.clear();
+            kind.extend(search.classes.iter().map(|class| class.has(byte)));
+            kind.push(is_word);
+            let index = kinds
+                .chunks_exact(sig_len)
+                .position(|other| other == kind.as_slice())
+                .unwrap_or(count);
+            if index == count {
+                kinds.extend_from_slice(&kind);
                 table.samples.push(byte);
+                count += 1;
             }
             table.symbols[usize::from(byte)] = index as u8;
         }
-        table.symbols[128..192].fill(kinds.len() as u8 + 1);
-        table.symbols[192..].fill(kinds.len() as u8);
-        table.width = kinds.len() + 2.max(1 << table.sets.len().min(MOST_SETS)) + 1;
+        table.symbols[128..192].fill(count as u8 + 1);
+        table.symbols[192..].fill(count as u8);
+        table.width = count + 2.max(1 << table.sets.len().min(MOST_SETS)) + 1;
         table
     }
 

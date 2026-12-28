@@ -731,14 +731,8 @@ final class DrawnTextBoxTests: XCTestCase {
             }
             set(view, "fill", .string("#ff0000"))
             try check(1)
-            #if !LOOM_NO_SWIFT_ENGINE
-            let recolors = view.renderer.recolorRenders
-            #endif
             set(view, "fill", .string("#000000"))
             try check(0)
-            #if !LOOM_NO_SWIFT_ENGINE
-            if source == rect { XCTAssertGreaterThan(view.renderer.recolorRenders, recolors, "a lone rect takes the in-place recolour path") }
-            #endif
             set(view, "fill", .string(""))
             let layer = try XCTUnwrap(view.element(id: "shape")?.renderObject as? LoomLayer)
             XCTAssertNil(layer.contents, "no colour draws nothing")
@@ -749,9 +743,6 @@ final class DrawnTextBoxTests: XCTestCase {
     func testDrawnTextBoxCanBeSwitchedOff() throws {
         let view = try make()
         XCTAssertTrue(view.element(id: "a")?.renderObject is FlatLayer)
-        #if !LOOM_NO_SWIFT_ENGINE
-        view.renderer.flattenDrawnBoxes = false
-        #endif
         set(view, "count", .string("7"))
         let box = try XCTUnwrap(view.element(id: "a"))
         XCTAssertFalse(box.renderObject is FlatLayer)

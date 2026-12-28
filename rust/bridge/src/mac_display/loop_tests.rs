@@ -205,14 +205,17 @@ fn a_blur_whose_opacity_and_turn_never_end_keeps_its_movement() {
 }
 
 #[test]
-fn a_page_with_a_moving_stroke_on_an_svg_is_left_to_swift() {
+fn an_unsupported_moving_svg_stroke_does_not_hide_its_sibling() {
     let is_drawn = |more: &str| {
         let page = motion_tests::test_page(&format!(
-            r##"VStack {{ Svg("""<svg viewBox="0 0 60 12"><path d="M0 6H60" stroke="#ffffff"/></svg>""").frame(width: 60, height: 12){more} }}"##
+            r##"VStack {{ Rect().fill("#ff0000").frame(width: 20, height: 10)
+            Svg("""<svg viewBox="0 0 60 12"><path d="M0 6H60" stroke="#ffffff"/></svg>""").frame(width: 60, height: 12){more} }}"##
         ));
         let nodes = crate::with_page_snapshot(page, |s| Presenter::default().collect(s, 2., &mut None)).flatten();
         assert!(crate::free(page));
-        nodes.is_some()
+        let tree = nodes.unwrap();
+        assert!(tree.nodes.iter().any(|(_, n)| n.style.color == [1., 0., 0., 1.]));
+        tree.nodes.iter().any(|(_, n)| n.style.kind == 12 || !n.path.as_slice().is_empty())
     };
     let moves = [".keyframes(lineWidth: [2, 16], duration: 1)", ".keyframes(lineDashPhase: [0, 20], duration: 1)"];
     assert_eq!([is_drawn(""), is_drawn(".dash([5, 2])")], [true, true]);

@@ -164,9 +164,6 @@ final class LazyRowResourceTests: XCTestCase {
         let document = try LoomCompiler.compile(source ?? self.source(), libraries: context.libraries, trust: .app)
         let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 80),
                             trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: probe.registry)
-        #if !LOOM_NO_SWIFT_ENGINE
-        view.renderer.flattenRows = false
-        #endif
         view.renderMargins = (create: 0, keep: 0)
         installHeightHint(view.runtime)
         return view

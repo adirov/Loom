@@ -39,7 +39,6 @@ public enum LoomShaderCode {
     public static let maxScatterBlocks = 65536
     public static let maxAppScatterBlocks = 1_048_576
     public static let kinds: [String: String] = ["COLOR_EFFECT": "color", "DISTORTION_EFFECT": "distortion", "LAYER_EFFECT": "layer", "FILL": "fill", "INSTANCE": "instance", "MATERIAL": "material", "PLACE": "place"]
-    public static let modifierKinds: [String: String] = ["colorEffect": "color", "distortionEffect": "distortion", "layerEffect": "layer"]
     public static let maxUntrustedArgument: Float = 64
     public static let maxInstances = 512
     public static let maxAppInstances = 16384

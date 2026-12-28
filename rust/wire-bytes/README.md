@@ -27,6 +27,10 @@ What the callers allow today:
 
 A new caller adds its line here.
 
+## When the length isn't known
+
+`inflate_raw_bounded` and `inflate_raw_bounded_into` take `InflateBounds` in place of the exact length: the most bytes and blocks, the window, and whether the bytes before damage are kept. They say how much of the input was read, so the caller can check what follows the stream. The memory grows with the output and never past `limit`. `expected` is only a first guess, and it is cut to the bound of the format too.
+
 ## From Swift
 
 `LoomInflater` and `LoomZstandard` in `Sources/LoomWireBytes` call this crate through `rust/bridge`. If `expected` is at most 16 bytes for each byte of input and 128 KB more, Swift reserves the whole result at once and Rust writes straight into it: nothing is copied. This buffer is `ROOM` bytes longer than the result, because short copies are always done with full width. For a larger `expected`, Rust checks the bound of the format and keeps the memory itself, and Swift copies the result once.

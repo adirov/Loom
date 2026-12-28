@@ -306,7 +306,7 @@ fn compiled_with(
     libraries: &Libraries,
     symbols: bool,
 ) -> Result<loom_compiler::Compiled, String> {
-    compiled_with_observer(file, source, env, libraries, symbols, &|_| {})
+    compiled_with_observer(file, source, env, libraries, symbols, &|_| {}).map_err(|e| e.to_string())
 }
 
 fn compiled_with_observer(
@@ -316,7 +316,7 @@ fn compiled_with_observer(
     libraries: &Libraries,
     symbols: bool,
     observe: &dyn Fn(&Path),
-) -> Result<loom_compiler::Compiled, String> {
+) -> Result<loom_compiler::Compiled, loom_compiler::CompileError> {
     let root = files::module_root(file);
     let resolve = |name: &str, from: Option<&str>| env.resolve_observing(root, name, from, observe);
     let options = Options {
@@ -329,12 +329,11 @@ fn compiled_with_observer(
         pixels: false,
     };
     let source = source.trim_start_matches('\u{feff}');
-    let compiled = if symbols {
+    if symbols {
         files::compile_symbols(file, source, &options)
     } else {
         files::compile_file(source, &options, false)
-    };
-    compiled.map_err(|e| e.to_string())
+    }
 }
 
 fn sites(compiled: &loom_compiler::Compiled, name: impl Fn(Option<&str>) -> String) -> Vec<Site> {

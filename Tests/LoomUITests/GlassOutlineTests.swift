@@ -140,13 +140,8 @@ final class GlassOutlineTests: XCTestCase {
         }
         """)
         defer { window.close() }
-        #if LOOM_NO_SWIFT_ENGINE
         let mask = try XCTUnwrap(view.rustPage?.layers(id: "bubble").compactMap { $0 as? CAShapeLayer }.first)
         let root: CALayer = mask
-        #else
-        let root = try XCTUnwrap(try layer(view, id: "bubble").surface?.glass).root
-        let mask = try XCTUnwrap(root.mask as? CAShapeLayer)
-        #endif
         let box = try XCTUnwrap(mask.path?.boundingBoxOfPath)
         XCTAssertEqual(box.width, 100, accuracy: 0.01)
         XCTAssertEqual(box.height, 40, accuracy: 0.01)

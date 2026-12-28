@@ -2470,6 +2470,11 @@ extern "C" fn loom_ca_path_fit(x: f64, y: f64, width: f64, height: f64, w: f64, 
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_raise_in_scrolls(handle: u64, enabled: bool) -> bool {
+    guard(false, || crate::mac_display::raise_in_scrolls(handle, enabled).is_some())
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
     guard(false, || {
         let element = (node != u32::MAX).then_some((node, ordinal));

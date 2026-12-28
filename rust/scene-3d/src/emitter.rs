@@ -198,6 +198,183 @@ impl Field {
             scale(d, self.strength / (q * q.sqrt()))
         }
     }
+    #[allow(clippy::too_many_arguments)]
+    fn write_slice(
+        self,
+        gx: f32,
+        gy: f32,
+        gz: f32,
+        px: &[f32],
+        py: &[f32],
+        pz: &[f32],
+        ax: &mut [f32],
+        ay: &mut [f32],
+        az: &mut [f32],
+    ) {
+        let len = px
+            .len()
+            .min(py.len())
+            .min(pz.len())
+            .min(ax.len())
+            .min(ay.len())
+            .min(az.len());
+        let (px, py, pz) = (&px[..len], &py[..len], &pz[..len]);
+        let (ax, ay, az) = (&mut ax[..len], &mut ay[..len], &mut az[..len]);
+        let [atx, aty, atz] = self.at;
+        let strength = self.strength;
+        match (self.axis, self.half) {
+            (None, None) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let s = strength / (q * q.sqrt());
+                    ax[k] = gx + dx * s;
+                    ay[k] = gy + dy * s;
+                    az[k] = gz + dz * s;
+                }
+            }
+            (None, Some([hx, hy, hz])) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let s = strength / (q * q.sqrt());
+                    let m = 0u32.wrapping_sub(u32::from(inside));
+                    ax[k] = gx + f32::from_bits((dx * s).to_bits() & m);
+                    ay[k] = gy + f32::from_bits((dy * s).to_bits() & m);
+                    az[k] = gz + f32::from_bits((dz * s).to_bits() & m);
+                }
+            }
+            (Some([ux, uy, uz]), None) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let vx = uy * dz - uz * dy;
+                    let vy = uz * dx - ux * dz;
+                    let vz = ux * dy - uy * dx;
+                    let l = (vx * vx + vy * vy + vz * vz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(l > 1e-6));
+                    let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
+                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    ax[k] = gx + f32::from_bits((vx * s).to_bits() & m);
+                    ay[k] = gy + f32::from_bits((vy * s).to_bits() & m);
+                    az[k] = gz + f32::from_bits((vz * s).to_bits() & m);
+                }
+            }
+            (Some([ux, uy, uz]), Some([hx, hy, hz])) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                    let vx = uy * dz - uz * dy;
+                    let vy = uz * dx - ux * dz;
+                    let vz = ux * dy - uy * dx;
+                    let l = (vx * vx + vy * vy + vz * vz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(inside & (l > 1e-6)));
+                    let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
+                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    ax[k] = gx + f32::from_bits((vx * s).to_bits() & m);
+                    ay[k] = gy + f32::from_bits((vy * s).to_bits() & m);
+                    az[k] = gz + f32::from_bits((vz * s).to_bits() & m);
+                }
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn apply_velocity(
+        self,
+        gx: f32,
+        gy: f32,
+        gz: f32,
+        dt: f32,
+        px: &[f32],
+        py: &[f32],
+        pz: &[f32],
+        vx: &mut [f32],
+        vy: &mut [f32],
+        vz: &mut [f32],
+    ) {
+        let len = px
+            .len()
+            .min(py.len())
+            .min(pz.len())
+            .min(vx.len())
+            .min(vy.len())
+            .min(vz.len());
+        let (px, py, pz) = (&px[..len], &py[..len], &pz[..len]);
+        let (vx, vy, vz) = (&mut vx[..len], &mut vy[..len], &mut vz[..len]);
+        let [atx, aty, atz] = self.at;
+        let strength = self.strength;
+        match (self.axis, self.half) {
+            (None, None) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let s = strength / (q * q.sqrt());
+                    vx[k] += (gx + dx * s) * dt;
+                    vy[k] += (gy + dy * s) * dt;
+                    vz[k] += (gz + dz * s) * dt;
+                }
+            }
+            (None, Some([hx, hy, hz])) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let s = strength / (q * q.sqrt());
+                    let m = 0u32.wrapping_sub(u32::from(inside));
+                    vx[k] += (gx + f32::from_bits((dx * s).to_bits() & m)) * dt;
+                    vy[k] += (gy + f32::from_bits((dy * s).to_bits() & m)) * dt;
+                    vz[k] += (gz + f32::from_bits((dz * s).to_bits() & m)) * dt;
+                }
+            }
+            (Some([ux, uy, uz]), None) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let rx = uy * dz - uz * dy;
+                    let ry = uz * dx - ux * dz;
+                    let rz = ux * dy - uy * dx;
+                    let l = (rx * rx + ry * ry + rz * rz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(l > 1e-6));
+                    let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
+                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    vx[k] += (gx + f32::from_bits((rx * s).to_bits() & m)) * dt;
+                    vy[k] += (gy + f32::from_bits((ry * s).to_bits() & m)) * dt;
+                    vz[k] += (gz + f32::from_bits((rz * s).to_bits() & m)) * dt;
+                }
+            }
+            (Some([ux, uy, uz]), Some([hx, hy, hz])) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                    let rx = uy * dz - uz * dy;
+                    let ry = uz * dx - ux * dz;
+                    let rz = ux * dy - uy * dx;
+                    let l = (rx * rx + ry * ry + rz * rz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(inside & (l > 1e-6)));
+                    let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
+                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    vx[k] += (gx + f32::from_bits((rx * s).to_bits() & m)) * dt;
+                    vy[k] += (gy + f32::from_bits((ry * s).to_bits() & m)) * dt;
+                    vz[k] += (gz + f32::from_bits((rz * s).to_bits() & m)) * dt;
+                }
+            }
+        }
+    }
     fn accumulate_slice(
         self,
         px: &[f32],
@@ -899,24 +1076,36 @@ impl Emitter {
                         vy[k] += dy;
                         vz[k] += dz;
                     }
+                } else if let [field] = s.fields.as_slice() {
+                    field.apply_velocity(
+                        gx,
+                        gy,
+                        gz,
+                        dt,
+                        &px[..kept],
+                        &py[..kept],
+                        &pz[..kept],
+                        &mut vx[..kept],
+                        &mut vy[..kept],
+                        &mut vz[..kept],
+                    );
                 } else {
                     const CHUNK: usize = 64;
                     let mut ax = [0.0_f32; CHUNK];
                     let mut ay = [0.0_f32; CHUNK];
                     let mut az = [0.0_f32; CHUNK];
+                    let (&first, rest) = s.fields.split_first().unwrap();
                     let mut offset = 0usize;
                     while offset < kept {
                         let len = (kept - offset).min(CHUNK);
                         let (ax_s, ay_s, az_s) = (&mut ax[..len], &mut ay[..len], &mut az[..len]);
-                        ax_s.fill(gx);
-                        ay_s.fill(gy);
-                        az_s.fill(gz);
                         let (px_s, py_s, pz_s) = (
                             &px[offset..offset + len],
                             &py[offset..offset + len],
                             &pz[offset..offset + len],
                         );
-                        for &field in &s.fields {
+                        first.write_slice(gx, gy, gz, px_s, py_s, pz_s, ax_s, ay_s, az_s);
+                        for &field in rest {
                             field.accumulate_slice(px_s, py_s, pz_s, ax_s, ay_s, az_s);
                         }
                         let (vx_s, vy_s, vz_s) = (

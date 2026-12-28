@@ -4,8 +4,7 @@ import LoomCore
 
 private extension LoomMenuNavigation.ReturnKey {
     init?(_ event: LoomInputEvent) {
-        guard loomRustControls ? loom_menu_return(event.eventKind == .keyDown, event.keyCode)
-            : event.eventKind == .keyDown && (event.keyCode == 36 || event.keyCode == 76) else { return nil }
+        guard loom_menu_return(event.eventKind == .keyDown, event.keyCode) else { return nil }
         self.init(event.eventModifiers)
     }
 }
@@ -21,17 +20,7 @@ extension LoomMenuNavigation {
 
     public static func keyEquivalent(for event: LoomInputEvent) -> String? {
         let command = event.eventModifiers.intersection([.command, .shift, .option, .control]) == .command
-        if loomRustControls { return shortcut((event.characters ?? "").lowercased(), code: event.keyCode, command: command) }
-        guard command else { return nil }
-        let fallback: String?
-        switch event.keyCode {
-        case 1: fallback = "⌘S"
-        case 8: fallback = "⌘C"
-        case 15: fallback = "⌘R"
-        case 14: fallback = "⌘E"
-        default: fallback = nil
-        }
-        return commandKey(characters: event.characters ?? "", fallback: fallback)
+        return shortcut((event.characters ?? "").lowercased(), code: event.keyCode, command: command)
     }
 
     public static func typed(_ event: LoomInputEvent) -> String {

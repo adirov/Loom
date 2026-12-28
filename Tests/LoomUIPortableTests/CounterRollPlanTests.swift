@@ -55,91 +55,9 @@ final class CounterRollPlanTests: XCTestCase {
         XCTAssertNil(swapped("1", "\u{0661}"))
     }
 
-    func testGlyphsKeepTheirSubpixelPhaseInsideThePaddedPicture() {
-        let layout = CounterGlyphLayout(text: CGSize(width: 8, height: 16), offset: 10.75, advance: 8, mid: 8, scale: 2)
-        XCTAssertEqual(layout.phase, 0.25)
-        XCTAssertEqual(layout.size, CGSize(width: 17, height: 24))
-        XCTAssertEqual(layout.anchor, CGPoint(x: 8.25 / 17, y: 0.5))
-        XCTAssertEqual(layout.inset, Insets(top: 4, leading: 4.25, bottom: 4, trailing: 4.75))
-        XCTAssertEqual(CounterGlyphLayout(text: .zero, offset: 10.75, advance: 8, mid: 8, scale: 0).phase, 0.75)
-    }
-
-    func testTheNumberAlignsInsideItsContentAndNeverStartsBeforeIt() {
-        let content = CGRect(x: 10, y: 5, width: 100, height: 20)
-        func origin(_ width: CGFloat, _ align: Align) -> CGPoint { CounterGlyphLayout.origin(of: CGSize(width: width, height: 15), in: content, align: align) }
-        XCTAssertEqual(origin(41, .start), CGPoint(x: 10, y: 8))
-        XCTAssertEqual(origin(41, .center), CGPoint(x: 40, y: 8))
-        XCTAssertEqual(origin(41, .end), CGPoint(x: 69, y: 8))
-        XCTAssertEqual(origin(140, .end), CGPoint(x: 10, y: 8))
-    }
-
     func testTheNumberSlidesNoFurtherThanItIsWide() {
         XCTAssertEqual(LoomCounterRoll.slide(from: 5, to: 2, widest: 3), 3)
         XCTAssertNil(LoomCounterRoll.slide(from: 6, to: 2, widest: 3))
         XCTAssertNil(LoomCounterRoll.slide(from: 2, to: 2, widest: 3))
-    }
-
-    func testALeavingGlyphGoesOnlyAfterItsFade() {
-        func departure(_ begin: TimeInterval?) -> CounterDeparture { CounterDeparture(end: 10, begin: begin, time: 100.5) }
-        XCTAssertFalse(departure(nil).isOver(at: 9.9))
-        XCTAssertTrue(departure(nil).isOver(at: 10))
-        XCTAssertFalse(departure(0).isOver(at: 20))
-        XCTAssertEqual(departure(0).fadeEnd(at: 20), 10)
-        XCTAssertTrue(departure(100).isOver(at: 10))
-        XCTAssertFalse(departure(100.25).isOver(at: 10))
-        XCTAssertEqual(departure(100.25).fadeEnd(at: 10), 10.17, accuracy: 1e-9)
-    }
-
-    func testASweepRunsWhenDueAndPlansTheRest() {
-        var sweep = CounterSweep(), leaving = [1, 2], removed: [Int] = []
-        func run(_ now: TimeInterval, _ fades: [Int: CounterDeparture]) -> TimeInterval? {
-            sweep.run(&leaving, at: now, departure: { fades[$0] ?? CounterDeparture(end: 0, begin: nil, time: 0) }, remove: { removed.append($0) })
-        }
-        XCTAssertNil(run(5, [:]))
-        XCTAssertTrue(sweep.plan(at: 10))
-        XCTAssertFalse(sweep.plan(at: 11))
-        XCTAssertEqual(run(9, [:]), 10)
-        XCTAssertEqual(leaving, [1, 2])
-        XCTAssertEqual(run(10, [2: CounterDeparture(end: 10, begin: 1, time: 1.02)]) ?? 0, 10.4, accuracy: 1e-9)
-        XCTAssertEqual(removed, [1])
-        XCTAssertEqual(run(10.4, [2: CounterDeparture(end: 10, begin: 0, time: 0)]) ?? 0, 10.4 + CounterSweep.slack, accuracy: 1e-9)
-        XCTAssertNil(run(11, [:]))
-        XCTAssertEqual(leaving, [])
-        XCTAssertTrue(sweep.plan(at: 12))
-    }
-
-    private final class Target: CounterSweepTarget {
-        var answers: [TimeInterval?]
-        var times: [TimeInterval] = []
-
-        init(_ answers: [TimeInterval?]) { self.answers = answers }
-
-        func sweepIfDue(_ now: TimeInterval) -> TimeInterval? {
-            times.append(now)
-            return answers.isEmpty ? nil : answers.removeFirst()
-        }
-    }
-
-    func testOneTimerServesEveryCounterThatIsStillAlive() {
-        var now: TimeInterval = 0, timers: [(TimeInterval, () -> Void)] = []
-        let sweeper = CounterSweeper(now: { now }, schedule: { timers.append(($0, $1)) })
-        let first = Target([3, nil]), second = Target([nil])
-        sweeper.add(first, at: 1)
-        sweeper.add(first, at: 2)
-        sweeper.add(second, at: 2)
-        sweeper.add(Target([9]), at: 2)
-        XCTAssertEqual(timers.map(\.0), [1])
-        now = 1
-        timers.removeFirst().1()
-        XCTAssertEqual(first.times, [1])
-        XCTAssertEqual(second.times, [1])
-        XCTAssertEqual(timers.map(\.0), [2])
-        now = 3
-        timers.removeFirst().1()
-        XCTAssertEqual(first.times, [1, 3])
-        XCTAssertEqual(second.times, [1])
-        XCTAssertTrue(timers.isEmpty)
-        sweeper.add(second, at: 3.5)
-        XCTAssertEqual(timers.map(\.0), [0.5])
     }
 }

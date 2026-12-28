@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 struct Await {
     site: Continuation,
     deadline: f64,
+    #[cfg(feature = "probe")]
+    clock_order: u64,
     captured: Vec<Value>,
     replies: Vec<Option<Value>>,
     group: bool,
@@ -17,8 +19,47 @@ struct Await {
 pub(super) struct Pending {
     pub now: f64,
     sequence: u64,
+    #[cfg(feature = "probe")]
+    clock_order: u64,
     rate: Option<(f64, f64)>,
     calls: BTreeMap<u64, Await>,
+}
+
+impl Await {
+    fn order(&self) -> u64 {
+        #[cfg(feature = "probe")]
+        return self.clock_order;
+        #[cfg(not(feature = "probe"))]
+        0
+    }
+}
+
+pub(super) struct ClockDelivery {
+    id: u64,
+    pub(super) time: f64,
+    pub(super) order: u64,
+    timer: bool,
+}
+
+impl FrameState {
+    pub(super) fn next_clock_delivery(&self) -> Option<ClockDelivery> {
+        self.pending
+            .next()
+            .map(|(id, time, order)| ClockDelivery {
+                id,
+                time,
+                order,
+                timer: false,
+            })
+            .into_iter()
+            .chain(self.timers.next().map(|(id, time, order)| ClockDelivery {
+                id,
+                time,
+                order,
+                timer: true,
+            }))
+            .min_by(|a, b| a.time.total_cmp(&b.time).then(a.order.cmp(&b.order)))
+    }
 }
 
 impl Session<'_> {
@@ -63,12 +104,28 @@ impl Pending {
         Ok(())
     }
 
-    pub(super) fn deadline(&self) -> Option<f64> {
+    fn next(&self) -> Option<(u64, f64, u64)> {
         self.calls
-            .values()
-            .map(|c| c.deadline)
-            .filter(|d| d.is_finite())
-            .min_by(f64::total_cmp)
+            .iter()
+            .filter(|(_, c)| c.deadline.is_finite())
+            .min_by(|a, b| a.1.deadline.total_cmp(&b.1.deadline))
+            .map(|(&id, c)| (id, c.deadline, c.order()))
+    }
+
+    #[cfg(feature = "probe")]
+    pub(super) fn issue_clock_order(&mut self, hosts: &Hosts<'_>) -> Result<u64> {
+        if !hosts
+            .environment
+            .as_deref()
+            .is_some_and(|env| env.ordered_test_clock)
+        {
+            return Ok(0);
+        }
+        self.clock_order = self
+            .clock_order
+            .checked_add(1)
+            .ok_or(Error::Limit("clock order"))?;
+        Ok(self.clock_order)
     }
 
     pub(super) fn waiting(&self, request: u64, branch: u8) -> bool {
@@ -92,6 +149,8 @@ impl Pending {
             now: self.now,
             rate: self.rate,
             sequence: self.sequence,
+            #[cfg(feature = "probe")]
+            clock_order: self.clock_order,
             calls,
         })
     }
@@ -111,6 +170,11 @@ impl Pending {
 }
 
 impl Turn<'_, '_> {
+    #[cfg(feature = "probe")]
+    pub(super) fn next_clock_order(&mut self) -> Result<u64> {
+        self.state.pending.issue_clock_order(self.hosts)
+    }
+
     fn resume(
         &mut self,
         site: &Continuation,
@@ -203,11 +267,15 @@ impl Turn<'_, '_> {
         if !deadline.is_finite() || deadline <= pending.now {
             return Err(Error::Limit("await deadline"));
         }
+        #[cfg(feature = "probe")]
+        let clock_order = pending.issue_clock_order(self.hosts)?;
         pending.calls.insert(
             id,
             Await {
                 site: *site,
                 deadline,
+                #[cfg(feature = "probe")]
+                clock_order,
                 captured: locals.to_vec(),
                 replies: vec![None; calls.len()],
                 group,
@@ -216,12 +284,16 @@ impl Turn<'_, '_> {
             },
         );
         for (i, (function, args)) in calls.into_iter().enumerate() {
+            #[cfg(feature = "probe")]
+            let clock_order = self.next_clock_order()?;
             self.state.effects.push(Effect::Await {
                 request: id,
                 branch: i as u8,
                 function,
                 args,
                 deadline,
+                #[cfg(feature = "probe")]
+                clock_order,
             });
         }
         Ok(())
@@ -307,35 +379,28 @@ impl Turn<'_, '_> {
         self.budget.charge(1)
     }
 
-    pub(super) fn advance(&mut self, time: f64, mut remaining: Option<&mut usize>) -> Result<()> {
+    pub(super) fn advance(
+        &mut self,
+        time: f64,
+        before_order: Option<u64>,
+        mut remaining: Option<&mut usize>,
+    ) -> Result<()> {
         if !time.is_finite() || time < self.state.pending.now {
             return Err(Error::InvalidReference);
         }
-        loop {
-            let due = self
-                .state
-                .pending
-                .calls
-                .iter()
-                .filter(|(_, c)| c.deadline <= time)
-                .min_by(|a, b| a.1.deadline.total_cmp(&b.1.deadline).then(a.0.cmp(b.0)))
-                .map(|(&id, c)| (id, c.deadline));
-            if let Some((id, when)) = self
-                .state
-                .timers
-                .next()
-                .filter(|(_, t)| *t <= time && due.is_none_or(|(_, d)| *t < d))
+        while let Some(delivery) = self.state.next_clock_delivery() {
+            if delivery.time > time
+                || delivery.time == time && before_order.is_some_and(|order| delivery.order >= order)
             {
-                self.charge_clock_delivery(&mut remaining)?;
-                self.state.pending.now = when;
+                break;
+            }
+            self.charge_clock_delivery(&mut remaining)?;
+            self.state.pending.now = delivery.time;
+            let id = delivery.id;
+            if delivery.timer {
                 self.fire_timer(id)?;
                 continue;
             }
-            let Some((id, deadline)) = due else {
-                break;
-            };
-            self.charge_clock_delivery(&mut remaining)?;
-            self.state.pending.now = deadline;
             let call = self
                 .state
                 .pending

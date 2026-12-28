@@ -1,9 +1,23 @@
 use super::{Frame, Map, Node, Place, Snapshot, Style, Tree};
 use crate::page::{ControlResources, host::counter_text};
-use loom_motion::RollingDigit;
+use loom_motion::{COUNTER_ROLL, ContentPose, CounterSegment, CurveKind, RollingDigit, is_nondecreasing};
+
+const DIGIT: u32 = 512;
+const DECREASING: u32 = 1024;
+
+pub(super) fn transition(old: &Node, new: &Node) -> Option<Style> {
+    if new.style.kind != 9 || old.style.kind != 9 || new.style.flags & old.style.flags & DIGIT == 0
+        || old.name == new.name || new.identity != old.identity
+    {
+        return None;
+    }
+    let CurveKind::Bezier(color) = COUNTER_ROLL.kind else { return None };
+    let direction = if new.style.flags & DECREASING != 0 { -1. } else { 1. };
+    let pose = ContentPose::away(direction);
+    Some(Style { color, args: [COUNTER_ROLL.duration, pose.offset, pose.scale, pose.opacity, 0., 0.], ..Style::default() })
+}
 
 struct Glyph {
-    name: String,
     bytes: Vec<u8>,
     at: f64,
     phase: f64,
@@ -18,6 +32,8 @@ pub(super) struct Run {
     width: f64,
     height: f64,
     glyphs: Vec<Glyph>,
+    segments: Vec<CounterSegment>,
+    decreasing: bool,
     turns: Option<u32>,
 }
 
@@ -80,9 +96,10 @@ impl Cache {
         {
             return None;
         }
+        let decreasing = turns.is_none() && self.0.get(&instance).is_some_and(|old| !is_nondecreasing(&old.segments, &pieces));
         let mut glyphs = Vec::with_capacity(pieces.len());
         let (mut from, mut byte) = (0, 0);
-        for piece in pieces {
+        for piece in &pieces {
             let edge = *edges.get(from)?;
             let at = (edge * scale).floor() / scale;
             let digit = digits.next_if(|d| d.byte == byte);
@@ -91,7 +108,6 @@ impl Cache {
             let advance = edges.get(from).unwrap_or(width) - edge;
             let bytes = counter_text(page, instance, &piece.text, Some(edge - at))?;
             glyphs.push(Glyph {
-                name: piece.text,
                 bytes,
                 at,
                 phase: edge - at,
@@ -111,6 +127,8 @@ impl Cache {
                 width: *width,
                 height: *height,
                 glyphs,
+                segments: pieces,
+                decreasing,
                 turns,
             },
         );
@@ -142,9 +160,14 @@ impl Run {
         };
         let y = y + ((h - self.height) / 2.).round().max(0.);
         let mut children = tree.take_children();
-        for g in &self.glyphs {
+        let animate = self.turns.is_none() && page.layout.counter_time().is_some();
+        let reversed = animate && page.session.instances().get(instance as usize)?.properties.slice(page.session.properties())?
+            .iter().rev().find(|p| p.key == 134 && p.action.is_none()).is_some_and(|p| page.session.values().truth(p.value) == Ok(true));
+        for (g, segment) in self.glyphs.iter().zip(&self.segments) {
             let mut glyph = style.clone();
-            glyph.flags = 0;
+            glyph.flags = super::ANIMATED_TEXT | if animate && segment.numeric {
+                DIGIT | if self.decreasing != reversed { DECREASING } else { 0 }
+            } else { 0 };
             glyph.args[2] = 1.;
             glyph.args[4] = g.phase;
             glyph.args[5] = self.scale;
@@ -159,9 +182,9 @@ impl Run {
                 if let Some(value) = value {
                     name.push(char::from_digit(value, 10)?);
                 } else {
-                    name.push_str(&g.name);
+                    name.push_str(&segment.text);
                 }
-                let resource_instance = if name == g.name {
+                let resource_instance = if name == segment.text {
                     labels.keep_copy(&g.bytes)?
                 } else {
                     labels.keep(counter_text(page, instance, &name, Some(g.phase))?)?
@@ -289,6 +312,31 @@ fn counter_glyphs_use_one_line_of_tabular_digits_without_replacing_the_control()
         assert!(glyphs.windows(4).any(|s| s == [27, 0, 3, 1]));
         assert!(!glyphs.windows(2).any(|s| s == [131, 0]));
         assert!(bytes(node.instance).windows(2).any(|s| s == [131, 0]));
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
+fn only_changed_digits_roll_and_carries_keep_the_direction_of_the_whole_count() {
+    use super::Presenter;
+    use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
+    let document = motion_tests::test_document(r#"
+        state high = false
+        Text(high ? "1120" : "1119").counter()
+    "#);
+    let page = motion_tests::hosted(hosted_document(&document, 14));
+    let mut presenter = Presenter::default();
+    for (high, expected) in [(false, vec![]), (true, vec![0.6, 0.6]), (false, vec![-0.6, -0.6])] {
+        let packet = motion_tests::packet(Some(high), None);
+        assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+        let tree = crate::page::with_display(page, |s, labels| {
+            presenter.collect_frame(s, 2., &mut None, Some(labels))
+        }).flatten().unwrap();
+        let rolls: Vec<_> = presenter.previous.nodes.iter().zip(&tree.nodes)
+            .filter_map(|((_, old), (_, new))| transition(old, new).map(|roll| roll.args[1]))
+            .collect();
+        assert_eq!(rolls, expected);
+        presenter.previous = tree;
     }
     assert!(crate::free(page));
 }

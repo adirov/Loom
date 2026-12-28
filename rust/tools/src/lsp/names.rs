@@ -1,4 +1,5 @@
 use loom_compiler::{Lexer, Token, TokenKind};
+use loom_strings::canonical;
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -455,7 +456,7 @@ impl Scan {
         for (i, d) in self.names.declarations.iter().enumerate() {
             self.names
                 .indices
-                .entry(d.name.clone())
+                .entry(canonical(&d.name).into_owned())
                 .or_default()
                 .push(i)
         }
@@ -474,7 +475,7 @@ impl Names {
     }
     pub fn exported(&self, name: &str) -> Option<&Declaration> {
         self.indices
-            .get(name)?
+            .get(canonical(name).as_ref())?
             .iter()
             .map(|&i| &self.declarations[i])
             .find(|d| d.depth == 0 && !matches!(d.kind, Kind::Handler | Kind::Import))
@@ -486,7 +487,7 @@ impl Names {
         let mut best: Option<&Declaration> = None;
         for d in self
             .indices
-            .get(&r.name)?
+            .get(canonical(&r.name).as_ref())?
             .iter()
             .map(|&i| &self.declarations[i])
         {

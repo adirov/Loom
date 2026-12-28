@@ -137,14 +137,11 @@ final class ThemeColourTests: XCTestCase {
         let view = try loomView("VStack { Text(\"Hello\").color(light: \"#000000\", dark: \"#ffffff\"); Rect().frame(width: 20, height: 20).background(.accent, opacity: 0.25).id(\"r\") }", width: 200, height: 100, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
-        var rect: Element?
-        view.runtime.root.forEachDescendant { if $0.style.id == "r" { rect = $0 } }
-        let layer = try XCTUnwrap(rect?.renderObject as? CALayer)
-        XCTAssertEqual(rgba(try XCTUnwrap(layer.backgroundColor)), [0x24, 0x81, 0xcc, 64])
+        func fill() throws -> CGColor { try XCTUnwrap(view.attachmentLayers(id: "r").compactMap(\.backgroundColor).first) }
+        XCTAssertEqual(rgba(try fill()), [0x24, 0x81, 0xcc, 64])
         view.theme = .dark
         view.updateNow()
-        let layer2 = try XCTUnwrap(rect?.renderObject as? CALayer)
-        XCTAssertEqual(rgba(try XCTUnwrap(layer2.backgroundColor)), [0x3e, 0x88, 0xf7, 64])
+        XCTAssertEqual(rgba(try fill()), [0x3e, 0x88, 0xf7, 64])
         _ = window
     }
 

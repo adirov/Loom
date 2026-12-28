@@ -71,6 +71,14 @@ fn op_bounds(ops: &[Op]) -> Edges {
 }
 
 impl<'a> Painter<'a> {
+    pub(super) fn own_pose(&self, layer: &DisplayLayer) -> Pose {
+        let runtime = self.runtime;
+        if self.transformed && runtime.display.surface().is_none() {
+            return Pose::default();
+        }
+        runtime.resources.layout().map_or_else(Pose::default, |layout| layer_pose(layout, layer))
+    }
+
     pub(super) fn display_layer(
         &self,
         image: &mut PictureLayer,
@@ -101,11 +109,7 @@ impl<'a> Painter<'a> {
         {
             return self.placed_picture(image, layer, *frame, *radius, clip);
         }
-        let pose = self
-            .runtime
-            .resources
-            .layout()
-            .map_or_else(Pose::default, |layout| layer_pose(layout, layer));
+        let pose = self.own_pose(layer);
         let placed = pose != Pose::default();
         if placed {
             if ops.iter().any(|op| matches!(op, Op::Text { .. })) {
@@ -115,11 +119,10 @@ impl<'a> Painter<'a> {
                 return Err(PaintError::Unsupported("transformed picture"));
             }
         }
-        let placed_by_scene = self.transformed && display.surface().is_none();
-        let place = if !placed || placed_by_scene {
-            None
-        } else {
+        let place = if placed {
             Some(transform(layer.frame, pose)?)
+        } else {
+            None
         };
         if place.is_some_and(|t| !even(t) && t.inverse().is_none()) {
             return Ok(());
@@ -446,6 +449,7 @@ impl<'a> Painter<'a> {
                 pictures: self.pictures,
                 shades: self.shades,
                 scale: self.scale,
+                fade: self.fade,
                 effects: self.effects,
                 rounded_clip: self.rounded_clip,
                 transformed: self.transformed,
@@ -679,9 +683,47 @@ impl<'a> Painter<'a> {
         } else {
             self.isolated(image, body)?
         };
-        let (mask, _) = self.isolated(if self.shades.is_some() { &shown } else { image }, stencil)?;
+        let (mask, _) = Self { fade: 1., ..*self }.isolated(if self.shades.is_some() { &shown } else { image }, stencil)?;
         shown.keep_alpha(&mask)?;
         self.lay(image, shown, whole, clip)
+    }
+
+    pub(super) fn strips(
+        &self,
+        image: &mut PictureLayer,
+        content: u32,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        let (body, strips) = children.split_at((content as usize).min(children.len()));
+        for &strip in strips {
+            let Command::Quad(strip) = strip else { return Err(Error::Group.into()) };
+            let Quad { shape, color, .. } = self.list.quads[strip as usize];
+            let fade = self.fade * (color & 255) as f32 / 255.;
+            let part = clip.intersect(Edges::frame(shape.frame).device(self.scale, true));
+            if fade > 0. && part.positive() {
+                Self { fade, ..*self }.draw(image, body, part)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn faded(&self, image: &mut PictureLayer, leaf: Command, clip: Edges) -> Result<(), PaintError> {
+        let edges = |area: &Area| Edges {
+            left: area.columns.start as f64,
+            top: area.rows.start as f64,
+            right: area.columns.end as f64,
+            bottom: area.rows.end as f64,
+        };
+        let part = clip.intersect(edges(image.area()));
+        if !part.positive() {
+            return Ok(());
+        }
+        let mut own = PictureLayer::covering(part.points(1.))?;
+        let behind = super::Behind { layer: &*image, place: Affine::IDENTITY, parent: self.behind };
+        Painter { fade: 1., ..self.under(&behind) }.draw(&mut own, &[leaf], part)?;
+        image.composite(&own, self.fade)?;
+        Ok(())
     }
 
     /// `Layer::CrossFade`: the children before `before` are the old picture,

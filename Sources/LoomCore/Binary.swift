@@ -564,7 +564,6 @@ extension Document {
             w.u8(15); w.u8(op.rawValue); w.uint(Int(f)); w.u8(base)
         case let .frame(n): w.requiresVersion8 = true; w.u8(16); w.u8(n)
         case let .store(l): w.requiresVersion8 = true; w.u8(17); w.u8(l)
-        case .localField, .localIndex: break
         case let .concat(n): w.u8(10); w.uint(Int(n))
         case let .makeList(n): w.u8(11); w.uint(Int(n))
         case let .makeRecord(literal):

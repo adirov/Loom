@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 
 public protocol LoomMediaSlot: AnyObject {
-    func updateControl(_ control: LoomNativeControl, theme: LoomTheme, animated: Bool)
     func release(from view: LoomView)
     var frame: CGRect { get }
     func rect(in view: LoomView) -> CGRect
@@ -32,7 +31,6 @@ public protocol LoomMediaSlot: AnyObject {
 
 extension Element: LoomMediaSlot {
     public func release(from view: LoomView) { _ = view.releaseNative(for: self) }
-    public func updateControl(_ control: LoomNativeControl, theme: LoomTheme, animated: Bool) { control.update(self, theme: theme, animated: animated) }
     public func rect(in view: LoomView) -> CGRect { view.rect(of: self) }
     public var image: String { style.image }
     public var value: Double { style.value }

@@ -3,16 +3,26 @@ import AppKit
 @testable import LoomCompiler
 import LoomCore
 @testable import LoomUI
+import LoomWireBytes
 import XCTest
 
-#if LOOM_NO_SWIFT_ENGINE
-let pageDisplays = [true]
-#else
-let pageDisplays = [false, true]
-#endif
-let hasSwiftDisplay = pageDisplays.contains(false)
+private let recordings = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/swift-drawing")
+
+func swiftDrawing<T: Decodable>(_ key: String) throws -> T {
+    try JSONDecoder().decode(T.self, from: Data(contentsOf: recordings.appendingPathComponent(key + ".json")))
+}
+
+func swiftPixels(_ key: String, count: Int) throws -> Data {
+    let data = try Data(contentsOf: recordings.appendingPathComponent(key + ".zlib"))
+    return try Data(XCTUnwrap(LoomInflater.zlib(Array(data), expected: count)))
+}
+
+extension XCTestCase {
+    var drawingName: String { String(name.split { !$0.isLetter && !$0.isNumber && $0 != "_" }.last ?? "") }
+}
 
 class RustPageTestCase: VisibleWindowTestCase {
+    private var sample = 0
     final class Hand {
         let view: LoomView
         fileprivate let points: [CGPoint]
@@ -46,16 +56,9 @@ class RustPageTestCase: VisibleWindowTestCase {
         }
     }
 
-    func playInEngine(isRust: Bool, _ source: String, size: CGSize, state: [String: Value] = [:], images: LoomImageSource? = nil, at points: [CGPoint] = [], _ play: (Hand) throws -> Void) throws -> Hand {
-        let wasOn = LoomRustPage.isOn, button = LoomView.primaryButtonDown, old = getenv("TG_RUST_UI").map { String(cString: $0) }
-        _ = loomRustControls
-        LoomRustPage.isOn = isRust
-        setenv("TG_RUST_UI", isRust ? "1" : "0", 1)
-        defer {
-            LoomRustPage.isOn = wasOn
-            LoomView.primaryButtonDown = button
-            if let old { setenv("TG_RUST_UI", old, 1) } else { unsetenv("TG_RUST_UI") }
-        }
+    func playPage(_ source: String, size: CGSize, state: [String: Value] = [:], images: LoomImageSource? = nil, at points: [CGPoint] = [], _ play: (Hand) throws -> Void) throws -> Hand {
+        let button = LoomView.primaryButtonDown
+        defer { LoomView.primaryButtonDown = button }
         let view = try loomView(source, width: size.width, height: size.height, state: state, images: images, trust: .app, encoded: true)
         let window = makeWindow(view)
         window.orderFrontRegardless()
@@ -67,22 +70,25 @@ class RustPageTestCase: VisibleWindowTestCase {
         let hand = Hand(view, points)
         LoomView.primaryButtonDown = { hand.isDown }
         try hand.look("open", after: 0.2)
-        XCTAssertEqual(view.rustPage?.isLive == true, isRust)
+        XCTAssertEqual(view.rustPage?.isLive, true)
         try play(hand)
-        XCTAssertEqual(view.rustPage?.isLive == true, isRust)
+        XCTAssertEqual(view.rustPage?.isLive, true)
         return hand
     }
 
     @discardableResult
-    func playInBothEngines(_ source: String, size: CGSize, state: [String: Value] = [:], at points: [CGPoint], tolerance: Int = 6, spare: Int = 0, _ play: (Hand) throws -> Void) throws -> [String: [[Int]]] {
-        let hands = try pageDisplays.map { try playInEngine(isRust: $0, source, size: size, state: state, at: points, play) }
-        #if !LOOM_NO_SWIFT_ENGINE
-        for (swift, rust) in zip(hands[0].seen, hands[1].seen) {
-            let differing = points.indices.filter { at in zip(swift.colors[at], rust.colors[at]).contains { abs($0 - $1) > tolerance } }
-            XCTAssertLessThanOrEqual(differing.count, spare, "\(swift.step): \(differing.prefix(6).map { "(\(Int(points[$0].x)), \(Int(points[$0].y))) Swift \(swift.colors[$0]) Rust \(rust.colors[$0])" })")
+    func compareDrawing(_ source: String, size: CGSize, state: [String: Value] = [:], at points: [CGPoint], tolerance: Int = 6, spare: Int = 0, _ play: (Hand) throws -> Void) throws -> [String: [[Int]]] {
+        let expected: [String: [[Int]]] = try swiftDrawing("\(drawingName)-\(sample)")
+        sample += 1
+        let hand = try playPage(source, size: size, state: state, at: points, play)
+        XCTAssertEqual(hand.seen.count, expected.count)
+        for (step, colors) in hand.seen {
+            let swift = try XCTUnwrap(expected[step])
+            XCTAssertEqual(swift.count, points.count, step)
+            let differing = zip(swift, colors).enumerated().filter { pair in zip(pair.element.0, pair.element.1).contains { abs($0 - $1) > tolerance } }
+            XCTAssertLessThanOrEqual(differing.count, spare, "\(step): \(differing.prefix(6).map { "\(points[$0.offset]) Swift \($0.element.0) Rust \($0.element.1)" })")
         }
-        #endif
-        return Dictionary(hands[0].seen.map { ($0.step, $0.colors) }, uniquingKeysWith: { $1 })
+        return Dictionary(uniqueKeysWithValues: hand.seen.map { ($0.step, $0.colors) })
     }
 }
 #endif

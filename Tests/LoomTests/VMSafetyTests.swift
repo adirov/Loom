@@ -23,8 +23,8 @@ final class VMSafetyTests: XCTestCase {
         XCTAssertEqual(run([.local(Int32.max)]), .null)
         XCTAssertEqual(run([.slot(-1)]), .null)
         XCTAssertEqual(run([.slot(Int32.max)]), .null)
-        XCTAssertEqual(run([.localField(-1, LoomFieldSite.make("x"))]), .null)
-        XCTAssertEqual(run([.localIndex(-7, 3)]), .null)
+        XCTAssertEqual(run([.local(-1), .field("x")]), .null)
+        XCTAssertEqual(run([.local(-7), .push(3), .index]), .null)
         XCTAssertEqual(run([.push(.int(1)), .jump(-5)]), .null)
         XCTAssertEqual(run([.push(.int(1)), .jump(Int32.max)]), .null)
         XCTAssertEqual(run([.apply(-1, 3)]), .null)
@@ -159,8 +159,8 @@ final class VMSafetyTests: XCTestCase {
         let sites = [LoomFieldSite.make("a"), LoomFieldSite.make("b")]
         func instr() -> Instr {
             let n = Int32.random(in: -4...8, using: &rng)
-            switch Int.random(in: 0..<21, using: &rng) {
-            case 19: return .shortCircuit([BinaryOp.and, .or, .coalesce, .add].randomElement(using: &rng) ?? .and, n)
+            switch Int.random(in: 0..<19, using: &rng) {
+            case 18: return .shortCircuit([BinaryOp.and, .or, .coalesce, .add].randomElement(using: &rng) ?? .and, n)
             case 0: return .push(.int(Int(n)))
             case 1: return .slot(n)
             case 2: return .local(n)
@@ -178,9 +178,7 @@ final class VMSafetyTests: XCTestCase {
             case 14: return .apply(n, UInt8.random(in: 0...255, using: &rng))
             case 15: return .each(.map, n, UInt8.random(in: 0...255, using: &rng))
             case 16: return .frame(UInt8.random(in: 0...255, using: &rng))
-            case 17: return .store(UInt8.random(in: 0...255, using: &rng))
-            case 18: return .localField(n, sites[0])
-            default: return .localIndex(n, n)
+            default: return .store(UInt8.random(in: 0...255, using: &rng))
             }
         }
         for _ in 0..<400 {

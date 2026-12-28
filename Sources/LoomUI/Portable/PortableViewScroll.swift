@@ -145,6 +145,7 @@ public extension LoomView {
     }
 
     internal func prepareScrollObservation() {
+        surface.wakeForReading()
         (scrolling.watched, scrolling.generation) = ([], -1)
         if committed { watchScrolls() }
     }
@@ -164,6 +165,8 @@ public extension LoomView {
         if started { releaseHeldPositionForNavigation(element) }
         notifyGestureObservers(element, started: started, gesture: gesture)
     }
+
+    @_spi(LoomDesktop) var followsScroll: Bool { !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty }
 
     func advanceScrolling() {
         advanceMoves()
@@ -247,12 +250,10 @@ public extension LoomView {
         scrolling.generation = runtime.scrollTargetGeneration
         var next: [LoomViewScrolling.Watched] = []
         let known = scrolling.watched
-        func watch(_ element: Element) {
+        runtime.root.forEachInSubtree { element in
             guard element.kind.isScroll else { return }
             next.append(known.first { $0.element === element } ?? .init(element: element, offset: element.scrollOffset))
         }
-        watch(runtime.root)
-        runtime.root.forEachDescendant(watch)
         scrolling.watched = next
     }
 

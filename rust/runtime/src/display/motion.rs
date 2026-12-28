@@ -942,6 +942,7 @@ pub struct Stage {
     pub time: f64,
     pub media_offset: f64,
     pub reduces_motion: bool,
+    pub rests: bool,
     pub is_tracking: bool,
     pub active: bool,
     pub pause_loops: PauseLoops,
@@ -953,6 +954,7 @@ impl Stage {
             time,
             media_offset: 0.0,
             reduces_motion: false,
+            rests: false,
             is_tracking: false,
             active: true,
             pause_loops: PauseLoops::FollowWindow,
@@ -1633,6 +1635,15 @@ impl PageLayout {
         let owns = self.effects.get(&e).is_some_and(|effects| effects.motions.is_some());
         if !owns && !self.movers.covers(e) {
             return None;
+        }
+        if stage.rests {
+            let effects = self.effects.get(&e);
+            let motions = effects.and_then(|effects| effects.motions.as_ref());
+            let scales_path = effects.is_some_and(|effects| effects.path().is_some())
+                && motions.and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.scales());
+            if motions.and_then(|motions| motions.scrub).is_none() && !scales_path {
+                return None;
+            }
         }
         let mut moving = self.advance(e, kind, model, stage);
         if self.movers.is_timed && let Some((_, wake)) = &mut moving {

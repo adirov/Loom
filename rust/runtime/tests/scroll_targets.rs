@@ -163,7 +163,7 @@ fn a_page_asks_with_its_own_words_and_a_hidden_view_is_no_target() {
     let functions = &session.document().functions;
     let mut asked = Vec::new();
     for effect in session.effects() {
-        let Effect::Action { function, args } = effect else { continue };
+        let Effect::Action { function, args, .. } = effect else { continue };
         let name = session.document().constants.string(functions[*function as usize]).unwrap();
         asked.extend(ScrollRequest::read(session.values(), name, args).unwrap());
     }

@@ -48,11 +48,7 @@ extension LoomView: PagerStage {
     }
 
     func holdsLayout(in page: Element) -> Bool {
-        #if LOOM_NO_SWIFT_ENGINE
         return page.awaitsLayout
-        #else
-        return layoutEngine.holdsLayout(in: page)
-        #endif
     }
 }
 

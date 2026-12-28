@@ -50,7 +50,7 @@ final class RustWallpaperLayerTests: RustPageTestCase {
     private func checkAgainstAFreshPage(_ view: LoomView, _ mode: LoomWallpaperMode, isDark: Bool = false, _ step: String) throws {
         let shown = try pixels(view)
         XCTAssertGreaterThan(Set(shown).count, 8, step)
-        _ = try playInEngine(isRust: true, source, size: view.bounds.size) { fresh in
+        _ = try playPage(source, size: view.bounds.size) { fresh in
             show(mode, isDark: isDark, in: fresh.view)
             XCTAssertEqual(try pixels(fresh.view), shown, step)
         }
@@ -58,7 +58,7 @@ final class RustWallpaperLayerTests: RustPageTestCase {
 
     func testAWiderPageKeepsTheLayersOfItsWallpaper() throws {
         let size = CGSize(width: 40, height: 200), mode = LoomWallpaperMode.pattern(try dots(every: 20), size: size, colors: colors, intensity: 50, rotation: 0)
-        _ = try playInEngine(isRust: true, source, size: CGSize(width: 236, height: 400)) { hand in
+        _ = try playPage(source, size: CGSize(width: 236, height: 400)) { hand in
             show(mode, in: hand.view)
             var before = try parts(hand.view), counts: Set<Int> = [], same = 0
             for width in Array(stride(from: 240, through: 316, by: 4)) + [280] {
@@ -90,7 +90,7 @@ final class RustWallpaperLayerTests: RustPageTestCase {
             ("dark", .pattern(images.1, size: size, colors: colors.reversed(), intensity: 80, rotation: 0), true),
             ("light", .pattern(images.0, size: size, colors: colors, intensity: 50, rotation: 0), false),
         ]
-        _ = try playInEngine(isRust: true, source, size: CGSize(width: 280, height: 400)) { hand in
+        _ = try playPage(source, size: CGSize(width: 280, height: 400)) { hand in
             show(.pattern(images.0, size: size, colors: colors, intensity: 50, rotation: 0), in: hand.view)
             var seen = [try pixels(hand.view)]
             for (step, mode, isDark) in steps {

@@ -139,23 +139,11 @@ final class RowIdentityTests: LoomUITestCase {
 
             rows = rows.map { $0 }
             rows[150] = record(150, title: "Offscreen")
-            #if !LOOM_NO_SWIFT_ENGINE
-            var walked = view.renderer.walkedRows
-            #endif
             set(view, "rows", .list(rows))
-            #if !LOOM_NO_SWIFT_ENGINE
-            XCTAssertLessThanOrEqual(view.renderer.walkedRows - walked, 2)
-            #endif
 
             rows = rows.map { $0 }
             rows[4] = record(4, title: "Visible")
-            #if !LOOM_NO_SWIFT_ENGINE
-            walked = view.renderer.walkedRows
-            #endif
             set(view, "rows", .list(rows))
-            #if !LOOM_NO_SWIFT_ENGINE
-            XCTAssertLessThanOrEqual(view.renderer.walkedRows - walked, 3)
-            #endif
             XCTAssertEqual(view.element(id: "label_4")?.style.text, "4:Visible")
         }
     }

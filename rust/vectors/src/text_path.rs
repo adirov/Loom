@@ -41,6 +41,9 @@ pub struct Layout {
 }
 
 pub fn layouts(text: &TextBox, pens: &[Pen], glyphs: &[Glyph], copies: usize, tracking: f64) -> Vec<Layout> {
+    if copies == 0 || pens.is_empty() || glyphs.is_empty() {
+        return Vec::new();
+    }
     let line_height = if text.lines == 0 { 0.0 } else { text.height / text.lines as f64 };
     let mut ranked: Vec<_> = pens.iter().collect();
     ranked.sort_by(|a, b| {
@@ -50,9 +53,6 @@ pub fn layouts(text: &TextBox, pens: &[Pen], glyphs: &[Glyph], copies: usize, tr
     let mut known: Vec<_> = ranked.into_iter().enumerate().collect();
     known.sort_unstable_by_key(|(_, pen)| (pen.line, pen.location));
     let mut result = Vec::with_capacity(glyphs.len() * copies);
-    if copies == 0 {
-        return result;
-    }
     for (glyph, Glyph { line, location, frame, origin }) in glyphs.iter().enumerate() {
         let Ok(place) = known.binary_search_by_key(&(*line, *location), |(_, pen)| (pen.line, pen.location)) else {
             continue;

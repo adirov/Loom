@@ -36,12 +36,12 @@ public enum LoomFlights {
     }
 
     @discardableResult
-    public static func launch(_ launch: LoomFlightLaunch, in window: LoomHostWindow) -> Bool {
-        self.launch(launch, in: window, concealsElement: nil)
+    public static func launch(_ launch: LoomFlightLaunch, in window: LoomHostWindow, keepingLandings: Bool = false) -> Bool {
+        self.launch(launch, in: window, concealsElement: nil, keepingLandings: keepingLandings)
     }
 
-    static func launch(_ launch: LoomFlightLaunch, in window: LoomHostWindow, concealsElement: Element?) -> Bool {
-        cancel(launch.id, in: window, animated: false)
+    static func launch(_ launch: LoomFlightLaunch, in window: LoomHostWindow, concealsElement: Element?, keepingLandings: Bool = false) -> Bool {
+        if !keepingLandings || isPending(launch.id, in: window) { cancel(launch.id, in: window, animated: false) }
         guard !reduceMotion(), launch.isVisible else { return false }
         return host(window)?.launch(launch, known: knownTargets(of: launch.id, in: window), concealsElement: concealsElement) == true
     }

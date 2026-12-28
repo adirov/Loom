@@ -16,7 +16,10 @@ impl Painter<'_> {
         clip: Edges,
     ) -> Result<(), PaintError> {
         if self.effects && glass.program.count > 0 {
-            return Err(PaintError::Unsupported("glass lens"));
+            let bytes = glass.program.slice(self.list.programs).ok_or(Error::Index)?;
+            if self.lens(image, bytes, clip)? {
+                return Ok(());
+            }
         }
         if let Some(shadow) = glass.shadow() {
             self.box_shadow(image, shadow, clip)?;
@@ -33,7 +36,7 @@ impl Painter<'_> {
         self.quad(image, glass.panel, clip)
     }
 
-    fn screen(&self) -> Option<Edges> {
+    pub(super) fn screen(&self) -> Option<Edges> {
         let mut behind = self.behind?;
         let mut place = behind.place;
         while let Some(parent) = behind.parent {
@@ -50,7 +53,7 @@ impl Painter<'_> {
         })
     }
 
-    fn below(&self, image: &PictureLayer, box_rect: Edges) -> Result<Option<PictureLayer>, PaintError> {
+    pub(super) fn below(&self, image: &PictureLayer, box_rect: Edges) -> Result<Option<PictureLayer>, PaintError> {
         let mut chain = Vec::new();
         let mut to_ancestor = Affine::IDENTITY;
         let mut cursor = self.behind;
@@ -241,7 +244,7 @@ impl Painter<'_> {
     }
 }
 
-fn edges(area: &Area) -> Edges {
+pub(super) fn edges(area: &Area) -> Edges {
     Edges {
         left: area.columns.start as f64,
         top: area.rows.start as f64,

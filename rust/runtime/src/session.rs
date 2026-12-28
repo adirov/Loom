@@ -238,6 +238,7 @@ pub enum Event<'a> {
     ClockLimited {
         time: f64,
         limit: usize,
+        before_order: Option<u64>,
         remaining: &'a std::sync::atomic::AtomicUsize,
     },
     Reply {
@@ -797,11 +798,15 @@ impl<'a> Turn<'a, '_> {
                     .max(previous.map_or(floor, |(list, _)| highest(list)))
                     .checked_add(1)
                     .ok_or(Error::Limit("subscription generation"))?;
+                #[cfg(feature = "probe")]
+                let clock_order = self.next_clock_order()?;
                 self.state.effects.push(Effect::Subscribe {
                     slot: source.slot,
                     function: call.function,
                     args: args.clone(),
                     generation,
+                    #[cfg(feature = "probe")]
+                    clock_order,
                 });
                 let before = self.state.written.len();
                 let env = self.hosts.environment.as_deref();
@@ -1293,9 +1298,13 @@ impl<'a> Turn<'a, '_> {
                             self.cancel_awaits();
                         }
                     }
+                    #[cfg(feature = "probe")]
+                    let clock_order = self.next_clock_order()?;
                     self.state.effects.push(Effect::Action {
                         function: call.function,
                         args,
+                        #[cfg(feature = "probe")]
+                        clock_order,
                     });
                 }
                 ActionOp::Emit(name, args) => {
@@ -1829,12 +1838,15 @@ impl<'a> Session<'a> {
 
     pub fn next_deadline(&self) -> Option<f64> {
         self.frame
-            .timers
-            .next()
-            .map(|(_, t)| t)
-            .into_iter()
-            .chain(self.frame.pending.deadline())
-            .min_by(f64::total_cmp)
+            .next_clock_delivery()
+            .map(|delivery| delivery.time)
+    }
+
+    #[cfg(feature = "probe")]
+    pub fn test_clock_deadline(&self) -> Option<(f64, u64)> {
+        self.frame
+            .next_clock_delivery()
+            .map(|delivery| (delivery.time, delivery.order))
     }
 
     fn set_scalar_tree(&mut self, slot: SlotId, input: Write<'_>) -> Result<bool> {
@@ -2203,7 +2215,7 @@ impl<'a> Session<'a> {
             self.spare = Tables::of(next);
             self.revision = revision;
             for effect in self.frame.effects.iter().skip(previous) {
-                if let Effect::Action { function, args } = effect
+                if let Effect::Action { function, args, .. } = effect
                     && let Some(id) = self.document.functions.get(*function as usize)
                     && let Some(name) = self.document.constants.string(*id)
                 {
@@ -2404,11 +2416,16 @@ impl<'a> Session<'a> {
                         turn.action(action, &mut view.locals, 0)?;
                     }
                 }
-                Event::Clock(time) => turn.advance(time, None)?,
+                Event::Clock(time) => turn.advance(time, None, None)?,
                 #[cfg(feature = "probe")]
-                Event::ClockLimited { time, limit, remaining } => {
+                Event::ClockLimited {
+                    time,
+                    limit,
+                    before_order,
+                    remaining,
+                } => {
                     let mut budget = limit;
-                    turn.advance(time, Some(&mut budget))?;
+                    turn.advance(time, before_order, Some(&mut budget))?;
                     remaining.store(budget, std::sync::atomic::Ordering::Relaxed);
                 }
                 Event::Reply {

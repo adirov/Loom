@@ -34,66 +34,6 @@ final class SampledKeyframesTests: LoomUITestCase {
 
     private let rain = "text: [\"\", \"A\", \"B\", \"B\", \"C\", \"\"], y: [20, 4, 9, 30, 12, 20], opacity: [0, 0.2, 1, 0.6, 0.3, 0], times: [0, 0.1, 0.3, 0.55, 0.8, 1], duration: 0.5, curve: \"linear\", since: 1"
 
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testSampledTracksShowWhatCoreAnimationShowsWithoutAnimations() throws {
-        let (view, clock) = try make(pair(rain))
-        let sampled = try layer(view, "s"), animated = try layer(view, "c")
-        XCTAssertFalse(sampled.animationKeys()?.contains { $0.hasPrefix("loom.kf.") } ?? false)
-        XCTAssertNotNil(animated.animation(forKey: "loom.kf.y"))
-        for frame in 1 ... 60 {
-            clock.advance()
-            let shown = try XCTUnwrap(animated.presentation())
-            XCTAssertEqual(sampled.opacity, shown.opacity, accuracy: 1e-5, "opacity at \(frame)")
-            let y = (sampled.value(forKeyPath: "transform.translation.y") as? NSNumber)?.doubleValue ?? .nan
-            let expected = (shown.value(forKeyPath: "transform.translation.y") as? NSNumber)?.doubleValue ?? .nan
-            XCTAssertEqual(y, expected, accuracy: 1e-4, "y at \(frame)")
-            if frame < 50 { XCTAssertTrue((sampled.contents as AnyObject?) === (shown.contents as AnyObject?), "frame at \(frame)") }
-        }
-        XCTAssertNil(sampled.sampledTrack)
-        XCTAssertEqual(sampled.opacity, 0)
-        XCTAssertEqual((sampled.value(forKeyPath: "transform.translation.y") as? NSNumber)?.doubleValue ?? 0, 20, accuracy: 1e-9)
-        XCTAssertEqual(view.renderer.sampled.count, 0)
-        XCTAssertFalse(view.renderer.sampled.running)
-    }
-
-    func testRetimingASampledTrackRestartsItFromTheNewClock() throws {
-        let source = """
-        state d = 2
-        on cut { d = 0.2 }
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 10, height: 10).opacity(0).keyframes(opacity: [0, 1], duration: d, curve: "linear", since: 1, sampled: true).id("s")
-            Rect().frame(width: 10, height: 10).opacity(0).keyframes(opacity: [0, 1], duration: d, curve: "linear", since: 1).id("c")
-        }
-        """
-        let (view, clock) = try make(source)
-        for _ in 0 ..< 10 { clock.advance() }
-        let sampled = try layer(view, "s"), animated = try layer(view, "c")
-        XCTAssertEqual(sampled.opacity, animated.presentation()?.opacity ?? -1, accuracy: 1e-5)
-        XCTAssertTrue(view.handle("cut"))
-        view.updateNow()
-        for _ in 0 ..< 10 {
-            clock.advance()
-            XCTAssertEqual(sampled.opacity, animated.presentation()?.opacity ?? -1, accuracy: 1e-5)
-        }
-        for _ in 0 ..< 20 { clock.advance() }
-        XCTAssertEqual(view.renderer.sampled.count, 0)
-    }
-
-    func testDocumentsWithoutSampledTracksNeverSubscribe() throws {
-        let (view, clock) = try make(pair(rain, sampled: false))
-        for _ in 0 ..< 5 { clock.advance() }
-        XCTAssertEqual(view.renderer.sampled.count, 0)
-        XCTAssertFalse(view.renderer.sampled.running)
-        XCTAssertNotNil(try layer(view, "s").animation(forKey: "loom.kf.y"))
-    }
-
-    func testUntrustedViewsKeepCoreAnimationBecauseTheirFramesAreCapped() throws {
-        let (view, _) = try make(pair(rain), trust: .untrusted)
-        XCTAssertNotNil(try layer(view, "s").animation(forKey: "loom.kf.y"))
-        XCTAssertEqual(view.renderer.sampled.count, 0)
-    }
-
-    #endif
     func testReduceMotionLeavesTheTextToItsModelAndSamplesTheRest() throws {
         TextLayer.reducesMotion = { true }
         let (view, clock) = try make(pair(rain))
@@ -127,9 +67,6 @@ final class SampledKeyframesTests: LoomUITestCase {
         try LoomView.withSoftwareSnapshot {
             let (view, _) = try make(pair(rain))
             XCTAssertNotNil(try layer(view, "s").animation(forKey: "loom.kf.y"))
-            #if !LOOM_NO_SWIFT_ENGINE
-            XCTAssertEqual(view.renderer.sampled.count, 0)
-            #endif
         }
     }
     func testKeyframesThatShareTheirFirstTimeStartAtTheLastOfThem() throws {
@@ -152,51 +89,6 @@ final class SampledKeyframesTests: LoomUITestCase {
         return 0.5 - sin(atan2(k, (1 - k * k).squareRoot()) / 3)
     }
 
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testATimelineRemapsItsSampledDescendantsWithoutTouchingTheirKeyframes() throws {
-        let keys = [0, 0.1, 0.3, 0.45, 0.7, 1.0]
-        let mapped = keys.map { Self.unsmooth(($0 * 2 - 0.5) / 1.5) }
-        let numbers: ([Double]) -> String = { "[" + $0.map { String($0) }.joined(separator: ", ") + "]" }
-        let source = """
-        state cut = false
-        on finish { cut = true }
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                Rect().frame(width: 10, height: 10).opacity(0).keyframes(opacity: [0, 0.3, 1, 0.2, 0.9, 1], y: [0, 4, 8, 2, 6, 0], times: \(numbers(keys)), duration: 2, curve: "linear", since: 1, sampled: true).id("s")
-            }.frame(width: 100, height: 100).keyframes(sampled: true, timeline: cut ? ["since": 1, "from": 0.5, "to": 2, "duration": 0.2, "curve": [0.333333, 0, 0.666667, 1]] : ["since": 1, "from": 0, "to": 2, "duration": 2]).id("clock")
-            if !cut {
-                Rect().frame(width: 10, height: 10).opacity(0).keyframes(opacity: [0, 0.3, 1, 0.2, 0.9, 1], y: [0, 4, 8, 2, 6, 0], times: \(numbers(keys)), duration: 2, curve: "linear", since: 1).id("c")
-            } else {
-                Rect().frame(width: 10, height: 10).opacity(0).keyframes(opacity: [0, 0.3, 1, 0.2, 0.9, 1], y: [0, 4, 8, 2, 6, 0], times: \(numbers(mapped)), duration: 0.2, curve: "linear", since: 1).id("f")
-            }
-        }
-        """
-        let (view, clock) = try make(source)
-        let sampled = try layer(view, "s")
-        for frame in 1 ... 40 {
-            clock.advance()
-            let shown = try XCTUnwrap(try layer(view, "c").presentation())
-            XCTAssertEqual(sampled.opacity, shown.opacity, accuracy: 1e-5, "running \(frame)")
-        }
-        let keyframes = sampled.keyframes
-        XCTAssertTrue(view.handle("finish"))
-        view.updateNow()
-        XCTAssertEqual(sampled.keyframes, keyframes)
-        let reference = try layer(view, "f")
-        XCTAssertEqual(sampled.opacity, 0.3, accuracy: 1e-5, "the cut shows the last key at or before the cut at once")
-        for frame in 1 ... 25 {
-            clock.advance()
-            if sampled.sampledTrack == nil { break }
-            let shown = try XCTUnwrap(reference.presentation())
-            XCTAssertEqual(sampled.opacity, shown.opacity, accuracy: 1e-5, "finishing \(frame)")
-            let y = (sampled.value(forKeyPath: "transform.translation.y") as? NSNumber)?.doubleValue ?? .nan
-            XCTAssertEqual(y, (shown.value(forKeyPath: "transform.translation.y") as? NSNumber)?.doubleValue ?? .nan, accuracy: 1e-4, "finishing y \(frame)")
-        }
-        for _ in 0 ..< 30 { clock.advance() }
-        XCTAssertEqual(view.renderer.sampled.count, 0)
-        XCTAssertEqual(sampled.opacity, 0)
-    }
-    #endif
     func testCopiesDrawWhatSeparateCopyElementsDrew() throws {
         let keys = [0, 0.2, 0.5, 0.8, 1.0], ys = [10.0, 4, 6, 9, 10], spacing = [0.0, 6, 4, 2, 0], counts = [0.0, 4, 3, 2, 0], alpha = [0.0, 1, 0.8, 0.5, 0]
         let weights: [[Double]] = [[0.8], [0.8], [0.8, 0], [0.8, 0.9, 0], [0.8, 1.1, 0.3, 0]]
@@ -237,9 +129,6 @@ final class SampledKeyframesTests: LoomUITestCase {
             }
         }
         for _ in 0 ..< 10 { clock.advance() }
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertNil(group.sampledTrack)
-        #endif
         XCTAssertTrue(parts.allSatisfy { $0.superlayer == nil })
         XCTAssertEqual(group.opacity, 0)
     }

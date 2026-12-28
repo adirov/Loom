@@ -228,17 +228,17 @@ public final class LoomMagnifyView: LoomPlatformView {
         return true
     }
     #else
+    public override func resizeSubviews(withOldSize oldSize: CGSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        updateLayout(size: frame.size, animated: false)
+    }
+
     public override func layout() {
         super.layout()
         finishLayout()
     }
 
-    public override func smartMagnify(with event: NSEvent) {
-        smartMagnify(at: convert(event.locationInWindow, from: nil))
-    }
-
-    public override func mouseDown(with event: NSEvent) {
-        press(at: convert(event.locationInWindow, from: nil))
-    }
+    public override func smartMagnify(with event: NSEvent) { smartMagnify(at: convert(event.locationInWindow, from: nil)) }
+    public override func mouseDown(with event: NSEvent) { press(at: convert(event.locationInWindow, from: nil)) }
     #endif
 }

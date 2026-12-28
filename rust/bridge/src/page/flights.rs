@@ -1,7 +1,10 @@
 use super::{Event, Input, LivePage, Session, Value, frame::Writer, list, number, text};
 use crate::{flight, mac_display, scroll::ControlRect};
 use loom_runtime::{
-    layout::{style::flag, tree::NIL},
+    layout::{
+        style::flag,
+        tree::{Kind, NIL},
+    },
     page::Snapshot,
 };
 use std::collections::HashSet;
@@ -19,15 +22,25 @@ struct Target {
 
 fn matches(session: &Session<'_>, at: usize, name: &str) -> Option<(f64, ControlRect)> {
     let props = session.instances()[at].properties.slice(session.properties())?;
-    let Value::Record(record) = props.iter().rev().find(|p| p.key == FLIGHT_TARGET)?.value else { return None };
+    let Value::Record(record) = props.iter().rev().find(|p| p.key == FLIGHT_TARGET)?.value else {
+        return None;
+    };
     let values = session.values();
     let (keys, fields) = values.record(record).ok()?;
-    let field = |key| fields.get(keys.iter().position(|&id| values.string(id).ok() == Some(key))?).copied();
+    let field = |key| {
+        fields
+            .get(keys.iter().position(|&id| values.string(id).ok() == Some(key))?)
+            .copied()
+    };
     let Value::String(id) = field("id")? else { return None };
     if values.string(id).ok()? != name || name.is_empty() {
         return None;
     }
-    let hold = field("hold").and_then(|v| values.double(v)).filter(|v| v.is_finite()).unwrap_or(0.5).clamp(0., 5.);
+    let hold = field("hold")
+        .and_then(|v| values.double(v))
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.5)
+        .clamp(0., 5.);
     let mut inset = ControlRect::default();
     if let Some(Value::List(range)) = field("content")
         && let &[x, y, w, h] = values.list(range).ok()?
@@ -48,22 +61,50 @@ fn handler(session: &Session<'_>, mut at: u32) -> Option<u32> {
     }
 }
 
-fn place(s: &Snapshot<'_, '_>, at: usize) -> Option<ControlRect> {
+fn at_bottom(s: &Snapshot<'_, '_>, element: u32) -> bool {
+    let tree = &s.layout.layout.tree;
+    tree.anchors_bottom(element)
+        && tree
+            .scroll(element)
+            .is_some_and(|scroll| scroll.content.height - tree.n(element).frame.height - scroll.offset.y <= 0.5)
+}
+
+fn place(s: &Snapshot<'_, '_>, at: usize, known: Option<&HashSet<u64>>) -> Option<(ControlRect, bool)> {
     let tree = &s.layout.layout.tree;
     let element = s.layout.element(at)?;
+    let frame: ControlRect = mac_display::frame_on_page(tree, element).into();
+    let mut exposed = true;
     let mut ancestor = element;
     while ancestor != NIL {
         if !tree.is_live(ancestor) || tree.style(ancestor).has(flag::HIDDEN) {
             return None;
         }
+        if ancestor != element
+            && tree.n(ancestor).kind == Kind::Scroll
+            && let Some(scroll) = tree.scroll(ancestor)
+        {
+            let mut viewport: ControlRect = mac_display::frame_on_page(tree, ancestor).into();
+            viewport.y += scroll.inset_top;
+            viewport.height -= scroll.inset_top + scroll.inset_bottom;
+            exposed &= flight::accepts(frame, viewport);
+            if tree.anchors_bottom(ancestor)
+                && let Some(known) = known
+                && let Some(owner) = s.layout.instance(ancestor)
+                && known.contains(&s.session.instances()[owner as usize].identity.0)
+            {
+                exposed &= at_bottom(s, ancestor);
+            }
+        }
         ancestor = tree.n(ancestor).parent;
     }
-    Some(mac_display::frame_on_page(tree, element).into())
+    Some((frame, exposed))
 }
 
 pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Option<()> {
     for (at, item) in s.session.instances().iter().enumerate() {
-        if matches(s.session, at, name).is_some() {
+        if matches(s.session, at, name).is_some()
+            || (item.kind == Kind::Scroll as u8 && s.layout.element(at).is_some_and(|element| at_bottom(s, element)))
+        {
             out.u64(item.identity.0)?;
         }
     }
@@ -73,7 +114,7 @@ pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Optio
 pub(super) fn route(s: &Snapshot<'_, '_>, identity: u64, out: &mut Writer) -> Option<()> {
     let items = s.session.instances();
     let at = items.iter().position(|item| item.identity.0 == identity)?;
-    let frame = place(s, at)?;
+    let (frame, _) = place(s, at, None)?;
     out.u32(items[at].node.0)?;
     out.u32(mac_display::name(items, at))?;
     out.floats(&[frame.x, frame.y, frame.width, frame.height])
@@ -95,8 +136,17 @@ fn local(r: ControlRect, frame: ControlRect) -> [(&'static str, Input<'static>);
 }
 
 pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer) -> Option<()> {
-    let &[Input::Text(name), since, source, image, radius, ghost, Input::List(anchors), visible, Input::List(known)] =
-        args
+    let &[
+        Input::Text(name),
+        since,
+        source,
+        image,
+        radius,
+        ghost,
+        Input::List(anchors),
+        visible,
+        Input::List(known),
+    ] = args
     else {
         return None;
     };
@@ -112,12 +162,16 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
     let mut spots = Vec::new();
     if !live.surface.reduces_motion {
         for (at, item) in s.session.instances().iter().enumerate() {
-            let Some((hold, inset)) = matches(s.session, at, name) else { continue };
+            let Some((hold, inset)) = matches(s.session, at, name) else {
+                continue;
+            };
             if known.contains(&item.identity.0) {
                 continue;
             }
-            let Some(frame) = place(&s, at) else { continue };
-            if spots.len() == mac_display::MOST_ROUTES || !flight::accepts(frame, visible) {
+            let Some((frame, exposed)) = place(&s, at, Some(&known)) else {
+                continue;
+            };
+            if !exposed || spots.len() == mac_display::MOST_ROUTES || !flight::accepts(frame, visible) {
                 return out.count(0);
             }
             let content = flight::content(inset, frame);
@@ -158,7 +212,11 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
             .iter()
             .map(|&(_, x, y)| [("x", Input::Double(x - frame.x)), ("y", Input::Double(y - frame.y))])
             .collect();
-        let keys: Vec<_> = anchors.iter().zip(&points).map(|(&(key, _, _), p)| (key, Input::Record(p))).collect();
+        let keys: Vec<_> = anchors
+            .iter()
+            .zip(&points)
+            .map(|(&(key, _, _), p)| (key, Input::Record(p)))
+            .collect();
         let [x, y, w, h] = local(source, frame);
         let landing = Input::Record(&[
             x,
@@ -180,7 +238,12 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         ]);
         live.page
             .with_session(|session| {
-                session.step(&[Event::ActivateWith { instance, property: ON_FLIGHT, arguments: &[landing] }])
+                let event = Event::ActivateWith {
+                    instance,
+                    property: ON_FLIGHT,
+                    arguments: &[landing],
+                };
+                session.project(|session| session.step(&[event]))
             })
             .ok()?;
     }

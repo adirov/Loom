@@ -111,12 +111,6 @@ public extension NSView {
         return image
     }
 
-    private func displayLayersForSnapshot() {
-        layer?.setNeedsDisplay()
-        layer?.displayIfNeeded()
-        subviews.forEach { $0.displayLayersForSnapshot() }
-    }
-
     var backingScaleFactor: CGFloat {
         window == nil ? System.backingScale : convertToBacking(CGSize(width: 1, height: 1)).width
     }

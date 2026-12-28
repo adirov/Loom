@@ -272,22 +272,6 @@ extension ScrollLayer {
         }
         lastOffset = CGPoint(x: -1, y: -1)
     }
-
-    func installReveal(from p0: CGFloat, to target: CGFloat, near: Bool, serial: Int, completion: @escaping () -> Void) {
-        let a = LoomRevealMotion.position(near: near)
-        let displacement = LoomScrollFlightTiming.revealDisplacement(from: p0, target: target, scale: contentsScale)
-        a.fromValue = NSValue(point: CGPoint(x: 0, y: displacement))
-        a.toValue = NSValue(point: .zero)
-        a.isAdditive = true
-        a.isRemovedOnCompletion = true
-        a.delegate = LoomAnimationCompletion { [weak self] _ in
-            guard let self, revealFrom != nil, !(content.animationKeys() ?? []).contains(where: { $0.hasPrefix(LoomRevealMotion.key) }) else { return }
-            pendingRevealFlash = nil
-            cancelReveal()
-            completion()
-        }
-        installNavigation(a, bottom: false, key: LoomRevealMotion.key + String(serial))
-    }
 }
 
 final class LoomRustScrollBars {

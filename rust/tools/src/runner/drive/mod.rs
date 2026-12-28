@@ -7,7 +7,7 @@ mod report;
 mod tree;
 pub(super) mod validation;
 use super::{
-    Environment, Prepared, Screen, compiled, compiled_with, prepare, screen::Drawn, sites,
+    Environment, Prepared, Screen, compiled, compiled_with_observer, prepare, screen::Drawn, sites,
     values::export,
 };
 use crate::{
@@ -32,6 +32,28 @@ use std::{
 pub(crate) use tree::{Query, TOKENS};
 pub use tree::{command as tree, tool as tree_tool};
 pub use validation::command as validate;
+pub(crate) use query::inspect as inspect_query;
+pub(crate) use tree::inspect as inspect_tree;
+
+pub(crate) enum InspectionError {
+    Compile(loom_compiler::CompileError),
+    Request(String),
+}
+
+impl From<String> for InspectionError {
+    fn from(error: String) -> Self {
+        Self::Request(error)
+    }
+}
+
+impl From<InspectionError> for String {
+    fn from(error: InspectionError) -> Self {
+        match error {
+            InspectionError::Compile(e) => e.to_string(),
+            InspectionError::Request(e) => e,
+        }
+    }
+}
 
 fn open<T>(
     file: &Path,
@@ -73,10 +95,11 @@ fn with_prepared<T>(
     let prepared = located(file, compiled, &libraries, env, None)?;
     run(&prepared, &Scenarios::load(file)?)
 }
-fn prepared<'a>(file: &Path, env: &'a Environment) -> Result<Prepared<'a>, String> {
+fn prepared<'a>(file: &Path, env: &'a Environment) -> Result<Prepared<'a>, InspectionError> {
     let source = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
-    let compiled = compiled_with(file, &source, env, &env.libraries, true)?;
-    located(file, compiled, &env.libraries, env, file.parent())
+    let compiled = compiled_with_observer(file, &source, env, &env.libraries, true, &|_| {})
+        .map_err(InspectionError::Compile)?;
+    Ok(located(file, compiled, &env.libraries, env, file.parent())?)
 }
 fn located<'a>(
     file: &Path,
@@ -121,7 +144,7 @@ fn chosen<T>(
     let width = value("--width")
         .map(|width| parse_double(width).ok_or("--width takes a number"))
         .transpose()?;
-    chosen_at(file, env, width, value("--scenario").unwrap_or("default"), run)
+    chosen_at(file, env, width, value("--scenario").unwrap_or("default"), run).map_err(String::from)
 }
 
 fn chosen_at<T>(
@@ -130,13 +153,13 @@ fn chosen_at<T>(
     width: Option<f64>,
     case: &str,
     run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<T, InspectionError> {
     let mut scenario = Scenarios::load(file)?.resolve(case)?.clone();
     if !(1.0..=4096.).contains(&width.unwrap_or(1.)) {
-        return Err("width must be 1...4096".into());
+        return Err("width must be 1...4096".to_owned().into());
     }
     scenario.width = width.or(scenario.width);
-    played(&prepared(file, env)?, &scenario, run)
+    Ok(played(&prepared(file, env)?, &scenario, run)?)
 }
 
 fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {

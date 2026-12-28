@@ -32,9 +32,6 @@ final class LayerHelpersTests: XCTestCase {
 
     func testQuietAndActionlessLayerDelegatesSuppressImplicitActions() throws {
         var layers: [CALayer] = [LoomLensLayers.plain(), LoomLinearBar.plain()]
-        #if !LOOM_NO_SWIFT_ENGINE
-        layers += [ChartLayer(), ChartLegendLayer(), ChartPreviewLayer(), PieChartLayer.Section()]
-        #endif
         if let blur = LoomVariableBlur(radius: 12) {
             try assertSuppressesActions(blur.layer.delegate)
         }

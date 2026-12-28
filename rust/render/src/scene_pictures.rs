@@ -358,7 +358,7 @@ impl ScenePictures {
                     self.fills.begin(snapshot.session);
                     self.fills_active = !scene.shaders.is_empty();
                 }
-                for (index, cmd) in scene.commands.iter().enumerate() {
+                let mut prepare = |index: usize, cmd: &loom_runtime::display::Command| -> Result<(), Error> {
                 if let Step::Group { effect: Effect::Shader { shader, .. }, .. } = cmd.step {
                     self.keep_effect(snapshot.session, &scene.shaders.get(shader as usize).ok_or(Error::Index)?.name);
                 }
@@ -371,7 +371,7 @@ impl ScenePictures {
                         && program.glyph_atlas.as_ref().is_some_and(|spec| !spec.outline)
                         && program.textures[0].is_none()
                     {
-                        continue;
+                        return Ok(());
                     }
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
@@ -416,21 +416,21 @@ impl ScenePictures {
                             pixels: image.pixels,
                         });
                     }
-                    continue;
+                    return Ok(());
                 }
                 let Step::Control {
                     kind: Kind::Scene3D,
                     frame,
                 } = cmd.step
                 else {
-                    continue;
+                    return Ok(());
                 };
                 if self.leaves_files && DocumentScene::needs_files(snapshot.session, cmd.instance as usize) {
-                    continue;
+                    return Ok(());
                 }
                 let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
-                    continue;
+                    return Ok(());
                 };
                 let roots = containers.get_or_insert_with(|| {
                     DocumentScene::containers(
@@ -444,7 +444,7 @@ impl ScenePictures {
                     snapshot.session.instances().get(i).is_some_and(|v| v.identity.0 == r.identity)
                 }));
                 if !roots.contains(&(cmd.instance as usize)) {
-                    continue;
+                    return Ok(());
                 }
                 let identity = snapshot
                     .session
@@ -632,7 +632,15 @@ impl ScenePictures {
                         height,
                         pixels,
                     });
+                Ok(())
+                };
+                let mut failure = None;
+                for (index, cmd) in scene.commands.iter().enumerate() {
+                    if let Err(error) = prepare(index, cmd) {
+                        failure.get_or_insert(error);
+                    }
                 }
+                if let Some(error) = failure { return Err(error); }
             }
         }
         if !self.retained.is_empty() {

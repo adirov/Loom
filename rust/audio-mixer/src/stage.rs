@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 #[derive(Debug)]
 struct Graph {
-    first: Option<u32>,
-    last: Option<u32>,
+    lists: [Option<(u32, u32)>; 2],
     master: Ramp,
     effects: Ramp,
     music: Ramp,
@@ -93,8 +92,7 @@ const STEADY: Aim = Aim {
 impl Graph {
     fn new() -> Self {
         Self {
-            first: None,
-            last: None,
+            lists: [None; 2],
             master: Ramp::new(1.0),
             effects: Ramp::new(1.0),
             music: Ramp::new(1.0),
@@ -324,22 +322,27 @@ impl Stage {
 
     fn add_player(&mut self, graph: u32, index: u32, kind: Kind) {
         put(&mut self.players, index, Player::new(kind));
+        let bucket = usize::from(kind == Kind::Music);
         let graph = self.graph(graph);
-        match graph.last.replace(index) {
-            Some(last) => self.player(last).next = Some(index),
-            None => graph.first = Some(index),
+        match graph.lists[bucket] {
+            Some((first, last)) => {
+                graph.lists[bucket] = Some((first, index));
+                self.player(last).next = Some(index);
+            }
+            None => graph.lists[bucket] = Some((index, index)),
         }
     }
 
     fn detach(&mut self, graph: u32) {
         self.attached.retain(|attached| *attached != graph);
-        let graph = self.graph(graph);
-        graph.last = None;
-        let mut next = graph.first.take();
-        while let Some(index) = next {
-            next = self.player(index).next.take();
-            self.replace(index, None);
-            self.sweep_player(index, true);
+        let lists = std::mem::take(&mut self.graph(graph).lists);
+        for list in lists {
+            let mut next = list.map(|(first, _)| first);
+            while let Some(index) = next {
+                next = self.player(index).next.take();
+                self.replace(index, None);
+                self.sweep_player(index, true);
+            }
         }
     }
 
@@ -408,15 +411,18 @@ impl Stage {
 
     fn interrupt(&mut self) {
         for place in 0..self.attached.len() {
-            let mut next = self.graphs[self.attached[place] as usize].first;
-            while let Some(index) = next {
-                self.sweep_player(index, true);
-                let player = self.player(index);
-                next = player.next;
-                if let Some(slot) = player.current
-                    && let Some(sound) = self.sound(slot)
-                {
-                    sound.hush();
+            let graph = self.attached[place] as usize;
+            for bucket in 0..2 {
+                let mut next = self.graphs[graph].lists[bucket].map(|(first, _)| first);
+                while let Some(index) = next {
+                    self.sweep_player(index, true);
+                    let player = self.player(index);
+                    next = player.next;
+                    if let Some(slot) = player.current
+                        && let Some(sound) = self.sound(slot)
+                    {
+                        sound.hush();
+                    }
                 }
             }
         }
@@ -425,12 +431,14 @@ impl Stage {
     pub(crate) fn sweep(&mut self, all: bool) -> bool {
         let mut has_endings = false;
         for graph in 0..self.graphs.len() {
-            let mut next = self.graphs[graph].first;
-            while let Some(index) = next {
-                self.sweep_player(index, all);
-                let player = self.player(index);
-                has_endings |= player.endings.is_some();
-                next = player.next;
+            for bucket in 0..2 {
+                let mut next = self.graphs[graph].lists[bucket].map(|(first, _)| first);
+                while let Some(index) = next {
+                    self.sweep_player(index, all);
+                    let player = self.player(index);
+                    has_endings |= player.endings.is_some();
+                    next = player.next;
+                }
             }
         }
         has_endings
@@ -503,13 +511,10 @@ impl Stage {
         let mut used = false;
         let graph = &self.graphs[graph];
         let slots = &mut self.slots;
-        let mut next = graph.first;
+        let mut next = graph.lists[usize::from(music)].map(|(first, _)| first);
         while let Some(index) = next {
             let player = &mut self.players[index as usize];
             next = player.next;
-            if (player.kind == Kind::Music) != music {
-                continue;
-            }
             let mut ending = player.endings.map(|(first, _)| first);
             while let Some(slot) = ending {
                 ending = slots[slot as usize].next;

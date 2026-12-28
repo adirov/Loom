@@ -4,40 +4,46 @@ import LoomCompiler
 import XCTest
 
 final class DoubleClickTests: XCTestCase {
-    private func selectBothHalves(of offsets: [Int], in screen: Screen) {
-        guard let field = find(screen, "note") else { return XCTFail("Missing field") }
-        let layout = FieldLayout(field, screen.type, field: nil, texts: screen.painter.texts)
-        for offset in offsets {
-            let start = layout.caret(offset), end = layout.caret(offset + 1)
-            for part in [0.25, 0.75] {
-                let point = CGPoint(x: start.minX + (end.minX - start.minX) * part, y: start.midY)
-                screen.click(screen.window(field).apply(point), clicks: 2)
-                screen.key("c", modifiers: 16)
-            }
-        }
-    }
-
-    func testBothHalvesOfALetterSelectItsWord() throws {
+    private func words(of note: String, _ options: String = "", at points: @escaping (FieldLayout) -> [CGPoint]) throws -> [String] {
         let document = try LoomCompiler.compile("""
-        state note = "one two, three"
-        VStack { TextField("Note", text: $note).fillWidth().id("note") }
+        state note = "\(note)"
+        VStack { TextField("Note", text: $note)\(options).id("note") }
         """)
-        let size = CGSize(width: 300, height: 100), copy = Screen.copy
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        let size = CGSize(width: 300, height: 100), screen = try Screen(document: document, title: "", size: size, state: [:])
         var copied: [String] = []
-        Screen.copy = { copied.append($0); return true }
-        defer { Screen.copy = copy }
+        hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
         _ = try captureData(size, frame: { screen.frame(size, scale: $0, time: 0) }, step: { step in
-            if step == 0 {
-                screen.click(CGPoint(x: 100, y: 50))
-                return true
+            guard step > 0, let field = find(screen, "note") else {
+                screen.click(CGPoint(x: 1, y: 1))
+                return step == 0
             }
             #if os(Linux) || os(Windows)
             XCTAssertEqual(screen.drawsRustPage, RustHostedPage.isOn && Screen.rustKeys)
             #endif
-            self.selectBothHalves(of: [0, 2, 3, 4, 6, 9], in: screen)
+            for point in points(FieldLayout(field, screen.type, field: nil, texts: screen.painter.texts)) {
+                screen.click(screen.window(field).apply(point), clicks: 2)
+                screen.key("c", modifiers: 16)
+            }
             return false
         })
-        XCTAssertEqual(copied, ["one", "one", "one", "one", " ", " ", "two", "two", "two", "two", "three", "three"])
+        return copied
+    }
+
+    func testAnyPartOfALetterSelectsItsWordInBothDirections() throws {
+        for words in [["one", " ", "two", ",", " ", "three"], ["שלום", " ", "עולם"], ["שלום", " ", "abc", " ", "עולם"], ["one", " ", "שלום", " ", "two"]] {
+            let letters = words.flatMap { word in word.map { _ in word } }
+            let copied = try self.words(of: words.joined(), ".fillWidth()") { layout in
+                letters.indices.flatMap { letter -> [CGPoint] in
+                    let rect = layout.rects(letter..<letter + 1)[0]
+                    return [0.1, 0.4, 0.6, 0.9].flatMap { part in [3, rect.midY, layout.area.maxY - 3].map { CGPoint(x: rect.minX + rect.width * part, y: $0) } }
+                }
+            }
+            XCTAssertEqual(copied, letters.flatMap { Array(repeating: $0, count: 12) })
+        }
+    }
+
+    func testTheRoomAfterAWrappedLineSelectsItsLastSpace() throws {
+        let copied = try words(of: "hello wonderful world of things", ".lineLimit(4).frame(width: 170)") { layout in [0, 1].map { CGPoint(x: layout.area.maxX - 1, y: layout.rects(0..<1)[0].midY + layout.block.height * $0) } }
+        XCTAssertEqual(copied, [" ", "things"])
     }
 }

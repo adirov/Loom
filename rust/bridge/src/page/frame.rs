@@ -243,6 +243,7 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
                 function,
                 args,
                 deadline,
+                ..
             } => {
                 w.byte(0)?;
                 w.u64(*request)?;
@@ -256,7 +257,7 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
                 w.u64(*request)?;
                 w.byte(*branch)?;
             }
-            Effect::Action { function, args } => {
+            Effect::Action { function, args, .. } => {
                 w.byte(2)?;
                 w.string(name(*function)?)?;
                 w.args(values, args)?;
@@ -271,6 +272,7 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
                 function,
                 args,
                 generation,
+                ..
             } => {
                 w.byte(4)?;
                 w.u32(slot.0)?;

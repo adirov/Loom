@@ -424,25 +424,6 @@ final class RetirementFrameTests: LoomUITestCase {
         }
     }
 
-    #if !LOOM_NO_SWIFT_ENGINE
-    func testALayerThatLeavesAgainIsShownToItsNewEnd() throws {
-        let view = try makeView(rows, structural: 0.1, shown: true)
-        let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
-        LoomFrameCommit.beginFrames()
-        defer { LoomFrameCommit.endFrames() }
-        set(view, "show", .bool(false))
-        view.renderer.finishRetirements()
-        set(view, "show", .bool(true))
-        XCTAssertTrue(view.element(id: "gone")?.renderObject === gone)
-        view.structuralAnimation = 2
-        set(view, "show", .bool(false))
-        CATransaction.flush()
-        waitPastAnimations()
-        LoomFrameCommit.frame(bracket: true) {}
-        XCTAssertNotNil(gone.superlayer)
-    }
-    #endif
-
     @MainActor func testAManualClockKeepsALeavingLayer() throws {
         let (view, clock) = try manualView(rows)
         let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)

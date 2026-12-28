@@ -101,19 +101,17 @@ final class TextWidthTests: RustPageTestCase {
             }
         }.fillWidth().fillHeight()
         """#
-        for isRust in pageDisplays {
-            _ = try playInEngine(isRust: isRust, source, size: CGSize(width: 331, height: 420)) { hand in
-                let layer = try XCTUnwrap(hand.view.rustPage?.shownContent ?? hand.view.layer)
-                let window = try XCTUnwrap(hand.view.window)
-                let narrow = pictures(layer)
-                window.setContentSize(CGSize(width: 340, height: 420))
-                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-                let wrapped = pictures(layer)
-                XCTAssertEqual(wrapped.keys.filter { narrow[$0] == nil }.count, 6)
-                window.setContentSize(CGSize(width: 352, height: 420))
-                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-                XCTAssertEqual(Set(pictures(layer).keys), Set(wrapped.keys), "Rust \(isRust)")
-            }
+        _ = try playPage(source, size: CGSize(width: 331, height: 420)) { hand in
+            let layer = try XCTUnwrap(hand.view.rustPage?.shownContent ?? hand.view.layer)
+            let window = try XCTUnwrap(hand.view.window)
+            let narrow = pictures(layer)
+            window.setContentSize(CGSize(width: 340, height: 420))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            let wrapped = pictures(layer)
+            XCTAssertEqual(wrapped.keys.filter { narrow[$0] == nil }.count, 6)
+            window.setContentSize(CGSize(width: 352, height: 420))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            XCTAssertEqual(Set(pictures(layer).keys), Set(wrapped.keys))
         }
     }
 
@@ -128,26 +126,23 @@ final class TextWidthTests: RustPageTestCase {
             Text { Span("Before "); Span("hidden").spoiler(); Span(" after and many more words on another line") }.fillWidth()
         }.fillWidth().fillHeight()
         """#
-        var reference: [Data] = []
-        for isRust in pageDisplays {
-            _ = try playInEngine(isRust: isRust, source, size: CGSize(width: 340, height: 420)) { hand in
-                let view = hand.view
-                func freezeDust(_ layer: CALayer) {
-                    if let dust = layer as? CAEmitterLayer {
-                        dust.seed = 7
-                        dust.speed = 0
-                        dust.timeOffset = 1
-                    }
-                    layer.sublayers?.forEach(freezeDust)
+        _ = try playPage(source, size: CGSize(width: 340, height: 420)) { hand in
+            let view = hand.view
+            func freezeDust(_ layer: CALayer) {
+                if let dust = layer as? CAEmitterLayer {
+                    dust.seed = 7
+                    dust.speed = 0
+                    dust.timeOffset = 1
                 }
-                for (i, width) in [352, 331, 340, 352].enumerated() {
-                    if i == 2 { view.theme = .dark }
-                    try XCTUnwrap(view.window).setContentSize(CGSize(width: width, height: 420))
-                    set([:], in: view)
-                    freezeDust(try XCTUnwrap(view.layer))
-                    let data = try snapshot(view)
-                    if isRust && hasSwiftDisplay { XCTAssertEqual(data, reference[i], "step \(i)") } else { reference.append(data) }
-                }
+                layer.sublayers?.forEach(freezeDust)
+            }
+            for (i, width) in [352, 331, 340, 352].enumerated() {
+                if i == 2 { view.theme = .dark }
+                try XCTUnwrap(view.window).setContentSize(CGSize(width: width, height: 420))
+                set([:], in: view)
+                freezeDust(try XCTUnwrap(view.layer))
+                let data = try snapshot(view)
+                XCTAssertEqual(data, try swiftPixels("wrap-\(i)", count: data.count), "step \(i)")
             }
         }
     }
@@ -165,37 +160,33 @@ final class TextWidthTests: RustPageTestCase {
             Text("Select a word and keep it selected when the lines change").selectable().id("selection").fillWidth()
         }.fillWidth().fillHeight()
         """#
-        for isRust in pageDisplays {
-            func render(from width: CGFloat, ink: String) throws -> Data {
-                var data: Data?
-                _ = try playInEngine(isRust: isRust, source, size: CGSize(width: width, height: 160), state: ["ink": .string(ink)]) { hand in
-                    let view = hand.view
-                    view.setTextSelection(try XCTUnwrap(view.element(id: "selection")), NSRange(location: 0, length: 6))
-                    try XCTUnwrap(view.window).setContentSize(CGSize(width: 352, height: 160))
-                    set(["ink": .string("#009900")], in: view)
-                    XCTAssertEqual(view.selectedText, "Select")
-                    data = try snapshot(view)
-                }
-                return try XCTUnwrap(data)
+        func render(from width: CGFloat, ink: String) throws -> Data {
+            var data: Data?
+            _ = try playPage(source, size: CGSize(width: width, height: 160), state: ["ink": .string(ink)]) { hand in
+                let view = hand.view
+                view.setTextSelection(try XCTUnwrap(view.element(id: "selection")), NSRange(location: 0, length: 6))
+                try XCTUnwrap(view.window).setContentSize(CGSize(width: 352, height: 160))
+                set(["ink": .string("#009900")], in: view)
+                XCTAssertEqual(view.selectedText, "Select")
+                data = try snapshot(view)
             }
-            XCTAssertEqual(try render(from: 340, ink: "#335588"), try render(from: 352, ink: "#009900"))
+            return try XCTUnwrap(data)
         }
+        XCTAssertEqual(try render(from: 340, ink: "#335588"), try render(from: 352, ink: "#009900"))
     }
 
     func testATextKeepsItsPictureWhileItsWidthChanges() throws {
-        for isRust in [false, true] {
-            _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 340, height: 300), state: ["texts": .list(titles.map(Value.string))]) { hand in
-                let layer = try XCTUnwrap(hand.view.layer)
-                set(["ink": .string("#ff0000")], in: hand.view)
-                var last = pictures(layer), new = 0
-                for step in 1 ... 10 {
-                    set(["wide": .int(300 + step)], in: hand.view)
-                    let now = pictures(layer)
-                    new += now.keys.filter { last[$0] == nil }.count
-                    last = now
-                }
-                XCTAssertEqual(new, 0, isRust ? "Rust" : "Swift")
+        _ = try playPage(page, size: CGSize(width: 340, height: 300), state: ["texts": .list(titles.map(Value.string))]) { hand in
+            let layer = try XCTUnwrap(hand.view.layer)
+            set(["ink": .string("#ff0000")], in: hand.view)
+            var last = pictures(layer), new = 0
+            for step in 1 ... 10 {
+                set(["wide": .int(300 + step)], in: hand.view)
+                let now = pictures(layer)
+                new += now.keys.filter { last[$0] == nil }.count
+                last = now
             }
+            XCTAssertEqual(new, 0, "Rust")
         }
     }
 
@@ -205,22 +196,20 @@ final class TextWidthTests: RustPageTestCase {
             ["ink": .string("#00aa00")], ["side": .int(15)], ["smooth": .bool(false)], ["wide": .int(120)],
             ["texts": .list(titles.reversed().map { .string($0 + " 2") })], ["texts": .list(titles.dropFirst(3).map(Value.string))],
         ]
-        for isRust in [false, true] {
-            for (index, change) in changes.enumerated() {
-                var kept: Data?, fresh: Data?
-                _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 340, height: 300), state: ["texts": .list(titles.map(Value.string))]) { hand in
-                    set(["ink": .string("#ff0000")], in: hand.view)
-                    set(["wide": .int(305)], in: hand.view)
-                    set(change, in: hand.view)
-                    let image = try coreAnimationImage(of: XCTUnwrap(hand.view.layer))
-                    kept = Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
-                }
-                _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 340, height: 300), state: start.merging(change) { $1 }) { hand in
-                    let image = try coreAnimationImage(of: XCTUnwrap(hand.view.layer))
-                    fresh = Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
-                }
-                XCTAssertTrue(kept != nil && kept == fresh, "\(isRust ? "Rust" : "Swift"), change \(index)")
+        for (index, change) in changes.enumerated() {
+            var kept: Data?, fresh: Data?
+            _ = try playPage(page, size: CGSize(width: 340, height: 300), state: ["texts": .list(titles.map(Value.string))]) { hand in
+                set(["ink": .string("#ff0000")], in: hand.view)
+                set(["wide": .int(305)], in: hand.view)
+                set(change, in: hand.view)
+                let image = try coreAnimationImage(of: XCTUnwrap(hand.view.layer))
+                kept = Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
             }
+            _ = try playPage(page, size: CGSize(width: 340, height: 300), state: start.merging(change) { $1 }) { hand in
+                let image = try coreAnimationImage(of: XCTUnwrap(hand.view.layer))
+                fresh = Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
+            }
+            XCTAssertTrue(kept != nil && kept == fresh, "\("Rust"), change \(index)")
         }
     }
 }

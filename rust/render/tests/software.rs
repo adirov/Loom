@@ -1668,36 +1668,85 @@ fn a_flat_glass_panel_draws_its_shadow_fill_and_border_and_refuses_a_lens() {
     assert_ne!(px(32, 10), px(32, 22));
     assert!(px(32, 36)[0] < bgra_of(bg.color)[0]);
 
+    let glass_style = loom_render::drawing::GlassStyle {
+        lens: true,
+        baked: false,
+        dark: false,
+        follows_system: true,
+        radius: Some(8.),
+        tint: None,
+        strength: 0.3,
+        border: true,
+        shadow: true,
+        force_blur: false,
+        custom_tint: false,
+        clip: false,
+        clear: false,
+    };
+    let program = loom_render::scene_lens::program(
+        glass_style,
+        None,
+        shape.frame,
+        8.,
+        Frame { width: 64., height: 48., ..Default::default() },
+        1.,
+        true,
+        1.,
+    )
+    .unwrap();
     let lens = Panel::default()
-        .resolve(&theme, shape, None, TableRange { start: 0, count: 1 })
+        .resolve(
+            &theme,
+            shape,
+            None,
+            TableRange { start: 0, count: program.len() as u32 },
+        )
         .glass;
     let lens_list = DisplayList {
-        commands: &[Command::Glass(0)],
+        commands: &[Command::Quad(0), Command::Glass(0)],
+        quads: &[bg],
         glass: &[lens],
+        programs: &program,
+        ..Default::default()
+    };
+    let rendered = paint(screen, lens_list, &Display::default()).unwrap();
+    assert_ne!(rendered.bgra().as_chunks::<4>().0[22 * 64 + 32], bgra_of(bg.color));
+    let hidden_lens = DisplayList {
+        commands: &[Command::Group { layer: 0, children: 1 }, Command::Glass(0)],
+        layers: &[Layer::Opacity(0.)],
+        glass: &[lens],
+        programs: &program,
+        ..Default::default()
+    };
+    let hidden = paint(screen, hidden_lens, &Display::default()).unwrap();
+    assert_eq!(hidden.bgra().as_chunks::<4>().0[22 * 64 + 32], [0, 0, 0, 0]);
+    let broken_lens = Panel::default()
+        .resolve(&theme, shape, None, TableRange { start: 0, count: 1 })
+        .glass;
+    let broken_list = DisplayList {
+        commands: &[Command::Glass(0)],
+        glass: &[broken_lens],
         programs: &[0],
         ..Default::default()
     };
     assert_eq!(
-        paint(screen, lens_list, &Display::default()).err(),
-        Some(PaintError::Unsupported("glass lens"))
+        paint(screen, broken_list, &Display::default()).err(),
+        Some(PaintError::Invalid(Error::Effect))
     );
-    let hidden_lens = DisplayList {
-        commands: &[Command::Group { layer: 0, children: 1 }, Command::Glass(0)],
-        layers: &[Layer::Opacity(0.)],
-        ..lens_list
+    let solo_lens_list = DisplayList {
+        commands: &[Command::Glass(0)],
+        glass: &[lens],
+        programs: &program,
+        ..Default::default()
     };
-    assert_eq!(
-        paint(screen, hidden_lens, &Display::default()).err(),
-        Some(PaintError::Unsupported("glass lens"))
-    );
-    let fallback = paint(Surface { effects: false, ..screen }, lens_list, &Display::default()).unwrap();
+    let fallback = paint(Surface { effects: false, ..screen }, solo_lens_list, &Display::default()).unwrap();
     let mid = fallback.bgra().as_chunks::<4>().0[22 * 64 + 32];
     assert!(mid[3] > 240 && mid[3] < 255, "{mid:?}");
     let mut no_shadow = lens;
     no_shadow.shadow = false;
     let plain = paint(
         Surface { effects: false, ..screen },
-        DisplayList { glass: &[no_shadow], ..lens_list },
+        DisplayList { glass: &[no_shadow], ..solo_lens_list },
         &Display::default(),
     )
     .unwrap();
@@ -1772,8 +1821,8 @@ ZStack {{
     assert!(mid(&b)[1] < 255 && mid(&b)[0] > 245);
 
     for source in [
-        r#"ZStack { ZStack {}.frame(width: 40, height: 24).glass(radius: 10) }.frame(width: 64, height: 48)"#,
-        r#"ZStack { Path("M0 0 L20 0 L20 20 Z").frame(width: 20, height: 20).glass() }.frame(width: 64, height: 48)"#,
+        r##"ZStack { Rect().fill("#6841B9").frame(width: 64, height: 48) ZStack {}.frame(width: 40, height: 24).glass(radius: 10) }.frame(width: 64, height: 48)"##,
+        r##"ZStack { Rect().fill("#6841B9").frame(width: 64, height: 48) Path("M0 0 L20 0 L20 20 Z").frame(width: 20, height: 20).glass() }.frame(width: 64, height: 48)"##,
     ] {
         let mut layout = page(source, 64, 48);
         let size = Size { width: 64., height: 48. };
@@ -1783,10 +1832,9 @@ ZStack {{
         layout.scene(size, grid, &mut scene);
         let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
         let screen = Surface { width: 64., height: 48., scale: 2., effects: true };
-        assert_eq!(
-            paint(screen, drawing.list(), &drawing.content).err(),
-            Some(PaintError::Unsupported("glass lens"))
-        );
+        let drawn = paint(screen, drawing.list(), &drawing.content).unwrap();
+        let center = drawn.bgra().as_chunks::<4>().0[48 * 128 + 64];
+        assert_ne!(center, drawn.bgra().as_chunks::<4>().0[0]);
     }
 
     let mut reduced = page(
@@ -3064,4 +3112,322 @@ fn effect_shader_renders_builtin_group_filters_and_refuses_unknown_at_both_scale
         let edge = px(&blurred, 3 * scale, 8 * scale);
         assert!(edge[2] > 0 && edge[3] > 0 && edge[3] < 255, "blur spread at {scale}x: {edge:?}");
     }
+}
+
+#[test]
+fn glass_lens_renders_single_merged_tinted_dark_and_segmented_without_a_window() {
+    let stripes = r##"
+    HStack(spacing: 0) {
+        Rect().fill("#15284B").frame(width: 20, height: 96)
+        Rect().fill("#E89547").frame(width: 20, height: 96)
+        Rect().fill("#D84055").frame(width: 20, height: 96)
+        Rect().fill("#6841B9").frame(width: 20, height: 96)
+        Rect().fill("#149799").frame(width: 20, height: 96)
+        Rect().fill("#FFDD75").frame(width: 20, height: 96)
+        Rect().fill("#2686D3").frame(width: 20, height: 96)
+        Rect().fill("#D3497C").frame(width: 20, height: 96)
+    }.frame(width: 160, height: 96)
+"##;
+    let render_page = |source: &str, width: usize, height: usize, scale: usize, dark: bool| {
+        let size = Size { width: width as f64, height: height as f64 };
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let mut session = loom_runtime::session::Session::open(
+            loom_runtime::document::decode(&bytes, loom_runtime::binary::DecodeProfile::Bundled).unwrap(),
+            loom_runtime::model::Trust::App,
+        )
+        .unwrap();
+        let mut layout = PageLayout::default();
+        layout.theme = loom_render::runtime::Theme::standard(dark);
+        let mut host = Boxes;
+        layout.show(&mut session, &mut host, size).unwrap();
+        let frame = Frame { width: width as f64, height: height as f64, ..Default::default() };
+        let grid = Grid { backing: scale as f64, ..Grid::default() };
+        let mut scene = Scene::default();
+        layout.scene(size, grid, &mut scene);
+        let drawing = SceneDrawing::new(&scene, frame, &layout, &Display::default()).unwrap();
+        let screen = Surface { width: width as f32, height: height as f32, scale: scale as f32, effects: true };
+        paint(screen, drawing.list(), &drawing.content).unwrap()
+    };
+
+    let regular_src = format!(
+        "ZStack {{\n{stripes}\n    ZStack {{}}.frame(width: 112, height: 52).glass(radius: 18)\n}}.frame(width: 160, height: 96)"
+    );
+    let tinted_src = format!(
+        "ZStack {{\n{stripes}\n    ZStack {{}}.frame(width: 112, height: 52).glass(radius: 18, tint: \"#289AF4\", tintAlpha: 0.6)\n}}.frame(width: 160, height: 96)"
+    );
+    for scale in [1usize, 2] {
+        let light = render_page(&regular_src, 160, 96, scale, false);
+        let dark = render_page(&regular_src, 160, 96, scale, true);
+        let tinted = render_page(&tinted_src, 160, 96, scale, false);
+        let at = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+            img.bgra().as_chunks::<4>().0[y * 160 * scale + x]
+        };
+        let luma = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+        let outside = at(&light, 2 * scale, 2 * scale);
+        assert_eq!(outside, bgra_of(0x15284bff));
+        let mid_light = at(&light, 80 * scale, 48 * scale);
+        let mid_dark = at(&dark, 80 * scale, 48 * scale);
+        let mid_tinted = at(&tinted, 80 * scale, 48 * scale);
+        assert!(luma(mid_light) > luma(mid_dark), "light vs dark at {scale}x: {mid_light:?} vs {mid_dark:?}");
+        assert!(mid_tinted[0] > mid_light[0], "tint blue at {scale}x: {mid_tinted:?} vs {mid_light:?}");
+    }
+
+    let grouped_src = r##"
+ZStack {
+    Rect().gradient(colors: ["#10244A", "#AF2876", "#F6BC62"], angle: 55).frame(width: 256, height: 128)
+    HStack(spacing: 4) {
+        ZStack {}.frame(width: 64, height: 64).glass(radius: 32)
+        ZStack {}.frame(width: 64, height: 64).glass(radius: 32)
+    }.glassGroup(spacing: 24)
+}.frame(width: 256, height: 128)
+"##;
+    let separate_src = grouped_src.replace(".glassGroup(spacing: 24)", "");
+    let merged = render_page(grouped_src, 256, 128, 1, false);
+    let separate = render_page(&separate_src, 256, 128, 1, false);
+    let bridge_merged = merged.bgra().as_chunks::<4>().0[64 * 256 + 128];
+    let bridge_separate = separate.bgra().as_chunks::<4>().0[64 * 256 + 128];
+    assert_ne!(bridge_merged, bridge_separate);
+
+    let titles = loom_render::drawing::SegmentTitles {
+        labels: vec!["One".into(), "Two".into(), "Three".into()],
+        glass: Some("xl".into()),
+        value: 1.,
+        ..Default::default()
+    };
+    let seg_program = loom_render::scene_lens::segment_program(
+        &titles,
+        Frame { x: 20., y: 42., width: 216., height: 44. },
+        Frame { width: 256., height: 128., ..Default::default() },
+        1.,
+        1.,
+        false,
+        true,
+        |_, _, _, _, read| {
+            Some((
+                28.,
+                read.then(|| loom_render::scene_lens::Coverage {
+                    pixels: vec![200; 16],
+                    bounds: [40, 56, 4, 4],
+                }),
+            ))
+        },
+    )
+    .unwrap();
+    let bg = solid(0., 0., 256., 128., 0x234260ff);
+    let seg_glass = loom_render::list::Glass {
+        shadow: false,
+        frost: None,
+        program: loom_render::TableRange { start: 0, count: seg_program.len() as u32 },
+        panel: Quad::default(),
+    };
+    let seg_list = DisplayList {
+        commands: &[Command::Quad(0), Command::Glass(0)],
+        quads: &[bg],
+        glass: &[seg_glass],
+        programs: &seg_program,
+        ..Default::default()
+    };
+    let seg_img = paint(
+        Surface { width: 256., height: 128., scale: 1., effects: true },
+        seg_list,
+        &Display::default(),
+    )
+    .unwrap();
+    let seg_mid = seg_img.bgra().as_chunks::<4>().0[64 * 256 + 128];
+    assert_ne!(seg_mid, bgra_of(0x234260ff));
+}
+
+#[test]
+fn malformed_or_extreme_lens_programs_never_panic() {
+    let style = loom_render::drawing::GlassStyle {
+        lens: true,
+        baked: false,
+        dark: false,
+        follows_system: true,
+        radius: Some(8.),
+        tint: None,
+        strength: 0.3,
+        border: true,
+        shadow: true,
+        force_blur: false,
+        custom_tint: false,
+        clip: false,
+        clear: false,
+    };
+    let program = loom_render::scene_lens::program(
+        style,
+        None,
+        Frame { x: 8., y: 8., width: 48., height: 32. },
+        8.,
+        Frame { width: 64., height: 48., ..Default::default() },
+        1.,
+        true,
+        1.,
+    )
+    .unwrap();
+    let screen = Surface { width: 64., height: 48., scale: 1., effects: true };
+    let bg = solid(0., 0., 64., 48., 0x336699ff);
+    let run = |bytes: &[u8]| {
+        let glass = loom_render::list::Glass {
+            shadow: false,
+            frost: None,
+            program: loom_render::TableRange { start: 0, count: bytes.len() as u32 },
+            panel: Quad::default(),
+        };
+        let list = DisplayList {
+            commands: &[Command::Quad(0), Command::Glass(0)],
+            quads: &[bg],
+            glass: &[glass],
+            programs: bytes,
+            ..Default::default()
+        };
+        paint(screen, list, &Display::default())
+    };
+    for len in [1usize, 4, 31, 64, program.len() / 2, program.len() - 1] {
+        assert_eq!(run(&program[..len]).err(), Some(PaintError::Invalid(Error::Effect)));
+    }
+    let bad_vals = [
+        0u32,
+        1,
+        u32::MAX,
+        f32::NAN.to_bits(),
+        f32::INFINITY.to_bits(),
+        f32::NEG_INFINITY.to_bits(),
+        (-1.0_f32).to_bits(),
+        (-1e10_f32).to_bits(),
+        (1e10_f32).to_bits(),
+    ];
+    for word in [5usize, 8, 9, 11, 39, 40, 45, 46, 72, 73, 103, 104, 105] {
+        if (word + 1) * 4 > program.len() {
+            continue;
+        }
+        for val in bad_vals {
+            let mut mutated = program.clone();
+            mutated[word * 4..word * 4 + 4].copy_from_slice(&val.to_le_bytes());
+            let _ = run(&mutated);
+        }
+    }
+}
+
+#[test]
+fn glass_group_anchors_fractional_path_members() {
+    use loom_render::{
+        scene_lens::{Panel, group_program},
+        scene_strokes::AnchoredPaths,
+    };
+    use loom_runtime::display::Step;
+
+    let source = r##"
+ZStack {
+    Rect().fill("#15284B").frame(width: 256, height: 128)
+    HStack(spacing: 4) {
+        ZStack {
+            Path("M0 0 L64 0 L64 64 L0 64 Z").frame(width: 64, height: 64).pixelSnap(false).glass()
+        }.frame(width: 64, height: 64).offset(x: 0.4, y: 0)
+        ZStack {}.frame(width: 64, height: 64).glass(radius: 32)
+    }.glassGroup(spacing: 24)
+}.frame(width: 256, height: 128)
+"##;
+    let mut layout = page(source, 256, 128);
+    let size = Size { width: 256., height: 128. };
+    let viewport = Frame { width: 256., height: 128., ..Default::default() };
+    let grid = Grid { backing: 1., ..Grid::default() };
+    let mut display = Display::default();
+    layout.display(size, grid, &mut display);
+    let mut scene = Scene::default();
+    layout.scene(size, grid, &mut scene);
+    let anchors = AnchoredPaths::new(&scene, RuntimeFrame { display: &display, resources: &layout });
+    let (path_at, path_frame, path_id) = scene
+        .commands
+        .iter()
+        .enumerate()
+        .find_map(|(at, c)| match c.step {
+            Step::Path { frame, path, .. } => Some((at, frame, path)),
+            _ => None,
+        })
+        .unwrap();
+    let anchored_frame = anchors.frame(path_at, path_frame);
+    assert_ne!(anchored_frame, path_frame);
+
+    let transform = scene
+        .commands
+        .iter()
+        .find_map(|c| match c.step {
+            Step::Group {
+                effect: loom_runtime::display::Effect::Transform(t),
+                ..
+            } if t.tx != 0. || t.ty != 0. => Some(t),
+            _ => None,
+        })
+        .unwrap();
+    let t = loom_render::geometry::Affine {
+        a: transform.a,
+        b: transform.b,
+        c: transform.c,
+        d: transform.d,
+        tx: transform.tx,
+        ty: transform.ty,
+    };
+    let (style, box_frame, box_radius) = scene
+        .glass
+        .iter()
+        .find_map(|&(range, style)| {
+            let start = range.start as usize;
+            let end = start + range.count as usize;
+            scene.commands[start..end].iter().find_map(|c| match c.step {
+                Step::Fill { shell, .. } => {
+                    Some((style, shell.frame, style.radius.unwrap_or(shell.radii[0])))
+                }
+                _ => None,
+            })
+        })
+        .unwrap();
+    let path_text = scene.paths[path_id as usize].text().unwrap();
+    let spacing = scene.glass_groups[0].1;
+    let tint = if style.clear { style.tint } else { scene.glass_tint(style) };
+    let active = scene.window_active().unwrap_or(true);
+    let expected_anchored = group_program(
+        style,
+        tint,
+        &[
+            Panel { frame: t.bounds(anchored_frame), radius: 0., path: Some(path_text) },
+            Panel { frame: box_frame, radius: box_radius, path: None },
+        ],
+        spacing,
+        viewport,
+        1.,
+        1.,
+        active,
+        1.,
+    )
+    .unwrap();
+    let unanchored = group_program(
+        style,
+        tint,
+        &[
+            Panel { frame: t.bounds(path_frame), radius: 0., path: Some(path_text) },
+            Panel { frame: box_frame, radius: box_radius, path: None },
+        ],
+        spacing,
+        viewport,
+        1.,
+        1.,
+        active,
+        1.,
+    )
+    .unwrap();
+    assert_ne!(expected_anchored, unanchored);
+
+    let drawing = SceneDrawing::new(&scene, viewport, &layout, &display).unwrap();
+    let list = drawing.list();
+    assert_eq!(list.programs, expected_anchored.as_slice());
 }

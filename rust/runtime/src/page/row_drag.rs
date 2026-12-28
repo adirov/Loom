@@ -132,6 +132,13 @@ impl RowDrag {
     }
 }
 
+impl PageLayout {
+    pub fn lifted_offset(&self, e: u32) -> Option<Point> {
+        let drag = self.row_drag.as_deref()?.shown()?;
+        self.is_inside(e, drag.row).then(|| Point { x: drag.at.x - drag.slot.x, y: drag.at.y - drag.slot.y })
+    }
+}
+
 impl ShownDrag {
     pub fn time(&self) -> f64 {
         self.now
@@ -160,7 +167,13 @@ fn views(tree: &Tree, row: u32, see: &mut impl FnMut(u32)) {
 
 fn slot(tree: &Tree, row: u32) -> Frame {
     let mut slot = None;
-    views(tree, row, &mut |view| slot = joined(slot, tree.n(view).frame));
+    let mut dividers = None;
+    views(tree, row, &mut |view| {
+        let node = tree.n(view);
+        let rect = if node.kind == Kind::Divider { &mut dividers } else { &mut slot };
+        *rect = joined(*rect, node.frame);
+    });
+    let slot = slot.or(dividers);
     slot.unwrap_or_default()
 }
 
@@ -213,6 +226,12 @@ fn earlier(index: usize, from: usize, to: usize) -> usize {
 }
 
 impl Page<'_> {
+    pub fn row_hold(&self) -> Option<(f64, f64)> {
+        let drag = self.layout.row_drag.as_deref()?;
+        if drag.is_lifted() { return None; }
+        Some((drag.due?, HOLD))
+    }
+
     pub fn is_reordering(&self) -> bool {
         self.layout.row_drag.is_some()
     }

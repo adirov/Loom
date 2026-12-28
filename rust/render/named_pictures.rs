@@ -230,6 +230,12 @@ pub struct NamedPictures {
     firsts: first_pictures::FirstPictures,
 }
 
+fn is_live(session: u64) -> bool {
+    super::STORE
+        .try_with(|s| s.borrow().generation == session)
+        .unwrap_or(false)
+}
+
 impl NamedPictures {
     pub fn begin_slots(&mut self) {
         for image in self.slot_images.drain(..) {
@@ -325,9 +331,7 @@ impl NamedPictures {
     }
 
     fn is_live(&self) -> bool {
-        super::STORE
-            .try_with(|s| s.borrow().generation == self.session)
-            .unwrap_or(false)
+        is_live(self.session)
     }
 
     fn close_symbols(&mut self, keeps: impl Fn(u64) -> bool) {
@@ -796,6 +800,12 @@ impl Drop for NamedPictures {
 mod tests {
     use super::*;
     use loom_render::{Frame, list::BoxShape, placement::Placement, text::Value};
+
+    #[test]
+    fn a_page_may_outlive_the_pictures_of_its_thread() {
+        thread_local! { static PAGE: std::cell::RefCell<NamedPictures> = std::cell::RefCell::default(); }
+        std::thread::spawn(|| PAGE.with_borrow_mut(|page| page.session = loom_image_session())).join().unwrap();
+    }
 
     #[test]
     fn image_requests_keep_their_child_during_nested_preparation() {
