@@ -260,7 +260,8 @@ impl Page<'_> {
         mut tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
     ) -> Result<()> {
         let mut changes = Vec::new();
-        for input in inputs {
+        for batch in inputs.split_inclusive(|input| !matches!(input.event, Input::HoldShift | Input::KeepPage | Input::RepeatsKey)) {
+            let input = &batch[batch.len() - 1];
             match input.event {
                 Input::Press { .. } | Input::ClickPress { .. } => self.safely(|page| page.finish_row(surface, host))?,
                 Input::Hover { content_changed: false, .. } => self.safely(|page| page.cancel_row(surface, host))?,
@@ -271,7 +272,7 @@ impl Page<'_> {
                 }
                 _ => {}
             }
-            self.control(std::slice::from_ref(input), surface, host, &mut tap)?;
+            self.control(batch, surface, host, &mut tap)?;
             let before = changes.len();
             changes.extend_from_slice(self.changes());
             let time = input.time;

@@ -284,6 +284,23 @@ fn a_press_with_shift_jumps_to_the_pointer() {
 }
 
 #[test]
+fn a_press_for_a_host_that_turns_the_pages_itself_still_drags_the_knob() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    let press = |y| [Touch::KeepPage, Touch::ClickPress { point: at(195., y), clicks: 1 }];
+    window.send(&press(100.));
+    window.drag(20., 150.);
+    assert_eq!((window.offset(), window.bar().0[2]), (0., 7.));
+    window.release(20., 150.);
+    window.send(&press(10.));
+    window.drag(20., 90.);
+    assert_eq!(window.offset(), 400.);
+    window.release(20., 90.);
+    window.press(195., 190.);
+    assert_eq!(window.offset(), 576.);
+}
+
+#[test]
 fn a_drag_that_began_in_a_row_leaves_the_bar_alone() {
     let data = bytes(PLAIN);
     let mut window = Window::open(&data, false);

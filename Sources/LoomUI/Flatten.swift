@@ -41,13 +41,6 @@ final class FlatLayer: LoomLayer {
     var usesContentsRect = false
     var appliedContentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
 
-    func resetContentsRect() {
-        guard usesContentsRect else { return }
-        usesContentsRect = false
-        contentsGravity = .bottomLeft
-        appliedContentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
-        contentsRect = appliedContentsRect
-    }
     private(set) var displayedGeneration: Int?
     weak var renderer: LoomEffectHost?
 
@@ -150,13 +143,6 @@ final class FlatLayer: LoomLayer {
         while overlays.count > plan.overlays.count {
             overlays.removeLast()?.removeFromSuperlayer()
         }
-    }
-
-    func clearOverlays() {
-        guard !overlays.isEmpty else { return }
-        var removed: [FlatLayer?] = []
-        swap(&removed, &overlays)
-        for o in removed { o?.removeFromSuperlayer() }
     }
 
     func orderOverlays(above lifted: [LoomHostLayer?]) {

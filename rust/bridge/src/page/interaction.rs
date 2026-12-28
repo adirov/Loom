@@ -316,7 +316,7 @@ pub(super) fn press_handler(event: Control<'_>) -> Option<Control<'static>> {
 
 pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
     Some(match list(v)? {
-        &[Input::Int(0), x, y, clicks] => Control::ClickPress {
+        &[Input::Int(0), x, y, clicks] | &[Input::Int(0), x, y, clicks, Input::Bool(_)] => Control::ClickPress {
             point: point(x, y)?,
             clicks: integer(clicks)?,
         },
@@ -495,6 +495,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 }
                 if matches!(event, Control::ClickPress { .. } | Control::Key(_)) && modifiers & SHIFT != 0 {
                     events.push(TimedInput { time: surface.now, event: Control::HoldShift });
+                }
+                if let Some(&[Input::Int(0), .., Input::Bool(jumps)]) = list(row) {
+                    events.push(TimedInput { time: surface.now, event: if jumps { Control::HoldShift } else { Control::KeepPage } });
                 }
                 if let Some(&[Input::Int(4), _, Input::Bool(true)]) = list(row) {
                     events.push(TimedInput { time: surface.now, event: Control::RepeatsKey });

@@ -337,6 +337,15 @@ final class RustHostedPageTests: XCTestCase {
         for acts in runs { try compareScrolling(acts, pictures: [2, 3, 5, 8, 14, 16, 40, 130].filter { $0 < acts.count }, held: 20, movesBar: true) }
     }
 
+    func testPressesBesideAndOnTheKnobMoveAListOnceInRustAsInSwift() throws {
+        func bar(_ y: Double, _ shift: UInt32 = 0) -> Act { { $0.down(CGPoint(x: 296, y: y), button: 0, clicks: 1, modifiers: shift) } }
+        func drag(_ y: Double) -> Act { { $0.move(CGPoint(x: 296, y: y), held: true) } }
+        func lift(_ y: Double) -> Act { { $0.up(CGPoint(x: 296, y: y), button: 0, clicks: 1, modifiers: 0) } }
+        let acts = [rest, bar(390), lift(390), rest, bar(390), drag(380), rest, lift(380), bar(200, 4), drag(260), rest, lift(260), bar(60), lift(60), rest, bar(230), drag(120), lift(120), wheel(-40), bar(390), lift(390), rest]
+        try compareScrolling(acts, stacks: ["VStack(spacing: 3)"], pictures: [2, 5, 7, 9, 11, 14, 17, 20], held: 3)
+        try compareScrolling([rest, bar(390), lift(390), rest, bar(390), lift(390), rest, bar(45), lift(45), rest], stacks: ["LazyVStack(spacing: 3)"], pictures: [2, 5, 8], held: 3, movesBar: true)
+    }
+
     func testAChangeWithATimeRunsWhileAListScrollsGlidesOrIsPulledInRustAsInSwift() throws {
         let timed: Act = { _ = $0.runtime.handle("timed") }
         let runs: [[Act]] = [
