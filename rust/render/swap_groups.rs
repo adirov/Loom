@@ -9,8 +9,6 @@ use loom_render::drawing::{Command, Step, Swap, SwapMove, SwapPart, SwapPose};
 use loom_render::{geometry::Affine, runtime::PageLayout};
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
-const TEXT_TURNS: u32 = 1 << 31;
-
 #[derive(Clone)]
 struct Picture {
     record: Rc<Recorded>,
@@ -22,7 +20,7 @@ struct Picture {
     parts: Option<Rc<[Part]>>,
     live: bool,
     alpha: f64,
-    own: Option<f64>,
+    own: f64,
     #[cfg(feature = "capture")]
     unbound: Rc<[String]>,
 }
@@ -120,7 +118,7 @@ pub(super) struct Drawn {
     parts: Option<Rc<[Part]>>,
     live: bool,
     alpha: f64,
-    own: Option<f64>,
+    own: f64,
     #[cfg(feature = "capture")]
     unbound: Rc<[String]>,
 }
@@ -287,7 +285,7 @@ impl Picture {
             parts: None,
             live: false,
             alpha: strength,
-            own: None,
+            own: 1.,
             #[cfg(feature = "capture")]
             unbound: Rc::new([]),
         })
@@ -368,12 +366,6 @@ impl Picture {
             (alpha / strength).min(1.) as f32,
         );
         Ok(())
-    }
-
-    fn show(&self, batch: &mut Batch<'_>, origin: [f64; 2], shift: [f64; 2], alpha: f64) -> Result<(), Error> {
-        let Some(own) = self.own else { return self.paint(batch, origin, shift, alpha) };
-        let pose = SwapPose { offset: shift, opacity: alpha * own };
-        faded(batch, pose, |batch, shift, alpha| self.paint(batch, origin, shift, alpha))
     }
 
     fn replay(
@@ -483,7 +475,7 @@ pub(super) struct FormerText(Picture);
 
 impl ShownText<'_> {
     fn turn(&self) -> u32 {
-        TEXT_TURNS | self.layout.text_morph(self.element).map_or(0, |morph| morph.turn)
+        self.layout.text_morph(self.element).map_or(0, |morph| morph.turn)
     }
 
     fn origin(&self) -> [f64; 2] {
@@ -544,7 +536,7 @@ impl ShownText<'_> {
             parts: None,
             live: false,
             alpha: if alpha > 0. { alpha } else { 1. },
-            own: Some(self.own),
+            own: self.own,
             #[cfg(feature = "capture")]
             unbound: Rc::new([]),
         });
@@ -563,7 +555,8 @@ impl ShownText<'_> {
             if !leaving {
                 return draw(batch, strength);
             }
-            old.show(batch, origin, [0.; 2], self.alpha * strength)
+            let pose = SwapPose { offset: [0.; 2], opacity: self.alpha * old.own * strength };
+            faded(batch, pose, |batch, shift, alpha| old.replay(batch, origin, shift, alpha))
         });
         if shown.is_err() {
             rewind(start);
@@ -628,7 +621,7 @@ pub(super) fn draw<'a>(
             parts,
             live: swap.live,
             alpha: if alpha > 0. { alpha } else { 1. },
-            own: None,
+            own: 1.,
             #[cfg(feature = "capture")]
             unbound,
         })
@@ -705,7 +698,7 @@ pub(super) fn draw<'a>(
             old.freeze(batch)?;
         }
         if progress <= 0. {
-            return old.show(batch, origin, [0.; 2], alpha);
+            return old.paint(batch, origin, [0.; 2], alpha);
         }
         if let Some(card) = card {
             let frame = card.shape.frame;
@@ -745,7 +738,7 @@ pub(super) fn draw<'a>(
         if motion.movement == SwapMove::Fade
             && crossed(batch, progress as f32, |batch, leaving| {
                 if leaving {
-                    old.show(batch, origin, [0.; 2], alpha)
+                    old.paint(batch, origin, [0.; 2], alpha)
                 } else {
                     body(batch, [0.; 2], 1., 1.)
                 }
@@ -759,7 +752,7 @@ pub(super) fn draw<'a>(
                 if side == 1 {
                     body(batch, offset, by, 1.)
                 } else {
-                    old.show(batch, origin, turn(offset), alpha * by)
+                    old.paint(batch, origin, turn(offset), alpha * by)
                 }
             })?;
         }
@@ -884,7 +877,7 @@ mod tests {
             parts: Some(Rc::new([part(1, 0..1, false, 10., 10.), part(2, 1..3, false, 20., 23.), part(2, 2..3, true, 20., 23.)])),
             live: true,
             alpha: 1.,
-            own: None,
+            own: 1.,
             unbound: Rc::new([]),
         };
         let now = record(&[50., 60.]);

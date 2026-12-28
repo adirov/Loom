@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import CLoomBridge
 
 extension TextBox {
     private static func ink(covering range: NSRange, in colors: [(range: NSRange, color: CGColor)]) -> CGColor? {
@@ -115,6 +116,38 @@ extension TextBox {
         ctx.fillPath()
     }
 
+    private func clipped(_ slab: TextPieceSlab, origin: CGFloat, in ctx: CGContext, underline: CGRect? = nil, draw: () -> Void) {
+        #if LOOM_NO_SWIFT_ENGINE
+        let t = ctx.ctm
+        let clip = loom_text_piece_clip(slab.minX, slab.maxX, TextPieceSlab.edge, origin, t.a, t.tx, t.inverted().a, underline != nil, Double(underline?.minY ?? 0), Double(underline?.height ?? 0))
+        let frame = CGRect(x: clip.x, y: clip.y, width: clip.width, height: clip.height)
+        #else
+        let frame = slab.clip(origin, ctx, underline)
+        #endif
+        guard frame.size.width > 0 else { return }
+        ctx.saveGState()
+        ctx.clip(to: frame)
+        draw()
+        ctx.restoreGState()
+    }
+
+    private func drawPiece(_ range: TextPieceRange, recolored: Bool, color: CGColor, in ctx: CGContext) {
+        for (line, o) in zip(lines, origins) {
+            for run in line.glyphRuns {
+                let (parts, slabs) = range.selection(run)
+                guard !parts.isEmpty || !slabs.isEmpty else { continue }
+                if recolored {
+                    let fill = runInk(run.attributes) ?? color
+                    if fill.alpha == 0 { continue }
+                    ctx.setFillColor(fill)
+                }
+                for part in parts { run.draw(in: ctx, at: o, glyphs: part) }
+                for slab in slabs { clipped(slab, origin: o.x, in: ctx) { run.draw(in: ctx, at: o) } }
+            }
+        }
+        if recolored { ctx.setFillColor(color) }
+    }
+
     private func drawUnderlines(height: CGFloat, color: CGColor, in ctx: CGContext) {
         ctx.translateBy(x: 0, y: height)
         ctx.scaleBy(x: 1, y: -1)
@@ -123,14 +156,7 @@ extension TextBox {
                 ctx.setFillColor(runInk(underline.attributes) ?? color)
                 let rect = CGRect(x: o.x + underline.minX, y: height - o.y - 2, width: underline.maxX - underline.minX, height: 1)
                 guard let slabs = underline.slabs else { ctx.fill(rect); continue }
-                for slab in slabs {
-                    let minX = pieceDevice(o.x + slab.minX, x: slab.minX, in: ctx), maxX = pieceDevice(o.x + slab.maxX, x: slab.maxX, in: ctx)
-                    guard maxX > minX else { continue }
-                    ctx.saveGState()
-                    ctx.clip(to: CGRect(x: minX, y: rect.minY, width: maxX - minX, height: rect.height))
-                    ctx.fill(rect)
-                    ctx.restoreGState()
-                }
+                for slab in slabs { clipped(slab, origin: o.x, in: ctx, underline: rect) { ctx.fill(rect) } }
             }
         }
         ctx.setFillColor(color)

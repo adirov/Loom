@@ -115,17 +115,22 @@ impl PageLayout {
     pub(crate) fn place_held_rows<H: TextHost>(&mut self, session: &mut Session<'_>, host: &mut H, viewport: Size) -> Result<()> {
         if self.flights.anchors.is_empty() { return Ok(()); }
         let mut anchors = std::mem::take(&mut self.flights.anchors);
-        for _ in 0..SETTLING_ROUNDS {
+        for round in 0..SETTLING_ROUNDS {
             let mut moved = false;
             for hold in &mut anchors {
                 let Some(scroll) = self.live(hold.scroll) else { continue };
                 let Some((list, origin, rows)) = self.pin_rows(scroll) else { continue };
                 if session.lazy_rows(list).is_none() { continue; }
                 hold.index = session.held_row_index(list, hold.key, &hold.storage, hold.index).unwrap_or(None);
-                let Some(top) = hold.index.and_then(|i| rows.offsets.get(i as usize)) else { continue };
+                let Some(row) = hold.index else { continue };
+                let index = row as usize;
+                let Some(&top) = rows.offsets.get(index) else { continue };
+                let clipped = round == 0 && hold.offset < 0. && rows.elements.get(index) == Some(&NIL)
+                    && -hold.offset >= super::rows::known(rows.heights[index], rows.resolved_estimate());
                 let target = clamped(origin + top - hold.offset, furthest(&self.layout.tree, scroll));
                 let by = target - position(&self.layout.tree, scroll);
                 if by.abs() > 0.01 { moved |= self.scroll_by(scroll, by); }
+                if clipped { moved |= self.build_row_at(session, list, row)?.is_some(); }
             }
             if !moved { break; }
             session.show(self, host, viewport)?;

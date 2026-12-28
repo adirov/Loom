@@ -47,7 +47,10 @@ fn opened(data: &[u8], surface: Surface) -> Page<'_> {
 }
 
 fn data() -> Vec<u8> {
-    let hex = include_str!("fixtures/scroll-path.txt").trim();
+    code(include_str!("fixtures/scroll-path.txt").trim())
+}
+
+fn code(hex: &str) -> Vec<u8> {
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
 }
 
@@ -103,4 +106,42 @@ fn an_element_is_tapped_where_its_path_shows_it() {
     assert!(!is_tapped(&mut page, 11., 101., surface));
     assert!(!is_tapped(&mut page, 61., 66., surface));
     assert!(is_tapped(&mut page, 59., 64., surface));
+}
+
+fn pinned(draws_pins: bool) -> Page<'static> {
+    let data = code(include_str!("fixtures/row-pin.txt").trim());
+    let plain = (loom_runtime::display::HostWallpaper::Plain, 0);
+    Page::prepare_hosted(&data, Trust::App, &[], None, &[], Default::default(), surface(false), None, Vec::new(), plain, false, draws_pins, &mut Host).unwrap()
+}
+
+#[test]
+fn a_pinned_view_is_drawn_at_its_new_place_in_the_same_moment() {
+    let (mut page, surface) = (pinned(true), surface(false));
+    let pin = page.snapshot().unwrap().session.instances()[1].identity;
+    let still = shown(&page).0;
+    for down in [40., 12.5, -30.] {
+        page.position_pins([(pin, down)].into()).unwrap();
+        page.step(&[], &[], surface, &mut Host).unwrap();
+        assert_eq!(shown(&page).0, [vec![[1., 0., 0., 1., 0., down]], still.clone()].concat());
+    }
+    page.position_pins([].into()).unwrap();
+    page.step(&[], &[], surface, &mut Host).unwrap();
+    assert_eq!(shown(&page).0, still);
+}
+
+#[test]
+fn a_host_that_moves_its_pinned_views_itself_gets_no_other_picture() {
+    let (mut page, surface) = (pinned(false), surface(false));
+    let pin = page.snapshot().unwrap().session.instances()[1].identity;
+    let state = |page: &Page<'_>| {
+        let view = page.snapshot().unwrap();
+        (view.display.drawing().unwrap().commands.clone(), view.revision)
+    };
+    let still = state(&page);
+    assert_eq!(still.0, state(&pinned(true)).0);
+    for down in [40., -30.] {
+        page.position_pins([(pin, down)].into()).unwrap();
+        page.step(&[], &[], surface, &mut Host).unwrap();
+        assert_eq!(state(&page), still);
+    }
 }

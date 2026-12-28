@@ -24,6 +24,43 @@ impl StepFills {
             .collect()
     }
 
+    fn chart_bars(
+        &mut self,
+        area: Frame,
+        colors: &[u32],
+        bars: Vec<(usize, Vec<loom_runtime::display::ChartRect>)>,
+    ) -> Result<(), Error> {
+        for (index, rects) in bars {
+            if let Some(&color) = colors.get(index) {
+                if rects.len() > MAX_COMMANDS.saturating_sub(self.commands.len()) {
+                    return Err(Error::Limit);
+                }
+                for rect in rects {
+                    self.rect(
+                        Frame {
+                            x: area.x + rect.x,
+                            y: area.y + rect.y,
+                            width: rect.width,
+                            height: rect.height,
+                        },
+                        color,
+                        0.,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn chart_planes(&self) -> [&[Command]; 2] {
+        let (plot, overlay) = self.commands.split_at(if self.chart_overlay == 0 {
+            self.commands.len()
+        } else {
+            self.chart_overlay
+        });
+        [plot, overlay]
+    }
+
     pub fn step_preview(
         source: &ChartSource<'_>,
         snapshot: &Snapshot<'_, '_>,
@@ -57,22 +94,7 @@ impl StepFills {
                 )?;
             }
         }
-        for (index, rects) in preview.bars {
-            if let Some(&color) = colors.get(index) {
-                for rect in rects {
-                    drawing.rect(
-                        Frame {
-                            x: area.x + rect.x,
-                            y: area.y + rect.y,
-                            width: rect.width,
-                            height: rect.height,
-                        },
-                        color,
-                        0.,
-                    );
-                }
-            }
-        }
+        drawing.chart_bars(area, &colors, preview.bars)?;
         for (index, points) in preview.strokes {
             if let Some(&color) = colors.get(index) {
                 drawing.chart_line(
@@ -355,7 +377,7 @@ impl StepFills {
             return Ok(None);
         };
         let mut drawing = Self::default();
-        let area = chart.plot;
+        let (area, local) = (chart.plot, chart.local_plot);
         let secondary = packed(theme.token("secondary"), 1.);
         let colors = Self::chart_colors(snapshot, &chart.colors);
         for sector in &chart.sectors {
@@ -447,6 +469,7 @@ impl StepFills {
                 )?;
             }
         }
+        drawing.chart_bars(area, &colors, chart.bars)?;
         for (index, points) in chart.strokes {
             if let Some(&color) = colors.get(index) {
                 drawing.chart_line(
@@ -482,15 +505,15 @@ impl StepFills {
         };
         for &(y, _, right, _) in &chart.vertical {
             let y = (y * scale).ceil() / scale;
-            if !right && y < end - 2. && y >= area.y - pixel {
-                drawing.rect(strip(y), grid, 0.);
+            if !right && y < local.y + local.height - 2. && y >= local.y - pixel {
+                drawing.rect(strip(frame.y + y), grid, 0.);
             }
         }
         if chart.sectors.is_empty() {
             drawing.rect(strip(end), baseline, 0.);
         }
         for (y, value, right, series) in &chart.vertical {
-            if *y < area.y || *y > end {
+            if *y < local.y || *y > local.y + local.height {
                 continue;
             }
             let label = line(value, 11., 400.)?;
@@ -502,7 +525,7 @@ impl StepFills {
             let width = (label.width + lead + 2.).ceil();
             let height = (label.height + 2.).ceil();
             let x = area.x + if *right { area.width - width } else { 0. };
-            let top = y - 19.;
+            let top = frame.y + y - 19.;
             if has_icon {
                 drawing.currency_icon(&chart.currency, x + 0.5, top + (height - 8.) * 0.5, tint)?;
             }
@@ -548,6 +571,7 @@ impl StepFills {
             drawing.label(label, button.x + 10.5, y, tint);
         }
         if let Some(overlay) = chart.overlay {
+            drawing.chart_overlay = drawing.commands.len();
             if let Some(crosshair) = overlay.crosshair {
                 let color = if theme.dark { 0xbacce173 } else { 0x182d3b59 };
                 drawing.rect(

@@ -108,7 +108,8 @@ thread_local! {
     static PACED: Cell<Option<f64>> = const { Cell::new(None) };
     static LINKED: Cell<Option<f64>> = const { Cell::new(None) };
     static FOLLOWING: Cell<bool> = const { Cell::new(false) };
-    static AWAITED: RefCell<Option<Task<()>>> = const { RefCell::new(None) };
+    static AWAITED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static WATCH: RefCell<Option<Task<()>>> = const { RefCell::new(None) };
     #[cfg(feature = "capture")]
     static CAPTURING: Cell<bool> = const { Cell::new(false) };
     #[cfg(feature = "capture")]
@@ -151,7 +152,8 @@ pub struct Kept {
     paced: Option<f64>,
     linked: Option<f64>,
     following: bool,
-    awaited: Option<Task<()>>,
+    awaited: Option<Instant>,
+    watch: Option<Task<()>>,
 }
 
 impl Kept {
@@ -196,7 +198,8 @@ pub fn swap(kept: &mut Kept) {
     kept.paced = PACED.replace(kept.paced);
     kept.linked = LINKED.replace(kept.linked);
     kept.following = FOLLOWING.replace(kept.following);
-    AWAITED.with_borrow_mut(|v| swap(v, &mut kept.awaited));
+    kept.awaited = AWAITED.replace(kept.awaited);
+    WATCH.with_borrow_mut(|v| swap(v, &mut kept.watch));
 }
 
 pub fn share(kept: &mut Kept) {
@@ -386,27 +389,39 @@ fn await_frame(window: &mut Window, cx: &App) {
     if TICK.get().is_some() {
         return;
     }
-    if AWAITED.with_borrow(Option::is_some) {
+    if AWAITED.get().is_some() {
         return;
     }
+    AWAITED.set(Some(cx.background_executor().now()));
     window.on_next_frame(|window, cx| {
         panes::enter(window);
-        AWAITED.take();
+        AWAITED.set(None);
         if panes::drawn(window, true) {
             report_presence(window);
             settle(window, cx);
         }
     });
-    AWAITED.set(Some(window.spawn(cx, async move |cx| {
-        cx.background_executor().timer(UNDRAWN).await;
-        let _ = cx.update(|window, cx| {
-            panes::enter(window);
-            if panes::drawn(window, false) {
-                report_presence(window);
-                settle(window, cx);
-            }
-        });
+    if WATCH.with_borrow(|watch| watch.as_ref().is_some_and(|watch| !watch.is_ready())) {
+        return;
+    }
+    WATCH.set(Some(window.spawn(cx, async move |cx| {
+        let mut rest = Some(UNDRAWN);
+        while let Some(time) = rest {
+            cx.background_executor().timer(time).await;
+            rest = cx.update(undrawn).ok().flatten();
+        }
     })));
+}
+
+fn undrawn(window: &mut Window, cx: &mut App) -> Option<Duration> {
+    panes::enter(window);
+    let now = cx.background_executor().now();
+    let rest = AWAITED.get().map(|since| (since + UNDRAWN).saturating_duration_since(now));
+    if rest == Some(Duration::ZERO) && panes::drawn(window, false) {
+        report_presence(window);
+        settle(window, cx);
+    }
+    rest.filter(|rest| !rest.is_zero())
 }
 
 fn request_frame(window: &mut Window, cx: &App) {
@@ -594,7 +609,8 @@ pub fn forget() {
     PACED.set(None);
     LINKED.set(None);
     FOLLOWING.set(false);
-    AWAITED.take();
+    AWAITED.set(None);
+    WATCH.take();
     #[cfg(feature = "capture")]
     {
         TICK.set(None);
@@ -674,7 +690,7 @@ fn paste(plain: bool, cx: &mut App) {
     if let Some(paste) = PASTE.get() {
         paste(plain);
     } else if let Some(text) = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text()) {
-        field::paste(&text);
+        field::paste_keyboard(&text);
     }
 }
 
@@ -3620,18 +3636,25 @@ mod tests {
         wait(&mut cx, UNDRAWN);
         assert!(!SEEN.take().contains(&false) && !panes::loom_window_hidden(0));
 
-        ask(&mut cx);
-        wait(&mut cx, UNDRAWN);
-        assert_eq!(SEEN.take(), [false]);
-        assert!(panes::loom_window_hidden(0));
-        ask(&mut cx);
-        wait(&mut cx, UNDRAWN * 3);
-        assert_eq!(SEEN.take(), [false; 0]);
+        for _ in 0..3 {
+            ask(&mut cx);
+            wait(&mut cx, UNDRAWN / 2);
+            assert!(cx.platform().window(any).unwrap().simulate_scheduled_frame());
+            ask(&mut cx);
+            wait(&mut cx, UNDRAWN * 3 / 4);
+            assert!(!SEEN.take().contains(&false));
+            wait(&mut cx, UNDRAWN / 4);
+            assert_eq!(SEEN.take(), [false]);
+            assert!(panes::loom_window_hidden(0));
+            ask(&mut cx);
+            wait(&mut cx, UNDRAWN * 3);
+            assert_eq!(SEEN.take(), [false; 0]);
 
-        cx.platform().window(any).unwrap().simulate_scheduled_frame();
-        cx.run_until_parked();
-        assert_eq!(SEEN.take().first(), Some(&true));
-        assert!(!panes::loom_window_hidden(0));
+            cx.platform().window(any).unwrap().simulate_scheduled_frame();
+            cx.run_until_parked();
+            assert_eq!(SEEN.take().first(), Some(&true));
+            assert!(!panes::loom_window_hidden(0));
+        }
         PRESENCE.take();
     }
 

@@ -424,4 +424,67 @@ final class GlideTests: ScreenTestCase {
             XCTAssertEqual(offset(screen, "list"), 36)
         }
     }
+
+    private func turn(_ screen: Screen, _ notches: Double = 1) {
+        hold(Screen.rollsWheel, true) { Screen.rollsWheel = $0 }
+        screen.scroll(point, dx: 0, dy: -120 * notches, precise: false)
+    }
+
+    private func rest(_ screen: Screen, _ rate: Double = 60) -> Int {
+        (1...200).first { _ in
+            now += 1 / rate
+            let rolls = screen.rollWheel(), pixels = offset(screen, "list") * screen.scale
+            XCTAssertEqual(pixels, pixels.rounded(), accuracy: 1e-6)
+            return !rolls
+        } ?? 0
+    }
+
+    func testANotchTravelsItsWholeWayOverSeveralFrames() throws {
+        for (rate, scale) in [(30.0, 1.0), (60, 1), (144, 1.5), (165, 1), (500, 1.25)] {
+            let screen = try open(long)
+            screen.frame(size, scale: scale, time: now)
+            turn(screen)
+            XCTAssertEqual(offset(screen, "list"), 5.4, accuracy: 0.5)
+            let frames = rest(screen, rate)
+            XCTAssertEqual(offset(screen, "list"), 120, accuracy: 0.001)
+            XCTAssertEqual(Double(frames) / rate, 0.33, accuracy: 0.02)
+        }
+    }
+
+    func testNotchesAddUpAndTheOtherWayDropsTheRest() throws {
+        let screen = try open(long)
+        turn(screen, 2)
+        turn(screen)
+        _ = rest(screen)
+        XCTAssertEqual(offset(screen, "list"), 360, accuracy: 0.001)
+        turn(screen)
+        let turned = offset(screen, "list")
+        turn(screen, -1)
+        _ = rest(screen)
+        XCTAssertEqual(offset(screen, "list"), turned - 120, accuracy: 0.001)
+    }
+
+    func testTheRollEndsAtTheEdgeAndWhenItIsStopped() throws {
+        let screen = try open("ScrollView { Rect().frame(width: 200, height: 260) }.id(\"list\")")
+        let limit = find(screen, "list")?.maxScrollOffset ?? 0
+        turn(screen, 5)
+        _ = rest(screen)
+        XCTAssertEqual(offset(screen, "list"), limit)
+        turn(screen, -1)
+        let held = offset(screen, "list")
+        screen.stopWheel()
+        XCTAssertFalse(screen.rollWheel())
+        XCTAssertEqual(offset(screen, "list"), held)
+    }
+
+    func testAListJumpsWithReducedMotionAndAnActionHearsOneNotch() throws {
+        let still = try make(long + ".opacity(env.reduceMotion ? 1 : 0.9)", ["env.reduceMotion": .bool(true)])
+        still.frame(size, scale: 1, time: 0)
+        turn(still)
+        XCTAssertEqual(offset(still, "list"), 120)
+        let screen = try open("state heard = 0\nZStack { Rect().frame(width: 200, height: 100).onScroll { heard = heard + 1 } }")
+        turn(screen)
+        _ = rest(screen)
+        XCTAssertEqual(screen.runtime.value(of: "heard"), .int(1))
+    }
 }

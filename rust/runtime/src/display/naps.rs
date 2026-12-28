@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::Scene;
 use super::keyframes::{Channel, Keyframes};
 use super::list::{EVERYWHERE, NOWHERE, around, framed, joined, moved, widened};
@@ -19,6 +21,13 @@ struct Nap {
 struct Round {
     movers: Vec<u32>,
     naps: Vec<Nap>,
+    listened: bool,
+}
+
+impl Round {
+    fn outermost(&self, naps: Range<usize>) -> usize {
+        std::iter::successors(naps.end.checked_sub(1), |&at| (self.naps[at].inner as usize).checked_sub(1)).take_while(|&at| at >= naps.start).count()
+    }
 }
 
 #[derive(Default)]
@@ -40,9 +49,15 @@ pub(super) struct Visit {
 
 impl Naps {
     pub fn visit(&mut self, e: u32) {
-        if self.listens {
-            self.now.movers.push(e);
-        }
+        self.now.movers.push(e);
+    }
+
+    pub fn count(&self) -> [u32; 2] {
+        [self.now.movers.len() as u32, self.now.naps.len() as u32]
+    }
+
+    pub fn goes_on(&self) -> bool {
+        self.last.listened || !self.now.listened
     }
 
     pub fn close(&mut self) {
@@ -66,6 +81,7 @@ impl PageLayout {
         naps.now.naps.clear();
         naps.skips = key.is_some() && naps.key == key && naps.time <= time;
         (naps.key, naps.time, naps.listens) = (key, time, key.is_some());
+        naps.now.listened = naps.listens;
         naps.skipped = 0;
     }
 
@@ -268,31 +284,38 @@ impl PageLayout {
     }
 
     fn naps_on(&mut self, e: u32) -> bool {
-        let movers = &mut self.movers;
-        let (naps, paint) = (&mut movers.naps, movers.paint);
-        let at = self.reaches[e as usize].nap as usize;
-        let Some(&nap) = naps.last.naps.get(at).filter(|nap| naps.skips && nap.element == e) else {
+        let naps = &self.movers.naps;
+        let at = self.reaches[e as usize].nap;
+        let Some(&nap) = naps.last.naps.get(at as usize).filter(|nap| naps.skips && nap.element == e) else {
             return false;
         };
-        let (first, inner) = (naps.now.movers.len() as u32, naps.now.naps.len() as u32);
-        for &mover in &naps.last.movers[nap.first as usize..nap.end as usize] {
+        self.sleep_on([nap.first, nap.inner], [nap.end, at + 1]);
+        true
+    }
+
+    pub(super) fn sleep_on(&mut self, from: [u32; 2], to: [u32; 2]) {
+        let movers = &mut self.movers;
+        let (naps, paint) = (&mut movers.naps, movers.paint);
+        let base = naps.count();
+        let [seen, slept] = [0, 1].map(|i| from[i] as usize..to[i] as usize);
+        for &mover in &naps.last.movers[seen] {
             if let Some(motion) = movers.motions.get_mut(&mover) {
                 movers.painted += usize::from(motion.stamp(paint));
+                movers.runs += usize::from(motion.playing().is_some());
             }
             naps.now.movers.push(mover);
         }
-        for kept in &naps.last.naps[nap.inner as usize..=at] {
+        for kept in &naps.last.naps[slept.clone()] {
             self.reaches[kept.element as usize].nap = naps.now.naps.len() as u32;
             naps.now.naps.push(Nap {
-                first: kept.first - nap.first + first,
-                end: kept.end - nap.first + first,
-                inner: kept.inner - nap.inner + inner,
+                first: kept.first - from[0] + base[0],
+                end: kept.end - from[0] + base[0],
+                inner: kept.inner - from[1] + base[1],
                 ..*kept
             });
         }
-        naps.skipped += 1;
-        debug_assert!(self.sleeps_rightly(first as usize), "{e} changed while it was skipped");
-        true
+        naps.skipped += if naps.skips { naps.last.outermost(slept) } else { 0 };
+        debug_assert!(self.sleeps_rightly(base[0] as usize), "a part changed while it was skipped");
     }
 
     fn sleeps_rightly(&self, first: usize) -> bool {

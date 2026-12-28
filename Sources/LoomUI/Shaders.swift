@@ -940,7 +940,7 @@ final class LoomShaderState {
     var trippedKey: String { "\(library ?? 0):\(name)" }
 
     @discardableResult
-    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil) -> Bool {
+    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil, uniforms: [Float]? = nil) -> Bool {
         let spec = LoomShaderSpec(v)
         setClock(LoomShaderClock(spec.clock))
         maxFps = spec.clampedFps
@@ -965,7 +965,7 @@ final class LoomShaderState {
         } else if instances != nil {
             setInstances(nil, curve: nil)
         }
-        var packed = LoomShaderState.pack(spec.args, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
+        var packed = uniforms ?? LoomShaderState.pack(spec.args, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
         if let pointer, let index = pointer.shaderArgument {
             LoomShaderArguments.inject(pointer.argument, at: index, into: &packed)
         }
@@ -1630,15 +1630,11 @@ extension LoomLayer {
     func beginShading() -> LoomShaderState {
         if let s = shader { return s }
         let s = LoomShaderState(owner: self)
-        s.contents = super.contents
-        s.background = super.backgroundColor
-        s.borderWidth = super.borderWidth
+        (s.contents, s.background, s.borderWidth) = (super.contents, super.backgroundColor, super.borderWidth)
         for sub in sublayers ?? [] { s.source.addSublayer(sub) }
         s.source.frame = bounds
         shader = s
-        super.contents = nil
-        super.backgroundColor = nil
-        super.borderWidth = 0
+        (super.contents, super.backgroundColor, super.borderWidth) = (nil, nil, 0)
         LoomLayerRedirects.shade(self)
         return s
     }
@@ -1653,9 +1649,7 @@ extension LoomLayer {
         s.dropStill()
         s.dropFrames()
         for sub in s.source.sublayers ?? [] { addSublayer(sub) }
-        super.contents = s.contents
-        super.backgroundColor = s.background
-        super.borderWidth = s.borderWidth
+        (super.contents, super.backgroundColor, super.borderWidth) = (s.contents, s.background, s.borderWidth)
         LoomShaderTicker.shared.remove(s)
     }
 }
@@ -1681,26 +1675,20 @@ extension Renderer {
         return (shadedFrameInRoot(owner, frame: owner.bounds).map { CGRect(origin: CGPoint(x: $0.minX + r.minX, y: $0.minY + r.minY), size: r.size) }) ?? owner.convert(r, to: root)
     }
 
-    func applyShader(_ l: LoomLayer, _ e: Element, _ style: ElementStyle) {
-        let v = style.shader
+    func bindShader(_ l: LoomLayer, _ kind: NodeKind, _ v: Value, packed: [Float]? = nil) {
         guard v != .null else { return l.endShading() }
         let spec = LoomShaderSpec(v), name = spec.name, trusted = trust == .app
         let library = trusted || portableShaders.contains(name) ? shaderLibrary : nil
-        let hasTextures = spec.textures != .null
-        let textures = hasTextures ? LoomShaderTextureSpec.list(spec.textures) : nil
+        let hasTextures = spec.textures != .null, textures = hasTextures ? LoomShaderTextureSpec.list(spec.textures) : nil
         if hasTextures && (!trusted || textures == nil) { return l.endShading() }
         let software = LoomShaders.softwarePasses && LoomSoftwarePasses.accepts(v, name: name)
-        guard !(l is ScrollLayer), !nativeKinds.contains(e.kind),
+        guard !(l is ScrollLayer), !nativeKinds.contains(kind),
               trusted || LoomShaderCode.curated.contains(name) || portableShaders.contains(name),
               software || LoomShaders.isAvailable && !LoomShaders.shared.tripped.contains("\(library ?? 0):\(name)")
                 && (spec.instances != .null ? LoomShaders.shared.instancePipeline(name, library: library, place: spec.place) : LoomShaders.shared.pipeline(name, library: library)) != nil
         else { return l.endShading() }
         let s = l.beginShading()
-        if s.software != software {
-            s.software = software
-            s.dropStill()
-            s.dropFrames()
-        }
+        if s.software != software { s.software = software; s.dropStill(); s.dropFrames() }
         #if DEBUG || LOOM_TEST_CLOCK
         if let clock = (hostView as? LoomView)?.frameClock, clock.manual { s.useManualTime(clock) }
         #endif
@@ -1711,10 +1699,9 @@ extension Renderer {
         }
         s.budget = trusted ? 0.008 : 0.002
         s.trusted = trusted
-        s.host = hostView as? LoomView
-        s.hostRenderer = self
+        s.host = hostView as? LoomView; s.hostRenderer = self
         let curve = l.animating && !CATransaction.disableActions() ? l.curve : nil
-        if !s.update(v, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve) { l.endShading() }
+        if !s.update(v, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve, uniforms: trusted ? packed : nil) { l.endShading() }
     }
 }
 

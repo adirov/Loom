@@ -135,9 +135,6 @@ extension ScrollLayer {
 
     func releaseRate() { if holdsRate { removeAnimation(forKey: LoomLayerScrollMotion.rateHoldKey) } }
 
-    func installFlight(from displacement: CGFloat, at begin: TimeInterval, duration: Double, timing: LoomTiming?, screenRate: Int, bottom: Bool, target: CGFloat) {
-        installNavigation(Self.flight(displacement, begin, duration, timing, screenRate), bottom: bottom, target: target)
-    }
     static func flight(_ displacement: CGFloat, _ begin: Double, _ duration: Double, _ timing: LoomTiming?, _ screenRate: Int) -> CABasicAnimation {
         let a: CABasicAnimation
         if let timing {
@@ -276,7 +273,7 @@ extension ScrollLayer {
         lastOffset = CGPoint(x: -1, y: -1)
     }
 
-    func installReveal(from p0: CGFloat, to target: CGFloat, near: Bool, offset: CGFloat, serial: Int, completion: @escaping () -> Void) {
+    func installReveal(from p0: CGFloat, to target: CGFloat, near: Bool, serial: Int, completion: @escaping () -> Void) {
         let a = LoomRevealMotion.position(near: near)
         let displacement = LoomScrollFlightTiming.revealDisplacement(from: p0, target: target, scale: contentsScale)
         a.fromValue = NSValue(point: CGPoint(x: 0, y: displacement))
@@ -289,7 +286,7 @@ extension ScrollLayer {
             cancelReveal()
             completion()
         }
-        installNavigation(a, bottom: false, target: offset, key: LoomRevealMotion.key + String(serial))
+        installNavigation(a, bottom: false, key: LoomRevealMotion.key + String(serial))
     }
 }
 

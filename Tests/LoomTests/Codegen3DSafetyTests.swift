@@ -149,7 +149,7 @@ final class Codegen3DSafetyTests: XCTestCase {
                 Mesh(.box).body3d(.dynamic, bad: 1)
             }
             """),
-            "unknown body3d argument bad (\(Codegen.body3DLabels.sorted().joined(separator: ", ")))"
+            "unknown body3d argument bad (\(LoomSyntax.body3DLabels.sorted().joined(separator: ", ")))"
         )
         XCTAssertEqual(
             compileErrorMessage("""

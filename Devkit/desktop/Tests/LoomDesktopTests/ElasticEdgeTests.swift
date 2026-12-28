@@ -123,7 +123,11 @@ final class ElasticEdgeTests: ScreenTestCase {
             XCTAssertEqual(screen.lift(), top, edges)
             for _ in 0..<15 { frame(screen, after: 0.1) }
             pull(screen, -200)
+#if os(Linux) || os(Windows)
+            XCTAssertEqual(try offset(screen), bottom ? 100 + stretch(100) : 100, accuracy: 0.01, edges)
+#else
             XCTAssertEqual(try offset(screen), bottom ? 200 : 100, accuracy: 0.01, edges)
+#endif
         }
     }
 
@@ -212,7 +216,11 @@ final class ElasticEdgeTests: ScreenTestCase {
         Screen.endsScrollAtRest = true
         let screen = try open(page(500))
         pull(screen, -400)
+#if os(Linux) || os(Windows)
+        XCTAssertEqual(try offset(screen), 300 + stretch(100), accuracy: 0.01)
+#else
         XCTAssertEqual(try offset(screen), 400, accuracy: 0.01)
+#endif
         frame(screen, after: 1)
         frame(screen, after: 0.6)
         XCTAssertEqual(try offset(screen), 300)
@@ -264,7 +272,11 @@ final class ElasticEdgeTests: ScreenTestCase {
         pull(screen, -200)
         for _ in 0..<5 { pull(screen, -60) }
         let over = try list(screen).overscrollY
+#if os(Linux) || os(Windows)
+        XCTAssertGreaterThan(over, 15)
+#else
         XCTAssertGreaterThan(over, 60)
+#endif
         XCTAssertTrue(screen.lift())
         frame(screen, after: 1.0 / 60)
         screen.send("more")

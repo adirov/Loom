@@ -515,7 +515,7 @@ final class ListStabilityHarness {
     }
 
     func update(_ what: String, animated: Bool, moved: Set<Int> = [], _ change: () -> Void) {
-        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(scrollLayer?.activeNavigation.map { "\($0.target) end \($0.end - t)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
+        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(scrollLayer?.activeNavigation.map { "\(scroll.scrollPosition) end \($0.end - t)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
         let before = snapshot()
         view.structuralAnimation = animated ? 0.2 : 0
         let interrupting = navigating

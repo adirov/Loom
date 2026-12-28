@@ -1,7 +1,7 @@
 use super::frame::Writer;
 use loom_runtime::{
     controls::step_slider::StepSlider,
-    hashing::{Map, WordHasher},
+    hashing::WordHasher,
     layout::tree::Kind,
     model::Value,
     page::Snapshot,
@@ -22,6 +22,7 @@ pub(crate) const TEXT: u32 = 0;
 pub(crate) const PICTURE: u32 = 1;
 pub(crate) const FUNCTION: u32 = 2;
 pub(crate) const BUILTIN: u32 = 3;
+pub(crate) const SYMBOL_AVAILABLE: u8 = 106;
 pub(crate) const IMAGE_SIZE: u8 = 107;
 pub(crate) const REFUSAL: u32 = 4;
 pub(crate) const MEDIA: u32 = 5;
@@ -33,6 +34,8 @@ pub(crate) const BASELINE: u32 = 10;
 pub(crate) const ROW_PREPARE: u32 = 11;
 pub(crate) const TRANSLATION: u32 = 12;
 const IMAGE_DIMENSIONS: u32 = 13;
+const SYMBOL_LOOKUP: u32 = 15;
+pub(super) const LOCALE_FIELDS: u32 = 16;
 pub(super) const LINE_CARETS: u32 = 14;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
@@ -146,14 +149,14 @@ fn hash_value(values: Values<'_>, value: Value, depth: usize, h: &mut WordHasher
 fn inherited_hash(
     page: &Session<'_>,
     start: Option<u32>,
-    cache: &mut Map<u32, Option<(u64, u16)>>,
+    cache: &mut Inherited,
     trail: &mut Vec<u32>,
 ) -> Option<u64> {
     trail.clear();
     let mut next = start;
     let (mut base, mut depth) = (0u64, 0u16);
     while let Some(at) = next {
-        if let Some(&known) = cache.get(&at) {
+        if let Some(known) = cache.get(at) {
             let (hash, known_depth) = known?;
             if usize::from(known_depth) + trail.len() > 511 {
                 return None;
@@ -181,7 +184,7 @@ fn inherited_hash(
                 count += 1;
                 h.write_u16(p.key);
                 if hash_value(page.values(), p.value, 0, &mut h).is_none() {
-                    cache.insert(at, None);
+                    cache.set(at, None);
                     return None;
                 }
             }
@@ -191,42 +194,110 @@ fn inherited_hash(
             h.write_u64(base);
             base = h.finish().max(1);
         }
-        cache.insert(at, Some((base, depth)));
+        cache.set(at, Some((base, depth)));
     }
     Some(base)
 }
 
-pub(crate) fn element_look(
-    page: &Snapshot<'_, '_>,
-    instance: u32,
-    inherited: &mut Map<u32, Option<(u64, u16)>>,
-    trail: &mut Vec<u32>,
-) -> u64 {
+#[derive(Default)]
+struct Inherited {
+    round: u32,
+    known: Vec<(u32, Option<(u64, u16)>)>,
+}
+
+impl Inherited {
+    fn begin(&mut self, count: usize) {
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 {
+            (self.known, self.round) = (Vec::new(), 1);
+        }
+        self.known.resize(count, (0, None));
+    }
+
+    fn get(&self, at: u32) -> Option<Option<(u64, u16)>> {
+        self.known.get(at as usize).filter(|known| known.0 == self.round).map(|known| known.1)
+    }
+
+    fn set(&mut self, at: u32, look: Option<(u64, u16)>) {
+        if let Some(known) = self.known.get_mut(at as usize) {
+            *known = (self.round, look);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Known {
+    described: (u64, u32),
+    own: Option<u64>,
+    whole: Option<(u64, u64)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Looks {
+    session: u64,
+    known: Vec<Known>,
+    inherited: Inherited,
+    trail: Vec<u32>,
+}
+
+impl Looks {
+    pub(crate) fn begin(&mut self, page: &Snapshot<'_, '_>) {
+        if std::mem::replace(&mut self.session, page.session_id) != page.session_id {
+            self.known.clear();
+        }
+        self.inherited.begin(page.session.instances().len());
+    }
+
+    pub(crate) fn of(&mut self, page: &Snapshot<'_, '_>, element: u32, instance: u32) -> u64 {
+        let Some(item) = page.session.instances().get(instance as usize) else { return 1 };
+        let moved = content_override(page, instance);
+        let described = page.layout.described(element).filter(|by| moved.is_none() && by.0 == item.identity.0);
+        let Some(described) = described else {
+            let own = own_look(page, item, moved);
+            return self.whole(page, item, own);
+        };
+        let (at, revision) = (element as usize, page.session.revision());
+        if self.known.len() <= at {
+            self.known.resize(at + 1, Known::default());
+        }
+        let mut known = self.known[at];
+        if known.described != described || known.own.is_none() {
+            known = Known { described, own: own_look(page, item, None), whole: None };
+        }
+        if let Some((_, look)) = known.whole.filter(|whole| whole.0 == revision) {
+            return look;
+        }
+        let look = self.whole(page, item, known.own);
+        self.known[at] = Known { whole: Some((revision, look)), ..known };
+        look
+    }
+
+    fn whole(&mut self, page: &Snapshot<'_, '_>, item: &loom_runtime::session::Instance, own: Option<u64>) -> u64 {
+        let mut h = WordHasher::default();
+        let ok = (|| -> Option<()> {
+            h.write_u64(own?);
+            h.write_u64(inherited_hash(page.session, item.parent, &mut self.inherited, &mut self.trail)?);
+            Some(())
+        })();
+        h.write_u8(u8::from(ok.is_some()));
+        h.finish().max(1)
+    }
+}
+
+fn own_look(page: &Snapshot<'_, '_>, item: &loom_runtime::session::Instance, moved: Option<(u16, Value)>) -> Option<u64> {
     let mut h = WordHasher::default();
-    let ok = (|| -> Option<()> {
-        let item = page.session.instances().get(instance as usize)?;
-        let is_drawn_still = matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image));
-        h.write_u8(item.kind);
-        let mut count = 0u32;
-        for p in item.properties.slice(page.session.properties())? {
-            if p.action.is_none() && !(is_drawn_still && drawn_on_parent(p.key)) {
-                count += 1;
-                h.write_u16(p.key);
-                hash_value(page.session.values(), p.value, 0, &mut h)?;
-            }
-        }
-        if let Some((key, value)) = content_override(page, instance) {
-            count += 1;
-            h.write_u16(key);
-            hash_value(page.session.values(), value, 0, &mut h)?;
-        }
-        h.write_u32(count);
-        let ancestors = inherited_hash(page.session, item.parent, inherited, trail)?;
-        h.write_u64(ancestors);
-        Some(())
-    })();
-    h.write_u8(u8::from(ok.is_some()));
-    h.finish().max(1)
+    let is_drawn_still = matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image));
+    h.write_u8(item.kind);
+    let own = item.properties.slice(page.session.properties())?.iter();
+    let own = own.filter(|p| p.action.is_none() && !(is_drawn_still && drawn_on_parent(p.key))).map(|p| (p.key, p.value));
+    let mut count = 0u32;
+    for (key, value) in own.chain(moved) {
+        count += 1;
+        h.write_u16(key);
+        hash_value(page.session.values(), value, 0, &mut h)?;
+    }
+    h.write_u32(count);
+    Some(h.finish())
 }
 
 static ANSWERS: Mutex<BTreeMap<u64, (bool, Vec<u8>)>> = Mutex::new(BTreeMap::new());
@@ -337,6 +408,15 @@ pub(crate) struct Asker {
 impl Asker {
     pub(crate) fn new(host: u64, call: Call) -> Self {
         Self { host, call }
+    }
+
+    pub(super) fn draws_symbol(&self, name: &str) -> bool {
+        if name.is_empty() || name.len() > 128 {
+            return false;
+        }
+        let mut request = Writer(Vec::new());
+        request.string(name).is_some()
+            && self.ask_with(SYMBOL_LOOKUP, &mut request.0, |reply| Some(reply == [1])) == Some(true)
     }
 
     pub(super) fn image_dimensions(&self, name: &str) -> Option<[f64; 2]> {
@@ -608,6 +688,15 @@ pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut V
     let moved = content_override(page, instance);
     bytes.clear();
     append_rows(page.session, instance, None, moved, turned(page, instance), false, bytes)
+}
+
+pub(crate) fn metal_fill(page: &Session<'_>, spec: Value, arguments: &[[f32; 4]]) -> Option<Vec<u8>> {
+    let mut w = Writer(vec![255]);
+    w.value(page.values(), spec, 0)?;
+    for row in arguments {
+        w.floats(&row.map(f64::from))?;
+    }
+    Some(w.0)
 }
 
 pub(crate) fn counter_text(page: &Snapshot<'_, '_>, instance: u32, text: &str, phase: Option<f64>) -> Option<Vec<u8>> {
@@ -1160,12 +1249,12 @@ pub(crate) mod tests {
             }
         "#), 1);
         crate::with_page_snapshot(page, |s| {
-            let mut inherited = Map::default();
-            let mut trail = Vec::new();
+            let mut looks = Looks::default();
+            looks.begin(&s);
             let [first, moved, different] = [1, 2, 3].map(|at| {
                 let mut bytes = Vec::new();
                 element_into(&s, at, &mut bytes).unwrap();
-                (element_look(&s, at, &mut inherited, &mut trail), bytes)
+                (looks.of(&s, s.layout.element(at as usize).unwrap(), at), bytes)
             });
             assert_ne!(first.0, 0);
             assert_eq!(first, moved);
@@ -1184,19 +1273,20 @@ pub(crate) mod tests {
             .collect();
         let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(4, native));
         assert_eq!(page.state, crate::DONE);
+        let looks = std::cell::RefCell::new(Looks::default());
         let look = |kind: Kind| {
             crate::with_page_snapshot(page.id, |s| {
                 let items = s.session.instances();
-                let mut cache = Map::default();
-                let mut trail = Vec::new();
-                for at in 0..items.len() {
-                    let cached = element_look(&s, at as u32, &mut cache, &mut trail);
-                    let fresh = element_look(&s, at as u32, &mut Map::default(), &mut Vec::new());
+                let mut looks = looks.borrow_mut();
+                looks.begin(&s);
+                for at in (0..items.len() as u32).chain(0..items.len() as u32) {
+                    let cached = looks.of(&s, s.layout.element(at as usize).unwrap(), at);
+                    let mut fresh = Looks::default();
                     assert_ne!(cached, 0);
-                    assert_eq!(cached, fresh);
+                    assert_eq!(cached, fresh.of(&s, s.layout.element(at as usize).unwrap(), at));
                 }
                 let at = items.iter().position(|i| i.kind == kind as u8).unwrap() as u32;
-                element_look(&s, at, &mut cache, &mut trail)
+                looks.of(&s, s.layout.element(at as usize).unwrap(), at)
             })
             .unwrap()
         };
@@ -1392,6 +1482,22 @@ pub(crate) mod tests {
         let refused = super::super::open_hosted(Some(&document), 2, Some(&w.0), Asker::new(99, streamed_host));
         assert_eq!(refused.state, crate::REFUSED);
         assert!(ANSWERS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn symbol_lookup_sends_only_a_bounded_name_and_accepts_one_byte() {
+        extern "C" fn symbols(host: u64, kind: u32, request: u64, _: usize) {
+            if kind != SYMBOL_LOOKUP || with_fast_request(request, |bytes| bytes == b"\x04\0\0\0star") != Some(true) {
+                return;
+            }
+            answer(request, Some(match host { 1 => &[1], 2 => &[1, 0], _ => &[0] }));
+        }
+        let host = Asker::new(1, symbols);
+        assert!(host.draws_symbol("star"));
+        assert!(!host.draws_symbol(""));
+        assert!(!host.draws_symbol(&"x".repeat(129)));
+        assert!(!Asker::new(2, symbols).draws_symbol("star"));
+        assert!(!Asker::new(3, symbols).draws_symbol("star"));
     }
 
     #[test]

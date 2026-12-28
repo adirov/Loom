@@ -1028,6 +1028,12 @@ impl PageLayout {
         }
     }
 
+    pub(super) fn only_wraps(&self, e: u32, kind: Kind) -> bool {
+        let tree = &self.layout.tree;
+        let children = tree.children(e);
+        kind.transparent() && children.len() <= 4 && children.iter().any(|&child| tree.n(child).kids.count > 0)
+    }
+
     pub(super) fn has_inside(&self, e: u32, pinned: &[u32]) -> bool {
         let tree = &self.layout.tree;
         let Some(mut at) = pinned.first().map(|&view| tree.n(view).parent) else { return false };
@@ -1271,7 +1277,9 @@ impl PageLayout {
         self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, scene_seen: NIL, nap: NIL };
+        let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.motions.contains_key(&e);
+        let scene_seen = if only_moved { self.reaches[e as usize].scene_seen } else { NIL };
+        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, scene_seen, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

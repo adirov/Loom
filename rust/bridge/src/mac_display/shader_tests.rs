@@ -72,3 +72,22 @@ fn a_single_identity_blur_binds_its_source_without_a_piece() {
     assert_eq!(layers.iter().map(|n| n.style.flags & LAYER_BLUR != 0).collect::<Vec<_>>(), [true, true, false]);
     assert!(crate::free(display) && crate::free(page));
 }
+
+#[test]
+fn fill_resources_carry_the_rust_program_arguments_and_leave_the_node_addressable() {
+    let page = motion_tests::page(include_str!("../../../runtime/tests/fixtures/shader-update.txt").trim());
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let plates: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 29).collect();
+    assert!(!plates.is_empty());
+    for node in plates {
+        assert_ne!(node.instance, node.resource_instance);
+        let mut bytes = [0; 8192];
+        let reply = crate::page::element_into(page, node.resource_instance, &mut bytes);
+        assert_eq!((reply.state, reply.id, bytes[0]), (crate::DONE, 0, 255));
+        let args = &bytes[reply.length - 32 * 8..reply.length];
+        assert!(args.chunks_exact(8).zip(&node.operands[1..]).all(|(a, v)| a == v.to_le_bytes()));
+    }
+    assert!(crate::free(page));
+}

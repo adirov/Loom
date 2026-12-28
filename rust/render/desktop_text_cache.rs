@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct IdHash(u64);
+struct IdHash(u64);
 
 impl Hasher for IdHash {
     fn finish(&self) -> u64 {
@@ -73,7 +73,7 @@ impl CachedLines {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct FastSignature {
+struct FastSignature {
     session_revision: u64,
     instance: u32,
     kind: u8,
@@ -85,7 +85,7 @@ pub(super) struct FastSignature {
 }
 
 impl FastSignature {
-    pub(super) fn of(key: &TextFastKey) -> Self {
+    fn of(key: &TextFastKey) -> Self {
         Self {
             session_revision: key.session_revision,
             instance: key.instance,
@@ -110,7 +110,7 @@ impl FastSignature {
         }
     }
 
-    pub(super) fn matches(&self, next: &Self, reused_row: bool) -> bool {
+    fn matches(&self, next: &Self, reused_row: bool) -> bool {
         if *self == *next {
             return true;
         }
@@ -286,10 +286,6 @@ impl PreparedTextCache {
         Ok(true)
     }
 
-    pub(super) fn laid(&self, id: u64) -> Option<&[u8]> {
-        (self.scratch_valid && self.scratch_id == id).then_some(self.scratch.as_slice())
-    }
-
     pub(super) fn store(
         &mut self,
         key: &TextLayerKey<'_>,
@@ -414,7 +410,11 @@ fn affects_text(key: u16) -> bool {
 fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
     buf.clear();
     let values = key.values;
+    let mut transition = Value::Null;
     for prop in key.properties.iter().filter(|p| p.action.is_none()) {
+        if prop.key == 149 {
+            transition = prop.value;
+        }
         if prop.key == 131 {
             let is_counter = match prop.value {
                 Value::String(id) => values.string(id).is_ok_and(|s| !s.is_empty()),
@@ -424,6 +424,9 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
                 return false;
             }
         }
+    }
+    if matches!(transition, Value::String(id) if values.string(id) == Ok("textMorph")) {
+        return false;
     }
     let mut encode = || -> Option<()> {
         let fast = &key.fast;

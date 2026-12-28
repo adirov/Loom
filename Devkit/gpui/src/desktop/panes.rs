@@ -617,6 +617,32 @@ mod tests {
     }
 
     #[test]
+    fn every_window_waits_for_its_own_frames() {
+        two(|cx, first, second| {
+            let ask = |cx: &mut TestAppContext, id, window| {
+                loom_host_select_window(id);
+                window::loom_host_redraw();
+                cx.update_window(window, |_, window, cx| window::settle(window, cx)).unwrap();
+            };
+            ask(cx, 0, first);
+            ask(cx, 1, second);
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            let third = cx.open_window(size(px(300.), px(200.)), window::screen_view).into();
+            draw(cx, third);
+            ask(cx, 1, third);
+            cx.advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+            assert_eq!([0, 1].map(|id| loom_window_hidden(id)), [true; 2]);
+            for window in [first, third] {
+                cx.platform().window(window).unwrap().simulate_scheduled_frame();
+            }
+            cx.run_until_parked();
+            assert_eq!([0, 1].map(|id| loom_window_hidden(id)), [false; 2]);
+        });
+    }
+
+    #[test]
     fn a_photo_does_not_shrink_under_a_window_that_still_shows_it() {
         use media::tests::{Photo, is_reading, kept, leave, paint_scaled, wait_until};
         two(|cx, _, second| {

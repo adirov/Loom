@@ -14,6 +14,7 @@ use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
 use super::loops::LoopPart;
+use keep::Place;
 use super::motion::{FRAME, Radii, Shown, ShownShadow, Stage, Tone, Turn};
 use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, Reach, crossing, empty};
 use super::defaults::Named;
@@ -245,6 +246,7 @@ pub struct Scene {
     glass_tints: super::GlassTints,
     pub wake: Option<f64>,
     pub(super) native_loops: bool,
+    pure: std::ops::Range<usize>,
     due: f64,
     drawn: f64,
     still_since: f64,
@@ -536,6 +538,7 @@ impl Scene {
         self.bends = false;
         self.loops.clear();
         self.commands.clear();
+        self.pure = 0..0;
         self.entering_media.clear();
         self.exits.unseen.clear();
         self.front = 0;
@@ -1233,7 +1236,10 @@ impl PageLayout {
         let model = |fx: &Effects| self.model(e, kind, &self.paints[e as usize], fx, own);
         let model = effects.map_or_else(|| model(Effects::empty()), |fx| model(fx));
         self.movers.hands_loops = self.native_loops && !self.movers.shows_exits && !self.movers.clocks.above(&self.layout.tree, e) && self.stands_free(e, own, scope);
-        let (shown, again) = self.moving(e, kind, &model, &stage)?;
+        let is_free = motions.is_none_or(|motions| motions.scrub.is_none());
+        let moving = self.moving(e, kind, &model, &stage);
+        self.movers.visit(e, is_free && moving.as_ref().is_none_or(|(shown, _)| shown.window.is_none()));
+        let (shown, again) = moving?;
         if let Some(again) = again
             && wake.is_none_or(|old| again < old)
             && !(self.quiet_repeat(e, kind, own, scope)
@@ -1245,7 +1251,7 @@ impl PageLayout {
     }
 
     fn stands_free(&self, e: u32, own: Frame, scope: &Scope) -> bool {
-        let plays = |fx: &Effects| fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()).is_some_and(|keys| keys.repeats_plainly());
+        let plays = |fx: &Effects| fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()).is_some_and(|keys| keys.plays_plainly());
         scope.physics.is_none()
             && scope.cube.is_none()
             && self.effects.get(&e).is_some_and(|fx| plays(fx) && fx.tilt().is_none() && fx.soft().is_none())
@@ -1336,6 +1342,10 @@ impl PageLayout {
 
     fn hosts_emitter(&self, kind: Kind, emitter: &super::sparks::Emitter) -> bool {
         self.native_loops && kind == Kind::Particles && self.limits == super::MotionLimits::TRUSTED && emitter.loops_image()
+    }
+
+    pub fn draws_static_meter(&self, element: u32) -> bool {
+        self.effects.get(&element).and_then(|fx| fx.radial()).is_some_and(|meter| meter.draws_static_paths())
     }
 
     pub fn draws_particles(&self, element: u32) -> bool {
@@ -1798,35 +1808,37 @@ impl Traversal<'_> {
             return;
         }
         let roams = self.layout.tree.n(e).has(bit::ROAMS);
-        if roams {
-            into.breaks += 1;
-        }
+        let is_settled = !roams || self.movers.may_rest();
+        into.breaks += usize::from(!is_settled);
         let mut tracked = None;
         if !leaf
             && let Self::Layout(page) = self
             && (into.records || into.keeps)
-            && !roams
+            && is_settled
             && scope.cube.is_none()
             && scope.physics.is_none()
             && !scope.is_shifted()
             && (!kind.transparent() || scope.chosen.is_none() && !page.has_inside(e, scope.pinned))
+            && !page.only_wraps(e, kind)
         {
-            let [left, top, right, bottom] = page.reached(e, 0).sides.map(f64::from);
+            let &Reach { sides, still, .. } = page.reached(e, 0);
+            let [left, top, right, bottom] = if roams { still } else { sides }.map(f64::from);
+            let content = if kind.transparent() { scope.origin } else { [scope.origin[0] + own.x, scope.origin[1] + own.y] };
             let vx = scope.clip.x - scope.origin[0];
             let vy = scope.clip.y - scope.origin[1];
             let view = [vx, vy, vx + scope.clip.width, vy + scope.clip.height];
-            let inside = [left >= view[0] && right <= view[2], top >= view[1] && bottom <= view[3]];
-            if into.keeps && let Some(index) = keep::keep_scene_subtree(page, e, scope, view, inside, into) {
+            let place = [Place::of([left, right], [view[0], view[2]]), Place::of([top, bottom], [view[1], view[3]])];
+            if into.keeps && let Some(index) = keep::keep_scene_subtree(page, e, scope, grid.density(), content, view, place, into) {
                 page.reaches[e as usize].scene_seen = index;
                 return;
             }
             if into.records {
-                tracked = Some((into.snapshot_mark(), view, inside));
+                tracked = Some((into.snapshot_mark(&page.movers), content, view, place));
             }
         }
         self.compose_body(e, kind, own, leaf, name, scope, grid, into);
-        if let Some((mark, view, inside)) = tracked
-            && let Some(index) = into.finish_mark(e, mark, scope.ink, scope.origin, view, inside)
+        if let Some((mark, content, view, place)) = tracked
+            && let Some(index) = into.finish_mark(&self.movers, e, mark, scope.ink, content, view, place)
             && let Self::Layout(page) = self
         {
             page.reaches[e as usize].scene_seen = index;
@@ -2229,7 +2241,6 @@ impl Traversal<'_> {
             || answer.is_some()
             || sign.is_some()
             || self.signs.light(e)
-            || shown.is_some()
             || side.is_some()
             || entrance.is_some()
             || keep_exit
@@ -2237,11 +2248,11 @@ impl Traversal<'_> {
             || !transparent && self.is_fractional(e)
             || self.tabs.shows(e)
             || self.tabs.element() == Some(e)
-            || !self.watched.is_empty() && self.watched.contains_key(&e)
+            || !self.watched.is_empty() && self.swaps_children(e)
             || !self.poses.is_empty() && self.poses.contains_key(&e)
             || self.matching.named(e)
             || effects.is_some_and(|fx| {
-                fx.roams() || fx.shimmer().is_some() || fx.wallpaper().is_some() || fx.spaced().is_some()
+                fx.strays() || fx.shimmer().is_some() || fx.wallpaper().is_some() || fx.spaced().is_some()
                     || fx.shader().is_some() || fx.emitter().is_some() || fx.dust().is_some()
                     || fx.glass().is_some() || fx.glass_group().is_some() || fx.physics().is_some()
                     || fx.camera().is_some() || fx.sprite().is_some() || fx.game_art().is_some()

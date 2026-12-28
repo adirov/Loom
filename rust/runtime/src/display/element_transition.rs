@@ -336,9 +336,9 @@ impl PageLayout {
                 at = self.layout.tree.n(at).parent;
             }
         }
-        if !self.entrances.active.is_empty() {
-            *wake = Some(FRAME);
-        }
+        *wake = self.entrances.active.iter().map(|(&e, moving)| {
+            if self.is_near_view(e, size) { FRAME } else { (moving.end() - stage.time).max(FRAME) }
+        }).reduce(f64::min).or(*wake);
     }
 }
 
@@ -346,6 +346,7 @@ impl PageLayout {
 enum ExitStyle {
     Side(std::sync::Arc<str>, Context),
     Fade(Option<loom_motion::Curve>),
+    OnlyMoved,
 }
 
 #[derive(Clone)]
@@ -366,6 +367,7 @@ impl Departure {
         let m = page.effects.get(&e).and_then(|fx| fx.motions.as_ref());
         self.settled && !page.entrances.active.contains_key(&e) && self.element == page.identity(e) && match &self.style {
             ExitStyle::Fade(_) => false,
+            ExitStyle::OnlyMoved => page.is_dropped_row(e),
             ExitStyle::Side(text, c) => page.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some(&**text))
                 && c.own == m.and_then(|m| m.curve)
                 && c.animation == m.map_or(0., |m| m.duration)
@@ -389,6 +391,7 @@ impl Departure {
 
     fn fading(mut self, curve: loom_motion::Curve) -> Self {
         (self.style, self.branch) = (ExitStyle::Fade(Some(curve)), None);
+        self.lifts = false;
         self
     }
 
@@ -403,6 +406,7 @@ impl Departure {
                 now,
             ),
             ExitStyle::Fade(curve) => Retired::fading(visual, self.motion, curve?, now),
+            ExitStyle::OnlyMoved => None,
         }
     }
 }
@@ -430,6 +434,28 @@ impl PageLayout {
         }
         self.departure(instance, instance, 0.)
             .map(|departure| (departure, None))
+    }
+
+    fn is_dropped_row(&self, e: u32) -> bool {
+        let tree = &self.layout.tree;
+        self.fades_moved_rows() && self.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some("none"))
+            && std::iter::successors(Some(tree.n(e).parent), |&at| Some(tree.n(at).parent))
+                .take_while(|&at| at != NIL)
+                .find(|&at| !tree.n(at).kind.transparent() || tree.is_lazy(at))
+                .is_some_and(|at| tree.is_lazy(at))
+    }
+
+    fn move_departure(&self, e: u32) -> Option<Departure> {
+        let id = self.identity(e);
+        self.is_dropped_row(e).then(|| Departure {
+            element: id,
+            owner: id,
+            motion: self.entrances.active.get(&e).cloned().unwrap_or_default(),
+            settled: !self.entrances.active.contains_key(&e),
+            style: ExitStyle::OnlyMoved,
+            lifts: false,
+            branch: None,
+        })
     }
 
     pub fn departure(&self, instance: usize, removed_root: usize, animation: f64) -> Option<Departure> {

@@ -327,6 +327,16 @@ impl LibraryHost for Library {
     }
 
     fn builtin(&self, opcode: u8, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
+        if self.lookup && uses_locale_fields(opcode) {
+            return Ok(());
+        }
+        if self.lookup && opcode == super::host::SYMBOL_AVAILABLE {
+            let available = match (self.asker, args) {
+                (Some(asker), [Value::String(name)]) => asker.draws_symbol(call.values().string(*name)?),
+                _ => false,
+            };
+            return call.answer(Input::Bool(available));
+        }
         if self.lookup && opcode == super::host::IMAGE_SIZE {
             if let (Some(asker), [Value::String(name)]) = (self.asker, args)
                 && let Some(size) = asker.image_dimensions(call.values().string(*name)?)
@@ -342,8 +352,44 @@ impl LibraryHost for Library {
     }
 }
 
+fn uses_locale_fields(opcode: u8) -> bool {
+    matches!(opcode, 55 | 57 | 87 | 102)
+}
+
+fn locale_fields(
+    asker: Asker,
+    values: Values<'_>,
+    queries: &[Query<'_>],
+) -> Result<FormatBatch> {
+    let mut batch = FormatBatch::default();
+    let limit = || Error::Limit("formatter query");
+    for query in queries {
+        if !uses_locale_fields(query.opcode) {
+            return Err(Error::Unsupported("missing native formatter"));
+        }
+        let mut request = Writer(vec![query.opcode]);
+        let language = [Value::Null, query.arguments.get(1).copied().unwrap_or(Value::Null)];
+        let args = match query.opcode {
+            87 => &[][..],
+            102 => &language[..],
+            _ => query.arguments,
+        };
+        request.count(args.len()).ok_or_else(limit)?;
+        for &arg in args {
+            request.value(values, arg, 0).ok_or_else(limit)?;
+        }
+        asker.ask_with(super::host::LOCALE_FIELDS, &mut request.0, |reply| {
+            packet(reply, |value| Some(batch.push(list(value)?)))
+        }).ok_or(Error::InvalidReference)??;
+    }
+    Ok(batch)
+}
+
 impl FactHost for Library {
     fn formats(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Option<FormatBatch>> {
+        if self.lookup && let Some(asker) = self.asker {
+            return locale_fields(asker, values, queries).map(Some);
+        }
         let answers = self.answers.read().map_err(|_| Error::PageFault)?;
         let limit = || Error::Limit("formatter query");
         let mut batch = FormatBatch::default();

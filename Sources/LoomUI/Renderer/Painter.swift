@@ -1832,7 +1832,7 @@ public final class Painter {
             resolved.pause.follow(animations.pausesLoops(e), at: time)
             let now = resolved.pause.time(at: time - animations.lag)
             shimmer.paint(c, bounds, radii, at: isFixture ? nil : now)
-            if !isFixture, !resolved.pause.isPaused, let next = shimmer.nextFrame(at: now), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
+            if !isFixture, !resolved.pause.isPaused, let next = shimmer.nextFrame(at: now), !c.t.area(bounds).shared(visible).isEmpty { pace(next) }
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }

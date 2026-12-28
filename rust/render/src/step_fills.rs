@@ -21,6 +21,7 @@ use loom_runtime::{display::Step, model::Value};
 
 #[derive(Default)]
 pub struct StepFills {
+    chart_overlay: usize,
     commands: Vec<Command>,
     quads: Vec<Quad>,
     text: Vec<TextLine>,

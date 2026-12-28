@@ -204,6 +204,7 @@ struct OpenConfig {
     host_insets: Option<[f64; 2]>,
     host_rows: Vec<HostRows>,
     wallpaper: Option<(crate::display::HostWallpaper, i64)>,
+    draws_pins: bool,
 }
 
 fn settle_switches(choices: &mut Vec<crate::controls::widgets::ToggleChoice>, session: &Session<'_>) {
@@ -368,7 +369,7 @@ impl<'doc> Page<'doc> {
     ) -> std::result::Result<Self, OpenError> {
         Self::prepare_hosted(
             bytes, trust, initial, streamed, bindings, environment, surface, host_insets, host_rows, wallpaper,
-            false, host,
+            false, false, host,
         )
     }
 
@@ -385,6 +386,7 @@ impl<'doc> Page<'doc> {
         host_rows: Vec<HostRows>,
         wallpaper: (crate::display::HostWallpaper, i64),
         deferred: bool,
+        draws_pins: bool,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
         Self::open_owned_configured(
@@ -403,6 +405,7 @@ impl<'doc> Page<'doc> {
                 host_insets,
                 host_rows,
                 wallpaper: Some(wallpaper),
+                draws_pins,
             },
             host,
         )
@@ -478,6 +481,7 @@ impl<'doc> Page<'doc> {
         if session.has_lazy_rows() {
             layout.reuse_row_buffers();
         }
+        layout.limits.draws_pins = config.draws_pins;
         if config.native_loops {
             layout.set_native_loops(true);
         }
@@ -591,7 +595,10 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn follow_row_moves(&mut self, fades: bool, backdrop: Option<&str>) {
-        self.layout.follow_row_moves(fades, backdrop);
+        if self.layout.follow_row_moves(fades, backdrop) && self.display.drawing().is_some() {
+            self.layout.redraw();
+            self.host_changed = true;
+        }
     }
 
     pub fn set_looks_ahead(&mut self, on: bool) {
@@ -1089,6 +1096,10 @@ impl<'doc> Page<'doc> {
     pub fn position_pins(&mut self, pins: std::collections::HashMap<crate::identity::InstanceId, f64>) -> Result<()> {
         if pins.len() > crate::values::COLLECTION_LIMIT || pins.values().any(|shift| !shift.is_finite()) { return Err(Error::InvalidReference) }
         self.sync_controls()?;
+        if self.layout.limits.draws_pins && self.layout.place_pins(&pins) && self.display.drawing().is_some() {
+            self.layout.redraw();
+            self.host_changed = true;
+        }
         self.interaction.as_mut().ok_or(Error::PageFault)?.view.position_pins(&self.session, &self.layout, pins)
     }
 
@@ -1149,10 +1160,14 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn pointer_route(&mut self, point: Point, press: bool) -> Result<crate::controls::page::PointerRoute> {
+        self.pointer_route_with_reorder(point, press, true)
+    }
+
+    pub fn pointer_route_with_reorder(&mut self, point: Point, press: bool, platform_reorder: bool) -> Result<crate::controls::page::PointerRoute> {
         self.sync_controls()?;
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
-        Ok(scene.pointer_route(&self.session, point, press))
+        Ok(scene.pointer_route(&self.session, point, press, platform_reorder))
     }
 
     pub fn control_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
@@ -2638,7 +2653,7 @@ impl<'doc> Page<'doc> {
                 bars.scrolled = Some((self.layout.identity(e), surface.now));
             }
             if self.looks_ahead {
-                self.layout.look_ahead(e, scroll.distance);
+                self.layout.look_ahead(e, scroll.distance, surface.now - self.surface.now);
             }
         }
         if changed {

@@ -8,7 +8,6 @@ const NEAR: usize = 16;
 const LONGEST: usize = 64;
 const MAX_TURNING: usize = 8;
 const MAX_SHIFT: usize = 8;
-const MAX_GAP: usize = 16;
 const MIN_STILL: usize = 4;
 const MIN_TEXTS: usize = 8;
 const MIN_KEPT: usize = 48;
@@ -155,7 +154,7 @@ impl Scene {
 
 fn is_plain_shape(shape: &Shape) -> bool {
     match shape {
-        Shape::Quad(..) | Shape::Shadow(..) | Shape::Path(..) | Shape::Text(..) | Shape::Image(_) | Shape::Specks(_) => true,
+        Shape::Quad(..) | Shape::Shadow(..) | Shape::Path(..) | Shape::Text(..) | Shape::Image(_) | Shape::Specks(_) | Shape::Turned(_) => true,
         Shape::Masked(inner, _) => is_plain_shape(inner),
         _ => false,
     }
@@ -469,7 +468,7 @@ fn diff_turning(diff: Diff<'_>, scene: &Scene, kept: Option<&Steps>, limit: usiz
                     spans.push(ni..ni);
                     break;
                 }
-                let max_step = rem.min(MAX_GAP).min(new_end - ni);
+                let max_step = rem.min(new_end - ni);
                 let (sync_o, sync_n) = diff.find_sync(oi..old_end, ni..new_end, max_step)?;
                 used += sync_n - ni;
                 spans.push(ni..sync_n);

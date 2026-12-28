@@ -1308,3 +1308,140 @@ fn radial_gradient_keeps_the_first_pixels_when_exposed_at_double_scale() {
     assert!(capture.render(revision, fixture.list()).unwrap().is_none());
     assert!(capture.expose().unwrap() == first);
 }
+
+#[test]
+fn rotated_clip_and_rounded_clip_mask_children_without_error() {
+    let _guard = media::tests::exclusive();
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let rotate = Affine {
+        a: c,
+        b: c,
+        c: -c,
+        d: c,
+        tx: 32. - 32. * c + 32. * c,
+        ty: 32. - 32. * c - 32. * c,
+    };
+    let clip_frame = Frame { x: 20., y: 20., width: 24., height: 24. };
+    let big_quad = Quad {
+        shape: BoxShape {
+            frame: Frame { x: 0., y: 0., width: 64., height: 64. },
+            ..Default::default()
+        },
+        color: 0xff0000ff,
+        ..Default::default()
+    };
+    let layers = [Layer::Transform(rotate), Layer::Clip(clip_frame)];
+    let commands = [
+        Command::Group { layer: 0, children: 2 },
+        Command::Group { layer: 1, children: 1 },
+        Command::Quad(0),
+    ];
+    let quads = [big_quad];
+    let list = DisplayList {
+        commands: &commands,
+        layers: &layers,
+        quads: &quads,
+        ..Default::default()
+    };
+    let mut capture = Capture::open(64., 64., 1.).unwrap();
+    let img = capture
+        .render(Revision { session: 90, display: 1, resources: 1 }, list)
+        .unwrap()
+        .unwrap();
+    assert_eq!(img.get_pixel(32, 32).0, [255, 0, 0, 255]);
+    assert_eq!(img.get_pixel(2, 2).0, [0, 0, 0, 255]);
+    assert_eq!(img.get_pixel(20, 20).0, [0, 0, 0, 255]);
+
+    let rounded_layers = [
+        Layer::Transform(rotate),
+        Layer::RoundedClip(BoxShape {
+            frame: clip_frame,
+            radii: [12.; 4],
+            ..Default::default()
+        }),
+    ];
+    let rounded_list = DisplayList {
+        commands: &commands,
+        layers: &rounded_layers,
+        quads: &quads,
+        ..Default::default()
+    };
+    let rounded = capture
+        .render(Revision { session: 90, display: 2, resources: 1 }, rounded_list)
+        .unwrap()
+        .unwrap();
+    assert_eq!(rounded.get_pixel(32, 32).0, [255, 0, 0, 255]);
+    assert_eq!(rounded.get_pixel(32, 16).0, [0, 0, 0, 255]);
+}
+
+#[test]
+fn rotated_spread_and_inset_shadows_render_without_error() {
+    let _guard = media::tests::exclusive();
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let rotate = Affine {
+        a: c,
+        b: c,
+        c: -c,
+        d: c,
+        tx: 32. - 32. * c + 32. * c,
+        ty: 32. - 32. * c - 32. * c,
+    };
+    let shape = BoxShape {
+        frame: Frame { x: 22., y: 22., width: 20., height: 20. },
+        radii: [4.; 4],
+        ..Default::default()
+    };
+    let layers = [Layer::Transform(rotate)];
+    let commands = [
+        Command::Group { layer: 0, children: 1 },
+        Command::Shadow(0),
+    ];
+    let drop_shadow = [Shadow {
+        shape,
+        offset: [0., 0.],
+        blur: 0.,
+        spread: 6.,
+        inset: false,
+        color: 0x00ff00ff,
+    }];
+    let mut capture = Capture::open(64., 64., 1.).unwrap();
+    let spread_img = capture
+        .render(
+            Revision { session: 91, display: 1, resources: 1 },
+            DisplayList {
+                commands: &commands,
+                layers: &layers,
+                shadows: &drop_shadow,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(spread_img.get_pixel(32, 32).0, [0, 255, 0, 255]);
+    assert_eq!(spread_img.get_pixel(32, 17).0, [0, 255, 0, 255]);
+    assert_eq!(spread_img.get_pixel(2, 2).0, [0, 0, 0, 255]);
+
+    let inset_shadow = [Shadow {
+        shape,
+        offset: [0., 0.],
+        blur: 0.,
+        spread: 4.,
+        inset: true,
+        color: 0x0000ffff,
+    }];
+    let inset_img = capture
+        .render(
+            Revision { session: 91, display: 2, resources: 1 },
+            DisplayList {
+                commands: &commands,
+                layers: &layers,
+                shadows: &inset_shadow,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(inset_img.get_pixel(32, 32).0, [0, 0, 0, 255]);
+    assert_eq!(inset_img.get_pixel(32, 21).0, [0, 0, 255, 255]);
+    assert_eq!(inset_img.get_pixel(2, 2).0, [0, 0, 0, 255]);
+}

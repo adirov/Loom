@@ -12,7 +12,11 @@ extension LoomView {
         let target = position.map { land($0, in: e) } ?? offset
         func finish(after interval: Double) {
             guard let completion else { return }
-            scheduleScrollCompletion(interval) { [weak e] in completion(e.map { LoomScrollNavigationPlan.isSettled($0.scrollPosition, target: target) } ?? false) }
+            scheduleScrollCompletion(interval) { [weak self, weak e] in
+                guard let self, let e else { return completion(false) }
+                let place = self.rustScrollSurface ? nil : position?.row.place(in: e, of: self.runtime)
+                completion(LoomScrollNavigationPlan.isSettled(e.scrollPosition, target: place.map { $0.target ?? e.scrollPosition } ?? target))
+            }
         }
         let decision = loomRustControls ? loom_scroll_decision(target, old, animated, duration) : nil
         let by = decision.map { CGFloat($0.moveBy) } ?? (target - old), fly = decision?.fly ?? (animated && duration > 0 && target != old)
@@ -42,14 +46,14 @@ extension LoomView {
             layer.cancelReveal(); layer.dropResiduals()
             layer.extendTrail(plan.farFrom, target, until: layer.localTime + duration + LoomScrollNavigationPlan.trailPadding)
         }
-        installScrollFlight(layer, bottom: plan.isBottomTarget, target: e.scrollPosition, from: plan.startPosition(far: far), to: -target, duration: duration, timing: explicitTiming)
+        installScrollFlight(layer, bottom: plan.isBottomTarget, from: plan.startPosition(far: far), to: -target, duration: duration, timing: explicitTiming)
         finish(after: duration)
     }
-    func installScrollFlight(_ layer: ScrollLayer, bottom: Bool, target: CGFloat, from: CGFloat, to: CGFloat, duration: Double, timing: LoomTiming?, deadline: TimeInterval? = nil) {
+    func installScrollFlight(_ layer: ScrollLayer, bottom: Bool, from: CGFloat, to: CGFloat, duration: Double, timing: LoomTiming?, deadline: TimeInterval? = nil) {
         let displacement = LoomScrollNavigationPlan.displacement(from: from, to: to, contentsScale: layer.contentsScale)
         let now = layer.localTime, remaining = LoomScrollNavigationPlan.remainingDuration(deadline: deadline, now: now, fallbackDuration: duration)
         guard LoomScrollMotionPlan.shouldInstallFlight(displacement: displacement, remaining: remaining) else { return }
-        layer.installFlight(from: displacement, at: now, duration: remaining, timing: timing, screenRate: LoomScrollMotionPlan.resolvedScreenRate(screenRate), bottom: bottom, target: target)
+        layer.installNavigation(ScrollLayer.flight(displacement, now, remaining, timing, LoomScrollMotionPlan.resolvedScreenRate(screenRate)), bottom: bottom)
         if !rowPinFollowers.isEmpty { notePinnedRowsGlide() }
     }
     public func scrollFlight(of e: Element) -> (from: CGFloat, remaining: Double)? {

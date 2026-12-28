@@ -367,6 +367,10 @@ public struct LoomKeyframes: Hashable {
     public var maskCircular = false
     public var maskInverted = false
 
+    var onlyMovesLayer: Bool {
+        colors.isEmpty && lists.isEmpty && params.isEmpty && events.isEmpty && copies == nil && values.keys.allSatisfy { ["opacity", "scale", "scaleX", "scaleY", "rotation", "x", "y"].contains($0) }
+    }
+
     public var curve: String {
         if case let .named(n) = timing { return n }
         return "bezier"

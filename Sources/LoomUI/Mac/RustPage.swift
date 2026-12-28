@@ -28,14 +28,14 @@ package protocol LoomPageAudio: LoomPageScene {
 }
 
 extension LoomRustReader {
-    mutating func readLeaf(into style: inout Style, keepsRounding: Bool = false) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
+    mutating func readLeaf(into style: inout Style, keeping kept: LoomRustSpans? = nil, keepsRounding: Bool = false) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
         guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let own = count() else { return nil }
         for _ in 0 ..< own {
             guard let code = integer(2) else { return nil }
             guard let key = PropKey(rawValue: UInt16(code)), kind == .searchField || !Element.isBoxKey(key) || (keepsRounding && key == .cornerRadius) || (kind == .radialProgress && key == .background) else {
                 guard skipValue() else { return nil }; continue
             }
-            guard let v = value() else { return nil }
+            guard let v = key == .spans && kept != nil ? spans(kept!) : value() else { return nil }
             if key == .binding { style.apply(.value, v); if kind == .text || kind == .textField || kind.isFieldInput { style.apply(.text, v) } }
             else if key != .svg { style.apply(key, v) }
         }
@@ -127,8 +127,7 @@ final class LoomRustSession: LoomPageSession {
         guard let session = hosts[host]?.session, let runtime = session.runtime else { return }
         var bytes = [UInt8](repeating: 0, count: length)
         guard LoomRustRead(request, &bytes, length) else { return }
-        var reader = LoomRustReader(bytes)
-        var answer: [UInt8]?
+        var reader = LoomRustReader(bytes), answer: [UInt8]?
         switch kind {
         case 2:
             guard let name = reader.text(), let args = reader.values() else { return }
@@ -142,22 +141,23 @@ final class LoomRustSession: LoomPageSession {
             let message = String(decoding: bytes, as: UTF8.self)
             if let owner = session.owner { owner.reason = message } else { NSLog("Loom page session %@", message) }
         case 12: answer = runtime.environment.map { Array($0.localized(String(decoding: bytes, as: UTF8.self)).utf8) }
+        case 16:
+            guard let fn = reader.byte().flatMap(Builtin.init(rawValue:)), let args = reader.values(),
+                  let fields = LoomLocaleFormatters.nativeFields(fn, arguments: args, environment: runtime.environment) else { return }
+            answer = LoomRustPacket(.list(fields)).bytes
+        case 15: answer = reader.text().map { [(runtime.environment?.drawsSymbol($0) ?? LoomSymbolAvailability.isAvailable($0)) ? 1 : 0] }
         case 13: answer = reader.text().flatMap { runtime.imageSizes?($0) ?? runtime.environment?.imageSize($0) }.map(LoomRustPacket.size)
         case 11:
             guard let node = reader.count().flatMap(Int32.init(exactly:)), let id = reader.integer(8), let key = reader.value(), let item = reader.value() else { return }
             answer = [runtime.preparePageRow(id, node: node, key: key, item: item) ? 1 : 0]
         case 7, 9:
             guard let slot = reader.count(), let start = reader.count(), let count = reader.count(), reader.isAtEnd, runtime.document.state.indices.contains(slot) else { return }
-            if kind == 9, count == 0 {
-                if start == 0 {
-                    guard case let .list(items) = runtime.slotValue(slot), let data = LoomRustPacket.snapshot(items) else { return }
-                    session.snapshots[slot] = items
-                    answer = data
-                } else {
-                    guard let items = session.snapshots[slot], LoomRustPacket.column(items, start - 1, into: &session.chunks) else { return }
-                    _ = LoomRustReply(request, session.chunks, session.chunks.count)
-                    return
-                }
+            if kind == 9, count == 0, start == 0 {
+                guard case let .list(items) = runtime.slotValue(slot), let data = LoomRustPacket.snapshot(items) else { return }
+                session.snapshots[slot] = items; answer = data
+            } else if kind == 9, count == 0 {
+                guard let items = session.snapshots[slot], LoomRustPacket.column(items, start - 1, into: &session.chunks) else { return }
+                _ = LoomRustReply(request, session.chunks, session.chunks.count)
             } else {
                 if kind == 7 { session.snapshots[slot] = nil }
                 let source = kind == 7 ? runtime.slotValue(slot) : session.snapshots[slot].map(Value.list)
@@ -563,7 +563,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
     fileprivate func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
         switch kind {
-        case 0, 1, 10: return view.textSystem.measurement(kind, request)
+        case 0, 1, 10: return view.textSystem.measurement(kind, request, keeping: keptSpans)
         case 14:
             var style = Style()
             guard let leaf = request.readLeaf(into: &style), style.rawText.utf16.count <= 128 else { return nil }
@@ -634,6 +634,8 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         default: return nil
         }
     }
+
+    private let keptSpans = LoomRustSpans()
 
     private func directLeaf(_ kind: LoomMacResource, _ s: borrowing Style, _ font: FontSpec, _ foreground: ColorRef?, _ size: CGSize) -> Any? {
         let scale = view.renderer.scale, theme = view.renderer.theme
@@ -769,6 +771,17 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             return host(Element.hostedTarget(previous, node: Int32(index), props: node.props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: node.kind), layer)
         }
         if let cached { return cached }
+        if kind == .shader, raw.first == 255 {
+            guard reader.byte() != nil, let spec = reader.value() else { return nil }
+            let args = (0 ..< 32).compactMap { _ in reader.double().map(Float.init) }
+            guard args.count == 32, reader.isAtEnd else { return nil }
+            let layer = old?.layer as? LoomLayer ?? LoomLayer(), renderer = view.renderer
+            layer.bounds.size = frame.size; layer.contentsScale = renderer.scale
+            renderer.bindShader(layer, .rect, spec, packed: args)
+            layer.shader?.inputs?.refresh(); layer.shader?.refresh()
+            drawn[id] = Drawn(request: owned ?? Array(raw[..<count]), size: frame.size, theme: theme, scale: renderer.scale, elements: [], renderer: renderer, layer: layer)
+            return layer
+        }
         var leaf = reader
         if kind == .control, raw.first == NodeKind.particles.rawValue, let element = leaf.hostedLeaf(size: frame.size), !LoomParticles.usesSpriteKit(element) {
             let layer = old?.layer as? LoomLayer ?? LoomLayer()
@@ -799,7 +812,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             return layer
         }
         var fast = reader, style = Style()
-        if kind == .text || kind == .picture, let leaf = fast.readLeaf(into: &style) {
+        if kind == .text || kind == .picture, let leaf = fast.readLeaf(into: &style, keeping: keptSpans) {
             if let paint = directLeaf(kind, style, leaf.font, leaf.foreground, frame.size) {
                 if !drawn.isEmpty, let old = drawn.removeValue(forKey: id) { clear(old) }
                 return paint
@@ -1880,6 +1893,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             fieldLayers[key] = nil; view.renderer.controls[key] = nil; layer.owner = nil; inputsChanged = true
             return
         }
+        if let layer = old.layer as? LoomLayer, layer.shader != nil { layer.endShading(); return }
         if let group = (old.layer as? LoomLayer)?.surface?.glassGroup { old.renderer.recycleGlassGroup(group); return }
         if old.elements.count > 0, !(old.layer is LoomLayer) { return releaseGlass(old) }
         if let layer = old.layer as? LoomLayer {

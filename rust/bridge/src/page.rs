@@ -1120,6 +1120,10 @@ pub(crate) fn open_hosted(
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
+                let (mode, draws_pins) = match mode {
+                    [Input::Text("drawsPins")] => (&[][..], true),
+                    _ => (mode, false),
+                };
                 let (deferred, lookup) = match mode {
                     [] => (false, false),
                     [Input::Bool(true)] => (true, false),
@@ -1228,6 +1232,7 @@ pub(crate) fn open_hosted(
                     rows,
                     (backdrop, phase),
                     deferred,
+                    draws_pins,
                     &mut metrics,
                 );
                 Some(page.map(|page| LivePage {

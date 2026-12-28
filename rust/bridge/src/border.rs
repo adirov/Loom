@@ -1439,6 +1439,36 @@ extern "C" fn loom_charts_pie_lives(lives: *mut Life, count: usize) -> u32 {
     fill(no_input(), 0, lives, count, |_, lives| charts::pie_lives(lives))
 }
 
+impl Number for text_tools::LoomPieceGlyph {}
+impl Number for text_tools::LoomPieceSpan {}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_piece(
+    glyphs: *const text_tools::LoomPieceGlyph,
+    count: usize,
+    start: i64,
+    end: i64,
+    slabs: bool,
+    token: bool,
+    edge: f64,
+    spans: *mut text_tools::LoomPieceSpan,
+) -> usize {
+    let mut used = 0;
+    let state = fill(glyphs, count, spans, count, |glyphs, spans| {
+        used = text_tools::piece(glyphs, start..end, slabs, token, edge, spans);
+        true
+    });
+    if state == DONE { used } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_piece_clip(
+    left: f64, right: f64, edge: f64, origin: f64, scale: f64, offset: f64,
+    inverse: f64, underline: bool, y: f64, height: f64,
+) -> text_tools::LoomPieceClip {
+    text_tools::piece_clip(left, right, edge, origin, scale, offset, inverse, underline, y, height)
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_window(
     old: *const u16,

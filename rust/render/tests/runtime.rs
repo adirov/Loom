@@ -2956,7 +2956,7 @@ fn a_shimmer_draws_the_band_before_the_outside_and_rests_between_sweeps() {
             }
             page.set_native_loops();
             let shot = page.step(&[], &[], surface(3.4), &mut Room).unwrap();
-            assert_eq!(shot.display.drawing().unwrap().missing.len(), 1);
+            assert!(shot.display.drawing().unwrap().missing.is_empty());
         }
     }
 }
@@ -3094,7 +3094,7 @@ fn a_light_wakes_the_page_only_when_the_display_does_not_move_it() {
         assert_eq!(moves(clear, ", vertical: true", true, now), (true, false), "{now}");
     }
     assert_eq!(moves(clear, ", static: true", true, 2.9), (true, false));
-    assert_eq!(moves(gray, ", outside: \"#ff0000\"", true, 1.3), (true, true));
+    assert_eq!(moves(gray, ", outside: \"#ff0000\"", true, 1.3), (true, false));
 }
 
 #[test]
@@ -6816,6 +6816,7 @@ fn a_press_on_a_movable_row_belongs_to_the_row_drag() {
             let _ = page.snapshot().unwrap();
             for point in [Point { x: 10., y: 20. }, Point { x: 100., y: 60. }] {
                 assert_eq!(page.needs_platform_pointer(point, true).unwrap(), belongs, "{stack} {moved}");
+                assert!(matches!(page.pointer_route_with_reorder(point, true, false).unwrap(), loom_runtime::controls::page::PointerRoute::Page));
                 assert!(!page.needs_platform_pointer(point, false).unwrap(), "{stack} {moved}");
             }
         }
@@ -7339,6 +7340,33 @@ fn area_chart_fades_to_the_plot_floor_before_stroking_the_series() {
     assert_eq!(stops[1].color & 255, 0);
     assert_eq!(stops[1].color >> 8, list.paths[1].color >> 8);
     assert!(chart.stroke_preview(bounds, 2., false).unwrap().is_some());
+}
+
+#[test]
+fn chart_grid_lines_keep_their_place_in_the_chart_when_it_moves() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r#"Chart(type: .line, series: [["id": "visits", "values": [100, 250, 130, 90]]], x: [1, 2, 3, 4])"#);
+    for backing in [1., 1.25, 1.5, 2.] {
+        let surface = Surface { viewport: Size { width: 200., height: 160. }, grid: loom_runtime::display::Grid { factor: 1., backing }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let drawing = snap.display.drawing().unwrap();
+        let chart = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+        let lines = |y| {
+            let bounds = Frame { x: 0., y, width: 200., height: 160. };
+            let label = |_: &str, _, _| Ok(Label { block: 1, width: 10., height: 12., ascent: 9. });
+            let drawing = StepFills::step_chart(&chart, &snap, bounds, label).unwrap().unwrap();
+            drawing.list().quads.iter().map(|quad| quad.shape.frame.y - y).collect::<Vec<_>>()
+        };
+        let still = lines(0.);
+        assert!(still.len() > 2);
+        for y in [0.2, 0.5, 13.3, 61.6] {
+            let moved = lines(y);
+            assert_eq!(moved.len(), still.len());
+            assert!(moved.iter().zip(&still).all(|(a, b)| (a - b).abs() < 1e-9), "{backing}x at {y}: {moved:?} {still:?}");
+        }
+    }
 }
 
 #[test]

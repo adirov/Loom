@@ -16,6 +16,7 @@ final class RustHostedPage {
 
     private let host: UInt64, clock: Clock
     private var page: LoomBridgeObject?, opening: Opening?, surface: Surface?
+    private var pins: [UInt64: Element] = [:], pinShifts: [UInt64: CGFloat] = [:], pinEntriesRead: [LoomRowPinEntry]?
     private weak var runtime: LoomRuntime?
     private var type: Typesetter?
     private(set) var reason: String?, isMoving = false, deadline = Double.infinity
@@ -72,6 +73,7 @@ final class RustHostedPage {
         let events = runtime.takeRustEvents()
         if events.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
         surface = nextSurface
+        pinEntriesRead = nil
         let packet = Self.packet(.list([.list(values(nextSurface)), .list([]), .list(events), .list([])]))
         reason = nil
         let answer = page.use { loom_page_advance($0, packet, packet.count) }
@@ -87,6 +89,7 @@ final class RustHostedPage {
         now = clock.now
         let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(modifiers))]
         let packet = Self.packet(.list([.list(values(surface)), .list([]), .list(at), .list(events.map { .list($0) })]))
+        pinEntriesRead = nil
         guard let data = try? page.use({ loom_page_input($0, packet, packet.count) }).bytes() else { return nil }
         _ = readMotion()
         return data
@@ -111,13 +114,14 @@ final class RustHostedPage {
 
     private func open(_ runtime: LoomRuntime, _ palette: Palette, _ trust: LoomTrust, _ surface: Surface) -> Bool {
         page = nil
+        (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
         reason = nil
         self.surface = surface
         let document = [UInt8](runtime.document.withoutBehaviour().encoded())
         var colors: [String: Value] = [:]
         for (name, ink) in palette.colors { colors[name] = .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }
         runtime.setRustSync(true)
-        let packet = Self.packet(.list([.list(values(surface)), .list(bindings(runtime, trust)), .list(runtime.slots.enumerated().map { .list([.int($0.offset), $0.element]) }), .record(colors), .null]))
+        let packet = Self.packet(.list([.list(values(surface)), .list(bindings(runtime, trust)), .list(runtime.slots.enumerated().map { .list([.int($0.offset), $0.element]) }), .record(colors), .null, .string("drawsPins")]))
         page = try? LoomBridgeObject(loom_page_open_hosted(document, document.count, UInt32(trust.rawValue), packet, packet.count, host, Self.ask))
         guard page != nil else {
             reason = reason ?? "open refused"
@@ -130,6 +134,41 @@ final class RustHostedPage {
     private func sendRowRules() {
         let packet = Array("LPS1".utf8) + Self.packet(.list([.string("rowMoves"), .int(rowRules.fades ? 1 : 0), rowRules.backdrop.map { .string($0) } ?? .null]))
         _ = try? page?.use { loom_page_advance($0, packet, packet.count) }.bytes()
+        if rowRules.fades { _ = tick() }
+    }
+
+    func pinEntries() -> [LoomRowPinEntry]? {
+        if let pinEntriesRead { return pinEntriesRead }
+        guard var reader = observe([.string("pinEntries")]), let count = reader.count() else { return nil }
+        var entries: [LoomRowPinEntry] = [], next: [UInt64: Element] = [:]
+        for _ in 0..<count {
+            guard let id = reader.integer(8), let node = reader.integer(4), reader.integer(4) != nil, let frame = reader.rect(), let raw = reader.value() else { return nil }
+            guard let spec = LoomRowPinSpec(raw) else { continue }
+            let element = Element.pinned(pins[id], node: Int32(truncatingIfNeeded: node), spec: raw, frame: frame)
+            next[id] = element
+            entries.append((element, spec, 0))
+        }
+        (pins, pinEntriesRead) = (next, entries)
+        return entries
+    }
+
+    func placePins(_ shift: (Element) -> CGFloat?) -> Bool {
+        let shifts = pins.compactMapValues(shift)
+        guard shifts != pinShifts else { return true }
+        let values = shifts.map { Value.list([.int(Int(bitPattern: UInt($0.key))), .double($0.value)]) }
+        guard observe([.string("positionPins"), .list(values)]) != nil else { return false }
+        pinShifts = shifts
+        return tick()
+    }
+
+    private func tick() -> Bool {
+        let packet = Array("LPI0".utf8) + (0..<8).map { UInt8(truncatingIfNeeded: now.bitPattern >> (8 * $0)) }
+        return page?.use { loom_page_advance($0, packet, packet.count) }.state == LOOM_BRIDGE_DONE && readMotion()
+    }
+
+    private func observe(_ command: [Value]) -> LoomRustReader? {
+        let packet = Self.packet(.list(command))
+        return (try? page?.use { loom_page_observe($0, packet, packet.count) }.bytes()).map { LoomRustReader($0) }
     }
 
     private func readMotion() -> Bool {
@@ -216,7 +255,9 @@ extension Screen {
         hostedPage = held
         held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, backdrop: session.hostRules.moveBackdrop)
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0)
-        guard held.update(runtime, palette: theme, type: type, trust: trust, size: size, scale: scale, time: time, flags: flags) else { return refuse(held.reason ?? "page refused") }
+        let step = { held.update(runtime, palette: self.theme, type: self.type, trust: self.trust, size: size, scale: scale, time: time, flags: flags) }
+        guard step() else { return refuse(held.reason ?? "page refused") }
+        if let pins = painter.rowPins, !pins.update(self, on: held, again: step) { return refuse(held.reason ?? "pinned views") }
         return nil
     }
 

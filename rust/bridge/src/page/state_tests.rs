@@ -191,6 +191,37 @@ fn a_corrected_library_reply_reaches_the_properties_that_kept_the_old_one() {
 }
 
 #[test]
+fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
+    extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
+        if kind != host::LOCALE_FIELDS { return }
+        let fields = host::with_fast_request(request, |bytes| match bytes {
+            [55, ..] => vec![text("1 250")],
+            [57, ..] => vec![text("Jan 01")],
+            [87, 0, 0, 0, 0] => vec![text(","), text(" ")],
+            [102, 2, 0, 0, 0, 0, 0] => vec![text(",")],
+            _ => vec![],
+        });
+        if let Some(fields) = fields {
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&fields)].concat()));
+        }
+    }
+    let document = motion_tests::test_document(r#"
+        state n = 1250
+        VStack {
+            Rect().height(formatNumber(n) == "1 250" ? 10 : 0)
+            Rect().height(formatDate(n, "MMMdd") == "Jan 01" ? 20 : 0)
+            Rect().height(formatUnits(n, 2) == "12,5" ? 30 : 0)
+            Rect().height(formatCompactNumber(n) == "1,2K" ? 40 : 0)
+        }
+    "#);
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    let answer = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, locale));
+    assert_eq!(answer.state, crate::DONE);
+    assert_eq!(heights(answer.id), [10., 20., 30., 40.]);
+    assert!(crate::free(answer.id));
+}
+
+#[test]
 fn a_page_keeps_the_answers_of_the_app_until_the_app_refreshes_it() {
     static HEIGHT: AtomicUsize = AtomicUsize::new(15);
     extern "C" fn call(_: u64, kind: u32, request: u64, _: usize) {

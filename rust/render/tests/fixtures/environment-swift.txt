@@ -63,14 +63,14 @@ glide
 bottom
 0:open | light/ltr/1x | - | - | list=0,0,80,64 | scroll=0,0,80,576 | yes | -
 50:bottom | light/ltr/1x | - | - | list=0,0,80,64 | scroll=0,512,80,576 | yes | -
-100:over | light/ltr/1x | - | - | list=0,0,80,64 | scroll=0,560,80,576 | yes | -
-120:dark | dark/ltr/1x | - | - | list=0,0,80,64 | scroll=0,560,80,576 | no | -
-140:rtl | dark/rtl/1x | - | - | list=0,0,80,64 | scroll=0,560,80,576 | no | -
-160:double | dark/rtl/2x | - | - | list=0,0,80,64 | scroll=0,560,80,576 | yes | -
-180:release | dark/rtl/2x | - | - | list=0,0,80,64 | scroll=0,560,80,576 | no | -
-230:tick | dark/rtl/2x | - | - | list=0,0,80,64 | scroll=0,538,80,576 | yes | -
-230:light | light/rtl/2x | - | - | list=0,0,80,64 | scroll=0,538,80,576 | yes | -
-280:tick | light/rtl/2x | - | - | list=0,0,80,64 | scroll=0,526,80,576 | no | -
+100:over | light/ltr/1x | - | - | list=0,0,80,64 | scroll=0,560,80,576 or on Linux and Windows scroll=0,515,80,576 | yes | -
+120:dark | dark/ltr/1x | - | - | list=0,0,80,64 | scroll=0,560,80,576 or on Linux and Windows scroll=0,515,80,576 | no | -
+140:rtl | dark/rtl/1x | - | - | list=0,0,80,64 | scroll=0,560,80,576 or on Linux and Windows scroll=0,515,80,576 | no | -
+160:double | dark/rtl/2x | - | - | list=0,0,80,64 | scroll=0,560,80,576 or on Linux and Windows scroll=0,515,80,576 | yes | -
+180:release | dark/rtl/2x | - | - | list=0,0,80,64 | scroll=0,560,80,576 or on Linux and Windows scroll=0,515,80,576 | no | -
+230:tick | dark/rtl/2x | - | - | list=0,0,80,64 | scroll=0,538,80,576 or on Linux and Windows scroll=0,514,80,576 | yes | -
+230:light | light/rtl/2x | - | - | list=0,0,80,64 | scroll=0,538,80,576 or on Linux and Windows scroll=0,514,80,576 | yes | -
+280:tick | light/rtl/2x | - | - | list=0,0,80,64 | scroll=0,526,80,576 or on Linux and Windows scroll=0,513,80,576 | no | -
 1400:tick | light/rtl/2x | - | - | list=0,0,80,64 | scroll=0,512,80,576 | no | -
 2400:frame | light/rtl/2x | - | - | list=0,0,80,64 | scroll=0,512,80,576 | no | -
 3400:frame | light/rtl/2x | - | - | list=0,0,80,64 | scroll=0,512,80,576 | no | -

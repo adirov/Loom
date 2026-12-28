@@ -40,7 +40,7 @@ impl Scene<'_> {
             || (at + 1..instances.len() as u32).any(|inside| glass(inside, "ancestorPress") && above(inside).any(|outer| outer == at))
     }
 
-    pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool) -> PointerRoute {
+    pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool, platform_reorder: bool) -> PointerRoute {
         let mut walk = super::hit::HitWalk::default();
         if press && self.bar_at(&mut walk, point).is_some() {
             return PointerRoute::Platform;
@@ -66,10 +66,10 @@ impl Scene<'_> {
                 if t.control.interactive() && (instances[hit.instance as usize].kind == Element::Media as u8 || self.touches_glass(session, hit.instance)) {
                     return true;
                 }
-                for at in std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent) {
-                    if props(at).iter().any(|p| p.key == 114 && p.action.is_some()) {
-                        return true;
-                    }
+                if platform_reorder && std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent)
+                    .any(|at| props(at).iter().any(|p| p.key == 114 && p.action.is_some()))
+                {
+                    return true;
                 }
                 if props(hit.instance).iter().any(|p| match p.key {
                     288 => p.value == Value::Null || values.truth(p.value).unwrap_or(false),
@@ -1076,7 +1076,7 @@ impl ControlPage {
                 let slot = self.poses.len() as u32;
                 node.pose = Some(slot);
                 self.paths.push(Ridden { slot, element: e, own });
-                self.poses.push(super::pose::on_path(page.path_shift(e), n.frame, own));
+                self.poses.push(super::pose::on_path(page.scroll_shift(e), n.frame, own));
             }
             if let Some(face) = page.resting_cube_side(e) {
                 node.pose = Some(self.poses.len() as u32);
@@ -1307,7 +1307,7 @@ impl ControlPage {
     fn follow_paths(&mut self, page: &PageLayout) {
         for path in &self.paths {
             let frame = page.layout.tree.n(path.element).frame;
-            self.poses[path.slot as usize] = super::pose::on_path(page.path_shift(path.element), frame, path.own);
+            self.poses[path.slot as usize] = super::pose::on_path(page.scroll_shift(path.element), frame, path.own);
         }
     }
 

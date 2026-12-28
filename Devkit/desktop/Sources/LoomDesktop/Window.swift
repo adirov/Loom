@@ -72,8 +72,10 @@ enum Desktop {
         GlassHost.capturing = options.shot != nil
         PressFades.areInstant = options.shot != nil
         Screen.rustWheelRolls = options.shot == nil
+        Screen.rollsWheel = options.shot == nil
         defer {
             Shot.end()
+            Screen.rollsWheel = false
             PressFades.areInstant = false
         }
         if let shot = options.shot {
@@ -127,7 +129,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     #if os(Android)
     Desktop.stage?.window.coveredHeight = CGFloat(loom_host_content_inset_bottom())
     #endif
-    Desktop.size = size
+    Desktop.window.size = size
     SystemDisplay.followRenderer()
     RenderWindows.parts[RenderWindows.current.id] = nil
     if let draw = Desktop.draw { return draw(Double(scale)) }
@@ -135,8 +137,8 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Shot.advance(to: now)
     Desktop.drawsFrames = true
     RenderWindows.followFocus()
-    Desktop.window.glide(at: now)
     Desktop.stepFrames()
+    Desktop.window.glide(at: now)
     PointerLock.frame(scale: Double(scale))
     Desktop.documents?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)

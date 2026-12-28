@@ -3,6 +3,7 @@ use crate::number::{max, min};
 const HEIGHT_TOLERANCE: f64 = 0.0001;
 const UNBOUNDED_GROWTH: f64 = 998.999_999_999_999_1;
 const LINEAR_FACTOR: f64 = 20.0;
+const UNRESISTED_TICK_LIMIT: f64 = 40.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandGeometry {
@@ -142,7 +143,8 @@ impl RubberBand {
                     self.overflow = moved - inside;
                     moved = inside;
                 } else {
-                    stretches = moved > 0.0;
+                    stretches = moved > 0.0
+                        || cfg!(any(target_os = "linux", target_os = "windows")) && moved.abs() > UNRESISTED_TICK_LIMIT;
                 }
             }
         }

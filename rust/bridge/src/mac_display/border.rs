@@ -8,6 +8,10 @@ extern "C" fn loom_ca_open() -> LoomBridgeAnswer {
     catch_unwind(open).unwrap_or(FAILED_ANSWER)
 }
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_open_direct() -> LoomBridgeAnswer {
+    catch_unwind(|| super::open_with_controls(true)).unwrap_or(FAILED_ANSWER)
+}
+#[unsafe(no_mangle)]
 extern "C" fn loom_ca_present(
     handle: u64,
     page: u64,

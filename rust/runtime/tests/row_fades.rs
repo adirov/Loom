@@ -415,3 +415,46 @@ fn only_a_row_that_a_move_brings_in_has_a_backdrop() {
         assert!(moved.iter().all(|step| step.1.is_empty()));
     }
 }
+
+fn seen(bytes: &[u8], look: (bool, Option<&str>), steps: &[&str]) -> Vec<(Vec<Command>, Vec<String>)> {
+    let mut surface = surface(false, 1.);
+    let mut page = open(bytes, "plain", surface);
+    page.follow_row_moves(look.0, look.1);
+    page.step(&[], &[], surface, &mut Host).unwrap();
+    let drawn = steps.iter().map(|step| {
+        play(&mut page, step, &mut surface);
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let leaving = scene.exits.samples.iter().map(|sample| {
+            let (pose, by) = sample.since(None);
+            format!("{} {:?} {:?} {by:?} {}", sample.id, sample.before, sample.scope, pose.opacity)
+        });
+        (scene.commands.clone(), leaving.collect())
+    });
+    drawn.collect()
+}
+
+#[test]
+fn a_row_that_a_move_takes_away_fades_whatever_its_own_transition_is() {
+    let own = include_str!("fixtures/row-exits.txt");
+    let steps = ["move 1 25", "wait 0.05", "wait 0.1", "wait 0.1", "wait 1"];
+    let expected = seen(&page("list"), (true, None), &steps);
+    assert_eq!(expected.iter().map(|step| step.1.len()).collect::<Vec<_>>(), [1, 1, 1, 1, 0]);
+    for name in ["none", "below", "lift"] {
+        let start = format!("page {name} ");
+        let bytes = code(own.lines().find_map(|line| line.strip_prefix(start.as_str())).unwrap());
+        assert_eq!(seen(&bytes, (true, None), &steps), expected, "{name}");
+        let removed = seen(&bytes, (true, None), &["remove 1"]);
+        assert_eq!(removed[0].1.is_empty(), name == "none");
+    }
+}
+
+#[test]
+fn a_backdrop_that_is_no_color_lifts_nothing() {
+    let steps = ["move 20 0", "wait 0.05", "wait 0.1", "move 1 5", "wait 0.05"];
+    for fades in [false, true] {
+        let plain = seen(&page("list"), (fades, None), &steps);
+        assert_eq!(seen(&page("list"), (fades, Some("no such color")), &steps), plain);
+        assert_ne!(seen(&page("list"), (fades, Some("accent")), &steps), plain);
+    }
+}

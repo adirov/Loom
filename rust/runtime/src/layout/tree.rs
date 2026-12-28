@@ -167,6 +167,7 @@ pub struct Node {
     pub kind: Kind,
     pub range: WidthRange,
     pub choice: u16,
+    pub only_moved: bool,
 }
 
 const _: () = assert!(size_of::<Node>() <= 128);
@@ -459,6 +460,7 @@ impl Tree {
             kind,
             range: WidthRange::Exact,
             choice: 0,
+            only_moved: false,
         };
         match self.free.pop() {
             Some(id) => {
@@ -592,6 +594,7 @@ impl Tree {
             let node = self.m(child);
             if node.parent != e {
                 node.bits &= !bit::REACHED;
+                node.only_moved = false;
                 node.parent = e;
             }
         }
@@ -616,6 +619,7 @@ impl Tree {
         for &child in fresh {
             let node = self.m(child);
             node.bits &= !bit::REACHED;
+            node.only_moved = false;
             node.parent = e;
         }
         self.forget_laid(e);
@@ -642,9 +646,12 @@ impl Tree {
     }
 
     pub fn put(&mut self, e: u32, frame: Frame) {
-        if self.n(e).frame != frame {
+        let node = self.n(e);
+        if node.frame != frame {
+            let only_moved = (node.has(bit::REACHED) || node.only_moved) && !node.kind.transparent() && super::engine::same_size(node.frame, frame);
             self.m(e).frame = frame;
             self.forget_reach(e);
+            self.m(e).only_moved = only_moved;
             self.reshape();
         }
     }
@@ -663,7 +670,9 @@ impl Tree {
         }
         let mut at = e;
         while at != NIL {
-            self.m(at).bits &= !bit::REACHED;
+            let node = self.m(at);
+            node.bits &= !bit::REACHED;
+            node.only_moved = false;
             at = self.n(at).parent;
         }
     }
@@ -808,6 +817,12 @@ impl Tree {
 
     pub fn max_offset(&self, e: u32) -> f64 {
         max(0.0, self.content(e).height - self.n(e).frame.height)
+    }
+
+    pub(super) fn scroll_count(&self) -> usize {
+        let Slab { items, free } = &self.scrolls;
+        let live = items.iter().filter(|state| state.rows == NIL).count();
+        live - free.iter().filter(|&&at| items[at as usize].rows == NIL).count()
     }
 
     pub fn anchors_bottom(&self, e: u32) -> bool {

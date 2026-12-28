@@ -56,6 +56,7 @@ pub use pie::{PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_parti
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
+pub use loom_charts::Rect as ChartRect;
 pub use loom_vectors::path::Path as PathData;
 pub use chart::{
     ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage,

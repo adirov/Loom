@@ -961,7 +961,7 @@ struct RareLayout: StylePart {
         guard let b = rare else { return true }
         if let f = b.v.fx, f.v.mask != .null || hasNonShapeEffects { return false }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.reveal != .null { return false }
-        if let m = b.v.motion, m.v.keyframes != nil { return false }
+        if let k = b.v.motion?.v.keyframes, !k.onlyMovesLayer { return false }
         if let i = b.v.interact, i.v.hoverColor != nil || i.v.pressColor != nil || i.v.ripple != nil || !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil { return false }
         return true
     }

@@ -56,7 +56,16 @@ fn endless_keyframes_are_sent_once_and_the_page_rests() {
     assert!(CHANGES.lock().unwrap().is_empty());
     assert_eq!(step(page, Some(&motion_tests::packet(Some(false), None)), Output::Advance).state, crate::DONE);
     assert_eq!(present(id.id, page, 2., 0, count), Some(1));
-    assert_eq!(playing(id.id).iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [20]);
+    let once = playing(id.id);
+    assert_eq!(once.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [5, 6, 20]);
+    assert_eq!(heads(&once[0].1).iter().chain(&heads(&once[1].1)).map(|head| (head.1, head.4)).collect::<Vec<_>>(), [(2., 1.); 3]);
+    assert_eq!(heads(&once[2].1), heads(&shown[2].1));
+    CHANGES.lock().unwrap().clear();
+    later(page, start + 8.3);
+    assert_eq!(present(id.id, page, 2., 0, count), Some(0));
+    later(page, start + 9.4);
+    assert_eq!(present(id.id, page, 2., 0, count), Some(0));
+    assert!(!moves_on(page));
     assert!(crate::free(id.id) && crate::free(page));
 }
 

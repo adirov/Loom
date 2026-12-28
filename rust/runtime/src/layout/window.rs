@@ -236,11 +236,16 @@ fn release(
     }
     let (first, end) = release_bounds(tree, rows, seen, asked, keep);
     let elements = &tree.rows(rows).elements;
+    let may_scroll = tree.scroll_count() > usize::from(list_place(tree, rows).is_some());
+    let holds = |element| {
+        debug_assert!(may_scroll || !holds_scrolled(tree, element));
+        may_scroll && holds_scrolled(tree, element)
+    };
     built.retain(|&row| {
         let element = elements[row as usize];
         (first..end).contains(&row)
             || Some(row) == header
-            || element != NIL && (kept.contains(&element) || holds_scrolled(tree, element))
+            || element != NIL && (kept.contains(&element) || holds(element))
     });
 }
 

@@ -207,8 +207,8 @@ impl Keyframes {
         self.matrices.is_some()
     }
 
-    pub(super) fn repeats_plainly(&self) -> bool {
-        self.only_numbers && self.repeats() && self.options.repeat_count == f32::INFINITY && !self.is_constant()
+    pub(super) fn plays_plainly(&self) -> bool {
+        self.only_numbers && !self.keeps_awake && !self.is_constant()
             && self.numbers.iter().all(|n| n.segments.covers_all() && n.values.iter().all(|v| v.is_finite()))
     }
 
@@ -587,7 +587,16 @@ impl Playing {
 
     pub fn timing(&self) -> [f64; 4] {
         let options = &self.source.options;
-        [self.clock.origin(), self.clock.duration(), f64::from(u8::from(options.autoreverse)), f64::from(options.repeat_count)]
+        let repeats = if options.repeat_count >= 1.0 { options.repeat_count } else { 1.0 };
+        [self.clock.origin(), self.clock.duration(), f64::from(u8::from(options.autoreverse)), f64::from(repeats)]
+    }
+
+    pub fn ends(&self) -> bool {
+        self.clock.end().is_finite()
+    }
+
+    pub fn is_past(&self, now: f64) -> bool {
+        self.clock.end() <= now && !self.source.is_timed()
     }
 
     pub fn progress(&self, now: f64) -> Option<f64> {

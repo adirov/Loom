@@ -2790,43 +2790,32 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testARaisedDropShieldAndAnImageDropBeatExternalTextInAnEditor() throws {
         var heard: [String] = []
-        let box = CGRect(x: 0, y: 0, width: 80, height: 80)
-        let editorView = try hosted("Rect().fillWidth().fillHeight()", box), editor = LoomTypesetEditor()
-        editor.caretBlinkInterval = 0
-        editor.attach(to: editorView)
-        addTeardownBlock { editor.detach() }
-        editor.setAttributedText(NSAttributedString(string: "hello", attributes: editor.typingAttributes))
-        func dropView(_ source: String) throws -> LoomView {
+        let box = CGRect(x: 0, y: 0, width: 80, height: 80), (editorView, editor) = try hostedEditor(box, text: "hello")
+        func drop(_ source: String, _ content: DraggedContent) throws {
+            heard = []
             let view = try hosted(source, box)
             view.media = { _, _ in LoomViewSlot(editorView) }
             view.onEmit = { heard.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
-            return view
+            try show(view)
+            stage.screen.carry(content)
+            XCTAssertTrue(stage.screen.dropFiles(at: CGPoint(x: 40, y: 40)))
+            settle()
+            XCTAssertEqual(editor.string, "hello")
         }
-        try show(try dropView("""
+        try drop("""
         ZStack {
             Media("editor").fillWidth().fillHeight()
             Rect().fillWidth().fillHeight().aboveNatives().dropKinds("text,image").onDrop { emit("shield", kinds, text) }
         }.fillWidth().fillHeight()
-        """))
-        let screen = stage.screen
-        screen.carry(DraggedContent(text: "note"))
-        XCTAssertTrue(screen.dropFiles(at: CGPoint(x: 40, y: 40)))
-        settle()
+        """, DraggedContent(text: "note"))
         XCTAssertEqual(heard, ["shield [text] note"])
-        XCTAssertEqual(editor.string, "hello")
         XCTAssertNil(editor.dropCaretIndex)
-
-        heard = []
-        try show(try dropView("""
+        try drop("""
         ZStack {
             Media("editor").fillWidth().fillHeight()
         }.fillWidth().fillHeight().dropKinds("files,image").onDrop { emit("chat", kinds) }
-        """))
-        stage.screen.carry(DraggedContent(text: "https://example.com", picture: .init(mimeType: "image/png", data: Data([1, 2]))))
-        XCTAssertTrue(stage.screen.dropFiles(at: CGPoint(x: 40, y: 40)))
-        settle()
+        """, DraggedContent(text: "https://example.com", picture: .init(mimeType: "image/png", data: Data([1, 2]))))
         XCTAssertEqual(heard, ["chat [image, text]"])
-        XCTAssertEqual(editor.string, "hello")
     }
 
     func testAPictureHasTheBoardTypeOfItsFormat() {
@@ -4365,13 +4354,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnEditorOfAViewTakesKeysTextCompositionsAndPresses() throws {
-        prepareDesktopText()
-        let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
-        try show(view)
-        let (plain, editor) = try plainEditor(at: 200)
-        var copied = ""
-        hold(Screen.copy, { copied = $0; return true }) { Screen.copy = $0 }
-        settle()
+        let view = try shownView("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")", CGRect(x: 20, y: 60, width: 200, height: 100))
+        let (plain, editor) = try plainEditor(at: 200, text: nil)
         XCTAssertFalse(stage.isTyping)
         XCTAssertTrue(view.focusField(id: "field"))
         settle()
@@ -4394,7 +4378,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(editor.string, "one tw\n")
         try press("a", 2 | 16)
         try press("c", 2 | 16)
-        XCTAssertEqual(copied, "one tw\n")
+        XCTAssertEqual(copied, ["one tw\n"])
         XCTAssertTrue(stage.takesText(4, session: session, range: nil, text: "one two", selected: nil))
         func point(_ index: Int) -> CGPoint {
             let caret = plain.convert(editor.caretRect(at: index), to: nil)
@@ -4416,30 +4400,35 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNil(stage.caret(session))
     }
 
-    private func plainEditor(at y: Double) throws -> (view: LoomView, editor: LoomTypesetEditor) {
-        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: y, width: 200, height: 100), trust: .app), editor = LoomTypesetEditor()
-        window.root.addSubview(view)
+    private func hostedEditor(_ frame: CGRect, text: String? = nil) throws -> (LoomView, LoomTypesetEditor) {
+        let view = try hosted("Rect().fillWidth().fillHeight()", frame), editor = LoomTypesetEditor()
+        editor.caretBlinkInterval = 0
         editor.attach(to: view)
+        addTeardownBlock { editor.detach() }
+        if let text { editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes)) }
+        return (view, editor)
+    }
+
+    private var copied: [String] = []
+    private func plainEditor(at y: Double, text: String? = "one two") throws -> (view: LoomView, editor: LoomTypesetEditor) {
+        prepareDesktopText()
+        let (view, editor) = try hostedEditor(CGRect(x: 20, y: y, width: 200, height: 100), text: text)
+        if let window { window.root.addSubview(view) } else { try openWindow("Loom", with: view) }
+        hold(Screen.copy, { [unowned self] in copied.append($0); return true }) { Screen.copy = $0 }
+        settle()
         return (view, editor)
     }
 
     private func typedEditor() throws -> (editor: LoomTypesetEditor, session: UInt32) {
-        prepareDesktopText()
-        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
-        try show(view)
-        let editor = LoomTypesetEditor()
-        editor.attach(to: view)
+        let (view, editor) = try plainEditor(at: 200, text: nil)
         window.makeFirstResponder(view)
         settle()
         return (editor, Screen.nextSession() - 1)
     }
 
     private func typeWhileOpening(_ text: String, draft: String = "", enter: Bool = false, opened: Bool, clicks: Int = 1) throws -> [String] {
-        let old = try typedEditor().editor, new = LoomTypesetEditor()
-        let page = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
+        let old = try typedEditor().editor, (page, new) = try hostedEditor(CGRect(x: 20, y: 60, width: 200, height: 100))
         window.root.addSubview(page)
-        new.attach(to: page)
-        defer { [old, new].forEach { $0.detach() } }
         old.setAttributedText(NSAttributedString(string: draft, attributes: old.typingAttributes))
         old.select(NSRange(location: draft.utf16.count, length: 0))
         settle()
@@ -4475,7 +4464,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAnOpeningThatNeverEndsGivesTheKeysBackAndACompositionNeverWaits() throws {
         let typed = try typedEditor(), hold = LoomTypingHold(limit: 0.05)
-        defer { typed.editor.detach() }
         typeText(0, session: typed.session, text: "ab")
         XCTAssertEqual(typed.editor.string, "")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
@@ -4489,9 +4477,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
-        let typed = try typedEditor(), editor = typed.editor
-        var session = typed.session
-        defer { editor.detach() }
+        var (editor, session) = try typedEditor()
         for (kind, text) in [(UInt32(1), "ni"), (1, "nih"), (0, "one "), (1, "hao"), (1, ""), (1, "ma")] {
             XCTAssertTrue(stage.takesText(kind, session: session, range: nil, text: text, selected: nil), text)
             settle()
@@ -4509,7 +4495,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testWhatTheInputMethodTypesIsPublishedBeforeTheNextFrame() throws {
         let (editor, session) = try typedEditor()
-        defer { editor.detach() }
         var published: [String] = []
         stage.onFieldSync = { published.append("\($0.string) \($0.markedRange.length)") }
         XCTAssertTrue(stage.takesText(1, session: session, range: nil, text: "ni hao", selected: nil))
@@ -4519,14 +4504,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnEditorAndSelectedTextShareThePressesAndTheKeys() throws {
-        prepareDesktopText()
-        let words = LoomView(document: try LoomCompiler.compile("VStack(spacing: 0) { Text(\"plain words\").id(\"words\").selectable() }"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
-        try show(words)
+        let words = try shownView(#"VStack(spacing: 0) { Text("plain words").id("words").selectable() }"#, CGRect(x: 20, y: 60, width: 200, height: 100))
         let (plain, editor) = try plainEditor(at: 200)
-        var copied: [String] = []
-        hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
-        editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
-        settle()
         for kind: UInt32 in 1...2 { mouse(kind, 60, 220, 0, 1, 0) }
         settle()
         XCTAssertTrue(stage.isTyping)
@@ -4543,8 +4522,22 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(editor.selection, NSRange(location: 0, length: 3))
         try press("c", 2 | 16)
         XCTAssertEqual(copied, ["plain words"])
-
-        window.makeFirstResponder(plain)
+        window.router.setResponder(with: self, priority: .low) { plain }
+        var commands: [String] = []
+        editor.commandHandler = { command, _ in
+            commands.append(command)
+            return command == "paste:" || command == "pasteAsPlainText:"
+        }
+        for (hidden, editable, available) in [(false, true, false), (true, true, true), (false, false, true), (false, true, true)] {
+            (plain.isHidden, editor.isEditable) = (hidden, editable)
+            stage.hasPasteContent = { available }
+            XCTAssertEqual(stage.takesPaste(), available && editable && !hidden)
+            XCTAssertEqual(window.focusTarget === plain, available && editable && !hidden)
+        }
+        window.makeFirstResponder(words)
+        XCTAssertTrue(stage.takesPaste(plain: true))
+        XCTAssertTrue(window.focusTarget === plain)
+        XCTAssertEqual(commands, ["paste:", "pasteAsPlainText:"])
         settle()
         try press("c", 2 | 16)
         XCTAssertEqual(copied, ["plain words", "one"])
@@ -5770,10 +5763,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testTheFocusFollowsTheTextThatIsSelectedAndTheEditorThatIsPressed() throws {
         let (view, body) = try viewOfSelectableText(LoomUIContext(theme: .light, localize: { $0 })), today = try word("today", of: body, in: view)
         let (plain, editor) = try plainEditor(at: 300)
-        var copied: [String] = []
-        hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
-        editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
-        settle()
         press(CGPoint(x: 60, y: 320))
         XCTAssertTrue(window.focusTarget === plain)
         press(today)
@@ -7204,18 +7193,10 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testDesktopStageReportsComposingForFieldAndEditorAndResetsCursorForModal() throws {
         prepareDesktopText()
-        DesktopStage.install()
         let size = CGSize(width: 400, height: 300)
-        let fieldView = LoomView(document: try LoomCompiler.compile("state text = \"\"\nTextField(text: $text).fillWidth().frame(height: 40).id(\"field\")"),
-                                 frame: CGRect(x: 20, y: 20, width: 200, height: 40), trust: .app)
-        let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"),
-                                  frame: CGRect(x: 20, y: 100, width: 200, height: 80), trust: .app)
+        let fieldView = try hosted("state text = \"\"\nTextField(text: $text).fillWidth().frame(height: 40).id(\"field\")", CGRect(x: 20, y: 20, width: 200, height: 40))
+        let (editorView, editor) = try hostedEditor(CGRect(x: 20, y: 100, width: 200, height: 80))
         try openWindow("IME", with: fieldView, editorView, in: LoomViewWindow(size: size))
-        defer { Desktop.leaveStage() }
-        let editor = LoomTypesetEditor()
-        editor.caretBlinkInterval = 0
-        editor.attach(to: editorView)
-        defer { editor.detach() }
         stageFrames(size, 4, step: 0.5)
 
         let fieldScreen = try XCTUnwrap(fieldView.surface as? Screen)

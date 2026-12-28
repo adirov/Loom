@@ -632,6 +632,11 @@ impl Motion {
         self.runs() || self.settling.is_some()
     }
 
+    fn rests(&self, now: f64) -> bool {
+        !self.lent && !self.unseen && !self.has_running_tracks() && self.letters.is_none() && self.matrix.is_none() && self.shader.is_none()
+            && (self.looped.is_some() || self.playing.as_ref().is_none_or(|playing| playing.is_past(now)))
+    }
+
     pub(super) fn playing(&self) -> Option<&Playing> {
         self.playing.as_ref()
     }
@@ -885,6 +890,7 @@ pub(crate) struct Movers {
     pub tail: f64,
     pub is_calm: bool,
     pub hands_loops: bool,
+    pub(super) restless: usize,
     pub begins_loops: bool,
     pub shows_exits: bool,
     pub updates: Updates,
@@ -933,6 +939,7 @@ impl Movers {
         }
         self.is_followed = self.lending || self.is_timed;
         self.painted = 0;
+        self.restless = 0;
         self.runs = 0;
         self.glides = false;
         self.is_turned = false;
@@ -1129,6 +1136,15 @@ impl Movers {
         if self.motions.insert(e, motion).is_none_or(|old| old.paint != self.paint || old.unseen) {
             self.painted += 1;
         }
+    }
+
+    pub(super) fn may_rest(&self) -> bool {
+        self.time.is_some() && !self.lending && self.clocks.is_empty() && self.updates.is_quiet()
+    }
+
+    pub(super) fn visit(&mut self, e: u32, is_free: bool) {
+        let now = self.time.unwrap_or(f64::NEG_INFINITY);
+        self.restless += usize::from(!is_free || self.motions.get(&e).is_none_or(|motion| !motion.rests(now)));
     }
 
     pub fn covers(&self, e: u32) -> bool {
@@ -1677,7 +1693,7 @@ impl PageLayout {
         if let Some(playing) = &mut motion.playing {
             if movers.hands_loops && motions.scrub.is_none() && motion.settling.is_none() {
                 let has_line = traits.is_path && is_plain(kind) && !matches!(effects.mask(), Some(super::MaskOperand::Path { .. }));
-                motion.looped = super::Loop::of(playing, shown.turn, has_line, traits.is_mirrored, lag, looped, movers.begins_loops).filter(|_| !traits.flips);
+                motion.looped = super::Loop::of(playing, shown.turn, has_line, traits.is_mirrored, lag, looped, played, movers.begins_loops).filter(|_| !traits.flips);
                 keeps_shown = motion.looped.is_some();
             }
             let progress = motions.scrub.or_else(|| playing.progress(played)).filter(|_| motion.looped.is_none());

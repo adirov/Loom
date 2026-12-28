@@ -188,8 +188,19 @@ pub fn paste(text: &str) {
 }
 
 pub fn type_without_field(text: &str, is_held: bool) {
+    without_session(if is_held { REPEATED_TEXT } else { 0 }, text);
+}
+
+pub fn paste_keyboard(text: &str) {
+    if active() {
+        paste(text);
+    } else if !text.is_empty() {
+        without_session(4, text);
+    }
+}
+
+fn without_session(kind: u32, text: &str) {
     if let (Some(hooks), Some(text)) = (HOOKS.get(), sanitized_c_box(text)) {
-        let kind = if is_held { REPEATED_TEXT } else { 0 };
         (hooks.edit)(kind, 0, NONE, NONE, text.as_ref().into(), NONE, NONE);
     }
 }
@@ -458,6 +469,14 @@ mod tests {
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
         assert_eq!(KIND.get(), Some(4));
+        loom_host_field(0, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 1., 16.);
+        cx.simulate_keystrokes(window.into(), paste);
+        assert_eq!(EDITS.get(), 2);
+        #[cfg(not(target_os = "macos"))]
+        {
+            cx.simulate_keystrokes(window.into(), "ctrl-shift-v");
+            assert_eq!(EDITS.get(), 3);
+        }
     }
 
     #[cfg(feature = "capture")]

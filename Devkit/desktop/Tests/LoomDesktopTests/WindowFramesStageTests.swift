@@ -31,8 +31,6 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         draw(at: 1)
     }
 
-    private var fills: [Value?] { fills(of: stage) }
-
     private func fills(of stage: DesktopStage?) -> [Value?] {
         guard case let .list(items)? = stage?.screen.runtime.value(of: "views") else { return [] }
         return items.map { item in
@@ -45,7 +43,7 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
         layer.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
         try show(layer)
-        let before = fills
+        let before = fills(of: stage)
         var ticks = 0
         let link = LoomScreenFrames.shared.link(maxFps: 0) { _ in
             ticks += 1
@@ -53,21 +51,23 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         }
         draw(at: 1.02)
         XCTAssertEqual(ticks, 1)
-        XCTAssertNotEqual(fills, before)
+        XCTAssertNotEqual(fills(of: stage), before)
         link.invalidate()
         XCTAssertFalse(Desktop.main.frames.isRunning)
     }
 
-    func testAFrameStepsAtTheRateOfTheHostAndEndsBeforeTheDrawing() throws {
+    func testAFrameStepsAtTheRateOfTheHostAndEndsBeforeTheWheelAndTheDrawing() throws {
         var order: [String] = []
         Desktop.frameHost.refresh = { 1.0 / 144 }
-        Desktop.frameHost.drawing = { order.append("drawing") }
+        Desktop.frameHost.drawing = { [unowned self] in order.append(stage.screen.wheelRoll == nil ? "drawing" : "drawing, then the wheel") }
         try show(SimpleLayer(frame: CGRect(x: 0, y: 0, width: 50, height: 50)))
         draw(at: 1.02)
         XCTAssertEqual(order, [])
         let link = LoomScreenFrames.shared.link(maxFps: 0) { _ in order.append("step") }
+        stage.screen.wheelRoll = (stage.screen.runtime.root, .zero, 8, 8, 0, -1)
         draw(at: 1.04)
-        XCTAssertEqual(order, ["step", "drawing"])
+        XCTAssertEqual(order, ["step", "drawing, then the wheel"])
+        XCTAssertNil(stage.screen.wheelRoll)
         XCTAssertEqual(Desktop.main.frames.frameRate, 144)
         link.invalidate()
     }

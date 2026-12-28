@@ -3,33 +3,8 @@ use super::{Batch, Command, Error, Layer, PathStyle, Quad, faded, stage};
 use loom_render::geometry::Affine;
 
 pub(super) fn contour(q: Quad, inset: f64, transform: Affine) {
-    let point = |x, y| {
-        let (x, y) = transform.apply(x, y);
-        [host::finite(x as f32), host::finite(y as f32)]
-    };
     host::loom_path_begin();
-    stage(|s| {
-        loom_render::glass::rounded_contour(q.shape, inset, |verb, points| {
-            let step = match verb {
-                0 => {
-                    let [x, y] = point(points[0], points[1]);
-                    Step::Move(x, y)
-                }
-                1 => {
-                    let [x, y] = point(points[0], points[1]);
-                    Step::Line(x, y)
-                }
-                3 => {
-                    let [ax, ay] = point(points[0], points[1]);
-                    let [bx, by] = point(points[2], points[3]);
-                    let [x, y] = point(points[4], points[5]);
-                    Step::Cubic([ax, ay, bx, by, x, y])
-                }
-                _ => Step::Close,
-            };
-            s.steps.push(step);
-        });
-    });
+    append_contour(q.shape, inset, transform);
 }
 
 impl Batch<'_> {
@@ -158,7 +133,24 @@ impl Batch<'_> {
                             s.radii = s.radii.map(|r| (f64::from(r) * scale) as f32);
                             Layer::RoundedClip(s)
                         }
-                        Layer::Clip(_) | Layer::RoundedClip(_) => return Err(Error::Effect),
+                        Layer::Clip(f) => {
+                            let shape = loom_render::list::BoxShape {
+                                frame: f,
+                                ..Default::default()
+                            };
+                            self.masked_contour(shape, transform, |batch| {
+                                batch.exact(transform, inside, opacity)
+                            })?;
+                            commands = after;
+                            continue;
+                        }
+                        Layer::RoundedClip(shape) => {
+                            self.masked_contour(shape, transform, |batch| {
+                                batch.exact(transform, inside, opacity)
+                            })?;
+                            commands = after;
+                            continue;
+                        }
                         Layer::Transform(t) => Layer::Transform(t.then(transform)),
                         Layer::Blur(sigma) => Layer::Blur((f64::from(sigma) * scale) as f32),
                         Layer::ContentShadow {
@@ -219,6 +211,57 @@ impl Batch<'_> {
         }
         Ok(())
     }
+
+    fn masked_contour(
+        &mut self,
+        shape: loom_render::list::BoxShape,
+        transform: Affine,
+        body: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if shape.frame.width <= 0. || shape.frame.height <= 0. {
+            return Ok(());
+        }
+        let scale = stage(|s| f64::from(s.scale));
+        let bounds = transform.bounds(shape.frame);
+        let area = loom_render::geometry::Edges::frame(bounds).device(scale, false);
+        if !area.positive() {
+            return Ok(());
+        }
+        let x = ((area.left - 1.) / scale) as f32;
+        let y = ((area.top - 1.) / scale) as f32;
+        let width = ((area.right - area.left + 2.) / scale) as f32;
+        let height = ((area.bottom - area.top + 2.) / scale) as f32;
+        if !host::loom_group_begin(x, y, width, height, false) {
+            let visible = stage(|s| {
+                s.clips
+                    .last()
+                    .is_some_and(|clip| clip.intersects(&super::rect(x, y, width, height)))
+            });
+            return if visible { Err(Error::Effect) } else { Ok(()) };
+        }
+        body(self)?;
+        host::loom_group_next();
+        let saved = self.clips;
+        let depth = self.depth;
+        self.depth = 0;
+        contour(
+            Quad {
+                shape,
+                color: u32::MAX,
+                ..Default::default()
+            },
+            0.,
+            transform,
+        );
+        host::loom_path_fill(u32::MAX, false);
+        self.clips = saved;
+        self.depth = depth;
+        if !host::loom_group_end(0, 1.) {
+            return Err(Error::Effect);
+        }
+        Ok(())
+    }
+
     fn exact_shadow(
         &mut self,
         mut s: super::Shadow,
@@ -227,30 +270,127 @@ impl Batch<'_> {
     ) -> Result<(), Error> {
         let scale = transform.magnitude();
         let straight = transform.straight();
-        s.blur = (f64::from(s.blur) * scale) as f32;
+        let local_blur = f64::from(s.blur);
+        s.blur = (local_blur * scale) as f32;
         if straight {
             s.shape.frame = transform.bounds(s.shape.frame);
             s.shape.radii = s.shape.radii.map(|r| (f64::from(r) * scale) as f32);
             s.offset = s.offset.map(|v| (f64::from(v) * scale) as f32);
             s.spread = (f64::from(s.spread) * scale) as f32;
             self.shadow(s, opacity);
-        } else if !s.inset && s.spread == 0. {
-            s.shape.frame.x += f64::from(s.offset[0]);
-            s.shape.frame.y += f64::from(s.offset[1]);
-            host::soft::loom_blur_begin();
-            self.exact_quad(
-                Quad {
-                    shape: s.shape,
-                    color: s.color,
-                    ..Default::default()
-                },
-                transform,
-                opacity,
-            )?;
-            host::soft::loom_blur_end(s.blur);
-        } else {
-            return Err(Error::Effect);
+            return Ok(());
         }
-        Ok(())
+        if !s.inset {
+            let spread = f64::from(s.spread);
+            s.shape.frame.x += f64::from(s.offset[0]) - spread;
+            s.shape.frame.y += f64::from(s.offset[1]) - spread;
+            s.shape.frame.width += 2. * spread;
+            s.shape.frame.height += 2. * spread;
+            if s.shape.frame.width <= 0. || s.shape.frame.height <= 0. {
+                return Ok(());
+            }
+            if s.spread != 0. {
+                s.shape.radii = s.shape.radii.map(|r| spread_corner_radius(r, s.spread));
+            }
+            let quad = Quad {
+                shape: s.shape,
+                color: s.color,
+                ..Default::default()
+            };
+            if s.blur > 0. {
+                host::soft::loom_blur_begin();
+                self.exact_quad(quad, transform, opacity)?;
+                host::soft::loom_blur_end(s.blur);
+            } else {
+                self.exact_quad(quad, transform, opacity)?;
+            }
+            return Ok(());
+        }
+        let color = faded(s.color, opacity);
+        if color & 255 == 0 {
+            return Ok(());
+        }
+        let spread = f64::from(s.spread);
+        let mut hole = s.shape;
+        hole.frame.x += f64::from(s.offset[0]) + spread;
+        hole.frame.y += f64::from(s.offset[1]) + spread;
+        hole.frame.width -= 2. * spread;
+        hole.frame.height -= 2. * spread;
+        hole.radii = hole.radii.map(|r| spread_corner_radius(r, -s.spread));
+        self.masked_contour(s.shape, transform, |batch| {
+            if hole.frame.width <= 0. || hole.frame.height <= 0. {
+                return batch.exact_quad(
+                    Quad {
+                        shape: s.shape,
+                        color: s.color,
+                        ..Default::default()
+                    },
+                    transform,
+                    opacity,
+                );
+            }
+            let reach = f64::from(s.offset[0])
+                .abs()
+                .max(f64::from(s.offset[1]).abs());
+            let pad = (3. * local_blur + reach + spread.abs() + 4.).max(4.);
+            let outer = loom_render::list::BoxShape {
+                frame: loom_render::Frame {
+                    x: s.shape.frame.x - pad,
+                    y: s.shape.frame.y - pad,
+                    width: s.shape.frame.width + 2. * pad,
+                    height: s.shape.frame.height + 2. * pad,
+                },
+                ..Default::default()
+            };
+            if s.blur > 0. {
+                host::soft::loom_blur_begin();
+            }
+            host::loom_path_begin();
+            append_contour(outer, 0., transform);
+            append_contour(hole, 0., transform);
+            host::loom_path_fill(color, true);
+            if s.blur > 0. {
+                host::soft::loom_blur_end(s.blur);
+            }
+            Ok(())
+        })
     }
+}
+
+fn spread_corner_radius(radius: f32, spread: f32) -> f32 {
+    let growth = if radius < spread {
+        1. + (radius / spread - 1.).powi(3)
+    } else {
+        1.
+    };
+    (radius + spread * growth).max(0.)
+}
+
+fn append_contour(shape: loom_render::list::BoxShape, inset: f64, transform: Affine) {
+    let point = |x, y| {
+        let (x, y) = transform.apply(x, y);
+        [host::finite(x as f32), host::finite(y as f32)]
+    };
+    stage(|s| {
+        loom_render::glass::rounded_contour(shape, inset, |verb, points| {
+            let step = match verb {
+                0 => {
+                    let [x, y] = point(points[0], points[1]);
+                    Step::Move(x, y)
+                }
+                1 => {
+                    let [x, y] = point(points[0], points[1]);
+                    Step::Line(x, y)
+                }
+                3 => {
+                    let [ax, ay] = point(points[0], points[1]);
+                    let [bx, by] = point(points[2], points[3]);
+                    let [x, y] = point(points[4], points[5]);
+                    Step::Cubic([ax, ay, bx, by, x, y])
+                }
+                _ => Step::Close,
+            };
+            s.steps.push(step);
+        });
+    });
 }

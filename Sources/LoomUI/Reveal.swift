@@ -52,7 +52,7 @@ extension LoomView {
             navigateScroll(scroll, by: target - scroll.scrollOffset.y)
             guard scroll.scrollOffset.y == target else {
                 layer.cancelReveal(keepMotion: true)
-                installScrollFlight(layer, bottom: false, target: scroll.scrollOffset.y, from: p0, to: -target,
+                installScrollFlight(layer, bottom: false, from: p0, to: -target,
                                     duration: LoomRevealMotion.duration, timing: LoomView.scrollTiming)
                 if flash { flashRow(row, in: scroll, delay: 0) }
                 return true
@@ -97,7 +97,7 @@ extension LoomView {
 
     private func animateReveal(_ row: Element, in scroll: Element, layer: ScrollLayer, target: CGFloat, fromPosition p0: CGFloat, near: Bool, flash: Bool) {
         LoomView.revealSerial &+= 1
-        layer.installReveal(from: p0, to: target, near: near, offset: scroll.scrollOffset.y, serial: LoomView.revealSerial) { [weak self, weak scroll] in
+        layer.installReveal(from: p0, to: target, near: near, serial: LoomView.revealSerial) { [weak self, weak scroll] in
             guard let self, let scroll else { return }
             self.applyScroll(scroll)
         }

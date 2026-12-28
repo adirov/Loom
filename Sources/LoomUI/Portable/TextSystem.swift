@@ -1325,6 +1325,7 @@ public final class TextSystem: TextMeasurer {
         private var older: [LoomCoreTextBackend.Label: Entry] = [:]
         private var recentUnits = 0
         private var long: Entry?
+        var streamed: (key: TextKey, rich: LoomRichText, label: LoomCoreTextBackend.Label, theme: Int, scale: CGFloat)?
         private var prepared: [TextKey: Prepared] = [:]
         private var preparedUnits = 0
         private(set) var misses = 0
@@ -1435,13 +1436,7 @@ public final class TextSystem: TextMeasurer {
     private func shapeNativeSingleLine(_ k: TextKey, width: CGFloat, theme: LoomTheme,
                                        base: (LoomFont, LoomCoreTextBackend.Style, CGFloat, CGFloat),
                                        attrs: LoomCoreTextBackend.Style, sourceLine: LoomShapedLine?) -> TextBox {
-        let original: LoomShapedLine
-        if let sourceLine {
-            original = sourceLine
-        } else {
-            let attributed = attrs.label(k.text)
-            original = attributed.breaker.rest(at: 0)
-        }
+        let original = sourceLine ?? attrs.label(k.text).breaker.rest(at: 0)
         let (line, truncated, truncationSource) = TextSystem.truncate(original, maxWidth: width, truncation: LoomCoreTextBackend.truncation(k.truncation)) {
             truncationToken(font: base.0, attributes: attrs)
         }
@@ -1474,25 +1469,18 @@ public final class TextSystem: TextMeasurer {
         let grid = Self.grid(k, base)
         let lineWidth = LoomTypesetter.lineWidth(line)
         let size = CGSize(width: ceil(min(width, lineWidth)), height: grid.advance)
-        var x: CGFloat = 0
-        if k.align != .start || k.naturalAlignment {
-            if !k.naturalAlignment || line.containsRightToLeft {
-                let free = size.width - lineWidth
-                x += k.align == .center ? free / 2 : free
-            }
-        }
+        let free = size.width - lineWidth, isAside = k.naturalAlignment ? line.containsRightToLeft : k.align != .start
+        let x = !isAside ? 0 : k.align == .center ? free / 2 : free
         let box = TextBox(key: k, width: width, lines: [line], origins: [CGPoint(x: x, y: grid.baseline(0))], size: size, usesNativeFont: usesNativeFont)
         box.links = natural.links
         box.spoilers = natural.spoilers
         box.emojis = natural.emojis
-        box.images = natural.images
         box.imageScale = natural.imageScale
         box.backgrounds = natural.backgrounds
         box.inks = natural.inks
         box.backgroundInks = natural.backgroundInks
         box.imageNames = natural.imageNames
         box.hasStrike = natural.hasStrike
-        box.legacyStrikes = natural.legacyStrikes
         box.hiddenBackground = natural.hiddenBackground
         box.paletteIdentity = theme.identity
         box.string = natural.string
@@ -1525,6 +1513,16 @@ public final class TextSystem: TextMeasurer {
                 boxes.last { $0.wrapped && $0.paletteIdentity == palette && $0.inkColors == nil && $0.quotes.isEmpty && $0.images.isEmpty })
     }
 
+    private func grownLabel(_ k: TextKey, theme: LoomTheme) -> LoomCoreTextBackend.GrownLabel? {
+        lock.lock()
+        let old = typesetters.streamed
+        lock.unlock()
+        guard let old, old.theme == theme.identity, old.scale == scale, case let .list(was) = old.key.spans, case let .list(items) = k.spans, max(was.count, items.count) <= LoomSpans.maxSpans else { return nil }
+        var like = old.key
+        (like.text, like.spans) = (k.text, k.spans)
+        return like == k ? LoomCoreTextBackend.GrownLabel(items, after: was, old.rich, old.label) { TextSystem.spanText($0, markdown: k.markdown, boldInk: k.boldInk, linkWeight: k.linkWeight) } : nil
+    }
+
     private func prepareLabel(_ k: TextKey, theme: LoomTheme,
                               base: (LoomFont, LoomCoreTextBackend.Style, CGFloat, CGFloat),
                               attrs: LoomCoreTextBackend.Style, usesNativeFont: Bool,
@@ -1546,9 +1544,15 @@ public final class TextSystem: TextMeasurer {
         if case let .spans(parsed) = k.spans, parsed.isPlain, k.markdown.isEmpty {
             string = attrs.label(parsed.string)
         } else if !k.spans.isNull || k.markdown == LoomRichMarkdown.mode {
-            let rich = !k.spans.isNull ? TextSystem.spanText(k.spans, markdown: k.markdown, boldInk: k.boldInk, linkWeight: k.linkWeight) : LoomRichMarkdown.parse(k.text)
-            let built = LoomCoreTextBackend.richLabel(rich, k, attrs, base.0, theme: theme, scale: scale)
+            let grown = grownLabel(k, theme: theme)
+            let rich = grown?.rich ?? (!k.spans.isNull ? TextSystem.spanText(k.spans, markdown: k.markdown, boldInk: k.boldInk, linkWeight: k.linkWeight) : LoomRichMarkdown.parse(k.text))
+            let built = LoomCoreTextBackend.richLabel(rich, k, attrs, base.0, theme: theme, scale: scale, after: grown)
             string = built.label
+            if string.length > 1_024, !k.strike, !k.secret, case .list = k.spans, rich.images.isEmpty {
+                lock.lock()
+                typesetters.streamed = (k, rich, string, theme.identity, scale)
+                lock.unlock()
+            }
             parsedLinks = rich.links
             parsedSpoilers = rich.spoilers
             parsedEmojis = rich.emojis

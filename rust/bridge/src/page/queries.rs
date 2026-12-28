@@ -1007,6 +1007,27 @@ fn find_reads_one_unmounted_row_without_changing_the_live_window() {
 }
 
 #[test]
+fn holding_a_key_inside_an_underestimated_row_measures_it_first() {
+    let id = super::motion_tests::test_page(include_str!("../../../../Tests/Fixtures/held-underestimated.loom"));
+    let handle = find::<PageHandle>(id).unwrap();
+    let scroll = {
+        let mut guard = handle.lock().unwrap();
+        let snapshot = guard.as_mut().unwrap().page.snapshot().unwrap();
+        Input::Int(snapshot.session.instances().iter().position(|i| i.kind == 12).unwrap() as i64)
+    };
+    query(id, &[Input::Text("holdRow"), scroll, Input::Int(50), Input::Double(-456.), Input::Bool(false)]).unwrap();
+    {
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        super::perform(live, live.surface, &[], &[], super::Output::Advance).unwrap();
+    }
+    let shown = query(id, &[Input::Text("heldRow"), scroll, Input::Double(0.)]).unwrap();
+    assert_eq!(i64::from_le_bytes(shown[9..].try_into().unwrap()), 50);
+    assert_eq!(f64::from_le_bytes(shown[..8].try_into().unwrap()), -456.);
+    assert!(crate::free(id));
+}
+
+#[test]
 fn holding_a_key_keeps_the_same_row_in_the_window_across_insertions() {
     use super::{Event, SlotId, Output};
     let id = super::motion_tests::test_page("state rows = []\nScrollView { List(spacing: 0) { for i in rows key i { Rect().frame(height: 40) } } }.frame(width: 200, height: 150)");

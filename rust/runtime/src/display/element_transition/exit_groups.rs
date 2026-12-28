@@ -360,7 +360,7 @@ impl PageLayout {
         let origin = [frame.x - shown.frame.x, frame.y - shown.frame.y];
         let captured = ExitPlacement::placed(frame, shown.turn, traits.anchor)?.inverse()?;
         let fades_without_distortion = match &departure.style {
-            ExitStyle::Fade(_) => true,
+            ExitStyle::Fade(_) | ExitStyle::OnlyMoved => true,
             ExitStyle::Side(text, _) => {
                 let side = Side::read(text, crate::number::parse_double);
                 matches!(side.name, "fade" | "opacity") && side.blur.is_none()
@@ -847,6 +847,12 @@ impl ExitGroups {
                 let still = page.still_origin(parent);
                 origin = [still[0] + source.frame.x - moved.place[0], still[1] + source.frame.y - moved.place[1]];
             }
+            let departure = source.departure.as_ref().clone();
+            let departure = match moved {
+                Some(moved) => departure.fading(moved.curve),
+                None => departure.during(page),
+            };
+            let lifts = departure.lifts;
             let data = Active {
                 element: source.element,
                 frame: source.frame,
@@ -860,14 +866,9 @@ impl ExitGroups {
                 waves: std::mem::take(&mut source.waves),
                 is_moved: moved.is_some(),
             };
-            let departure = source.departure.as_ref().clone();
-            let departure = match moved {
-                Some(moved) => departure.fading(moved.curve),
-                None => departure.during(page),
-            };
             if let Some(exit) = HostedExit::start(departure, data, now) {
-                let parent = source.parent.filter(|_| !source.departure.lifts);
-                let sunk = self.sunk.iter().find(|sunk| sunk.0 == source.id).map(|(_, views, depth)| (views.clone(), (*depth, 0)));
+                let parent = source.parent.filter(|_| !lifts);
+                let sunk = self.sunk.iter().find(|sunk| sunk.0 == source.id && moved.is_none()).map(|(_, views, depth)| (views.clone(), (*depth, 0)));
                 let former = parent.and_then(|host| orders.after(page, source.id, host));
                 let is_sunk = sunk.is_some();
                 let rank = sunk.as_ref().map(|(_, rank)| *rank).or_else(|| former.as_ref().map(|(_, rank)| *rank));
@@ -882,7 +883,7 @@ impl ExitGroups {
                 };
                 let (start, (depth, rank)) = match (rank, source.parent) {
                     (Some(rank), _) => (source.start, rank),
-                    _ if source.departure.lifts => (usize::MAX, (f64::INFINITY, usize::MAX)),
+                    _ if lifts => (usize::MAX, (f64::INFINITY, usize::MAX)),
                     (_, Some((owner, _))) => {
                         let earlier = places.iter().take_while(|place| place.start < source.start);
                         (source.start, (0., earlier.filter(|place| place.scope == source.scope && place.parent == owner).count()))

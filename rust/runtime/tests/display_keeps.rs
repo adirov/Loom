@@ -662,7 +662,7 @@ fn check_prefetched_pictures(viewport: Size, start: f64, distance: impl Fn(usize
         .unwrap();
     let move_by = |shown: &mut Shown<'_>, by| {
         shown.page.scroll_by(scroll, by);
-        shown.page.look_ahead(scroll, by);
+        shown.page.look_ahead(scroll, by, 0.);
         shown.show();
     };
     let pictures = |shown: &Shown<'_>| {
@@ -715,7 +715,7 @@ fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
         let steps = [turn as f64 * 11.0 + 40.0, 9.0 * way];
         for by in steps {
             shown.page.scroll_by(scroll, by);
-            shown.page.look_ahead(scroll, by);
+            shown.page.look_ahead(scroll, by, 0.);
             shown.present(turn as f64);
         }
         let Some((pinned, range)) = shown.page.slides_freely(&shown.session, scroll, TALL) else { continue };

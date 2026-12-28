@@ -64,6 +64,7 @@ pub(crate) mod key {
     pub const GAME: u16 = 219;
     pub const BENDS_BOTTOM: u16 = 248;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
+    pub const ROW_PIN: u16 = 292;
     pub const SCROLL_PATH: u16 = 293;
 }
 
@@ -1162,6 +1163,7 @@ impl Effects {
                 | key::CUBE
                 | key::BENDS_BOTTOM
                 | key::ALPHA_MORPHOLOGY
+                | key::ROW_PIN
                 | key::SCROLL_PATH
         )
     }
@@ -1274,6 +1276,7 @@ impl Effects {
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;
         let mut spin = None;
+        let mut is_pinned = false;
         let mut bends = None;
         let mut scrub = None;
         let mut tinted_material = None;
@@ -1535,6 +1538,7 @@ impl Effects {
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
                     found.extra_mut().cube = Some(Box::new(super::cube::Cube::read(&fields)?));
                 }
+                key::ROW_PIN => is_pinned = limits.draws_pins && prop.value != Value::Null,
                 key::SCROLL_PATH => {
                     if let Some(scroll_path) = super::scroll_path::ScrollPath::read(&fields)?.map(Arc::new) {
                         found.extra_mut().scroll_path = Some(scroll_path);
@@ -1601,6 +1605,9 @@ impl Effects {
             let extra = found.extra_mut();
             (extra.matrix, extra.depth) = (depth.whole().map(Arc::new), Some(Arc::new(depth)));
         }
+        if is_pinned && found.scroll_path().is_none() {
+            found.extra_mut().scroll_path = Some(Arc::new(super::scroll_path::ScrollPath::still()));
+        }
         found.plain_shadow = plain;
         let has_path = found.path().is_some();
         if has_path && let Some(fields) = tinted_material {
@@ -1665,7 +1672,11 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.extra.as_deref().is_some_and(ExtraEffects::roams)
+        self.motions.is_some() || self.strays()
+    }
+
+    pub(super) fn strays(&self) -> bool {
+        self.extra.as_deref().is_some_and(ExtraEffects::roams)
     }
 }
 

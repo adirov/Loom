@@ -10,7 +10,7 @@ extension LoomTabGroup {
         guard !installed else { return }
         installed = true
         LoomPlugins.register { view, document in
-            document.meta["tabGroup"] == nil ? nil : LoomTabGroupPlugin(view: view, document: document)
+            document.meta["tabGroup"] == nil || view.rustOnly ? nil : LoomTabGroupPlugin(view: view, document: document)
         }
     }
 }

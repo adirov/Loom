@@ -9,7 +9,7 @@ final class ActionBlockCompletionTests: XCTestCase {
     }
 
     func testEveryModifierWithActionsOpensAnActionBlock() {
-        for name in Codegen.actionModifierNames + ["onMove"] {
+        for name in LoomSyntax.actionModifierNames + ["onMove"] {
             XCTAssertEqual(scope("Text(\"\").\(name) { § }"), .action, name)
             XCTAssertEqual(scope("Text(\"\").\(name)(1) { § }"), .action, name)
         }

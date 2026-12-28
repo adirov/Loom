@@ -3556,7 +3556,7 @@ final class Renderer {
         let readsTheme = Renderer.configureReadsTheme(l)
         if readsTheme { l.configure(e, theme: theme) }
         if !hasVerticalSlider, e.kind == .slider, s.vertical { hasVerticalSlider = true }
-        applyShader(l, e, s)
+        bindShader(l, e.kind, s.shader)
         mountBlendingGlassTier(l)
         if readsTheme && (e.kind != .image || !isSourceImage(e)) { bits.insert(.configure) }
         if l.hasEffectSublayers || s.shadowStyle != .null { bits.insert(.effects) }
@@ -3651,7 +3651,7 @@ final class Renderer {
         if let member = l.surface?.hostedGlass, member.refreshPlacement, let tier = member.group {
             placeGlassMember(member, in: tier)
         }
-        if bits.contains(.shader) { applyShader(l, e, s) }
+        if bits.contains(.shader) { bindShader(l, e.kind, s.shader) }
         if bits.contains(.group) { applyGroup(e, l) }
         if bits.contains(.hosted) {
             l.hosted?.update(e, size: l.bounds.size, scale: scale, space: space, theme: theme)
@@ -3757,7 +3757,7 @@ final class Renderer {
     }
 
     private func refreshUniforms(_ e: Element, _ l: LoomLayer, _ s: ElementStyle) {
-        applyShader(l, e, s)
+        bindShader(l, e.kind, s.shader)
         uniformRenders &+= 1
         guard let state = l.shader else { return }
         LoomLayerTransaction.begin(animated: false)

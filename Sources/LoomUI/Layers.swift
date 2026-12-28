@@ -3800,12 +3800,8 @@ final class ScrollLayer: LoomLayer {
     var localTime: CFTimeInterval { content.convertTime(CACurrentMediaTime(), from: nil) }
 
     var activeTrail: ClosedRange<CGFloat>? {
-        guard let t = trail else { return nil }
-        if localTime > trailEnd {
-            trail = nil
-            return nil
-        }
-        return t
+        if trail != nil, localTime > trailEnd { trail = nil }
+        return trail
     }
 
     func extendTrail(_ a: CGFloat, _ b: CGFloat, until end: CFTimeInterval) {
@@ -3841,31 +3837,22 @@ final class ScrollLayer: LoomLayer {
     var counterKeys: Set<String> = []
     var pinnedCounterLayers = false
 
-    struct Navigation {
-        let bottom: Bool
-        let target: CGFloat
-        let end: CFTimeInterval
-        let key: String
-    }
+    typealias Navigation = (bottom: Bool, end: CFTimeInterval, key: String)
 
     private(set) var navigation: Navigation?
 
-    func installNavigation(_ animation: CABasicAnimation, bottom: Bool, target: CGFloat, key: String? = nil) {
+    func installNavigation(_ animation: CABasicAnimation, bottom: Bool, key: String? = nil) {
         residualSerial &+= 1
         let key = key ?? ScrollLayer.residualPrefix + String(residualSerial)
         if animation.beginTime == 0 { animation.beginTime = localTime }
         let end = animation.beginTime + animation.duration / Double(animation.speed)
-        navigation = Navigation(bottom: bottom, target: target, end: end, key: key)
+        navigation = (bottom, end, key)
         addContentAnimation(animation, forKey: key)
     }
 
     var activeNavigation: Navigation? {
-        guard let n = navigation else { return nil }
-        if localTime >= n.end {
-            navigation = nil
-            return nil
-        }
-        return n
+        if let navigation, localTime >= navigation.end { self.navigation = nil }
+        return navigation
     }
 
     private struct Record {

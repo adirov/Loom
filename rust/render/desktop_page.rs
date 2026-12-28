@@ -476,12 +476,10 @@ impl NativePage {
                     snapshot,
                     kept,
                     &mut caches,
-                    |(text_cache, labels), layer, text, output| {
-                        let layout = &snapshot.layout;
-                        Ok(layout.text_path(layer.element).is_none()
-                            && layout.text_roll(layer.element).is_none()
-                            && (text_cache.reuse_kept(text, layer.frame, output)?
-                                || labels.reuse_kept(text, [layer.frame, layout.shifted_frame(layer.element)], layout.text_morph(layer.element), output)?))
+                    |(text_cache, _), layer, text, output| {
+                        Ok(snapshot.layout.text_path(layer.element).is_none()
+                            && snapshot.layout.text_roll(layer.element).is_none()
+                            && text_cache.reuse_kept(text, layer.frame, output)?)
                     },
                     |(text_cache, labels), layer, fast_key, output| {
                         if snapshot.layout.text_path(layer.element).is_some() || snapshot.layout.text_roll(layer.element).is_some() {
@@ -490,15 +488,14 @@ impl NativePage {
                         if text_cache.reuse_fast(fast_key, output)? {
                             return Ok(true);
                         }
-                        labels.reuse_fast(fast_key, snapshot.layout.text_morph(fast_key.element), output)
+                        labels.reuse_tick(
+                            layer.frame,
+                            fast_key,
+                            snapshot.layout.text_morph(fast_key.element),
+                            output,
+                        )
                     },
-                    |(text_cache, labels), key, output| {
-                        let (layout, fast) = (&snapshot.layout, &key.fast);
-                        Ok(layout.text_path(fast.element).is_none()
-                            && layout.text_roll(fast.element).is_none()
-                            && (text_cache.reuse(key, output)?
-                                || labels.reuse_laid(fast, text_cache.laid(fast.identity.0), layout.text_morph(fast.element), output)?))
-                    },
+                    |(text_cache, _), key, output| Ok(snapshot.layout.text_path(key.fast.element).is_none() && snapshot.layout.text_roll(key.fast.element).is_none() && text_cache.reuse(key, output)?),
                     |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
                     if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
                         desktop_tokens::prepare(
@@ -569,9 +566,9 @@ impl NativePage {
                             self.blocks.push(block);
                         }
                         Ok((block, spans)) if field_lines.is_none() && !ranged && desktop_morph::Labels::tracked(&request) => {
-                            let laid = cache_key
-                                .filter(|_| !used_inline && search.is_none())
-                                .and_then(|key| Some((&key.fast, text_cache.laid(key.fast.identity.0)?)));
+                            let fast_key = (!used_inline && search.is_none())
+                                .then(|| cache_key.map(|k| &k.fast))
+                                .flatten();
                             let lasts = labels.prepare(
                                 &request,
                                 layer.frame,
@@ -580,7 +577,7 @@ impl NativePage {
                                 snapshot.layout.is_view_moving(layer.element),
                                 (block, self.blocks.split_off(blocks_before)),
                                 &spans,
-                                laid,
+                                fast_key,
                                 output,
                             )?;
                             if let Some(seconds) = lasts {

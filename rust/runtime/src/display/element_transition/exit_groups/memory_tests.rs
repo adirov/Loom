@@ -53,6 +53,7 @@ fn departure(d: &Departure, time: f64) -> String {
             "{text} {:?} {:?} {} {:?} {} {} {}",
             c.frame, c.container_width, c.mirrored, c.own, c.animation, c.update_duration, c.blur_limit
         ),
+        ExitStyle::OnlyMoved => "only moved".into(),
         ExitStyle::Fade(curve) => format!("{curve:?}"),
     };
     let poses = [0.0, 0.05, 0.4].map(|later| (d.motion.pose(time + later), d.motion.moves(time + later)));

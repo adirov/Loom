@@ -273,6 +273,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var hostTooltip: (CGPoint) -> AnyObject? = { _ in nil }
     public var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
+    var wheelRoll: (element: Element, point: CGPoint, rest: Double, hidden: Double, speed: Double, time: Double)?
     var titleWheel = TitleWheel()
     var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
@@ -2720,7 +2721,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 continue
             }
             if precise, step.axis == .vertical, e.kind == .scroll { Self.touchedScroll = e }
-            scrollLive(step, on: e, precise: precise)
+            if precise { scrollLive(step, on: e, precise: true) } else { turn(step, on: e, at: p) }
         }
         if precise, let axis = scrollRouter.lockedAxis, wheelPath.owner == nil,
            let target = targets.first(where: { $0.axis == axis && $0.maxOffset > 0 }), let e = elements[target.id], e.isScrollArea {

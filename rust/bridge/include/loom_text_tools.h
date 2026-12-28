@@ -7,6 +7,12 @@ uint32_t loom_text_links(const uint16_t *_Nonnull text, size_t length, uint32_t 
 size_t loom_text_link_batch(const uint16_t *_Nonnull text, size_t length, size_t start, void *_Nonnull answer, size_t count);
 bool loom_text_has_complete_link_tail(const uint16_t *_Nonnull text, size_t length, size_t start, size_t end);
 
+typedef struct { int64_t index; double x, advance; } LoomPieceGlyph;
+typedef struct { size_t start, end; double left, right; } LoomPieceSpan;
+size_t loom_text_piece(const LoomPieceGlyph *_Nonnull glyphs, size_t count, int64_t start, int64_t end, bool slabs, bool token, double edge, LoomPieceSpan *_Nonnull spans);
+typedef struct { double x, y, width, height; } LoomPieceClip;
+LoomPieceClip loom_text_piece_clip(double left, double right, double edge, double origin, double scale, double offset, double inverse, bool underline, double y, double height);
+
 typedef struct { size_t old_start, old_end, new_start, new_end; } LoomTextWindow;
 
 LoomTextWindow loom_text_window(const uint16_t *_Nonnull old, size_t old_count, const uint16_t *_Nonnull next, size_t new_count, bool spaces);

@@ -1,5 +1,5 @@
 use crate::binary::DecodeProfile;
-use crate::display::{Command, Effect, Grid, Op, PathSource, Scene, Stage, Step, Theme};
+use crate::display::{Affine, Command, Effect, Grid, Op, PathSource, Scene, Stage, Step, Swap, Theme};
 use crate::document::decode;
 use crate::layout::box_model::Size;
 use crate::layout::engine::TextAnswer;
@@ -11,6 +11,7 @@ use crate::session::{Event, Input, Session};
 const NAPS_PAGE: &str = include_str!("../../../tests/fixtures/scene-naps.txt");
 const EXITS_PAGE: &str = include_str!("../../../tests/fixtures/scene-exits.txt");
 const CUTS_PAGE: &str = include_str!("../../../tests/fixtures/scene-cuts.txt");
+const MOVES_PAGE: &str = include_str!("../../../tests/fixtures/scene-moves.txt");
 const FRAME: f64 = 1.0 / 60.0;
 const EPS: f64 = 1e-9;
 
@@ -138,7 +139,23 @@ fn assert_scenes_match(kept: &Scene, fresh: &Scene, label: &str) {
             }
             _ => {}
         }
+        if let (Step::Group { effect: Effect::Transform(a), .. }, Step::Group { effect: Effect::Transform(b), .. }) = (&mut ca.step, cb.step) {
+            let place = |by: Affine| [by.a, by.b, by.c, by.d, by.tx, by.ty];
+            assert!(place(*a).iter().zip(place(b)).all(|(x, y)| (x - y).abs() < 1e-7), "turned at cmd {idx} ({label})");
+            *a = b;
+        }
         assert_eq!(ca, cb, "command mismatch at cmd {idx} ({label})");
+    }
+    let near = |a: [f64; 2], b: [f64; 2]| close(a[0], b[0]) && close(a[1], b[1]);
+    assert_eq!(kept.loops.len(), fresh.loops.len(), "loops at {label}");
+    assert!(kept.loops.iter().zip(&fresh.loops).all(|(a, b)| (a.0, &a.1) == (b.0, &b.1) && near(a.2, b.2)), "loops at {label}");
+    assert_eq!(kept.turn_origins.len(), fresh.turn_origins.len(), "turns at {label}");
+    assert!(kept.turn_origins.iter().zip(&fresh.turn_origins).all(|(a, b)| a.0 == b.0 && near(a.1, b.1)), "turns at {label}");
+    assert_eq!(kept.swaps.table.len(), fresh.swaps.table.len(), "swaps at {label}");
+    for (&a, &b) in kept.swaps.table.iter().zip(&fresh.swaps.table) {
+        assert!(near(a.base, b.base) && frames_close(a.shell.frame, b.shell.frame), "swap place at {label}");
+        assert_eq!(a.snapshot.is_some(), b.snapshot.is_some());
+        assert_eq!(Swap { base: b.base, shell: b.shell, snapshot: b.snapshot, ..a }, b, "swap at {label}");
     }
 }
 
@@ -181,10 +198,13 @@ impl<'a> Shown<'a> {
 
 #[test]
 fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
-    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE), ("cuts", CUTS_PAGE)] {
+    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE), ("cuts", CUTS_PAGE), ("moves", MOVES_PAGE), ("loops", MOVES_PAGE)] {
         let bytes = hex_bytes(raw);
         let mut kept = Shown::open(&bytes, false);
         let mut fresh = Shown::open(&bytes, true);
+        for shown in [&mut kept, &mut fresh] {
+            shown.page.set_native_loops(name == "loops");
+        }
         let mut time = 0.0;
         let mut seed = 19_u64;
         let mut next = |limit: u64| {
@@ -205,14 +225,16 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
                         shown.wheel(deltas[choice as usize]);
                     }
                     7 => {
-                        if name == "naps" {
+                        if name == "moves" || name == "loops" {
+                            shown.session.step(&[Event::Handler(if round % 2 == 0 { "paint" } else { "count" }, &[])]).unwrap();
+                        } else if name == "naps" {
                             shown.session.step(&[Event::Handler("paint", &[])]).unwrap();
                         } else {
                             shown.session.step(&[Event::Handler("toggle", &[])]).unwrap();
                         }
                     }
                     8 => {
-                        if name == "naps" {
+                        if name != "exits" && name != "cuts" {
                             shown.session.step(&[Event::Handler("pick", &[Input::Int(row)])]).unwrap();
                         } else {
                             shown.session.step(&[Event::Handler("bump", &[Input::Int(row)])]).unwrap();
@@ -228,6 +250,7 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
                     11 => {
                         shown.size.height = 420.0 + (round % 3) as f64 * 60.0;
                     }
+                    12 if name != "exits" && name != "cuts" => _ = shown.session.step(&[Event::Handler("grow", &[Input::Int(round as i64 % 9)])]).unwrap(),
                     _ => {}
                 }
                 shown.draw(time);
@@ -250,6 +273,24 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
             total_cmds += kept.scene.commands.len();
         }
         assert!(total_kept > 0, "{name}: expected kept commands > 0 (total_cmds={total_cmds})");
+    }
+}
+
+#[test]
+fn rows_that_only_move_in_their_list_are_kept() {
+    let bytes = hex_bytes(MOVES_PAGE);
+    let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));
+    for turn in 0..8 {
+        for shown in [&mut kept, &mut fresh] {
+            shown.page.set_native_loops(true);
+            if turn > 3 {
+                shown.session.step(&[Event::Handler("grow", &[Input::Int(turn % 2 - 1)])]).unwrap();
+            }
+            shown.draw(2. + turn as f64 * FRAME);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, &format!("turn {turn}"));
+        let (held, all) = (kept.scene.kept_commands(), kept.scene.commands.len());
+        assert!(turn < 4 || held * 4 > all, "turn {turn}: {held} of {all}");
     }
 }
 

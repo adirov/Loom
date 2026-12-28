@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+
 use super::{affine::Affine, effects::Fields};
 use crate::{
+    identity::InstanceId,
     layout::{
         page::PageLayout,
         tree::{NIL, bit},
@@ -63,6 +66,10 @@ fn numbers(fields: &Fields<'_>, name: &str) -> Result<Option<Vec<f64>>> {
 }
 
 impl ScrollPath {
+    pub(super) fn still() -> Self {
+        Self { offset: 0., stops: vec![0.], places: vec![Place { x: 0., y: 0., scale: 1., opacity: 1. }] }
+    }
+
     pub(super) fn read(fields: &Fields<'_>) -> Result<Option<Self>> {
         let offset = fields.find("offset")?.and_then(|value| fields.values.double(value)).filter(|n| n.is_finite());
         let (Some(offset), Some(stops)) = (offset, numbers(fields, "at")?) else { return Ok(None) };
@@ -170,7 +177,31 @@ impl PageLayout {
         self.page_offset = root.and_then(|root| self.first_scroll(root)).map(|e| self.layout.tree.offset(e).y);
     }
 
+    pub(crate) fn place_pins(&mut self, pins: &HashMap<InstanceId, f64>) -> bool {
+        if self.pin_shifts == *pins {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.pin_shifts, pins.clone());
+        for id in pins.keys().chain(old.keys()).filter(|id| old.get(id) != pins.get(id)) {
+            if let Some(e) = self.live(*id) {
+                self.repaint(e);
+            }
+        }
+        true
+    }
+
     pub(crate) fn path_shift(&self, e: u32) -> Option<PathShift> {
+        let path = self.scroll_shift(e);
+        if self.pin_shifts.is_empty() {
+            return path;
+        }
+        let Some(&down) = self.pin_shifts.get(&self.identity(e)) else { return path };
+        let still = PathShift { is_mirrored: false, scale: 1., shift: [0.; 2], opacity: None };
+        let PathShift { shift: [x, y], .. } = path.unwrap_or(still);
+        Some(PathShift { shift: [x, y + down], ..path.unwrap_or(still) })
+    }
+
+    pub(crate) fn scroll_shift(&self, e: u32) -> Option<PathShift> {
         let path = self.effects.get(&e)?.scroll_path()?;
         path.change(self.page_offset?, self.layout.tree.n(e).has(bit::MIRRORED))
     }

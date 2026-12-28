@@ -18,7 +18,7 @@ public extension LoomView {
         public var key: Value
         public var offset: CGFloat
         public init(key: Value, offset: CGFloat) { (self.key, self.offset) = (key, offset) }
-        fileprivate var row: LoomHeldRow { LoomHeldRow(key: key, offset: offset) }
+        var row: LoomHeldRow { LoomHeldRow(key: key, offset: offset) }
     }
     func scrollElement(id: String) -> Element? { scrollIndex.scroll(id: id, in: runtime, committed: committed) }
     func scrollPosition() -> LoomScrollPosition? { firstScroll().flatMap { scrollPosition(of: $0) } }

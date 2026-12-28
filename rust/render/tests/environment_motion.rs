@@ -408,6 +408,14 @@ fn replay(page_bytes: &[u8], viewport: Size, name: &str, events: &[&str]) -> Vec
     readings
 }
 
+fn answer(recorded: &str) -> &str {
+    match recorded.split_once(" or on Linux and Windows ") {
+        Some((_, desktop)) if cfg!(any(target_os = "linux", target_os = "windows")) => desktop,
+        Some((mac, _)) => mac,
+        None => recorded,
+    }
+}
+
 fn differences(
     name: &str,
     events: &[&str],
@@ -533,7 +541,7 @@ fn replay_live_environment_changes() {
                 .map(|&event| {
                     let mut row = swift.next().unwrap().split(" | ");
                     assert_eq!(row.next(), Some(event));
-                    row.collect::<Vec<_>>().try_into().unwrap()
+                    row.map(answer).collect::<Vec<_>>().try_into().unwrap()
                 })
                 .collect();
             let actual = replay(&bytes, viewport, name, &events);

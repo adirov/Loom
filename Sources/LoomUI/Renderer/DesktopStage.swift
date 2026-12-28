@@ -1199,7 +1199,11 @@ public final class DesktopStage: LoomWindowSystem {
     public var isWriting: Bool { editing?.input.string.isEmpty == false || screen.isWriting }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
 
-    public func takesPaste(plain: Bool = false) -> Bool { takesTyping && editing?.input.performCommand(plain ? "pasteAsPlainText:" : "paste:") == true }
+    public var hasPasteContent = { false }
+    public func takesPaste(plain: Bool = false) -> Bool {
+        if let target = pasteTarget, hasPasteContent() { window.makeFirstResponder(target) }
+        return takesTyping && editing?.input.performCommand(plain ? "pasteAsPlainText:" : "paste:") == true
+    }
 
     public func openFocusedMenu() -> Bool {
         guard takesTyping, let (view, input) = editing, let opens = view.onHostSecondaryPointer else { return false }
@@ -2070,8 +2074,15 @@ public final class DesktopStage: LoomWindowSystem {
 
     private var holdsText: Bool { isTyping || typing != nil || RenderWindows.current.screen?.editing == true }
 
+    private var canRestoreText: Bool { !holdsText && !isCovered && !LoomMenuPresenter.isShown && (window.focusTarget as? LoomView)?.inputCaptureHint == nil }
+    private var pasteTarget: LoomView? {
+        guard canRestoreText, let view = window.router.responderTargets().first?() as? LoomView, view.window === window,
+              !view.isHiddenOrHasHiddenAncestor, (view.documentTextInput as? LoomTextEditor)?.isEditable == true else { return nil }
+        return view
+    }
+
     private var offersText: Bool {
-        guard !holdsText, !isCovered, !LoomMenuPresenter.isShown, (window.focusTarget as? LoomView)?.inputCaptureHint == nil else { return false }
+        guard canRestoreText else { return false }
         let target = window.router.front?.lastField?.target(in: window) { _ in true }
         if let field = (target as? LoomViewInput)?.element { return !Field.secret(field) }
         return ((target as? LoomView)?.documentTextInput as? LoomTextEditor)?.isEditable == true
@@ -2131,6 +2142,9 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) -> Bool {
+        if kind == 4, !text.isEmpty, let target = pasteTarget, window.makeFirstResponder(target), publishText(on: screen) {
+            return takesText(kind, session: session, text: text)
+        }
         if isOffered(asked) {
             guard !text.isEmpty, [0, 1, Screen.repeatedText].contains(kind) else { return true }
             takeOffer()

@@ -14,6 +14,136 @@ fn rgba(color: u32) -> [f64; 4] {
     color.to_be_bytes().map(|v| f64::from(v) / 255.)
 }
 
+pub(super) fn chart_preview(
+    page: &Snapshot<'_, '_>,
+    cmd: &loom_runtime::display::Command,
+    frame: Frame,
+    scale: f64,
+    remaining: &mut usize,
+) -> Option<Option<loom_runtime::display::Pixels>> {
+    let source = cmd.chart(page.session, page.layout).ok()??;
+    let local = Frame { x: 0., y: 0., ..frame };
+    let Some(drawing) = StepFills::step_preview(&source, page, local).ok()? else {
+        return Some(None);
+    };
+    Some(Some(raster_chart(drawing.list(), frame, scale, remaining)?))
+}
+
+fn raster_chart(
+    list: loom_render::list::DisplayList<'_>,
+    frame: Frame,
+    scale: f64,
+    remaining: &mut usize,
+) -> Option<loom_runtime::display::Pixels> {
+    let surface = loom_render::list::Surface {
+        width: frame.width as f32,
+        height: frame.height as f32,
+        scale: scale as f32,
+        effects: true,
+    };
+    let width = (surface.width * surface.scale).ceil() as u32;
+    let height = (surface.height * surface.scale).ceil() as u32;
+    *remaining = remaining.checked_sub(width.checked_mul(height)? as usize)?;
+    let image = loom_render::software::paint(surface, list, &Default::default()).ok()?;
+    if image.bgra().len() != (width * height) as usize * 4 {
+        return None;
+    }
+    Some(loom_runtime::display::Pixels {
+        width,
+        height,
+        bgra: image.bgra().to_vec(),
+    })
+}
+
+pub(super) fn chart(
+    page: &Snapshot<'_, '_>,
+    cmd: &loom_runtime::display::Command,
+    frame: Frame,
+    identity: u64,
+    labels: &mut ControlResources<'_>,
+    scale: f64,
+    remaining: &mut usize,
+    legend: bool,
+) -> Option<Vec<Node>> {
+    let source = cmd.chart(page.session, page.layout).ok()??;
+    let local = Frame { x: 0., y: 0., ..frame };
+    let mut lines = Vec::new();
+    let drawing = {
+        let host = std::cell::RefCell::new(&mut *labels);
+        let mut line = |text: &str, size: f32, weight: f32| {
+            let weight = match weight as u32 {
+                700 => Some("bold"),
+                600 => Some("semibold"),
+                500 => Some("medium"),
+                _ => None,
+            };
+            let bounds = host.borrow_mut().measure(text, size, weight).ok_or(Error::Index)?;
+            let label = Label {
+                block: u32::try_from(lines.len()).map_err(|_| Error::Limit)?,
+                width: bounds.width,
+                height: bounds.height,
+                ascent: bounds.height * 0.8,
+            };
+            lines.push((text.to_owned(), size, weight, bounds.width, bounds.height, label.ascent));
+            Ok(label)
+        };
+        if legend {
+            StepFills::chart_legend(&source, page, local, |text| {
+                host.borrow_mut().measure(text, 14., Some("medium")).map(|s| s.width.ceil()).ok_or(Error::Index)
+            }, line).ok()?
+        } else if let Some(message) = source.error_message().ok()? {
+            let color = loom_render::runtime::packed(page.layout.theme.token("secondary"), 1.);
+            Some(StepFills::chart_error(local, line(message, 13., 400.).ok()?, color))
+        } else {
+            StepFills::step_chart(&source, page, local, line).ok()?
+        }
+    };
+    let Some(drawing) = drawing else { return Some(Vec::new()) };
+    let list = drawing.list();
+    let mut parts = Vec::new();
+    for plane in drawing.chart_planes() {
+        let mut ink = Vec::new();
+        let mut text = Vec::new();
+        for (at, command) in plane.iter().enumerate() {
+            match *command {
+                Command::Text(i) => {
+                    let line = list.text.get(i as usize)?;
+                    let (title, size, weight, width, height, ascent) = lines.get(line.block as usize)?;
+                    let mut node = Node { identity, instance: cmd.instance, resource: page.resources, ..Node::default() };
+                    let rect = Frame {
+                        x: frame.x + f64::from(line.x),
+                        y: frame.y + f64::from(line.baseline) - ascent,
+                        width: width.ceil().min(frame.width),
+                        height: *height,
+                    };
+                    place_label(&mut node, labels, i, title, *size, *weight, line.tint?, rect, scale)?;
+                    text.push(node);
+                }
+                Command::Group { layer, children } => {
+                    let rows = plane.get(at + 1 .. at + 1 + children as usize)?;
+                    let children = rows.iter().filter(|c| !matches!(c, Command::Text(_))).count() as u32;
+                    if children != 0 {
+                        ink.push(Command::Group { layer, children });
+                    }
+                }
+                other => ink.push(other),
+            }
+        }
+        if !ink.is_empty() {
+            let content = loom_render::list::DisplayList { commands: &ink, text: &[], ..list };
+            let image = raster_chart(content, frame, scale, remaining)?;
+            let mut node = Node { identity, instance: cmd.instance, ..Node::default() };
+            node.style.kind = 22;
+            node.style.rect(frame);
+            node.style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
+            node.pixels = Some(std::sync::Arc::new(image));
+            parts.push(node);
+        }
+        parts.extend(text);
+    }
+    Some(parts)
+}
+
 pub(super) fn slider(
     page: &Snapshot<'_, '_>,
     cmd: &loom_runtime::display::Command,
@@ -130,7 +260,13 @@ fn place_label(
     node.style.kind = 9;
     node.style.rect(frame);
     node.style.color = rgba(color);
-    node.style.args = [f64::from(font), if weight == Some("medium") { 0.23 } else { 0. }, 1., 0., 0., scale];
+    let weight = match weight {
+        Some("bold") => 0.4,
+        Some("semibold") => 0.3,
+        Some("medium") => 0.23,
+        _ => 0.,
+    };
+    node.style.args = [f64::from(font), weight, 1., 0., 0., scale];
     Some(())
 }
 
@@ -233,6 +369,72 @@ pub(super) fn segments(
 mod tests {
     use super::super::Presenter;
     use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+
+    #[test]
+    fn direct_chart_layers_include_the_plot_and_hosted_labels() {
+        for kind in ["line", "bars", "stackedBars", "percent", "step", "pie", "area", "stackedArea"] {
+            let document = test_document(&format!(
+                r##"VStack {{
+                    Chart(type: .{kind}, series: [["id":"a", "name":"Alpha", "color":"#2ea6ff", "values":[10,20,30,40]]],
+                          x: [1704067200,1704153600,1704240000,1704326400]).frame(width: 240, height: 180)
+                    ChartLegend(series: [["id":"a", "name":"Alpha", "color":"#2ea6ff"], ["id":"b", "name":"Beta", "color":"#ff4455"]]).frame(width: 240, height: 40)
+                }}"##
+            ));
+            let id = hosted_document(&document, 4);
+            let mut presenter = Presenter::default();
+            presenter.direct_controls = true;
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+                .flatten()
+                .unwrap();
+            let nodes = || tree.nodes.iter().map(|(_, n)| n);
+            assert!(!nodes().any(|n| n.style.kind == 13), "{kind}");
+            let image = nodes().filter_map(|n| n.pixels.as_deref()).find(|img| img.height == 360).unwrap();
+            assert!(image.bgra.chunks_exact(4).any(|p| p[0] > p[2] && p[3] > 0), "{kind}");
+            assert!(nodes().any(|n| n.style.kind == 9 && n.name == "✓ Alpha"), "{kind}");
+            assert!(nodes().any(|n| n.style.kind == 9 && n.name == "✓ Beta"), "{kind}");
+            assert!(nodes().any(|n| n.style.kind == 9 && !matches!(n.name.as_str(), "✓ Alpha" | "✓ Beta")), "{kind}");
+            crate::free(id);
+        }
+    }
+
+    #[test]
+    fn direct_loading_chart_keeps_the_scene_shades() {
+        let document = test_document(r#"Chart(type: .line, series: [], x: [], loading: true, skeletonSeries: 3)"#);
+        let id = hosted_document(&document, 4);
+        let mut presenter = Presenter::default();
+        presenter.direct_controls = true;
+        let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+            .flatten()
+            .unwrap();
+        assert!(!tree.nodes.iter().any(|(_, n)| n.style.kind == 13));
+        assert!(tree.nodes.len() >= 18);
+        crate::free(id);
+    }
+
+    #[test]
+    fn direct_chart_previews_supply_pixels_instead_of_requesting_host_controls() {
+        for kind in ["line", "bars", "stackedBars", "percent", "step", "pie", "area", "stackedArea"] {
+            let document = test_document(&format!(
+                r##"VStack {{ ChartPreview(
+                    type: .{kind},
+                    series: [["id":"a", "name":"Alpha", "color":"#2ea6ff", "values":[10,20,30,40]]],
+                    x: [1,2,3,4], range: [0.1,0.8]
+                ).frame(width: 240, height: 48) }}"##
+            ));
+            let id = crate::page::host::tests::hosted_surface(&document, 1, 0);
+            let mut presenter = Presenter::default();
+            presenter.direct_controls = true;
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+                .flatten()
+                .unwrap();
+            let nodes = || tree.nodes.iter().map(|(_, n)| n);
+            assert!(!nodes().any(|n| n.style.kind == 13), "{kind}");
+            let image = nodes().find_map(|n| n.pixels.as_deref()).unwrap();
+            assert_eq!((image.width, image.height), (480, 96), "{kind}");
+            assert!(image.bgra.chunks_exact(4).any(|p| p[0] > p[2] && p[3] > 0), "{kind}");
+            crate::free(id);
+        }
+    }
 
     #[test]
     fn segment_labels_and_the_selection_use_the_same_slots_in_both_directions() {
