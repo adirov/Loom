@@ -62,7 +62,9 @@ fn resolved(path: &Path) -> PathBuf {
 
 pub fn uri(path: &Path) -> String {
     let mut out = String::from("file://");
-    let raw = path.to_string_lossy().replace('\\', "/");
+    let raw = path.to_string_lossy();
+    #[cfg(not(unix))]
+    let raw = raw.replace('\\', "/");
     let path = raw.strip_prefix("//?/").unwrap_or(&raw);
     let linked = path.strip_prefix("/private").filter(|path| {
         cfg!(target_os = "macos")

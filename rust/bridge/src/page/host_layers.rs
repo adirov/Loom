@@ -73,5 +73,6 @@ fn frame(value: Input<'_>) -> Option<Frame> {
 
 fn shell(value: Input<'_>) -> Option<Shell> {
     let Input::List(&[place, Input::List(radii), Input::Bool(smooth)]) = value else { return None };
-    Some(Shell { frame: frame(place)?, radii: numbers(radii)?, smooth })
+    let radii = radii.iter().map(|&radius| number(radius).map(|radius| if radius.is_finite() { radius } else { 0. })).collect::<Option<Vec<_>>>()?;
+    Some(Shell { frame: frame(place)?, radii: radii.try_into().ok()?, smooth })
 }

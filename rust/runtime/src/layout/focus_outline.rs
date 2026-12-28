@@ -7,7 +7,7 @@ use crate::controls::{
     input_keys::System,
     typing::Typing,
     pickers::{TimeKey, TimePicker, TimeValue, time_key_name},
-    token_input::{TokenKey, token_keys},
+    token_input::{TokenKey, takes_removal, token_keys},
 };
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
@@ -443,8 +443,13 @@ impl PageLayout {
         if waiting.is_some() {
             edit.select(0, 0);
         }
+        let refilled = |typing: &Typing| {
+            update.is_none() && !typed.is_empty() && typing.editor.edit.text().is_empty()
+                && typing.editor.edit.marked().is_none() && Element::from_code(node.kind) == Some(Element::TextField)
+                && takes_removal(session, instance)
+        };
         if let Some((typing, system)) = typing
-            && typing.identity == identity && typing.secure() != secure
+            && typing.identity == identity && (typing.secure() != secure || refilled(typing))
         {
             *typing = Typing::field(identity, &typed, edit.multiline, typing.editor.edit.limit, system, secure);
             let (anchor, caret) = if secure { edit.unmasked_selection(&typed) } else { (edit.anchor(), edit.caret()) };

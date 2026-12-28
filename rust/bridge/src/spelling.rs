@@ -207,6 +207,7 @@ fn bytes_or_empty(work: impl FnOnce() -> Option<Vec<u8>>) -> LoomBridgeAnswer {
             id: 0,
             length: 0,
             state: DONE,
+            reason: 0,
         };
     }
     bytes(|| Some(data))

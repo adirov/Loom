@@ -1268,7 +1268,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard committed, duration.isFinite, duration > 0 else { return updateNow() }
         rowMotion = duration
         let curve = LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)
-        if let session = runtime.pageSession as? LoomRustSession { session.moveRows(duration) }
+        if let session = runtime.pageSession { session.moveRows(duration) }
         else { runtime.animateNextFlush(duration, curve: curve) }
         performQuietAppears { update(force: false, animation: duration, curve: nil) }
         rowMotion = nil
@@ -1457,7 +1457,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let native: [Value] = pageKinds.subtracting(NodeKind.pageEditors).filter { $0.isFieldInput || kinds.contains($0) }.map { .int(Int($0.rawValue)) }
             rustNativeQuery = native.isEmpty ? nil : LoomRustPacket(.list([.string("native"), .list(native)])).bytes
             rustSlotQuery = native.isEmpty ? [] : LoomRustPacket(.list([.string("mediaSlots"), .list(native)])).bytes
-            readNativeState((runtime.pageSession as? LoomRustSession)?.handle)
+            readNativeState(runtime.pageSession?.handle)
         }
     }
 
@@ -1502,7 +1502,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return true
     }
 
-    public func rowRect(id: String) -> CGRect? { rustPage?.rowFrame(of: id).map(viewRect(fromProjection:)) }
+    public func rowRect(id: String) -> CGRect? { pageRect(id: id) }
 
     public func rowElement(id: String, index _: Int) -> Element? {
         rustPage?.flushPendingSync()
@@ -1511,7 +1511,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func placeRow(_ row: Element) -> Bool {
         rustPage?.flushPendingSync()
-        guard let page = rustPage, page.adoptRowFrames(row), let place = page.rowFrame(of: row.style.id) else { return false }
+        guard let page = rustPage, page.adoptRowFrames(row), let place = page.rect(of: row.style.id, skipHidden: false) else { return false }
         let known = renderer.contentFrameInRoot(row) ?? renderer.layerFrameInRoot(row) ?? drawnFrameInRoot(row)
         row.adoptSlot(row.frame.offsetBy(dx: place.minX - known.minX, dy: place.minY - known.minY), under: row.parent)
         return true

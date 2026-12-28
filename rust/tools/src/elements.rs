@@ -4,6 +4,7 @@ use crate::{
     files, json,
     protocol::{Fields, encode, object},
 };
+use loom_strings::canonical;
 use std::{borrow::Cow, collections::HashMap, path::Path};
 
 pub mod query;
@@ -38,7 +39,11 @@ fn keyed(rows: &[Value]) -> impl Iterator<Item = (Cow<'_, str>, &Value)> {
                 None => format!("{name}@{i}"),
             })
         };
-        let seen = counts.entry(key.clone()).or_insert(0usize);
+        let identity = match &key {
+            Cow::Borrowed(id) => canonical(id),
+            Cow::Owned(path) => Cow::Owned(canonical(path).into_owned()),
+        };
+        let seen = counts.entry(identity).or_insert(0usize);
         *seen += 1;
         let name = if *seen > 1 {
             Cow::Owned(format!("{key}[{}]", *seen - 1))
@@ -149,7 +154,7 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
     let old = keyed(before).collect::<Vec<_>>();
     let mut remaining = HashMap::with_capacity(old.len());
     for (key, row) in &old {
-        remaining.entry(key.as_ref()).or_insert(*row);
+        remaining.entry(canonical(key)).or_insert(*row);
     }
     let mut result = vec![];
     let mut add = |v| {
@@ -167,7 +172,7 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
         }
     };
     for (key, row) in keyed(after) {
-        let Some(prior) = remaining.remove(key.as_ref()) else {
+        let Some(prior) = remaining.remove(canonical(&key).as_ref()) else {
             add(object([
                 ("element", Value::string(&key)),
                 ("added", frame(row)),
@@ -181,7 +186,7 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
         }
     }
     for (key, row) in &old {
-        if remaining.contains_key(key.as_ref()) {
+        if remaining.contains_key(canonical(key).as_ref()) {
             add(object([
                 ("element", Value::string(key)),
                 ("removed", frame(row)),

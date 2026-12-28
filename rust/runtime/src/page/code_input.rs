@@ -204,7 +204,7 @@ impl Page<'_> {
         }
         let code = entry.code();
         outcome.reports.push((self.field_place(instance), Report::Submit(code.clone())));
-        self.run_code(instance, &[(ON_TAP, Input::Text(&code))], None, surface, host).map(|_| ())
+        self.run_field(instance, &[(ON_TAP, Input::Text(&code))], None, surface, host).map(|_| ())
     }
 
     fn tell_code(
@@ -225,14 +225,14 @@ impl Page<'_> {
         }
         outcome.reports.push((self.field_place(instance), Report::Code(code.clone(), kind)));
         let change = Input::Record(&[("code", Input::Text(&code)), ("kind", Input::Text(kind))]);
-        self.run_code(instance, &[(ON_CHANGE, change)], Some(&code), surface, host)
+        self.run_field(instance, &[(ON_CHANGE, change)], Some(&code), surface, host)
     }
 
-    fn run_code(
+    pub(super) fn run_field(
         &mut self,
         instance: u32,
         actions: &[(u16, Input<'_>)],
-        code: Option<&str>,
+        text: Option<&str>,
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<bool> {
@@ -241,7 +241,7 @@ impl Page<'_> {
         let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
         let identity = node.identity;
         let binding = props.iter().find(|p| p.key == BINDING).and_then(|p| p.binding);
-        let set = binding.zip(code).map(|(slot, code)| Event::Set(slot, Input::Text(code)));
+        let set = binding.zip(text).map(|(slot, text)| Event::Set(slot, Input::Text(text)));
         let acts = |property| props.iter().any(|p| p.key == property && p.action.is_some());
         let actions = actions.iter().filter(|action| acts(action.0));
         let actions = actions.map(|(property, value)| Event::ActivateWith { instance, property: *property, arguments: std::slice::from_ref(value) });

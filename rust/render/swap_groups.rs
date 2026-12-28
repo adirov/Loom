@@ -324,8 +324,34 @@ impl Groups {
     }
 }
 
+fn card_frames(batch: &Batch<'_>, from: usize, start: usize, card: &Card) -> HashMap<usize, Bounds<Pixels>> {
+    use loom_render::{clip::RoundedRect, geometry::Edges};
+    let scale = stage(|s| f64::from(s.scale));
+    let clip = RoundedRect::pixels(card.shape, scale);
+    let mut frames = HashMap::new();
+    stage(|s| {
+        for whole in batch.wholes.get(from..).unwrap_or_default() {
+            if whole.depth != 1 || whole.round != Some(clip) || whole.items.len() != 1
+                || whole.items.start < start || whole.quad.border != 0. {
+                continue;
+            }
+            let frame = whole.quad.shape.frame;
+            let area = Edges::frame(frame).device(scale, true);
+            if clip.rect.intersect(area) != area || clip.reaches(area) {
+                continue;
+            }
+            let Some(items) = s.frame.items.get(whole.items.clone()) else { continue };
+            if super::exit_groups::look(items) == Some(whole.look) {
+                let [x, y, w, h] = super::placement(frame);
+                frames.insert(whole.items.start - start, super::rect(x, y, w, h));
+            }
+        }
+    });
+    frames
+}
+
 impl Picture {
-    fn redrawn(&self, now: &Rc<Recorded>, parts: &[Part], origin: [f64; 2], alpha: f64, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
+    fn redrawn(&self, now: &Rc<Recorded>, frames: &HashMap<usize, Bounds<Pixels>>, parts: &[Part], origin: [f64; 2], alpha: f64, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
         let old = self.parts.as_deref().ok_or(Error::Effect)?;
         let scale = stage(|s| s.scale);
         let strength = alpha.max(self.alpha);
@@ -341,6 +367,12 @@ impl Picture {
                 }
                 let item = from.items.get(base + at).ok_or(Error::Index)?;
                 let mut shape = copy_shape(&item.shape, from, &mut record, 0, by, scale)?;
+                if std::ptr::eq(from, now.as_ref())
+                    && let Shape::Quad(bounds, ..) = &mut shape
+                    && let Some(original) = frames.get(&at)
+                {
+                    *bounds = *original + by;
+                }
                 if share != 1. {
                     adjust_opacity(&mut shape, &mut record.stops, share);
                 }
@@ -792,13 +824,23 @@ pub(super) fn draw<'a>(
         return Ok(());
     };
     let inner = batch.swapped.len();
-    let _unbound = run_body(batch)?;
+    let is_new = batch.former.is_some_and(|groups| groups.is_new(swap, batch.bending.is_some()));
+    let capture = card.as_ref().filter(|_| is_new && old.live && swap.snapshot.is_some());
+    let held = batch.wholes.len();
+    let keeping = batch.keeps_wholes;
+    batch.keeps_wholes |= capture.is_some();
+    let outcome = run_body(batch);
+    batch.keeps_wholes = keeping;
+    let frames = capture.map(|card| card_frames(batch, held, start, card)).unwrap_or_default();
+    if !keeping {
+        batch.wholes.truncate(held);
+    }
+    let _unbound = outcome?;
     let Some(now) = copied(start.min(count())..count()) else {
         return Ok(());
     };
     let parts = batch.marks.parts(marked, start, pieces);
     let settled = batch.marks.count();
-    let is_new = batch.former.is_some_and(|groups| groups.is_new(swap, batch.bending.is_some()));
     #[cfg(feature = "capture")]
     if is_new && swap.snapshot.is_some() && !old.unbound.is_empty() {
         batch.swapped_media.extend(old.unbound.iter().cloned());
@@ -806,7 +848,7 @@ pub(super) fn draw<'a>(
     let progress = motion.progress;
     let result = (|| {
         rewind(start);
-        if is_new && old.live && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, parts, origin, alpha, &turn) {
+        if is_new && old.live && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, &frames, parts, origin, alpha, &turn) {
             old = live;
         }
         if (card.is_none() || progress <= 0.) && swap.snapshot.is_some() {
@@ -1008,7 +1050,7 @@ mod tests {
         };
         let now = record(&[50., 60.]);
         let parts = [part(1, 0..1, false, 11., 9.), part(3, 1..2, false, 60., 60.)];
-        let live = old.redrawn(&now, &parts, [105., 0.], 1., |by| by).unwrap();
+        let live = old.redrawn(&now, &HashMap::new(), &parts, [105., 0.], 1., |by| by).unwrap();
         let shown: Vec<f32> = live.record.items.iter().map(|item| {
             let Shape::Quad(bounds, ..) = item.shape else { panic!() };
             assert_eq!(bounds, item.clip);
@@ -1016,7 +1058,7 @@ mod tests {
         }).collect();
         assert_eq!(shown, [51., 117.]);
         assert_eq!((live.items, live.origin, live.live), (0..2, [105., 0.], false));
-        assert!(Picture { parts: None, ..old }.redrawn(&now, &parts, [105., 0.], 1., |by| by).is_err());
+        assert!(Picture { parts: None, ..old }.redrawn(&now, &HashMap::new(), &parts, [105., 0.], 1., |by| by).is_err());
     }
 
     #[test]

@@ -184,7 +184,7 @@ public final class Painter {
     public var watch: DrawingWatch?
     var lively: Set<ObjectIdentifier> = []
     var drawnMedia = Set<ObjectIdentifier>()
-    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
+    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart], isSeen: Bool)] = [:]
     var dusts: [String: LayerPart] = [:]
     var artworks: [String: UInt32] = [:]
     var rowsShown = 0
@@ -303,6 +303,8 @@ public final class Painter {
         transitions = Transitions(document, scrollPaths)
         portableFills = PortableFills(document)
     }
+
+    func resetWake() { (wake, paced) = (nil, nil) }
 
     func again(_ seconds: Double) {
         spoil()

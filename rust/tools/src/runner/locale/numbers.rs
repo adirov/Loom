@@ -1,4 +1,4 @@
-use super::English;
+use super::{English, russian_locale};
 
 const SYMBOLS: [(&str, &str); 21] = [
     ("AUD", "A$"),
@@ -34,6 +34,53 @@ fn currency_digits(code: &str) -> i32 {
         "BHD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
         "CLF" | "UYW" => 4,
         _ => 2,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NumberSeparators {
+    pub(super) decimal: &'static str,
+    pub(super) grouping: &'static str,
+    min_grouped_digits: i32,
+}
+
+impl NumberSeparators {
+    const ENGLISH: Self = Self {
+        decimal: ".",
+        grouping: ",",
+        min_grouped_digits: 4,
+    };
+    const DOT_GROUPING: Self = Self {
+        decimal: ",",
+        grouping: ".",
+        min_grouped_digits: 4,
+    };
+    const DOT_GROUPING_FROM_FIVE: Self = Self {
+        min_grouped_digits: 5,
+        ..Self::DOT_GROUPING
+    };
+    const NONBREAKING_SPACE_GROUPING: Self = Self {
+        decimal: ",",
+        grouping: "\u{a0}",
+        min_grouped_digits: 4,
+    };
+
+    pub(super) fn named(name: &str) -> Option<Self> {
+        let identifier = name
+            .strip_suffix(".UTF-8")
+            .or_else(|| name.strip_suffix(".utf8"))
+            .unwrap_or(name);
+        match identifier {
+            "de" | "de_DE" | "de-DE" | "nl" | "nl_NL" | "nl-NL" | "pt" | "pt_BR" | "pt-BR" => {
+                Some(Self::DOT_GROUPING)
+            }
+            "es" | "es_ES" | "es-ES" | "it" | "it_IT" | "it-IT" => {
+                Some(Self::DOT_GROUPING_FROM_FIVE)
+            }
+            "uk" | "uk_UA" | "uk-UA" => Some(Self::NONBREAKING_SPACE_GROUPING),
+            _ if russian_locale(name) => Some(Self::NONBREAKING_SPACE_GROUPING),
+            _ => English::named(name).map(|_| Self::ENGLISH),
+        }
     }
 }
 
@@ -103,26 +150,31 @@ impl Decimal {
     }
 
     pub(super) fn write(self, least: i32, most: i32, before: &str, after: &str) -> String {
-        self.write_grouped(least, most, before, after, ',')
+        self.write_separated(least, most, before, after, NumberSeparators::ENGLISH)
     }
 
-    pub(super) fn write_grouped(
+    pub(super) fn write_separated(
         mut self,
         least: i32,
         most: i32,
         before: &str,
         after: &str,
-        grouping: char,
+        separators: NumberSeparators,
     ) -> String {
         self.round(most);
         let first = self.digits.iter().take_while(|&&d| d == b'0').count() as i32;
         let whole = (self.point - first).max(1);
+        let grouping = if whole >= separators.min_grouped_digits {
+            separators.grouping
+        } else {
+            ""
+        };
         let mut text = String::from(if self.negative { "-" } else { "" });
         text.push_str(before);
         for left in (0..whole).rev() {
             text.push(self.at(self.point - 1 - left));
             if left > 0 && left % 3 == 0 {
-                text.push(grouping);
+                text.push_str(grouping);
             }
         }
         let mut shown = most;
@@ -130,7 +182,7 @@ impl Decimal {
             shown -= 1;
         }
         if shown > 0 {
-            text.push('.');
+            text.push_str(separators.decimal);
             text.extend((0..shown).map(|i| self.at(self.point + i)));
         }
         text.push_str(after);
@@ -205,14 +257,56 @@ pub(super) fn short_duration(seconds: f64) -> String {
     parts.join(" ")
 }
 
-pub(super) fn full_duration(seconds: f64) -> String {
-    let mut rest = seconds as i64;
-    let mut parts = Vec::new();
-    for (length, unit) in [(3_600, "hour"), (60, "minute"), (1, "second")] {
-        if rest >= length || length == 1 && parts.is_empty() {
-            parts.push(plural(rest / length, unit));
+#[derive(Clone, Copy)]
+pub(super) enum FullDuration {
+    English,
+    Russian,
+}
+
+impl FullDuration {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        if russian_locale(name) {
+            Some(Self::Russian)
+        } else {
+            English::named(name).map(|_| Self::English)
         }
-        rest %= length;
     }
-    parts.join(", ")
+
+    pub(super) fn write(self, seconds: i64) -> String {
+        let mut rest = seconds;
+        let mut parts = Vec::new();
+        for (length, english, russian) in [
+            (3_600, "hour", ["час", "часа", "часов"]),
+            (60, "minute", ["минута", "минуты", "минут"]),
+            (1, "second", ["секунда", "секунды", "секунд"]),
+        ] {
+            if rest >= length || length == 1 && parts.is_empty() {
+                let count = rest / length;
+                parts.push(match self {
+                    Self::English => plural(count, english),
+                    Self::Russian => {
+                        let form = match (count % 100, count % 10) {
+                            (11..=14, _) => 2,
+                            (_, 1) => 0,
+                            (_, 2..=4) => 1,
+                            _ => 2,
+                        };
+                        let number = Decimal::from(count).write_separated(
+                            0,
+                            0,
+                            "",
+                            "",
+                            NumberSeparators::NONBREAKING_SPACE_GROUPING,
+                        );
+                        format!("{number} {}", russian[form])
+                    }
+                });
+            }
+            rest %= length;
+        }
+        parts.join(match (self, parts.len()) {
+            (Self::Russian, 2) => " ",
+            _ => ", ",
+        })
+    }
 }

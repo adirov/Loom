@@ -11,6 +11,9 @@ def result(program, args):
 
 
 def compare(swift, rust, paths, output):
+    paths = list(paths)
+    if not paths or any(not path.strip() for path in paths):
+        raise SystemExit("check manifest must contain at least one path and no blank lines")
     equal = 0
     total = 0
     with output.open("w") as different:

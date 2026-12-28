@@ -1,23 +1,78 @@
-use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_ways};
+#[cfg(test)]
+use super::{PageHandle, find};
+use super::{LivePage, Reason, frame::Writer, host, input::integer, number, row_ways};
 use loom_runtime::{controls::Point, display::FoundMark, layout::{drafts::{Draft, DraftField}, tree::Kind}, model::Frame, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
     Kind::from_code(kind).is_some_and(Kind::is_input)
 }
 
+#[cfg(test)]
 pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let handle = find::<PageHandle>(id)?;
-    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(&handle, request)));
-    answered.unwrap_or_else(|_| { handle.clear_poison(); None })
+    let mut guard = handle.try_lock().ok()?;
+    answer(id, guard.as_mut()?, request, &mut Reason::Invalid)
 }
 
-fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
-    let mut guard = handle.try_lock().ok()?;
-    let live = guard.as_mut()?;
+pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason: &mut Reason) -> Option<Vec<u8>> {
+    if let [Input::Text("scope"), args @ ..] = request {
+        let snapshot = live.page.snapshot().ok()?;
+        let revision = snapshot.revision;
+        let mut out = live.stamp(id, revision);
+        if let [Input::Bool(true)] = args {
+            if revision != live.presented { *reason = Reason::Pending; return None }
+            return Some(out.0);
+        }
+        if args.is_empty() { return Some(out.0) }
+        let &[generation, expected, parent, name] = args else { return None };
+        let generation = integer::<u64>(generation)?;
+        let expected = integer::<u64>(expected)?;
+        let parent = match parent {
+            Input::Null => None,
+            Input::Int(raw) => Some(loom_runtime::identity::InstanceId(raw as u64)),
+            _ => return None,
+        };
+        if generation != id || expected != revision { *reason = Reason::Stale; return None }
+        let root = if let Some(parent) = parent {
+            *reason = Reason::Stale;
+            Some(snapshot.layout.mounted_instance(parent)?)
+        } else { None };
+        let at = match name {
+            Input::Text(name) if !name.is_empty() => {
+                *reason = Reason::Unavailable;
+                match snapshot.layout.unique_instance(snapshot.session, name, root).ok()? {
+                    [Some(at), None] => at,
+                    [None, _] => { *reason = Reason::Absent; return None }
+                    _ => { *reason = Reason::Ambiguous; return None }
+                }
+            }
+            Input::Null if root.is_some() => root?,
+            _ => { *reason = Reason::Invalid; return None }
+        };
+        out.u64(snapshot.session.instances().get(at as usize)?.identity.0)?;
+        out.u32(at)?;
+        return Some(out.0);
+    }
     let page = &mut live.page;
     let mut w = Writer(Vec::new());
     match *request {
         [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
+        [Input::Text("nextWake")] => {
+            if let Some(wake) = page.snapshot().ok()?.display.drawing()?.next_wake() {
+                w.floats(&[wake])?;
+            }
+        }
+        [Input::Text("particles"), index] => {
+            let snapshot = page.snapshot().ok()?;
+            let (at, item) = snapshot.session.instances().iter().enumerate()
+                .filter(|(_, item)| item.kind == Kind::Particles as u8).nth(integer(index)?)?;
+            let scene = snapshot.display.drawing()?;
+            let (runs, sources, sparks) = scene.particles(snapshot.layout, snapshot.layout.element(at)?)?;
+            w.u64(item.identity.0)?;
+            w.count(runs)?;
+            w.count(sources)?;
+            for spark in sparks { w.floats(&spark)?; }
+        }
         [Input::Text("needsWallpaper")] => w.byte(page.snapshot().ok()?.layout.needs_theme_wallpaper().into())?,
         [Input::Text("leaving")] => w.byte(page.snapshot().ok()?.display.drawing().is_some_and(|scene| scene.exits.is_leaving()).into())?,
         [Input::Text("wallpaperPhase"), Input::Text(id)] => {
@@ -1126,7 +1181,8 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.u32(item.node.0)?;
                 w.byte(item.kind)?;
                 w.byte(u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1
-                    | u8::from(scroll.is_some()) << 2 | u8::from(host && list) << 3)?;
+                    | u8::from(scroll.is_some()) << 2 | u8::from(host && list) << 3
+                    | u8::from(scroll.is_some_and(|s| s.sticks_to_bottom)) << 4)?;
                 w.u32(u32::from(node.choice))?;
                 let f = node.frame;
                 w.floats(&[f.x, f.y, f.width, f.height])?;
@@ -1181,8 +1237,18 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let f = page.inspected_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
-        [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden)] => {
-            let at = page.named_instance(name)?;
+        [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
+            let at = if placement.is_empty() {
+                page.named_instance(name)?
+            } else {
+                let snapshot = page.snapshot().ok()?;
+                if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+                match snapshot.layout.unique_instance(snapshot.session, name, None).ok()? {
+                    [Some(at), None] => at,
+                    [None, _] => { *reason = Reason::Absent; return None }
+                    _ => { *reason = Reason::Ambiguous; return None }
+                }
+            };
             if skip_hidden {
                 let snapshot = page.snapshot().ok()?;
                 let element = snapshot.layout.element(at as usize)?;
@@ -1190,7 +1256,14 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     return None;
                 }
             }
-            let f = page.inspected_frame(at).ok()?;
+            let f = match placement {
+                [] => page.inspected_frame(at).ok()?,
+                [scroll, distance] => {
+                    let slide = super::interaction::slide(*scroll, *distance)?.map(|(instance, distance)| loom_runtime::page::Scroll { instance, distance });
+                    page.scroll_frame(at, slide).ok()??
+                }
+                _ => return None,
+            };
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("style"), Input::Text(name)] => {
@@ -1516,6 +1589,17 @@ VStack(spacing: 0) {
         let list = handle.lock().unwrap().as_ref().unwrap().page.named_instance("list").unwrap();
         let anchor = |distance| query(id, &[Input::Text("popoverAnchor"), Input::Text("target"), Input::Int(list as i64), Input::Double(distance)])
             .map(|rect| f64::from_le_bytes(rect[24..].try_into().unwrap()));
+        let presented = |distance| query(id, &[Input::Text("rect"), Input::Text("target"), Input::Bool(true), Input::Int(list as i64), Input::Double(distance)])
+            .map(|rect| f64::from_le_bytes(rect[8..16].try_into().unwrap()));
+        let revision = || query(id, &[Input::Text("revision")]).unwrap();
+        let before = revision();
+        assert_eq!(presented(0.), None);
+        assert!(super::super::page_presented(id, u64::from_le_bytes(before.clone().try_into().unwrap())));
+        let top = presented(0.).unwrap();
+        assert_eq!(presented(10.), Some(top - 10.));
+        assert_eq!(presented(25.), Some(top - 25.));
+        assert_eq!(presented(0.), Some(top));
+        assert_eq!(revision(), before);
         assert_eq!(anchor(0.), Some(20.));
         assert_eq!(anchor(10.), Some(10.));
         assert_eq!(anchor(25.), None);

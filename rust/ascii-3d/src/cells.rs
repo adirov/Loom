@@ -11,8 +11,8 @@ const HERO: usize = 5;
 #[derive(Default)]
 pub struct Analyzer {
     edges: Edges,
-    helper: Edges,
-    parallel: Option<bool>,
+    helpers: Vec<Edges>,
+    parallel: Option<usize>,
     columns: Vec<usize>,
     rows: Vec<usize>,
     fine_columns: Vec<usize>,
@@ -81,6 +81,43 @@ struct Coarse<'a> {
 }
 
 impl Coarse<'_> {
+    fn bands(&self, main: &mut Edges, helpers: &mut Vec<Edges>, bands: usize, output: &mut [Cell]) {
+        let frame = self.pass.frame;
+        let count = bands - 1;
+        if count == 0 {
+            return self.band(main, 0, output);
+        }
+        if helpers.len() < count {
+            if helpers.try_reserve_exact(count - helpers.len()).is_err() {
+                return self.band(main, 0, output);
+            }
+            helpers.resize_with(count, Edges::default);
+        }
+        let helpers = &mut helpers[..count];
+        if helpers.iter_mut().any(|edges| edges.prepare(frame, false).is_err()) {
+            return self.band(main, 0, output);
+        }
+        // Give away bottom bands first. If a thread cannot start, finish the unsent prefix after joining.
+        let pending = std::thread::scope(|scope| {
+            let mut rest = &mut output[..];
+            for (i, edges) in helpers.iter_mut().enumerate().rev() {
+                let start = frame.rows * (i + 1) / bands;
+                let len = rest.len();
+                let (top, bottom) = rest.split_at_mut(start * frame.cols);
+                let work = move || self.band(edges, start, bottom);
+                if std::thread::Builder::new().spawn_scoped(scope, work).is_err() {
+                    return len;
+                }
+                rest = top;
+            }
+            self.band(main, 0, rest);
+            0
+        });
+        if pending > 0 {
+            self.band(main, 0, &mut output[..pending]);
+        }
+    }
+
     fn band(&self, edges: &mut Edges, start: usize, output: &mut [Cell]) {
         let mut previous = Light::default();
         for (i, cells) in output.chunks_exact_mut(self.pass.frame.cols).enumerate() {
@@ -135,7 +172,8 @@ impl Coarse<'_> {
 impl Analyzer {
     pub fn bytes(&self) -> usize {
         self.edges.bytes()
-            + self.helper.bytes()
+            + self.helpers.capacity() * size_of::<Edges>()
+            + self.helpers.iter().map(Edges::bytes).sum::<usize>()
             + (self.columns.capacity()
                 + self.rows.capacity()
                 + self.fine_columns.capacity()
@@ -234,23 +272,13 @@ impl Analyzer {
                     );
                 }
             }
-        } else if !full
-            && output.len() >= 1024
-            && frame.rows >= 2
-            && *self.parallel.get_or_insert_with(|| std::thread::available_parallelism().is_ok_and(|n| n.get() > 1))
-            && self.helper.prepare(frame, false).is_ok()
-        {
-            let middle = frame.rows / 2;
-            let (top, bottom) = output.split_at_mut(middle * frame.cols);
-            let mut read_bottom = || coarse.band(&mut self.helper, middle, bottom);
-            let started = std::thread::scope(|scope| {
-                let started = std::thread::Builder::new().spawn_scoped(scope, &mut read_bottom).is_ok();
-                coarse.band(&mut self.edges, 0, top);
-                started
-            });
-            if !started {
-                read_bottom();
-            }
+        } else if !full && output.len() >= 1024 && frame.rows >= 2 {
+            let cores = *self
+                .parallel
+                .get_or_insert_with(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8)));
+            // Keep the two-way split for small grids. Larger grids amortize more thread starts.
+            let bands = cores.min(frame.rows).min(output.len().div_ceil(2048).max(2));
+            coarse.bands(&mut self.edges, &mut self.helpers, bands, output);
         } else {
             coarse.band(&mut self.edges, 0, output);
         }

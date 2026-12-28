@@ -3841,6 +3841,22 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func halves(_ left: [UInt8], _ right: [UInt8]) -> LoomPixelImage? { LoomPixelImage.made(width: 2, height: 1, bytesPerRow: 8, pixels: left + right) }
 
+    private func fade(to color: [UInt8], _ seconds: Double) -> (LoomHostView) -> Void {
+        {
+            $0.layer?.contents = self.halves(color, color)
+            $0.layer?.animateContents()
+            self.draw()
+            Desktop.ahead += seconds
+        }
+    }
+
+    private static func blackView(_ frame: CGRect = .zero, turn: CGFloat = 0) -> LoomHostView {
+        let view = LoomHostView(frame: frame)
+        view.backgroundColor = .black
+        view.frameCenterRotation = turn
+        return view
+    }
+
     func testATurnedPictureAndAFadeReachTheScreen() throws {
         stopClock()
         let red: [UInt8] = [0, 0, 255, 255], green: [UInt8] = [0, 255, 0, 255]
@@ -3850,22 +3866,14 @@ final class DesktopStageTests: LayerWindowTestCase {
                 $0.frameCenterRotation = degrees
             }
         }
-        func fade(_ seconds: Double) -> (LoomHostView) -> Void {
-            {
-                $0.layer?.contents = self.halves(green, green)
-                $0.layer?.animateContents()
-                self.draw()
-                Desktop.ahead += seconds
-            }
-        }
         XCTAssertEqual(try colors([(23, 50), (77, 50), (50, 23)], [turned(0)]), [[255, 0, 0], [0, 255, 0], [255, 255, 255]])
         XCTAssertEqual(try colors([(50, 23), (50, 77), (23, 50)], [turned(90)]), [[255, 0, 0], [0, 255, 0], [255, 255, 255]])
         XCTAssertEqual(try colors([(50, 23), (50, 77)], [turned(-90)]), [[0, 255, 0], [255, 0, 0]])
-        let half = try XCTUnwrap(colors([(50, 23)], [turned(90), fade(0.1)]).first)
+        let half = try XCTUnwrap(colors([(50, 23)], [turned(90), fade(to: green, 0.1)]).first)
         XCTAssertEqual(half[0], 128, accuracy: 40)
         XCTAssertEqual(half[1], 128, accuracy: 40)
-        XCTAssertEqual(try colors([(50, 23)], [turned(90), fade(0.3)]), [[0, 255, 0]])
-        let changed = try XCTUnwrap(colors([(50, 23)], [turned(90), fade(0.1), { $0.layer?.contents = self.halves(green, green) }]).first)
+        XCTAssertEqual(try colors([(50, 23)], [turned(90), fade(to: green, 0.3)]), [[0, 255, 0]])
+        let changed = try XCTUnwrap(colors([(50, 23)], [turned(90), fade(to: green, 0.1), { $0.layer?.contents = self.halves(green, green) }]).first)
         XCTAssertEqual(changed[0], 128, accuracy: 40)
     }
 
@@ -3941,9 +3949,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAChildTakesTheNamedCornersOfTheViewItFills() throws {
         let shown = try colors([(31, 21), (68, 21), (68, 78), (31, 78)], [{
-            let child = LoomHostView(frame: $0.bounds)
-            child.backgroundColor = .black
-            $0.addSubview(child)
+            $0.addSubview(Self.blackView($0.bounds))
             ($0.cornerRadius, $0.maskedCorners) = (16, .layerMinXMinYCorner)
             $0.frameCenterRotation = 90
         }])
@@ -3954,9 +3960,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let corners = [(21, 31), (78, 31), (21, 68), (78, 68)]
         for (child, inside) in [(CGRect(x: 0, y: 0, width: 60, height: 20), (50, 31)), (CGRect(x: 0, y: 20, width: 60, height: 20), (50, 68)), (CGRect(x: -5, y: -10, width: 70, height: 60), (50, 31))] {
             let shown = try colors(corners + [inside], [{
-                let part = LoomHostView(frame: child)
-                part.backgroundColor = .black
-                $0.addSubview(part)
+                $0.addSubview(Self.blackView(child))
                 ($0.cornerRadius, $0.masksToBounds) = (16, true)
             }])
             XCTAssertEqual(shown.map { $0 == [255, 255, 255] }, [true, true, true, true, false], "\(child)")
@@ -3965,9 +3969,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAChildKeepsItsCornersWhenTheViewAroundItDoesNotClip() throws {
         let shown = try colors([(21, 31), (78, 31), (21, 68), (78, 68)], [{
-            let part = LoomHostView(frame: CGRect(x: 0, y: 0, width: 60, height: 20))
-            part.backgroundColor = .black
-            $0.addSubview(part)
+            $0.addSubview(Self.blackView(CGRect(x: 0, y: 0, width: 60, height: 20)))
             ($0.cornerRadius, $0.masksToBounds) = (16, false)
         }])
         XCTAssertEqual(shown.filter { $0 == [0, 0, 0] }.count, 2, "\(shown)")
@@ -3977,10 +3979,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         for degrees in [CGFloat(90), 180, -90] {
             let shown = try colors([(31, 31), (68, 31), (68, 68), (31, 68)], [{
                 $0.frame = CGRect(x: 30, y: 30, width: 40, height: 40)
-                let child = LoomHostView(frame: $0.bounds)
-                child.backgroundColor = .black
-                child.frameCenterRotation = degrees
-                $0.addSubview(child)
+                $0.addSubview(Self.blackView($0.bounds, turn: degrees))
                 ($0.cornerRadius, $0.maskedCorners) = (16, .layerMinXMinYCorner)
             }])
             XCTAssertEqual(shown.map { $0 == [255, 255, 255] }, [true, false, false, false])
@@ -4009,9 +4008,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testABoxAsAMaskCutsAViewAndItsChildren() throws {
         let shown = try colors([(50, 10), (3, 23), (97, 23), (50, 23), (3, 97), (97, 97)], [{
             $0.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
-            let child = LoomHostView(frame: $0.bounds), mask = SimpleLayer(frame: CGRect(x: 0, y: 20, width: 100, height: 80))
-            child.backgroundColor = .black
-            $0.addSubview(child)
+            let mask = SimpleLayer(frame: CGRect(x: 0, y: 20, width: 100, height: 80))
+            $0.addSubview(Self.blackView($0.bounds))
             (mask.backgroundColor, mask.cornerRadius, mask.maskedCorners) = (.black, 20, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
             $0.layer?.mask = mask
         }])
@@ -4019,12 +4017,20 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func slotView(_ source: String) throws -> LoomView {
-        let slot = LoomHostView(frame: .zero)
-        slot.backgroundColor = .black
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 200), trust: .app)
-        view.media = { _, _ in LoomHostedControl(slot) }
+        let view = try hosted(source, CGRect(x: 0, y: 0, width: 80, height: 200)), slot = Self.blackView()
+        view.media = { e, _ in e.style.image == "slot" ? LoomHostedControl(slot) : nil }
         try show(view)
         return view
+    }
+
+    func testAttachedMediaDoNotRequestAnotherPicture() throws {
+        let view = try slotView("state other = \"before\"\nHStack { Media(\"slot\").frame(width: 30, height: 30) Media(other).frame(width: 30, height: 30) }")
+        var requested = Set<String>()
+        try XCTUnwrap(view.surface as? Screen).images.host = { name, _ in requested.insert(name); return nil }
+        view.runtime.set("other", .string("art"))
+        view.updateNow()
+        settle()
+        XCTAssertEqual(requested.intersection(["slot", "art"]), ["art"])
     }
 
     private func slotPiece(_ keys: String...) -> [Double] { shown("fill").dropFirst().flatMap { piece in keys.compactMap { piece[$0]?.asDouble } } }
@@ -4055,14 +4061,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAFadeThatStartsAgainLeavesFromTheNewestPicture() throws {
         stopClock()
-        func fade(to color: [UInt8], _ seconds: Double) -> (LoomHostView) -> Void {
-            {
-                $0.layer?.contents = self.halves(color, color)
-                $0.layer?.animateContents()
-                self.draw()
-                Desktop.ahead += seconds
-            }
-        }
         let color = try XCTUnwrap(colors([(50, 50)], [{ $0.layer?.contents = self.halves([0, 0, 255, 255], [0, 0, 255, 255]) }, fade(to: [0, 255, 0, 255], 0.15), fade(to: [255, 0, 0, 255], 0.1)]).first)
         XCTAssertEqual(color[0], 0)
         XCTAssertEqual(color[1], 128, accuracy: 40)
@@ -4829,11 +4827,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             Spacer()
         }.frame(width: 400, height: 300, alignment: .topLeading)
         """), context: context(.standard), frame: CGRect(x: 0, y: 100, width: 400, height: 300), trust: .app)
-        list.media = { _, _ in
-            let hosted = LoomHostView(frame: .zero)
-            hosted.backgroundColor = .black
-            return LoomHostedControl(hosted)
-        }
+        list.media = { _, _ in LoomHostedControl(Self.blackView()) }
         container.addSubview(input)
         container.addSubview(list)
         try show(container)
@@ -5067,6 +5061,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         field.setAccessibilitySubrole(nil)
         settle()
         XCTAssertEqual(read(), open)
+    }
+
+    func testPageKeepsTheHostInsetsAtBothEndsOfAList() throws {
+        let view = try shownView(##"Scroll { VStack(spacing: 0) { Rect().fill("#0000ff").frame(width: 40, height: 20); Spacer().frame(height: 360); Rect().fill("#0000ff").frame(width: 40, height: 20) } }.frame(width: 80, height: 100).id("list").background("#ffffff")"##, CGRect(x: 0, y: 0, width: 80, height: 100))
+        func edges(_ y: Int) throws -> [String] { settle(); return try colors([y - 1, y, y + 19, y + 20].map { (20, $0) }) }
+        view.setScrollInsets(top: 62, bottom: 0)
+        XCTAssertEqual(try edges(62), ["paper", "blue", "blue", "paper"])
+        view.setScrollInsets(top: 32, bottom: 12); settle()
+        XCTAssertTrue(view.scroll(id: "list", toOffset: 1000, animated: false))
+        XCTAssertEqual(try edges(68), ["paper", "blue", "blue", "paper"])
     }
 
     func testAHostScrollsItsDocumentAndHearsAboutIt() throws {

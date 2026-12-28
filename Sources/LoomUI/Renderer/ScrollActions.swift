@@ -1,15 +1,14 @@
+import CLoomBridge
 import CLoomHost
 import LoomCore
 import LoomGeometry
 
 final class ScrollActions {
     private struct Motion {
-        weak var scroll: Element?
-        weak var target: Element?
+        weak var scroll: Element?, target: Element?
         let request: LoomScrollRequest
         var flight: LoomScrollFlight
-        let isKeyed: Bool
-        let sticksToBottom: Bool
+        let isKeyed: Bool, sticksToBottom: Bool
     }
 
     private var motions: [ObjectIdentifier: Motion] = [:]
@@ -36,9 +35,7 @@ final class ScrollActions {
         requests.removeAll { $0.scroll === scroll }
     }
 
-    func catchKeyed(_ scroll: Element) {
-        if motions[ObjectIdentifier(scroll)]?.isKeyed == true { cancel(scroll) }
-    }
+    func catchKeyed(_ scroll: Element) { if motions[ObjectIdentifier(scroll)]?.isKeyed == true { cancel(scroll) } }
 
     func glide(_ scroll: Element, to target: LoomScrollRequest.Target) {
         cancel(scroll)
@@ -62,11 +59,25 @@ final class ScrollActions {
         requests.last(where: { $0.scroll === scroll })?.request.destination(from: scroll)?.offset ?? motions[ObjectIdentifier(scroll)]?.flight.to
     }
 
+    func way(of scroll: Element, from time: Double) -> [CGFloat] {
+        guard let motion = motions[ObjectIdentifier(scroll)], motion.scroll === scroll else { return [] }
+        return stride(from: time, to: motion.flight.end, by: 1.0 / 60).map(motion.flight.place) + [motion.flight.to]
+    }
+
     func update(_ screen: Screen, session: LoomLayoutSession, time: Double) -> Bool {
-        guard !requests.isEmpty || !motions.isEmpty else { return false }
+        guard !isIdle else { return false }
         let pending = requests
         requests.removeAll()
         if !pending.isEmpty { screen.finishOpening() }
+        #if LOOM_NO_SWIFT_ENGINE
+        guard let page = session.runtime.pageSession, let handle = page.handle else { return false }
+        func jump(_ name: String, _ kind: UInt8, _ anchor: String, _ value: CGFloat, _ animated: Bool) -> Bool {
+            let id = Array(name.utf8), key = Array(anchor.utf8)
+            return loom_scroll_enqueue(handle.id, id, id.count, kind, key, key.count, value, animated, true).taken
+        }
+        for (request, _) in pending where request.enqueue(jump) { page.dirty = true }
+        return page.dirty
+        #else
         let kept = session.keptElements
         defer { session.keptElements = kept }
         for (request, keyed) in pending {
@@ -76,10 +87,9 @@ final class ScrollActions {
             }) else { continue }
             if target.hiddenPage != nil {
                 session.keptElements.append(target)
-                layOut(target, session, screen)
+                session.engine.layOutHiddenPages(around: target) { screen.relayout() }
             }
-            guard let destination = request.destination(from: target, goal: goal(target)),
-                  destination.offset.isFinite else { continue }
+            guard let destination = request.destination(from: target, goal: goal(target)), destination.offset.isFinite else { continue }
             let scroll = destination.scroll
             let current = scroll.scrollPosition, end = scroll.clampedScrollOffset(destination.offset)
             let animates = request.animated && !screen.reducesMotion && !scroll.isPager && screen.fieldIsVisible(target)
@@ -92,14 +102,14 @@ final class ScrollActions {
             let moves = animates && current != end
             var from = current, to = end, endsAtBottom = false
             if !moves || scroll.kind == .scroll {
-                move(screen, scroll, end)
+                screen.apply(ScrollStep(to: end, of: scroll), to: scroll, fromAction: true)
                 settle(request, target, scroll, screen, session)
                 if destination.sticksToBottom { scroll.sticksToBottom = true }
                 to = scroll.scrollPosition
                 guard moves, !LoomScrollNavigationPlan.isSettled(current, target: to) else { continue }
                 let plan = LoomScrollNavigationPlan.plan(for: scroll, from: current, presented: current, to: to, now: time)
                 (from, endsAtBottom) = (-plan.startPosition(far: plan.far), plan.isBottomTarget)
-                move(screen, scroll, from)
+                screen.apply(ScrollStep(to: from, of: scroll), to: scroll, fromAction: true)
                 if destination.sticksToBottom { scroll.sticksToBottom = true }
                 screen.relayout()
             }
@@ -107,62 +117,44 @@ final class ScrollActions {
                                                        flight: .init(to: to, shown: scroll.scrollPosition, endsAtBottom: endsAtBottom, parts: [(way: from - to, curve: LoomScrollFlight.curve(horizontal: scroll.kind == .hscroll), start: time)]),
                                                        isKeyed: keyed != nil, sticksToBottom: destination.sticksToBottom)
         }
-        var needsLayout = false
         for (id, var motion) in motions {
             guard let scroll = motion.scroll, let target = motion.target,
                   target.style.id == motion.request.id, screen.fieldIsVisible(target) else {
                 motions[id] = nil
                 continue
             }
-            if let row = target === scroll && motion.flight.endsAtBottom ? nil : revisedOffset(motion.request, target, scroll) {
-                motion.flight.to = row
-            } else {
-                motion.flight.follow(scroll, at: time)
-            }
+            let aim = target === scroll && motion.flight.endsAtBottom ? nil : revisedOffset(motion.request, target, scroll)
+            if let aim { motion.flight.to = aim } else { motion.flight.follow(scroll, at: time) }
             let (offset, ends) = motion.flight.step(for: scroll, at: time, reducesMotion: screen.reducesMotion)
-            move(screen, scroll, offset)
+            screen.apply(ScrollStep(to: offset, of: scroll), to: scroll, fromAction: true)
             if motion.sticksToBottom { scroll.sticksToBottom = true }
             motion.flight.shown = scroll.scrollPosition
             if ends {
                 motions[id] = nil
                 settle(motion.request, target, scroll, screen, session)
-            } else {
-                motions[id] = motion
-                needsLayout = true
-            }
+            } else { motions[id] = motion }
         }
-        if needsLayout { screen.relayout() }
+        if !motions.isEmpty { screen.relayout() }
         return !motions.isEmpty
+        #endif
     }
 
-    func way(of scroll: Element, from time: Double) -> [CGFloat] {
-        guard let motion = motions[ObjectIdentifier(scroll)], motion.scroll === scroll else { return [] }
-        return stride(from: time, to: motion.flight.end, by: 1.0 / 60).map(motion.flight.place) + [motion.flight.to]
-    }
-
+    #if !LOOM_NO_SWIFT_ENGINE
     private func revisedOffset(_ request: LoomScrollRequest, _ target: Element, _ scroll: Element) -> CGFloat? {
-        switch request.target {
-        case .offset, .by: return nil
-        case .anchor, .reveal:
-            guard let destination = request.destination(from: target),
-                  destination.scroll === scroll, destination.offset.isFinite else { return nil }
-            return scroll.clampedScrollOffset(destination.offset)
-        }
+        if case .offset = request.target { return nil }
+        if case .by = request.target { return nil }
+        guard let end = request.destination(from: target), end.scroll === scroll, end.offset.isFinite else { return nil }
+        return scroll.clampedScrollOffset(end.offset)
     }
 
-    private func settle(_ request: LoomScrollRequest, _ target: Element, _ scroll: Element,
-                        _ screen: Screen, _ session: LoomLayoutSession) {
+    private func settle(_ request: LoomScrollRequest, _ target: Element, _ scroll: Element, _ screen: Screen, _ session: LoomLayoutSession) {
         session.keptElements.append(target)
-        layOut(target, session, screen)
+        session.engine.layOutHiddenPages(around: target) { screen.relayout() }
         for _ in 0..<3 {
             guard let end = revisedOffset(request, target, scroll), abs(end - scroll.scrollPosition) > 0.5 else { break }
-            move(screen, scroll, end)
-            layOut(target, session, screen)
+            screen.apply(ScrollStep(to: end, of: scroll), to: scroll, fromAction: true)
+            session.engine.layOutHiddenPages(around: target) { screen.relayout() }
         }
-    }
-
-    private func layOut(_ target: Element, _ session: LoomLayoutSession, _ screen: Screen) {
-        session.engine.layOutHiddenPages(around: target) { screen.relayout() }
     }
 
     private func goal(_ scroll: Element) -> CGFloat? {
@@ -170,8 +162,5 @@ final class ScrollActions {
               let target = motion.target, target.style.id == motion.request.id else { return nil }
         return revisedOffset(motion.request, target, scroll) ?? motion.flight.to
     }
-
-    private func move(_ screen: Screen, _ scroll: Element, _ value: CGFloat) {
-        screen.apply(ScrollStep(to: value, of: scroll), to: scroll, fromAction: true)
-    }
+    #endif
 }

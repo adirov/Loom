@@ -1,5 +1,6 @@
 @testable import LoomDesktop
-@testable import LoomRenderer
+@testable @_spi(PixelProof) import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomCoreAnimation
@@ -853,36 +854,65 @@ final class LayerStageTests: LayerWindowTestCase {
         defer { RustHostedPage.isOn = was }
         let film = "Media(\"film\").frame(width: 40, height: 40)", still = "Rect().fill(\"#00ff00\").frame(width: 40, height: 40)"
         let changes: [(String, CGPoint, (LoomView) -> Void)] = [
-            ("HStack(spacing: 0) { \(still); Spacer(); \(film) }.fillWidth()", CGPoint(x: 180, y: 20), {
+            ("ZStack(alignment: .topLeading) { HStack(spacing: 0) { \(still); Spacer(); \(film) }.fillWidth() }.fillWidth().fillHeight().margin(leading: 3)", CGPoint(x: 180, y: 20), {
                 $0.keepsLayoutOnResize = true
                 $0.frame.size.width = 200
             }),
-            ("state shown = false\non show { after(0.6) { shown = true } }\nVStack(alignment: .leading) { if shown { \(film) } }.fillWidth()", CGPoint(x: 20, y: 20), { $0.handle("show") }),
+            ("state shown = false\non show { after(0.6) { shown = true } }\nZStack(alignment: .topLeading) { if shown { \(film) } }.fillWidth().fillHeight()", CGPoint(x: 20, y: 20), { $0.handle("show") }),
             ("ScrollView { LazyVStack(alignment: .leading, spacing: 0) { for i in range(200) key i { if i < 3 { \(film) } else { \(still) } } } }.scrollIndicators(false).fillWidth().fillHeight()", CGPoint(x: 20, y: 20), { [unowned self] _ in
                 for turn in 0 ..< 24 {
                     scroll(60, 60, 0, turn < 12 ? -400 : 400, true)
                     draw()
                 }
             }),
+            ("ZStack(alignment: .topLeading) { ScrollView { LazyVStack(alignment: .leading, spacing: 0) { for i in range(200) key i { \(film) } } }.scrollIndicators(false).frame(height: 100).fillWidth() }.fillWidth().fillHeight()", CGPoint(x: 20, y: 20), { [unowned self] _ in
+                for turn in 0 ..< 16 {
+                    scroll(60, 60, 0, turn < 8 ? -90 : 90, true)
+                    draw()
+                }
+            }),
+            ("ZStack(alignment: .topLeading) { Media(\"empty\").frame(width: 40, height: 40) }.fillWidth().fillHeight()", CGPoint(x: 20, y: 20), { _ in }),
+            ("ZStack(alignment: .topLeading) { Media(\"round\").frame(width: 40, height: 40) }.fillWidth().fillHeight()", CGPoint(x: 20, y: 20), { _ in }),
         ]
         for (source, spot, change) in changes {
             let shown = try [true, false].map { rust in
                 RustHostedPage.isOn = rust
-                let page = try page(source) { _ in
+                let page = try page(source) { element in
                     let film = LoomHostedArtwork(), plate = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
                     plate.backgroundColor = self.red
-                    film.layer.addSublayer(plate)
+                    if Painter.source(element) == "round" { (plate.cornerRadius, plate.masksToBounds) = (.infinity, true) }
+                    if Painter.source(element) != "empty" { film.layer.addSublayer(plate) }
                     return film
                 }
                 try show(page)
+                let picture = loom_image_create()
+                defer { loom_image_close(picture) }
+                XCTAssertTrue(loom_image_show(picture, 2, 2, (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }, 16))
+                (page.surface as? Screen)?.images.supplementalMedia = { name, _ in name == "empty" ? HostPicture(id: picture) : nil }
                 change(page)
                 (0 ..< 6).forEach { _ in draw() }
-                XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust, source)
+                let screen = try XCTUnwrap(page.surface as? Screen), laidOut = screen.session.lastUpdate
+                XCTAssertEqual(screen.drawsRustPage, rust, source)
+                draw()
+                if rust { XCTAssertEqual(screen.session.lastUpdate, laidOut, "a page at rest isn't laid out again: \(source)") }
                 return try captureData(size, 1) { $0 < 2 }
             }
             XCTAssertEqual(shown[0], shown[1], source)
-            XCTAssertEqual(try XCTUnwrap(TestPNG.decode(shown[0])).rgb(Int(spot.x), Int(spot.y)).r, 255, source)
+            let pixel = try XCTUnwrap(TestPNG.decode(shown[1])).rgb(Int(spot.x), Int(spot.y))
+            XCTAssertEqual([pixel.r, pixel.g], [255, 0], source)
         }
+    }
+
+    func testAPageWithoutALayerOfTheAppScrollsWithoutSwift() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let page = try page("ScrollView { VStack(spacing: 0) { for i in range(30) key i { Media(\"film\").frame(width: 40, height: 40) } } }.fillWidth().fillHeight()") { _ in nil }
+        try show(page)
+        let screen = try XCTUnwrap(page.surface as? Screen), laidOut = screen.session.lastUpdate
+        for _ in 0 ..< 3 {
+            scroll(60, 60, 0, -50, true)
+            draw()
+        }
+        XCTAssertEqual([screen.hostedPage?.scrollOffset?.y, screen.session.lastUpdate], [150, laidOut])
     }
 
     func testAMirroredRevealClipsAViewAndItsDocument() throws {

@@ -38,70 +38,49 @@ final class ScrollState {
         swap(&list, &rowHeights)
     }
 
-    var insetTop: CGFloat = 0
-    var insetBottom: CGFloat = 0
+    var insetTop: CGFloat = 0, insetBottom: CGFloat = 0
     var contentSize: CGSize = CGSize.zero
-    var renderedRange: Range<Int> = 0..<0
-    var createdRange: Range<Int> = 0..<0
-    var createdLo: CGFloat = 0
-    var createdHi: CGFloat = -1
+    #if LOOM_NO_SWIFT_ENGINE && LOOM_PORTABLE
+    var pageHeader: (index: Int, dy: CGFloat)?
+    #endif
+    var renderedRange: Range<Int> = 0..<0, createdRange: Range<Int> = 0..<0
+    var createdLo: CGFloat = 0, createdHi: CGFloat = -1
     var scrollOffset: CGPoint = CGPoint.zero
     var lazyRows: [Element?]? = nil
     var isRegisteredLazyList = false
-    var realizedLo: Int = Int.max
-    var realizedHi: Int = -1
-    var realizedKnown = false
-    var rowsPlaced = false
-    var hasFullGridOffsets = false
-    var placedOrigin = CGPoint.zero
-    var placedWidth: CGFloat = 0
-    var placedProposal = CGSize.zero
-    var placeFrom = Int.max
-    var placeThrough = -1
+    var realizedLo: Int = .max, realizedHi: Int = -1, realizedKnown = false
+    var rowsPlaced = false, hasFullGridOffsets = false
+    var placedOrigin = CGPoint.zero, placedWidth: CGFloat = 0, placedProposal = CGSize.zero
+    var placeFrom = Int.max, placeThrough = -1
     var rowOffsets: [CGFloat] = [] { didSet { hasFullGridOffsets = false } }
     var rowHeights: [CGFloat] = [] { didSet { hasFullGridOffsets = false } }
     var estimatedRowHeight: CGFloat = 0
     var openedAhead: CGFloat? { didSet { if openedAhead == nil { plannedRows = nil } } }
     var plannedRows: (rows: Range<Int>, count: Int)?
     var estimatedHeaderHeight: CGFloat = 0
-    var offsetsValid: Bool = false
-    var offsetsPlaced: Bool = false
+    var offsetsValid: Bool = false, offsetsPlaced: Bool = false
     var totalHeight: CGFloat = 0 { didSet { hasFullGridOffsets = false } }
     var listBase: CGFloat = 0
     var choice: Int = 0
-    var displayOrder: [Int]? = nil
-    var displayOrderKeys: [Value]? = nil
-    var revealed: String? = nil
-    var revealedWidth: CGFloat = 0
-    var revealFromX: CGFloat = .nan
-    var pagerOffset: CGFloat = 0
-    var pagerShown: Int = -1
-    var pagerKeep: Int = -1
-    var pagerShift: CGFloat = 0
+    var displayOrder: [Int]?, displayOrderKeys: [Value]?
+    var revealed: String?, revealedWidth: CGFloat = 0, revealFromX: CGFloat = .nan
+    var pagerOffset: CGFloat = 0, pagerShown: Int = -1, pagerKeep: Int = -1, pagerShift: CGFloat = 0
     var insertedSpan: ClosedRange<Int>? = nil
-    var reflowFrom: Int = Int.max
-    var reflowThrough: Int = -1
+    var reflowFrom: Int = .max, reflowThrough: Int = -1
     var stickyRows: [Int]? = nil
     var stickyNodes: [Int32] = []
     var sectionRows: [Int]? = nil { didSet { hasFullGridOffsets = false } }
-    var grid: GridGeometry? = nil
-    var gridAnchor: GridAnchor?
+    var grid: GridGeometry?, gridAnchor: GridAnchor?
     var fixedStickyRows: [Int] = []
-    var pinnedRow: Element? = nil
-    var pinnedOffset: CGFloat = 0
-    var boundaries: [LayoutBoundary] = []
-    var heldLayouts: [Element] = []
-    var measuresPages = false
-    var sticksToBottom = true
+    var pinnedRow: Element?, pinnedOffset: CGFloat = 0
+    var boundaries: [LayoutBoundary] = [], heldLayouts: [Element] = []
+    var measuresPages = false, sticksToBottom = true
     var contentLead: CGFloat = 0
-    var elastic = false
-    var resizeDeferred = false
+    var elastic = false, resizeDeferred = false
     var hostScrollerInsets: (top: CGFloat, bottom: CGFloat)? = nil
 
     func invalidateCreatedRange() {
-        createdRange = 0..<0
-        createdLo = 0
-        createdHi = -1
+        (createdRange, createdLo, createdHi) = (0..<0, 0, -1)
     }
 
     func excludeCreated(_ rows: Range<Int>) {
@@ -109,63 +88,34 @@ final class ScrollState {
         let before = createdRange.lowerBound..<Swift.max(createdRange.lowerBound, rows.lowerBound)
         let after = Swift.min(createdRange.upperBound, rows.upperBound)..<createdRange.upperBound
         createdRange = before.count >= after.count ? before : after
-        createdLo = 0
-        createdHi = -1
+        (createdLo, createdHi) = (0, -1)
     }
 
     func resetForReuse() {
         revealRowLookup = nil
-        insetTop = 0
-        insetBottom = 0
-        contentSize = CGSize.zero
+        (insetTop, insetBottom, contentSize) = (0, 0, CGSize.zero)
         renderedRange = 0..<0
-        createdRange = 0..<0
-        createdLo = 0
-        createdHi = -1
+        #if LOOM_NO_SWIFT_ENGINE && LOOM_PORTABLE
+        pageHeader = nil
+        #endif
+        invalidateCreatedRange()
         scrollOffset = CGPoint.zero
-        realizedKnown = false
-        rowsPlaced = false
-        hasFullGridOffsets = false
-        placedOrigin = CGPoint.zero
-        placedWidth = 0
-        placedProposal = CGSize.zero
-        placeFrom = Int.max
-        placeThrough = -1
-        rowOffsets = []
-        estimatedRowHeight = 0
-        openedAhead = nil
-        offsetsValid = false
-        offsetsPlaced = false
-        totalHeight = 0
-        listBase = 0
-        choice = 0
-        displayOrder = nil
-        displayOrderKeys = nil
-        revealed = nil
-        revealedWidth = 0
-        revealFromX = .nan
-        pagerOffset = 0
-        pagerShown = -1
-        pagerKeep = -1
-        pagerShift = 0
-        insertedSpan = nil
-        reflowFrom = Int.max
-        reflowThrough = -1
-        stickyRows = nil
-        sectionRows = nil
-        grid = nil
-        gridAnchor = nil
-        fixedStickyRows = []
-        pinnedRow = nil
-        pinnedOffset = 0
-        boundaries = []
-        heldLayouts = []
-        measuresPages = false
-        sticksToBottom = true
-        contentLead = 0
-        elastic = false
-        resizeDeferred = false
-        hostScrollerInsets = nil
+        (realizedKnown, rowsPlaced, hasFullGridOffsets) = (false, false, false)
+        (placedOrigin, placedWidth, placedProposal) = (CGPoint.zero, 0, CGSize.zero)
+        (placeFrom, placeThrough) = (Int.max, -1)
+        (rowOffsets, estimatedRowHeight, openedAhead) = ([], 0, nil)
+        (offsetsValid, offsetsPlaced) = (false, false)
+        (totalHeight, listBase, choice) = (0, 0, 0)
+        (displayOrder, displayOrderKeys) = (nil, nil)
+        (revealed, revealedWidth, revealFromX) = (nil, 0, .nan)
+        (pagerOffset, pagerShown, pagerKeep, pagerShift) = (0, -1, -1, 0)
+        (insertedSpan, reflowFrom, reflowThrough) = (nil, Int.max, -1)
+        (stickyRows, sectionRows, fixedStickyRows) = (nil, nil, [])
+        (grid, gridAnchor) = (nil, nil)
+        (pinnedRow, pinnedOffset) = (nil, 0)
+        (boundaries, heldLayouts) = ([], [])
+        (measuresPages, sticksToBottom, contentLead) = (false, true, 0)
+        (elastic, resizeDeferred, hostScrollerInsets) = (false, false, nil)
     }
 }
 
@@ -296,6 +246,9 @@ public final class Element {
         return s
     }
     public var contentSize: CGSize { get { scroll?.contentSize ?? CGSize.zero } set { scrollState.contentSize = newValue } }
+    #if LOOM_NO_SWIFT_ENGINE && LOOM_PORTABLE
+    var headerPin: (index: Int, dy: CGFloat)? { get { scroll?.pageHeader } set { scrollState.pageHeader = newValue } }
+    #endif
     public var renderedRange: Range<Int> { get { scroll?.renderedRange ?? 0..<0 } set { scrollState.renderedRange = newValue } }
     public var createdRange: Range<Int> { get { scroll?.createdRange ?? 0..<0 } set { scrollState.createdRange = newValue } }
     public var createdSpan: ClosedRange<CGFloat>? {
@@ -1115,16 +1068,6 @@ package struct LoomPlatformNodes {
     package init(nodes: [Node], drops: Bool) { self.nodes = nodes; self.drops = drops }
 }
 
-package protocol LoomPageSession: AnyObject {
-    func platformNodes(pins: Bool) -> LoomPlatformNodes?
-    func read(_ slot: Int) -> Value
-    func listCount(_ slot: Int) -> Int?
-    func snapshot() -> [Value]
-    func evaluate(_ expression: Int32, _ locals: [Value]) -> Value
-    @discardableResult func send(_ event: [Value]) -> [Int]
-    func control(_ name: String, _ id: UInt64?)
-}
-
 public final class LoomRuntime {
     public let document: Document
     #if DEBUG || LOOM_DIAGNOSTICS
@@ -1155,7 +1098,7 @@ public final class LoomRuntime {
     private var isBuildingInitialTree = true
     package var traceInput: ((String, String, [Value]) -> Void)?
     private var swiftSlots: [Value]
-    package private(set) var pageSession: LoomPageSession?
+    package private(set) var pageSession: LoomRustSession?
     package var rustOnly: Bool { LoomSwiftTrial.rustOnly && pageSession != nil }
     public private(set) var slots: [Value] {
         get { pageSession?.snapshot() ?? swiftSlots }
@@ -1323,7 +1266,13 @@ public final class LoomRuntime {
         asyncState?.cancelAll(close: true)
     }
 
-    public var defaultAwaitTimeout: Double { get { asyncState?.defaultAwaitTimeout ?? LoomRuntimeLimits.defaultAwaitTimeout } set { ensureAsyncState().defaultAwaitTimeout = newValue } }
+    public var defaultAwaitTimeout: Double {
+        get { asyncState?.defaultAwaitTimeout ?? LoomRuntimeLimits.defaultAwaitTimeout }
+        set {
+            if let pageSession, pageSession.request([.string("awaitTimeout"), .double(newValue)]) == nil { return }
+            ensureAsyncState().defaultAwaitTimeout = newValue
+        }
+    }
 
     public var pendingAwaitCount: Int { pageCalls.values.reduce(asyncState?.pendingCost ?? 0) { $0 + $1.count } }
 
@@ -2640,6 +2589,7 @@ public final class LoomRuntime {
     }
 
     private let maximumElements: Int
+    var permitsPageSession: Bool { trust == .app || maximumElements == LoomRuntimeLimits.elements && exceeded == nil }
 
     public convenience init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil) {
         self.init(document: document, environment: environment, initialState: initialState, lazy: lazy, libraries: libraries, trust: trust, sharesStaticStyles: true, projectionBatch: nil, maximumElements: maximumElements, profiler: profiler, spanTextLayout: spanTextLayout, imageSizes: imageSizes)
@@ -2649,7 +2599,7 @@ public final class LoomRuntime {
         self.init(document: document, trust: trust, sharesStaticStyles: sharesStaticStyles, projectionBatch: nil)
     }
 
-    package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool = true, projectionBatch: TextProjectionBatch? = nil, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, deferLazy: Bool = false, openSession: ((LoomRuntime) -> LoomPageSession?)? = nil) {
+    package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool = true, projectionBatch: TextProjectionBatch? = nil, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, deferLazy: Bool = false, openSession: ((LoomRuntime) -> LoomRustSession?)? = nil) {
         let prepared = projectionBatch == nil ? LoomDocumentCache.prepared(document) : nil
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
         storedProfiler = profiler
@@ -2691,8 +2641,8 @@ public final class LoomRuntime {
         pending.needsLayout = true
     }
 
-    package func startPageSession(_ open: ((LoomRuntime) -> LoomPageSession?)?) {
-        guard pageSession == nil, trust == .app || maximumElements == LoomRuntimeLimits.elements && exceeded == nil, let session = open?(self) else { return }
+    package func startPageSession(_ open: ((LoomRuntime) -> LoomRustSession?)?) {
+        guard pageSession == nil, permitsPageSession, let session = open?(self) else { return }
         pageSession = session
         swiftSlots = []
     }
@@ -5105,9 +5055,7 @@ public final class LoomRuntime {
         return plainRowKey(node, x, item) != nil || (node.locals == 0 && exprs[Int(x)].deps.isEmpty)
     }
 
-    public func rowKey(of row: Element) -> Value? {
-        row.parent?.isLazy == true ? loopKey(of: row) : nil
-    }
+    public func rowKey(of row: Element) -> Value? { row.parent?.isLazy == true ? loopKey(of: row) : nil }
 
     public func loopKey(of row: Element) -> Value? {
         guard let loop = row.parent, loop.kind == .forEach, row.scope.count >= 2 else { return nil }
@@ -5115,7 +5063,7 @@ public final class LoomRuntime {
     }
 
     public func lazyIndex(of key: Value, in fe: Element, hint: Int? = nil) -> Int? {
-        if rustOnly, trust == .app, let page = pageSession as? LoomRustSession {
+        if rustOnly, trust == .app, let page = pageSession {
             var reply = page.handle?.observe([.string("rowIndex"), .int(Int(fe.node)), key, hint.flatMap(UInt32.init(exactly:)).map { .int(Int($0)) } ?? .null])
             return reply?.count()
         }

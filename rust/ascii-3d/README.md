@@ -21,9 +21,12 @@ red in the low byte.
 
 Call `Analyzer::analyze_cells` for the coarse grid alone. It traces only
 sampled rows and keeps eight rows of edge codes per band. On machines with two or more cores,
-a grid with at least 1,024 cells and two rows can use one helper thread.
-Each half reads the original raster, including the rows across the split
-needed by the blur and gradient. The two halves write disjoint rows.
+a grid with at least 1,024 cells and two rows uses two bands. Above 4,096
+cells it uses one band per 2,048 cells, rounded up, limited by available
+parallelism, the row count and a maximum of eight bands. The caller takes
+the top band. Each helper has its own reusable edge buffers and reads the
+original raster across band boundaries for the blur and gradient. The bands
+write disjoint rows.
 When the grid uses at most one third of a row, only sampled columns need a gradient.
 `Analyzer::analyze_detail` adds fine cells from the same eight rows. It traces
 the full map only if they sample other rows or columns. For the full edge map,

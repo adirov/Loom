@@ -23,6 +23,7 @@ id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding m
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
 
 @interface LoomMacDisplay : NSObject
+- (void)reviveArcs;
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates;
 - (instancetype)initWithRoot:(CALayer *)root NS_SWIFT_NAME(init(root:));
 - (instancetype)initWithRoot:(CALayer *)root enabled:(BOOL)enabled NS_SWIFT_NAME(init(root:enabled:));

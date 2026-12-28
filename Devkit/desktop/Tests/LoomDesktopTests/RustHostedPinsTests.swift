@@ -30,9 +30,8 @@ final class RustHostedPinsTests: XCTestCase {
     }.fillWidth().fillHeight()
     """
 
-    private func pictures(_ list: String, _ pins: String, rust: Bool, scale: Double, rightToLeft: Bool) throws -> [(String, Data)] {
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
+    private func screens(_ list: String, _ pins: String, rust: Bool, rightToLeft: Bool = false) throws -> (Screen, Screen, Screen) {
+        addTeardownBlock { [was = RustHostedPage.isOn] in RustHostedPage.isOn = was }
         RustHostedPage.isOn = rust
         func open(_ source: String, _ state: [String: Value] = [:]) throws -> Screen {
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
@@ -42,11 +41,14 @@ final class RustHostedPinsTests: XCTestCase {
         let page = try open("ZStack(alignment: .topLeading) { Media(\"list\").fillWidth().fillHeight(); Media(\"pins\").fillWidth().fillHeight() }.fillWidth().fillHeight()")
         let rows = try open(list, ["rows": .list((0..<40).map { .int($0) })]), over = try open(pins)
         page.embedded = { $0 == "list" ? rows : over }
+        return (page, rows, over)
+    }
+
+    private func pictures(_ list: String, _ pins: String, rust: Bool, scale: Double, rightToLeft: Bool) throws -> [(String, Data)] {
+        let (page, rows, over) = try screens(list, pins, rust: rust, rightToLeft: rightToLeft)
         over.pinRows(to: rows)
         var time = 1.0, found: [(String, Data)] = []
-        func frame() throws -> Data {
-            try captureData(size, scale, frame: { page.frame(self.size, scale: $0, time: time) })
-        }
+        func frame() throws -> Data { try captureData(size, scale, frame: { page.frame(self.size, scale: $0, time: time) }) }
         _ = try frame()
         let scroll = try XCTUnwrap(rows.runtime.lazyForEaches[0].verticalListPlace?.scroll)
         for step in ["to 0", "to 37", "to 444", "to 481", "to 505", "to 518", "wait 0.1", "wait 0.4", "to 640.3", "to 999", "to 1210", "wait 0.05", "wait 0.4", "to 1500", "hold", "rows -4", "to 1300", "release", "wait 0.1", "wait 0.1", "wait 0.3", "to 20"] {
@@ -101,15 +103,7 @@ final class RustHostedPinsTests: XCTestCase {
         }.fillWidth().fillHeight()
         """
         func answers(rust: Bool) throws -> [String] {
-            let was = RustHostedPage.isOn
-            defer { RustHostedPage.isOn = was }
-            RustHostedPage.isOn = rust
-            func open(_ source: String, _ state: [String: Value] = [:]) throws -> Screen {
-                let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
-                screen.clock.uptime = { 0 }
-                return screen
-            }
-            let rows = try open(list, ["rows": .list((0..<40).map { .int($0) })]), over = try open(source)
+            let (_, rows, over) = try screens(list, source, rust: rust)
             _ = try captureData(size, 1, frame: { rows.frame(self.size, scale: $0, time: 1) })
             let scroll = try XCTUnwrap(rows.runtime.lazyForEaches[0].verticalListPlace?.scroll)
             over.pinRows(to: rows)
@@ -134,19 +128,11 @@ final class RustHostedPinsTests: XCTestCase {
     }
 
     func testPinnedViewsFollowAListThatRustScrolls() throws {
-        let was = (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel)
-        defer { (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel) = was }
+        let was = (Screen.rustWheel, Screen.rollsWheel)
+        defer { (Screen.rustWheel, Screen.rollsWheel) = was }
         (Screen.rustWheel, Screen.rollsWheel) = (true, false)
         func film(rust: Bool, scale: Double, pinsInRust: Bool = false) throws -> [Data] {
-            RustHostedPage.isOn = rust
-            func open(_ source: String, _ state: [String: Value] = [:]) throws -> Screen {
-                let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: scale == 2)
-                screen.clock.uptime = { 0 }
-                return screen
-            }
-            let page = try open("ZStack(alignment: .topLeading) { Media(\"list\").fillWidth().fillHeight(); Media(\"pins\").fillWidth().fillHeight() }.fillWidth().fillHeight()")
-            let rows = try open(list, ["rows": .list((0..<40).map { .int($0) })]), over = try open(pins)
-            page.embedded = { $0 == "list" ? rows : over }
+            let (page, rows, over) = try screens(list, pins, rust: rust, rightToLeft: scale == 2)
             over.pinRows(to: rows)
             if !pinsInRust { over.hostedRefusal = (ObjectIdentifier(over.runtime), "Swift draws the pins") }
             let p = CGPoint(x: 150, y: 150)

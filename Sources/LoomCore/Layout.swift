@@ -136,7 +136,7 @@ public final class LayoutEngine: LoomLayoutState {
     }
 
     package var pageSize: ((Element, CGSize, StaticString) -> CGSize?)?
-    package func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize { size(runtime.root, limit) }
+    public func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize { size(runtime.root, limit) }
     package func placePage(_ runtime: LoomRuntime, in size: CGSize) -> Bool {
         layout(runtime.root, in: size)
         return true
@@ -2478,8 +2478,4 @@ extension LayoutEngine {
         container.topmostParent.heldLayouts.contains { $0 === container || $0.isDescendant(of: container) }
     }
 
-    public func pagesToShape(in pager: Element) -> [Element] {
-        guard holdsHiddenPages else { return pager.layoutChildren }
-        return pager.layoutChildren.filter { pager.showsPage($0) }
-    }
 }

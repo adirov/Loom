@@ -272,7 +272,8 @@ pub struct ExitGroups {
     contents: Vec<usize>,
     turned: Vec<(u32, [f64; 2])>,
     turning: Vec<(Range<usize>, u32, [f64; 2])>,
-    origins: Vec<(u32, [f64; 2])>,
+    origins: crate::hashing::Map<u32, [f64; 2]>,
+    leaving_hosts: Vec<u32>,
     screen: Option<(InstanceId, Size, Grid)>,
     pub time: f64,
     known: [usize; 2],
@@ -698,8 +699,33 @@ impl ExitGroups {
         self.active.clear();
         self.taken.clear();
         self.taken_parts.clear();
+        self.leaving_hosts.clear();
         self.screen = None;
         self.memory.reset();
+    }
+
+    fn rebuild_leaving_hosts(&mut self) {
+        self.leaving_hosts.clear();
+        for source in &self.sources {
+            if let Some((host, _)) = source.host {
+                self.leaving_hosts.push(host);
+            }
+            if let Some((parent, _)) = source.parent {
+                self.leaving_hosts.push(parent);
+            }
+        }
+        for sample in &self.samples {
+            if let Some(host) = sample.host {
+                self.leaving_hosts.push(host);
+            }
+        }
+        for entry in &self.active {
+            if let Some((parent, _)) = entry.order.parent {
+                self.leaving_hosts.push(parent);
+            }
+        }
+        self.leaving_hosts.sort_unstable();
+        self.leaving_hosts.dedup();
     }
 
     pub(crate) fn dresses(&self, element: u32) -> bool {
@@ -741,11 +767,20 @@ impl ExitGroups {
         !self.active.is_empty()
     }
 
+    #[inline]
     pub fn leaves_from(&self, element: u32) -> bool {
-        let hosted = |host: Host| host.is_some_and(|(host, _)| host == element);
-        self.sources.iter().any(|source| hosted(source.host) || hosted(source.parent))
-            || self.samples.iter().any(|sample| sample.host == Some(element))
-            || self.active.iter().any(|entry| hosted(entry.order.parent))
+        let found = if self.leaving_hosts.len() <= 8 {
+            self.leaving_hosts.contains(&element)
+        } else {
+            self.leaving_hosts.binary_search(&element).is_ok()
+        };
+        debug_assert_eq!(
+            found,
+            self.sources.iter().any(|source| source.host.is_some_and(|(h, _)| h == element) || source.parent.is_some_and(|(h, _)| h == element))
+                || self.samples.iter().any(|sample| sample.host == Some(element))
+                || self.active.iter().any(|entry| entry.order.parent.is_some_and(|(h, _)| h == element))
+        );
+        found
     }
 
     #[cold]
@@ -804,6 +839,7 @@ impl ExitGroups {
             self.dresses.clear();
             self.places.clear();
             self.places_sorted = true;
+            self.leaving_hosts.clear();
             self.memory.reset();
             return;
         }
@@ -998,6 +1034,7 @@ impl ExitGroups {
         }
         if !tracks && self.samples.is_empty() && self.taken.is_empty() && self.taken_parts.is_empty() {
             self.dresses.clear();
+            self.rebuild_leaving_hosts();
             return;
         }
         places.clear();
@@ -1192,6 +1229,7 @@ impl ExitGroups {
                 self.skipped.push((id, matched));
             }
         }
+        self.rebuild_leaving_hosts();
     }
 
     fn follow(&mut self, page: &PageLayout, commands: &[Command], changed: bool) {
@@ -1350,11 +1388,11 @@ impl ExitGroups {
     }
 
     fn origin(&mut self, page: &PageLayout, element: u32) -> [f64; 2] {
-        if let Some(&(_, origin)) = self.origins.iter().rev().take(4).find(|known| known.0 == element) {
+        if let Some(&origin) = self.origins.get(&element) {
             return origin;
         }
         let origin = page.content_origin(element, true);
-        self.origins.push((element, origin));
+        self.origins.insert(element, origin);
         origin
     }
 

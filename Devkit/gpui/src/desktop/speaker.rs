@@ -17,6 +17,8 @@ const FOLLOW: Duration = Duration::from_millis(500);
 const STALLED: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_millis(250);
 const RETRIES: u32 = 8;
+const AGAIN: Duration = Duration::from_secs(1);
+const ENDLESS: usize = usize::MAX;
 
 pub(super) type Frames = Vec<[f32; 2]>;
 
@@ -172,9 +174,10 @@ impl Speaker {
             mixer.voices.swap_remove(at);
             return false;
         }
-        let count = u32::try_from(repeats).map_or(usize::MAX, |repeats| frames.len().saturating_mul(repeats as usize + 1));
+        let count = u32::try_from(repeats).map_or(ENDLESS, |repeats| frames.len().saturating_mul(repeats as usize + 1));
         mixer.voices[at].sound = Some(Sound { frames, count, rate, place: 0., filter: None });
         mixer.heard = Instant::now();
+        self.changed.notify_all();
         !std::mem::replace(&mut mixer.playing, true)
     }
 
@@ -204,12 +207,14 @@ impl Speaker {
         }
     }
 
-    fn give_up(&self) {
+    fn give_up(&self, all: bool) -> bool {
         let mut mixer = lock(&self.mixer);
-        let dropped: Vec<_> = mixer.voices.extract_if(.., |voice| voice.sound.is_some()).collect();
-        mixer.playing = false;
+        let dropped: Vec<_> = mixer.voices.extract_if(.., |voice| voice.sound.as_ref().is_some_and(|sound| all || sound.count < ENDLESS)).collect();
+        mixer.playing = mixer.sounding();
+        let is_over = !mixer.playing;
         drop(mixer);
         drop(dropped);
+        is_over
     }
 
     fn rest(&self) -> bool {
@@ -263,11 +268,18 @@ impl Speaker {
                     retries = RETRIES;
                 }
             }
-            if retries == 0 {
-                return self.give_up();
+            if retries > 0 {
+                retries -= 1;
+                thread::sleep(RETRY);
+                continue;
             }
-            retries -= 1;
-            thread::sleep(RETRY);
+            if self.give_up(false) {
+                return;
+            }
+            drop(self.changed.wait_timeout(lock(&self.mixer), AGAIN));
+            if self.rest() {
+                return;
+            }
         }
     }
 
@@ -280,7 +292,7 @@ impl Speaker {
         let speaker = self.clone();
         let started = thread::Builder::new().name("loom-speaker".into()).spawn(move || speaker.run(|| open(&speaker)));
         if started.is_err() {
-            self.give_up();
+            self.give_up(true);
         }
     }
 }
@@ -547,6 +559,47 @@ mod tests {
         });
         assert_eq!((opened.into_inner(), voices(&speaker)), (1, 1));
         assert!(speaker.put(2, vec![[0.5; 2]], RATE, 0));
+    }
+
+    #[test]
+    fn a_sound_that_goes_on_until_stopped_waits_for_a_device() {
+        let speaker = speaker(&[(1, 1., RATE, &[[0.5; 2]])]);
+        speaker.reserve(2, 1.);
+        speaker.put(2, vec![[0.25; 2]], RATE, -1);
+        let (heard, blocks) = mpsc::channel();
+        let (speaker, mut turn) = (&speaker, 0);
+        speaker.run(|| {
+            turn += 1;
+            let stopped = move || {
+                lock(&speaker.mixer).voices.retain(|voice| voice.sound.as_ref().is_some_and(|sound| sound.place == 0.));
+                false
+            };
+            (turn > 2).then(|| (Device::new(speaker, 10_000, heard.clone()), stopped))
+        });
+        let mut heard: Vec<_> = blocks.try_iter().filter(|level| *level > 0.).collect();
+        heard.dedup();
+        assert_eq!((turn > 2, heard, lock(&speaker.mixer).playing), (true, vec![0.25], false));
+    }
+
+    #[test]
+    fn a_sound_stopped_while_there_is_no_device_is_not_tried_again() {
+        let speaker = speaker(&[(1, 1., RATE, &[[0.5; 2]])]);
+        speaker.reserve(2, 1.);
+        speaker.put(2, vec![[0.25; 2]], RATE, -1);
+        let mut opened = 0;
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while speaker.holds(1) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                speaker.stop(2);
+            });
+            speaker.run(|| {
+                opened += u32::from(!speaker.holds(2));
+                None::<((), fn() -> bool)>
+            });
+        });
+        assert_eq!((opened, voices(&speaker), lock(&speaker.mixer).playing), (0, 0, false));
     }
 
     #[test]

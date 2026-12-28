@@ -211,6 +211,7 @@ impl<'a> Viewport<'a> {
             height: dim("height", scenario.height, 700.),
         };
         let mut page = PageLayout::default();
+        page.wave_seed = Some(1);
         if let Some(backing) = backing {
             page.layout.scale = backing;
         }

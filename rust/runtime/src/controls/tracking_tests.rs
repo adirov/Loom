@@ -248,3 +248,34 @@ fn switches_drag_in_reading_order_and_commit_the_requested_side() {
         });
     }
 }
+
+#[test]
+fn escape_cancels_a_dragged_switch_without_changing_its_value() {
+    for mirrored in [false, true] {
+        scene(Kind::Toggle, |c, s| {
+            s.targets[0].control.mirrored = mirrored;
+            let x = if mirrored { 30. } else { 70. };
+            assert!(matches!(
+                c.batch(s, &[down(50.), drag(x)]),
+                [Change::SwitchPreview { side: true, .. }]
+            ));
+            assert_eq!(
+                c.held_switch()
+                    .map(|(id, preview)| (id, preview.map(|(side, _)| side))),
+                Some((0, Some(true)))
+            );
+            assert!(matches!(
+                c.batch(s, &[input(Input::Key("escape"))]),
+                [Change::EndSwitchPreview { instance: 0 }, Change::Consumed]
+            ));
+            assert_eq!(c.held_switch(), None);
+            assert!(!s.targets[0].toggled);
+            let released = c.batch(s, &[up(x)]);
+            assert!(
+                !released
+                    .iter()
+                    .any(|change| matches!(change, Change::Turn { .. }))
+            );
+        });
+    }
+}

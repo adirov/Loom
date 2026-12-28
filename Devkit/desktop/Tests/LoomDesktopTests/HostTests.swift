@@ -1198,11 +1198,11 @@ final class HostTests: ScreenTestCase {
     func testAnUnboundedIndentIsRecheckedAtTheWidthLimit() throws {
         let label = "Text(\" \").firstLineIndent(60)"
         let screen = try make(label)
-        let engine = LayoutEngine(measurer: screen.type)
+        let engine = LoomHostLayout(measurer: screen.type)
         for source in [label, "ZStack { \(label) }"] {
             let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-            let natural = engine.size(runtime.root, CGSize(width: CGFloat.infinity, height: 100))
-            let constrained = engine.size(runtime.root, CGSize(width: natural.width, height: 100))
+            let natural = engine.measurePage(runtime, CGSize(width: CGFloat.infinity, height: 100))
+            let constrained = engine.measurePage(runtime, CGSize(width: natural.width, height: 100))
             XCTAssertEqual(natural.width, 60, source)
             XCTAssertEqual(constrained.width, 59, source)
         }

@@ -65,6 +65,7 @@ pub(super) struct Spark {
     pub cell: usize,
     pub spot: [f64; 2],
     pub scale: f64,
+    pub turn: f64,
     pub side: f64,
     pub color: Rgba,
 }
@@ -88,14 +89,15 @@ impl Cell {
         self.rates.lifetime + self.rates.lifetime_range
     }
 
-    fn is_slow(&self) -> bool {
+    fn motion(&self) -> (f64, bool) {
         let longest = self.longest();
         let speed = self.velocity[0].abs() + self.velocity[1].abs();
         let pull = self.acceleration[0].hypot(self.acceleration[1]);
         let [scale, range, grows] = self.scale;
         let largest = (scale.abs() + range.abs() + grows.max(0.) * longest) * self.size;
         let spin = (self.spin[0].abs() + self.spin[1].abs()) * largest / 2.;
-        longest >= 1. && speed + pull * longest + grows.abs() * self.size + spin <= SLOW_SPEED
+        let slow = longest >= 1. && speed + pull * longest + grows.abs() * self.size + spin <= SLOW_SPEED;
+        ((speed + pull * longest / 2.) * longest + largest, slow)
     }
 }
 
@@ -397,6 +399,18 @@ impl Flow {
         self.sources.push((elapsed, source));
     }
 
+    pub(super) fn reaches(&self, frame: crate::model::Frame, clip: crate::model::Frame) -> bool {
+        let reach = self.emitter.cells.iter().map(|cell| cell.motion().0).fold(0., f64::max);
+        self.sources.iter().any(|(_, area)| {
+            let [x, y] = area.center;
+            let [w, h] = area.size.map(|side| reach + side.abs() / 2.);
+            frame.x + x + w > clip.x && frame.x + x - w < clip.x + clip.width
+                && frame.y + y + h > clip.y && frame.y + y - h < clip.y + clip.height
+        })
+    }
+
+    pub(super) fn remembered(&self) -> (usize, usize) { (self.runs.len(), self.sources.len()) }
+
     pub(super) fn emit(&self, base: Rgba, now: f64, mut paint: impl FnMut(Spark) -> bool) -> Option<f64> {
         if !now.is_finite() {
             return None;
@@ -446,7 +460,7 @@ impl Flow {
                     let speed = cell.velocity[0] + cell.velocity[1] * r.spread();
                     let angle = cell.angle[0] + cell.angle[1] * r.spread();
                     let [x, y] = emitter.place(area, &mut r);
-                    r.spread();
+                    let spin = cell.spin[0] + cell.spin[1] * r.spread();
                     let scale = cell.scale[0] + cell.scale[1] * r.spread() + cell.scale[2] * age;
                     let color = if emitter.keys.is_empty() {
                         let mut ink = color;
@@ -469,6 +483,7 @@ impl Flow {
                             y + angle.sin() * speed * age + cell.acceleration[1] * age * age / 2.,
                         ],
                         scale,
+                        turn: spin * age,
                         side: cell.size,
                         color,
                     };
@@ -482,7 +497,7 @@ impl Flow {
             && emitter.cells.iter().any(|cell| cell.rates.birth_rate > 0.)
             && self.runs.last().is_some_and(|run| now < run.from + run.length);
         (live || is_emitting)
-            .then(|| if emitter.cells.iter().all(Cell::is_slow) { SLOW_FRAME } else { FRAME })
+            .then(|| if emitter.cells.iter().all(|cell| cell.motion().1) { SLOW_FRAME } else { FRAME })
     }
 }
 

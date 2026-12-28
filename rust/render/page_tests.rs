@@ -537,6 +537,54 @@ fn pictures_between_pixels_and_with_a_place_of_their_own_have_the_pixels_of_the_
 }
 
 #[test]
+fn a_movement_that_also_drives_a_control_has_the_pixels_of_the_window() {
+    let driven = concat!(
+        "4c4f4f4d06000a000723666638303430086475726174696f6e076f70616369747906706172616d73",
+        "0178017905737065656407233430613066660a746f704c656164696e670205020304050601070000",
+        "00000003110004110005010a00033c0b000328480008000302060204000000000000e03f03020801",
+        "06020300030206020318035006020312031200110005110005080a0003280b000318690003786700",
+        "038c0100020003020005090a0003d0010b0003c001020001020000070000",
+    );
+    for scale in [1u8, 2] {
+        beside_the_window(driven, scale.into(), |window, painter| {
+            let seen = |color: [u8; 3]| window.iter().filter(|pixel| pixel[..3].iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2)).count();
+            let side = usize::from(scale);
+            assert_eq!([seen([128, 64, 32]), seen([64, 160, 255])], [30 * 20 * side * side, 20 * 12 * side * side]);
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 1, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+        });
+    }
+}
+
+#[test]
+fn lines_under_and_through_words_have_the_pixels_of_the_window() {
+    let bars = concat!(
+        "4c4f4f4d0600100012c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0072366666666666614c2a0c2a0",
+        "c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0072334306130666605636f6c6f720473697a650474657874",
+        "09756e6465726c696e65072366663630343008c2a0c2a0c2a0c2a006737472696b65072334306666",
+        "38300ac2a0c2a0c2a0c2a0c2a004c2a0c2a0076c656164696e670304050607080405060b07010700",
+        "0000000005030004000005013600021900031a120005020003000500000503370002190003181200",
+        "05040800049a9999999999d93f000300027d000603080005090322050a020801050c031202050d08",
+        "02050e12000502000300080000050137000236000219000316160004000000000000e03f12000502",
+        "2c0004333333333333d33f2d0004333333333333e33f000000040200050f010003060a0003d0010b",
+        "0003c0010400010203040000070000",
+    );
+    for scale in [1u8, 2] {
+        beside_the_window(bars, scale.into(), |window, painter| {
+            let mut drawn = 0;
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 1, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 70 * usize::from(scale * scale), "{drawn}");
+        });
+    }
+}
+
+#[test]
 fn words_with_a_place_of_their_own_have_the_pixels_of_words_that_stand_there() {
     let there = concat!(
         "4c4f4f4d04000900056d6f766564072346464646464602757007233630433046460f74776f206c69",
@@ -5304,9 +5352,12 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                 "wait" => {
                     surface.now += numbers[0];
                     let scroll = page.typing().and_then(|typing| typing.drag.take_scroll(surface.now));
-                    told.extend(scroll.and_then(|point| page.drag_field(point, surface.now, laid_room, laid_spot)).map(Typed::Reach));
+                    told.extend(scroll.and_then(|point| page.drag_field(point, surface.now, laid_room, laid_spot)).map(|hit| Typed::hit(hit, 1, true)));
                 }
-                "move" => told.extend(page.drag_field(point(0), surface.now, laid_room, laid_spot).map(Typed::Reach)),
+                "move" => told.extend(
+                    page.drag_field(point(0), surface.now, laid_room, laid_spot)
+                        .map(|hit| Typed::hit(hit, 1, true)),
+                ),
                 "up" => page.typing().unwrap().drag.release(),
                 "key" => told.push(Typed::Key { code: 124, letter: None, flags: keyboard::SHIFT }),
                 "down" => {
@@ -5316,8 +5367,9 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                     let focus = Typed::Focus(Some(place), Some(press));
                     page.type_into(focus, &Segmented { clusters, words }, &Rows::default(), System::Linux, surface, &mut measure).unwrap();
                     page.press_field(room, focused, true, surface.now);
-                    let offset = laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
-                    told.push(if press.extends { Typed::Reach(offset) } else { Typed::Caret { offset, clicks: 1 } });
+                    let hit =
+                        laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
+                    told.push(Typed::hit(hit, 1, press.extends));
                 }
                 _ => panic!("{line}"),
             }
@@ -5329,6 +5381,44 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
             page.ensure_field_labels().unwrap();
             let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
             capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            if name == "wrapped" && at == 1 {
+                use loom_render::page_text::typing::Typing;
+                let identity = page.focused_identity().unwrap();
+                let layout = page.snapshot().unwrap().layout;
+                let rows = laid_rows(layout);
+                let first = &rows.rows[0];
+                let end = first.units.end;
+                assert_eq!(end, rows.rows[1].units.start);
+                let rules = Segmented { clusters, words };
+                let mut field = Typing::new(
+                    identity,
+                    page.field_edit().unwrap().text(),
+                    true,
+                    0,
+                    System::Linux,
+                );
+                let home = Typed::Key {
+                    code: 115,
+                    letter: None,
+                    flags: 0,
+                };
+                for (line, x) in [
+                    (first, rows.area.x + rows.area.width - 1.),
+                    (&rows.rows[1], rows.area.x),
+                ] {
+                    let point = Point {
+                        x,
+                        y: line.y + line.height / 2.,
+                    };
+                    let hit = laid_spot(layout, point, false).unwrap();
+                    assert_eq!(hit.index, end);
+                    field
+                        .apply(&rules, &rows, System::Linux, Typed::hit(hit, 1, false))
+                        .unwrap();
+                    field.apply(&rules, &rows, System::Linux, home).unwrap();
+                    assert_eq!(field.editor.edit.caret(), line.units.start);
+                }
+            }
             let view = laid_room(page.snapshot().unwrap().layout).map(|room| room.view);
             let shown = page.typing().zip(view).map_or("-".to_owned(), |(typing, [shift, scroll])| {
                 let edit = &typing.editor.edit;

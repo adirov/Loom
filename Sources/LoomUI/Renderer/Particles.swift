@@ -45,8 +45,7 @@ struct PausableTime {
 
 final class Particles {
     private struct Run {
-        let from: Double
-        let base: Double
+        let from, base: Double
         var length: Double
     }
 
@@ -73,56 +72,37 @@ final class Particles {
     }
 
     static let most = 1500.0
-    static let frame = 1.0 / 60
-    static let slowFrame = 1.0 / 30
-    static let slowSpeed = 15.0
+    static let frame = 1.0 / 60, slowFrame = 1.0 / 30, slowSpeed = 15.0
     private static let cells = 16
     static let bursts = 64
     private static let mostKept = 4096
 
-    private(set) var sparks: [Spark] = []
-    private(set) var ranges: [Range<Int>] = []
-    private(set) var names: [String] = []
-    private(set) var sides: [Double] = []
-    private(set) var tinted: [Bool] = []
+    private(set) var sparks: [Spark] = [], ranges: [Range<Int>] = []
+    private(set) var names: [String] = [], sides: [Double] = [], tinted: [Bool] = []
     #if LOOM_PORTABLE
     private var sprite: LoomSpriteSimulation?
     private var spriteColors: [(at: Double, ink: Ink)] = []
-    private var spriteID = ""
-    private var spriteDuration = 0.0
-    private var previousTurn: Int?
-    private var previousTime: Double?
-    private var spriteTime = 0.0
+    private var spriteID = "", spriteDuration = 0.0
+    private var previousTurn: Int?, previousTime: Double?, spriteTime = 0.0
     #endif
-    private(set) var isSprite = false
-    private(set) var additive = false
+    private(set) var isSprite = false, additive = false
     private var cells: [Cell] = []
     private var keys: [(at: Double, ink: Ink)] = []
     private var runs: [Run] = []
     private var sources: [(at: Double, source: LoomParticles.Area)] = []
-    var remembered: (runs: Int, sources: Int) { (runs.count, sources.count) }
     private var options: (value: Value, image: String, shape: Value)?
     private var shape = Value.null
-    private var paletteColors: [String: Ink] = [:]
-    private var dark = false
-    private var foreground: ColorRef?
-    private var foregroundInk = Ink(1, 1, 1)
-    private var activeLimits = LoomLimits.trusted
-    private var particleCap = Int(Particles.most)
-    private var playing = false
-    private var since = 0.0
+    private var paletteColors: [String: Ink] = [:], dark = false
+    private var foreground: ColorRef?, foregroundInk = Ink(1, 1, 1)
+    private var activeLimits = LoomLimits.trusted, particleCap = Int(Particles.most)
+    private var playing = false, since = 0.0
     private var clock = PausableTime()
-    private var seed: UInt64 = 0
-    private var duration: Double?
+    private var seed: UInt64 = 0, duration: Double?
     private var form = LoomParticles.Shape.point, mode = "volume"
 
-    static func of(_ e: Element) -> Particles {
-        e.drawn(by: Particles())
-    }
+    static func of(_ e: Element) -> Particles { e.drawn(by: Particles()) }
 
-    private static func image(_ e: Element) -> String {
-        e.kind == .particles ? e.style.image : ""
-    }
+    private static func image(_ e: Element) -> String { e.kind == .particles ? e.style.image : "" }
 
     private static func sample(_ keys: [(at: Double, ink: Ink)], _ t: Double) -> Ink {
         guard let part = LoomParticles.sampleSegment(count: keys.count, at: t, time: { keys[$0].at }) else { return .clear }
@@ -215,20 +195,12 @@ final class Particles {
             let next = LoomSpriteSimulation(e, seed: LoomParticles.seed(of: e.style.id), limit: limit, maxDuration: maxDuration)
             let colors = next.colors.map { palette.ink($0, "white") }
             if restart || colors != spriteColors.map(\.ink) {
-                sprite = next
-                spriteID = e.style.id
-                spriteDuration = maxDuration
-                shape = now
-                names = [next.texture]
-                sides = [next.size]
-                additive = next.isAdditive
+                (sprite, spriteID, spriteDuration, shape) = (next, e.style.id, maxDuration, now)
+                (names, sides, additive) = ([next.texture], [next.size], next.isAdditive)
                 spriteColors = Array(zip(next.times, colors))
-                spriteTime = 0
-                previousTime = nil
+                (spriteTime, previousTime) = (0, nil)
             }
-            dark = palette.isDark
-            paletteColors = palette.colors
-            foreground = e.style.foreground
+            (dark, paletteColors, foreground) = (palette.isDark, palette.colors, e.style.foreground)
         }
         since = time
         if active, let previousTime, let previousTurn, turn == previousTurn || turn == previousTurn &+ 1 {

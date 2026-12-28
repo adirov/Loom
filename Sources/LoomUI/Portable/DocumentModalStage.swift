@@ -75,7 +75,7 @@ extension LoomDocumentModal {
 
 extension LoomDocumentModalView {
     private typealias Plan = LoomDocumentModalViewPlan
-    private func layout(_ id: String) -> CGRect? { loomView.frame(ofElement: id, layoutOnly: true) }
+    private func layout(_ id: String) -> CGRect? { loomView.pageRect(id, skipHidden: false, layoutOnly: true) }
 
     public var containerElement: Element? { loomView.element(id: Plan.containerElementID) }
     public var containerFrame: CGRect { Plan.resolvedFrame(elementFrame: layout(Plan.containerElementID)) }

@@ -21,7 +21,7 @@ pub use loom_runtime::{
     },
     identity::InstanceId,
 };
-pub use page::{TypingHost, page_shown, page_wait, set_typing_host, with_page_snapshot, with_painted_page};
+pub use page::{TypingHost, page_presented, page_shown, page_wait, set_typing_host, with_page_snapshot, with_painted_page};
 mod morph;
 mod physics_2d;
 mod pixels;
@@ -93,6 +93,7 @@ pub struct LoomBridgeAnswer {
     pub id: u64,
     length: usize,
     pub state: u32,
+    pub reason: u32,
 }
 
 impl LoomBridgeAnswer {
@@ -101,6 +102,7 @@ impl LoomBridgeAnswer {
             id: 0,
             length: 0,
             state,
+            reason: 0,
         }
     }
 }
@@ -120,6 +122,7 @@ pub fn keep<T: Any + Send + Sync>(
         id,
         length,
         state: DONE,
+        reason: 0,
     }
 }
 

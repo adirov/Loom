@@ -37,20 +37,8 @@ extension TextSystem: LoomRustMeasurer {
 }
 
 extension LoomLayoutState {
-    private func query(_ runtime: LoomRuntime, _ request: [Value], size: CGSize? = nil) -> LoomRustReader? {
-        guard let text = measurer as? TextSystem else { return nil }
-        let slots = runtime.slots.enumerated().map { Value.list([.int($0.offset), $0.element]) }
-        return text.query(runtime.document, environment: runtime.environment ?? DefaultEnvironment(), slots: slots, trust: runtime.trust, request: request, size: size, rtl: rightToLeft, runtime: runtime, bindings: LoomRustSession.bindings(runtime))
-    }
-
-    func measureOffscreen(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize {
-        var reader = query(runtime, [.string("measure"), .double(limit.width.isFinite ? Double(limit.width) : -1), .double(limit.height.isFinite ? Double(limit.height) : -1)])
-        return reader?.size() ?? runtime.root.frame.size
-    }
-
-    func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize { measureOffscreen(runtime, limit) }
     func placePage(_ runtime: LoomRuntime, in size: CGSize) -> Bool {
-        guard var reader = query(runtime, [.string("openingFrames")], size: size) else { return false }
+        guard let page = detachedPage(runtime, size: size), var reader = page.handle?.observe([.string("openingFrames")]) else { return false }
         return LoomRustPage.adoptFrame(runtime.root, &reader) && reader.isAtEnd
     }
 }

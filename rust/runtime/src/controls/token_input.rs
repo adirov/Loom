@@ -21,7 +21,7 @@ use crate::{
 use std::collections::{HashMap, HashSet};
 
 const STEPS: u16 = 65;
-const ON_REMOVE: u16 = 167;
+pub(crate) const ON_REMOVE: u16 = 167;
 const ON_CHANGE: u16 = 36;
 const BINDING: u16 = 37;
 
@@ -82,7 +82,7 @@ pub(crate) fn token_keys(session: &Session<'_>, instance: u32) -> Result<Vec<Tok
         .collect()
 }
 
-fn takes_removal(session: &Session<'_>, instance: u32) -> bool {
+pub(crate) fn takes_removal(session: &Session<'_>, instance: u32) -> bool {
     let node = &session.instances()[instance as usize];
     let props = node.properties.slice(session.properties()).unwrap_or_default();
     property(props, ON_REMOVE).is_some_and(|p| p.action.is_some())

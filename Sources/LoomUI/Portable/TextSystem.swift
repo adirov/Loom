@@ -1070,10 +1070,13 @@ public final class TextSystem: TextMeasurer {
         }
     }
 
-    func prepareTail(after previous: [Value], spans: [Value]) {
+    func prepareTail(spans: [Value]) {
+        guard (16 ... 2_048).contains(spans.count) else { return }
         let (stream, wrap, g) = lock.withLock { (preparingTail == nil && !liveResizing ? typesetters.streamed : nil, longWraps.last, generation) }
-        guard let stream, let wrap, stream.label == wrap.label, stream.key.spans == .list(previous),
+        guard let stream, let wrap, stream.label == wrap.label, case let .list(previous) = stream.key.spans,
               stream.key.host == nil, LoomHostText.id(.list(spans)) == nil else { return }
+        let head = LoomRustSession.common(previous, spans).head
+        guard head * 2 > spans.count, head < spans.count else { return }
         var key = stream.key
         key.spans = .list(spans)
         let job = DispatchWorkItem { [weak self, width = wrap.width] in

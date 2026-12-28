@@ -1,0 +1,24 @@
+import XCTest
+@testable import LoomCore
+import LoomCompiler
+import LoomBridge
+
+final class PageScopeTests: XCTestCase {
+    func testScopeBelongsToOneLivePage() throws {
+        let document = try LoomCompiler.compile(#"VStack { Rect().frame(height: 10).id("label") Rect().frame(height: 10).id("label") }.id("stack")"#)
+        let first = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
+        let second = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
+        XCTAssertTrue(first.pageSession?.render([.int(120), .int(80), .int(1), .int(1), .int(1), .int(0), .null, .int(0)], []) == true)
+        let a = try XCTUnwrap(first.pageSession?.handle), b = try XCTUnwrap(second.pageSession?.handle)
+        let current = try a.scope(), stack = try a.resolve(current, name: "stack")
+        XCTAssertNotEqual(current.generation, try b.scope().generation)
+        XCTAssertEqual(try a.resolve(stack).identity, stack.identity)
+        XCTAssertThrowsError(try b.resolve(stack)) { XCTAssertEqual($0 as? LoomPageFailure, .stale) }
+        XCTAssertThrowsError(try a.resolve(stack, name: "label")) { XCTAssertEqual($0 as? LoomPageFailure, .ambiguous) }
+        XCTAssertThrowsError(try a.resolve(stack, name: "none")) { XCTAssertEqual($0 as? LoomPageFailure, .absent) }
+        XCTAssertEqual(try a.present(current, success: false).presented, 0)
+        XCTAssertThrowsError(try a.scope(presented: true)) { XCTAssertEqual($0 as? LoomPageFailure, .pending) }
+        XCTAssertEqual(try a.present(current, success: true).presented, current.revision)
+        XCTAssertEqual(try a.scope(presented: true).revision, current.revision)
+    }
+}

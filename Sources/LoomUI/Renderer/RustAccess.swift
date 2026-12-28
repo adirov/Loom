@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 @_spi(LoomDesktop) import LoomUI
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE && !os(Android)
 import CLoomBridge
 #endif
 
@@ -14,12 +14,19 @@ extension Screen {
                embedded: { self.documents(in: $0).filter { $0.isReadable(readsSensitive) } })
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE && !os(Android)
+    var hasUnseenMedia: Bool {
+        hostedPage?.hasNewMedia == true && hostingView?.hostedLayers != nil
+    }
+
     func finishRustPage(at time: Double) {
-        if hostingView?.followsScroll == true, runtime.hasDeferredRust || runtime.root.frame.size != size { wakeHostedPage() }
+        if hasUnseenMedia || hostingView?.followsScroll == true && (runtime.hasDeferredRust || hostedPage?.followedSize != size) {
+            hostedPage?.followedSize = size
+            wakeHostedPage()
+        }
         if hostingView?.slotsLag == true { redraw() }
         answerRustWishes()
-        publishRustField()
+        if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }
         sound?.didRender()
         if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next) }

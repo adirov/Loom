@@ -27,7 +27,7 @@ extension LoomView {
         if rustPage?.ownsText(e) == true { return textSystem.box(e, maxWidth: e.frame.width) }
         if e.frame.width <= 0 { _ = placesFromPage() }
         guard e.frame.width > 0 else { return nil }
-        guard let handle = (runtime.pageSession as? LoomRustSession)?.handle else { return textSystem.box(e, maxWidth: max(0, e.frame.width - e.style.padding.horizontal)) }
+        guard let handle = runtime.pageSession?.handle else { return textSystem.box(e, maxWidth: max(0, e.frame.width - e.style.padding.horizontal)) }
         var style = Style()
         guard var reader = handle.observe([.string("textLeaf"), .int(Int(e.node)), .string(e.style.id), .int(e.locals.last?.asInt ?? -1)]),
               let width = reader.double(), let leaf = reader.readLeaf(into: &style) else { return nil }

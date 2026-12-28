@@ -18,9 +18,7 @@ public final class FlightPicture {
     }
     #endif
 
-    deinit {
-        if session == loom_image_session() { loom_image_close(id) }
-    }
+    deinit { if session == loom_image_session() { loom_image_close(id) } }
 
     public static func taken(of e: Element, in screen: Screen, withPadding: Bool = true) -> FlightPicture? {
         guard screen.canCapture(e) else { return nil }
@@ -38,8 +36,7 @@ public final class FlightPicture {
 
 final class FlightLanding: LoomFlightLandingEntry {
     let record: LoomFlightRecord
-    fileprivate weak var screen: Screen?
-    fileprivate weak var element: Element?
+    fileprivate weak var screen: Screen?, element: Element?
     fileprivate let end: Double
 
     fileprivate init(_ record: LoomFlightRecord, on screen: Screen, _ element: Element, until end: Double) {
@@ -51,11 +48,8 @@ final class FlightLanding: LoomFlightLandingEntry {
 
 public final class Flights {
     private final class Parked {
-        let serial: Int
-        let picture: FlightPicture
-        let frame: CGRect
-        let radii: Radii
-        let drop: LoomFlightDrop
+        let serial: Int, picture: FlightPicture, drop: LoomFlightDrop
+        let frame: CGRect, radii: Radii
         var dropped: Double?
 
         init(_ record: LoomFlightRecord, _ picture: FlightPicture) {
@@ -67,10 +61,8 @@ public final class Flights {
     }
 
     private final class Poster {
-        let picture: FlightPicture
-        let crop: CGRect
-        weak var screen: Screen?
-        weak var element: Element?
+        let picture: FlightPicture, crop: CGRect
+        weak var screen: Screen?, element: Element?
         var faded: Double?
 
         init(_ picture: FlightPicture, over e: Element, on screen: Screen, crop: CGRect) {
@@ -79,17 +71,14 @@ public final class Flights {
 
         var end: Double? { faded.map { $0 + LoomPresentationHostPlan.standInFadeDuration } }
 
-        func opacity(at time: Double) -> Double {
-            faded.map { 1 - Poster.fade.progress(at: time - $0) } ?? 1
-        }
+        func opacity(at time: Double) -> Double { faded.map { 1 - Poster.fade.progress(at: time - $0) } ?? 1 }
 
         private static let fade = LoomCurve(kind: .timing("easeInOut"), duration: LoomPresentationHostPlan.standInFadeDuration, delay: 0)
     }
 
     private var registry = LoomFlightRegistry<FlightLanding>()
     private var deadlines: [Int: Double] = [:]
-    private var parked: [Parked] = []
-    private var posters: [Poster] = []
+    private var parked: [Parked] = [], posters: [Poster] = []
     private var standIns = LoomFlightStandInQueue<Poster, Element>()
     private var nextPoll: Double?
     private weak var lifting: Element?
@@ -100,6 +89,7 @@ public final class Flights {
         isIdle ? nil : (Array(deadlines.values) + registry.landings.map(\.end) + posters.compactMap(\.end) + [nextPoll].compactMap { $0 }).min()
     }
 
+    var concealed: [Element] { registry.pending.compactMap(\.concealedElement) + registry.landings.compactMap(\.record.concealedElement) }
     var held: [FlightPicture] { registry.pending.compactMap { $0.picture as? FlightPicture } }
     var crops: [CGRect] { posters.map(\.crop) }
 
@@ -109,10 +99,12 @@ public final class Flights {
     func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, known extra: [LoomFlightWeakElement] = [], from screen: Screen) {
         cancel(launch.id, animated: false, at: screen.clock.now)
         let documents = screen.top.documents.filter { $0.document.hasFlightTargets }
-        for document in documents { document.wakeHostedPage() }
-        let known = LoomFlightWeakElement.merged([extra] + documents.map { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
+        let legacy = documents.filter { $0.runtime.pageSession == nil }
+        for document in legacy { document.wakeHostedPage() }
+        let known = LoomFlightWeakElement.merged([extra] + legacy.map { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
         let record = registry.launch(launch, picture: picture, in: self, known: known, concealedElement: source)
-        if let layer = launch.conceals { layer.isHidden = true }
+        for page in documents.compactMap({ $0.runtime.pageSession }) { record.rememberTargets(in: page) }
+        launch.conceals?.isHidden = true
         if launch.parks, let picture { parked.append(Parked(record, picture)) }
         deadlines[record.serial] = screen.clock.now + launch.wait
         notifyChanged()
@@ -137,49 +129,35 @@ public final class Flights {
     }
 
     private func drop(_ record: LoomFlightRecord, at time: Double?) {
-        take(record)
-        if let time {
-            parked.first { $0.serial == record.serial }?.dropped = time
-        } else {
-            unpark(record)
-        }
-        reveal(record)
-        notifyChanged()
-        loom_host_redraw()
+        take(record, dropping: time)
+        finish(record)
     }
 
-    private func take(_ record: LoomFlightRecord) {
+    private func take(_ record: LoomFlightRecord, dropping time: Double? = nil) {
         registry.take(record)
         deadlines[record.serial] = nil
+        if let time { parked.first { $0.serial == record.serial }?.dropped = time }
+        else { parked.removeAll { $0.serial == record.serial } }
     }
 
-    private func unpark(_ record: LoomFlightRecord) { parked.removeAll { $0.serial == record.serial } }
+    private func land(_ landing: FlightLanding) { if registry.finish(landing) { finish(landing.record) } }
 
-    private func land(_ landing: FlightLanding) {
-        guard registry.finish(landing) else { return }
-        reveal(landing.record)
+    private func finish(_ record: LoomFlightRecord) {
+        registry.revealed(by: record)?.isHidden = false
         notifyChanged()
         loom_host_redraw()
     }
 
     public func end() {
-        let hadFlights = !registry.isEmpty
-        let records = registry.pending + registry.landings.map(\.record)
-        for record in registry.pending { take(record) }
-        for landing in registry.landings { registry.finish(landing) }
-        records.forEach(reveal)
-        (parked, posters) = ([], [])
-        (standIns, nextPoll) = (LoomFlightStandInQueue(), nil)
-        if hadFlights { notifyChanged() }
+        let records = registry.removeAll()
+        for record in records { registry.revealed(by: record)?.isHidden = false }
+        (deadlines, parked, posters, standIns, nextPoll) = ([:], [], [], LoomFlightStandInQueue(), nil)
+        if !records.isEmpty { notifyChanged() }
     }
 
     public func end(in closed: Screen) {
         let documents = closed.documents
         for landing in registry.landings where documents.contains(where: { $0 === landing.screen }) { land(landing) }
-    }
-
-    private func reveal(_ record: LoomFlightRecord) {
-        registry.revealed(by: record)?.isHidden = false
     }
 
     private func notifyChanged() {
@@ -191,40 +169,49 @@ public final class Flights {
     func update(_ screen: Screen) -> Bool {
         guard screen.document.hasFlightTargets else { return false }
         for landing in registry.landings where landing.screen === screen && !landing.isShown { land(landing) }
-        guard !registry.pending.isEmpty else { return false }
-        let visible = screen.restingRect
+        guard !registry.pending.isEmpty, let back = screen.restingPlacement.inverse else { return false }
         var caught = false
         for record in registry.pending {
-            let spots = LoomFlightArrival.spots(for: record, in: screen.runtime.root, visible: visible, isRendered: screen.isShown, frame: \.layoutFrameInRoot)
-            guard !spots.isEmpty, land(record, at: spots, on: screen) else { continue }
+            let spots: [LoomFlightArrival.Spot]
+            #if LOOM_NO_SWIFT_ENGINE
+            guard let page = screen.runtime.pageSession else { return false }
+            spots = record.deliver(to: page, since: screen.clock.mediaOffset + screen.clock.advanced, visible: screen.restingRect, rect: back.bounds, point: back.apply).compactMap { id, _ in
+                var route = page.handle?.observe([.string("flightRoute"), .int(Int(truncatingIfNeeded: id))])
+                guard let node = route?.count(), let name = route?.count(), let frame = route?.rect(),
+                      let element = screen.element(Int32(node), UInt32(name)) else { return nil }
+                return .init(element: element, frame: frame)
+            }
+            #else
+            spots = LoomFlightArrival.spots(for: record, in: screen.runtime.root, visible: screen.restingRect, isRendered: screen.isShown, frame: \.layoutFrameInRoot)
+            #endif
+            guard !spots.isEmpty else { continue }
             caught = true
+            land(record, at: .init(of: record, at: spots, since: screen.clock.advanced, rect: back.bounds, point: back.apply), on: screen)
         }
         return caught
     }
 
-    private func land(_ record: LoomFlightRecord, at spots: [LoomFlightArrival.Spot], on screen: Screen) -> Bool {
-        guard let back = screen.restingPlacement.inverse else { return false }
+    private func land(_ record: LoomFlightRecord, at arrival: LoomFlightArrival, on screen: Screen) {
         take(record)
-        unpark(record)
-        let arrival = LoomFlightArrival(of: record, at: spots, since: screen.clock.advanced, rect: back.bounds, point: back.apply)
-        for spot in spots {
+        for spot in arrival.spots {
             registry.add(FlightLanding(record, on: screen, spot.element, until: arrival.since + spot.target.hold))
             screen.painter.rowMoves.cancelEntrance(of: spot.element)
             screen.cancelHostedRowEntrance(of: spot.element)
         }
-        for (index, spot) in spots.enumerated() {
+        for (index, spot) in arrival.spots.enumerated() {
+            #if !LOOM_NO_SWIFT_ENGINE
             if let handler = spot.element.flightHandler {
                 var landing = arrival.landing(at: index, of: record)
                 landing["since"] = .double(screen.clock.mediaOffset + arrival.since)
                 screen.runtime.perform(action: handler.action, on: handler.element, arguments: [.record(landing)])
             }
+            #endif
             if spot.target.standsIn, let picture = record.picture as? FlightPicture {
                 standIn(picture, inside: spot, of: arrival, on: screen, until: arrival.standInEnd(at: spot, of: record))
             }
         }
         checkStandIns(at: arrival.since)
         notifyChanged()
-        return true
     }
 
     private func standIn(_ picture: FlightPicture, inside spot: LoomFlightArrival.Spot, of arrival: LoomFlightArrival, on screen: Screen, until: Double) {
@@ -257,9 +244,7 @@ public final class Flights {
         if poster.faded != nil { painter.again(1.0 / 60) }
     }
 
-    func picture(named name: String) -> HostPicture? {
-        (registry.record(named: name)?.picture as? FlightPicture).map { HostPicture(id: $0.id) }
-    }
+    func picture(named name: String) -> HostPicture? { (registry.record(named: name)?.picture as? FlightPicture).map { HostPicture(id: $0.id) } }
 
     func holdsBack(_ e: Element) -> Bool {
         registry.holdsConcealed(e) || lifting !== e && registry.landings.contains { $0.element === e }
@@ -270,7 +255,8 @@ public final class Flights {
         let painter = window.painter, time = painter.time
         parked.removeAll { parked in parked.dropped.map { time - $0 >= parked.drop.span } == true }
         for parked in parked { paint(parked, on: canvas, at: time) }
-        if parked.contains(where: { $0.dropped != nil }) { painter.again(1.0 / 60) }
+        if parked.contains(where: { $0.dropped != nil }) || posters.contains(where: { $0.faded != nil }) { painter.again(1.0 / 60) }
+        if window.drawsRustPage { return }
         for landing in registry.landings {
             guard let screen = landing.screen, screen.isDrawn(with: window), let element = landing.element, landing.isShown else {
                 land(landing)

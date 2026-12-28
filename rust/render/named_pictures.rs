@@ -70,6 +70,7 @@ struct Asked {
     size: [u64; 2],
     scale: u64,
     current: u32,
+    slot: bool,
 }
 
 thread_local! { static CHILD: Cell<u64> = const { Cell::new(0) }; }
@@ -224,6 +225,7 @@ pub struct NamedPictures {
     revision: Option<Revision>,
     pending_gray: Vec<u32>,
     asked: HashMap<Asked, Rc<HostRequest>>,
+    asked_slots: bool,
     fades: HashMap<u32, LeavingPicture>,
     is_asked: bool,
     arrivals: u64,
@@ -238,6 +240,9 @@ fn is_live(session: u64) -> bool {
 
 impl NamedPictures {
     pub fn begin_slots(&mut self) {
+        if std::mem::take(&mut self.asked_slots) {
+            self.asked.retain(|key, _| !key.slot);
+        }
         for image in self.slot_images.drain(..) {
             still::loom_image_close_derived(image);
         }
@@ -254,7 +259,7 @@ impl NamedPictures {
         current: u32,
     ) -> HostPicture {
         let image = if MEDIA.get().is_none() && RESOLVE.get().is_some() {
-            self.request(name, mode, [width, height], scale, current).map(|request| request.answer).unwrap_or_default()
+            self.request(name, mode, [width, height], scale, current, true).map(|request| request.answer).unwrap_or_default()
         } else {
             slot_picture(name, mode, width, height, scale, seconds, current)
         };
@@ -271,12 +276,13 @@ impl NamedPictures {
     }
 
     /// Asks the app and remembers the answer, so that `has_arrived` sees another one.
-    fn request(&mut self, name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32) -> Option<Rc<HostRequest>> {
+    fn request(&mut self, name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, slot: bool) -> Option<Rc<HostRequest>> {
         let request = HostRequest::answered(name, mode, size, scale, current, self.frame)?;
         if self.proof_appearance.is_some() {
             return Some(Rc::new(request));
         }
-        let key = Asked { name: name.to_owned(), mode: mode.to_owned(), size: size.map(f64::to_bits), scale: scale.to_bits(), current };
+        self.asked_slots |= slot;
+        let key = Asked { name: name.to_owned(), mode: mode.to_owned(), size: size.map(f64::to_bits), scale: scale.to_bits(), current, slot };
         if let Some(known) = self.asked.get(&key) && known.holds(request.answer) {
             known.used.set(self.frame);
             return Some(known.clone());
@@ -631,7 +637,7 @@ impl NamedPictures {
         };
         let mut absent = None;
         let host = asks.into_iter().find_map(|(name, mode)| {
-            let asked = self.request(name, mode, [width, height], scale, current)?;
+            let asked = self.request(name, mode, [width, height], scale, current, false)?;
             if asked.answer.id == 0 {
                 absent = Some(asked);
                 return None;
@@ -1020,6 +1026,29 @@ mod tests {
 
     fn hosted(picture: &crate::desktop::runtime_render::resources::DecodedPicture) -> HostPicture {
         HostPicture { id: picture.handle().unwrap(), width: 24., height: 24., is_hosted: true, ..Default::default() }
+    }
+
+    #[test]
+    fn an_attached_slot_stops_polling_its_fallback_without_forgetting_an_image_of_the_same_name() {
+        let _guard = super::super::tests::exclusive();
+        let previous = RESOLVE.replace(Some(shown));
+        let old = SHOWN.replace(HostPicture::default());
+        let picture = solid([0, 255, 0, 255]);
+        let mut slots = NamedPictures::default();
+        let mut both = NamedPictures::default();
+        let mut image = request();
+        for page in [&mut slots, &mut both] {
+            page.session = loom_image_session();
+            page.slot(&image.name, &image.mode, 24., 24., 1., 0., image.current_rgba);
+        }
+        both.resolve(&mut image, 1., None).unwrap();
+        slots.begin_slots();
+        both.begin_slots();
+        SHOWN.set(hosted(&picture));
+        let arrivals = (slots.has_arrived(), both.has_arrived());
+        SHOWN.set(old);
+        RESOLVE.set(previous);
+        assert_eq!(arrivals, (false, true));
     }
 
     #[test]

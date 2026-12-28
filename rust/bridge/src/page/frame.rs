@@ -208,7 +208,7 @@ pub(super) fn encode(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.op(op)?;
         }
     }
-    effects(&mut w, session)?;
+    effects(&mut w, session, false)?;
     access_rows(&mut w, &s)?;
     Some(w.0)
 }
@@ -225,7 +225,7 @@ fn header(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
-pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
+pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>, hosted: bool) -> Option<()> {
     let values = session.values();
     let name = |id: u32| {
         session
@@ -234,7 +234,9 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
             .get(id as usize)
             .and_then(|id| session.document().constants.string(*id))
     };
-    w.count(session.effects().len())?;
+    let at = w.0.len();
+    let mut count = session.effects().len();
+    w.count(count)?;
     for effect in session.effects() {
         match effect {
             Effect::Await {
@@ -258,8 +260,13 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
                 w.byte(*branch)?;
             }
             Effect::Action { function, args, .. } => {
+                let function = name(*function)?;
+                if hosted && function == "time.cancelAwaits" && args.is_empty() {
+                    count -= 1;
+                    continue;
+                }
                 w.byte(2)?;
-                w.string(name(*function)?)?;
+                w.string(function)?;
                 w.args(values, args)?;
             }
             Effect::Emit { name, args } => {
@@ -282,13 +289,16 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
             }
         }
     }
+    if count != session.effects().len() {
+        w.0[at..at + 4].copy_from_slice(&(count as u32).to_le_bytes());
+    }
     Some(())
 }
 
 pub(super) fn host(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
     let mut w = Writer(b"LPH1".to_vec());
     header(&mut w, &s)?;
-    effects(&mut w, s.session)?;
+    effects(&mut w, s.session, false)?;
     Some(w.0)
 }
 

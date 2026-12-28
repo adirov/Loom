@@ -22,65 +22,6 @@ package struct LoomRustPacket {
         return bytes
     }
 
-    package static func column(_ items: [Value], _ field: Int, into out: inout [UInt8]) -> Bool {
-        guard case let .record(first)? = items.first, field < first.count else { return false }
-        let runs = if case let .string(text) = first.values[field], items.count > 1, case let .record(next) = items[1],
-           field < next.count, case let .string(other) = next.values[field] { text.utf8.elementsEqual(other.utf8) } else { false }
-        var shapes: [LoomShape] = [], at = 0, previous: String?
-        out.removeAll(keepingCapacity: true)
-        out.reserveCapacity(9 + (runs ? items.count : 3 * items.count))
-        out.append(contentsOf: runs ? [0x4c, 0x50, 0x52, 0x31, 6] : [0x4c, 0x50, 0x49, 0x32, 6])
-        appendNumber(UInt32(items.count), to: &out)
-        for case let .record(row) in items {
-            guard field < row.count else { return false }
-            switch row.values[field] {
-            case .list, .record, .spans: return false
-            case let .string(text) where runs:
-                if let previous, out[at] < 255, text.utf8.elementsEqual(previous.utf8) { out[at] += 1; continue }
-                previous = text
-            default: previous = nil
-            }
-            if runs { at = out.count; out.append(0) }
-            append(row.values[field], to: &out, compact: true, shapes: &shapes)
-            if out.count > 2 << 20 { return false }
-        }
-        return true
-    }
-    package static func snapshot(_ items: [Value]) -> [UInt8]? {
-        guard case let .record(first)? = items.first, first.count > 0, first.count <= 32 else { return nil }
-        let shape = first.shape, keyBytes = shape.keys.reduce(0) { $0 + $1.utf8.count + 8 }
-        var bounds: [Value] = [], amount = 0, bytes = 0
-        bounds.reserveCapacity((items.count + 31) / 32)
-        for i in items.indices {
-            guard case let .record(row) = items[i], row.shape === shape else { return nil }
-            bytes += keyBytes
-            guard tally(row.values, amount: &amount, bytes: &bytes, depth: 1) else { return nil }
-            if i % 32 == 31 || i + 1 == items.count {
-                bounds.append(.int(amount << 32 | bytes))
-                (amount, bytes) = (0, 0)
-            }
-        }
-        return LoomRustPacket(.list([.list(shape.keys.map(Value.string)), .list(bounds)]), compact: true).bytes
-    }
-    private static func tally(_ values: [Value], amount: inout Int, bytes: inout Int, depth: Int) -> Bool {
-        amount += values.count
-        guard amount <= 32000, depth <= 16 else { return false }
-        for index in values.indices {
-            switch values[index] {
-            case let .string(value):
-                bytes += value.utf8.count
-            case let .list(list):
-                guard tally(list, amount: &amount, bytes: &bytes, depth: depth + 1) else { return false }
-            case let .record(record):
-                for key in record.keys { bytes += key.utf8.count + 8 }
-                guard tally(record.values, amount: &amount, bytes: &bytes, depth: depth + 1) else { return false }
-            case .spans: return false
-            default: break
-            }
-        }
-        return bytes <= 1 << 20
-    }
-
     package static func encodeChunk(_ items: [Value], range: Range<Int>, into out: inout [UInt8], shapes: inout [LoomShape]) -> Int {
         #if compiler(>=6.4) && canImport(Swift, _version: 6.4)
         if #available(macOS 26.0, *) {
@@ -245,8 +186,17 @@ package struct LoomRustPacket {
         append(value, to: &out, compact: compact, shapes: &shapes)
         return out
     }
-    private static func appendNumber(_ value: UInt32, to out: inout [UInt8]) { for shift in stride(from: 0, to: 32, by: 8) { out.append(UInt8(truncatingIfNeeded: value &>> shift)) } }
-    private static func appendNumber(_ tag: UInt8, _ value: UInt64, to out: inout [UInt8]) { out.append(tag); for shift in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: value &>> shift)) } }
+    private static func appendNumber(_ value: UInt32, to out: inout [UInt8]) {
+        out.append(UInt8(truncatingIfNeeded: value))
+        out.append(UInt8(truncatingIfNeeded: value &>> 8))
+        out.append(UInt8(truncatingIfNeeded: value &>> 16))
+        out.append(UInt8(truncatingIfNeeded: value &>> 24))
+    }
+    private static func appendNumber(_ tag: UInt8, _ value: UInt64, to out: inout [UInt8]) {
+        out.append(tag)
+        appendNumber(UInt32(truncatingIfNeeded: value), to: &out)
+        appendNumber(UInt32(truncatingIfNeeded: value &>> 32), to: &out)
+    }
 
     private static func append(_ value: Value, to out: inout [UInt8], compact: Bool, shapes: inout [LoomShape]) {
         switch value {
@@ -258,10 +208,10 @@ package struct LoomRustPacket {
             else { appendNumber(3, UInt64(bitPattern: Int64(int)), to: &out) }
         case let .double(double): appendNumber(4, double.bitPattern, to: &out)
         case let .string(string):
-            let n = string.utf8.count
-            if compact && n == 0 { out.append(8) }
-            else if compact && n <= 255 { out.append(12); out.append(UInt8(n)); out.append(contentsOf: string.utf8) }
-            else { out.append(5); appendNumber(UInt32(n), to: &out); out.append(contentsOf: string.utf8) }
+            let bytes = string.utf8
+            if compact && bytes.isEmpty { out.append(8) }
+            else if compact && bytes.count <= 255 { out.append(12); out.append(UInt8(bytes.count)); out.append(contentsOf: bytes) }
+            else { out.append(5); appendText(bytes, to: &out) }
         case let .list(items):
             if compact && items.isEmpty { out.append(9); return }
             if compact, case .double? = items.first {
@@ -289,25 +239,28 @@ package struct LoomRustPacket {
             out.append(6); appendNumber(UInt32(items.count), to: &out)
             for item in items { append(item, to: &out, compact: compact, shapes: &shapes) }
         case let .record(record):
-            let known = compact ? shapes.firstIndex(where: { $0 === record.shape }) : nil
-            let define = compact && known == nil && shapes.count < 1024
-            if let known { out.append(18); appendNumber(UInt32(known), to: &out) }
-            else {
-                if define { out.append(17); appendNumber(UInt32(shapes.count), to: &out); shapes.append(record.shape) }
-                else { out.append(7) }
+            if compact, let known = shapes.firstIndex(where: { $0 === record.shape }) {
+                out.append(18); appendNumber(UInt32(known), to: &out)
+            } else if compact && shapes.count < 1024 {
+                out.append(17); appendNumber(UInt32(shapes.count), to: &out); shapes.append(record.shape)
                 appendNumber(UInt32(record.count), to: &out)
-                if define { for key in record.keys { appendKey(key, to: &out) } }
+                for key in record.keys { appendText(key.utf8, to: &out) }
+            } else {
+                out.append(7); appendNumber(UInt32(record.count), to: &out)
+                let keys = record.keys
+                for i in record.values.indices {
+                    appendText(keys[i].utf8, to: &out)
+                    append(record.values[i], to: &out, compact: compact, shapes: &shapes)
+                }
+                return
             }
-            for i in record.values.indices {
-                if !define && known == nil { appendKey(record.keys[i], to: &out) }
-                append(record.values[i], to: &out, compact: compact, shapes: &shapes)
-            }
+            for item in record.values { append(item, to: &out, compact: compact, shapes: &shapes) }
         case let .spans(parsed): append(parsed.asValueList(), to: &out, compact: compact, shapes: &shapes)
         }
     }
-    private static func appendKey(_ key: String, to out: inout [UInt8]) {
-        appendNumber(UInt32(key.utf8.count), to: &out)
-        out.append(contentsOf: key.utf8)
+    private static func appendText(_ bytes: String.UTF8View, to out: inout [UInt8]) {
+        appendNumber(UInt32(bytes.count), to: &out)
+        out.append(contentsOf: bytes)
     }
 }
 
@@ -353,21 +306,14 @@ package struct LoomRustReader {
         return String(decoding: bytes[at ..< at + count], as: UTF8.self)
     }
 
-    package mutating func values(snapshots: [Int: [Value]]? = nil) -> [Value]? {
-        guard let total = count(), snapshots == nil || total <= VM.collectionLimit else { return nil }
-        var items: [Value] = []; items.reserveCapacity(snapshots == nil ? min(total, 64) : total)
-        while items.count < total {
-            guard let n = snapshots == nil ? 0 : count(), n <= total - items.count else { return nil }
-            if n == 0 { guard let item = value() else { return nil }; items.append(item) }
-            else {
-                guard let slot = count(), let rows = snapshots?[slot], let start = count(), start + n <= rows.count else { return nil }
-                items.append(contentsOf: rows[start ..< start + n])
-            }
-        }
+    package mutating func values() -> [Value]? {
+        guard let total = count(), total <= end - at else { return nil }
+        var items: [Value] = []; items.reserveCapacity(min(total, 64))
+        for _ in 0..<total { guard let item = value() else { return nil }; items.append(item) }
         return items
     }
 
-    package mutating func value(snapshots: [Int: [Value]] = [:]) -> Value? {
+    package mutating func value() -> Value? {
         guard let tag = byte() else { return nil }
         switch tag {
         case 0: return .null
@@ -376,8 +322,6 @@ package struct LoomRustReader {
         case 4: return double().map { .double($0) }
         case 5: return text().map { .string($0) }
         case 6: return values().map { .list($0) }
-        case 9: return count().flatMap { snapshots[$0] }.map(Value.list)
-        case 10: return values(snapshots: snapshots).map(Value.list)
         case 7:
             guard let count = count() else { return nil }
             var fields = Dictionary<String, Value>(minimumCapacity: min(count, 64))
@@ -397,11 +341,6 @@ package struct LoomRustReader {
             return runs.isEmpty ? .string(string) : .list(runs)
         default: return nil
         }
-    }
-
-    package mutating func slot() -> Int? {
-        guard at < end, bytes[at] == 11 else { return nil }
-        at += 1; return count()
     }
 
     package mutating func spans(_ kept: LoomRustSpans) -> Value? {

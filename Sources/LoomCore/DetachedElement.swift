@@ -110,14 +110,45 @@ extension Element {
         (needsLayout, subtreeNeedsLayout) = (false, false)
     }
 
-    package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, pose: ((Element) -> Void)? = nil) -> Bool {
+    package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, runtime: LoomRuntime? = nil, pose: ((Element) -> Void)? = nil) -> Bool {
         guard reader.count() == Int(node), reader.byte() == kind.rawValue,
               let flags = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
         adoptRustFrame(frame, direction: flags, choice: choice)
         if ancestors, style.disabled != (flags & 8 != 0) { updateStyle { $0.disabled = flags & 8 != 0 } }
         if hasExtendedStyle { pose?(self) }
         if ancestors { return reader.isAtEnd || parent?.adoptPageFrames(&reader, ancestors: true, pose: pose) == true }
-        return children.allSatisfy { $0.adoptPageFrames(&reader, pose: pose) }
+        #if LOOM_NO_SWIFT_ENGINE && LOOM_PORTABLE
+        rendered = true
+        if flags & 4 != 0 {
+            guard let content = reader.size(), let x = reader.double(), let y = reader.double(), let lead = reader.double() else { return false }
+            _ = adoptRustScroll(content: content, size: frame.size, offset: CGPoint(x: x, y: y))
+            if kind == .scroll { sticksToBottom = flags & 16 != 0 }
+            contentLead = lead
+        }
+        if flags & 8 != 0 {
+            guard let runtime, let lo = reader.count(), let hi = reader.count(), lo <= hi, let pin = reader.count(),
+                  let dy = reader.double(), let count = reader.count() else { return false }
+            renderedRange = lo..<hi
+            headerPin = pin < rowCount ? (pin, CGFloat(dy)) : nil
+            var indices: [Int] = []
+            for _ in 0..<count {
+                guard let index = reader.count() else { return false }
+                indices.append(index)
+            }
+            if isLazy {
+                let kept = Set(indices)
+                for row in children {
+                    if let index = reorderIndex(of: row), !kept.contains(index) { runtime.unrealize(self, row: index) }
+                }
+            }
+            for index in indices {
+                let row = isLazy ? runtime.realize(self, row: index) : children.indices.contains(index) ? children[index] : nil
+                guard row?.adoptPageFrames(&reader, runtime: runtime) == true else { return false }
+            }
+            return true
+        }
+        #endif
+        return children.allSatisfy { $0.adoptPageFrames(&reader, runtime: runtime, pose: pose) }
     }
 
     package func adoptRustFrame(_ rect: CGRect, direction: UInt8, choice: Int? = nil, rendered: Bool? = nil, proposal: CGSize? = nil) {

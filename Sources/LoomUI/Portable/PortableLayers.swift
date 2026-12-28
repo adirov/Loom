@@ -139,10 +139,7 @@ open class SimpleLayer: LoomHostLayer {
     public var isOpaque = false
     var isHeldFromCapture = false
     public var cornerCurve = CornerCurve.circular
-    public var loomContinuousCorners: Bool {
-        get { cornerCurve == .continuous }
-        set { cornerCurve = newValue ? .continuous : .circular }
-    }
+    public var loomContinuousCorners: Bool { get { cornerCurve == .continuous } set { cornerCurve = newValue ? .continuous : .circular } }
     public var compositingFilter: String?
     open var zPosition: CGFloat = 0 { didSet { if zPosition != oldValue { changed() } } }
     public private(set) var affineTransform = LoomTransform.identity
@@ -621,43 +618,25 @@ public final class LoomLayerHost {
     }
 
     public var runtime: LoomRuntime { view.runtime }
-    public var layoutEngine: LayoutEngine { view.layoutEngine }
+    public var layoutEngine: LoomHostLayout { view.layoutEngine }
     public var hasPendingUpdate: Bool { view.hasPendingUpdate }
 
-    public var size: CGSize {
-        get { layer.bounds.size }
-        set { layer.bounds.size = newValue }
-    }
+    public var size: CGSize { get { layer.bounds.size } set { layer.bounds.size = newValue } }
 
     public var sizesToFit = false { didSet { if sizesToFit != oldValue { refresh() } } }
     public var fittingWidth: CGFloat? { didSet { if fittingWidth != oldValue { refresh() } } }
 
-    public var scale: CGFloat {
-        get { layer.contentsScale }
-        set { if newValue > 0 { layer.contentsScale = newValue } }
-    }
+    public var scale: CGFloat { get { layer.contentsScale } set { if newValue > 0 { layer.contentsScale = newValue } } }
 
-    public var theme: LoomTheme {
-        get { view.theme }
-        set { if newValue.identity != view.theme.identity { view.theme = newValue } }
-    }
+    public var theme: LoomTheme { get { view.theme } set { if newValue.identity != view.theme.identity { view.theme = newValue } } }
 
     public var backgroundToken: String? { didSet { view.backgroundToken = backgroundToken ?? "clear" } }
 
-    public var images: LoomImageSource? {
-        get { view.images }
-        set { view.images = newValue }
-    }
+    public var images: LoomImageSource? { get { view.images } set { view.images = newValue } }
 
-    public var hostedLayers: LoomHostedLayerFactory? {
-        get { view.hostedLayers }
-        set { view.hostedLayers = newValue }
-    }
+    public var hostedLayers: LoomHostedLayerFactory? { get { view.hostedLayers } set { view.hostedLayers = newValue } }
 
-    public var playsMedia: Bool {
-        get { view.playsHostedLayers }
-        set { view.playsHostedLayers = newValue }
-    }
+    public var playsMedia: Bool { get { view.playsHostedLayers } set { view.playsHostedLayers = newValue } }
 
     public func updateNow() { view.updateNow() }
 

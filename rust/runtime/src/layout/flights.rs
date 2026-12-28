@@ -211,6 +211,10 @@ impl PageLayout {
         self.flights.pending.retain(|pending| pending.keyed != Some(id));
     }
 
+    pub(crate) fn has_keyed_flight(&self) -> bool {
+        self.flights.moving.iter().any(|motion| motion.keyed)
+    }
+
     pub fn catch_keyed(&mut self, scroll: u32) {
         let id = self.identity(scroll);
         if self.flights.moving.iter().any(|m| m.scroll == id && m.keyed) {
@@ -301,10 +305,32 @@ impl PageLayout {
     }
 
     pub(crate) fn find_in(&self, session: &Session<'_>, id: &str, root: Option<u32>) -> Result<Option<u32>> {
+        self.matches_in(session, id, root, |_| true)
+    }
+
+    pub fn mounted_instance(&self, identity: InstanceId) -> Option<u32> {
+        self.instance(self.live(identity)?)
+    }
+
+    pub fn unique_instance(&self, session: &Session<'_>, id: &str, root: Option<u32>) -> Result<[Option<u32>; 2]> {
+        let root = match root {
+            Some(at) => Some(self.element(at as usize).ok_or(crate::values::Error::InvalidReference)?),
+            None => None,
+        };
+        let mut first = None;
+        let second = self.matches_in(session, id, root, |e| {
+            if first.is_some() { return true }
+            first = self.instance(e);
+            false
+        })?;
+        Ok([first, second.and_then(|e| self.instance(e))])
+    }
+
+    fn matches_in(&self, session: &Session<'_>, id: &str, root: Option<u32>, mut accept: impl FnMut(u32) -> bool) -> Result<Option<u32>> {
         for index in 0..session.instances().len() {
             let Some(e) = self.element(index) else { break };
             let transparent = self.layout.tree.n(e).kind.transparent();
-            if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) {
+            if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) && accept(e) {
                 return Ok(Some(e));
             }
         }
@@ -528,6 +554,8 @@ impl<H: TextHost> Mover<'_, '_, H> {
     fn put(&mut self, page: &mut PageLayout, scroll: u32, offset: f64) {
         let tree = &mut page.layout.tree;
         if tree.is_pager(scroll) {
+            let distance = offset - tree.offset(scroll).x;
+            page.follow_scroll(scroll, distance);
             self.turns.push(Turn { pager: scroll, offset });
         } else if tree.n(scroll).kind == Kind::HScroll {
             let state = tree.own_scroll(scroll);

@@ -154,14 +154,14 @@ extension Screen {
     public func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {
         if offset != nil, let scroll = sequence(first: row, next: \.parent).first(where: { $0.kind.isScroll }) { painter.animations.shifts[ObjectIdentifier(scroll)]?.slid = .zero }
         painter.rowMoves.add(row, offset: offset, fades: fades, height: height, duration: duration, curve: curve, at: clock.now)
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage { hostedPage?.slide(row, by: offset, fades: fades, from: height, duration: duration, curve: curve, at: clock.now) }
         #endif
         if !painter.rowMoves.isEmpty { loom_host_redraw() }
     }
 
     public func ghost(of row: Element) -> AnyObject? {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage, let ghost = hostedPage?.ghost(of: row) { return ghost }
         #endif
         return FlightPicture.taken(of: row, in: self)
@@ -169,13 +169,13 @@ extension Screen {
 
     public func removeGhosts(_ ids: Set<AnyHashable>) {
         painter.rowMoves.removeGhosts(ids)
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         hostedPage?.removeGhosts(ids)
         #endif
     }
 
     public func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         if let ghost = ghost as? RustHostedPage.RowGhost {
             hostedPage?.fade(ghost, as: id, at: frame.origin, duration: duration, start: clock.now)
             loom_host_redraw()

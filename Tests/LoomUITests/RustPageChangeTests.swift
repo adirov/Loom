@@ -2529,7 +2529,7 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let (view, _) = try makeHostedView("VStack { Rect().fill(\"#3399ff\").frame(height: 60); Text(\"Row\") }.frame(height: 120)", state: [:], size: CGSize(width: 200, height: 120))
             let before = try picture(view)
-            XCTAssertTrue(LoomRustFree(try XCTUnwrap((view.runtime.pageSession as? LoomRustSession)?.handle).id))
+            XCTAssertTrue(LoomRustFree(try XCTUnwrap(view.runtime.pageSession?.handle).id))
             for height in [130.0, 120] { view.setFrameSize(CGSize(width: 200, height: height)); view.updateNow(); flush(view) }
             let after = try picture(view)
             XCTAssertEqual(view.rustPage?.hasFailed, true)

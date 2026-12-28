@@ -67,6 +67,29 @@ Rect().fill(picked ? "#266ac4" : "#dc4242").fillWidth().fillHeight().id("tile").
 }
 
 #[test]
+fn the_waves_behind_a_call_are_the_same_in_every_screenshot() {
+    let file = std::env::temp_dir().join(format!("loom-shot-waves-{}.loom", std::process::id()));
+    let scenario = Scenario {
+        width: Some(80.),
+        height: Some(60.),
+        ..Default::default()
+    };
+    let mut shot = |seed: &str| {
+        let source = format!(
+            r##"GlassWave(level: 0.4, {seed}rest: 18, colors: ["#ff0000", "#0000ff"]).frame(width: 80, height: 60)"##
+        );
+        fs::write(&file, source).unwrap();
+        capture(&file, &Environment::default(), &scenario).map(|shot| shot.png)
+    };
+    let shots = ["", "", "seed: 1, ", "seed: 2, "].map(&mut shot);
+    fs::remove_file(&file).unwrap();
+    let [first, second, one, two] = shots.map(Result::unwrap);
+    assert!(first == second);
+    assert!(first == one);
+    assert!(first != two);
+}
+
+#[test]
 fn unsupported_text_is_not_a_blank_screenshot() {
     let file = std::env::temp_dir().join(format!("loom-shot-text-{}.loom", std::process::id()));
     fs::write(&file, r#"Text("hello")"#).unwrap();

@@ -298,3 +298,44 @@ fn repository_discovery_and_imports_consume_one_utf8_signature() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn graph_matches_equivalent_screen_and_component_names() {
+    let root = std::env::temp_dir().join(format!("graph-names-{}", std::process::id()));
+    let loom = root.join("packages/Shop/Sources/Shop/Loom");
+    fs::create_dir_all(&loom).unwrap();
+    let graph = |query: &str| {
+        let reply = command(&[
+            "--repo".into(),
+            root.display().to_string(),
+            "--json".into(),
+            query.into(),
+        ])
+        .unwrap();
+        json::parse(&reply).unwrap()
+    };
+    for (name, query) in [
+        ("Café", "Cafe\u{301}"),
+        ("Cafe\u{301}", "Café"),
+        ("Kite", "Kite"),
+        ("Kite", "Kite"),
+    ] {
+        let source = format!("component {name}() {{ Text(\"hi\") }}\n{name}()");
+        fs::write(loom.join("alpha.loom"), source).unwrap();
+        assert!(graph("Cafe").field("users").as_list().unwrap().is_empty());
+        let reply = graph(query);
+        assert_eq!(reply.string("query"), Some(query));
+        let users = reply.field("users").as_list().unwrap();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].string("screen"), Some("alpha"));
+        assert_eq!(
+            users[0].field("edges").as_list().unwrap()[0].as_str(),
+            Some("components")
+        );
+        let screen = loom.join(format!("{name}.loom"));
+        fs::write(&screen, "Text(\"screen\")").unwrap();
+        assert_eq!(graph(query).string("screen"), Some(query));
+        fs::remove_file(screen).unwrap();
+    }
+    fs::remove_dir_all(root).unwrap();
+}

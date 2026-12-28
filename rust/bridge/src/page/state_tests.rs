@@ -818,11 +818,22 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
 fn the_host_schedules_holds_from_the_pointer_reply_as_in_swift() {
     let document = include_str!("../../../runtime/tests/fixtures/presses.txt").trim();
     let recording = include_str!("../../../runtime/tests/fixtures/presses-swift.txt");
+    assert_eq!(replay_holds(recording, || PointerPage(host::tests::hosted(document, 0))), 85);
+}
+
+#[test]
+fn holding_a_field_does_not_schedule_a_hold_on_its_row() {
+    let source = include_str!("../../../runtime/tests/fixtures/press-fields.loom");
+    let recording = include_str!("../../../runtime/tests/fixtures/press-fields-swift.txt");
+    assert_eq!(replay_holds(recording, || PointerPage::open(source)), 21);
+}
+
+fn replay_holds(recording: &str, open: impl Fn() -> PointerPage) -> usize {
     let mut steps = 0;
     for case in recording.strip_prefix("# ").unwrap().split("\n# ") {
         if !case.contains("\nwait ") || case.contains("\nwheel ") { continue }
         let (name, events) = case.split_once('\n').unwrap();
-        let page = PointerPage(host::tests::hosted(document, 0));
+        let page = open();
         let surface = list(&[300, 300, 1, 1, 1, 0, 0, 0].map(int));
         ask(page.0, &[text("render"), surface, list(&[])]).unwrap();
         let mut now = 1.;
@@ -851,7 +862,7 @@ fn the_host_schedules_holds_from_the_pointer_reply_as_in_swift() {
                         let delay = f64::from_le_bytes(*body.last_chunk().unwrap());
                         let (pressed, _) = looks.split_once(" | ").unwrap();
                         let expected = match pressed {
-                            "-" | "tap" | "inner" => -1.,
+                            "-" | "tap" | "inner" | "inner-text-0" | "inner-search-1" => -1.,
                             "slow" => 1.,
                             "hold" | "only" | "both" | "row" | "held" => 0.35,
                             _ => panic!("{name}: {pressed}"),
@@ -872,7 +883,7 @@ fn the_host_schedules_holds_from_the_pointer_reply_as_in_swift() {
             steps += 1;
         }
     }
-    assert_eq!(steps, 85);
+    steps
 }
 
 #[test]
@@ -1527,4 +1538,93 @@ fn a_vector_path_at_rest_only_scales_when_scrubbed() {
     assert_eq!(scale(0, ""), 0.92);
     assert_eq!(scale(256, ".scrub(0)"), 0.92);
     assert_eq!(scale(256, ""), 1.);
+}
+
+#[test]
+fn scope_tracks_the_presented_revision_and_names_within_an_occurrence() {
+    let page = motion_tests::test_page(r#"VStack {
+        VStack { Rect().frame(height: 10).id("label") }.id("first")
+        VStack { Rect().frame(height: 20).id("label") }.id("last")
+    }"#);
+    let scope = |args: &[Vec<u8>]| {
+        let command = list(&[&[text("scope")][..], args].concat());
+        super::observe(page, Some(&[b"LPI1".to_vec(), command].concat()))
+    };
+    let field = |bytes: &[u8], offset| u64::from_le_bytes(bytes[offset..offset+8].try_into().unwrap()) as usize;
+    let stamp = read(scope(&[])).unwrap();
+    assert_eq!(stamp.len(), 24);
+    assert_eq!(field(&stamp, 0), page as usize);
+    let revision = field(&stamp, 8);
+    assert_ne!(revision, 0);
+    assert_eq!(field(&stamp, 16), 0);
+    let refused = |reply: crate::LoomBridgeAnswer, reason: super::Reason| {
+        assert_eq!((reply.state, reply.reason, reply.id, reply.length), (crate::REFUSED, reason as u32, 0, 0));
+    };
+    refused(scope(&[vec![2]]), super::Reason::Pending);
+    refused(scope(&[int(0)]), super::Reason::Invalid);
+    super::with_page_snapshot(page, |_| refused(scope(&[]), super::Reason::Busy)).unwrap();
+    let bad = [b"LPS1LPI1".to_vec(), list(&[text("present"), int(page as usize), int(revision), vec![2]]), vec![0]].concat();
+    refused(step(page, Some(&bad), Output::Advance), super::Reason::Invalid);
+    let present = |rev, ok| ask(page, &[text("present"), int(page as usize), int(rev), vec![if ok { 2 } else { 1 }]]);
+    assert_eq!(present(revision, false).unwrap(), stamp);
+    assert!(present(revision + 1, true).is_none());
+    assert_eq!(field(&present(revision, true).unwrap(), 16), revision);
+    let named = |root, name| scope(&[int(page as usize), int(revision), root, text(name)]);
+    refused(named(vec![0], "label"), super::Reason::Ambiguous);
+    refused(named(vec![0], "unknown"), super::Reason::Absent);
+    refused(scope(&[int(page as usize + 1), int(revision), vec![0], text("first")]), super::Reason::Stale);
+    refused(scope(&[int(page as usize), int(revision + 1), vec![0], text("first")]), super::Reason::Stale);
+    assert_eq!(read(scope(&[vec![2]])).unwrap(), read(scope(&[])).unwrap());
+    let child = |parent| {
+        let row = read(named(vec![0], parent)).unwrap();
+        let label = read(named(int(field(&row, 24)), "label")).unwrap();
+        assert_eq!(label.len(), 36);
+        field(&label, 24)
+    };
+    assert_ne!(child("first"), child("last"));
+    let surface = list(&[int(80), int(100), int(1), int(1), int(1), int(0), int(0), int(0)]);
+    ask(page, &[text("render"), surface, list(&[])]).unwrap();
+    let next = read(scope(&[])).unwrap();
+    assert!(field(&next, 8) > revision);
+    assert!(present(revision, true).is_none());
+    assert_eq!(present(field(&next, 8), false).unwrap(), next);
+    assert_eq!(field(&next, 16), revision);
+    refused(scope(&[vec![2]]), super::Reason::Pending);
+    assert!(crate::free(page));
+    refused(scope(&[]), super::Reason::Stale);
+}
+
+#[test]
+fn cancellation_does_not_cancel_the_next_exclusive_call_or_accept_a_late_reply() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state rows = []
+        exclusive on load() { time.cancelAwaits(); await time.sleep(5); rows.append(9) }
+        Rect()
+    "#);
+    let sleep = list(&[text("time.sleep"), int(3), int(0), int(1), int(1)]);
+    let cancel = list(&[text("time.cancelAwaits"), int(1), int(0), int(0), int(0)]);
+    ask(page, &[text("bindings"), list(&[sleep, cancel])]).unwrap();
+    let send = |event: &[Vec<u8>]| {
+        let command = list(&[text("send"), int(1), list(event)]);
+        step(page, Some(&[b"LPS1LPI1".to_vec(), command].concat()), Output::Advance)
+    };
+    let start = || read(send(&[int(1), text("load"), list(&[])])).unwrap();
+    let waiting = |id| ask(page, &[text("awaiting"), int(id), int(0)]).is_some();
+    let reply = |id| send(&[int(5), int(id), int(0), vec![2], vec![0]]);
+    let first = start();
+    assert_eq!(&first[16..20], &1u32.to_le_bytes());
+    assert_eq!(&first[21..29], &1u64.to_le_bytes());
+    assert!(waiting(1));
+    assert_eq!(&start()[16..20], &0u32.to_le_bytes());
+    ask(page, &[text("cancelAwaits")]).unwrap();
+    assert!(!waiting(1));
+    assert_eq!(&start()[21..29], &2u64.to_le_bytes());
+    assert!(read(send(&[int(7), int(0), vec![0], vec![0], list(&[list(&[int(0), int(0), int(4)])])])).is_some());
+    assert_eq!(reply(1).reason, super::Reason::Stale as u32);
+    assert!(waiting(2));
+    assert!(read(reply(2)).is_some());
+    assert_eq!(reply(2).reason, super::Reason::Stale as u32);
+    assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[int(4), int(9)]));
+    assert!(crate::free(page));
 }

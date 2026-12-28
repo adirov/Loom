@@ -356,7 +356,11 @@ fn nan_hue_does_not_shift_the_color() {
 
 #[test]
 fn streamed_bands_match_the_full_map_across_an_odd_row_count() {
-    let (width, height, cols, rows) = (385, 521, 64, 65);
+    check_bands(385, 521, 64, 65);
+    check_bands(1920, 1080, 320, 101);
+}
+
+fn check_bands(width: usize, height: usize, cols: usize, rows: usize) {
     let n = width * height;
     let pixels: Vec<_> = (0..4 * n).map(|i| (i / 9) as u8).collect();
     let info: Vec<_> = (0..n).map(|i| [if i / width < 256 { 65 } else { 190 }, 4, 0, (i / 31) as u8]).collect();

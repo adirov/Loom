@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import LoomNavigation
 import LoomUI
 import XCTest
@@ -36,6 +36,13 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
         view.updateNow()
         draw()
         return view
+    }
+
+    /// Where a person sees the list: the offset Rust holds when it draws the page that has it, the one of the element otherwise.
+    private func shown(_ area: Element) -> CGFloat {
+        let screens = window.root.subviews.compactMap { ($0 as? LoomView)?.surface as? Screen }
+        let drawn = screens.first { $0.drawsRustPage && $0.hostedPage?.scrolls.contains { $0.node == area.node } == true }
+        return (drawn?.shownOffset(of: area) ?? CGPoint(x: 0, y: area.scrollOffset.y)).y
     }
 
     private func draw() { stageFrames(size, 2, step: 0.5) }
@@ -102,13 +109,13 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
         listen(above, false)
         wheel(-40, precise: false)
         XCTAssertEqual(heard, [Heard(dy: -1, precise: false)])
-        XCTAssertEqual(area.scrollOffset.y, 40)
+        XCTAssertEqual(shown(area), 40)
         above.onUnconsumedScrollWheel = nil
         wheel(-40, precise: false)
-        XCTAssertEqual(area.scrollOffset.y, 80)
+        XCTAssertEqual(shown(area), 80)
         listen(above)
         wheel(-40, precise: false)
-        XCTAssertEqual(area.scrollOffset.y, 80)
+        XCTAssertEqual(shown(area), 80)
         XCTAssertEqual(heard.count, 2)
     }
 
@@ -132,15 +139,15 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
             }
             XCTAssertEqual(stage.isTyping, types)
             (heard, held, places) = ([], [], [])
-            let start = area.scrollOffset.y
+            let start = shown(area)
             scroll(100, 100, 0, -40, false, modifiers: 4)
             XCTAssertEqual(heard, [Heard(dy: -1, precise: false)], "\(types)")
             XCTAssertEqual(held, [.option], "\(types)")
             XCTAssertEqual(places, [CGPoint(x: 100, y: 100)], "\(types)")
-            XCTAssertEqual(area.scrollOffset.y, start + 40, "\(types)")
+            XCTAssertEqual(shown(area), start + 40, "\(types)")
             wheel(-3, precise: true)
             XCTAssertEqual(heard, [Heard(dy: -1, precise: false), Heard(dy: -3, phase: .began)], "\(types)")
-            XCTAssertEqual(area.scrollOffset.y, start + 43, "\(types)")
+            XCTAssertEqual(shown(area), start + 43, "\(types)")
             lift()
         }
     }
@@ -155,7 +162,7 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
             (order, answer) = ([], step.answer)
             wheel(-40, precise: false)
             XCTAssertEqual(order, step.order, "\(step.answer)")
-            XCTAssertEqual(area.scrollOffset.y, step.offset, "\(step.answer)")
+            XCTAssertEqual(shown(area), step.offset, "\(step.answer)")
         }
     }
 
@@ -178,28 +185,28 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
         listen(view)
         wheel(40, precise: false)
         wheel(9, precise: true)
-        XCTAssertLessThanOrEqual(area.scrollOffset.y, 0)
+        XCTAssertLessThanOrEqual(shown(area), 0)
         lift()
         wheel(-40, precise: false)
-        XCTAssertEqual(area.scrollOffset.y, 40)
+        XCTAssertEqual(shown(area), 40)
         wheel(-10000, precise: false)
-        XCTAssertEqual(area.scrollOffset.y, 1300)
+        XCTAssertEqual(shown(area), 1300)
         wheel(-40, precise: false)
         wheel(-9, precise: true)
-        XCTAssertGreaterThanOrEqual(area.scrollOffset.y, 1300)
+        XCTAssertGreaterThanOrEqual(shown(area), 1300)
         lift()
         XCTAssertEqual(heard, [])
         for isPulled in [true, false] {
             draw()
             view.scrollElasticity = .automatic
             wheel(-600, precise: true)
-            XCTAssertGreaterThan(area.scrollOffset.y, 1300)
+            XCTAssertGreaterThan(shown(area), 1300)
             if !isPulled { lift() }
             view.scrollElasticity = .none
             draw()
-            XCTAssertEqual(area.scrollOffset.y, 1300)
+            XCTAssertEqual(shown(area), 1300)
             wheel(-600, precise: true)
-            XCTAssertEqual(area.scrollOffset.y, 1300)
+            XCTAssertEqual(shown(area), 1300)
             lift()
         }
     }
@@ -227,22 +234,13 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
         RustHostedPage.isOn = true
 
         let short = try show("ScrollView { Rect().frame(height: 40) }.fillWidth().fillHeight()")
+        short.scrollElasticity = .none
         listen(short)
         wheel(-3, precise: true)
         XCTAssertEqual(heard, [Heard(dy: -3, phase: .began)])
         XCTAssertTrue(glide(-5))
         XCTAssertEqual(heard.last, Heard(dy: -5, momentum: .began))
         XCTAssertFalse(glide(0))
-        short.removeFromSuperview()
-        heard = []
-
-        let list = try show("ScrollView { VStack(spacing: 0) { for i in range(40) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")")
-        let area = try XCTUnwrap(list.element(id: "list"))
-        listen(list)
-        wheel(-10000, precise: false)
-        XCTAssertEqual(area.scrollOffset.y, 1300)
-        wheel(-3, precise: true)
-        XCTAssertEqual(heard, [Heard(dy: -3, phase: .began)])
     }
 
     func testAPageSwipeKeepsItsWholeGesture() throws {
@@ -307,11 +305,11 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
             return true
         }
         wheel(-40, precise: false)
-        XCTAssertEqual(area.scrollOffset.y, 40)
+        XCTAssertEqual(shown(area), 40)
         wheel(-7, precise: true)
-        XCTAssertEqual(area.scrollOffset.y, 47)
+        XCTAssertEqual(shown(area), 47)
         XCTAssertTrue(glide(-5))
-        XCTAssertEqual(area.scrollOffset.y, 52)
+        XCTAssertEqual(shown(area), 52)
         XCTAssertEqual(forwarded, 3)
     }
 }

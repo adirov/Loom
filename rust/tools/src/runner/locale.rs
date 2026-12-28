@@ -4,7 +4,7 @@ mod library;
 mod numbers;
 mod zones;
 
-use dates::Moment;
+use dates::{Moment, ShortTime};
 use loom_compiler::Builtin;
 use loom_runtime::{
     environment::{Answer, FactHost, FormatBatch, Query, cube_root_inputs},
@@ -12,7 +12,7 @@ use loom_runtime::{
     session::Input,
     values::{Error, Result, Values},
 };
-use numbers::Decimal;
+use numbers::{Decimal, FullDuration, NumberSeparators};
 use std::{
     env,
     sync::{Arc, OnceLock},
@@ -38,6 +38,7 @@ const UNITS: u8 = Builtin::FormatUnits as u8;
 const COMPACT: u8 = Builtin::FormatCompactNumber as u8;
 const PATTERN: u8 = Builtin::FormatDatePattern as u8;
 const OKLCH: u8 = Builtin::Oklch as u8;
+const MAX_DURATION_SECONDS: f64 = 253_402_300_799.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum English {
@@ -48,6 +49,13 @@ enum English {
 
 fn refused<T>() -> Result<T> {
     Err(Error::Unsupported("locale formatter"))
+}
+
+fn russian_locale(name: &str) -> bool {
+    matches!(
+        name,
+        "ru" | "ru_RU" | "ru-RU" | "ru_RU.UTF-8" | "ru_RU.utf8"
+    )
 }
 
 fn field(values: Values<'_>, record: Value, name: &str) -> Result<Value> {
@@ -82,7 +90,7 @@ impl English {
     }
 }
 
-fn chosen_locale<T>(own: &str, category: &str, named: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+fn chosen_locale<T>(own: &str, category: &str, named: impl FnOnce(&str) -> T) -> T {
     let read = |name| env::var(name).ok().filter(|value| !value.is_empty());
     if let Some(name) = read(own) {
         return named(&name);
@@ -96,16 +104,12 @@ fn chosen_locale<T>(own: &str, category: &str, named: impl FnOnce(&str) -> Optio
     named(name)
 }
 
-fn number_grouping(name: &str) -> Option<char> {
-    match name {
-        "ru" | "ru_RU" | "ru-RU" | "ru_RU.UTF-8" | "ru_RU.utf8" => Some('\u{a0}'),
-        _ => English::named(name).map(|_| ','),
-    }
-}
-
 pub(super) struct Formats {
     english: Option<English>,
-    number_grouping: Option<char>,
+    document_numbers: Option<NumberSeparators>,
+    system_numbers: Option<NumberSeparators>,
+    short_time: Option<ShortTime>,
+    full_duration: Option<FullDuration>,
     clock: Option<English>,
     zone: Result<Zone>,
     local: Result<Zone>,
@@ -120,9 +124,21 @@ impl Formats {
     pub(super) fn system() -> &'static Arc<Self> {
         static SYSTEM: OnceLock<Arc<Formats>> = OnceLock::new();
         SYSTEM.get_or_init(|| {
+            let (english, document_numbers, short_time, full_duration) =
+                chosen_locale("LOOM_LOCALE", "LC_TIME", |name| {
+                    (
+                        English::named(name),
+                        NumberSeparators::named(name),
+                        ShortTime::named(name),
+                        FullDuration::named(name),
+                    )
+                });
             Arc::new(Self {
-                english: chosen_locale("LOOM_LOCALE", "LC_TIME", English::named),
-                number_grouping: chosen_locale("LOOM_LOCALE", "LC_NUMERIC", number_grouping),
+                english,
+                document_numbers,
+                system_numbers: chosen_locale("LOOM_LOCALE", "LC_NUMERIC", NumberSeparators::named),
+                short_time,
+                full_duration,
                 clock: chosen_locale("LOOM_CLOCK_LOCALE", "LC_TIME", English::named),
                 zone: Zone::chosen(&["LOOM_TIMEZONE", "TZ"]),
                 local: Zone::chosen(&["TZ"]),
@@ -168,8 +184,8 @@ impl Formats {
                 Err(_) => None,
             },
             NUMBER => {
-                english(usize::MAX)?;
-                Some(decimal(0)?.write(0, places(1).unwrap_or(3), "", ""))
+                let separators = self.document_numbers.map_or_else(refused, Ok)?;
+                Some(decimal(0)?.write_separated(0, places(1).unwrap_or(3), "", "", separators))
             }
             CURRENCY => {
                 let code = text(1)?.ok_or(Error::InvalidReference)?;
@@ -181,8 +197,11 @@ impl Formats {
                 Some(number.write(0, places(1).unwrap_or(0), "", "%"))
             }
             UNITS => {
-                english(usize::MAX)?;
-                return batch.push(&[Input::Text("."), Input::Text(",")]);
+                let separators = self.document_numbers.map_or_else(refused, Ok)?;
+                return batch.push(&[
+                    Input::Text(separators.decimal),
+                    Input::Text(separators.grouping),
+                ]);
             }
             COMPACT => {
                 english(1)?;
@@ -197,14 +216,18 @@ impl Formats {
                     Input::Text(&numbers::file_size(count, exponent)),
                 ]);
             }
-            DURATION => {
+            DURATION => Some(if text(1)? == Some("full") {
+                let seconds = double(0)?;
+                if !(0.0..=MAX_DURATION_SECONDS).contains(&seconds) {
+                    return batch.push(&[Input::Null]);
+                }
+                self.full_duration
+                    .map_or_else(refused, Ok)?
+                    .write(seconds as i64)
+            } else {
                 english(usize::MAX)?;
-                Some(if text(1)? == Some("full") {
-                    numbers::full_duration(double(0)?)
-                } else {
-                    numbers::short_duration(double(0)?)
-                })
-            }
+                numbers::short_duration(double(0)?)
+            }),
             DATE => {
                 let english = english(2)?;
                 let option = argument(1);
@@ -232,11 +255,20 @@ impl Formats {
                 dated(zone(3)?, &|moment| moment.pattern(pattern, english))?
             }
             SHORT_TIME => {
-                let english = english(2)?;
-                let field = |at| values.integer(argument(at)).ok_or(Error::InvalidReference);
-                let at = field(0)? * 3_600 + field(1)? * 60;
-                let pattern = dates::style("time", english).unwrap_or_default();
-                Some(Moment::new(at as f64, &Zone::Fixed(0))?.pattern(&pattern, english)?)
+                let field = |at, limit| {
+                    values
+                        .integer(argument(at))
+                        .filter(|n| (0..limit).contains(n))
+                };
+                let (Some(hour), Some(minute)) = (field(0, 24), field(1, 60)) else {
+                    return batch.push(&[Input::Null]);
+                };
+                let clock = match text(2)? {
+                    Some(name) => ShortTime::named(name),
+                    None => self.short_time,
+                }
+                .map_or_else(refused, Ok)?;
+                Some(clock.write(hour, minute)?)
             }
             CLOCK => Some(dates::template("j", english(0)?)?),
             TEMPLATE => {
@@ -302,23 +334,129 @@ impl FactHost for Formats {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decimal, number_grouping};
+    use super::{Decimal, FullDuration, NumberSeparators, ShortTime};
 
     #[test]
     fn russian_integer_grouping_uses_a_nonbreaking_space() {
         for locale in ["ru", "ru_RU", "ru-RU", "ru_RU.UTF-8", "ru_RU.utf8"] {
-            let grouping = number_grouping(locale).unwrap();
+            let separators = NumberSeparators::named(locale).unwrap();
             assert_eq!(
-                Decimal::from(99_999_i64).write_grouped(0, 0, "", "", grouping),
+                Decimal::from(99_999_i64).write_separated(0, 0, "", "", separators),
                 "99\u{a0}999",
                 "{locale}"
             );
         }
 
-        let grouping = number_grouping("ru_RU").unwrap();
+        let separators = NumberSeparators::named("ru_RU").unwrap();
         assert_eq!(
-            Decimal::from(-9_007_199_254_740_993_i64).write_grouped(0, 0, "", "", grouping),
+            Decimal::from(-9_007_199_254_740_993_i64).write_separated(0, 0, "", "", separators),
             "-9\u{a0}007\u{a0}199\u{a0}254\u{a0}740\u{a0}993"
+        );
+    }
+
+    #[test]
+    fn document_number_separators_match_swift() {
+        let separators = NumberSeparators::named("ru_RU").unwrap();
+        assert_eq!((separators.decimal, separators.grouping), (",", "\u{a0}"));
+        assert_eq!(
+            Decimal::from(1_234_567.5).write_separated(0, 3, "", "", separators),
+            "1\u{a0}234\u{a0}567,5"
+        );
+        assert_eq!(
+            Decimal::from(1_234_567.5).write(0, 3, "", ""),
+            "1,234,567.5"
+        );
+    }
+
+    #[test]
+    fn german_number_separators_match_swift() {
+        for locale in ["de", "de_DE", "de-DE", "de_DE.UTF-8", "de_DE.utf8"] {
+            let separators = NumberSeparators::named(locale).expect(locale);
+            assert_eq!((separators.decimal, separators.grouping), (",", "."));
+            assert_eq!(
+                Decimal::from(99_999_i64).write_separated(0, 0, "", "", separators),
+                "99.999",
+                "{locale}"
+            );
+            assert_eq!(
+                Decimal::from(1_234_567.5).write_separated(0, 3, "", "", separators),
+                "1.234.567,5",
+                "{locale}"
+            );
+        }
+        assert!(NumberSeparators::named("de_CH").is_none());
+    }
+
+    #[test]
+    fn decimal_grouping_honors_the_selected_locale() {
+        for (locale, grouping, grouped_thousand) in [
+            ("es_ES", ".", "1000"),
+            ("it_IT", ".", "1000"),
+            ("nl_NL", ".", "1.000"),
+            ("pt_BR", ".", "1.000"),
+            ("uk_UA", "\u{a0}", "1\u{a0}000"),
+        ] {
+            let (language, region) = locale.split_once('_').expect(locale);
+            for name in [
+                language.to_owned(),
+                locale.to_owned(),
+                format!("{language}-{region}"),
+                format!("{locale}.UTF-8"),
+                format!("{locale}.utf8"),
+            ] {
+                let separators = NumberSeparators::named(&name).expect(&name);
+                assert_eq!((separators.decimal, separators.grouping), (",", grouping));
+                assert_eq!(
+                    Decimal::from(1_000_i64).write_separated(0, 0, "", "", separators),
+                    grouped_thousand,
+                    "{name}"
+                );
+                assert_eq!(
+                    Decimal::from(-1_000.025).write_separated(0, 3, "", "", separators),
+                    format!("-{grouped_thousand},025"),
+                    "{name}"
+                );
+                assert_eq!(
+                    Decimal::from(9_999.9999).write_separated(0, 3, "", "", separators),
+                    format!("10{grouping}000"),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn short_time_uses_padded_twenty_four_hour_labels_in_russian() {
+        let russian = ShortTime::named("ru_RU").unwrap();
+        for (hour, minute, expected) in [
+            (0, 0, "00:00"),
+            (9, 5, "09:05"),
+            (12, 0, "12:00"),
+            (23, 59, "23:59"),
+        ] {
+            assert_eq!(russian.write(hour, minute).unwrap(), expected);
+        }
+        let english = ShortTime::named("en_US").unwrap();
+        assert_eq!(english.write(9, 5).unwrap(), "9:05\u{202f}AM");
+    }
+
+    #[test]
+    fn full_duration_matches_russian_word_forms_and_separators() {
+        let russian = FullDuration::named("ru_RU").unwrap();
+        for (seconds, expected) in [
+            (0, "0 секунд"),
+            (12, "12 секунд"),
+            (21, "21 секунда"),
+            (22, "22 секунды"),
+            (61, "1 минута 1 секунда"),
+            (3_661, "1 час, 1 минута, 1 секунда"),
+            (3_600_001, "1\u{a0}000 часов 1 секунда"),
+        ] {
+            assert_eq!(russian.write(seconds), expected);
+        }
+        assert_eq!(
+            FullDuration::named("en_US").unwrap().write(61),
+            "1 minute, 1 second"
         );
     }
 }

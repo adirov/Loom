@@ -1,6 +1,4 @@
-import CLoomBridge
 import Foundation
-import LoomBridge
 import LoomCore
 
 public extension LoomView {
@@ -118,40 +116,11 @@ extension LoomRustReader {
 }
 
 extension TextSystem {
-    private static let hostKey = "Loom.OffscreenHost"
-    private static let ask: LoomPageAsk = { _, kind, request, length in
-        guard let (text, environment, runtime) = Thread.current.threadDictionary[TextSystem.hostKey] as? (TextSystem, LoomEnvironment, LoomRuntime?) else { return }
-        var bytes = [UInt8](repeating: 0, count: length)
-        guard loom_bridge_read(request, &bytes, length) else { return }
-        var reader = LoomRustReader(bytes), answer: [UInt8]?
-        if kind == 2 {
-            guard let name = reader.text(), let args = reader.values() else { return }
-            answer = runtime?.answer(function: name, args).map { LoomRustPacket($0).bytes }
-        } else if kind == 3 {
-            guard let code = reader.byte().flatMap(Builtin.init(rawValue:)), code == .l10n || code == .l10nPlural,
-                  let args = reader.values(), var key = args.first?.text else { return }
-            if code == .l10nPlural, !key.hasSuffix("_other") { key += "_other" }
-            let value = args.count == 1 ? environment.localized(key) : environment.formatted(key, Array(args.dropFirst()))
-            answer = value.map { LoomRustPacket(.string($0)).bytes }
-        } else { answer = text.pageMeasurement(kind, reader) }
-        if let answer { _ = loom_page_answer(request, answer, answer.count) }
-    }
-
-    func query(_ document: Document, environment: LoomEnvironment, slots: [Value], trust: LoomTrust, request: [Value], size: CGSize? = nil, rtl: Bool = false, runtime: LoomRuntime? = nil, bindings: Value = .list([])) -> LoomRustReader? {
-        let thread = Thread.current.threadDictionary, previous = thread[Self.hostKey]
-        thread[Self.hostKey] = (self, environment, runtime)
-        defer { thread[Self.hostKey] = previous }
-        let surface: Value = .list([.double(Double(size?.width ?? 0)), .double(Double(size?.height ?? 0)), .int(0), .int(1), .double(Double(scale)), .int(rtl ? 2 : 0), .null, .int(0)])
-        let fields = [surface, bindings, .list(slots), .record([:]), .null]
-        let config = LoomRustPacket(.list(size == nil ? fields + [.bool(true)] : fields), compact: true).bytes
-        let data = document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) }
-        return (try? LoomBridgeObject(loom_page_open_hosted(data, data.count, UInt32(trust.rawValue), config, config.count, 0, Self.ask)))?.observe(request)
-    }
-
     public func inspectLayout(document: Document, state: [String: Value], environment: LoomEnvironment, trust: LoomTrust, maxWidth: CGFloat,
                               _ visit: (String, CGRect, Bool, String?, FontSpec) -> Void) -> CGSize? {
-        let slots = state.compactMap { name, value in document.slot(named: name).map { Value.list([.int($0), value]) } }
-        guard var result = query(document, environment: environment, slots: slots, trust: trust, request: [.string("offscreen"), .double(maxWidth)]), let size = result.size() else { return nil }
+        let surface: Value = .list([.int(0), .int(0), .int(0), .int(1), .double(scale), .int(theme.isDark ? 1 : 0), .null, .int(0)])
+        guard let session = LoomRustSession(document, trust, nil, measurementEnvironment: environment, initialState: state, text: self, settings: surface),
+              var result = withExtendedLifetime(session, { session.handle?.observe([.string("offscreen"), .double(maxWidth)]) }), let size = result.size() else { return nil }
         while !result.isAtEnd {
             guard let rect = result.rect(), let leaf = result.byte(), let id = result.text(), let n = result.count(), var data = result.slice(n) else { return nil }
             var style = Style()

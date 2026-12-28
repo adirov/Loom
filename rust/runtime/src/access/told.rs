@@ -396,24 +396,34 @@ pub(crate) fn label_controls(rows: &mut [AccessNode]) {
 }
 
 fn heading_labels<'a>(rows: impl Iterator<Item = (Option<u32>, &'a str, bool, bool)> + Clone) -> Vec<(usize, String)> {
-    let mut uses = HashMap::new();
-    for (parent, label, control, _) in rows.clone() {
-        if control && !label.is_empty() {
-            *uses.entry((parent, label)).or_insert(0usize) += 1;
-        }
+    use std::collections::hash_map::Entry;
+
+    if !rows.clone().any(|(_, label, _, text)| text && !label.is_empty()) {
+        return Vec::new();
     }
+    let mut first = HashMap::new();
+    let mut root = None;
     let mut headings = HashMap::new();
     let mut named = Vec::new();
+    let mut name = |(index, title, label): (usize, &str, &str)| {
+        let title = if title == title.to_uppercase() { loom_strings::capitalized(title) } else { title.into() };
+        named.push((index, format!("{title}, {label}")));
+    };
     for (index, (parent, label, control, text)) in rows.enumerate() {
-        if let Some(title) = headings.remove(&parent)
-            && control && uses.get(&(parent, label)).is_some_and(|&count| count > 1)
-        {
-            let title: &str = title;
-            let title = if title == title.to_uppercase() { loom_strings::capitalized(title) } else { title.into() };
-            named.push((index, format!("{title}, {label}")));
-        }
-        if text && !label.is_empty() {
-            headings.insert(parent, label);
+        let heading = match parent {
+            Some(id) => headings.entry(id).or_default(),
+            None => &mut root,
+        };
+        let title = std::mem::replace(heading, (text && !label.is_empty()).then_some(label));
+        if control && !label.is_empty() {
+            let candidate = title.map(|title| (index, title, label));
+            match first.entry((parent, loom_strings::canonical(label))) {
+                Entry::Vacant(slot) => { slot.insert(candidate); }
+                Entry::Occupied(mut slot) => {
+                    if let Some(previous) = slot.get_mut().take() { name(previous); }
+                    if let Some(current) = candidate { name(current); }
+                }
+            }
         }
     }
     named

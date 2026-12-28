@@ -366,20 +366,20 @@ extension Screen: LoomViewSurface {
     public func isGliding(_ element: Element) -> Bool { glideOwner.map { $0.element === element && $0.time != nil } ?? false }
     public func skipNextAppearances() {
         painter.transitions.quiet = true
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         hostedPage?.skipNextEntrances()
         #endif
     }
     public func finishMotion(of element: Element) {
         painter.animations.land(element)
         painter.transitions.drop(element)
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         hostedPage?.land(element)
         #endif
         loom_host_redraw()
     }
     public func shownOpacity(of element: Element) -> Double {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         let isInHost = painter.presentedElements?().contains { host in sequence(first: element, next: \.parent).contains { $0 === host } } == true
         if drawsRustPage, !isInHost, let shown = hostedPage?.shownOpacity(of: element) { return shown }
         #endif
@@ -1125,7 +1125,7 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
     private var drawnMedia = Set<ObjectIdentifier>()
-    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed])]] = [:]
+    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed], isSeen: Bool)]] = [:]
     private var shown: Value?
     private var scrolling = false
     private var gesture: LoomEventPhase = []
@@ -1387,8 +1387,8 @@ public final class DesktopStage: LoomWindowSystem {
         (input.isActive, input.reducesMotion, input.reducesTransparency) = (RenderWindows.isActive, LoomStandardLibrary.reduceMotion, GlassSetting.reducesTransparency)
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order {
-            #if os(Linux) || os(Windows)
-            if let screen = view.surface as? Screen, screen.hostedPage?.listsMoved == true, view.followsScroll || screen.holdingScreen?() != nil { screen.wakeForReading() }
+            #if LOOM_PORTABLE && !os(Android)
+            if let screen = view.surface as? Screen, screen.hostedPage?.listsMoved == true, view.followsScroll || screen.hasUnseenMedia || screen.holdingScreen?() != nil { screen.wakeForReading() }
             #endif
             view.advanceScrolling()
         }
@@ -1448,7 +1448,7 @@ public final class DesktopStage: LoomWindowSystem {
             surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
             surface.inLayers = [:]
             surface.painter.drawnMedia = drawnMedia
-            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) })) }, uniquingKeysWith: { $1 })
+            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) }, $0.isSeen)) }, uniquingKeysWith: { $1 })
             order.append(view)
             (view.surface as? Screen)?.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
             return surface
@@ -1739,7 +1739,7 @@ public final class DesktopStage: LoomWindowSystem {
             var parts: [Placed] = []
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }
             standing.insert(ObjectIdentifier(view))
-            inPlace[ObjectIdentifier(document), default: []].append((element, parts))
+            inPlace[ObjectIdentifier(document), default: []].append((element, parts, !visible.isEmpty))
         }
         return standing
     }

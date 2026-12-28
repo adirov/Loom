@@ -186,10 +186,7 @@ public struct LoomSurfaceTextRules {
 
 public extension LoomViewSurface {
     var focused: Element? { nil }
-    var fieldSelection: Range<Int>? {
-        get { nil }
-        set {}
-    }
+    var fieldSelection: Range<Int>? { get { nil } set {} }
     var measuresText: Bool { true }
     func opensMenu(at point: CGPoint) -> Bool? { nil }
     func speak(_ element: Element?) {}
@@ -210,34 +207,13 @@ public extension LoomViewSurface {
     func openingPressDidPresent() {}
     func openingPressDidFinish(at point: CGPoint?) {}
     func dragFiles(_ paths: [String], picture: (image: LoomPixelImage, frame: CGRect)?) -> Bool { false }
-    var measuresMedia: LoomNativeControlMeasure? {
-        get { nil }
-        set {}
-    }
-    var measuresControls: LoomNativeControlMeasure? {
-        get { nil }
-        set {}
-    }
-    var nativeControls: Set<NodeKind> {
-        get { [] }
-        set {}
-    }
-    var textFieldInset: CGFloat {
-        get { 8 }
-        set {}
-    }
-    var alignsTextFieldsByWritingDirection: Bool {
-        get { false }
-        set {}
-    }
-    var hostsTextFields: Bool {
-        get { false }
-        set {}
-    }
-    var dragThreshold: CGFloat {
-        get { LoomPressTravel.dragThreshold }
-        set {}
-    }
+    var measuresMedia: LoomNativeControlMeasure? { get { nil } set {} }
+    var measuresControls: LoomNativeControlMeasure? { get { nil } set {} }
+    var nativeControls: Set<NodeKind> { get { [] } set {} }
+    var textFieldInset: CGFloat { get { 8 } set {} }
+    var alignsTextFieldsByWritingDirection: Bool { get { false } set {} }
+    var hostsTextFields: Bool { get { false } set {} }
+    var dragThreshold: CGFloat { get { LoomPressTravel.dragThreshold } set {} }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
@@ -268,24 +244,12 @@ public extension LoomViewSurface {
     func completed(_ libraries: LoomLibraries) -> LoomLibraries { libraries }
     var holdsSwipedRow: Bool { false }
     var isReordering: Bool { false }
-    var allowsSwipe: ((CGFloat) -> Bool)? {
-        get { nil }
-        set {}
-    }
-    var swipeRules: LoomSwipeWheelRules {
-        get { LoomSwipeWheelRules() }
-        set {}
-    }
+    var allowsSwipe: ((CGFloat) -> Bool)? { get { nil } set {} }
+    var swipeRules: LoomSwipeWheelRules { get { LoomSwipeWheelRules() } set {} }
     func closeSwipedRow() {}
     var swipedRow: LoomSurfaceSwipe? { nil }
-    var onSwipedRowChange: ((String?) -> Void)? {
-        get { nil }
-        set {}
-    }
-    var makeSwipeIcon: LoomRevealIconFactory? {
-        get { nil }
-        set {}
-    }
+    var onSwipedRowChange: ((String?) -> Void)? { get { nil } set {} }
+    var makeSwipeIcon: LoomRevealIconFactory? { get { nil } set {} }
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func isScrollTouched(_ element: Element) -> Bool { false }
@@ -305,14 +269,8 @@ public extension LoomViewSurface {
     func ghost(of row: Element) -> AnyObject? { nil }
     func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {}
     func removeGhosts(_ ids: Set<AnyHashable>) {}
-    var textSelection: LoomSurfaceSelection? {
-        get { nil }
-        set {}
-    }
-    var textRules: LoomSurfaceTextRules {
-        get { LoomSurfaceTextRules() }
-        set {}
-    }
+    var textSelection: LoomSurfaceSelection? { get { nil } set {} }
+    var textRules: LoomSurfaceTextRules { get { LoomSurfaceTextRules() } set {} }
     func text(of element: Element) -> String? { nil }
     func text(at point: CGPoint) -> LoomSurfaceText? { nil }
     func textStyles(of element: Element) -> [LoomSurfaceTextStyle] { [] }
@@ -320,19 +278,10 @@ public extension LoomViewSurface {
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
     func pointerState(of element: Element) -> LoomPointerState? { nil }
     func setPointerRoll(_ roll: Double, reference: String) {}
-    var freezesPointerTransforms: Bool {
-        get { false }
-        set {}
-    }
-    var suspendsPointerTransforms: Bool {
-        get { false }
-        set {}
-    }
+    var freezesPointerTransforms: Bool { get { false } set {} }
+    var suspendsPointerTransforms: Bool { get { false } set {} }
     func resetPointerTransforms() {}
-    var pointerCursor: ((CGPoint) -> String?)? {
-        get { nil }
-        set {}
-    }
+    var pointerCursor: ((CGPoint) -> String?)? { get { nil } set {} }
     func isLifted(_ element: Element) -> Bool { false }
     func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
         LoomStillPoses(surface: self).walkPosingHit(session.runtime.root, point, true) { e, _ in match(e) }
@@ -356,15 +305,9 @@ final class LoomPlainSurface: LoomViewSurface {
     var nativeControls: Set<NodeKind> = []
     private let measurer = LoomLabelMeasurer()
 
-    var measuresControls: LoomNativeControlMeasure? {
-        get { measurer.measuresControls }
-        set { measurer.measuresControls = newValue }
-    }
+    var measuresControls: LoomNativeControlMeasure? { get { measurer.measuresControls } set { measurer.measuresControls = newValue } }
 
-    var measuresMedia: LoomNativeControlMeasure? {
-        get { measurer.measuresMedia }
-        set { measurer.measuresMedia = newValue }
-    }
+    var measuresMedia: LoomNativeControlMeasure? { get { measurer.measuresMedia } set { measurer.measuresMedia = newValue } }
 
     init(_ request: LoomViewSurfaceRequest) {
         session = LoomLayoutSession(document: request.document, state: request.state, measurer: measurer, environment: request.environment,
@@ -403,7 +346,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     public private(set) var context: LoomUIContext
     public var runtime: LoomRuntime { surface.session.runtime }
-    public var layoutEngine: LayoutEngine { surface.session.engine }
+    public var layoutEngine: LoomHostLayout { surface.session.engine }
     public var images: LoomImageSource? {
         didSet {
             guard images !== oldValue else { return }
@@ -430,9 +373,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var hostedLayers: LoomHostedLayerFactory? { didSet { unmountHostedLayers(); mountMedia(); observeVisibleRect() } }
     public var hostedLayerFilter: LoomHostedLayerFilter? { didSet { if hostedLayers != nil { mountMedia() } } }
     public var playsHostedLayers = true { didSet { if playsHostedLayers != oldValue { refreshInlinePlayback() } } }
-    var mountedLayers: [LoomMountedLayer] = [] {
-        didSet { hostedLayerLookup = .unused }
-    }
+    var mountedLayers: [LoomMountedLayer] = [] { didSet { hostedLayerLookup = .unused } }
     private enum HostedLayerLookup {
         case unused
         case scanned
@@ -478,10 +419,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onGlidePath: ((Element) -> Void)?
     public var nativeParagraphText: LoomCoreTextBackend.Label?
     private var margins: (create: CGFloat, keep: CGFloat) = (200, 520)
-    public var renderMargins: (create: CGFloat, keep: CGFloat) {
-        get { margins }
-        set { margins = (newValue.create, max(newValue.create, newValue.keep)) }
-    }
+    public var renderMargins: (create: CGFloat, keep: CGFloat) { get { margins } set { margins = (newValue.create, max(newValue.create, newValue.keep)) } }
     public var prewarmsListText = true
     public var shapesOffMain = true
     public var coalescesListScrollUpdates = true
@@ -570,9 +508,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onScroll: ((Element) -> Void)? { didSet { followScroll() } }
     private var scrollFollower: Int?
     var scrollInsets: (top: CGFloat, bottom: CGFloat)?
-    var footerInset: CGFloat = 0 {
-        didSet { footerInsetDidChange(from: oldValue) }
-    }
+    var footerInset: CGFloat = 0 { didSet { footerInsetDidChange(from: oldValue) } }
     public var hostedViewsFollowScroll = true
     public var aboveNativesInScrolls = false { didSet { if aboveNativesInScrolls != oldValue { raisesAgain() } } }
     public var mediaFollowsScroll = false { didSet { if mediaFollowsScroll != oldValue { raisesAgain() } } }
@@ -1048,9 +984,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return tips
     }
 
-    public func hostTooltip(at point: CGPoint) -> String? {
-        hostTooltips(at: point).map { $0.text() }.flatMap { $0.isEmpty ? nil : $0 }
-    }
+    public func hostTooltip(at point: CGPoint) -> String? { hostTooltips(at: point).map { $0.text() }.flatMap { $0.isEmpty ? nil : $0 } }
 
     public func hostTooltips(at point: CGPoint) -> LoomHostTooltips? { tooltips.lazy.compactMap(\.tips).first { $0.rects.contains { $0.contains(point) } } }
 
@@ -1233,9 +1167,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return mountedLayers[index].isCurrent
     }
 
-    private func hasMountedLayer(for element: Element) -> Bool {
-        mountedLayers.contains { $0.element === element && $0.isCurrent }
-    }
+    private func hasMountedLayer(for element: Element) -> Bool { mountedLayers.contains { $0.element === element && $0.isCurrent } }
 
     @_spi(LoomDesktop) public func inHitShape(_ element: Element, _ point: CGPoint) -> Bool {
         let shape = element.kind == .media ? mountedLayers.first { $0.element === element && $0.isCurrent }?.hosted as? LoomHostedHitShape : nil

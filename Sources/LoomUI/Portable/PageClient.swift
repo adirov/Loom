@@ -1,5 +1,16 @@
 import Foundation
+import LoomBridge
 import LoomCore
+
+extension LoomBridgeObject {
+    func pageRect(_ id: String, _ skipHidden: Bool, _ layoutOnly: Bool, slide: (Value, Double) = (.null, 0)) -> CGRect? {
+        readFrame(layoutOnly ? [.string("frame"), .string(id)] : [.string("rect"), .string(id), .bool(skipHidden), slide.0, .double(slide.1)])
+    }
+    func readFrame(_ request: [Value]) -> CGRect? {
+        guard var reply = observe(request), let frame = reply.rect(), reply.isAtEnd else { return nil }
+        return frame
+    }
+}
 
 public extension LoomDocumentHost {
     var pageSession: any LoomStateSession { runtime }
@@ -15,13 +26,7 @@ public extension LoomDocumentHost {
 public extension LoomView {
     var pageRightToLeft: Bool { layoutEngine.rightToLeft }
     func redactor() -> LoomRedactor { runtime.redactor() }
-    func measurePage(in size: CGSize) -> CGSize {
-        #if os(macOS) && !LOOM_PORTABLE
-        if let measured = rustPage?.naturalSize(maxWidth: size.width, maxHeight: size.height) { return measured }
-        if bounds.isEmpty { return layoutEngine.measureOffscreen(runtime, size) }
-        #endif
-        return layoutEngine.measurePage(runtime, size)
-    }
+    func measurePage(in size: CGSize) -> CGSize { layoutEngine.proposedSize(runtime, size) }
     func layoutPage(in size: CGSize) -> CGSize {
         #if LOOM_PORTABLE
         _ = layoutEngine.placePage(runtime, in: size)
@@ -78,16 +83,15 @@ public extension LoomView {
         return layer(of: element)
     }
 
-    func pageRect(id: String, skipHidden: Bool = false) -> CGRect? {
+    func pageRect(id: String, skipHidden: Bool = false) -> CGRect? { pageRect(id, skipHidden: skipHidden, layoutOnly: false) }
+    internal func pageRect(_ id: String, skipHidden: Bool, layoutOnly: Bool) -> CGRect? {
+        guard !id.isEmpty else { return nil }
         #if os(macOS) && !LOOM_PORTABLE
-        if let page = rustPage, page.isLive, rustDeferredLayout {
-            if let rect = page.rect(of: id, skipHidden: skipHidden) { return viewRect(fromProjection: rect) }
-            guard let field = page.inputField(id: id), !skipHidden || !field.style.hidden else { return nil }
-            return rect(of: field)
-        }
+        guard let page = rustPage, page.isLive else { return nil }
+        return (layoutOnly ? page.frame(of: id) : page.rect(of: id, skipHidden: skipHidden)).map(viewRect(fromProjection:))
+        #else
+        return (runtime.pageSession ?? layoutEngine.hostedSession)?.handle?.pageRect(id, skipHidden, layoutOnly)
         #endif
-        guard let item = pageElement(id: id), !skipHidden || !item.style.hidden else { return nil }
-        return rect(of: item)
     }
 
     func hasDrawing(in element: Element) -> Bool {

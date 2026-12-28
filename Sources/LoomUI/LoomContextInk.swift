@@ -378,7 +378,7 @@ public final class LoomContextInk {
             runtime.invalidateAllLayout()
         }
         let surface: [Value] = [.double(size.width), .double(size.height), .int(0), .int(1), .double(textSystem.scale), .int(0), .null, .int(resources)]
-        guard let page = runtime.pageSession as? LoomRustSession, page.render(surface, []),
+        guard let page = runtime.pageSession, page.render(surface, []),
               var reader = page.handle?.observe([.string("openingFrames")]), LoomRustPage.adoptFrame(runtime.root, &reader), reader.isAtEnd else { return }
         let textSystem = textSystem
         displayList.prepare(root: runtime.root, theme: resolved, labels: labels, font: { textSystem.cachedFont($0) })

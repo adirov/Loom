@@ -335,6 +335,20 @@ impl Scene {
         self.named_clocks.retain(|name, _| self.clocks.iter().any(|clock| clock.shared.as_ref() == Some(name)));
     }
 
+    pub fn particles(&self, page: &PageLayout, element: u32) -> Option<(usize, usize, Vec<[f64; 9]>)> {
+        let base = page.theme.color(page.paints.get(element as usize)?.foreground, "white");
+        let emission = self.emissions.get(page.view(element).id)?;
+        let mut sparks = Vec::new();
+        emission.flow.emit(base, emission.now, |spark| {
+            let [x, y] = spark.spot;
+            let [r, g, b, a] = spark.color;
+            sparks.push([spark.cell as f64, x, y, spark.scale, spark.turn, r, g, b, a]);
+            true
+        });
+        let (runs, sources) = emission.flow.remembered();
+        Some((runs, sources, sparks))
+    }
+
     pub fn next_wake(&self) -> Option<f64> {
         self.wake.into_iter().chain(self.turns_at).reduce(f64::min)
     }
@@ -2947,8 +2961,10 @@ impl Traversal<'_> {
                         }
                         true
                     });
+                    if let Some(wake) = wake && runs && self.movers.loops().is_some() && flow.reaches(frame, clip) {
+                        pen.again(wake);
+                    }
                     pen.into.emissions.put(view, emission);
-                    if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
                 let keyframes = effects.motions.as_ref().and_then(|motions| motions.keyframes.as_ref());
                 if keyframes.is_some_and(|keys| keys.shades() || keys.reveals()) && self.native_loops {

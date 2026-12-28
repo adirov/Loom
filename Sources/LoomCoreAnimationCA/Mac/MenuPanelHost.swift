@@ -295,6 +295,7 @@ public final class LoomMenuWindow: NSPanel {
         ignoresMouseEvents = true
         dismissalOwner = owner as? NSWindow
         guard animated else { return finishDismissal() }
+        if screen == nil { return DispatchQueue.main.asyncAfter(deadline: .now() + LoomMenuPanel.dismissDuration) { self.finishDismissal() } }
         LoomMenuPanel.runDismiss({ animator().alphaValue = 0 }) { self.finishDismissal() }
     }
 
@@ -315,8 +316,7 @@ public final class LoomMenuWindow: NSPanel {
         case .none: break
         }
         tookMain = false
-        previousMain = nil
-        dismissalOwner = nil
+        (previousMain, dismissalOwner) = (nil, nil)
         orderOut(nil)
         contentView = nil
     }

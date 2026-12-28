@@ -76,7 +76,7 @@ fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option
         }
     }
     out.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
-    frame::effects(&mut out, session)?;
+    frame::effects(&mut out, session, true)?;
     Some(out.0)
 }
 
@@ -111,9 +111,7 @@ fn glass_press(page: &mut Page<'_>, glass: loom_runtime::controls::page::GlassPr
 }
 
 pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
-    bytes(|| {
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
+    reply(id, |guard, reason| {
         let live = guard.as_mut()?;
         packet(data, |root| {
             let request = list(root)?;
@@ -126,6 +124,14 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let mut prefix = frame::Writer(Vec::new());
             let mut revision_result = None;
             match *request {
+                [Input::Text("present"), generation, revision, Input::Bool(success)] => {
+                    let generation = integer::<u64>(generation)?;
+                    let revision = integer(revision)?;
+                    *reason = Reason::Stale;
+                    if generation != id { return None }
+                    live.present(revision, success)?;
+                    return Some(live.stamp(id, revision).0);
+                }
                 [Input::Text(mode @ ("readShared" | "listCount")), index] => {
                     let value = *session.state().get(integer::<usize>(index)?)?;
                     let mut out = frame::Writer(Vec::new());
@@ -418,6 +424,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     return Some(vec![1]);
                 }
                 [Input::Text("resume")] => live.page.with_session(|s| s.activate_sources()).ok()?,
+                [Input::Text("awaiting"), request, branch] => {
+                    let waiting = session.awaiting(integer(request)?, integer(branch)?);
+                    *reason = Reason::Stale;
+                    return waiting.then(Vec::new);
+                }
                 [Input::Text("awaitTimeout"), seconds] => {
                     let seconds = number(seconds)?;
                     live.page.with_session(|s| s.set_default_await_timeout(seconds)).ok()?;
@@ -494,6 +505,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         },
                         _ => event(input, &mut std::iter::once(ops.as_slice()))?,
                     };
+                    if !session.accepts_callback(&command) {
+                        *reason = Reason::Stale;
+                        return None;
+                    }
                     let written = match *list(input)? {
                         [Input::Int(12), slot, known, ..] => Some((SlotId(integer(slot)?), optional_integer(known)?)),
                         _ => None,

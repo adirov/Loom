@@ -406,3 +406,63 @@ fn matched_owner_finds_named_descendants_inside_an_exiting_group() {
     super::super::record_matched(&mut spans, 3..5, matched);
     assert_eq!(spans, vec![(2..5, matched)]);
 }
+
+#[test]
+fn fade_departures_are_reused_when_unchanged_and_rebuilt_on_change() {
+    let bytes = page();
+    let mut pair = Pair::open(&bytes);
+    pair.structural(0.25);
+    pair.rest(2);
+    let fade_count = pair
+        .remembers
+        .scene
+        .exits
+        .sources
+        .iter()
+        .filter(|source| matches!(source.departure.style, ExitStyle::Fade(_)))
+        .count();
+    assert!(fade_count > 0);
+    let before = pair.reused();
+    pair.go(&[Act::Wheel(24.0)]);
+    let after = pair.reused();
+    assert!(after - before >= fade_count, "expected fade departures reused: delta={} fade_count={fade_count}", after - before);
+    pair.structural(0.0);
+    pair.rest(1);
+    pair.structural(0.25);
+    pair.go(&[Act::Row("style", 1)]);
+    pair.rest(2);
+}
+
+#[test]
+fn leaves_from_index_tracks_sources_active_samples_and_clear() {
+    let bytes = page();
+    let mut shown = Shown::open(&bytes, false);
+    shown.page.structural_animation = 0.25;
+    shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+    shown.draw(FRAME);
+    let source_hosts: Vec<u32> = shown
+        .scene
+        .exits
+        .sources
+        .iter()
+        .flat_map(|source| source.host.into_iter().chain(source.parent).map(|(e, _)| e))
+        .collect();
+    assert!(!source_hosts.is_empty());
+    for host in source_hosts {
+        assert!(shown.scene.exits.leaves_from(host));
+    }
+    assert!(!shown.scene.exits.leaves_from(u32::MAX - 1));
+    shown.act(Act::Row("hide", 1));
+    shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+    shown.draw(2.0 * FRAME);
+    for sample in &shown.scene.exits.samples {
+        if let Some(host) = sample.host {
+            assert!(shown.scene.exits.leaves_from(host));
+        }
+    }
+    let sample_hosts: Vec<u32> = shown.scene.exits.samples.iter().filter_map(|s| s.host).collect();
+    shown.scene.exits.clear();
+    for host in sample_hosts {
+        assert!(!shown.scene.exits.leaves_from(host));
+    }
+}

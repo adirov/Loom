@@ -17,6 +17,7 @@ use loom_render::{
     search_icon::IconMark,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
+use loom_render::page_text::typing::Caret;
 use loom_bridge::{GlyphEdges, InstanceId, Letter, Row as TypedRow, Rows, TypingHost};
 use std::{
     cell::{Cell, RefCell},
@@ -96,14 +97,26 @@ impl Laid {
         self.rows.first().map_or(0., |row| f64::from(text::loom_text_ascent(row.block)) + f64::from(text::loom_text_descent(row.block)))
     }
 
-    fn row(&self, row: usize, shown: &str, prefix: usize) -> (TypedRow, Vec<Letter>) {
+    fn row(&self, row: usize, shown: &str, prefix: usize) -> (TypedRow, Vec<Letter>, bool) {
         let lines = typed_lines(&self.rows[row..self.rows.len().min(row + 2)], self.area);
         let (units, letters) = lay(shown, prefix, self.rows[row], lines[0].start..lines[0].end);
         let continued = lines.get(1).is_some_and(|next| next.start == lines[0].end)
-            && !shown.get(..lines[0].end).is_some_and(|before| before.ends_with('\n'));
+            && !shown
+                .get(..lines[0].end)
+                .is_some_and(|before| before.ends_with(['\n', '\r', '\u{2028}', '\u{2029}']));
         let right_to_left = letters.first().is_some_and(|letter| letter.rtl);
         let places = CaretPlaces::new(&letters, right_to_left, continued);
-        (TypedRow { units, y: self.top(row), height: self.height(), right_to_left, places }, letters)
+        (
+            TypedRow {
+                units,
+                y: self.top(row),
+                height: self.height(),
+                right_to_left,
+                places,
+            },
+            letters,
+            continued,
+        )
     }
 }
 
@@ -111,22 +124,38 @@ pub(in crate::desktop) fn laid_rows(layout: &PageLayout) -> Rows {
     Laid::focused(layout, |laid, shown, prefix| Some(laid.all_rows(shown, prefix))).unwrap_or_default()
 }
 
-pub(in crate::desktop) fn laid_spot(layout: &PageLayout, point: Point, word: bool) -> Option<usize> {
+pub(in crate::desktop) fn laid_spot(
+    layout: &PageLayout,
+    point: Point,
+    word: bool,
+) -> Option<Caret> {
     Laid::focused(layout, |laid, shown, prefix| {
         let distance = |row: &usize| (laid.top(*row) + laid.height() / 2. - point.y).abs();
         let nearest = (0..laid.rows.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-        let (row, letters) = laid.row(nearest, shown, prefix);
+        let (row, letters, continued) = laid.row(nearest, shown, prefix);
         let is_over = |letter: &&Letter| (letter.leading.min(letter.trailing)..letter.leading.max(letter.trailing)).contains(&point.x);
         if word && let Some(letter) = letters.iter().find(is_over) {
-            return Some(letter.start);
+            return Some(Caret {
+                index: letter.start,
+                upstream: false,
+            });
         }
         let end = row.units.end;
         let offset = Rows { rows: vec![row], area: laid.area }.caret_at(point)?;
-        let wraps = || nearest + 1 < laid.rows.len() && laid.row(nearest + 1, shown, prefix).0.units.start == end;
-        if word && offset == end && let Some(letter) = letters.last() && wraps() {
-            return Some(letter.start);
+        let wraps = continued && offset == end;
+        if word
+            && wraps
+            && let Some(letter) = letters.last()
+        {
+            return Some(Caret {
+                index: letter.start,
+                upstream: false,
+            });
         }
-        Some(offset)
+        Some(Caret {
+            index: offset,
+            upstream: wraps && !word,
+        })
     })
 }
 

@@ -20,7 +20,7 @@ public final class LoomContextInk {
     private let document: Document
     let runtime: LoomRuntime
     private let measurer = LoomLabelMeasurer()
-    private lazy var layout = LayoutEngine(measurer: measurer)
+    private lazy var layout = LoomHostLayout(measurer: measurer)
     private var labels: [String: LoomCoreTextBackend.Label] = [:]
 
     public init(document: Document, trust: LoomTrust) {
@@ -34,7 +34,7 @@ public final class LoomContextInk {
         measurer.theme = resolved
         self.labels = labels
         runtime.invalidateAllLayout()
-        layout.layout(runtime.root, in: size)
+        _ = layout.placePage(runtime, in: size)
     }
 
     private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }

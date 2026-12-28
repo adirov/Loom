@@ -73,7 +73,7 @@ final class RowPins {
         }
     }
 
-    #if os(Linux) || os(Windows)
+    #if LOOM_PORTABLE && !os(Android)
     func update(_ screen: Screen, on page: RustHostedPage, again: () -> Bool) -> Bool {
         moved = false
         for pass in 0...4 {

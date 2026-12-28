@@ -131,7 +131,7 @@ public final class Images {
     private var session = loom_image_session()
 
     public init(icons: URL?, media: URL?) throws {
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         loom_host_page_font_source { name in
             guard let (size, weight) = Screen.rustResourceOwner?.theme.fonts[String(cString: name)] else { return LoomPageFont() }
             return LoomPageFont(size: Double(size), weight: Palette.weight(weight))

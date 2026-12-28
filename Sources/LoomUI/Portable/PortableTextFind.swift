@@ -110,7 +110,7 @@ extension LoomView {
                           budget: inout Int) -> (LoomRenderedTextSnapshot, LoomRenderedTextState)? {
         let root = projected.runtime.root!
         guard let measurer = surface.textMeasurer(projectionTheme(images: image)) else { return nil }
-        let layout = LayoutEngine(measurer: measurer)
+        let layout = LoomHostLayout(measurer: measurer)
         layout.scale = layoutEngine.scale
         guard LoomLazyTextFindSupport.place(projected.runtime, width: width, with: layout) != nil else { return nil }
         var revealed: Set<ObjectIdentifier> = []

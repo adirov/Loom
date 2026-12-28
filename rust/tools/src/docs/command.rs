@@ -177,10 +177,20 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             }
         }
     }
-    let cli = config
-        .root
+    let cli_guide_paths: &[&str] = if config
+        .profile
         .as_ref()
-        .and_then(|p| std::fs::read_to_string(p.join("docs/tools/cli.md")).ok());
+        .is_some_and(|profile| profile.name == "Telegram")
+    {
+        &["docs/loom/tools/cli.md", "docs/tools/cli.md"]
+    } else {
+        &["docs/tools/cli.md"]
+    };
+    let cli = config.root.as_ref().and_then(|root| {
+        cli_guide_paths
+            .iter()
+            .find_map(|path| std::fs::read_to_string(root.join(path)).ok())
+    });
     if cli.is_some() {
         names.push("cli")
     }

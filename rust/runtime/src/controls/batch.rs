@@ -342,6 +342,8 @@ pub enum Input<'a> {
     LiftSpeed {
         velocity: Point,
     },
+    /// Whether the window lets a list stretch past its end (`LoomView.scrollElasticity`).
+    HostBounces(bool),
     DropSwipe,
     SwipeRules {
         late: bool,
@@ -594,6 +596,7 @@ pub struct Controls {
     rolls_wheel: bool,
     wheel_in_child: bool,
     pub(super) lift_speed: Point,
+    pub(super) host_stops_bounce: bool,
     late_swipe: bool,
     refused_swipes: [bool; 2],
     drops_swipe: bool,
@@ -1718,6 +1721,12 @@ impl Controls {
                     (self.late_swipe, self.refused_swipes) = (late, refused);
                 }
                 Input::LiftSpeed { velocity } => self.lift_speed = velocity,
+                Input::HostBounces(bounces) => {
+                    self.host_stops_bounce = !bounces;
+                    if !bounces {
+                        self.drop_edge(scene);
+                    }
+                }
                 Input::WheelRules { rolls, embedded } => {
                     self.rolls_wheel = rolls;
                     self.wheel_in_child = embedded;
@@ -1752,6 +1761,17 @@ impl Controls {
                     }
                 }
                 Input::Key(key) => {
+                    if key == "escape"
+                        && self
+                            .press
+                            .as_ref()
+                            .is_some_and(|press| matches!(&press.tracking, Tracking::Switch(..)))
+                    {
+                        self.cancel_tracking(scene);
+                        self.press = None;
+                        self.changes.push(Change::Consumed);
+                        continue;
+                    }
                     let focused = self.focus.and_then(|at| Some((at, *scene.targets.get(at as usize)?)));
                     match focused {
                         None => self.scroll_by_key(scene, key),

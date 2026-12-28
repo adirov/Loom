@@ -539,6 +539,38 @@ fn references_stay_in_the_folder_of_the_document() {
 }
 #[cfg(unix)]
 #[test]
+fn a_backslash_in_a_folder_name_stays_in_the_module_uri() {
+    let root = Folder::new(&[]);
+    let folder = root.0.join(r"A\B");
+    fs::create_dir(&folder).unwrap();
+    fs::write(
+        folder.join("parts.loom"),
+        r#"component Tile() { Text("ok") }"#,
+    )
+    .unwrap();
+    let base = format!("{}/A%5CB", navigation::uri(&root.0));
+    let one = format!("{base}/one.loom");
+    let parts = format!("{base}/parts.loom");
+    let mut c = Client::new();
+    c.open(&one, "import \"./parts.loom\"\nTile()");
+    let req = at(&one, 1, 1);
+    let definition = c.ask("textDocument/definition", &req);
+    assert_eq!(
+        definition.field("result").string("uri"),
+        Some(parts.as_str())
+    );
+    let references = c.ask("textDocument/references", &req);
+    let uris: Vec<_> = references
+        .field("result")
+        .as_list()
+        .unwrap()
+        .iter()
+        .map(|r| r.string("uri").unwrap())
+        .collect();
+    assert_eq!(uris, [parts.as_str(), one.as_str()]);
+}
+#[cfg(unix)]
+#[test]
 fn a_new_file_in_a_linked_folder_finds_its_modules() {
     let root = Folder::new(&[("parts.loom", "component Tile(a) { Text(a) }")]);
     let linked = root.0.parent().unwrap().join("linked");

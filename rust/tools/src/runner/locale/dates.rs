@@ -1,7 +1,7 @@
 use super::{
     English,
     numbers::plural,
-    refused,
+    refused, russian_locale,
     zones::{self, Zone},
 };
 use loom_runtime::{
@@ -36,6 +36,33 @@ const EPOCH: f64 = 978_307_200.0;
 const FIRST: i64 = -12_212_553_600;
 const OLDEST: i64 = -62_135_769_600;
 const GREGORIAN: i64 = -141_427;
+
+#[derive(Clone, Copy)]
+pub(super) enum ShortTime {
+    English(English),
+    TwentyFourHours,
+}
+
+impl ShortTime {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        if russian_locale(name) {
+            Some(Self::TwentyFourHours)
+        } else {
+            English::named(name).map(Self::English)
+        }
+    }
+
+    pub(super) fn write(self, hour: i64, minute: i64) -> Result<String> {
+        match self {
+            Self::TwentyFourHours => Ok(format!("{hour:02}:{minute:02}")),
+            Self::English(english) => {
+                let seconds = hour * 3_600 + minute * 60;
+                let pattern = style("time", english).unwrap_or_default();
+                Moment::new(seconds as f64, &Zone::Fixed(0))?.pattern(&pattern, english)
+            }
+        }
+    }
+}
 
 pub(super) struct Moment {
     pub(super) days: i64,

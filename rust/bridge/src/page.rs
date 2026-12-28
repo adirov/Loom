@@ -48,12 +48,14 @@ use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct ScrollPlaces {
+    next_identity: u64,
     row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
 }
 
 struct LivePage {
+    presented: u64,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
     scene_keys: [scene_keys::Keys; 2],
@@ -68,6 +70,57 @@ struct LivePage {
     page: Page<'static>,
     surface: Surface,
     shown: (f64, f64),
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy)]
+enum Reason {
+    Absent = 1,
+    Busy = 2,
+    Stale = 3,
+    Ambiguous = 4,
+    Invalid = 5,
+    Unavailable = 6,
+    Pending = 7,
+}
+
+impl Reason {
+    fn refused(self) -> LoomBridgeAnswer {
+        LoomBridgeAnswer { reason: self as u32, ..crate::REFUSED_ANSWER }
+    }
+}
+
+fn reply(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> Option<Vec<u8>>) -> LoomBridgeAnswer {
+    let Some(handle) = find::<PageHandle>(id) else { return Reason::Stale.refused() };
+    let mut guard = match handle.try_lock() {
+        Ok(guard) if guard.is_some() => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return Reason::Busy.refused(),
+        _ => return Reason::Unavailable.refused(),
+    };
+    let mut reason = Reason::Invalid;
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut guard, &mut reason))) {
+        Ok(Some(data)) => bytes(|| Some(data)),
+        Ok(None) => if guard.is_none() { Reason::Unavailable } else { reason }.refused(),
+        Err(_) => crate::FAILED_ANSWER,
+    }
+}
+
+impl LivePage {
+    fn stamp(&self, id: u64, revision: u64) -> frame::Writer {
+        let mut out = Vec::with_capacity(36);
+        for field in [id, revision, self.presented] { out.extend(field.to_le_bytes()); }
+        frame::Writer(out)
+    }
+
+    fn present(&mut self, revision: u64, success: bool) -> Option<()> {
+        if self.page.snapshot().ok()?.revision != revision { return None }
+        if success { self.presented = revision; }
+        Some(())
+    }
+}
+
+pub fn page_presented(id: u64, revision: u64) -> bool {
+    find::<PageHandle>(id).and_then(|handle| handle.try_lock().ok()?.as_mut()?.present(revision, true)).is_some()
 }
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
@@ -113,6 +166,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
         inactive: flags & 64 != 0,
+        app_active: flags & 512 != 0,
         rests: flags & 256 != 0,
         fields: fields(value, flags & 128 != 0)?,
         row_keep: match row_keep {
@@ -1133,6 +1187,7 @@ fn configured(
                 let missing = host.missing;
                 (
                     Box::new(LivePage {
+                        presented: 0,
                         audio: audio::Audio::default(),
                         selection: None,
                         scene_keys: Default::default(),
@@ -1334,6 +1389,7 @@ pub(crate) fn open_hosted(
                 );
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 Some(page.map(|page| Box::new(LivePage {
+                    presented: 0,
                     audio: audio::Audio::default(),
                     selection: None,
                     scene_keys: Default::default(),
@@ -1486,6 +1542,7 @@ pub(crate) fn element_into(id: u64, instance: u32, dst: &mut [u8]) -> LoomBridge
             id: 0,
             length,
             state: super::DONE,
+            reason: 0,
         };
     }
     drop(guard);
@@ -1842,6 +1899,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
+        let has_new_media = live.scrolls.revision != revision && instances.iter()
+            .any(|instance| instance.kind == Element::Media as u8 && instance.identity.0 >= live.scrolls.next_identity);
         let scan = if live.scrolls.revision == revision {
             live.scrolls.range.clone()
         } else {
@@ -1884,7 +1943,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
         w.0[0] |= u8::from(!snapshot.layout.cleared_tokens().is_empty()) << 6;
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
+        w.0[0] |= u8::from(has_new_media) << 7;
         live.scrolls.row_generation = snapshot.layout.row_generation;
+        live.scrolls.next_identity = snapshot.session.next_identity();
         live.scrolls.revision = revision;
         live.scrolls.range = range;
         Some(w.0)
@@ -2207,26 +2268,26 @@ pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
 }
 
 pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
-    bytes(|| {
+    reply(id, |guard, reason| {
+        let live = guard.as_mut()?;
         packet(request?, |input| {
             let request = list(input)?;
             let &[Input::Bool(metadata), slots] = request else {
-                return queries::query(id, request);
+                return queries::answer(id, live, request, reason);
             };
             let slots = list(slots)?;
-            with_page_snapshot(id, |snapshot| {
-                let session = snapshot.session;
-                let values = session.values();
-                let mut w = frame::Writer(b"LPO1".to_vec());
-                w.put(&snapshot.revision.to_le_bytes())?;
-                let meta = metadata.then_some(session.document().meta).flatten();
-                w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
-                w.count(slots.len())?;
-                for &slot in slots {
-                    w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
-                }
-                Some(w.0)
-            })?
+            let snapshot = live.page.snapshot().ok()?;
+            let session = snapshot.session;
+            let values = session.values();
+            let mut w = frame::Writer(b"LPO1".to_vec());
+            w.put(&snapshot.revision.to_le_bytes())?;
+            let meta = metadata.then_some(session.document().meta).flatten();
+            w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
+            w.count(slots.len())?;
+            for &slot in slots {
+                w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
+            }
+            Some(w.0)
         })
     })
 }
@@ -2758,6 +2819,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
             id: 0,
             length: 0,
             state: super::DONE,
+            reason: 0,
         },
         other => bytes(|| other.flatten()),
     }

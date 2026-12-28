@@ -189,7 +189,7 @@ extension Screen {
 
     public func fingerReach(at p: CGPoint, isInScroll: Bool) -> LoomFingerReach {
         if showsMenu { return .scrolls }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage, let hostedPage {
             if !document.uses(.onMove), let reach = hostedPage.fingerReach(at: p, isInScroll: isInScroll) { return reach }
             wakeHostedPage()

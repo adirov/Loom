@@ -1800,6 +1800,10 @@ impl<'a> Session<'a> {
         self.revision
     }
 
+    pub fn next_identity(&self) -> u64 {
+        self.next_identity
+    }
+
     pub fn changed(&self) -> Option<&[u32]> {
         self.frame.changed.as_deref()
     }
@@ -1996,6 +2000,20 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    pub fn awaiting(&self, request: u64, branch: u8) -> bool {
+        self.frame.pending.waiting(request, branch)
+    }
+
+    pub fn accepts_callback(&self, event: &Event<'_>) -> bool {
+        match *event {
+            Event::Reply { request, branch, .. } => self.awaiting(request, branch),
+            Event::Source { slot, generation, .. }
+            | Event::SourceHandler { slot, generation, .. }
+            | Event::ListOps { slot, generation: Some(generation), .. } => self.accepts_source(slot, generation),
+            _ => true,
+        }
+    }
+
     fn accepts_source(&self, slot: SlotId, generation: u64) -> bool {
         self.document
             .sources
@@ -2037,28 +2055,7 @@ impl<'a> Session<'a> {
                 .lists
                 .get(id)
                 .is_some_and(|l| l.window.range == *range && l.window.retained.is_empty()),
-            [
-                Event::Reply {
-                    request, branch, ..
-                },
-            ] => !self.frame.pending.waiting(*request, *branch),
-            [
-                Event::Source {
-                    slot, generation, ..
-                },
-            ]
-            | [
-                Event::SourceHandler {
-                    slot, generation, ..
-                },
-            ]
-            | [
-                Event::ListOps {
-                    slot,
-                    generation: Some(generation),
-                    ..
-                },
-            ] => !self.accepts_source(*slot, *generation),
+            [event] => !self.accepts_callback(event),
             _ => false,
         };
         if idle {

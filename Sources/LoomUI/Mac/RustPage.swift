@@ -10,7 +10,7 @@ typealias LoomRustHandle = LoomBridgeObject
 
 extension LoomBridgeObject {
     convenience init?(_ answer: LoomRustAnswer) {
-        try? self.init(LoomBridgeAnswer(id: answer.id, length: answer.length, state: answer.state))
+        try? self.init(LoomBridgeAnswer(id: answer.id, length: answer.length, state: answer.state, reason: answer.reason))
     }
 
     func advance(_ surface: [Value], _ events: [Value], _ scrolls: [Value] = []) -> Bool {
@@ -76,7 +76,7 @@ private final class PaintedText {
 
 extension LoomRustSession {
     static var pages: [LoomRustPage] { owners.compactMap { $0 as? LoomRustPage } }
-    static func start(_ runtime: LoomRuntime) -> LoomPageSession? { LoomRustPage.isOn && Thread.isMainThread && (runtime.trust == .app || LoomSwiftTrial.rustOnly) ? LoomRustSession(runtime) : nil }
+    static func start(_ runtime: LoomRuntime) -> LoomRustSession? { LoomRustPage.isOn && Thread.isMainThread && (runtime.trust == .app || LoomSwiftTrial.rustOnly) ? LoomRustSession(runtime) : nil }
 
     private static let nativeRGB = LoomColor(red: 0, green: 0, blue: 0, alpha: 1).colorSpace
     static func colors(_ theme: LoomTheme, layer: Bool = false) -> Value {
@@ -335,7 +335,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 if let field = (drawn[key]?.layer as? FieldLayer)?.owner { order[ObjectIdentifier(field)] = rank }
                 continue
             }
-            var style = Style()
+            var style = Style(), former = mediaElements[id]
             guard let native = NodeKind(rawValue: kind), view.nativeKinds.contains(native), let index = reader.count(), view.runtime.document.nodes.indices.contains(index),
                   let pin = reader.integer(8), let frame = reader.rect(), let opacity = reader.double(), let moves = reader.byte(),
                   let own = reader.counts(), let clips = reader.count() else { return false }
@@ -350,7 +350,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             ancestors += chain
             let pose = moves & 4 != 0 ? reader.rect() : nil
             guard moves & 4 == 0 || pose != nil, let still = reader.double(), let level = reader.double(), let locals = reader.values(), let size = reader.count(), var props = reader.slice(size), let leaf = props.readLeaf(into: &style, keepsRounding: true), leaf.kind == native else { return false }
-            var former = mediaElements[id]
+            if moves & 16 != 0 { style.disabled = true }
             if former == nil, let kept = view.controlElements.values.first(where: { $0.kind == native && $0.node == Int32(index) && $0.locals.elementsEqual(locals) }) {
                 former = kept
                 if mediaScrolls[ObjectIdentifier(kept)] == nil { borrowedSlots.append((kept, kept.lendSlot())) }
@@ -447,7 +447,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     deinit { if let commitObserver { CFRunLoopObserverInvalidate(commitObserver) }; stopFrames?() }
 
     fileprivate var textSystem: TextSystem { view.textSystem }
-    func prepareTail(after old: [Value], spans: [Value]) { textSystem.prepareTail(after: old, spans: spans) }
+    func prepareTail(spans: [Value]) { textSystem.prepareTail(spans: spans) }
 
     func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
@@ -866,7 +866,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         scrollBranches = LoomRustPage.scrollBranches(runtime.document.nodes)
         let colors = LoomRustSession.colors(theme)
         let current = currentSurface(); surface = current
-        if let session = runtime.pageSession as? LoomRustSession {
+        if let session = runtime.pageSession {
             session.owner = self
             page = session.handle
             return session.theme(colors, wallpaper) && session.render(surfaceValues(current), [])
@@ -874,6 +874,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         view.traceSwift("vm.displayOnly")
         runtime.setRustSync(true)
         displaySession = LoomRustSession(runtime, owner: self, settings: .list(surfaceValues(current)), colors: colors, backdrop: wallpaper)
+        view.layoutEngine.hostedSession = displaySession
         page = displaySession?.handle
         return page != nil
     }
@@ -884,7 +885,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         let spoken = view.spokenRowName
         if spoken != spokenRowName, observe([.string("keepSpokenRow"), .string(spoken)]) != nil { spokenRowName = spoken }
         mediaStale = true
-        if let session = view.runtime.pageSession as? LoomRustSession { return events.allSatisfy { $0.asList.map(session.send) != nil } && session.render(surfaceValues(surface), scrolls) }
+        if let session = view.runtime.pageSession { return events.allSatisfy { $0.asList.map(session.send) != nil } && session.render(surfaceValues(surface), scrolls) }
         return page.advance(surfaceValues(surface), events, scrolls)
     }
 
@@ -954,14 +955,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         let id = Array((name ?? "").utf8), i = loom_scroll_instance(page.id, id, id.count, name != nil)
         return places.first { $0.instance == i }?.element
     }
-    func enqueue(_ request: LoomScrollRequest) -> Bool {
-        switch request.target {
-        case let .anchor(name, offset): jump(request.id, 0, name, offset, request.animated)
-        case let .reveal(gap): jump(request.id, 1, "", gap, request.animated)
-        case let .offset(y): jump(request.id, 2, "", y, request.animated)
-        case let .by(dy): jump(request.id, 3, "", dy, request.animated)
-        }
-    }
+    func enqueue(_ request: LoomScrollRequest) -> Bool { request.enqueue(jump) }
     private func jump(_ id: String, _ kind: UInt8, _ anchor: String, _ value: CGFloat, _ animated: Bool) -> Bool {
         let id = Array(id.utf8), anchor = Array(anchor.utf8), moving = isLive ? view.layerScroll?.moving : nil
         if moving != nil { flushPendingSync() }
@@ -1265,33 +1259,20 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
 
     func rememberTargets(_ record: LoomFlightRecord, in window: LoomHostWindow) {
-        guard isLive, view.window === window, view.runtime.document.hasFlightTargets,
-              var reply = observe([.string("flightKnown"), .string(record.launch.id)]) else { return }
-        while let id = reply.integer(8) { record.pageTargets[ObjectIdentifier(view), default: []].append(.int(Int(truncatingIfNeeded: id))) }
+        if isLive, view.window === window, view.runtime.document.hasFlightTargets, let page = view.runtime.pageSession { record.rememberTargets(in: page) }
     }
 
     private func catchFlights() -> Bool {
-        guard let window = view.window, view.runtime.document.hasFlightTargets, let session = view.runtime.pageSession as? LoomRustSession else { return false }
-        func box(_ r: CGRect) -> Value { .list([.double(r.minX), .double(r.minY), .double(r.width), .double(r.height)]) }
-        func local(_ r: CGRect) -> Value { box(view.projectedRect(fromView: view.convert(r, from: nil))) }
+        guard let window = view.window, view.runtime.document.hasFlightTargets, let session = view.runtime.pageSession else { return false }
         var caught = false
         for record in LoomFlights.pending where record.window === window {
-            let launch = record.launch, points: [Value] = launch.anchors.map { key, point in
-                let local = view.projectedPoint(fromView: view.convert(point, from: nil))
-                return .list([.string(key), .double(local.x), .double(local.y)])
-            }
-            _ = session.accept([.string("flight"), .string(launch.id), .double(LoomTraceClock.uptime()), local(launch.frame),
-                local(launch.snapshotFrame ?? launch.frame), .double(launch.cornerRadius), record.hasSnapshot ? .string(record.ghost) : .null,
-                .list(points), box(view.projectedRect(fromView: view.visibleRect)), .list(record.pageTargets[ObjectIdentifier(view)] ?? [])], reply: { reply in
-                guard let count = reply.count(), count > 0, let overlay = LoomFlights.overlay(in: window) else { return }
-                LoomFlights.take(record)?.removeFromSuperlayer()
-                for _ in 0 ..< count {
-                    guard let id = reply.integer(8), let hold = reply.double() else { return }
-                    LoomFlightLanding(record, in: self.view, overlay: overlay, identity: id, hold: hold)
-                }
-                caught = true
-                LoomFlights.notifyChanged()
-            })
+            let targets = record.deliver(to: session, since: LoomTraceClock.uptime(), visible: view.projectedRect(fromView: view.visibleRect),
+                                         rect: { view.projectedRect(fromView: view.convert($0, from: nil)) }, point: { view.projectedPoint(fromView: view.convert($0, from: nil)) })
+            guard !targets.isEmpty, let overlay = LoomFlights.overlay(in: window) else { continue }
+            LoomFlights.take(record)?.removeFromSuperlayer()
+            for (id, hold) in targets { LoomFlightLanding(record, in: view, overlay: overlay, identity: id, hold: hold) }
+            caught = true
+            LoomFlights.notifyChanged()
         }
         return caught
     }
@@ -1494,11 +1475,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     func displayFrame(_ e: Element) -> CGRect? {
         if e === openingAnchor || e.renderObject is BorrowedLayer { return e.frame }
         guard isLive, !isWorking, view.rustDeferredLayout else { return nil }
-        if e.kind.isScroll { flushPendingSync(); return isLive ? shownFrame(of: e) : nil }
+        if e.kind.isScroll { return shownFrame(of: e) }
         if e.parent == nil, let id = lentIdentity(e) {
-            return readFrame([.string("rect"), .int(Int(truncatingIfNeeded: id))])
+            return page?.readFrame([.string("rect"), .int(Int(truncatingIfNeeded: id))])
         }
-        return address(e).flatMap { readFrame([.string("rect")] + $0) }
+        return address(e).flatMap { page?.readFrame([.string("rect")] + $0) }
     }
     func shownFrame(of e: Element) -> CGRect? {
         guard let page, let place = places.first(where: { $0.element === e }) else { return nil }
@@ -1869,7 +1850,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         drawn.values.forEach(clear); drawn.removeAll()
         if !view.spriteViews.isEmpty { view.syncSprites() }
         returnHostedLayers()
-        (view.runtime.pageSession as? LoomRustSession)?.stopPageRows()
+        view.runtime.pageSession?.stopPageRows()
         showSelection()
         view.placeFocusRing()
         scrollBars.leave()
@@ -1942,7 +1923,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if hasLanded, !isWorking, Thread.isMainThread, view.window != nil { show(.update, swift: 0) } else { sync(.update) }
     }
 
-    func enterWindow() { if let waiting { self.waiting = nil; sync(waiting.reason, swift: waiting.swift) } }
+    func enterWindow() { display.reviveArcs(); if let waiting { self.waiting = nil; sync(waiting.reason, swift: waiting.swift) } }
 
     private func showAfterCommit() {
         let observer = commitObserver ?? CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.beforeWaiting, .exit]).rawValue, true, loomRustControls ? 1_999_950 : 2_000_001) { [weak self] _, _ in self?.flushPendingSync() }
@@ -1971,7 +1952,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             } else if let liftHost {
                 liftHost.removeFromSuperview(); self.liftHost = nil; mediaStale = true
             }
-            if isLive, view.runtime.hasLazyRowResources { (view.runtime.pageSession as? LoomRustSession)?.retirePageRows() }
+            if isLive, view.runtime.hasLazyRowResources { view.runtime.pageSession?.retirePageRows() }
             if isLive, view.rustDeferredLayout {
                 if view.rustNativeBlocker == nil, !placeMediaSlots() { view.rustNativeBlocker = "native.mediaFrame" }
                 if let blocker = view.rustNativeBlocker { view.wakeSwiftLayout(reason: blocker) }
@@ -2203,10 +2184,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         let slot = info.slots[index], frame = view.viewRect(fromProjection: slot.offsetBy(dx: info.frame.minX, dy: info.frame.minY))
         return (CGPoint(x: frame.midX, y: frame.midY), CGPoint(x: slot.midX, y: slot.midY))
     }
-    func naturalSize(maxWidth: CGFloat, maxHeight: CGFloat = .infinity) -> CGSize? {
-        var reply = answer([.string("measure"), .double(maxWidth.isFinite ? maxWidth : -1), .double(maxHeight.isFinite ? maxHeight : -1)], geometry: true, allowsPending: changesFromRender)
-        return reply?.size()
-    }
     func ownsHorizontalSwipe(at point: CGPoint, revealIsOpen: Bool, edgeZone: (CGFloat) -> CGFloat) -> Bool? {
         if revealIsOpen { return true }
         if view.runtime.hasPendingChanges { view.updateNow() }
@@ -2388,7 +2365,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return result()
     }
     func drop(_ contents: LoomDropContents, phase: String, at point: CGPoint) -> Bool? {
-        guard isLive, view.rustDeferredLayout, !isWorking, let session = view.runtime.pageSession as? LoomRustSession else { return nil }
+        guard isLive, view.rustDeferredLayout, !isWorking, let session = view.runtime.pageSession else { return nil }
         flushPendingSync(); settleSlide()
         let taken = session.drop(contents, phase: phase, at: point)
         view.updateIfPending()
@@ -2402,7 +2379,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
 
     func pointer(_ kind: Int, at p: CGPoint, window: CGPoint, flags: UInt, extra: [Value], age: Double = 0, down: NSEvent? = nil, time: Double? = nil) -> (focus: Bool, cursor: String, handled: Bool, selectable: Bool, editor: Bool)? {
-        guard isLive, view.rustDeferredLayout || view.rustPress, !isWorking, let session = view.runtime.pageSession as? LoomRustSession else { return nil }
+        guard isLive, view.rustDeferredLayout || view.rustPress, !isWorking, let session = view.runtime.pageSession else { return nil }
         flushPendingSync(); settleSlide()
         let location = visiblePointer.flatMap { probe in kind == 1 || kind == 12 ? probe(kind == 1 ? window : nil) : p }
         if kind == 1, visiblePointer != nil, location == nil || NSEvent.ModifierFlags(rawValue: flags).contains(.control) { return pointer(7, at: p, window: window, flags: flags, extra: []) }
@@ -2459,7 +2436,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
     }
 
-    var hearsHover: Bool { isLive && view.runtime.pageSession is LoomRustSession }
+    var hearsHover: Bool { isLive && view.runtime.pageSession != nil }
 
     private func liveSlide() -> (scroll: Value, distance: Double) {
         let deferred = view.rustDeferredLayout
@@ -2471,7 +2448,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     func leaveLook(window: CGPoint) { hover(at: nil, window: window, scrolled: false, leaving: true) }
     func hover(at p: CGPoint?, window: CGPoint, scrolled: Bool, leaving: Bool = false) {
-        guard !isWorking, let session = view.runtime.pageSession as? LoomRustSession else { return }
+        guard !isWorking, let session = view.runtime.pageSession else { return }
         flushPendingSync()
         var place: [Value] = leaving ? [] : [.null]
         if let p {
@@ -2524,7 +2501,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return r.width == 0 ? nil : view.viewRect(fromProjection: CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
     }
 
-    private var changesFromRender: Bool { (view.runtime.pageSession as? LoomRustSession)?.changesFromRender == true && !view.runtime.hasPendingTreeChanges }
+    private var changesFromRender: Bool { view.runtime.pageSession?.changesFromRender == true && !view.runtime.hasPendingTreeChanges }
     func adoptOpeningFrames() -> Bool {
         guard var reader = answer([.string("openingFrames")], geometry: true, allowsPending: changesFromRender) else { return false }
         return Self.adoptFrame(view.runtime.root, &reader) && reader.isAtEnd
@@ -2577,14 +2554,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         row.renderObject = BorrowedLayer(row)
         return row
     }
-    private func readFrame(_ request: [Value], allowsPending: Bool = true, awake: Bool = false) -> CGRect? {
-        var reader = answer(request, geometry: true, allowsPending: allowsPending, awake: awake)
-        return reader?.rect()
+    func frame(of id: String) -> CGRect? { id.isEmpty ? nil : openingFrame(id) ?? page?.pageRect(id, false, true) }
+    func rect(of id: String, skipHidden: Bool) -> CGRect? {
+        guard isLive, !isWorking, !id.isEmpty else { return nil }
+        return openingFrame(id) ?? page?.pageRect(id, skipHidden, false, slide: liveSlide())
     }
-
-    func rowFrame(of id: String) -> CGRect? { readFrame([.string("frame"), .string(id)], awake: true) }
-    func frame(of id: String) -> CGRect? { id.isEmpty ? nil : openingFrame(id) ?? readFrame([.string("frame"), .string(id)], allowsPending: changesFromRender) }
-    func rect(of id: String, skipHidden: Bool, awake: Bool = false) -> CGRect? { id.isEmpty ? nil : openingFrame(id) ?? readFrame([.string("rect"), .string(id), .bool(skipHidden)], awake: awake) }
 
     static func adoptFrame(_ element: Element, _ reader: inout LoomRustReader) -> Bool {
         element.adoptPageFrames(&reader) { LoomView.notePose($0, LoomView.localPose($0) != nil) }
@@ -2675,7 +2649,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         } else {
             guard page != nil else { return }
             let nextSurface = currentSurface()
-            if !scrollingToRow, events.isEmpty, (runtime.pageSession as? LoomRustSession)?.dirty != true, onlyScrolls(nextSurface) {
+            if !scrollingToRow, events.isEmpty, runtime.pageSession?.dirty != true, onlyScrolls(nextSurface) {
                 if inputsChanged { placeHostedLayers() }
                 placeLooseFields(); return
             }
@@ -2697,7 +2671,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
            observe([.string("needsWallpaper")])?.firstFlag == true {
             view.renderer.readsThemeWallpaper = true
             view.renderer.suppliedWallpaper = provider()
-            let session = (runtime.pageSession as? LoomRustSession) ?? displaySession
+            let session = runtime.pageSession ?? displaySession
             guard session?.theme(LoomRustSession.colors(theme), wallpaper) == true, step([], []) else { return fail("wallpaper", reason) }
         }
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
@@ -2899,7 +2873,7 @@ final class LoomRustLayerPage {
         func fail(_ detail: String) -> Bool { runtime.document.refused("draw.layer", "present", detail); reset(); return false }
         let flags = 16 | (text.theme.isDark ? 1 : 0) | (host.layoutEngine.rightToLeft ? 2 : 0)
         let values: [Value] = [.double(size.width), .double(size.height), .double(Date().timeIntervalSince1970), .int(1), .double(scale), .int(flags), .null, .int(resources)]
-        guard let current = runtime.pageSession as? LoomRustSession, let page = current.handle else { return fail("open") }
+        guard let current = runtime.pageSession, let page = current.handle else { return fail("open") }
         guard session === current || current.theme(LoomRustSession.colors(text.theme, layer: true), .null) else { return fail("theme") }
         session = current
         guard current.render(values, []) else { return fail("advance") }

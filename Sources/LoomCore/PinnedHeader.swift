@@ -50,6 +50,7 @@ extension Element {
         return (row, pin.dy)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     var headerPin: (index: Int, dy: CGFloat)? {
         guard let headers = stickyRows, !headers.isEmpty, !isConcealed, let list = layoutParent,
               let window = RowWindow(self, in: .zero), window.scroll != nil, !window.horizontal, window.length.isFinite else { return nil }
@@ -58,9 +59,11 @@ extension Element {
         return (index, max(0, min(y, end - headerSpan(at: index).end) - rowOffsets[index]))
     }
 
+    #endif
     public func headerShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedHeader } }
 }
 
+#if !LOOM_NO_SWIFT_ENGINE
 struct RowWindow {
     let rows: Element
     let scroll: Element?
@@ -109,3 +112,4 @@ struct RowWindow {
 
     func firstBuiltRow(from position: CGFloat) -> Int { position >= rows.totalHeight && rows.totalHeight > 0 ? rows.rowCount : firstRow(from: position) }
 }
+#endif

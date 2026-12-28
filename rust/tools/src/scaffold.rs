@@ -103,8 +103,25 @@ pub fn create(root: &Path, kind: &str, path: Option<&str>) -> Result<Vec<PathBuf
     Ok(paths)
 }
 pub fn command(args: &[String]) -> Result<String, String> {
-    let parsed = Arguments::parse("new", args, &["--repo"], &[])?;
-    parsed.require("new", 1..=2)?;
+    command_with_usage(args, false).map_err(|(_, message)| message)
+}
+
+pub(crate) fn command_with_usage(args: &[String], portable: bool) -> Result<String, (u8, String)> {
+    let failure = |message| (1, message);
+    let parsed = Arguments::parse("new", args, &["--repo"], &[]).map_err(failure)?;
+    if let Err(message) = parsed.require("new", 1..=2) {
+        if portable && !parsed.json {
+            return Err((
+                2,
+                "Usage: loomc new <screen|component|plugin> [path] [--json]".into(),
+            ));
+        }
+        return Err(failure(message));
+    }
+    generate(parsed).map_err(failure)
+}
+
+fn generate(parsed: Arguments<'_>) -> Result<String, String> {
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
     let paths = create(&root, parsed.words[0], parsed.words.get(1).copied())?;
     if parsed.json {
@@ -126,4 +143,39 @@ pub fn command(args: &[String]) -> Result<String, String> {
         })
         .collect::<Vec<_>>();
     Ok(format!("Created {}", shown.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error(args: &[&str], portable: bool) -> (u8, String) {
+        command_with_usage(
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            portable,
+        )
+        .unwrap_err()
+    }
+
+    #[test]
+    fn portable_new_usage_depends_on_parsed_positionals() {
+        let usage = "Usage: loomc new <screen|component|plugin> [path] [--json]";
+        let arity = "wrong number of arguments for loomc new. Run loomc help.";
+        for args in [&[][..], &["--repo", "project"], &["screen", "a", "b"]] {
+            assert_eq!(error(args, true), (2, usage.into()));
+            assert_eq!(error(args, false), (1, arity.into()));
+        }
+        assert_eq!(error(&["--json"], true), (1, arity.into()));
+    }
+
+    #[test]
+    fn portable_new_keeps_option_and_kind_errors() {
+        for (arg, message) in [
+            ("--repo", "--repo requires one value"),
+            ("--bad", "unknown option --bad for loomc new"),
+            ("unknown", "choose screen, component or plugin"),
+        ] {
+            assert_eq!(error(&[arg], true), (1, message.into()));
+        }
+    }
 }

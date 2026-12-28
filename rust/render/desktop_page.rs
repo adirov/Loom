@@ -819,7 +819,11 @@ impl DesktopPages {
 
     pub(crate) fn place(&mut self, handle: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
         let clips = std::mem::take(&mut self.clips);
-        let shown = self.page(handle)?.place(handle, surface, placing, &clips);
+        let shown = self.page(handle).and_then(|page| {
+            let seen = page.place(handle, surface, placing, &clips)?;
+            if seen && page.pending.is_none() { page.presented(handle); }
+            Ok(seen)
+        });
         self.clips = clips;
         shown
     }
@@ -855,11 +859,27 @@ impl DesktopPages {
     }
 
     pub(crate) fn take(&mut self) -> Option<Scene> {
-        self.pages.iter_mut().find_map(|p| p.2.take())
+        self.pages.iter_mut().find_map(|(handle, _, page)| {
+            let scene = page.take()?;
+            page.presented(*handle);
+            Some(scene)
+        })
     }
 }
 
 impl DesktopPage {
+    fn presented(&self, handle: u64) {
+        let mark = |page: &NativePage, id| {
+            if let Some(rev) = page.resources.text.revision() {
+                loom_bridge::page_presented(id, rev.display);
+            }
+        };
+        mark(&self.root, handle);
+        for (index, (_, id, page)) in self.children.iter().enumerate() {
+            if self.active_children & (1 << index) != 0 { mark(page, *id); }
+        }
+    }
+
     pub(crate) fn begin(&mut self) {
         self.pending = None;
         self.used = 0;

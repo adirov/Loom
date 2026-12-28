@@ -4,7 +4,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef struct { uint64_t id; size_t length; uint32_t state; } LoomRustAnswer;
+typedef struct { uint64_t id; size_t length; uint32_t state; uint32_t reason; } LoomRustAnswer;
 typedef void (*LoomRustAsk)(uint64_t host, uint32_t kind, uint64_t request, size_t length);
 
 bool LoomRustRead(uint64_t id, uint8_t *buffer, size_t length);

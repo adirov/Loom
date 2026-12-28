@@ -136,12 +136,17 @@ struct GlassGroupContext<'a> {
     active: bool,
 }
 
-fn is_drawn(scene: &Scene, (element, key): (u32, u16)) -> bool {
+fn is_drawn(scene: &Scene, layout: Option<&PageLayout>, (element, key): (u32, u16)) -> bool {
+    const KEYFRAMES: u16 = 72;
     const MASK: u16 = 79;
-    key == MASK && scene.commands.iter().any(|item| item.element == element && matches!(
-        item.step,
-        Step::Group { effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. }, .. }
-    ))
+    match key {
+        KEYFRAMES => layout.is_some_and(|layout| layout.only_drives_control(element)),
+        MASK => scene.commands.iter().any(|item| item.element == element && matches!(
+            item.step,
+            Step::Group { effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. }, .. }
+        )),
+        _ => false,
+    }
 }
 
 impl SceneDrawing {
@@ -154,7 +159,7 @@ impl SceneDrawing {
         if !scene.is_complete() || scene.commands.len() > MAX_COMMANDS {
             return Err(Error::Limit);
         }
-        if scene.guarded || scene.missing.iter().any(|&lost| !is_drawn(scene, lost)) {
+        if scene.guarded || scene.missing.iter().any(|&lost| !is_drawn(scene, resources.layout(), lost)) {
             return Err(Error::Effect);
         }
         let fields = super::scene_content::FieldLabels::read(scene, display)?;

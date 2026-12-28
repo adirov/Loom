@@ -5,6 +5,8 @@ use crate::{
     protocol::{Fields, encode, object},
 };
 use loom_compiler::{ActionOp, Document, Options};
+use loom_runtime::letters::letter_has_one_spelling;
+use loom_strings::equal;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -149,6 +151,7 @@ fn scan(
         "functions",
         "libraries",
     ];
+    let variants = !query.chars().all(letter_has_one_spelling);
     let next = AtomicUsize::new(0);
     let hits = AtomicUsize::new(0);
     let worker = |config: &Configured| {
@@ -159,7 +162,11 @@ fn scan(
             let result = compile(file, config).ok().map(|graph| {
                 let matched: Vec<_> = FIELDS
                     .into_iter()
-                    .filter(|&key| graph[key].contains(query))
+                    .filter(|&key| {
+                        let names = &graph[key];
+                        names.contains(query)
+                            || (variants && names.iter().any(|name| equal(name, query)))
+                    })
                     .collect();
                 if !matched.is_empty() {
                     hits.fetch_add(1, Relaxed);
@@ -257,7 +264,15 @@ pub(crate) fn slice<'a>(
     if parsed.json {
         output.set("ok", Value::Bool(true))
     }
-    if let Some(file) = files.get(query) {
+    let screen = files.get(query).or_else(|| {
+        if query.chars().all(letter_has_one_spelling) {
+            return None;
+        }
+        files
+            .iter()
+            .find_map(|(name, file)| equal(name, query).then_some(file))
+    });
+    if let Some(file) = screen {
         let config = configure()?;
         let edges = compile(file, config)?;
         output.set("screen", Value::string(query));

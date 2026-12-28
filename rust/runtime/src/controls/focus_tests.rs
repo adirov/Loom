@@ -781,3 +781,99 @@ fn pressing_a_scroll_bar_stops_the_glide_and_leaves_the_row_behind_it() {
         assert!(run(event).0.is_empty());
     }
 }
+
+#[test]
+fn a_wheel_that_nothing_takes_is_left_to_the_window_when_it_does_not_bounce() {
+    use super::{scroll::ScrollPosition, stretch::Policy, wheel::Phase};
+    let list = |value, furthest| ScrollPosition {
+        value,
+        horizontal: false,
+        furthest,
+        viewport: 30.,
+        page_length: 6.,
+        sticks_to_bottom: false,
+    };
+    let wheel = |dy| Input::Wheel {
+        point: Point { x: 5., y: 5. },
+        dx: 0.,
+        dy,
+        precise: true,
+        phase: Phase::None,
+        momentum: Phase::None,
+        modifiers: 0,
+        inverted: false,
+    };
+    // A list at its end, a page that fits: each can stretch and the window does not mind.
+    for (name, position) in [("list at its end", list(100., 100.)), ("page that fits", list(0., 0.))] {
+        for bounces in [true, false] {
+            let mut f = Fixture::default();
+            let mut c = Controls::default();
+            let mut scene = f.scene();
+            scene.targets[0].scroll = Some(position);
+            scene.targets[0].scroll_policy = Policy { elastic_start: true, elastic_end: true, ..Default::default() };
+            let before = position.value;
+            let changes = c.batch(
+                &mut scene,
+                &[
+                    TimedInput { time: 1., event: Input::HostBounces(bounces) },
+                    TimedInput { time: 1., event: wheel(-30.) },
+                ],
+            );
+            let moved = changes.iter().any(|change| matches!(change, Change::Scroll { offset, .. } if *offset != before));
+            // The stretch is the only thing that may take the wheel, and only while the window allows it.
+            assert_eq!(moved, bounces, "{name}, bounces {bounces}: {changes:?}");
+            if !bounces {
+                assert!(changes.is_empty(), "{name} must reach the window: {changes:?}");
+            }
+        }
+    }
+    // A view that swallows the wheel keeps it from the window whether or not the window bounces.
+    for bounces in [true, false] {
+        let mut f = Fixture::default();
+        let mut c = Controls::default();
+        let mut scene = f.scene();
+        scene.targets[0].scroll = Some(list(100., 100.));
+        scene.targets[0].swallows_in_tree = true;
+        scene.targets[0].swallows_scroll = true;
+        let changes = c.batch(
+            &mut scene,
+            &[
+                TimedInput { time: 1., event: Input::HostBounces(bounces) },
+                TimedInput { time: 1., event: wheel(-30.) },
+            ],
+        );
+        assert_eq!(changes, [Change::Consumed], "bounces {bounces}");
+    }
+}
+
+#[test]
+fn a_list_pulled_past_its_end_comes_back_when_the_window_stops_bouncing() {
+    use super::{scroll::ScrollPosition, stretch::Policy, wheel::Phase};
+    let mut f = Fixture::default();
+    let mut c = Controls::default();
+    let mut scene = f.scene();
+    scene.targets[0].scroll = Some(ScrollPosition {
+        value: 100.,
+        horizontal: false,
+        furthest: 100.,
+        viewport: 30.,
+        page_length: 6.,
+        sticks_to_bottom: false,
+    });
+    scene.targets[0].scroll_policy = Policy { elastic_start: true, elastic_end: true, ..Default::default() };
+    let pull = Input::Wheel {
+        point: Point { x: 5., y: 5. },
+        dx: 0.,
+        dy: -30.,
+        precise: true,
+        phase: Phase::None,
+        momentum: Phase::None,
+        modifiers: 0,
+        inverted: false,
+    };
+    let pulled = c.batch(&mut scene, &[TimedInput { time: 1., event: pull }]);
+    assert!(pulled.iter().any(|change| matches!(change, Change::Scroll { offset, .. } if *offset > 100.)), "{pulled:?}");
+    let released = c.batch(&mut scene, &[TimedInput { time: 1.1, event: Input::HostBounces(false) }]);
+    assert!(released.iter().any(|change| matches!(change, Change::Scroll { offset, .. } if *offset == 100.)), "{released:?}");
+    assert_eq!(scene.targets[0].scroll.unwrap().value, 100.);
+}

@@ -310,7 +310,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
                     view.updateNow(); return true
                 }
                 if kind <= 2 {
-                    guard (view.runtime.pageSession as? LoomRustSession)?.accept([.string("followTold"), .int(Int(truncatingIfNeeded: item.identity)), .int(index)]) != nil else { return false }
+                    guard view.runtime.pageSession?.accept([.string("followTold"), .int(Int(truncatingIfNeeded: item.identity)), .int(index)]) != nil else { return false }
                     view.updateNow(); view.postLayoutChange(); return true
                 }
                 guard let action, !target.style.disabled, !target.style.hidden,
@@ -410,7 +410,7 @@ extension LoomView {
     }
     private var currentAccessibilityGroupContext: LoomAccessibilityGroupContext { .init(voiceOver: readsSensitive, segmentParent: segmentAccessibilityParent.map(ObjectIdentifier.init)) }
     func refreshAccessibilityGroupsIfNeeded() {
-        if (runtime.pageSession as? LoomRustSession)?.dirty == true { rustPage?.sync(.update); rustPage?.flushPendingSync() }
+        if runtime.pageSession?.dirty == true { rustPage?.sync(.update); rustPage?.flushPendingSync() }
         if accessibilityRowProxyPolicy != nil || accessibilityGroupContext != currentAccessibilityGroupContext { _ = accessibilityChildren(registeringNative: nil) }
     }
 

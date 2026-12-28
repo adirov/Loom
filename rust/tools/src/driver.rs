@@ -222,7 +222,16 @@ pub fn run_with_captures(
         [cmd, args @ ..] if cmd == "record" => {
             measured(&|fonts| command_result(args, crate::runner::drive::record(args, fonts)))
         }
-        [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
+        [cmd, args @ ..] if cmd == "new" => {
+            let portable = cfg!(any(target_os = "linux", windows));
+            match crate::scaffold::command_with_usage(args, portable) {
+                Err((2, usage)) => {
+                    eprintln!("{usage}");
+                    ExitCode::from(2)
+                }
+                result => command_result(args, result.map_err(|(_, message)| message)),
+            }
+        }
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
             crate::runner::drive::command(args)
         } else {

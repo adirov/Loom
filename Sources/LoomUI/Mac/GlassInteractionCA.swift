@@ -231,7 +231,7 @@ extension LoomView {
             LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform ?? CATransform3DIdentity, spring: spring)
             return true
         }
-        guard let frame = page.rect(of: id, skipHidden: true, awake: true) else { return false }
+        guard let frame = page.rect(of: id, skipHidden: true) else { return false }
         return pressRustGlass(shown, target: .string(id), frame: viewRect(fromProjection: frame), press: transform, spring: spring)
     }
 

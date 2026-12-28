@@ -44,12 +44,12 @@ impl LibraryHost for Formats {
         let known = |english: Option<English>| english.map_or_else(super::refused, Ok);
         let text = match name {
             "format.number" => {
-                let grouping = self.number_grouping.map_or_else(super::refused, Ok)?;
+                let separators = self.system_numbers.map_or_else(super::refused, Ok)?;
                 let number = match args {
                     [Value::Int(number)] => *number,
                     _ => seconds()?.round() as i64,
                 };
-                Decimal::from(number).write_grouped(0, 0, "", "", grouping)
+                Decimal::from(number).write_separated(0, 0, "", "", separators)
             }
             "format.time" => {
                 let english = known(self.clock)?;

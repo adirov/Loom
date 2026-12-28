@@ -100,7 +100,7 @@ test "old calendar" {{
 #[test]
 fn a_language_without_rules_is_refused_and_a_script_still_answers() {
     let folder = folder("refused-formats");
-    let settings = [("LOOM_LOCALE", "de_DE"), ("LOOM_TIMEZONE", "UTC")];
+    let settings = [("LOOM_LOCALE", "de_CH"), ("LOOM_TIMEZONE", "UTC")];
     let page = "Text(formatNumber(1234.5)).id(\"number\")\n";
     let test = "test \"number\" { expect(element(\"number\").text == \"1.234,5\") }\n";
     let output = shown(&folder, page, test, &settings);

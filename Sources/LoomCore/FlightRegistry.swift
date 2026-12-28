@@ -7,7 +7,7 @@ public final class LoomFlightRecord {
     public let serial: Int, launch: LoomFlightLaunch, picture: AnyObject?
     package private(set) weak var window: AnyObject?
     package var known: [LoomFlightWeakElement]
-    package var pageTargets: [ObjectIdentifier: [Value]] = [:]
+    private var pageTargets: [ObjectIdentifier: [Value]] = [:]
     package var parked: LoomHostLayer?
     public private(set) weak var concealedElement: Element?
 
@@ -18,6 +18,30 @@ public final class LoomFlightRecord {
 
     package var hasSnapshot: Bool { loom_flight_snapshot(launch.snapshot != nil, picture != nil) }
     package var ghost: String { Self.ghostPrefix + String(serial) }
+
+    package func rememberTargets(in page: LoomRustSession) {
+        guard var reply = page.handle?.observe([.string("flightKnown"), .string(launch.id)]) else { return }
+        while let id = reply.integer(8) { pageTargets[ObjectIdentifier(page), default: []].append(.int(Int(truncatingIfNeeded: id))) }
+    }
+
+    package func deliver(to page: LoomRustSession, since: Double, visible: CGRect, rect: (CGRect) -> CGRect, point: (CGPoint) -> CGPoint) -> [(UInt64, Double)] {
+        func box(_ r: CGRect) -> Value { .list([.double(r.minX), .double(r.minY), .double(r.width), .double(r.height)]) }
+        let points: [Value] = launch.anchors.map { key, p in
+            let local = point(p)
+            return .list([.string(key), .double(local.x), .double(local.y)])
+        }
+        var targets: [(UInt64, Double)] = []
+        _ = page.accept([.string("flight"), .string(launch.id), .double(since), box(rect(launch.frame)),
+            box(rect(launch.snapshotFrame ?? launch.frame)), .double(launch.cornerRadius), hasSnapshot ? .string(ghost) : .null,
+            .list(points), box(visible), .list(pageTargets[ObjectIdentifier(page)] ?? [])], reply: { reply in
+            guard let count = reply.count() else { return }
+            for _ in 0 ..< count {
+                guard let id = reply.integer(8), let hold = reply.double() else { return }
+                targets.append((id, hold))
+            }
+        })
+        return targets
+    }
 
     package func isKnown(_ element: Element) -> Bool { known.contains { $0.element === element } }
 
@@ -37,16 +61,11 @@ public struct LoomFlightWeakElement {
 
     public static func merged(_ lists: [[LoomFlightWeakElement]]) -> [LoomFlightWeakElement] {
         var seen: Set<ObjectIdentifier> = []
-        return lists.joined().filter { entry in
-            guard let element = entry.element else { return false }
-            return seen.insert(ObjectIdentifier(element)).inserted
-        }
+        return lists.joined().filter { $0.element.map { seen.insert(ObjectIdentifier($0)).inserted } == true }
     }
 }
 
-public protocol LoomFlightLandingEntry: AnyObject {
-    var record: LoomFlightRecord { get }
-}
+public protocol LoomFlightLandingEntry: AnyObject { var record: LoomFlightRecord { get } }
 
 public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
     public private(set) var pending: [LoomFlightRecord] = []
@@ -72,20 +91,14 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
         pending.contains { $0.window === window && $0.parked != nil } || landings.contains { $0.record.window === window }
     }
 
-    public func holdsConcealed(_ layer: LoomHostLayer) -> Bool {
-        pending.contains { $0.launch.conceals === layer } || landings.contains { $0.record.launch.conceals === layer }
-    }
+    public func holdsConcealed(_ layer: LoomHostLayer) -> Bool { pending.contains { $0.launch.conceals === layer } || landings.contains { $0.record.launch.conceals === layer } }
+    public func holdsConcealed(_ element: Element) -> Bool { pending.contains { $0.concealedElement === element } || landings.contains { $0.record.concealedElement === element } }
+    public func revealed(by record: LoomFlightRecord) -> LoomHostLayer? { record.launch.conceals.flatMap { holdsConcealed($0) ? nil : $0 } }
+    public func revealedElement(by record: LoomFlightRecord) -> Element? { record.concealedElement.flatMap { holdsConcealed($0) ? nil : $0 } }
 
-    public func holdsConcealed(_ element: Element) -> Bool {
-        pending.contains { $0.concealedElement === element } || landings.contains { $0.record.concealedElement === element }
-    }
-
-    public func revealed(by record: LoomFlightRecord) -> LoomHostLayer? {
-        record.launch.conceals.flatMap { holdsConcealed($0) ? nil : $0 }
-    }
-
-    public func revealedElement(by record: LoomFlightRecord) -> Element? {
-        record.concealedElement.flatMap { holdsConcealed($0) ? nil : $0 }
+    package mutating func removeAll() -> [LoomFlightRecord] {
+        defer { (pending, landings) = ([], []) }
+        return pending + landings.map(\.record)
     }
 
     @discardableResult

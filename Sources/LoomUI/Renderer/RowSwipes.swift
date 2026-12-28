@@ -338,7 +338,7 @@ final class RowSwipes {
     }
 }
 
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE && !os(Android)
 extension RowSwipes {
     func refusals(dx: Double, dy: Double, precise: Bool) -> (late: Bool, leading: Bool, trailing: Bool) {
         guard precise, abs(dx) > abs(dy), gesture == nil else { return (false, false, false) }

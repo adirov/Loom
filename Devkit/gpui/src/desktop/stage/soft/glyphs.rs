@@ -1,5 +1,6 @@
 use super::{Glyphs, Mark, channels, glyph, text};
-use gpui::{FontId, GlyphId, Pixels, RenderGlyphParams, UNSMOOTHED_GLYPH, point, rgba};
+use crate::desktop::stage::snapped;
+use gpui::{Bounds, FontId, GlyphId, Hsla, Pixels, RenderGlyphParams, UNSMOOTHED_GLYPH, point, rgba};
 use loom_render::{
     list::{Error, TextLine},
     software::{Glyph, GlyphMask, GlyphPicture, GlyphSource, PaintError},
@@ -26,6 +27,31 @@ pub(super) fn parameters(
 
 pub(super) fn panel_spot(origin: [f32; 2], [left, top]: [f32; 2], scale: f32) -> [i32; 2] {
     [origin[0] - left, origin[1] - top].map(|v| (v * scale).round() as i32)
+}
+
+fn bar(
+    bounds: Bounds<Pixels>,
+    clip: Option<[i32; 2]>,
+    scale: f32,
+    color: Hsla,
+    draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
+) -> Result<(), PaintError> {
+    let [left, top, right, bottom] =
+        [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(|edge| snapped(edge, scale));
+    let [from, to] = clip.map_or([left, right], |[from, to]| [left.max(from as f32), right.min(to as f32)]);
+    let (width, height) = (to - from, bottom - top);
+    if width <= 0. || height <= 0. {
+        return Ok(());
+    }
+    if !(width <= 4096. && height <= 4096.) {
+        return Err(Error::Limit.into());
+    }
+    draw(Glyph::Mask(GlyphMask {
+        origin: [from as i32, top as i32],
+        width: width as usize,
+        coverage: &vec![u8::MAX; width as usize * height as usize],
+        rgba: channels(color),
+    }))
 }
 
 struct DesktopGlyphs {
@@ -59,7 +85,7 @@ impl GlyphSource for DesktopGlyphs {
             [range.start, range.end].map(|x| ((line.x + x * line.scale) * scale).round() as i32)
         });
         let block = text::block(line.block).ok_or(Error::Resource)?;
-        let marks = block
+        let mut marks = block
             .marks(
                 line.line as usize,
                 line.x,
@@ -69,18 +95,17 @@ impl GlyphSource for DesktopGlyphs {
                 line.tint.map(|color| rgba(color).into()),
             )
             .ok_or(Error::Resource)?;
+        marks.sort_by_key(|mark| matches!(mark, Mark::Glyph { .. }));
         let mut cache = self.cache.try_borrow_mut().map_err(|_| Error::Resource)?;
         for mark in marks {
-            let Mark::Glyph {
-                origin,
-                font_id,
-                glyph_id,
-                size,
-                color,
-                is_emoji,
-            } = mark
-            else {
-                return Err(PaintError::Unsupported("text decoration"));
+            let (origin, font_id, glyph_id, size, color, is_emoji) = match mark {
+                Mark::Glyph { origin, font_id, glyph_id, size, color, is_emoji } => {
+                    (origin, font_id, glyph_id, size, color, is_emoji)
+                }
+                Mark::Rect(bounds, color) => {
+                    bar(bounds, clip, scale, color, draw)?;
+                    continue;
+                }
             };
             if !(0. ..=4096.).contains(&(f32::from(size) * scale))
                 || !origin.iter().all(|v| (v * scale).is_finite())

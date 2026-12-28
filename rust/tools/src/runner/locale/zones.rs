@@ -304,18 +304,24 @@ fn fixed(name: &str) -> Option<Option<i64>> {
     let shift = name
         .strip_prefix("GMT")
         .or_else(|| name.strip_prefix("UTC"))?;
-    let digits = shift.strip_prefix(['+', '-'])?;
-    let number = digits
-        .parse::<i64>()
-        .ok()
-        .filter(|_| digits.bytes().all(|b| b.is_ascii_digit()));
-    let seconds = match (number, digits.len()) {
-        (Some(hours), 1 | 2) => hours * 3_600,
-        (Some(both), 4) if both % 100 < 60 => both / 100 * 3_600 + both % 100 * 60,
-        _ => return Some(None),
+    let offset = shift.strip_prefix(['+', '-'])?;
+    if !offset.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return Some(None);
+    }
+    let (hours, minutes) = match offset.split_once(':') {
+        Some(parts) => parts,
+        None if offset.len() == 4 => offset.split_at(2),
+        None => (offset, "00"),
     };
+    if !(1..=2).contains(&hours.len()) || minutes.len() != 2 {
+        return Some(None);
+    }
+    let (Ok(hours), Ok(minutes)) = (hours.parse::<i64>(), minutes.parse::<i64>()) else {
+        return Some(None);
+    };
+    let seconds = hours * 3_600 + minutes * 60;
     let sign = if shift.starts_with('-') { -1 } else { 1 };
-    Some((seconds < 54_000).then_some(sign * seconds))
+    Some((minutes < 60 && seconds < 54_000).then_some(sign * seconds))
 }
 
 fn folder() -> PathBuf {
@@ -511,8 +517,17 @@ mod tests {
             ("GMT+3", Some(10_800)),
             ("UTC-0330", Some(-12_600)),
             ("GMT+1459", Some(53_940)),
+            ("GMT+05:30", Some(19_800)),
+            ("UTC+5:30", Some(19_800)),
+            ("GMT-09:30", Some(-34_200)),
+            ("GMT-00:30", Some(-1_800)),
+            ("GMT+14:59", Some(53_940)),
             ("GMT+15", None),
+            ("GMT+15:00", None),
             ("GMT+0360", None),
+            ("GMT+03:60", None),
+            ("GMT+03:3", None),
+            ("GMT+03:30:01", None),
             ("GMT+030", None),
             ("GMT+03/0", None),
         ] {

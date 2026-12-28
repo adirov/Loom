@@ -46,6 +46,7 @@ pub struct Surface {
     pub reduces_motion: bool,
     pub reduces_transparency: bool,
     pub inactive: bool,
+    pub app_active: bool,
     pub fields: FieldHost,
     pub grid: Grid,
     pub dark: bool,
@@ -589,8 +590,8 @@ impl<'doc> Page<'doc> {
             return Err(Error::PageFault);
         }
         let before = self.session.revision();
-        let hovers = self.interaction.as_mut().filter(|state| state.controls.keeps_hover());
-        let held = hovers.map(|state| (state.controls.capture(&mut self.session), state));
+        let active = self.interaction.as_mut().filter(|state| state.controls.keeps_hover() || state.controls.focus.is_some());
+        let held = active.map(|state| (state.controls.capture(&mut self.session), state));
         let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
         if self.session.revision() != before {
             self.host_changed = true;
@@ -1230,6 +1231,18 @@ impl<'doc> Page<'doc> {
             || inputs.windows(2).any(|pair| pair[0].time > pair[1].time)
         {
             return Err(Error::InvalidReference);
+        }
+        if self.layout.has_keyed_flight() {
+            for input in inputs {
+                use crate::controls::batch::Input;
+                if let Input::Press { point } | Input::ClickPress { point, .. } = input.event {
+                    for hit in self.hits_at(point)? {
+                        if let Some(e) = self.layout.element(hit.instance as usize) {
+                            self.layout.catch_keyed(e);
+                        }
+                    }
+                }
+            }
         }
         self.layout.answers.is_paused = true;
         let stepped = self
@@ -2871,8 +2884,8 @@ impl<'doc> Page<'doc> {
         point: Point,
         now: f64,
         room: fn(&PageLayout) -> Option<FieldRoom>,
-        spot: fn(&PageLayout, Point, bool) -> Option<usize>,
-    ) -> Option<usize> {
+        spot: fn(&PageLayout, Point, bool) -> Option<crate::controls::editing::Caret>,
+    ) -> Option<crate::controls::editing::Caret> {
         let identity = self.layout.focused_field()?.1.identity;
         let typing = self.interaction.as_mut()?.typing.as_mut().filter(|typing| typing.identity == identity && typing.drag.is_held())?;
         let point = typing.drag.pull(room(&self.layout), typing.editor.edit.multiline, point, now);
@@ -2986,7 +2999,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<crate::controls::typing::Outcome<'t>> {
-        use crate::controls::{field_display::FieldUpdate, typing::{Keeper, Outcome, Typed, Typing}};
+        use crate::controls::{field_display::FieldUpdate, input_keys::navigation, token_input, typing::{Keeper, Outcome, Report, Typed, Typing}};
         self.catch_up(surface, host)?;
         self.sync_controls()?;
         self.interaction
@@ -3068,6 +3081,15 @@ impl<'doc> Page<'doc> {
         typing.editor.edit.multiline = multiline;
         typing.editor.edit.limit = limit;
         interaction.view.sync_field_allow(identity, &mut typing.editor.edit);
+        if matches!(input, Typed::Key { code, .. } if navigation(code) == Some("delete"))
+            && node.kind == crate::layout::tree::Kind::TextField as u8
+            && typing.editor.edit.text().is_empty() && typing.editor.edit.marked().is_none()
+            && token_input::takes_removal(&self.session, instance)
+        {
+            let reports = vec![(0, Report::Remove)];
+            self.run_field(instance, &[(token_input::ON_REMOVE, crate::session::Input::Null)], None, surface, host)?;
+            return Ok(Outcome { handled: true, reports, ..Outcome::default() });
+        }
         let mut outcome = typing
             .apply(rules, rows, system, input)
             .map_err(|_| Error::InvalidReference)?;
@@ -3619,7 +3641,7 @@ impl<'doc> Page<'doc> {
             ),
         };
         let stage = crate::display::Stage {
-            active: !surface.inactive,
+            active: !surface.inactive || surface.app_active,
             pause_loops,
             reduces_motion: surface.reduces_motion,
             rests: surface.rests,

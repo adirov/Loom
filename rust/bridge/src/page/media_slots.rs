@@ -5,6 +5,7 @@ use loom_runtime::{display::Affine, layout::tree::Kind, model::Value, page::{Pag
 #[derive(Default)]
 struct Ancestry {
     moves: bool,
+    disabled: bool,
     unsupported: bool,
     tracks: Vec<u32>,
     raised: bool,
@@ -97,7 +98,8 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                 42 => clips = values.truth(p.value).ok()?,
                 201 => found.raised |= values.truth(p.value).unwrap_or(true),
                 58 if i == at => (),
-                58 | 97 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
+                58 => found.disabled |= values.truth(p.value).unwrap_or(true),
+                97 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
                 79 => {
                     path = values.lookup(p.value, "path").unwrap_or(Value::Null);
                     let is_drawn = |field| values.lookup(p.value, field).is_ok_and(|v| v != Value::Null);
@@ -227,7 +229,7 @@ pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) ->
         w.u32(item.node.0)?;
         w.put(&pin(session, at).to_le_bytes())?;
         w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
-        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3)?;
+        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3 | u8::from(found.disabled) << 4)?;
         w.count(found.scrolls.len())?;
         for scroll in found.scrolls { w.u32(scroll)?; }
         w.count(clips.len())?;
@@ -416,5 +418,24 @@ fn requested_platform_controls_share_the_media_order_and_content_bounds() {
     let slots = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds)]).unwrap();
     assert_eq!(slots[..4], 2u32.to_le_bytes());
     assert_eq!(slots[4], Kind::Media as u8);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn disabled_rows_keep_their_icons_and_the_other_native_slots() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let id = test_page(r#"state active = false
+        VStack {
+            Button { Media("copy") }.disabled(active)
+            Media("other")
+        }"#);
+    for disabled in [true, false, true] {
+        assert_eq!(step(id, Some(&packet(Some(disabled), None)), Output::Advance).state, crate::DONE);
+        let native = queries::query(id, &[Input::Text("native"), Input::List(&[Input::Int(Kind::Media as i64)])]);
+        assert_eq!(native, Some(vec![3]));
+        let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+        assert_eq!(slots[..4], 2u32.to_le_bytes());
+        assert_eq!(slots[65] & 16 != 0, disabled);
+    }
     assert!(crate::free(id));
 }

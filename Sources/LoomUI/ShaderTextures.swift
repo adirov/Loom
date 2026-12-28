@@ -94,7 +94,7 @@ final class LoomShaderTextures {
 
     private func textureLayer(_ id: String, in view: LoomView, for state: LoomShaderTextureConsumer) -> CALayer? {
         let consumer = state.consumerElement
-        if let session = view.runtime.pageSession as? LoomRustSession {
+        if let session = view.runtime.pageSession {
             guard let page = view.rustPage, page.isLive, session.owner === page else { return nil }
             let request = LoomRustPacket(.list([.string("textureSource"), .string(id), .string(consumer?.style.id ?? "")]))
             guard let layer = view.attachmentLayer(id: id), session.handle?.nativeState(request.bytes) == 0 else { return nil }

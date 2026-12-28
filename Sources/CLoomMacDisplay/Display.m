@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreImage/CoreImage.h>
 
-typedef struct { uint64_t id; size_t length; uint32_t state; } Answer;
+typedef struct { uint64_t id; size_t length; uint32_t state; uint32_t reason; } Answer;
 typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args[6], shift[2], inner[2]; } LayerStyle;
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
 extern bool loom_ca_scene_asset(uint64_t,size_t,size_t,const uint8_t *,size_t) __attribute__((weak_import));
@@ -840,11 +840,20 @@ static CABasicAnimation *arcTrack(NSString *path, double from, double to, double
     return a;
 }
 
-static void updateArc(CALayer *layer, const LayerStyle *s) {
-    CAShapeLayer *shape = (CAShapeLayer *)layer.sublayers.firstObject;
+@interface LoomArcLayer : CAShapeLayer
+@property (nonatomic, strong) CAAnimation *turn;
+@property (nonatomic, strong) CAAnimation *sweep;
+@end
+
+@implementation LoomArcLayer
+@end
+
+static void updateArc(CALayer *layer, const LayerStyle *s, NSHashTable<LoomArcLayer *> *arcs) {
+    LoomArcLayer *shape = (LoomArcLayer *)layer.sublayers.firstObject;
     BOOL fresh = !shape;
     if (fresh) {
-        shape = CAShapeLayer.layer;
+        shape = LoomArcLayer.layer;
+        [arcs addObject:shape];
         shape.fillColor = nil;
         shape.lineCap = kCALineCapRound;
         shape.strokeEnd = 0;
@@ -869,6 +878,7 @@ static void updateArc(CALayer *layer, const LayerStyle *s) {
         a.repeatCount = HUGE_VALF;
         a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
         a.beginTime = now;
+        shape.turn = a;
         [shape addAnimation:a forKey:@"progressRotation"];
     }
     if (s->args[2] < 0) {
@@ -886,9 +896,11 @@ static void updateArc(CALayer *layer, const LayerStyle *s) {
         group.repeatCount = HUGE_VALF;
         group.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
         group.beginTime = now;
+        shape.sweep = group;
         [shape addAnimation:group forKey:@"progressIndefinite"];
     } else {
-        if (!fresh && shape.strokeEnd == s->args[2] && ![shape animationForKey:@"progressIndefinite"]) return;
+        if (!fresh && shape.strokeEnd == s->args[2] && !shape.sweep) return;
+        shape.sweep = nil;
         [shape removeAnimationForKey:@"progressIndefinite"];
         shape.strokeEnd = s->args[2];
         CABasicAnimation *a = arcTrack(@"strokeEnd", s->args[3], s->args[2], s->args[4]);
@@ -1278,6 +1290,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
     NSMutableArray<LoomDisplayLayer *> *_poolRes;
     NSMutableArray<LoomDisplayLayer *> *_plainPool;
     NSMutableArray<LoomDisplayShapeLayer *> *_shapePool;
+    NSHashTable<LoomArcLayer *> *_arcs;
     NSMutableDictionary<NSData *, CAKeyframeAnimation *> *_loops;
     NSMutableArray<LoomDisplayGradientLayer *> *_gradientPool;
     NSUInteger _clean28, _clean4, _cleanRes, _cleanPlain, _cleanShape, _cleanGrad;
@@ -1718,6 +1731,21 @@ static void finishPooledLayers(LoomMacDisplay *display) {
     if (_inputs) CFRelease(_inputs);
 }
 
+- (void)reviveArcs {
+    for (LoomArcLayer *shape in _arcs) {
+        if (!shape.superlayer) continue;
+        double now = [shape convertTime:CACurrentMediaTime() fromLayer:nil];
+        if (shape.turn && ![shape animationForKey:@"progressRotation"]) {
+            shape.turn.beginTime = now;
+            [shape addAnimation:shape.turn forKey:@"progressRotation"];
+        }
+        if (shape.sweep && ![shape animationForKey:@"progressIndefinite"]) {
+            shape.sweep.beginTime = now;
+            [shape addAnimation:shape.sweep forKey:@"progressIndefinite"];
+        }
+    }
+}
+
 - (NSString *)fallbackReason { return _fallbackReason; }
 - (CALayer *)lowerRoot { return _lowerRoot; }
 - (CALayer *)upperRoot { return _upperRoot; }
@@ -2146,7 +2174,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     switch (s->kind) {
         case rotatingArc:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
-            updateArc(layer, s);
+            if (!display->_arcs) display->_arcs = NSHashTable.weakObjectsHashTable;
+            updateArc(layer, s, display->_arcs);
             break;
         case vectorBitmap:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;

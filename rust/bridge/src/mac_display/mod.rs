@@ -3470,6 +3470,7 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     recycle_vec(&mut state.slides, 4096);
     state.spare = std::mem::replace(&mut state.previous, next).emptied();
     state.stamp = Some(stamp);
+    crate::page_presented(page, stamp.1);
     Some(changed.into())
 }
 

@@ -4,7 +4,7 @@ use super::{
     caret_places::CaretPlaces,
     characters::Characters,
     clipboard::Permissions,
-    editing::{Answer, Caret, Context, Editing, PageMetrics, TextGeometry},
+    editing::{Answer, Context, Editing, PageMetrics, TextGeometry},
     field::{EditKind, FieldEditor, FieldError, Grapheme},
     field_display::{ActiveField, FieldSpot},
     field_spot::contains,
@@ -17,6 +17,8 @@ use super::{
 };
 use crate::{identity::InstanceId, model::Frame};
 use std::{borrow::Cow, ops::Range};
+
+pub use super::editing::Caret;
 
 pub struct Segmented {
     pub clusters: fn(&str) -> Vec<usize>,
@@ -277,7 +279,23 @@ pub enum Typed<'a> {
     Drag(Press),
     Caret { offset: usize, clicks: i64 },
     Reach(usize),
+    Place { caret: Caret, extends: bool },
     Drop { point: Point, offset: Option<usize>, flags: u32 },
+}
+
+impl Typed<'_> {
+    pub fn hit(caret: Caret, clicks: i64, extends: bool) -> Self {
+        if clicks > 1 {
+            Self::Caret {
+                offset: caret.index,
+                clicks,
+            }
+        } else if extends && !caret.upstream {
+            Self::Reach(caret.index)
+        } else {
+            Self::Place { caret, extends }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -285,6 +303,7 @@ pub enum Report<'a> {
     Time(TimeValue),
     Entry(Action<'a>),
     Submit(String),
+    Remove,
     Code(String, &'static str),
 }
 
@@ -463,7 +482,7 @@ impl Typing {
             }
         }
         let keeps_view = match input {
-            Typed::Focus(..) | Typed::Find(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) => true,
+            Typed::Focus(..) | Typed::Find(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) | Typed::Place { .. } => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
             Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark | Typed::Drop { .. } => false,
         };
@@ -510,6 +529,13 @@ impl Typing {
             Typed::Focus(..) | Typed::Find(..) => {
                 self.drag.release();
                 self.editor.edit.unmark(rules)?;
+            }
+            Typed::Place { caret, extends } => {
+                let index = unit(caret.index)?;
+                let edit = &mut self.editor.edit;
+                edit.select(if extends { edit.anchor() } else { index }, index);
+                self.editing.set_caret(Caret { index, ..caret });
+                self.drag.unit = None;
             }
             Typed::Caret { offset, clicks } => {
                 let offset = unit(offset)?;

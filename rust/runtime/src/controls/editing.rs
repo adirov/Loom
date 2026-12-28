@@ -163,9 +163,13 @@ impl Editing {
         Ok(start..end)
     }
 
-    pub fn reset_selection(&mut self) {
-        self.upstream = None;
+    pub(super) fn set_caret(&mut self, caret: Caret) {
+        self.upstream = caret.upstream.then_some(caret.index);
         self.goal = None;
+    }
+
+    pub fn reset_selection(&mut self) {
+        self.set_caret(Caret::default());
     }
 
     pub fn caret(&self, edit: &TextEdit) -> Caret {

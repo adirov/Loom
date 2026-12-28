@@ -206,7 +206,10 @@ impl Turn<'_, '_> {
                 }
                 locals[i] = value;
             }
-            self.action(action, &mut locals, depth + 1)?;
+            match self.action(action, &mut locals, depth + 1) {
+                Err(Error::Limit("action locals")) => return Ok(()),
+                result => result?,
+            }
         }
         Ok(())
     }

@@ -400,7 +400,22 @@ impl Departure {
         let (node, f) = (tree.n(e), tree.n(e).frame);
         let m = page.effects.get(&e).and_then(|fx| fx.motions.as_ref());
         self.settled && !page.entrances.active.contains_key(&e) && self.element == page.identity(e) && match &self.style {
-            ExitStyle::Fade(_) => false,
+            ExitStyle::Fade(own) => {
+                let explicit = page.entrances.styles.get(&e);
+                if explicit.and_then(|style| sides(style).1).is_some() {
+                    return false;
+                }
+                let explicit_fade = explicit.is_some_and(|s| matches!(s.as_ref(), "fade" | "opacity"));
+                let current_own = m.and_then(|m| m.curve).filter(|_| explicit_fade);
+                let parent = node.parent;
+                let current_branch = (current_own.is_some() && parent != NIL && tree.n(parent).kind.transparent())
+                    .then(|| (parent, page.identity(parent).0));
+                *own == current_own
+                    && self.owner == self.element
+                    && !self.lifts
+                    && self.branch == current_branch
+                    && (current_own.is_some() || page.structural_animation > 0. || page.animates)
+            }
             ExitStyle::OnlyMoved => page.is_dropped_row(e),
             ExitStyle::Side(text, c) => page.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some(&**text))
                 && c.own == m.and_then(|m| m.curve)

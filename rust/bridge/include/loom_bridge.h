@@ -9,7 +9,15 @@
 #define LOOM_BRIDGE_REFUSED 1u
 #define LOOM_BRIDGE_FAILED 2u
 
-typedef struct { uint64_t id; size_t length; uint32_t state; } LoomBridgeAnswer;
+#define LOOM_PAGE_ABSENT 1u
+#define LOOM_PAGE_BUSY 2u
+#define LOOM_PAGE_STALE 3u
+#define LOOM_PAGE_AMBIGUOUS 4u
+#define LOOM_PAGE_INVALID 5u
+#define LOOM_PAGE_UNAVAILABLE 6u
+#define LOOM_PAGE_PENDING 7u
+
+typedef struct { uint64_t id; size_t length; uint32_t state; uint32_t reason; } LoomBridgeAnswer;
 
 bool loom_bridge_read(uint64_t id, uint8_t *_Nonnull buffer, size_t length);
 bool loom_bridge_read_numbers(uint64_t id, uint32_t *_Nonnull buffer, size_t count);

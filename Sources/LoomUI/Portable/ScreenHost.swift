@@ -347,19 +347,7 @@ public extension LoomView {
         }
     }
 
-    func frame(ofElement id: String) -> CGRect? { frame(ofElement: id, layoutOnly: false) }
-
-    internal func frame(ofElement id: String, layoutOnly: Bool) -> CGRect? {
-        #if os(macOS) && !LOOM_PORTABLE
-        if rustDeferredLayout, let page = rustPage, page.isLive, !id.isEmpty {
-            if let frame = page.frame(of: id) { return viewRect(fromProjection: frame) }
-            guard runtime.hasPendingChanges else { return nil }
-            updateNow()
-            return page.rowFrame(of: id).map(viewRect(fromProjection:))
-        }
-        #endif
-        return element(id: id).map { layoutOnly ? $0.layoutFrameInRoot : rect(of: $0) }
-    }
+    func frame(ofElement id: String) -> CGRect? { pageRect(id: id) }
 
     var actionsLeadingEdge: CGFloat? {
         NavigationBarPlan.actionsLeadingEdge(runtime.value(of: "bar")) { pageRect(id: $0) }
